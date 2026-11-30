@@ -286,3 +286,22 @@ func TestNormalizeDeclaredRemoteErrorWording(t *testing.T) {
 		}
 	}
 }
+
+// A file:// remote is a clone URL without a host: the finding says that, not
+// that it is no git remote (#2462).
+func TestNormalizeDeclaredRemoteFileURLWording(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{"file:///srv/git/kb.git", "FILE:///srv/git/kb.git"} {
+		_, err := NormalizeDeclaredRemote(raw)
+		if err == nil {
+			t.Fatalf("%s: no error", raw)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "file:// URL, which is not accepted: a remote key needs a host") {
+			t.Errorf("%s: %q lacks the file:// wording", raw, msg)
+		}
+		if strings.Contains(msg, "is not a git remote") {
+			t.Errorf("%s: %q still says it is not a git remote", raw, msg)
+		}
+	}
+}
