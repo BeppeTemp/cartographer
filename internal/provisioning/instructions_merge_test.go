@@ -27,7 +27,7 @@ func TestMergeInstructionsParts(t *testing.T) {
 
 // The merge keeps the most restrictive sharer's choice (#2449).
 func TestMergeInstructionsParts_MostRestrictive(t *testing.T) {
-	open := InstructionsParts{Provider: "claude", Paths: "TABLE", Env: "names kb-x",
+	open := InstructionsParts{Provider: "claude", Paths: "TABLE", Env: "names kb-x", CLI: "cli names kb-x",
 		Sections: []InstructionsSection{{"kb-a", "A"}, {"kb-x", "X"}}}
 	tight := InstructionsParts{Provider: "codex", Paths: "NO TABLE", Env: "env", Restricted: true, WithheldKBs: []string{"kb-x"},
 		Sections: []InstructionsSection{{"kb-a", "A"}}}
@@ -43,6 +43,9 @@ func TestMergeInstructionsParts_MostRestrictive(t *testing.T) {
 		}
 		if strings.Contains(got.Env, "kb-x") {
 			t.Errorf("env of an unrestricted sharer leaked: %q", got.Env)
+		}
+		if strings.Contains(got.CLI, "kb-x") {
+			t.Errorf("cli sentence of an unrestricted sharer leaked: %q", got.CLI)
 		}
 	}
 }

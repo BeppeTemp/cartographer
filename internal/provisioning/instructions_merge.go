@@ -55,8 +55,9 @@ func (p InstructionsParts) Render() string {
 // duplicates (the first provider's order, then the new ones), each per-client
 // text once, labelled by client when they differ. It keeps the most restrictive
 // sharer's choice: a KB any sharer withholds is left out, the paths section is
-// the restricted one's, and a restricted block carries no client text of a
-// sharer that did not restrict (it may name a withheld KB).
+// the restricted one's, and a restricted block carries no client text (the
+// environment section, the cli sentence) of a sharer that did not restrict: it
+// may name a withheld KB, and the file is tracked (#2452).
 func MergeInstructionsParts(all []InstructionsParts) InstructionsParts {
 	var out InstructionsParts
 	if len(all) == 0 {
@@ -97,7 +98,7 @@ func MergeInstructionsParts(all []InstructionsParts) InstructionsParts {
 		}
 	}
 	out.Env = perClient(keep, len(all), func(p InstructionsParts) string { return p.Env })
-	out.CLI = perClient(all, len(all), func(p InstructionsParts) string { return p.CLI })
+	out.CLI = perClient(keep, len(all), func(p InstructionsParts) string { return p.CLI })
 	return out
 }
 

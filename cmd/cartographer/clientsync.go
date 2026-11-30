@@ -1241,7 +1241,7 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 		opts.Unplaced = provisioning.UnplacedArtifacts(manifests[projectionKey(p)], configurator.Provider(p.Provider), p.Scope)
 		return applyPlan{previous, opts, projected, degraded, skipped, held, heldKBEntries}
 	}
-	sharedParts := sharedInstructions(projections, skippedProjections, plan)
+	sharedParts := sharedInstructions(projections, skippedProjections, plan, portability.Streams.err())
 	var appliedSoFar []string
 	for _, p := range projections {
 		if skippedProjections[projectionKey(p)] {
@@ -2057,9 +2057,10 @@ type applyPlan struct {
 // CLAUDE.md link to AGENTS.md, codex and opencode on AGENTS.md) (#2449). It is
 // computed once, before anything is written. Each sharer's own block is a dry
 // Apply; a sharer whose dry Apply fails leaves its whole file out (each writer
-// then renders its own block, never a merge missing a sharer's sections), and a
-// link the allow set does not list is no sharing: its writer is refused as before.
-func sharedInstructions(projections []syncProjection, skipped map[string]bool, plan func(syncProjection) applyPlan) map[string]*provisioning.InstructionsParts {
+// then renders its own block, never a merge missing a sharer's sections) with
+// one warning naming the file on stderr (#2452), and a link the allow set does
+// not list is no sharing: its writer is refused as before.
+func sharedInstructions(projections []syncProjection, skipped map[string]bool, plan func(syncProjection) applyPlan, stderr io.Writer) map[string]*provisioning.InstructionsParts {
 	type member struct {
 		key string
 		pl  applyPlan
@@ -2094,6 +2095,8 @@ func sharedInstructions(projections []syncProjection, skipped map[string]bool, p
 			applied, err := provisioning.Apply(m.pl.projected, o)
 			if err != nil {
 				failed = true
+				fmt.Fprintf(stderr, "warning: %s is shared by %d clients but the block of %s could not be computed (%v): each writes its own block this sync, so they overwrite each other\n",
+					real, len(ms), o.Provider, err)
 				break
 			}
 			if applied.InstructionsParts != nil {
