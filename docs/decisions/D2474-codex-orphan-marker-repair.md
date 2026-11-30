@@ -1,5 +1,6 @@
 ---
 topic: sync-provisioning
+amends: D1550
 ---
 
 # D2474 — A lone MCP marker line in Codex's config.toml is removed
