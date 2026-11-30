@@ -1,5 +1,6 @@
 ---
 topic: sync-provisioning
+amended_by: D2474
 ---
 
 # D1550 — A corrupted marker block is refused, never edited
