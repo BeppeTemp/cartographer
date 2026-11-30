@@ -305,3 +305,60 @@ func TestNormalizeDeclaredRemoteFileURLWording(t *testing.T) {
 		}
 	}
 }
+
+// #2465: the findings of depends_on follow the memoized read of the default
+// branch the relations use, not the working copy's settings resolved at mount:
+// a malformed item committed on the remote shows up once the memo revalidates,
+// without re-resolving the settings (a restart). Other findings are kept.
+func TestSettingsFindingsFollowTheRelationsRead(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, bare := remoteWithDefault(t)
+	commitRawSettings(t, bare, "main", relSettings)
+	if _, err := k.SyncIn(); err != nil {
+		t.Fatalf("SyncIn: %v", err)
+	}
+	// What the resolution at mount recorded: a finding of another key, and a
+	// depends_on finding of a working copy the default branch no longer has.
+	k.SetSettingsInfo(SettingsInfo{Present: true, Findings: []string{
+		"usage_stale_days: 1 is under the minimum, 7 is used",
+		"depends_on[3]: needs both name and remote; the item is ignored",
+	}})
+	if got, want := k.SettingsFindings(), []string{"usage_stale_days: 1 is under the minimum, 7 is used"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("SettingsFindings = %q, want %q", got, want)
+	}
+
+	commitRawSettings(t, bare, "main", relSettings+"  - {name: other-kb}\n")
+	if _, err := k.SyncIn(); err != nil {
+		t.Fatalf("SyncIn: %v", err)
+	}
+	k.forgetRelationsValidation() // the refresh window passing
+	got := k.SettingsFindings()
+	want := []string{
+		"usage_stale_days: 1 is under the minimum, 7 is used",
+		"depends_on[1]: needs both name and remote; the item is ignored",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the default branch moved: SettingsFindings = %q, want %q", got, want)
+	}
+	if rels, err := k.Relations(); err != nil || len(rels) != 1 || rels[0].Name != "core-kb" {
+		t.Fatalf("Relations = %v, %v", rels, err)
+	}
+}
+
+// Until the default branch is known the read fails: the working copy's
+// depends_on findings stay rather than vanish.
+func TestSettingsFindingsKeepTheWorkingCopyWhileTheReadFails(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, _ := setupKBWithRemote(t) // no origin/HEAD yet
+	wc := []string{"depends_on[0]: needs both name and remote; the item is ignored"}
+	k.SetSettingsInfo(SettingsInfo{Present: true, Findings: wc})
+	if got := k.SettingsFindings(); !reflect.DeepEqual(got, wc) {
+		t.Fatalf("SettingsFindings = %q, want %q", got, wc)
+	}
+}

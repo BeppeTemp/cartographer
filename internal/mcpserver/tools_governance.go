@@ -989,9 +989,10 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 				}
 			}
 			// D746: an entry of the KB's settings.yaml that was left out is
-			// something its owner needs to be told.
-			if info := k.SettingsInfo(); len(info.Findings) > 0 {
-				result["settings_findings"] = info.Findings
+			// something its owner needs to be told. depends_on's findings come
+			// from the same read of the default branch as the relations (#2465).
+			if findings := k.SettingsFindings(); len(findings) > 0 {
+				result["settings_findings"] = findings
 			}
 			if len(gaps) > 0 {
 				// Newest first by frontmatter timestamp, then ID descending.

@@ -20,7 +20,9 @@ the default branch is seen within that bound. A git failure while reading is an 
 "no relations". The parser keeps the key with its well-formed items: a non-mapping item, a
 missing or unknown field, a name that is not a KB name, a remote that is not a git remote or a
 name declared twice leaves out that item alone, with one finding `depends_on[<i>]`; a value that
-is not a list leaves out the key. `KB.NormalizedOriginErr` gives the KB's own origin in the same form (memoized like `Relations`); a git failure reading it is an error and is not kept, never "no remote".
+is not a list leaves out the key. `kb_status` `settings_findings` takes these findings from the same
+memoized read (`KB.SettingsFindings`), so a malformed item committed on the default branch is reported
+as soon as the relations see it, without a restart; while that read fails, the working copy's are shown. `KB.NormalizedOriginErr` gives the KB's own origin in the same form (memoized like `Relations`); a git failure reading it is an error and is not kept, never "no remote".
 
 ## Resolution
 
