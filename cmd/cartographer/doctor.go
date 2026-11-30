@@ -963,6 +963,15 @@ func checkServerAt(dir string, cfg *clientconfig.Config, providers []string, fac
 			Fix:     "stop that program, or change the listen address/port in the server config (and server.url to match): cartographer service status",
 		}}
 	}
+	// Reached, but over the wrong scheme (#2463): neither "unreachable" nor a
+	// service install is the fix.
+	if client.IsPlainHTTP(err) {
+		return []doctorFinding{{
+			Check: "server", Severity: doctorWarning, Path: configPath,
+			Message: fmt.Sprintf("server %s answered in plain HTTP: %s", cfg.ServerURL, err),
+			Fix:     "cartographer connect again with the http:// server URL",
+		}}
+	}
 	if err != nil {
 		f := doctorFinding{
 			Check: "server", Severity: doctorWarning, Path: configPath,

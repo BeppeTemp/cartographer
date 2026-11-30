@@ -157,6 +157,9 @@ func probeErrorMessage(state probeState, err error) string {
 	if errors.Is(err, client.ErrUnauthorized) {
 		return fmt.Sprintf("server reached but the token was rejected (check Token env var / Auth): %v", err)
 	}
+	if client.IsPlainHTTP(err) {
+		return fmt.Sprintf("the server answered but speaks plain HTTP on that port: %v", err)
+	}
 	if re := (*client.RemoteError)(nil); errors.As(err, &re) && !isTransportErr(err) {
 		return fmt.Sprintf("the server answered but the probe failed: %v", err)
 	}
@@ -689,6 +692,11 @@ func isRefusedErr(err error) bool {
 // wrapped error carries the full sentence, so it is said once there.
 const slowServerText = "server slow"
 
+// plainHTTPText is the short reason of an https:// URL a plain-HTTP server
+// answered: it is up, so never "unreachable" (#2463); the wrapped error names
+// the http:// URL to use.
+const plainHTTPText = "the server speaks plain HTTP on that port"
+
 // isSlowErr reports whether err is that failure (client.RemoteError.Slow).
 func isSlowErr(err error) bool {
 	var re *client.RemoteError
@@ -699,10 +707,10 @@ func isSlowErr(err error) bool {
 // (dial, DNS, timeout before any answer), as opposed to a server that
 // answered with something unusable (#1299). A body read failure after the
 // answer started (CodeHTTPFailed, no status) is deliberately not transport: the
-// server was reached.
+// server was reached, and so was a plain-HTTP server dialed over https (#2463).
 func isTransportErr(err error) bool {
 	var re *client.RemoteError
-	return errors.As(err, &re) && (re.Code == client.CodeUnreachable || re.Code == client.CodeDNSFailed)
+	return errors.As(err, &re) && (re.Code == client.CodeUnreachable || re.Code == client.CodeDNSFailed) && !client.IsPlainHTTP(err)
 }
 
 // isRejectedCredential reports whether the server answered 401 or 403.
@@ -797,6 +805,9 @@ func deferralReason(err error) string {
 	}
 	if isSlowErr(err) {
 		return slowServerText
+	}
+	if client.IsPlainHTTP(err) {
+		return plainHTTPText
 	}
 	if isTransportErr(err) {
 		return "server unreachable"

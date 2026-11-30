@@ -693,6 +693,25 @@ func TestSlowServerIsNotReportedUnreachableOnHealthAndAPI(t *testing.T) {
 	}
 }
 
+// An https:// URL dialed at a plain-HTTP server reached it: the message says it
+// speaks HTTP and names the http:// URL, never "could not reach" (#2463).
+func TestHealth_PlainHTTPServerDialedOverHTTPS(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	_, err := client.New("https://"+host+"/mcp", "").Health(5 * time.Second)
+	if !client.IsPlainHTTP(err) {
+		t.Fatalf("want a plain-HTTP error, got %v", err)
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "could not reach") || !strings.Contains(msg, "speaks HTTP") || !strings.Contains(msg, "use http://"+host+" instead of https://"+host) {
+		t.Fatalf("message: %s", msg)
+	}
+	if client.IsPlainHTTP(errors.New("dial tcp: connection refused")) || client.IsPlainHTTP(nil) {
+		t.Fatal("IsPlainHTTP matched an unrelated error")
+	}
+}
+
 // A deadline that is a bare context error (no "awaiting headers" text) after
 // the whole request was written still names the server as up but slow (#2416).
 // The context ends only once the handler has read the request, so no timing
