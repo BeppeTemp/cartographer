@@ -682,7 +682,7 @@ func cmdSetup(args []string) int {
 	name := fs.String("name", "", "Name of the first KB (default: the remote's repository name, or my-kb)")
 	agentsCSV := fs.String("agents", "", "Comma-separated agent clients to connect (default: every detected one)")
 	var kbSel repeatedString
-	fs.Var(&kbSel, "kb", "KB the agents receive (repeatable, or comma-separated; 'all' for every mounted KB)")
+	fs.Var(&kbSel, "kb", "KB the agents receive (repeatable, or comma-separated; 'all' records kbs: all and follows every KB the server mounts, now and later)")
 	workspace := fs.String("workspace", "", "Confine the KBs to this repository instead of every directory (D193)")
 	yes := fs.Bool("yes", false, "Do not ask for confirmation before running the plan")
 	dryRun := fs.Bool("dry-run", false, "Print the plan and stop, changing nothing")

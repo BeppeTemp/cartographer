@@ -123,7 +123,10 @@ Apply the updated ConfigMap/Secret and roll out the Deployment so the server pic
 - On a server mounting two or more KBs, `connect` requires the choice explicitly (D190):
   `cartographer connect --agents <provider> --kb <name>` (repeatable, or `--kb all`). Pick the
   narrowest set that does the job — every skill, subagent, hook and instructions block of a bound
-  KB is delivered to that client.
+  KB is delivered to that client. A binding to named KBs also brings the KBs they declare in
+  `depends_on` of their `settings.yaml`, transitively (lineage, resolved by `sync`): count them in
+  that set, or opt out on `connect`, `client bind` or `workspace bind` with `--no-lineage` (follow
+  none) or `--exclude <kb>[,<kb>...]` (leave those out).
 - To change which KBs an already-connected client receives, use `cartographer client bind` /
   `unbind` / `reset`, then `cartographer sync`. Bindings are enforced during sync (D170).
 

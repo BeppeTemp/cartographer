@@ -99,3 +99,8 @@ KB has independent indexes, commits, sync state and conflict registry.
 
 Authorization is per KB, not per concept. Use separate KBs when data needs
 different access boundaries.
+
+Separate KBs still connect: a page links a page of another KB with
+`[[kb:<name>/<id>]]` ([cross-KB links](cross-kb-links.md)), and a KB declares
+the KBs it builds on in `depends_on`, which a client binding brings along
+([KB relations](kb-relations.md)).

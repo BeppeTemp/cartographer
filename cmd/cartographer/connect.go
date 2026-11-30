@@ -422,7 +422,7 @@ func cmdConnect(args []string) int {
 	noInput := fs.Bool("no-input", false, "Never open the interactive form, even in a TTY")
 	agentsCSV := fs.String("agents", "", "Comma-separated agent subset: claude,codex")
 	var kbSel repeatedString
-	fs.Var(&kbSel, "kb", "KB this client may receive (repeatable, or comma-separated; 'all' for every mounted KB)")
+	fs.Var(&kbSel, "kb", "KB this client may receive (repeatable, or comma-separated; 'all' records kbs: all and follows every KB the server mounts, now and later)")
 	noLineage := fs.Bool("no-lineage", false, "With --kb: follow no lineage relation (the KBs the named ones depend on)")
 	var excludeKBs repeatedString
 	fs.Var(&excludeKBs, "exclude", "With --kb: KBs lineage must not bring (repeatable, or comma-separated)")
@@ -1088,9 +1088,10 @@ type connectOptions struct {
 	// KBs is the operator's explicit KB selection for this connect (D190),
 	// from --kb or the form. Empty means "not chosen": with two or more KBs
 	// mounted and no existing binding that is an error, not a silent
-	// fall-back to all of them. The single sentinel "all" selects every
-	// mounted KB and is recorded as an explicit binding to their names, which
-	// is what stops a KB mounted later from widening this client.
+	// fall-back to all of them. The single sentinel "all" records the
+	// `kbs: all` marker (BindAll): the provider follows the server, so a KB
+	// mounted later reaches it too. Only a --workspace binding keeps the
+	// names mounted now.
 	KBs []string
 	// NoLineage and Exclude are the lineage opt-outs recorded with KBs; the
 	// binding is replaced whole, so a connect without them turns them off.

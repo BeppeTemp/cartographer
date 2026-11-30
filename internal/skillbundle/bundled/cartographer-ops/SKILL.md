@@ -80,6 +80,14 @@ Each step ends on a query for the details: `cartographer docs graph_context quer
    server host. No `ui_url` means stdio, `CARTOGRAPHER_WEB_ENABLED=false`, a stopped service,
    or a server on another machine or behind a proxy: give the address the user reaches the server
    by, with `/ui/?kb=<name>`.
+10. A certificate failure against an `https://` server (unknown authority, expired): a private CA
+    is trusted with `cartographer connect --ca-file <pem>` (recorded as `server.ca_file`) or
+    `CARTOGRAPHER_CA_FILE` for one run; `doctor` warns when every certificate in that file has
+    expired. Never answer it with `--allow-insecure-http` (query: connect ca-file private CA).
+11. TLS on and the server reported stopped or not checked: the local commands read `/health` on
+    the loopback health listener `tls.health_addr` (default: the public port plus one), since the
+    public address answers clear HTTP with `400`; with `tls.health_addr: off` they cannot see the
+    server (query: tls health_addr health listener).
 
 ## Upgrade
 

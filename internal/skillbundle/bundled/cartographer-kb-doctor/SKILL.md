@@ -92,8 +92,8 @@ Token economy (a doctor session reads a KB, not a page):
 
 ## Tools not in `tools/list`
 
-`concept_merge`, `concept_archive`, `contradiction_report`, `conflict_resolve` and `repair_revert` are
-not advertised by `tools/list`; the server serves them when called by name. A client that calls only
+`concept_merge`, `concept_archive`, `contradiction_report`, `conflict_resolve`, `cross_link_rewrite` and
+`repair_revert` are not advertised by `tools/list`; the server serves them when called by name. A client that calls only
 the tools it lists cannot use them. This is a property of the client, not a server setting (no operator switch
 advertises them, D906), and `kb_status` does not report it: try the call, and when the client answers
 that the tool does not exist or cannot be called, take the route below.
@@ -104,6 +104,7 @@ that the tool does not exist or cannot be called, take the route below.
 | `conflict_resolve` | `concept_patch` the Contradiction: `resolution_status: resolved`, `resolution`, `resolution_date`, a `reason` |
 | `concept_archive` | `concept_patch` the status to `deprecated`/`archived`, `concept_move` it to the archive map (inbound links are rewritten), then drop its index entry with `kb_repair` on `index_lists_retired` (or `index_patch` when the line cites other concepts); move first, or a transient `link_to_retired` shows on the live page |
 | `concept_merge` | no equivalent: take the other option the review item offers (a link from each page to the other saying how they differ); assisted, after the operator's choice, `concept_read` both, `concept_patch` the parent with the satellite's facts, `concept_delete` the satellite and repair the inbound links |
+| `cross_link_rewrite` | no equivalent: a `broken_cross_kb_link` left by a move or transfer in another KB is fixed by editing each link to the new address with `concept_patch` (`[[kb:<kb>/<id>]]`, or `[[<id>]]` when the page is in this KB) |
 | `repair_revert` | no equivalent: report the commit sha to the operator, who runs `cartographer kb repair <kb> --revert <sha>` |
 
 An alternative never weakens a rule: a delegated session never deletes a concept, so without
