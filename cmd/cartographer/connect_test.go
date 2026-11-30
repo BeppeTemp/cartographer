@@ -930,6 +930,44 @@ func TestSlowServerWording(t *testing.T) {
 	}
 }
 
+// An https:// URL dialed at a plain-HTTP server reached it: the probe, the
+// deferral, sync's warning, status and doctor say it speaks HTTP and name the
+// http:// URL, never "unreachable", and connect offers no service install (#2463).
+func TestPlainHTTPServerDialedOverHTTPSIsNotUnreachable(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	serverURL := "https://" + host + "/mcp"
+	state, err := probeServer(connectOptions{ServerURL: serverURL})
+	if state != probeUnreachable || !client.IsPlainHTTP(err) {
+		t.Fatalf("probe = %v, %v", state, err)
+	}
+	if isTransportErr(err) || isRefusedErr(err) {
+		t.Errorf("a plain-HTTP answer counted as a transport failure: %v", err)
+	}
+	if got := deferralReason(err); got != plainHTTPText {
+		t.Errorf("deferral: %q", got)
+	}
+	cfg := &clientconfig.Config{ServerURL: serverURL}
+	doctor := checkServerAt(t.TempDir(), cfg, nil, serverFacts{}, err, "", service.ListenerNone)
+	if len(doctor) != 1 {
+		t.Fatalf("doctor findings = %+v", doctor)
+	}
+	for name, got := range map[string]string{
+		"probe":  probeErrorMessage(state, err),
+		"sync":   slowSyncWarning(err),
+		"status": classifyNetworkError(serverURL, err).Message,
+		"doctor": doctor[0].Message + " " + doctor[0].Fix,
+	} {
+		if strings.Contains(got, "unreachable") || strings.Contains(got, "could not reach") || !strings.Contains(got, "plain HTTP") || !strings.Contains(got, "http://") {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	if got := probeErrorMessage(state, err); !strings.Contains(got, "use http://"+host) {
+		t.Errorf("probe does not name the http:// URL: %q", got)
+	}
+}
+
 // The hint follows the x509 error types, not their wording: the macOS system
 // verifier's untyped "is not trusted" gets it, a wrong name or an expired
 // certificate does not.

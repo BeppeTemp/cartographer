@@ -133,11 +133,32 @@ func unreachableMessage(reqURL string, err error) string {
 }
 
 func unreachableMessageSent(reqURL string, err error, sent bool) string {
+	if IsPlainHTTP(err) {
+		return fmt.Sprintf("%s was answered in plain HTTP: the server speaks HTTP, not HTTPS, on that port; use %s", reqURL, plainHTTPURL(reqURL))
+	}
 	if isSlowRequest(err, sent) {
 		return fmt.Sprintf("%s accepted the request but did not answer in time; "+
 			"the server is up, so look at its log for a KB whose git remote is slow or unreachable", reqURL)
 	}
 	return fmt.Sprintf("could not reach %s", reqURL)
+}
+
+// IsPlainHTTP reports whether err is an https:// request that a plain-HTTP
+// server answered: the server was reached, so it is not "unreachable" (#2463).
+// net/http has no typed error for it, only this text (the tls.RecordHeaderError
+// it replaces is not wrapped).
+func IsPlainHTTP(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "server gave HTTP response to HTTPS client")
+}
+
+// plainHTTPURL names the scheme and host to use instead of reqURL's: the path
+// is the request's (/health, /mcp, ...), not necessarily the configured one.
+func plainHTTPURL(reqURL string) string {
+	u, err := url.Parse(reqURL)
+	if err != nil || u.Host == "" {
+		return "the http:// URL"
+	}
+	return "http://" + u.Host + " instead of https://" + u.Host
 }
 
 // isSlowRequest reports whether err is a server that accepted the request and

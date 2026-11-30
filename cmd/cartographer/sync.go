@@ -1010,6 +1010,8 @@ func slowSyncWarning(healthErr error) string {
 	why := "server unreachable"
 	if isSlowErr(healthErr) {
 		why = slowServerText
+	} else if client.IsPlainHTTP(healthErr) {
+		why = plainHTTPText
 	}
 	return fmt.Sprintf("Warning: MCP entry reconciliation skipped, %s: %v\n", why, healthErr)
 }
