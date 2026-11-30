@@ -292,3 +292,60 @@ func TestDependabotWorkflowsHonourTheFreeze(t *testing.T) {
 		t.Error("dependabot-arm.yml: a failed arm must fail the job, not be swallowed")
 	}
 }
+
+// awkProgram is the single-quoted program of an awk call, which may span lines.
+var awkProgram = regexp.MustCompile(`\bawk\b[^'\n]*'([^']*)'`)
+
+// awkRegexInterval is a regex literal /.../ holding an interval expression {n} or {n,m}.
+var awkRegexInterval = regexp.MustCompile(`/(?:[^/\\\n]|\\.)*\{[0-9]+(?:,[0-9]*)?\}(?:[^/\\\n]|\\.)*/`)
+
+// awkIntervals returns the regex literals of the awk programs in text that use an
+// interval expression.
+func awkIntervals(text string) []string {
+	var found []string
+	for _, m := range awkProgram.FindAllStringSubmatch(text, -1) {
+		found = append(found, awkRegexInterval.FindAllString(m[1], -1)...)
+	}
+	return found
+}
+
+// TRAP pinned here (#2470): mawk 1.3.4, the awk of some Debian and Ubuntu hosts,
+// aborts on an interval expression in a regex ({8}, {2,4}: "REcompile() - panic",
+// exit 100), so an awk program in scripts/ or the workflows spells the repetition out.
+func TestAwkRegexHasNoIntervalExpression(t *testing.T) {
+	root := repoRoot(t)
+	var files []string
+	for _, g := range []string{"scripts/*.sh", ".github/workflows/*.yml"} {
+		m, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(g)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, m...)
+	}
+	if len(files) == 0 {
+		t.Fatal("no script or workflow found")
+	}
+	for _, f := range files {
+		for _, re := range awkIntervals(readFileAbs(t, f)) {
+			rel, _ := filepath.Rel(root, f)
+			t.Errorf("%s: awk regex %s uses an interval expression, which mawk rejects: spell the repetition out", filepath.ToSlash(rel), re)
+		}
+	}
+}
+
+func TestAwkIntervalsCatchesTheShape(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		bad  bool
+	}{
+		{`x=$(awk '$1 ~ /^v[0-9]+-rc\.[0-9]{8}$/ {print $1}' <<<"$r")`, true},
+		{"awk -v a=1 '\n  $0 ~ /^[a-z]{2,4}$/ { n++ }'", true},
+		{`awk '$1 ~ /^v[0-9][0-9]$/ {print $1}'`, false},
+		{`awk 'NR > 1 { print $2 }'`, false},
+		{`grep -E '[0-9]{8}' file`, false},
+	} {
+		if got := len(awkIntervals(c.text)) > 0; got != c.bad {
+			t.Errorf("awkIntervals(%q) found=%v, want %v", c.text, got, c.bad)
+		}
+	}
+}
