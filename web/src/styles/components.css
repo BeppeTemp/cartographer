@@ -4919,10 +4919,198 @@ a.rail__panel { text-decoration: none; }
   opacity: 0.5;
 }
 
-/* The KB map's rows: one per layer, core first (the drawing is a later session). */
-.kbmap__row {
+/* The KB map: one tree per hierarchy (a KB above the KBs that depend on it), then the standalone KBs. */
+/* The hierarchies fill the row, as the standalone grid below does: the two right edges line up. */
+.kbmap__forest {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2, 8px);
-  margin-block: var(--space-2, 8px);
+  gap: var(--space-3);
+  align-items: stretch;
+}
+
+.kbmap__forest > .kbmap__tree {
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.kbmap__tree,
+.kbmap__children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* A hierarchy is a panel of its own, tinted with its hue. */
+.kbmap__tree {
+  padding: var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--kbmap-hue, var(--surface-1)) 6%, var(--surface-0));
+}
+
+.kbmap__children {
+  display: flex;
+  padding-top: var(--space-6);
+  position: relative;
+}
+
+/* Connectors: a vertical from the parent, a horizontal across the children, a vertical into each child. */
+.kbmap__children::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: var(--space-3);
+  border-left: 1px solid color-mix(in srgb, var(--kbmap-hue, var(--border-strong)) 70%, transparent);
+}
+
+.kbmap__node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  padding-inline: var(--space-2);
+}
+
+/* Every card in a tree has the same width, so a parent does not stretch over its children. */
+.kbmap__node > .kbmap__card {
+  width: 220px;
+}
+
+.kbmap__children > .kbmap__node::before {
+  content: "";
+  position: absolute;
+  top: calc(-1 * var(--space-3));
+  height: var(--space-3);
+  left: 50%;
+  border-left: 1px solid color-mix(in srgb, var(--kbmap-hue, var(--border-strong)) 70%, transparent);
+}
+
+.kbmap__children > .kbmap__node::after {
+  content: "";
+  position: absolute;
+  top: calc(-1 * var(--space-3));
+  left: 0;
+  right: 0;
+  border-top: 1px solid color-mix(in srgb, var(--kbmap-hue, var(--border-strong)) 70%, transparent);
+}
+
+.kbmap__children > .kbmap__node:first-child::after {
+  left: 50%;
+}
+
+.kbmap__children > .kbmap__node:last-child::after {
+  right: 50%;
+}
+
+.kbmap__children > .kbmap__node:only-child::after {
+  display: none;
+}
+
+.kbmap__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-auto-rows: 1fr;
+  gap: var(--space-3);
+}
+
+.kbmap__grid > div > .kbmap__card {
+  height: 100%;
+}
+
+.kbmap__card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 180px;
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--kbmap-hue, var(--border-strong));
+  border-radius: var(--radius-card);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition: border-color var(--motion-quick, 120ms), transform var(--motion-quick, 120ms);
+}
+
+.kbmap__card:hover {
+  transform: translateY(-1px);
+}
+
+.kbmap__card[data-root="true"] {
+  background: var(--surface-2);
+}
+
+.kbmap__card[data-root="true"] .kbmap__name {
+  font-size: var(--text-md);
+}
+
+/* The week's commits, on a log scale against the busiest KB: which KBs are alive. */
+.kbmap__bar {
+  display: block;
+  width: 100%;
+  height: 3px;
+  margin-top: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.kbmap__pulse {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.kbmap__findings {
+  color: var(--sev-warning);
+}
+
+.kbmap__bar > span {
+  display: block;
+  height: 100%;
+  background: var(--kbmap-hue, var(--text-muted));
+  opacity: 0.8;
+}
+
+.kbmap__card:hover,
+.kbmap__card:focus-visible {
+  border-color: var(--kbmap-hue, var(--accent));
+}
+
+.kbmap__card[data-ready="false"] {
+  opacity: 0.6;
+}
+
+.kbmap__name {
+  font-weight: 600;
+  font-size: var(--text-base);
+}
+
+.kbmap__meta {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.kbmap__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.kbmap__chip {
+  font-size: var(--text-xs);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-secondary);
 }
