@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
@@ -362,7 +364,33 @@ func TestSharedInstructionsFile_FailedDryApplyFailsClosed(t *testing.T) {
 		}
 		return applyPlan{projected: m, opts: provisioning.ApplyOptions{Provider: configurator.Provider(p.Provider), BaseDir: p.BaseDir, Scope: p.Scope}}
 	}
-	if got := sharedInstructions([]syncProjection{e.claude, e.codex}, nil, plan); len(got) != 0 {
+	var stderr bytes.Buffer
+	if got := sharedInstructions([]syncProjection{e.claude, e.codex}, nil, plan, &stderr); len(got) != 0 {
 		t.Errorf("merge computed despite a failed sharer: %v", got)
+	}
+	// Not silent (#2452): one warning, naming the file.
+	if w := stderr.String(); strings.Count(w, "warning:") != 1 || !strings.Contains(w, "AGENTS.md") {
+		t.Errorf("want one warning naming AGENTS.md, got %q", w)
+	}
+}
+
+// status judges each sharer of one file without the merged content (#2452): a
+// sync leaves it in sync, nothing pending and nothing diverged on disk.
+func TestSharedInstructionsFile_StatusInSyncAfterSync(t *testing.T) {
+	e := newSharedLinkEnv(t, true)
+	ps := []syncProjection{e.claude, e.codex}
+	e.sync(t, ps...)
+	lock, err := provisioning.ReadLockFile(lockFilePath(e.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sp := range ps {
+		_, d, diverged, reasons := workspaceProviderDiff(&clientconfig.Config{}, []syncProjection{sp}, e.manifests, nil, lock, e.dir)
+		if !d.InSync || len(d.Added)+len(d.Updated)+len(d.Removed) > 0 || len(reasons) > 0 {
+			t.Errorf("%s: status reports drift after a sync: %+v %v", sp.Provider, d, reasons)
+		}
+		if len(diverged) > 0 {
+			t.Errorf("%s: diverged on disk after a sync: %+v", sp.Provider, diverged)
+		}
 	}
 }
