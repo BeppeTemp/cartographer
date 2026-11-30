@@ -278,6 +278,30 @@ export async function fetchLint(kb: string, signal?: AbortSignal): Promise<LintR
   return report;
 }
 
+/**
+ * The KB map's per-card summary: the lint findings and the page changes of the
+ * last week the caller can see. Page changes, not commits: the commit count is a
+ * whole-KB figure a partial reader gets as 0, the per-day changes are filtered
+ * for it. Each half is kept when the other fails (undefined when it did).
+ */
+export async function fetchKBPulse(
+  kb: string,
+  signal?: AbortSignal,
+): Promise<{ findings?: number; changes?: number }> {
+  const base = `/kbs/${encodeURIComponent(kb)}`;
+  const [lint, changes] = await Promise.allSettled([
+    get<LintReport>(`${base}/lint?limit=1`, signal),
+    get<ChangesResponse>(`${base}/changes?since=7d&limit=1`, signal),
+  ]);
+  return {
+    findings: lint.status === "fulfilled" ? lint.value.count : undefined,
+    changes:
+      changes.status === "fulfilled"
+        ? Object.values(changes.value.changes_by_day ?? {}).reduce((sum, d) => sum + d.work, 0)
+        : undefined,
+  };
+}
+
 /** includeArchived asks for archived pages too; a search leaves them out by default (D820). */
 export function fetchSearch(
   kb: string,

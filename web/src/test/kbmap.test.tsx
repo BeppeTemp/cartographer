@@ -20,15 +20,29 @@ const map: KBMapData = {
   truncated: false,
 };
 
-/** The default stub, with two KBs and (optionally) a KB map answered. */
-function stub(kbMap: KBMapData | null, kbs = true) {
+/** A KB's stubbed findings and week of page changes; `fail` makes its lint answer 500. */
+type Pulse = Record<string, { findings: number; changes: number; fail?: boolean }>;
+
+/** The default stub, with two KBs, (optionally) a KB map answered, and each KB's findings and week of page changes. */
+function stub(kbMap: KBMapData | null, kbs = true, pulse: Pulse = {}) {
   const fetchMock = stubApi();
   const base = fetchMock.getMockImplementation()!;
   fetchMock.mockImplementation(async (url: string) => {
     if (kbs && url.endsWith("/kbs")) return twoKBs();
     if (kbMap && url.endsWith("/kb-map")) return json(kbMap);
+    const kb = /\/kbs\/([^/]+)\/(lint|changes)\?/.exec(url);
+    const p = kb ? pulse[decodeURIComponent(kb[1] ?? "")] : undefined;
+    if (kb && p) {
+      if (kb[2] === "lint") {
+        return p.fail ? json({ error: "lint: run" }, 500) : json({ findings: [], count: p.findings, by_check: {} });
+      }
+      // commit_count stays 0, as the server answers a partial reader: the card counts page changes.
+      const byDay = p.changes > 0 ? { "2026-01-02": { work: p.changes - 1 }, "2026-01-03": { work: 1, upkeep: 4 } } : undefined;
+      return json({ since: "7d", commit_count: 0, concepts: [], changes_by_day: byDay });
+    }
     return base(url);
   });
+  return fetchMock;
 }
 
 function open(search: string) {
@@ -61,28 +75,111 @@ describe("KBMap", () => {
     expect(list).toHaveTextContent("kb-a: the relations could not be read");
   });
 
-  it("draws a node per KB in rows by layer, the layers behind their toggles, and a click opens that KB", async () => {
+  it("draws a hierarchy per root KB with its dependents under it, the rest standalone, and a click opens that KB", async () => {
     open("?kb=core-kb&panel=kbmap");
-    stub(map);
+    stub(
+      { ...map, nodes: [...map.nodes, { name: "work-kb", ready: true, layer: 0 }] },
+      true,
+      { "core-kb": { findings: 2, changes: 5 }, "kb-a": { findings: 0, changes: 0 } },
+    );
     const user = userEvent.setup();
     render(<App />);
-    const core = await screen.findByRole("group", { name: "Layer 0" });
-    expect(within(core).getByRole("button", { name: "core-kb" })).toBeInTheDocument();
-    expect(within(screen.getByRole("group", { name: "Layer 1" })).getByRole("button", { name: "kb-a" })).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Relations" })).toHaveTextContent("kb-a → core-kb");
+    const tree = await screen.findByRole("list", { name: "Hierarchy of core-kb" });
+    const root = within(tree).getByRole("button", { name: /^core-kb/ });
+    // The dependent sits in the root's children, below it.
+    const child = within(tree).getByRole("button", { name: /^kb-a/ });
+    expect(root.closest("li")?.querySelector(".kbmap__children")).toContainElement(child);
+    expect(child).toHaveTextContent("→ core-kb · 3");
+    const standalone = screen.getByRole("region", { name: /^Standalone/ });
+    expect(within(standalone).getByRole("button", { name: /^work-kb/ })).toBeInTheDocument();
+    expect(within(standalone).queryByRole("button", { name: /^core-kb/ })).toBeNull();
     expect(screen.getByRole("list", { name: "Cross-KB links" })).toHaveTextContent("kb-a → core-kb (3)");
+    expect(screen.queryByRole("checkbox")).toBeNull();
 
-    await user.click(screen.getByRole("checkbox", { name: "Relations" }));
-    expect(screen.queryByRole("list", { name: "Relations" })).toBeNull();
-    expect(screen.getByRole("list", { name: "Cross-KB links" })).toBeInTheDocument();
-    await user.click(screen.getByRole("checkbox", { name: "Cross-KB links" }));
-    expect(screen.queryByRole("list", { name: "Cross-KB links" })).toBeNull();
+    // Each card says how its week went once the KB's lint and changes answer.
+    await waitFor(() => expect(root).toHaveTextContent("5 page changes this week"));
+    expect(root).toHaveTextContent("2 findings");
+    await waitFor(() => expect(child).toHaveTextContent("quiet this week"));
+    expect(child).not.toHaveTextContent("finding");
 
     // Opening a KB leaves the map for that KB's atlas: the state of the map is not kept.
-    await user.click(within(screen.getByRole("group", { name: "Layer 1" })).getByRole("button", { name: "kb-a" }));
+    await user.click(child);
     expect(window.location.search).toContain("kb=kb-a");
     expect(window.location.search).not.toContain("panel=");
-    await waitFor(() => expect(screen.queryByRole("group", { name: "Layer 0" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Hierarchy of core-kb" })).toBeNull());
+  });
+
+  it("keeps the week of a KB whose lint fails", async () => {
+    open("?kb=core-kb&panel=kbmap");
+    stub(map, true, { "core-kb": { findings: 0, changes: 3, fail: true }, "kb-a": { findings: 0, changes: 0 } });
+    render(<App />);
+    const tree = await screen.findByRole("list", { name: "Hierarchy of core-kb" });
+    const root = within(tree).getByRole("button", { name: /^core-kb/ });
+    await waitFor(() => expect(root).toHaveTextContent("3 page changes this week"));
+    expect(root).not.toHaveTextContent("finding");
+  });
+
+  it("draws a chain deeper than eight KBs whole", async () => {
+    open("?kb=core-kb&panel=kbmap");
+    const names = Array.from({ length: 11 }, (_, i) => `kb-${String.fromCharCode(97 + i)}`);
+    stub({
+      nodes: names.map((name, i) => ({ name, ready: true, layer: i })),
+      relations: names.slice(1).map((name, i) => ({ from: name, to: names[i]! })),
+      links: [],
+      truncated: false,
+    });
+    render(<App />);
+    const tree = await screen.findByRole("list", { name: "Hierarchy of kb-a" });
+    expect(within(tree).getByRole("button", { name: /^kb-k/ })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /^Standalone/ })).toBeNull();
+  });
+
+  it("places a KB with two parents once, under the first, naming the other", async () => {
+    open("?kb=core-kb&panel=kbmap");
+    stub({
+      nodes: [
+        { name: "core-kb", ready: true, layer: 0 },
+        { name: "kb-a", ready: true, layer: 0 },
+        { name: "work-kb", ready: true, layer: 1 },
+      ],
+      relations: [
+        { from: "work-kb", to: "kb-a" },
+        { from: "work-kb", to: "core-kb" },
+      ],
+      links: [],
+      truncated: false,
+    });
+    render(<App />);
+    const tree = await screen.findByRole("list", { name: "Hierarchy of core-kb" });
+    expect(within(tree).getByRole("button", { name: /^work-kb/ })).toHaveTextContent("also depends on kb-a");
+    expect(screen.getAllByRole("button", { name: /^work-kb/ })).toHaveLength(1);
+    // The other parent is a root too, never standalone, and names the dependent drawn elsewhere.
+    const other = screen.getByRole("list", { name: "Hierarchy of kb-a" });
+    expect(within(other).getByRole("button", { name: /^kb-a/ })).toHaveTextContent("needed by work-kb");
+    expect(screen.queryByRole("region", { name: /^Standalone/ })).toBeNull();
+    // No cross link: no list for them.
+    expect(screen.queryByRole("list", { name: "Cross-KB links" })).toBeNull();
+  });
+
+  it("lists the KBs of a cycle as standalone instead of dropping them", async () => {
+    open("?kb=core-kb&panel=kbmap");
+    stub({
+      nodes: [
+        { name: "core-kb", ready: true, layer: 0 },
+        { name: "kb-a", ready: true, layer: 0 },
+      ],
+      relations: [
+        { from: "kb-a", to: "core-kb" },
+        { from: "core-kb", to: "kb-a" },
+      ],
+      links: [],
+      truncated: false,
+    });
+    render(<App />);
+    const standalone = await screen.findByRole("region", { name: /^Standalone/ });
+    expect(within(standalone).getByRole("button", { name: /^core-kb/ })).toBeInTheDocument();
+    expect(within(standalone).getByRole("button", { name: /^kb-a/ })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /^Hierarchies/ })).toBeNull();
   });
 });
 
@@ -132,7 +229,7 @@ describe("a link to the KB map where there is nothing to map", () => {
     stub(null); // two KBs, /kb-map answers 404
     render(<App />);
     await waitFor(() => expect(window.location.search).not.toContain("panel=kbmap"));
-    expect(screen.queryByRole("group", { name: "Layer 0" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Hierarchy of core-kb" })).toBeNull();
   });
 
   it("asks for the map once when the app's probe is fresh", async () => {
@@ -145,7 +242,7 @@ describe("a link to the KB map where there is nothing to map", () => {
       return base(url);
     });
     render(<App />);
-    await screen.findByRole("group", { name: "Layer 0" });
+    await screen.findByRole("list", { name: "Hierarchy of core-kb" });
     expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/kb-map"))).toHaveLength(1);
   });
 });
@@ -204,7 +301,7 @@ describe("the KB map after a token change", () => {
     releaseAlice();
     await new Promise((resolve) => setTimeout(resolve, 20));
     await user.click(await screen.findByRole("button", { name: "KB map" }));
-    await screen.findByRole("group", { name: "Layer 1" });
+    await within(await screen.findByRole("region", { name: /^Standalone/ })).findByRole("button", { name: /^kb-a/ });
     expect(screen.queryByText("alice-only")).toBeNull();
     expect(mapCalls("bob")).toBeGreaterThanOrEqual(1);
   });

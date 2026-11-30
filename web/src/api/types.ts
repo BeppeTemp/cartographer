@@ -415,6 +415,8 @@ export interface ConceptChange {
 export interface ChangesResponse {
   since: string;
   commit_count: number;
+  /** Per UTC day, the concept changes the caller can see: `work` and, when present, `upkeep`. */
+  changes_by_day?: Record<string, { work: number; upkeep?: number }>;
   truncated?: boolean;
   concepts: ConceptChange[];
 }

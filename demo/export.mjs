@@ -86,6 +86,9 @@ await api(`${k}/lint?limit=5000`);
 for (const since of ["1d", "7d", "30d", "90d", "365d", "36500d"]) {
   await api(`${k}/changes?since=${q(since)}&limit=500`);
 }
+// The KB map's per-card summary (web/src/api/client.ts fetchKBPulse).
+await api(`${k}/lint?limit=1`);
+await api(`${k}/changes?since=7d&limit=1`);
 // Work (web/src/api/client.ts fetchWork): the static keys include the query string.
 await api(`${k}/work?limit=200&fields=contradiction_kind`);
 for (const p of ["maintenance/summary", "maintenance/review", "checks", "revision", "births", "status", "components", "surveyor-history", "feeds", "secrets", "placeholders", "maps", "journal", "sources?status=pending&limit=500", "sources?status=*&limit=500", "services", "retired"]) {

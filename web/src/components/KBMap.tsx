@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { ApiError, fetchKBMap } from "../api/client";
+import { useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import { ApiError, fetchKBMap, fetchKBPulse } from "../api/client";
 import { currentSource, pollIntervalMs } from "../api/static";
 import type { KBMap as KBMapData } from "../api/types";
 import { Page, PageHeader, PageSection } from "./Page";
@@ -32,8 +32,23 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
   const [map, setMap] = useState<KBMapData | null>(initial?.map ?? null);
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
-  const [showRelations, setShowRelations] = useState(true);
-  const [showLinks, setShowLinks] = useState(true);
+  const [pulse, setPulse] = useState<Record<string, { findings?: number; changes?: number }>>({});
+
+  // Each KB's findings and week of commits, read once per set of KBs: a summary, not a live counter.
+  const names = map?.nodes.filter((n) => n.ready).map((n) => n.name).join(",") ?? "";
+  useEffect(() => {
+    const current = names ? names.split(",") : [];
+    // A KB gone from the set (unmounted, not ready) loses its figures: they must not scale the others.
+    setPulse((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => current.includes(k))));
+    if (!names) return;
+    const controller = new AbortController();
+    for (const name of current) {
+      fetchKBPulse(name, controller.signal)
+        .then((p) => setPulse((prev) => ({ ...prev, [name]: p })))
+        .catch(() => undefined);
+    }
+    return () => controller.abort();
+  }, [names]);
 
   // The answer carries an ETag, so a poll that finds nothing new is a 304.
   useEffect(() => {
@@ -76,9 +91,110 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
     return <EmptyState title="No Knowledge Base is visible" detail="Nothing is mounted that your token can read." />;
   }
 
-  const layers = new Map<number, string[]>();
-  for (const node of map.nodes) layers.set(node.layer, [...(layers.get(node.layer) ?? []), node.name]);
-  const rows = [...layers.entries()].sort((a, b) => a[0] - b[0]);
+  const byName = new Map(map.nodes.map((n) => [n.name, n]));
+  // Children of each KB: the KBs that depend on it. A KB with several parents is
+  // drawn under the first one and names the others.
+  const parentsOf = new Map<string, string[]>();
+  for (const r of map.relations) parentsOf.set(r.from, [...(parentsOf.get(r.from) ?? []), r.to]);
+  const childrenOf = new Map<string, string[]>();
+  for (const [child, parents] of parentsOf) {
+    const first = [...parents].sort()[0] ?? "";
+    childrenOf.set(first, [...(childrenOf.get(first) ?? []), child].sort());
+  }
+  // A root is a KB that others depend on and that depends on none, even when each of
+  // its dependents is drawn under another parent.
+  const dependentsOf = new Map<string, string[]>();
+  for (const r of map.relations) dependentsOf.set(r.to, [...(dependentsOf.get(r.to) ?? []), r.from]);
+  const roots = map.nodes
+    .filter((n) => !parentsOf.has(n.name) && dependentsOf.has(n.name))
+    .map((n) => n.name)
+    .sort();
+  // A KB no tree reaches (a cycle of relations) is listed as standalone, never dropped.
+  const reached = new Set<string>();
+  const walk = (name: string) => {
+    if (reached.has(name)) return;
+    reached.add(name);
+    for (const k of childrenOf.get(name) ?? []) walk(k);
+  };
+  roots.forEach(walk);
+  const standalone = map.nodes
+    .filter((n) => !reached.has(n.name))
+    .map((n) => n.name)
+    .sort();
+  // One hue per hierarchy, shared by the root and every KB under it; a standalone KB is neutral.
+  const family = new Map<string, number>();
+  roots.forEach((root, i) => {
+    const paint = (name: string) => {
+      if (family.has(name)) return;
+      family.set(name, (i % 12) + 1);
+      for (const k of childrenOf.get(name) ?? []) paint(k);
+    };
+    paint(root);
+  });
+  // The week's page changes, against the busiest KB on a log scale: which KBs are alive right now.
+  const maxChanges = Math.max(1, ...Object.values(pulse).map((p) => p.changes ?? 0));
+  const share = (n?: number) => Math.round((100 * Math.log1p(n ?? 0)) / Math.log1p(maxChanges));
+  const linksFrom = new Map<string, KBMapData["links"]>();
+  for (const l of map.links) linksFrom.set(l.from, [...(linksFrom.get(l.from) ?? []), l]);
+
+  const card = (name: string) => {
+    const node = byName.get(name);
+    const others = (parentsOf.get(name) ?? []).slice().sort().slice(1);
+    // Dependents drawn under another parent: named here, so the relation is not lost.
+    const drawn = new Set(childrenOf.get(name) ?? []);
+    const elsewhere = (dependentsOf.get(name) ?? []).filter((d) => !drawn.has(d)).sort();
+    const out = linksFrom.get(name) ?? [];
+    return (
+      <button
+        type="button"
+        className="kbmap__card"
+        data-ready={node?.ready === false ? "false" : undefined}
+        data-root={childrenOf.has(name) && !parentsOf.has(name) ? "true" : undefined}
+        style={family.has(name) ? ({ "--kbmap-hue": `var(--hue-${family.get(name)})` } as CSSProperties) : undefined}
+        onClick={() => onOpenKB(name)}
+      >
+        <span className="kbmap__name">{name}</span>
+        <span className="kbmap__meta">
+          {node?.concepts_total !== undefined ? `${node.concepts_total} pages` : ""}
+          {node?.ready === false ? " · loading" : ""}
+        </span>
+        {pulse[name]?.changes !== undefined && (
+          <span className="kbmap__bar" title={`${pulse[name].changes} page changes in the last 7 days`} aria-hidden="true">
+            <span style={{ width: `${share(pulse[name].changes)}%` }} />
+          </span>
+        )}
+        {pulse[name] && (
+          <span className="kbmap__pulse">
+            {pulse[name].changes !== undefined && (
+              <span>{pulse[name].changes === 0 ? "quiet this week" : `${pulse[name].changes} page changes this week`}</span>
+            )}
+            {(pulse[name].findings ?? 0) > 0 && (
+              <span className="kbmap__findings">{`${pulse[name].findings} finding${pulse[name].findings === 1 ? "" : "s"}`}</span>
+            )}
+          </span>
+        )}
+        {elsewhere.length > 0 && <span className="kbmap__meta">{`needed by ${elsewhere.join(", ")}`}</span>}
+        {others.length > 0 && <span className="kbmap__meta">{`also depends on ${others.join(", ")}`}</span>}
+        {out.length > 0 && (
+          <span className="kbmap__links">
+            {out.map((l) => (
+              <span key={l.to} className="kbmap__chip">{`→ ${l.to} · ${l.count}`}</span>
+            ))}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  const tree = (name: string, depth: number): ReactElement => {
+    const kids = childrenOf.get(name) ?? [];
+    return (
+      <li key={name} className="kbmap__node">
+        {card(name)}
+        {kids.length > 0 && <ul className="kbmap__children">{kids.map((k) => tree(k, depth + 1))}</ul>}
+      </li>
+    );
+  };
 
   return (
     <Page label="KB map">
@@ -87,17 +203,31 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
         title={`${map.nodes.length} Knowledge Bases`}
         subtitle={map.truncated ? "The link counts are a lower bound: the server stopped counting." : undefined}
       />
-      <PageSection title="Knowledge Bases" id="kbmap-layers">
-        {rows.map(([layer, names]) => (
-          <div key={layer} role="group" aria-label={`Layer ${layer}`} className="kbmap__row">
-            {names.map((name) => (
-              <button key={name} type="button" className="button" onClick={() => onOpenKB(name)}>
-                {name}
-              </button>
+      {roots.length > 0 && (
+        <PageSection title="Hierarchies" id="kbmap-trees" count={roots.length}>
+          <div className="kbmap__forest">
+            {roots.map((root) => (
+              <ul
+                key={root}
+                className="kbmap__tree"
+                aria-label={`Hierarchy of ${root}`}
+                style={{ "--kbmap-hue": `var(--hue-${family.get(root)})` } as CSSProperties}
+              >
+                {tree(root, 0)}
+              </ul>
             ))}
           </div>
-        ))}
-      </PageSection>
+        </PageSection>
+      )}
+      {standalone.length > 0 && (
+        <PageSection title="Standalone" id="kbmap-standalone" count={standalone.length}>
+          <div className="kbmap__grid">
+            {standalone.map((name) => (
+              <div key={name}>{card(name)}</div>
+            ))}
+          </div>
+        </PageSection>
+      )}
       {map.nodes.some((n) => n.relations_unavailable) && (
         <PageSection title="Relations unavailable" id="kbmap-unavailable">
           <ul aria-label="Relations unavailable">
@@ -109,26 +239,7 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
           </ul>
         </PageSection>
       )}
-      <PageSection title="Layers" id="kbmap-toggles">
-        <label>
-          <input type="checkbox" checked={showRelations} onChange={(e) => setShowRelations(e.target.checked)} />
-          Relations
-        </label>
-        <label>
-          <input type="checkbox" checked={showLinks} onChange={(e) => setShowLinks(e.target.checked)} />
-          Cross-KB links
-        </label>
-      </PageSection>
-      {showRelations && (
-        <PageSection title="Relations" id="kbmap-relations" count={map.relations.length}>
-          <ul aria-label="Relations">
-            {map.relations.map((r) => (
-              <li key={`${r.from}>${r.to}`}>{`${r.from} → ${r.to}`}</li>
-            ))}
-          </ul>
-        </PageSection>
-      )}
-      {showLinks && (
+      {map.links.length > 0 && (
         <PageSection title="Cross-KB links" id="kbmap-links" count={map.links.length}>
           <ul aria-label="Cross-KB links">
             {map.links.map((l) => (
