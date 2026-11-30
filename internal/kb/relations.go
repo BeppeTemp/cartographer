@@ -140,21 +140,62 @@ func (s Settings) Relations() []Relation { return append([]Relation(nil), s.rela
 // that does not parse, or a malformed item, yields the well-formed items (the
 // finding is reported by settings_findings).
 func (k *KB) RelationsAt(ref string) ([]Relation, error) {
+	rels, _, err := k.relationsAndFindingsAt(ref)
+	return rels, err
+}
+
+// relationsAndFindingsAt is RelationsAt that also returns the findings of the
+// depends_on items it left out, worded as settings_findings prints them: they
+// come from the same read as the relations, not from the working copy (#2465).
+func (k *KB) relationsAndFindingsAt(ref string) ([]Relation, []string, error) {
 	relationsGitReads.Add(1)
 	text, exists, err := gitx.ShowFileIfExists(k.Root, ref, SettingsFile)
 	if err != nil {
 		// The raw git output can carry absolute server paths: it goes to the log only.
 		fmt.Fprintf(os.Stderr, "cartographer: read %s on %s: %v\n", SettingsFile, ref, err)
-		return nil, fmt.Errorf("could not read %s on %s: git did not answer (details in the server log)", SettingsFile, ref)
+		return nil, nil, fmt.Errorf("could not read %s on %s: git did not answer (details in the server log)", SettingsFile, ref)
 	}
 	if !exists {
-		return nil, nil
+		return nil, nil, nil
 	}
-	s, _, perr := ParseSettings([]byte(text))
+	s, bad, perr := ParseSettings([]byte(text))
 	if perr != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return s.Relations(), nil
+	var findings []string
+	for _, m := range bad {
+		if f := m.String(); isRelationsFinding(f) {
+			findings = append(findings, f)
+		}
+	}
+	return s.Relations(), findings, nil
+}
+
+// isRelationsFinding reports whether a settings finding is about depends_on:
+// SettingsMalformed.String starts it with the key, bare or indexed.
+func isRelationsFinding(f string) bool {
+	return strings.HasPrefix(f, relationsKey+":") || strings.HasPrefix(f, relationsKey+"[")
+}
+
+// SettingsFindings is SettingsInfo().Findings for kb_status, with the findings
+// of depends_on taken from the read Relations memoizes (the remote's default
+// branch) in place of the working copy's: a malformed item committed there is
+// reported as soon as the relations see the commit, without a restart (#2465).
+// While that read fails (before the first sync, git not answering) the working
+// copy's depends_on findings are kept.
+func (k *KB) SettingsFindings() []string {
+	wc := k.SettingsInfo().Findings
+	_, relFindings, err := k.relationsMemoized()
+	if err != nil {
+		return wc
+	}
+	var out []string
+	for _, f := range wc {
+		if !isRelationsFinding(f) {
+			out = append(out, f)
+		}
+	}
+	return append(out, relFindings...)
 }
 
 // relationsMaxAge is how long Relations and NormalizedOrigin answer from memory
@@ -176,6 +217,7 @@ type relationsMemo struct {
 	ref       string // ref the memo was read on
 	sha       string // its commit
 	rels      []Relation
+	findings  []string // the depends_on findings of the same read
 	have      bool
 	checkedAt time.Time // last time ref/sha were confirmed
 	// origin
@@ -235,36 +277,42 @@ func (k *KB) relationsRef() (string, error) {
 // on the ref's commit: within relationsMaxAge it is an in-memory read, after
 // it one rev-parse confirms the commit did not move. An error is never kept.
 func (k *KB) Relations() ([]Relation, error) {
+	rels, _, err := k.relationsMemoized()
+	return rels, err
+}
+
+// relationsMemoized is Relations with the depends_on findings of the same read.
+func (k *KB) relationsMemoized() ([]Relation, []string, error) {
 	m := &k.relMemo
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
 	if m.have && now.Sub(m.checkedAt) < relationsMaxAge {
-		return append([]Relation(nil), m.rels...), nil
+		return append([]Relation(nil), m.rels...), append([]string(nil), m.findings...), nil
 	}
 	ref, err := k.relationsRef()
 	if err != nil {
 		m.have = false
-		return nil, err
+		return nil, nil, err
 	}
 	relationsGitReads.Add(1)
 	sha, err := gitx.HeadSHAAt(k.Root, ref)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: resolve %s: %v\n", ref, err)
 		m.have = false
-		return nil, fmt.Errorf("could not read %s on %s: git did not answer (details in the server log)", SettingsFile, ref)
+		return nil, nil, fmt.Errorf("could not read %s on %s: git did not answer (details in the server log)", SettingsFile, ref)
 	}
 	if m.have && m.ref == ref && m.sha == sha {
 		m.checkedAt = now
-		return append([]Relation(nil), m.rels...), nil
+		return append([]Relation(nil), m.rels...), append([]string(nil), m.findings...), nil
 	}
-	rels, err := k.RelationsAt(sha)
+	rels, findings, err := k.relationsAndFindingsAt(sha)
 	if err != nil {
 		m.have = false
-		return nil, err
+		return nil, nil, err
 	}
-	m.have, m.rels, m.ref, m.sha, m.checkedAt = true, rels, ref, sha, now
-	return append([]Relation(nil), rels...), nil
+	m.have, m.rels, m.findings, m.ref, m.sha, m.checkedAt = true, rels, findings, ref, sha, now
+	return append([]Relation(nil), rels...), append([]string(nil), findings...), nil
 }
 
 // NormalizedOrigin is NormalizedOriginErr for a display: a failure to read the
