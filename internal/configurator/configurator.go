@@ -360,6 +360,19 @@ func Apply(results []*EmitResult, baseDir string, dryRun bool) ([]string, error)
 					return written, fmt.Errorf("existing file %s is not valid TOML: %w — fix or delete it manually", fullPath, synErr)
 				}
 			}
+			// Codex's rewrite can leave one marker of the block alone, far from
+			// its table: that line goes, and the adoption below takes the table
+			// by its key (D2474).
+			if r.Provider == ProviderCodex {
+				repaired, err := RepairCodexLoneMarker(absoluteBaseDir, fullPath, codexMCPBlockBegin, codexMCPBlockEnd)
+				if err != nil {
+					return written, fmt.Errorf("reconcile %s: %w", fullPath, err)
+				}
+				if repaired {
+					r.Warnings = append(r.Warnings,
+						"codex: removed a lone Cartographer MCP marker line left by Codex's own config.toml rewrite")
+				}
+			}
 			// A corrupted block is refused before the reconcile steps below edit
 			// the file around it: blocktext.Write would refuse it anyway (#1502).
 			if err := blocktext.CheckFile(fullPath, codexMCPBlockBegin, codexMCPBlockEnd); err != nil {

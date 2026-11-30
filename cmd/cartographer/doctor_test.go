@@ -1429,3 +1429,34 @@ func TestRunDoctor_CorruptedMCPMarkerBlock(t *testing.T) {
 		t.Fatalf("want one error naming %s as corrupted, got %+v", path, f)
 	}
 }
+
+// #2453: a KB-sourced server's own block is checked too. A doubled marker is an
+// error with the hand fix; a lone one, the shape Codex's rewrite leaves, is a
+// warning that sync repairs it.
+func TestRunDoctor_CorruptedPerNameMCPMarkerBlock(t *testing.T) {
+	doctorStubs(t, []string{"codex"}, false)
+	dir := doctorFixture(t, "codex")
+	path := filepath.Join(dir, ".codex", "config.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := "[projects.\"/home/user/a\"]\n# cartographer:mcp:lone:end\n" +
+		"# cartographer:mcp:twice:begin\n# cartographer:mcp:twice:begin\n# cartographer:mcp:twice:end\n"
+	if err := os.WriteFile(path, append(data, []byte(extra)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := findingsFor(runDoctor(dir, ""), "mcp-entries")
+	if len(f) != 2 {
+		t.Fatalf("want two findings, got %+v", f)
+	}
+	if !strings.Contains(f[0].Message, "lone") { // the report sorts by severity
+		f[0], f[1] = f[1], f[0]
+	}
+	if f[0].Severity != doctorWarning || !strings.Contains(f[0].Message, "cartographer:mcp:lone") || !strings.Contains(f[0].Fix, "cartographer sync") {
+		t.Errorf("lone block finding = %+v", f[0])
+	}
+	if f[1].Severity != doctorError || !strings.Contains(f[1].Message, "cartographer:mcp:twice marker block is corrupted") || !strings.Contains(f[1].Fix, "by hand") {
+		t.Errorf("doubled block finding = %+v", f[1])
+	}
+}

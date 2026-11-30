@@ -413,3 +413,52 @@ func TestRemove_RewritesAListedLeafLinkInsteadOfRemovingIt(t *testing.T) {
 		t.Errorf("target = %q, %v", b, err)
 	}
 }
+
+// LoneMarker finds the one marker line a block is down to, and nothing for any
+// other shape (D-new-codex-orphan-marker-repair).
+func TestLoneMarker(t *testing.T) {
+	const b, e = "# x:begin — display", "# x:end"
+	cases := map[string]struct {
+		content string
+		want    string // the line found, "" for none
+	}{
+		"lone end":        {"[a]\nk = 1\n# x:end\n[b]\n", "# x:end\n"},
+		"lone begin":      {"# x:begin — old text\r\n[a]\n", "# x:begin — old text\r\n"},
+		"lone end no eol": {"[a]\n# x:end", "# x:end"},
+		"sound":           {b + "\n[a]\n" + e + "\n", ""},
+		"absent":          {"[a]\n", ""},
+		"two ends":        {e + "\n" + e + "\n", ""},
+		"end then begin":  {e + "\n" + b + "\n", ""},
+		"quoted":          {"k = \"# x:end\"\n", ""},
+		"longer id":       {"# x:beginner:begin\n# x:end\n", "# x:end\n"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			start, stop, ok := blocktext.LoneMarker(c.content, b, e)
+			got := ""
+			if ok {
+				got = c.content[start:stop]
+			}
+			if got != c.want {
+				t.Errorf("LoneMarker = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// The locator only finds a lone marker: Write itself still refuses the file, so
+// every writer but the Codex one keeps D1550's refusal.
+func TestWrite_ALoneMarkerIsStillRefused(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	orig := "notes\n# x:end\nmore\n"
+	if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := blocktext.Write(dir, path, "# x:begin", "# x:end", "body"); !errors.Is(err, blocktext.ErrCorruptedBlock) {
+		t.Fatalf("Write = %v, want ErrCorruptedBlock", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != orig {
+		t.Errorf("file changed: %q", b)
+	}
+}
