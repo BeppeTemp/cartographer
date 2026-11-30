@@ -1761,7 +1761,7 @@ nothing. It is read-only: work changes through the agents' write tools. The pend
 review list are each optional: without one (a caller that cannot see the whole KB has no `kb_status`) the board
 shows the rest. Above the board a strip lists, read-only, the live `cartographer surveyor` processes that declared the KB
 (perimeter and state, last run, one bar per model profile with `spent / limit` and its tier, when it was last seen,
-its next window; `GET /api/ui/v1/kbs/<kb>/Surveyors`), then the Sources whose last poll failed (title, shape, the error,
+its next window; `GET /api/ui/v1/kbs/<kb>/components`), then the Sources whose last poll failed (title, shape, the error,
 when it was checked, a link to the concept; `.../feeds`, keyed on the `feed_error` field). On top of the strip
 come the Surveyor alarms, one `error` row each with a one-line cause and the server's time (never one a Surveyor declared): an
 the alarms the `components` read carries for this KB or for none, in words (silent, degraded, protocol skew, and the ones a
@@ -2179,6 +2179,7 @@ backup before discarding any state.
 - **0.29: a Contradiction is closed by `resolution_status`** (`resolved` or `wontfix`); the new `contradiction_status` lint may flag existing KBs.
 - **0.29: these calls are now errors**: `lint` with an unknown check, `graph_neighbors` on an unknown id, `secret_set` with an empty value, `concept_write` with an unresolvable `secret_refs`, `asset_read` with `encoding: text` on binary content.
 - **0.29: `write_veto` no longer judges** read-only calls or `kb_repair` dry runs.
+- **0.30: `connect --kb all` records `kbs: all`** instead of the names mounted at that moment: the provider follows the server, so a KB mounted later reaches it too. A script that re-runs `connect --kb all` over a provider bound to a list turns that list into `all`; to keep a fixed set, name the KBs (`--kb a,b`) or run `client bind <provider> <kb>[,<kb>...]` (`configurator.md` §`cartographer connect`, the `--kb` row). A `--workspace` binding still records the names mounted now.
 - **0.29: bare `cartographer` no longer opens a TUI**: with no arguments in a terminal it prints a short status of the machine and the usage, otherwise the usage only. Use `cartographer status` for the full report (`configurator.md` §Bare `cartographer`).
 - **`sync` exits 3 when the symlink guard refused a write** (#2099): a script or a timer that treated every non-zero `sync` exit as a crash, or only 0 as success, now sees 3 when a destination is a symlink that is not listed under `providers.<client>.allow_symlinks`; the other providers were still written, and the line on stderr (`sync refused to write: …`) names provider and parts. List the link or replace it (`configurator.md` §Symlinked config files and directories are refused unless listed); a dry run still exits 0.
 - **KB format changes**: follow the release notes and back up the git remote
