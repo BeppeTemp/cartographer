@@ -96,6 +96,30 @@ func TestLint_LegacyToolName(t *testing.T) {
 	}
 }
 
+// An mcp__<server>__<tool> entry is never a legacy name, whatever its server
+// or tool name carries (#2458): a hyphenated server used to leave its tail
+// ("chrome__navigate") reported with a strip_tool_prefix fix. A real legacy
+// name in the same file is still reported.
+func TestLint_LegacyToolNameSkipsMCPToolNames(t *testing.T) {
+	t.Parallel()
+	k := tempKB(t)
+	k.AuthName = "kb-a"
+	tools := "mcp__claude-in-chrome__navigate, mcp__plugin_platform-docs__get_doc, mcp__my.server__get-state, mcp__srv2__get_v2, mcp__Docs__batch, mcp__cartographer__concept_read"
+	writeFile(t, k.Root, "agents/third.md", "---\nname: third\ndescription: t\ntools: "+tools+"\n---\nUse mcp__claude-in-chrome__navigate.\n")
+	writeFile(t, k.Root, "agents/mixed.md", "---\nname: mixed\ndescription: m\ntools: mcp__claude-in-chrome__navigate\n---\nRun kb_a__search.\n")
+	findings, err := Run(k, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := findingsOf(findings, "legacy_tool_name")
+	if len(got) != 1 {
+		t.Fatalf("want only the real legacy name reported, got %v", got)
+	}
+	if f := got[0]; f.Path != "agents/mixed.md" || f.Fix == nil || f.Fix.Field != "kb_a__search" || f.Fix.To != "search" {
+		t.Errorf("finding = %+v, fix = %+v", f, f.Fix)
+	}
+}
+
 // A KB copy under a pre-D958 bundled-skill name is a finding with a move fix;
 // when the new name exists too, the finding says the repair leaves both.
 func TestLint_LegacySkillName(t *testing.T) {
