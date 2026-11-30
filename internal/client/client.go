@@ -927,6 +927,13 @@ func (c *MCPClient) verifyServer() error {
 // itself; the stdio bridge calls it), so the token never goes to a program
 // that merely listens on the configured address.
 func VerifyServer(serverURL string, allowInsecure bool, hc *http.Client) error {
+	return VerifyServerContext(context.Background(), serverURL, allowInsecure, hc)
+}
+
+// VerifyServerContext is VerifyServer bounded by ctx as well as by its own
+// timeout: a caller with a deadline (cartographer call --timeout) must not wait
+// past it on a server that accepts and never answers (#2464).
+func VerifyServerContext(ctx context.Context, serverURL string, allowInsecure bool, hc *http.Client) error {
 	if err := CheckServerURL(serverURL, allowInsecure); err != nil {
 		return err
 	}
@@ -941,7 +948,7 @@ func VerifyServer(serverURL string, allowInsecure bool, hc *http.Client) error {
 	probe := *HTTPClient(hc, allowInsecure)
 	probe.Timeout = 10 * time.Second
 	c := &MCPClient{ServerURL: serverURL, AllowInsecureHTTP: allowInsecure}
-	h, final, err := c.healthOnce(&probe, u, "")
+	h, final, err := c.healthOnce(ctx, &probe, u, "")
 	var re *RemoteError
 	starting := errors.As(err, &re) && re.Code == CodeStarting
 	switch {
@@ -987,7 +994,7 @@ func (c *MCPClient) Health(timeout time.Duration) (*Health, error) {
 
 	hc := *HTTPClient(c.HTTP, c.AllowInsecureHTTP)
 	hc.Timeout = timeout
-	h, final, err := c.healthOnce(&hc, u, "")
+	h, final, err := c.healthOnce(context.Background(), &hc, u, "")
 	if err != nil {
 		return nil, err
 	}
@@ -1000,7 +1007,7 @@ func (c *MCPClient) Health(timeout time.Duration) (*Health, error) {
 		return h, nil
 	}
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	h, _, err = c.healthOnce(&hc, final, c.Token)
+	h, _, err = c.healthOnce(context.Background(), &hc, final, c.Token)
 	if err != nil {
 		return nil, err
 	}
@@ -1009,9 +1016,9 @@ func (c *MCPClient) Health(timeout time.Duration) (*Health, error) {
 
 // healthOnce is one GET of /health, with the bearer token only when token is
 // not empty.
-func (c *MCPClient) healthOnce(hcp *http.Client, u *url.URL, token string) (*Health, *url.URL, error) {
+func (c *MCPClient) healthOnce(ctx context.Context, hcp *http.Client, u *url.URL, token string) (*Health, *url.URL, error) {
 	hc := *hcp
-	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("client: build health request: %w", err)
 	}
