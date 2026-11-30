@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -297,6 +298,61 @@ func TestCallListSilentServerIsSlow(t *testing.T) {
 	code, _, e := runCall(t, "", "--provider", "claude", "--dir", ws, "--timeout", "100ms", "--list")
 	if code != 2 || !strings.Contains(e, "accepted the request but did not answer in time") {
 		t.Errorf("--list timeout: %d %q", code, e)
+	}
+}
+
+// --list against a server that accepts the connection and never answers, not
+// even /health, waits once for --timeout (the /health probe before the token
+// is sent is bounded by it too), and the error is the last line printed, after
+// the bridge log (#2464).
+func TestCallListSilentListenerWaitsOnce(t *testing.T) {
+	_, home, ws := newCallEnv(t, func(string, map[string]any) any { return textResult("unused", false) })
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var conns []net.Conn
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, c) // held open, never read nor answered
+			mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	})
+	cfg, err := clientconfig.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ServerURL = "http://" + ln.Addr().String() + "/mcp"
+	if err := clientconfig.Save(home, cfg); err != nil {
+		t.Fatal(err)
+	}
+	const timeout = 400 * time.Millisecond
+	start := time.Now()
+	code, _, e := runCall(t, "", "--provider", "claude", "--dir", ws, "--timeout", timeout.String(), "--list")
+	elapsed := time.Since(start)
+	if code != 2 || !strings.Contains(e, "accepted the request but did not answer in time") {
+		t.Fatalf("--list timeout: %d %q", code, e)
+	}
+	if elapsed > timeout*3/2 {
+		t.Errorf("--list returned after %v, want one wait of about %v", elapsed, timeout)
+	}
+	lines := strings.Split(strings.TrimRight(e, "\n"), "\n")
+	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "Error: ") || !strings.Contains(e, "cartographer mcp: scope for") {
+		t.Errorf("the error is not the last line after the bridge log:\n%s", e)
 	}
 }
 

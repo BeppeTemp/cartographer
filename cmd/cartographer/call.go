@@ -157,6 +157,13 @@ func cmdCall(args []string) int {
 		return resp, "", err
 	}
 	var blog string
+	// errTail holds the error lines of the session: they are printed after the
+	// bridge log, so the error is the last line a failed call prints (#2464).
+	var errTail strings.Builder
+	fail = func(format string, a ...any) int {
+		fmt.Fprintf(&errTail, "Error: "+format+"\n", a...)
+		return 2
+	}
 	code := func() int {
 		if *batch != "" {
 			c, log := runBatch(ctx, func() callTransport { return session() }, mcpStdin, os.Stdout, os.Stderr, *output)
@@ -210,7 +217,7 @@ func cmdCall(args []string) int {
 			if errors.Is(err, errInvalidParams) {
 				code = 1
 			}
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			fmt.Fprintf(&errTail, "Error: %v\n", err)
 			return code
 		}
 		return printToolResult(pos[0], result, *output)
@@ -221,6 +228,7 @@ func cmdCall(args []string) int {
 	if blog != "" && (code != 0 || *verbose) {
 		fmt.Fprint(os.Stderr, blog)
 	}
+	fmt.Fprint(os.Stderr, errTail.String())
 	return code
 }
 

@@ -727,9 +727,11 @@ func (b *Bridge) responseRewriter(scope Scope, m message, unboundNote bool) func
 	return nil
 }
 
-// verifyServer is client.VerifyServer; a variable so the package's own tests,
-// whose stub servers are not /health-aware, can step over it.
-var verifyServer = client.VerifyServer
+// verifyServer is client.VerifyServerContext; a variable so the package's own
+// tests, whose stub servers are not /health-aware, can step over it. It is
+// bounded by the request's context: the probe of a silent server must not
+// outlive the session (#2464).
+var verifyServer = client.VerifyServerContext
 
 // authorize attaches the bearer token once an anonymous /health identified the
 // configured server as a Cartographer server (client.VerifyServer); until then
@@ -740,7 +742,7 @@ func (b *Bridge) authorize(req *http.Request) error {
 		return nil
 	}
 	if atomic.LoadInt32(&b.serverVerified) == 0 {
-		if err := verifyServer(b.Cfg.ServerURL, b.Cfg.InsecureHTTPAllowed(), b.HTTP); err != nil {
+		if err := verifyServer(req.Context(), b.Cfg.ServerURL, b.Cfg.InsecureHTTPAllowed(), b.HTTP); err != nil {
 			return err
 		}
 		atomic.StoreInt32(&b.serverVerified, 1)

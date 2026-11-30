@@ -1,6 +1,7 @@
 package mcpbridge
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"github.com/BeppeTemp/cartographer/internal/client"
@@ -21,7 +22,7 @@ func TestMain(m *testing.M) {
 	gitxtest.QuietGit()
 	// The stub servers of these tests are not /health-aware; the check itself is
 	// pinned by TestBridgeSendsNoTokenToAForeignListener.
-	verifyServer = func(string, bool, *http.Client) error { return nil }
+	verifyServer = func(context.Context, string, bool, *http.Client) error { return nil }
 	if err := setupElsewhere(); err != nil {
 		// A bare panic in a fixture loses its message when the binary dies
 		// under a parallel gate (#1847): name the failure.
@@ -130,8 +131,8 @@ func TestWithBindingNeedsNoFilesystem(t *testing.T) {
 // A listener whose /health is not a Cartographer server's never sees the
 // token, whatever the bridge forwards.
 func TestBridgeSendsNoTokenToAForeignListener(t *testing.T) {
-	verifyServer = client.VerifyServer
-	t.Cleanup(func() { verifyServer = func(string, bool, *http.Client) error { return nil } })
+	verifyServer = client.VerifyServerContext
+	t.Cleanup(func() { verifyServer = func(context.Context, string, bool, *http.Client) error { return nil } })
 	var mu sync.Mutex
 	var seen []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
