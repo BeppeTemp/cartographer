@@ -3,6 +3,8 @@
 package service
 
 import (
+	"fmt"
+	"os"
 	"runtime"
 	"syscall"
 	"testing"
@@ -10,15 +12,17 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-
-	"github.com/BeppeTemp/cartographer/internal/defaults"
 )
 
 // A window of the tray's class receives WM_CLOSE; with none, the request fails
-// so the caller falls back to Stop-ScheduledTask.
+// so the caller falls back to Stop-ScheduledTask. The test window uses a class
+// unique to this process, never the real tray class: a tray on the host, or
+// TestWindowSmoke of internal/tray running beside this package, may own one
+// (#2451), and a WM_CLOSE posted to it would close someone else's window.
 func TestRequestTrayClose(t *testing.T) {
-	if err := requestTrayClose(); err == nil {
-		t.Fatal("no tray window exists, want an error")
+	class := fmt.Sprintf("CartographerTrayCloseTest-%d", os.Getpid())
+	if err := closeWindowOfClass(class); err == nil {
+		t.Fatal("no window of the test class exists, want an error")
 	}
 
 	got := make(chan struct{}, 1)
@@ -30,7 +34,7 @@ func TestRequestTrayClose(t *testing.T) {
 		defer runtime.UnlockOSThread()
 		u32 := windows.NewLazySystemDLL("user32.dll")
 		inst, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW").Call(0)
-		cls, _ := windows.UTF16PtrFromString(defaults.WindowsTrayWindowClass)
+		cls, _ := windows.UTF16PtrFromString(class)
 		proc := syscall.NewCallback(func(hwnd, msg, wp, lp uintptr) uintptr {
 			if msg == wmClose {
 				got <- struct{}{}
@@ -78,8 +82,8 @@ func TestRequestTrayClose(t *testing.T) {
 	if err := <-ready; err != nil {
 		t.Fatalf("test window: %v", err)
 	}
-	if err := requestTrayClose(); err != nil {
-		t.Fatalf("requestTrayClose: %v", err)
+	if err := closeWindowOfClass(class); err != nil {
+		t.Fatalf("closeWindowOfClass: %v", err)
 	}
 	select {
 	case <-got:
