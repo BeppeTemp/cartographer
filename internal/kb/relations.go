@@ -43,6 +43,12 @@ func ValidMountName(s string) bool { return mountNameRe.MatchString(s) }
 // has one key in the whole codebase.
 func NormalizeDeclaredRemote(raw string) (string, error) {
 	declared := raw
+	// A file:// URL is a clone URL, but it names no host, and the key a
+	// relation or a paths.yaml repository is compared by starts with one: say
+	// so, instead of the "not a git remote" below (#2462).
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "file://") {
+		return "", fmt.Errorf("remote %q is a file:// URL, which is not accepted: a remote key needs a host (host/owner/name or an ssh, https or git:// clone URL)", gitx.RedactRemoteURL(declared))
+	}
 	// The canonical form the registry documents — host/owner/name — has
 	// neither a scheme nor the scp-like colon NormalizeRemote needs.
 	if !strings.Contains(raw, "://") && !strings.Contains(raw, ":") {
