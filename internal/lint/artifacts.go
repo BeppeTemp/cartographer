@@ -50,6 +50,14 @@ const artifactMaxScanBytes = 1 << 20
 // so a single-segment name with an underscore ("concept_read") never matches.
 var legacyToolNameRe = regexp.MustCompile(`\b[a-z][a-z0-9_]*__[a-z_]+\b`)
 
+// mcpToolNameRe matches a whole mcp__<server>__<tool> token: how Claude Code
+// and Codex name any MCP server's tool, Cartographer's included. A server or
+// tool name may carry hyphens, dots, digits and capitals
+// (mcp__claude-in-chrome__navigate), where legacyToolNameRe stops: the token
+// is blanked before that scan, else its tail ("chrome__navigate") reads as a
+// pre-D288 prefixed name.
+var mcpToolNameRe = regexp.MustCompile(`\bmcp__[A-Za-z0-9_.-]+`)
+
 // legacyToolNameExts are the files scanned for legacy tool names: prose and
 // scripts an agent reads or runs. Stylesheets and markup are left out because
 // a BEM class ("artifacts__list") has exactly the same shape.
@@ -424,18 +432,17 @@ func checkLegacyToolNames(files []artifactText, kbNames []string) []Finding {
 			continue
 		}
 		seen := map[string]bool{}
-		for _, m := range legacyToolNameRe.FindAllString(f.content, -1) {
+		// mcp__<server>__<tool> is a client's current name for an MCP tool
+		// (mcp__homeassistant__ha_get_state), not a Cartographer prefix:
+		// stripping any part of it would break every agent that lists it.
+		content := mcpToolNameRe.ReplaceAllStringFunc(f.content, func(t string) string {
+			return strings.Repeat(" ", len(t))
+		})
+		for _, m := range legacyToolNameRe.FindAllString(content, -1) {
 			if seen[m] {
 				continue
 			}
 			seen[m] = true
-			// mcp__<server>__<tool> is how Claude Code and Codex name any MCP
-			// server's tool (mcp__homeassistant__ha_get_state): a client's
-			// current name, not a Cartographer prefix. Stripping "mcp__" would
-			// break every agent that lists it.
-			if strings.HasPrefix(m, "mcp__") {
-				continue
-			}
 			prefix, bare, _ := strings.Cut(m, "__")
 			kbArg := "<kb>"
 			for _, n := range kbNames {
