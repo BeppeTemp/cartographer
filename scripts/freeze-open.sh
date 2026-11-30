@@ -45,7 +45,8 @@ fi
 
 stable=$(awk '$1 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $2 != "true" {print $1}' <<<"$releases" | sort -V | tail -1)
 # Candidates are not filtered on draft: preview.yml publishes them as pre-releases.
-cands=$(awk '$1 ~ /^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]{8}(\.[0-9]+)?$/ {print $1}' <<<"$releases")
+# Eight explicit [0-9], not an interval {8}: mawk 1.3.4 aborts on an interval expression.
+cands=$(awk '$1 ~ /^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9](\.[0-9]+)?$/ {print $1}' <<<"$releases")
 
 newer() { # newer <a> <b>: a is strictly greater than b (b may be empty)
   [ -z "$2" ] || { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
