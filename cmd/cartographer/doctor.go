@@ -546,13 +546,16 @@ func checkMCPEntries(dir string, cfg *clientconfig.Config, providers []string) [
 		if d.MCPFormat == configurator.FormatTOMLBlock {
 			// sync refuses a block that is not exactly one begin then one end and
 			// points here (#2450): name the file, and skip the missing-entry noise
-			// the unreadable block would add.
+			// the unreadable block would add. A KB-sourced server's own block
+			// (`cartographer:mcp:<name>`) is checked the same way.
+			blocks, _ := provisioning.CorruptedCodexMCPServerBlocks(configPath)
+			for _, b := range blocks {
+				out = append(out, corruptedMCPBlockFinding(p, configPath, "cartographer:mcp:"+b.Name, b.Lone && p == string(configurator.ProviderCodex)))
+			}
 			if cerr := blocktext.CheckFile(configPath, configurator.CodexMCPBlockBegin, configurator.CodexMCPBlockEnd); cerr != nil {
-				out = append(out, doctorFinding{
-					Check: "mcp-entries", Severity: doctorError, Path: configPath,
-					Message: fmt.Sprintf("[%s] the MCP marker block is corrupted (not exactly one begin line followed by one end line): sync leaves the file unchanged", p),
-					Fix:     "fix the markers by hand in " + escapeControl(configPath) + ": keep one \"# cartographer:mcp:begin\" line then one \"# cartographer:mcp:end\" line, then run cartographer reconnect",
-				})
+				data, _ := os.ReadFile(configPath)
+				_, _, lone := blocktext.LoneMarker(string(data), configurator.CodexMCPBlockBegin, configurator.CodexMCPBlockEnd)
+				out = append(out, corruptedMCPBlockFinding(p, configPath, "cartographer:mcp", lone && p == string(configurator.ProviderCodex)))
 				continue
 			}
 		}
@@ -593,6 +596,28 @@ func checkMCPEntries(dir string, cfg *clientconfig.Config, providers []string) [
 		}
 	}
 	return out
+}
+
+// corruptedMCPBlockFinding is the mcp-entries finding for a Codex marker block
+// (id is "cartographer:mcp" or "cartographer:mcp:<name>") that is not exactly
+// one begin line then one end line. A lone marker line, the shape Codex's own
+// rewrite leaves, is removed by the next sync (D2474):
+// a warning that says so. Any other shape is refused by sync: an error with the
+// hand fix.
+func corruptedMCPBlockFinding(provider, configPath, id string, lone bool) doctorFinding {
+	if lone {
+		return doctorFinding{
+			Check: "mcp-entries", Severity: doctorWarning, Path: configPath,
+			Message: fmt.Sprintf("[%s] the %s marker block is down to one marker line (left by Codex's own config.toml rewrite)", provider, id),
+			Fix:     "cartographer sync (it removes the lone line and writes the block again)",
+		}
+	}
+	return doctorFinding{
+		Check: "mcp-entries", Severity: doctorError, Path: configPath,
+		Message: fmt.Sprintf("[%s] the %s marker block is corrupted (not exactly one begin line followed by one end line): sync leaves the file unchanged", provider, id),
+		Fix: fmt.Sprintf("fix the markers by hand in %s: keep one \"# %s:begin\" line then one \"# %s:end\" line, then run cartographer reconnect",
+			escapeControl(configPath), id, id),
+	}
 }
 
 // symlinkOnPath returns the first component of path under base that the write

@@ -56,10 +56,39 @@ func registerMCPServer(baseDir, name string, spec configurator.ServerSpec, provi
 
 	if filepath.Ext(r.FilePath) == ".toml" {
 		begin, end := mcpServerMarkers(name)
-		if err := blocktext.Write(baseDir, filepath.Join(baseDir, r.FilePath), begin, end, string(r.Content)); err != nil {
+		path := filepath.Join(baseDir, r.FilePath)
+		warnings := r.Warnings
+		// Codex's rewrite drops the comments above each [mcp_servers.*] table
+		// and moves the tables: a marker left alone goes, then the table is
+		// taken by its key (D99) and the block is written fresh
+		// (D2474).
+		if provider == configurator.ProviderCodex {
+			repaired, err := configurator.RepairCodexLoneMarker(baseDir, path, begin, end)
+			if err != nil {
+				return "", nil, fmt.Errorf("provisioning: reconcile mcp %s in %s: %w", name, r.FilePath, err)
+			}
+			if repaired {
+				warnings = append(warnings, fmt.Sprintf(
+					"codex: removed a lone marker line of the cartographer:mcp:%s block left by Codex's own config.toml rewrite", name))
+			}
+		}
+		// A corrupted block is refused before the adoption edits the file
+		// around it: blocktext.Write would refuse it anyway (#1502).
+		if err := blocktext.CheckFile(path, begin, end); err != nil {
 			return "", nil, fmt.Errorf("provisioning: write mcp %s into %s: %w", name, r.FilePath, err)
 		}
-		return r.FilePath, r.Warnings, nil
+		adopted, err := configurator.AdoptCodexOrphanTablesUnder(baseDir, path, configurator.CodexMCPTableOwner(string(r.Content)))
+		if err != nil {
+			return "", nil, fmt.Errorf("provisioning: reconcile mcp %s in %s: %w", name, r.FilePath, err)
+		}
+		for _, key := range adopted {
+			warnings = append(warnings, fmt.Sprintf(
+				"codex: removed a stale [%s] table left outside the managed block by Codex's own config.toml rewrite (it would have been a duplicate key)", key))
+		}
+		if err := blocktext.Write(baseDir, path, begin, end, string(r.Content)); err != nil {
+			return "", nil, fmt.Errorf("provisioning: write mcp %s into %s: %w", name, r.FilePath, err)
+		}
+		return r.FilePath, warnings, nil
 	}
 
 	settingsPath := filepath.Join(baseDir, r.FilePath)
@@ -127,6 +156,22 @@ func removeMCPServer(baseDir, name string, provider configurator.Provider, fileP
 
 	if filepath.Ext(fullPath) == ".toml" {
 		begin, end := mcpServerMarkers(name)
+		// The register path's repair, so a lone marker never makes prune
+		// refuse (doctor tells the user sync fixes it): the lone line goes,
+		// then the server's table it stood for, by its key (D99); there is no
+		// block left to remove (D2474).
+		if provider == configurator.ProviderCodex {
+			repaired, err := configurator.RepairCodexLoneMarker(baseDir, fullPath, begin, end)
+			if err != nil {
+				return err
+			}
+			if repaired {
+				_, err := configurator.AdoptCodexOrphanTablesUnder(baseDir, fullPath, func(key []string, _ string) bool {
+					return len(key) >= 2 && key[0] == "mcp_servers" && key[1] == name
+				})
+				return err
+			}
+		}
 		_, err := blocktext.Remove(baseDir, fullPath, begin, end, false)
 		return err
 	}

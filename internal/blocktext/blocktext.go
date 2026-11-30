@@ -164,10 +164,28 @@ func ReplaceBlock(content, begin, end, replacement string) (string, Outcome) {
 // range of a Found block, from the start of its begin line to just after the
 // terminator of its end line. For any other outcome start and stop are 0.
 func BlockRange(content, begin, end string) (start, stop int, outcome Outcome) {
+	lines := markerLines(content, begin, end)
+	if len(lines) == 0 {
+		return 0, 0, Absent
+	}
+	if len(lines) != 2 || !lines[0].begin || lines[1].begin {
+		return 0, 0, Corrupted
+	}
+	return lines[0].start, lines[1].stop, Found
+}
+
+// markerLine is one whole marker line of a block: its byte range, terminator
+// included, and whether it is the begin side.
+type markerLine struct {
+	start, stop int
+	begin       bool
+}
+
+// markerLines returns the marker lines of the block begin/end in content, in
+// order, with the rules of BlockRange.
+func markerLines(content, begin, end string) []markerLine {
 	stable := BeginStable(begin)
-	var beginAt, endStop = -1, -1
-	begins, ends := 0, 0
-	endBeforeBegin := false
+	var out []markerLine
 	for off := 0; off < len(content); {
 		nl := strings.IndexByte(content[off:], '\n')
 		lineEnd := len(content)
@@ -178,29 +196,41 @@ func BlockRange(content, begin, end string) (start, stop int, outcome Outcome) {
 		}
 		line := strings.TrimRight(content[off:lineEnd], " \t\r")
 		switch {
-		case strings.HasPrefix(line, stable):
-			begins++
-			if begins == 1 {
-				beginAt = off
-			}
+		case isBeginLine(line, stable):
+			out = append(out, markerLine{start: off, stop: next, begin: true})
 		case line == end:
-			ends++
-			if begins == 0 {
-				endBeforeBegin = true
-			}
-			if ends == 1 {
-				endStop = next
-			}
+			out = append(out, markerLine{start: off, stop: next})
 		}
 		off = next
 	}
-	switch {
-	case begins == 0 && ends == 0:
-		return 0, 0, Absent
-	case begins != 1 || ends != 1 || endBeforeBegin:
-		return 0, 0, Corrupted
+	return out
+}
+
+// isBeginLine reports whether line is a begin marker of stable: the stable
+// prefix, then the end of the line or a blank (the " — " display tail, an HTML
+// comment's " -->"). A longer identifier is another marker:
+// "# cartographer:mcp:beginner:begin" is a per-name block, not
+// "# cartographer:mcp:begin".
+func isBeginLine(line, stable string) bool {
+	if !strings.HasPrefix(line, stable) {
+		return false
 	}
-	return beginAt, endStop, Found
+	rest := line[len(stable):]
+	return rest == "" || rest[0] == ' ' || rest[0] == '\t'
+}
+
+// LoneMarker reports the byte range of the only marker line of the block
+// begin/end in content, terminator included, when the block is down to that
+// one line: a begin whose end is gone, or an end whose begin is gone. Every
+// other shape, sound or corrupted, is not lone. It locates and never edits:
+// whether a lone line may be dropped is the caller's decision, taken for
+// Codex's config.toml only (D2474).
+func LoneMarker(content, begin, end string) (start, stop int, ok bool) {
+	lines := markerLines(content, begin, end)
+	if len(lines) != 1 {
+		return 0, 0, false
+	}
+	return lines[0].start, lines[0].stop, true
 }
 
 // CheckFile reports ErrCorruptedBlock (wrapped) when the file at path holds a

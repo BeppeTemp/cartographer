@@ -90,6 +90,36 @@ func TestSyncRefusedExit_ARefusedInstructionsWrite(t *testing.T) {
 	}
 }
 
+// #2453: the end marker Codex's rewrite leaves alone below an unrelated table,
+// with Cartographer's table moved to the end: sync removes the lone line, adopts
+// the table and writes the block; a second sync changes nothing.
+func TestCmdSync_HealsALoneMarkerLeftByCodex(t *testing.T) {
+	dir := syncExitFixture(t, "codex")
+	cfgPath := filepath.Join(dir, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shape := "[projects.\"/home/user/a\"]\ntrust_level = \"trusted\"\n# cartographer:mcp:end\n\n" +
+		"[projects.\"/home/user/b\"]\ntrust_level = \"trusted\"\n\n[mcp_servers.wiki]\nurl = \"http://old.example.com/mcp\"\n"
+	if err := os.WriteFile(cfgPath, []byte(shape), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, stderr := syncCode(t); code != 0 {
+		t.Fatalf("sync = %d, want 0 (stderr %q)", code, stderr)
+	}
+	first, _ := os.ReadFile(cfgPath)
+	if n := strings.Count(string(first), "[mcp_servers.wiki]"); n != 1 || strings.Count(string(first), "# cartographer:mcp:end") != 1 ||
+		!strings.Contains(string(first), "# cartographer:mcp:begin") || strings.Contains(string(first), "old.example.com") {
+		t.Fatalf("not healed:\n%s", first)
+	}
+	if code, stderr := syncCode(t); code != 0 {
+		t.Fatalf("second sync = %d (stderr %q)", code, stderr)
+	}
+	if again, _ := os.ReadFile(cfgPath); string(again) != string(first) {
+		t.Errorf("second sync changed the file:\n%s", again)
+	}
+}
+
 // #2422: a config whose marker block lost its begin line is refused for that
 // reason; the final line must not send the operator after a link.
 func TestCmdSync_ACorruptedMarkerBlockIsNotBlamedOnASymlink(t *testing.T) {
@@ -98,7 +128,8 @@ func TestCmdSync_ACorruptedMarkerBlockIsNotBlamedOnASymlink(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cfgPath, []byte("model = \"x\"\n# cartographer:mcp:end\n"), 0o644); err != nil {
+	// Two end lines: a lone one would be repaired (#2453).
+	if err := os.WriteFile(cfgPath, []byte("model = \"x\"\n# cartographer:mcp:end\n# cartographer:mcp:end\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	code, stderr := syncCode(t)

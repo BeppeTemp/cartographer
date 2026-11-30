@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/BeppeTemp/cartographer/internal/blocktext"
 	"github.com/BeppeTemp/cartographer/internal/safewrite"
 )
 
@@ -74,6 +75,40 @@ func AdoptCodexOrphanTablesUnder(baseDir, path string, owned func(key []string, 
 		return nil, err
 	}
 	return removed, nil
+}
+
+// RepairCodexLoneMarker removes from Codex's config.toml at path the one
+// marker line of the block begin/end when it has no partner (a begin without
+// its end, an end without its begin) and reports whether it did. Only that
+// exact line goes, never a range: the tables the block owned are found by key
+// afterwards (AdoptCodexOrphanTablesUnder) and the block is written fresh.
+// Codex's own rewrite leaves this shape (it drops the comments above each
+// [mcp_servers.*] table and moves the tables, so an end marker stays alone
+// below an unrelated table); it amends D1550 for this file only
+// (D2474): any other corrupted shape, and every
+// other file, is still refused. No-op when the file does not exist, and the
+// path is checked only when there is a line to remove: a file with nothing to
+// repair is never a refusal (blocktext.Remove's rule).
+func RepairCodexLoneMarker(baseDir, path, begin, end string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	start, stop, ok := blocktext.LoneMarker(string(data), begin, end)
+	if !ok {
+		return false, nil
+	}
+	if err := safewrite.CheckPath(baseDir, path); err != nil {
+		return false, err
+	}
+	repaired := string(data[:start]) + string(data[stop:])
+	if err := safewrite.WriteFileAtomicNoFollow(baseDir, path, []byte(repaired), 0o644); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // CodexOrphanTables is the read-only half of AdoptCodexOrphanTables: it

@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/BeppeTemp/cartographer/internal/blocktext"
 	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
@@ -116,6 +117,50 @@ func UnmanagedInstructionsText(path string) (string, error) {
 // codexMCPTableHeader matches an [mcp_servers.<name>] table header in Codex's
 // config.toml, capturing the server name.
 var codexMCPTableHeader = regexp.MustCompile(`(?m)^\s*\[mcp_servers\.([^\[\]]+)\]\s*$`)
+
+// codexMCPServerMarker matches a marker line of a KB-sourced MCP server's own
+// block in Codex's config.toml (mcpServerMarkers), capturing the server name.
+var codexMCPServerMarker = regexp.MustCompile(`(?m)^# cartographer:mcp:(\S+):(?:begin|end)[ \t\r]*$`)
+
+// CorruptedMCPBlock is a KB-sourced MCP server's block in Codex's config.toml
+// that is not exactly one begin line then one end line: Name is the server,
+// Lone is true when only one marker line is left, the shape sync repairs
+// (D2474); any other shape stays a hand fix.
+type CorruptedMCPBlock struct {
+	Name string
+	Lone bool
+}
+
+// CorruptedCodexMCPServerBlocks lists the per-name MCP blocks of the Codex
+// config.toml at path that sync would refuse or repair, sorted by name; nil
+// when the file is absent or every block is sound. Read-only, for doctor.
+func CorruptedCodexMCPServerBlocks(path string) ([]CorruptedMCPBlock, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	content := string(data)
+	seen := map[string]bool{}
+	var out []CorruptedMCPBlock
+	for _, m := range codexMCPServerMarker.FindAllStringSubmatch(content, -1) {
+		name := m[1]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		begin, end := mcpServerMarkers(name)
+		if _, _, o := blocktext.BlockRange(content, begin, end); o != blocktext.Corrupted {
+			continue
+		}
+		_, _, lone := blocktext.LoneMarker(content, begin, end)
+		out = append(out, CorruptedMCPBlock{Name: name, Lone: lone})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
 
 // MCPServerEntryNames lists every MCP server declared in provider's native
 // config file under baseDir, sorted. The caller decides which of them
