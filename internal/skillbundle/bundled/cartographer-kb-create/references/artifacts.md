@@ -151,7 +151,7 @@ repos:
   kb-tools: {description: the tooling repository, remote: gitlab.example.com/team/kb-tools, default: ~/src/kb-tools}
 ```
 
-Keys are lowercase-hyphenated slugs; `description` is required; `default` must start with `~/` or
+A key is any non-empty text without `{`, `}`, a backtick, `|`, a control character or whitespace other than a space (`claude-home`, `shared_drive`, `host/owner/name`); `description` is required; `default` must start with `~/` or
 `$HOME/`; `remote` is a clone URL or `host/owner/name`. Any other field, or a malformed value, is
 refused with the entry named. The procedure for choosing keys is §Vocabulary in the skill.
 

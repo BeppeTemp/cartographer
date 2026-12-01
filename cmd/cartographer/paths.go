@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/BeppeTemp/cartographer/internal/okf"
 	"io"
 	"os"
 	"path/filepath"
@@ -389,8 +390,8 @@ func cmdPathsSet(args []string) int {
 		return 2
 	}
 	key, kind := pathsConfigKey(args[0])
-	if key == "" {
-		fmt.Fprintln(os.Stderr, "Error: empty key")
+	if !okf.ValidPlaceholderKey(key) {
+		fmt.Fprintln(os.Stderr, "Error: key must be non-empty and hold no brace, backtick, pipe, control character or whitespace other than a space")
 		return 2
 	}
 	value, err := absolutePathValue(args[1])

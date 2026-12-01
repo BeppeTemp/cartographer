@@ -5,9 +5,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"sort"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/okf"
+	"github.com/BeppeTemp/cartographer/internal/provisioning"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/repoindex"
 )
 
@@ -49,24 +52,25 @@ func cmdResolve(args []string) int {
 		cfg = clientconfig.Default()
 	}
 
+	// The declarations the last sync recorded (D263), read from the lockfile:
+	// no network, the same data `paths suggest` uses. The first recorded one
+	// is taken, which matches sync unless KBs declare the key differently.
+	decl, declared := lockedPlaceholderDecl(dir, kind+":"+key)
+
 	var resolved string
 	notFound := false
 	switch kind {
 	case "repo":
 		var warnings []string
-		resolved, warnings, err = repoindex.Resolve(key, cfg.Paths, cfg.ScanRoots(), repoindex.DefaultDepth)
+		resolver := repoindex.NewResolver(cfg.Paths, cfg.ScanRoots(), repoindex.DefaultDepth)
+		resolved, warnings, err = provisioning.ResolveDeclaredRepo(resolver, key, decl, declared)
 		for _, w := range warnings {
 			fmt.Fprintln(os.Stderr, w)
 		}
 		notFound = errors.Is(err, repoindex.ErrNotFound)
 	case "path":
-		p, found := cfg.Paths[key]
-		if !found {
-			err = fmt.Errorf("no entry %q in paths: (.cartographer.yaml)", key)
-			notFound = true
-		} else {
-			resolved = repoindex.ExpandHome(p)
-		}
+		resolved, err = provisioning.ResolveDeclaredPath(cfg.Paths, key, decl, declared)
+		notFound = err != nil
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
@@ -78,6 +82,43 @@ func cmdResolve(args []string) int {
 
 	fmt.Println(resolved)
 	return 0
+}
+
+// lockedPlaceholderDecl returns the declaration the lockfile records for a
+// "kind:key" (the first one recorded: providers in key order, then
+// workspaces; it matches the one `sync` used unless two KBs declare the key
+// with different defaults). A missing or unreadable lockfile
+// means nothing is declared.
+func lockedPlaceholderDecl(dir, id string) (contract.PathDecl, bool) {
+	lf, err := provisioning.ReadLockFile(lockFilePath(dir))
+	if err != nil {
+		return contract.PathDecl{}, false
+	}
+	var locks []provisioning.Lock
+	for _, name := range sortedMapKeys(lf.Providers) {
+		locks = append(locks, lf.Providers[name])
+	}
+	for _, name := range sortedMapKeys(lf.Workspaces) {
+		ws := lf.Workspaces[name]
+		for _, pn := range sortedMapKeys(ws.Providers) {
+			locks = append(locks, ws.Providers[pn])
+		}
+	}
+	for _, l := range locks {
+		if d, ok := l.PlaceholderDecls[id]; ok {
+			return d, true
+		}
+	}
+	return contract.PathDecl{}, false
+}
+
+func sortedMapKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // There is no local tilde expansion here any more: this was the *third* copy of

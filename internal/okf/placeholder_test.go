@@ -57,3 +57,24 @@ func TestParseAndSplitPlaceholder(t *testing.T) {
 		}
 	}
 }
+
+// The key predicate is the grammar of PlaceholderRe's key group, so a key it
+// accepts is read back whole by the parser (#2484).
+func TestValidPlaceholderKey(t *testing.T) {
+	for key, want := range map[string]bool{
+		"claude-home": true, "shared_drive": true, "Mixed Case": true,
+		"example.com/team/tool": true, "": false, "a{b": false, "a}b": false, "{{x}}": false,
+		"a\nb": false, "a\tb": false, "a`b": false, "a|b": false, "a\u00a0b": false, "a\u2028b": false, "a\rb": false, "a\u0085b": false, "a\u2029b": false, "a\x00b": false, "Claude_Home": true,
+	} {
+		if got := ValidPlaceholderKey(key); got != want {
+			t.Errorf("ValidPlaceholderKey(%q) = %v, want %v", key, got, want)
+		}
+		if !want {
+			continue
+		}
+		p, ok := ParsePlaceholder([]byte("{{path:" + key + "}}"))
+		if !ok || p.Key != key {
+			t.Errorf("parser read %q as %+v, %v", key, p, ok)
+		}
+	}
+}

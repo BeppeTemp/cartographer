@@ -1230,9 +1230,9 @@ refused). Flags, output and limits are in [surveyor-recipes.md](surveyor-recipes
 
 ### `cartographer resolve repo:<key>|path:<name>`
 
-Resolves a path portability placeholder (D75) and prints the local path to stdout. It doesn't talk to the
-server: it only reads `.cartographer.yaml` (`placeholders.search_roots`, `placeholders.paths`) and, if needed, scans the
-filesystem (`internal/repoindex`) — it works even before a `connect`. It's the runtime fallback
+Resolves a path portability placeholder (D75) and prints the local path to stdout, in the order `sync` uses (D263): the `paths:` entry, then, for a repo, the repo index (by the KB's declared `remote` when there is one), then the KB's declared `default` when it exists on this machine. It doesn't talk to the
+server: it reads `.cartographer.yaml` (`placeholders.search_roots`, `placeholders.paths`), the declarations the last sync recorded in the lockfile (`placeholder_decls`) and, if needed, scans the
+filesystem (`internal/repoindex`) — it works even before a `connect`, where no declaration is known. It's the runtime fallback
 for an agent that encounters, in a concept's body, a placeholder missing from the "Local
 paths" table materialized in the instructions block — the block's placeholder paragraph points
 agents here, and to `cartographer paths set` when resolution fails (`docs/sync.md` §Path portability placeholders), as well
@@ -1257,7 +1257,7 @@ another machine. The warning is separate from the depth message below, so a typo
 mistaken for a depth problem ([D216](decisions/D216-the-client-half-reaches-parity-on-windows.md)). The same warnings
 surface in `AppliedResult.Warnings` when a `{{repo:…}}` placeholder is resolved during `sync`.
 
-Exit code: `0` resolved (path on stdout), `1` not resolved (no `paths:` entry, no clone
+Exit code: `0` resolved (path on stdout), `1` not resolved (no `paths:` entry or existing declared default, no clone
 found under `placeholders.search_roots`, or an ambiguous key across several distinct remotes — error message on
 stderr with the full form to use), `2` usage error (missing argument or not in the
 `repo:...`/`path:...` form).
@@ -1296,6 +1296,7 @@ cartographer paths suggest                  # a candidate path, as a `paths set`
 cartographer paths --help                   # the usage above, on stdout, exit 0 (also `paths help`)
 ```
 
+- `set` refuses a key that is empty or holds a brace, a backtick, a pipe, a control character or whitespace other than a space (exit 2, nothing stored): the key grammar `paths.yaml` shares ([D2489](decisions/D2489-placeholder-key-grammar.md)). A key with braces was stored before and could never match a placeholder.
 - `suggest` reads the same unresolved, not ignored keys and prints, per key, its KBs, its
   description and one `cartographer paths set <key> <path>` line per candidate — or a line saying
   there is none. Candidates, in order: the `paths.yaml` default, when it exists on this machine;
