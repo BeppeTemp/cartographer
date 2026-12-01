@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // userHomeDir, goos and getenv are indirected so tests can stub them out
@@ -42,16 +43,54 @@ func resolveStableBinPath(binPath string) string {
 	if err != nil {
 		target = binPath
 	}
-	for _, candidate := range stableBinSymlinks {
+	match := func(candidate string) bool {
 		resolved, err := filepath.EvalSymlinks(candidate)
-		if err != nil {
-			continue
+		return err == nil && resolved == target
+	}
+	for _, candidate := range stableBinSymlinks {
+		if match(candidate) {
+			return candidate
 		}
-		if resolved == target {
+	}
+	// A derived candidate is a link the service executes on every start, so
+	// the directory holding it must not be one another user can write to.
+	// The prefix is checked too: a writable prefix could swap bin/.
+	prefix := homebrewPrefix(binPath)
+	for _, candidate := range homebrewPrefixCandidates(binPath) {
+		if trustedLinkDir(prefix) && trustedLinkDir(filepath.Dir(candidate)) && match(candidate) {
 			return candidate
 		}
 	}
 	return binPath
+}
+
+// homebrewPrefixCandidates derives the stable paths of the Homebrew prefix a
+// versioned binPath lives under: the directory above `Cellar` or `Caskroom`
+// is the prefix, whatever it is (/home/linuxbrew/.linuxbrew, ~/.linuxbrew, a
+// custom HOMEBREW_PREFIX). On Linux os.Executable already returns the
+// resolved Cellar path, so no fixed literal can match it. Nil when binPath is
+// not under a keg.
+func homebrewPrefixCandidates(binPath string) []string {
+	prefix := homebrewPrefix(binPath)
+	if prefix == "" {
+		return nil
+	}
+	return []string{
+		filepath.Join(prefix, "bin", "cartographer"),
+		filepath.Join(prefix, "opt", "cartographer", "bin", "cartographer"),
+	}
+}
+
+// homebrewPrefix is the directory above `Cellar` or `Caskroom` in binPath, or
+// "" when binPath is not under a keg.
+func homebrewPrefix(binPath string) string {
+	parts := strings.Split(filepath.ToSlash(binPath), "/")
+	for i, p := range parts {
+		if (p == "Cellar" || p == "Caskroom") && i > 0 {
+			return filepath.FromSlash(strings.Join(parts[:i], "/"))
+		}
+	}
+	return ""
 }
 
 func fileExists(path string) bool {

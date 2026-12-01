@@ -747,7 +747,7 @@ func hasGoBuildDir(p string) bool {
 // CheckStableBinary refuses a running executable the service must not be
 // pointed at: one under the temp directory or a go-build cache (a `go run`
 // binary, a test build: gone on the next cleanup, and nothing vouches for it),
-// or a version-pinned Homebrew Caskroom path that resolveStableBinPath could
+// or a version-pinned Homebrew Caskroom or Cellar path that resolveStableBinPath could
 // not map to its stable symlink (it breaks on the next `brew upgrade`). The
 // error names the path; any other location, such as an install.sh copy in
 // $HOME/.local/bin, is accepted.
@@ -779,8 +779,14 @@ func CheckStableBinary() error {
 			return fmt.Errorf("service: %s is a go-build artifact", bin)
 		}
 	}
-	if goos != "windows" && strings.Contains(filepath.ToSlash(bin), "/Caskroom/") {
-		return fmt.Errorf("service: %s is a version-pinned Caskroom path, not Homebrew's stable symlink", bin)
+	if goos != "windows" {
+		slash := filepath.ToSlash(bin)
+		if strings.Contains(slash, "/Caskroom/") {
+			return fmt.Errorf("service: %s is a version-pinned Caskroom path, not Homebrew's stable symlink", bin)
+		}
+		if strings.Contains(slash, "/Cellar/") {
+			return fmt.Errorf("service: %s is a version-pinned Cellar path, not Homebrew's stable symlink (or its Homebrew prefix is owned by another user or world-writable, so the link is not trusted)", bin)
+		}
 	}
 	return nil
 }
