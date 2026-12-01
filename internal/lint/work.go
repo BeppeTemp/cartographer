@@ -160,7 +160,8 @@ func workReason(fm *okf.Frontmatter, contract *kb.MapContract) string {
 		return ""
 	}
 	if fm.Type() == "Contradiction" {
-		if rs, _ := frontmatterValue(fm, "resolution_status").(string); rs != "" && rs != "open" {
+		rv, rp := fm.Get("resolution_status")
+		if !kb.IsOpenResolution(rv, rp) {
 			return ""
 		}
 		if kind, _ := frontmatterValue(fm, "contradiction_kind").(string); kb.IsGapKind(kind) {

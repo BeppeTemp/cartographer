@@ -163,3 +163,19 @@ func TestCommitGateKB_BlocksOnEveryOpenContradiction(t *testing.T) {
 		t.Fatalf("scope other has no open contradiction: %+v", r)
 	}
 }
+
+func TestIsOpenResolution(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		v       any
+		present bool
+		want    bool
+	}{
+		{nil, false, true}, {nil, true, true}, {"", true, true}, {"open", true, true},
+		{"resolved", true, false}, {"wontfix", true, false}, {"Open", true, false}, {3, true, false},
+	} {
+		if got := IsOpenResolution(tc.v, tc.present); got != tc.want {
+			t.Errorf("IsOpenResolution(%v, %v) = %v, want %v", tc.v, tc.present, got, tc.want)
+		}
+	}
+}
