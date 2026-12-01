@@ -1006,7 +1006,7 @@ wins and one warning per sync names both.
 4. otherwise unresolved, with a reason naming the missing default.
 
 A declared key nothing cites is offered too: it joins the "Local paths" table when it resolves and
-is dropped silently when it does not — it is never reported unresolved. **Trust**: the registry is
+is dropped silently when it does not — it is never reported unresolved. A cited key outside the key grammar (a brace, backtick, `|`, control character or whitespace other than a space) is never resolved: the page keeps the placeholder as written, the table has no row for it and each provider's sync prints one warning naming it (the tracker is per provider). **Trust**: the registry is
 unsigned KB content, like a concept body. It can only propose a path under the reader's home, only
 as a fallback, only when that path exists, and it executes nothing; Compass re-checks the home
 anchor itself, so a default that is absolute or climbs out with `..` is ignored whatever server

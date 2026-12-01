@@ -850,3 +850,27 @@ func TestComputeDiffResolved_InstructionsResolutionChange(t *testing.T) {
 		t.Errorf("converges after the sync: %+v", d)
 	}
 }
+
+func TestExpandPlaceholders_InvalidKeyStaysOutOfTheTable(t *testing.T) {
+	content := []byte("See {{path:a|b}} and {{path:ok}}.")
+	opts := ApplyOptions{ExpandPlaceholders: true,
+		Paths: map[string]string{"a|b": "/mnt/a", "ok": "/mnt/ok"}}
+	tracker := newExpansionTracker()
+
+	got := expandPlaceholders(content, opts, tracker)
+	if string(got) != "See {{path:a|b}} and /mnt/ok." {
+		t.Errorf("content = %q", got)
+	}
+	table := buildPathsTable(tracker.resolved)
+	if strings.Contains(table, "a|b") || !strings.Contains(table, "path:ok") {
+		t.Errorf("table = %q", table)
+	}
+	if len(tracker.warnings) != 1 || !strings.Contains(tracker.warnings[0], `"path:a|b"`) {
+		t.Errorf("warnings = %q", tracker.warnings)
+	}
+	// seen again: still one warning
+	expandPlaceholders(content, opts, tracker)
+	if len(tracker.warnings) != 1 {
+		t.Errorf("warned twice: %q", tracker.warnings)
+	}
+}

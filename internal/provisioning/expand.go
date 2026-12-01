@@ -31,7 +31,11 @@ type expansionTracker struct {
 	warnings   []string
 	resolved   map[string]string // e.g. "repo:cartographer" -> "/home/x/repos/cartographer"
 	unresolved map[string]string // e.g. "path:assets" -> "no \"assets\" entry under paths: …"
-	resolver   *repoindex.Resolver
+	// invalid holds the cited keys outside okf.ValidPlaceholderKey: never
+	// resolved (a `|`, a backtick or a newline would break the Local paths
+	// table row), left verbatim in the page and warned about once.
+	invalid  map[string]bool
+	resolver *repoindex.Resolver
 	// decls are the bound KBs' declared keys (D263), "kind:key" -> the
 	// winning declaration: the remote a repo key is looked up by, and the
 	// default used when nothing else resolves the key.
@@ -52,6 +56,17 @@ func (t *expansionTracker) resolve(kind, key string, opts ApplyOptions) (string,
 		return p, true
 	}
 	if _, ok := t.unresolved[id]; ok {
+		return "", false
+	}
+	if t.invalid[id] {
+		return "", false
+	}
+	if !okf.ValidPlaceholderKey(key) {
+		if t.invalid == nil {
+			t.invalid = map[string]bool{}
+		}
+		t.invalid[id] = true
+		t.warnings = append(t.warnings, fmt.Sprintf("placeholder key %q is not a valid key (no brace, backtick, pipe, control character or whitespace other than a space): left unresolved", id))
 		return "", false
 	}
 	var resolved string

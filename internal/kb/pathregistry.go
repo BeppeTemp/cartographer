@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -148,6 +150,10 @@ func ParsePathRegistry(data []byte) (PathRegistry, []PathRegistryMalformed, erro
 			keyNode, entry := v.Content[j], v.Content[j+1]
 			key := keyNode.Value
 			name := section + "." + key
+			if strings.ContainsFunc(key, func(r rune) bool { return unicode.IsControl(r) || (unicode.IsSpace(r) && r != ' ') }) {
+				// a newline or tab in the key must not break the one-line message
+				name = section + "." + strconv.Quote(key)
+			}
 			if _, dup := out[key]; dup {
 				delete(out, key)
 				bad = append(bad, PathRegistryMalformed{Entry: name, Reason: "declared twice"})
