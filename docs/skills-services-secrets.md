@@ -169,7 +169,13 @@ An `mcp/<slug>.json` descriptor puts a secret in `env` or `headers` as `${secret
 `secret_refs` name of that concept. `sync` does not resolve it: it writes `cartographer mcp exec <kb>/<slug>` into the
 client's MCP config (no secret on disk), and the launcher resolves it at every start with `secret_resolve`, which needs
 `rw` and is audited as a reveal. The descriptor needs the usual local approval (`cartographer approve mcp`); a changed
-one does not run. `env_literal` holds constants that are not secrets. A `${secret:...}` is the launcher's, so `mcp probe` and `doctor` never list it as an unresolved variable; the probe resolves it like a start does and scrubs every resolved value, each piece alone, from the errors it prints. See `sync.md` §MCP servers.
+one does not run. The approval also binds where each `${secret:}` reference points: `cartographer approve mcp` prints
+`secret_target: <concept>#NAME -> <target>` (a `secrets/<file>.sops.yaml#/<pointer>`, a `hook:<plugin>/<name>#<key>` or,
+for the legacy `secrets_source`, its file and key; targets only, never a value) and records a hash of them. The launcher
+reads each name's target and value in the same `secret_resolve` call (`targets: true`) and refuses with `secret
+references changed; approve again` when the targets differ from the approved ones. Rotating a value with `secret_set`
+keeps the targets and needs no new approval. An approval recorded before the binding existed has none, so a descriptor
+that cites secrets needs one new `cartographer approve mcp`. `env_literal` holds constants that are not secrets. A `${secret:...}` is the launcher's, so `mcp probe` and `doctor` never list it as an unresolved variable; the probe resolves it like a start does and scrubs every resolved value, each piece alone, from the errors it prints. See `sync.md` §MCP servers.
 
 ### What `rw` means for secrets
 
@@ -184,8 +190,11 @@ but a role rule can withhold the authority: `secrets: none` on a `rw` rule
 `resolve_secrets` and any concept write whose arguments name `secret_refs` or
 `secrets_source`, with `secrets_restricted`, and hides the KB's secret files in
 the Atlas. Reading the names of a concept's `secret_refs` through `concept_read`
-stays allowed (names and pointers, never a value). Without the key, `rw` is
-authority over every secret the KB's age key can decrypt, as before.
+stays allowed (names and pointers, never a value). Without the key, a token with
+a whole-KB `rw` rule is authority over every secret the KB's age key can decrypt, as before. A token that
+writes the KB only through rules scoped to maps, journals or types holds no authority over its secrets either: it
+cannot write `secret_refs` or `secrets_source` (`secrets_restricted`), since where a name points decides which stored
+secret a launcher resolves.
 
 ## SOPS files
 

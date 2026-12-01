@@ -19,7 +19,7 @@ var sourceSites = map[string]struct {
 	n   int // comparisons in the file: a new one fails until classified here
 	why string
 }{
-	"cmd/cartographer/approve.go":                    {6, "KB approval paths: a plugin artifact has no pending state and never reaches them"},
+	"cmd/cartographer/approve.go":                    {7, "KB approval paths: a plugin artifact has no pending state and never reaches them"},
 	"cmd/cartographer/approve_migration.go":          {1, "D1141 migration: InstalledBeforeApprovals refuses a non-KB source"},
 	"cmd/cartographer/clientsync.go":                 {10, "a held KB (the server could not mount it) carries the lock entries and the region of its kb: source; a plugin entry is never one; pullTarget rejects a served source that is not the bundle or the pulled KB; kb_options apply to kb: only; kbShadowsBundle: a plugin artifact is not kb:, so it is dropped when a KB ships the same kind and name and never shadows anything"},
 	"cmd/cartographer/cliskill.go":                   {1, "bundle only"},

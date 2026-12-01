@@ -1,5 +1,6 @@
 ---
 topic: sync-provisioning
+amended_by: D2491
 ---
 
 # D2037 — A KB secret reaches an MCP server through a launcher, never through a client file

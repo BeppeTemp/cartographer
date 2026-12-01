@@ -205,23 +205,20 @@ func (p Policy) AllowsSecrets(kbName string) bool {
 	return false
 }
 
-// WithholdsSecrets reports whether a policy is restricted from the concept
-// fields that point at a secret on a KB: it writes the KB through at least one
-// rule that carries NoSecrets and has no unselected write rule without it
-// (AllowsSecrets false). Fail-closed on mixed rules: a whole-KB NoSecrets rule
-// is not undone by a scoped rule without the key, which restores the authority
-// only inside its own selection. A token with no NoSecrets write rule is not
-// restricted, as before the key existed.
+// WithholdsSecrets reports whether a policy may not write the concept fields
+// that point at a secret on a KB (secret_refs, secrets_source): it writes the
+// KB through at least one rule and holds no authority over its secrets
+// (AllowsSecrets false), because every write rule is scoped (maps, journals,
+// types) or carries NoSecrets. Where a name points decides which stored secret
+// a launcher resolves, so only a token that may resolve secrets may change it.
+// Fail-closed on mixed rules: a whole-KB NoSecrets rule is not undone by a
+// scoped rule without the key. A read-only policy is not restricted here: it
+// writes nothing.
 func (p Policy) WithholdsSecrets(kbName string) bool {
 	if p.Admin {
 		return false
 	}
-	for _, rule := range p.Permissions {
-		if rule.KB == kbName && rule.Write && rule.NoSecrets {
-			return !p.AllowsSecrets(kbName)
-		}
-	}
-	return false
+	return p.HasKBAccess(kbName, true) && !p.AllowsSecrets(kbName)
 }
 
 // SecretsVisible reports whether a policy may see a KB's secret files in the

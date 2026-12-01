@@ -53,7 +53,7 @@ var denyHints = map[string]string{
 	denyNoKBAccess:       "the token has no access to this KB",
 	denyNoPrincipal:      "no principal resolved for this connection",
 	denyArtifactsRO:      "the token's rule for this KB carries artifacts: r, which withholds the tools that change skills, agents and hooks",
-	denySecretsRestr:     "the token's rule for this KB carries secrets: none, which withholds the secret tools, secret resolution and the concept fields that point at a secret",
+	denySecretsRestr:     "the token holds no authority over this KB's secrets (a rule with secrets: none, or write rules scoped to maps, journals or types only), which withholds the secret tools, secret resolution and the concept fields that point at a secret",
 	denyDeniedByHook:     "a hook the operator configured refused this write",
 	denyHookUnavailable:  "a hook the operator configured could not be reached and its failure policy is fail_closed: retry later or ask the operator",
 	denyReadOnlyKB:       "this KB is read-only on this connection: its access is read on the client (knowledge_bases access: read), or it is a transversal KB and this session's folder is not bound to it (knowledge_bases transversal, D2410); the other KBs of the connection stay writable",
@@ -199,6 +199,11 @@ func authorizeTool(policy auth.Policy, k *kb.KB, name, tool string, args json.Ra
 	// a field that points at a secret. Tested after the KB-access check, so a
 	// token with no grant on the KB still gets what it got before.
 	if secretFieldTools[tool] && policy.WithholdsSecrets(name) && mentionsSecretField(args) {
+		return deny(denySecretsRestr)
+	}
+	// concept_move, concept_archive and supersede carry a whole concept without
+	// naming the field: the stored frontmatter of the source decides.
+	if secretCarryingTools[tool] && policy.WithholdsSecrets(name) && sourcesHoldSecretFields(k, args) {
 		return deny(denySecretsRestr)
 	}
 	if tool == "concept_new" {
@@ -638,6 +643,47 @@ var secretTools = map[string]bool{"secret_resolve": true, "secret_set": true, "s
 var secretFieldTools = map[string]bool{
 	"concept_write": true, "concept_new": true, "concept_patch": true,
 	"concept_batch": true, "concept_merge": true, "concept_expand": true,
+}
+
+// secretCarryingTools take a concept by id and keep or move its frontmatter, so
+// a token with no secrets authority may not apply them to a concept that holds
+// secret_refs or secrets_source.
+var secretCarryingTools = map[string]bool{"concept_move": true, "concept_archive": true, "supersede": true}
+
+// sourcesHoldSecretFields reports whether any source concept of the call (and
+// each satellite of an expanded one) holds secret_refs or secrets_source. A
+// source that does not exist is the tool's error to word; any other read error
+// fails closed.
+func sourcesHoldSecretFields(k *kb.KB, args json.RawMessage) bool {
+	var a struct {
+		ID       string `json:"id"`
+		SourceID string `json:"source_id"`
+		Moves    []struct {
+			SourceID string `json:"source_id"`
+		} `json:"moves"`
+	}
+	if json.Unmarshal(args, &a) != nil {
+		return false
+	}
+	ids := []string{a.ID, a.SourceID}
+	for _, m := range a.Moves {
+		ids = append(ids, m.SourceID)
+	}
+	for _, id := range ids {
+		if id == "" || okf.ValidateID(id) != nil {
+			continue
+		}
+		for _, pair := range movePairs(k, id, id) {
+			data, err := k.ReadConcept(okf.ConceptID(pair.from))
+			if errors.Is(err, okf.ErrNotFound) {
+				continue
+			}
+			if err != nil || strings.Contains(data.FrontmatterRaw, "secret_refs") || strings.Contains(data.FrontmatterRaw, "secrets_source") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // mentionsSecretField reports whether any key or string value of the decoded

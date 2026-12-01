@@ -16,15 +16,18 @@ import (
 var planted = "tok" + "-" + strings.Repeat("Z9", 6)
 
 type fakeDeps struct {
-	desc      string
-	b64       bool
-	secrets   map[string]string // "concept#NAME" -> value
-	approved  string
-	env       []string
-	down      error
-	secretHit int
-	callErr   string
-	tokenEnv  string
+	desc         string
+	b64          bool
+	secrets      map[string]string // "concept#NAME" -> value
+	approved     string
+	legacyAnswer bool              // answers NAME=value lines, as a server before targets did
+	binding      string            // the secret binding recorded with the approval
+	targets      map[string]string // "concept#NAME" -> target, defaulting to defaultTarget
+	env          []string
+	down         error
+	secretHit    int
+	callErr      string
+	tokenEnv     string
 }
 
 func (f *fakeDeps) Call(_ context.Context, tool string, args map[string]any) (string, error) {
@@ -49,12 +52,26 @@ func (f *fakeDeps) Call(_ context.Context, tool string, args map[string]any) (st
 		if !ok {
 			return "", errors.New("unknown name " + name)
 		}
-		return name + "=" + v, nil
+		key := args["concept_id"].(string) + "#" + name
+		target, ok := f.targets[key]
+		if !ok {
+			target = defaultTarget(key)
+		}
+		if f.legacyAnswer {
+			return name + "=" + v, nil
+		}
+		ans := map[string]map[string]string{name: {"target": target}}
+		if args["reveal"] == true && v != "" {
+			ans[name]["value"] = v
+		}
+		b, _ := json.Marshal(ans)
+		return string(b), nil
 	}
 	return "", errors.New("unexpected tool " + tool)
 }
 
 func (f *fakeDeps) Approved(string, string) (string, bool) { return f.approved, f.approved != "" }
+func (f *fakeDeps) ApprovedBinding(string, string) string  { return f.binding }
 func (f *fakeDeps) Environ() []string                      { return f.env }
 func (f *fakeDeps) TokenEnv() string                       { return f.tokenEnv }
 
@@ -62,8 +79,26 @@ func hashOf(slug, desc string) string {
 	return contract.HashArtifactFiles([]contract.ArtifactFile{{Path: slug + ".json", Content: []byte(desc)}})
 }
 
+func defaultTarget(key string) string {
+	return "secrets/" + key[strings.Index(key, "#")+1:] + ".sops.yaml#/v"
+}
+
+// bindingOf is the binding an approval of desc records when every reference
+// points at its default target.
+func bindingOf(desc string) string {
+	spec, err := contract.ParseMCPServerSpec("svc", []byte(desc))
+	if err != nil {
+		return ""
+	}
+	t := map[string]string{}
+	for _, r := range spec.SecretRefList() {
+		t[r.Key()] = defaultTarget(r.Key())
+	}
+	return contract.SecretBinding(t)
+}
+
 func newDeps(desc string) *fakeDeps {
-	return &fakeDeps{desc: desc, approved: hashOf("svc", desc), env: []string{"HOME=/h", "HOST_VAR=hv"},
+	return &fakeDeps{desc: desc, approved: hashOf("svc", desc), binding: bindingOf(desc), env: []string{"HOME=/h", "HOST_VAR=hv"},
 		secrets: map[string]string{"services/svc#TOKEN": planted, "services/svc#MULTI": "a\nb\n", "services/svc#EMPTY": ""}}
 }
 

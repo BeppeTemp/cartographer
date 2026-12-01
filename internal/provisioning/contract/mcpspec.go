@@ -10,6 +10,7 @@ package contract
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -101,6 +102,51 @@ func (s MCPServerSpec) HasSecretRef() bool {
 		}
 	}
 	return false
+}
+
+// SecretRefList returns the distinct secret references of the env and headers
+// values, sorted by "concept#NAME": the set an approval binds to its targets.
+func (s MCPServerSpec) SecretRefList() []SecretRef {
+	seen := map[string]bool{}
+	var out []SecretRef
+	for _, m := range []map[string]string{s.Env, s.Headers} {
+		for _, v := range m {
+			for _, r := range SecretRefs(v) {
+				if k := r.Key(); !seen[k] {
+					seen[k] = true
+					out = append(out, r)
+				}
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key() < out[j].Key() })
+	return out
+}
+
+// Key is "concept#NAME", the form an approval and its binding name a reference by.
+func (r SecretRef) Key() string { return r.Concept + "#" + r.Name }
+
+// SecretBinding hashes what an approval binds besides the descriptor bytes: the
+// sorted "concept#NAME -> target" entries, where target is where the concept
+// currently points NAME (a secrets file and pointer, or a resolver hook key).
+// Only targets enter the hash, never a value, so rotating a value keeps it.
+// "" when there is no reference.
+func SecretBinding(targets map[string]string) string {
+	if len(targets) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(targets))
+	for k := range targets {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	h.Write([]byte("cartographer:secret-binding:v1\x00"))
+	for _, k := range keys {
+		writeHashField(h, []byte(k))
+		writeHashField(h, []byte(targets[k]))
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
 // EnvRefNames returns the sorted names of the "${VAR}" references in the env

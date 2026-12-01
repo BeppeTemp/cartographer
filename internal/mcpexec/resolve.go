@@ -29,6 +29,9 @@ type Deps interface {
 	// Approved returns the content hash the person approved for mcp/<slug>.json
 	// of kb, with ok false when there is none.
 	Approved(kb, slug string) (hash string, ok bool)
+	// ApprovedBinding returns the secret binding recorded with that approval
+	// (contract.SecretBinding), "" when it holds none.
+	ApprovedBinding(kb, slug string) string
 	// Environ is the environment the launcher inherited (os.Environ).
 	Environ() []string
 }
@@ -137,7 +140,7 @@ func Resolve(ctx context.Context, d Deps, ref string) (*Launch, error) {
 	if err != nil {
 		return nil, err
 	}
-	res := &resolver{d: d, kb: kb}
+	res := &resolver{d: d, kb: kb, bound: map[string]string{}}
 	data, err := res.readDescriptor(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -200,8 +203,35 @@ func Resolve(ctx context.Context, d Deps, ref string) (*Launch, error) {
 		l.Headers[k] = v
 		l.redactHdr[k] = strings.Contains(spec.Headers[k], "${")
 	}
+	// The approval binds where each cited name points, not only the descriptor
+	// bytes: what was resolved above came with the targets of the same read.
+	if len(res.bound) > 0 {
+		have := d.ApprovedBinding(kb, slug)
+		switch {
+		case have == "":
+			return nil, fmt.Errorf("mcp %s: approved before secret references were bound; approve again with `cartographer approve mcp %s --kb %s`", ref, slug, kb)
+		case have != contract.SecretBinding(res.bound):
+			return nil, fmt.Errorf("mcp %s: secret references changed; approve again (`cartographer approve mcp %s --kb %s`)", ref, slug, kb)
+		}
+	}
 	l.Env, l.secrets, l.pieces = env, res.secrets, res.pieces
 	return l, nil
+}
+
+// Targets asks the server where each reference of a descriptor points now,
+// without any value: what `cartographer approve` shows and binds. The keys are
+// "concept#NAME" (contract.SecretRef.Key).
+func Targets(ctx context.Context, d Deps, kb string, refs []contract.SecretRef) (map[string]string, error) {
+	res := &resolver{d: d, kb: kb}
+	out := make(map[string]string, len(refs))
+	for _, r := range refs {
+		got, err := res.resolveRef(ctx, r, false)
+		if err != nil {
+			return nil, err
+		}
+		out[r.Key()] = got.Target
+	}
+	return out, nil
 }
 
 type resolver struct {
@@ -211,6 +241,8 @@ type resolver struct {
 	pieces  []string
 	// tokenEnv is the Cartographer token variable, which expand refuses.
 	tokenEnv string
+	// bound is the target of every reference resolved, by "concept#NAME".
+	bound map[string]string
 }
 
 // call runs a tool and scrubs the values resolved so far from its error.
@@ -298,20 +330,47 @@ func environValue(env []string, name string) (string, bool) {
 	return "", false
 }
 
-// secret resolves one reference, one call per name: a value with a newline
-// makes a multi-name answer ambiguous, so the answer is the whole text minus
-// its NAME= prefix.
-func (r *resolver) secret(ctx context.Context, ref contract.SecretRef) (string, error) {
-	out, err := r.call(ctx, "secret_resolve", map[string]any{"concept_id": ref.Concept, "names": []string{ref.Name}, "reveal": true})
+// secretAnswer is one entry of a secret_resolve answer asked with targets.
+type secretAnswer struct {
+	Target string `json:"target"`
+	Value  string `json:"value"`
+}
+
+// resolveRef is one secret_resolve call per name (a value with a newline makes
+// a multi-name answer ambiguous). The answer carries the target with the value
+// of the same read; a server that answers anything else cannot bind an approval
+// and is refused.
+func (r *resolver) resolveRef(ctx context.Context, ref contract.SecretRef, reveal bool) (secretAnswer, error) {
+	out, err := r.call(ctx, "secret_resolve", map[string]any{"concept_id": ref.Concept, "names": []string{ref.Name}, "reveal": reveal, "targets": true})
 	if err != nil {
-		return "", fmt.Errorf("%w (secret_resolve needs an rw token that allows secrets)", err)
+		return secretAnswer{}, fmt.Errorf("%w (secret_resolve needs an rw token that allows secrets)", err)
 	}
-	val, ok := strings.CutPrefix(out, ref.Name+"=")
-	if !ok || val == "" || val == redactedText {
+	var m map[string]secretAnswer
+	if json.Unmarshal([]byte(out), &m) != nil {
+		return secretAnswer{}, errors.New("secret_resolve: the server does not report the target of a secret reference: update the server")
+	}
+	a, ok := m[ref.Name]
+	if !ok || a.Target == "" {
+		return secretAnswer{}, fmt.Errorf("secret %s: the server named no target", ref.Key())
+	}
+	return a, nil
+}
+
+// secret resolves one reference and records its target for the binding check.
+func (r *resolver) secret(ctx context.Context, ref contract.SecretRef) (string, error) {
+	a, err := r.resolveRef(ctx, ref, true)
+	if err != nil {
+		return "", err
+	}
+	if a.Value == "" || a.Value == redactedText {
 		return "", fmt.Errorf("secret %s#%s came back empty or redacted", ref.Concept, ref.Name)
 	}
-	r.secrets = append(r.secrets, val)
-	return val, nil
+	r.secrets = append(r.secrets, a.Value)
+	if prev, seen := r.bound[ref.Key()]; seen && prev != a.Target {
+		return "", fmt.Errorf("secret %s changed target while it was being resolved; approve again", ref.Key())
+	}
+	r.bound[ref.Key()] = a.Target
+	return a.Value, nil
 }
 
 func sortedKeys(m map[string]string) []string {

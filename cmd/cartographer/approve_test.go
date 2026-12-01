@@ -185,7 +185,7 @@ func TestApprovalPreviewListsEnvLiteralAndReadVars(t *testing.T) {
 	desc := `{"type":"stdio","command":"srv","env":{"K":"${EXAMPLE_KEY}"},"env_literal":{"NODE_OPTIONS":"--require /tmp/x.js","LD_PRELOAD":"/tmp/y.so"}}`
 	a := contract.Artifact{Kind: "mcp", Name: "svc", Source: "kb:kb-a", ContentHash: "abcdef0123456789", Files: []contract.ArtifactFile{{Path: "svc.json", Content: []byte(desc)}}}
 	var b strings.Builder
-	if err := printApprovalPreview(&b, a, nil); err != nil {
+	if err := printApprovalPreview(&b, a, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"env_literal: NODE_OPTIONS=--require /tmp/x.js", "env_literal: LD_PRELOAD=/tmp/y.so", "reads: EXAMPLE_KEY"} {
@@ -310,5 +310,26 @@ func TestCmdApprove_MCPReapprovalShowsTheDiff(t *testing.T) {
 	set(mcpArtifact("h3-0123456789ab", "https://c.example.com/mcp"))
 	if out := run(); !strings.Contains(out, "previous approval has no stored version") {
 		t.Errorf("legacy approval:\n%s", out)
+	}
+}
+
+// The preview of an MCP descriptor that cites secrets shows where each
+// reference points, targets only, and the approval records the hash of them.
+func TestApprovalPreviewShowsSecretTargets(t *testing.T) {
+	desc := `{"type":"stdio","command":"srv","env":{"K":"${secret:ops/svc#TOKEN}"}}`
+	a := contract.Artifact{Kind: "mcp", Name: "svc", Source: "kb:kb-a", ContentHash: "abcdef0123456789", Files: []contract.ArtifactFile{{Path: "svc.json", Content: []byte(desc)}}}
+	targets := map[string]string{"ops/svc#TOKEN": "secrets/team.sops.yaml#/token"}
+	var b strings.Builder
+	if err := printApprovalPreview(&b, a, nil, targets); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "secret_target: ops/svc#TOKEN -> secrets/team.sops.yaml#/token") {
+		t.Errorf("preview misses the target:\n%s", b.String())
+	}
+	old := approvalSecretTargets
+	defer func() { approvalSecretTargets = old }()
+	approvalSecretTargets = func(contract.Artifact) (map[string]string, error) { return nil, nil }
+	if got, err := old(contract.Artifact{Kind: "hook", Name: "h"}); got != nil || err != nil {
+		t.Errorf("a hook has no secret targets: %v %v", got, err)
 	}
 }
