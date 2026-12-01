@@ -170,10 +170,10 @@ func workReason(fm *okf.Frontmatter, contract *kb.MapContract) string {
 		return WorkReasonContradiction
 	}
 	ra, _ := frontmatterValue(fm, "review_after").(string)
-	if len(ra) < 10 || closedPhase(fm, contract) || retired(NormValue(statusOf(fm))) {
+	if closedPhase(fm, contract) || retired(NormValue(statusOf(fm))) {
 		return ""
 	}
-	if t, err := time.Parse("2006-01-02", ra[:10]); err == nil && pastDay(t) {
+	if ReviewAfterPast(ra) {
 		return WorkReasonReview
 	}
 	return ""
