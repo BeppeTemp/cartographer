@@ -444,6 +444,30 @@ func TestComputeDiff_Updated(t *testing.T) {
 	}
 }
 
+// A renamed KB leaves the content hash alone, but the footer names the old
+// source: the artifact must be Updated so sync rewrites the footer (#2479).
+func TestComputeDiff_RenamedSourceIsUpdated(t *testing.T) {
+	m := contract.Manifest{
+		Revision: "rev1",
+		Artifacts: []contract.Artifact{
+			{Kind: "skill", Name: "kb-create", Source: "kb:new-name", ContentHash: "hash1", Signed: true},
+		},
+	}
+	lock := provisioning.Lock{
+		AppliedRevision: "rev1",
+		Managed: []provisioning.ManagedFile{
+			{Kind: "skill", Name: "kb-create", Path: ".claude/skills/kb-create/SKILL.md", ContentHash: "hash1", Source: "kb:old-name"},
+		},
+	}
+	d := provisioning.ComputeDiff(m, lock)
+	if len(d.Updated) != 1 || d.Updated[0].Name != "kb-create" {
+		t.Errorf("ComputeDiff renamed source: expected Updated [kb-create], got: Updated=%v InSync=%v", d.Updated, d.InSync)
+	}
+	if d.InSync {
+		t.Error("ComputeDiff renamed source: expected InSync=false")
+	}
+}
+
 func TestComputeDiff_Removed(t *testing.T) {
 	m := contract.Manifest{
 		Revision:  "rev2",

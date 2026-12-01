@@ -1244,6 +1244,14 @@ func (lf *LockFile) SetProvider(provider string, lock Lock) {
 
 // --- Diff ---
 
+// sourceChanged reports whether the KB (or plugin) an artifact comes from is
+// not the one its lock entry recorded. The provenance footer names the source
+// KB, so a renamed KB whose content did not change still needs a rewrite
+// (#2479). An empty recorded source is an older lockfile: not drift.
+func sourceChanged(mf ManagedFile, a contract.Artifact) bool {
+	return mf.Source != "" && mf.Source != a.Source
+}
+
 // ComputeDiff compares the Manifest with the Lock and returns the Diff.
 //
 //   - Added: artifacts in the manifest not present in the lock (by kind+name).
@@ -1275,7 +1283,7 @@ func ComputeDiff(m contract.Manifest, lock Lock) Diff {
 		mf, exists := managedByKey[k]
 		if !exists {
 			d.Added = append(d.Added, a)
-		} else if mf.ContentHash != a.ContentHash {
+		} else if mf.ContentHash != a.ContentHash || sourceChanged(mf, a) {
 			d.Updated = append(d.Updated, a)
 		}
 	}
