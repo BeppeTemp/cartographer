@@ -67,8 +67,9 @@ type ManagedFile struct {
 	// `status` can attribute a materialized file to the KB it came from and
 	// `doctor` can spot one left behind by a KB that is no longer bound (D170).
 	// Empty means "unknown": every lockfile written before D170. That is not
-	// drift and never triggers re-materialization — ComputeDiff still compares
-	// ContentHash only — so no migration runs.
+	// drift and never triggers re-materialization — ComputeDiff compares the
+	// recorded Source only when it is non-empty (sourceChanged) — so no
+	// migration runs.
 	Source string `json:"source,omitempty"`
 	// DerivedFrom is "agent/<name>" for a skill derived from an agent on a
 	// client with no subagents, so status, doctor and prune can tell it from a
@@ -1255,7 +1256,10 @@ func sourceChanged(mf ManagedFile, a contract.Artifact) bool {
 // ComputeDiff compares the Manifest with the Lock and returns the Diff.
 //
 //   - Added: artifacts in the manifest not present in the lock (by kind+name).
-//   - Updated: present in both but with a different content_hash.
+//   - Updated: present in both but with a different content_hash, or whose
+//     lock entry recorded a non-empty source that differs from the manifest's
+//     (sourceChanged); an empty recorded source (a lockfile written before
+//     D170) is never drift.
 //   - Removed: ManagedFile in the lock no longer present in the manifest.
 //   - InSync: identical revisions AND no material difference. Comparing only
 //     the revision would lie: Apply marks the revision as applied even when

@@ -468,6 +468,26 @@ func TestComputeDiff_RenamedSourceIsUpdated(t *testing.T) {
 	}
 }
 
+// A lock entry written before D170 records no source: it must stay InSync.
+func TestComputeDiff_EmptyRecordedSourceIsInSync(t *testing.T) {
+	m := contract.Manifest{
+		Revision: "rev1",
+		Artifacts: []contract.Artifact{
+			{Kind: "skill", Name: "kb-create", Source: "kb:new-name", ContentHash: "hash1", Signed: true},
+		},
+	}
+	lock := provisioning.Lock{
+		AppliedRevision: "rev1",
+		Managed: []provisioning.ManagedFile{
+			{Kind: "skill", Name: "kb-create", Path: ".claude/skills/kb-create/SKILL.md", ContentHash: "hash1"},
+		},
+	}
+	d := provisioning.ComputeDiff(m, lock)
+	if len(d.Updated) != 0 || !d.InSync {
+		t.Errorf("ComputeDiff empty recorded source: expected InSync with no Updated, got: Updated=%v InSync=%v", d.Updated, d.InSync)
+	}
+}
+
 func TestComputeDiff_Removed(t *testing.T) {
 	m := contract.Manifest{
 		Revision:  "rev2",
