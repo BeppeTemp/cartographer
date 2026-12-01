@@ -3712,8 +3712,9 @@ func appendBlock(content, block string) string {
 // provisioning root (configurator.IsRootDir) and every level below one is removed
 // only when the created-files ledger lists it as made by Cartographer, it is a real
 // directory and it is empty; a directory that existed before, one created by an
-// older version (unknown to the ledger) and a non-empty one stay (D63, D2409
-// amended). Only a root is announced: the levels below one are silent.
+// older version (unknown to the ledger) and a non-empty one stay, except an
+// artifact's own empty directory or a level below it (isArtifactSubtree), which goes even unlisted (D63,
+// D2409 amended). Only a root is announced: the levels below one are silent.
 //
 // os.Remove fails on a non-empty directory: that failure (any error other than
 // "already gone") is the guard against removing a directory that still holds other
@@ -3763,7 +3764,11 @@ func pruneEmptyDirsFrom(baseDir, relPath string, removeRoots bool) (removedRoots
 		}
 		// A level the ledger does not list was there before, or an older version
 		// made it: it is the user's, and the climb stops (D2409 amended).
-		if !configurator.WasDirCreated(baseDir, dir) {
+		// The one exception is an artifact's own directory or a level below it
+		// (skills/<slug>, skills/<slug>/references, agents/<slug>):
+		// a version before the ledger made it and never recorded it, and removing an
+		// empty directory cannot lose anything (the removal is non-recursive).
+		if !configurator.WasDirCreated(baseDir, dir) && !isArtifactSubtree(dir) {
 			return removedRoots
 		}
 		err := safewrite.RemoveEmptyDir(filepath.Join(baseDir, dir))
@@ -3783,6 +3788,22 @@ func pruneEmptyDirsFrom(baseDir, relPath string, removeRoots bool) (removedRoots
 		dir = filepath.Dir(dir)
 	}
 	return removedRoots
+}
+
+// isArtifactSubtree reports whether rel (slash or OS separator) is an artifact's own
+// directory or a level below it: skills/<slug> or agents/<slug> where skills or agents
+// sits directly under a provisioning root (.claude/skills/<slug>/references, never
+// src/agents/x). A prune removes such a level when empty even if the created-files
+// ledger does not list it, since an older version made it without recording it; the
+// removal stays non-recursive (RemoveEmptyDir).
+func isArtifactSubtree(rel string) bool {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	for i := 1; i+1 < len(parts); i++ {
+		if (parts[i] == "skills" || parts[i] == "agents") && configurator.IsRootDir(strings.Join(parts[:i], "/")) {
+			return true
+		}
+	}
+	return false
 }
 
 // noteRoots appends roots to sink when there is one.
