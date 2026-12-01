@@ -71,17 +71,7 @@ func (t *expansionTracker) resolve(kind, key string, opts ApplyOptions) (string,
 		resolved, warnings, err = ResolveDeclaredRepo(t.resolver, key, decl, declared)
 		t.warnings = append(t.warnings, warnings...)
 	case "path":
-		if p, ok := opts.Paths[key]; ok {
-			resolved = expandHomePath(p)
-		} else if declared && decl.Default != "" {
-			if p, ok := registryDefaultPath(decl.Default); ok && pathExists(p) {
-				resolved = p
-			} else {
-				err = fmt.Errorf("no %q entry under paths: (.cartographer.yaml), and the KB's declared default %s does not exist on this machine", key, decl.Default)
-			}
-		} else {
-			err = fmt.Errorf("no %q entry under paths: (.cartographer.yaml)", key)
-		}
+		resolved, err = ResolveDeclaredPath(opts.Paths, key, decl, declared)
 	default:
 		err = fmt.Errorf("unknown placeholder kind %q", kind)
 	}
@@ -91,6 +81,23 @@ func (t *expansionTracker) resolve(kind, key string, opts ApplyOptions) (string,
 	}
 	t.resolved[id] = resolved
 	return resolved, true
+}
+
+// ResolveDeclaredPath is the one resolution of a `{{path:<key>}}`: the
+// operator's `paths:` entry, then the KB's declared default when it exists on
+// this machine. The placeholder expansion and `cartographer resolve` both call
+// it, so the command answers what `sync` resolved.
+func ResolveDeclaredPath(paths map[string]string, key string, decl contract.PathDecl, declared bool) (string, error) {
+	if p, ok := paths[key]; ok {
+		return expandHomePath(p), nil
+	}
+	if declared && decl.Default != "" {
+		if p, ok := registryDefaultPath(decl.Default); ok && pathExists(p) {
+			return p, nil
+		}
+		return "", fmt.Errorf("no %q entry under paths: (.cartographer.yaml), and the KB's declared default %s does not exist on this machine", key, decl.Default)
+	}
+	return "", fmt.Errorf("no %q entry under paths: (.cartographer.yaml)", key)
 }
 
 // ResolveDeclaredRepo is the one resolution of a `{{repo:<key>}}`: the
@@ -105,7 +112,7 @@ func ResolveDeclaredRepo(r *repoindex.Resolver, key string, decl contract.PathDe
 		if p, ok := registryDefaultPath(decl.Default); ok && repoindex.IsLiveClone(p) {
 			return p, warnings, nil
 		}
-		err = fmt.Errorf("%v; the KB's declared default %s is not a git clone on this machine", err, decl.Default)
+		err = fmt.Errorf("%w; the KB's declared default %s is not a git clone on this machine", err, decl.Default)
 	}
 	return resolved, warnings, err
 }

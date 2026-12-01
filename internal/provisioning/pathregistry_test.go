@@ -317,3 +317,26 @@ func TestPathDecl_BindDecodesFromTheWireFormat(t *testing.T) {
 		t.Errorf("BindsRepo: a=%v b=%v c=%v, want true false true", reg.Repos["a"].BindsRepo(), reg.Repos["b"].BindsRepo(), reg.Repos["c"].BindsRepo())
 	}
 }
+
+// #2484: Apply and ResolveDeclaredPath (what `cartographer resolve` calls)
+// answer the same for a key only the declared default resolves.
+func TestApply_AgreesWithResolveDeclaredPath(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	if err := os.MkdirAll(filepath.Join(home, "shared"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	decl := contract.PathDecl{Description: "d", Default: "~/shared"}
+	m, kbRoot := placeholderKB(t)
+	opts := clientApplyOptions(kbRoot, t.TempDir(), Lock{})
+	opts.Placeholders = map[string][]string{"path:shared_drive": {"kb"}}
+	opts.PathRegistries = map[string]contract.PathRegistry{"kb": registryOf(map[string]contract.PathDecl{"shared_drive": decl}, nil)}
+	res, err := Apply(m, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ResolveDeclaredPath(nil, "shared_drive", decl, true)
+	if err != nil || got != res.NewLock.ResolvedPlaceholders["path:shared_drive"] || got != filepath.Join(home, "shared") {
+		t.Errorf("resolve = %q, %v; sync = %q", got, err, res.NewLock.ResolvedPlaceholders["path:shared_drive"])
+	}
+}

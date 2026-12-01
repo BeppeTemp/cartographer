@@ -835,7 +835,7 @@ repos:
   kb-tools: {description: the tooling repository, remote: gitlab.example.com/team/kb-tools, default: ~/src/kb-tools}
 ```
 
-Keys are lowercase-hyphenated slugs; `description` is required; `default` is optional and must be
+A key is any non-empty text without `{`, `}`, a backtick or `|`, and without a control character or whitespace other than a space (the grammar `cartographer paths set` shares; the parser reads any key without braces, D2489) (`claude-home`, `shared_drive`, a repo's `host/owner/name`); `description` is required; `default` is optional and must be
 `~`/`$HOME`-anchored (an absolute or relative path, or a `..` segment, is refused); `remote` is
 optional on repo keys only, a clone URL or `host/owner/name`, stored normalized; `bind` is optional
 on repo keys only, a boolean: a repository a KB declares is bound to that KB for every provider in

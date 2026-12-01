@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/BeppeTemp/cartographer/internal/provisioning"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
 // writeClientConfig writes a minimal .cartographer.yaml into home so
@@ -164,5 +167,71 @@ func TestRunDispatchesResolve(t *testing.T) {
 	}
 	if !called {
 		t.Error("resolveFn was not invoked by run()")
+	}
+}
+
+// #2484: resolve answers what sync answers for a key only the KB's declared
+// default resolves, reading the declaration from the lockfile (no server).
+func TestCmdResolve_DeclaredDefault(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	writeClientConfig(t, home, "")
+	if err := os.MkdirAll(filepath.Join(home, "shared"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clone := filepath.Join(home, "src", "tool")
+	if err := os.MkdirAll(filepath.Join(clone, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lf := provisioning.LockFile{Providers: map[string]provisioning.Lock{"claude": {PlaceholderDecls: map[string]contract.PathDecl{
+		"path:shared_drive": {Description: "d", Default: "~/shared"},
+		"path:absent":       {Description: "d", Default: "~/nowhere"},
+		"repo:tool":         {Description: "d", Default: "~/src/tool"},
+	}}}}
+	if err := provisioning.WriteLockFile(lockFilePath(home), lf); err != nil {
+		t.Fatal(err)
+	}
+
+	for arg, want := range map[string]string{
+		"path:shared_drive": filepath.Join(home, "shared"),
+		"repo:tool":         clone,
+	} {
+		out := withStdout(t, func() {
+			if code := cmdResolve([]string{arg}); code != 0 {
+				t.Errorf("cmdResolve(%s) = %d, want 0", arg, code)
+			}
+		})
+		if strings.TrimSpace(out) != want {
+			t.Errorf("%s = %q, want %q", arg, out, want)
+		}
+	}
+	// A repo key found in the index by the remote its KB declares.
+	remoteClone := filepath.Join(home, "Documents", "other-name")
+	if err := os.MkdirAll(filepath.Join(remoteClone, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitCfg := "[remote \"origin\"]\n\turl = https://example.com/team/remote-tool.git\n"
+	if err := os.WriteFile(filepath.Join(remoteClone, ".git", "config"), []byte(gitCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lf.Providers["claude"].PlaceholderDecls["repo:remote-tool"] = contract.PathDecl{Description: "d", Remote: "example.com/team/remote-tool"}
+	if err := provisioning.WriteLockFile(lockFilePath(home), lf); err != nil {
+		t.Fatal(err)
+	}
+	out := withStdout(t, func() {
+		if code := cmdResolve([]string{"repo:remote-tool"}); code != 0 {
+			t.Errorf("cmdResolve(repo:remote-tool) = %d, want 0", code)
+		}
+	})
+	if strings.TrimSpace(out) != remoteClone {
+		t.Errorf("repo:remote-tool = %q, want %q", out, remoteClone)
+	}
+	// A default that does not exist here is not a path; an explicit paths:
+	// entry wins over a default.
+	assertNotFoundHint(t, "path:absent")
+	writeClientConfig(t, home, "paths:\n  shared_drive: /mnt/other\n")
+	out = withStdout(t, func() { cmdResolve([]string{"path:shared_drive"}) })
+	if strings.TrimSpace(out) != "/mnt/other" {
+		t.Errorf("explicit entry lost to the default: %q", out)
 	}
 }

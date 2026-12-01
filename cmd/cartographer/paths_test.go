@@ -523,3 +523,25 @@ func TestCmdPathsSuggest_IgnoresDefaultWithBackslashOrColon(t *testing.T) {
 		t.Errorf("want no suggestion for both keys:\n%s", out)
 	}
 }
+
+// `paths set` refuses a key no placeholder can match or that could not be shown
+// safely, and stores nothing (a behaviour change for a brace key).
+func TestCmdPathsSet_RefusesUnusableKeys(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	writeClientConfig(t, home, "")
+	for _, key := range []string{"a{b}", "a}b", "a|b", "a`b", "a\nb"} {
+		var code int
+		stderr := withStderr(t, func() { code = cmdPaths([]string{"set", "path:" + key, "/tmp/x"}) })
+		if code != 2 || !strings.Contains(stderr, "key must be non-empty") {
+			t.Errorf("paths set %q = %d, stderr %q", key, code, stderr)
+		}
+	}
+	if code := cmdPaths([]string{"set", "path:shared_drive", "/tmp/x"}); code != 0 {
+		t.Errorf("paths set shared_drive = %d", code)
+	}
+	cfg, _ := clientconfig.Load(home)
+	if len(cfg.Paths) != 1 || cfg.Paths["shared_drive"] == "" {
+		t.Errorf("paths = %v", cfg.Paths)
+	}
+}

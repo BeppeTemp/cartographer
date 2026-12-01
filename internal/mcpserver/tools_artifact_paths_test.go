@@ -17,6 +17,7 @@ func TestArtifactTools_PathRegistryWrite(t *testing.T) {
 	RegisterKBTools(s, k, Deps{})
 
 	valid := "paths:\n  claude-home: {description: Claude Code's directory, default: ~/.claude}\n" +
+		"  shared_drive: {description: the team's shared folder}\n" +
 		"repos:\n  kb-tools: {description: the tools repo, remote: example.com/owner/kb-tools}\n"
 	resps := runMCPSequence(t, s, []string{initMsg, artifactCallMsg(t, 2, "artifact_write", map[string]any{"path": "paths.yaml", "content": valid})})
 	if tr := decodeToolResult(t, resps[1]); tr.IsError {
@@ -41,7 +42,7 @@ func TestArtifactTools_PathRegistryWrite(t *testing.T) {
 		{"absolute default", "paths:\n  claude-home: {description: d, default: /Users/x/.claude}\n", "paths.claude-home"},
 		{"unknown field", "paths:\n  claude-home: {description: d, path: ~/.claude}\n", `unknown field "path"`},
 		{"missing description", "paths:\n  claude-home: {default: ~/.claude}\n", "description is required"},
-		{"bad slug", "paths:\n  Claude: {description: d}\n", "paths.Claude"},
+		{"brace in key", "paths:\n  \"a{b}\": {description: d}\n", "paths.a{b}"},
 		{"bad remote", "repos:\n  kb-tools: {description: d, remote: nope}\n", "repos.kb-tools"},
 		{"not yaml", "paths: [\n", "not valid YAML"},
 	}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -93,11 +92,6 @@ func (m PathRegistryMalformed) String() string {
 	return PathRegistryFile + ": " + m.Entry + ": " + m.Reason
 }
 
-// pathRegistryKeyPattern is the artifact slug pattern (tools_artifact.go's
-// artifactSlugPattern): a registry key is authored like an artifact name, and
-// a key that could not be one is a typo waiting to be copied into concepts.
-var pathRegistryKeyPattern = regexp.MustCompile(`^[a-z0-9]+(-{1,2}[a-z0-9]+)*$`)
-
 // pathRegistryFields are the fields each section accepts; anything else is
 // rejected rather than ignored, so a misspelt `defualt:` is not a silently
 // missing default.
@@ -180,8 +174,8 @@ func ParsePathRegistry(data []byte) (PathRegistry, []PathRegistryMalformed, erro
 
 // parsePathDecl validates one entry; a non-empty reason means it is malformed.
 func parsePathDecl(section, key string, entry *yaml.Node, fields map[string]bool) (PathDecl, string) {
-	if !pathRegistryKeyPattern.MatchString(key) {
-		return PathDecl{}, "key must be a lowercase-hyphenated slug (e.g. claude-home)"
+	if !okf.ValidPlaceholderKey(key) {
+		return PathDecl{}, "key must be non-empty and hold no brace, backtick, pipe, control character or whitespace other than a space (the placeholder key grammar)"
 	}
 	if entry.Kind != yaml.MappingNode {
 		return PathDecl{}, "must be a mapping with at least description:"

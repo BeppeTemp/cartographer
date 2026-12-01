@@ -70,7 +70,10 @@ func TestParsePathRegistry_Malformed(t *testing.T) {
 		{"relative default", "paths:\n  claude-home: {description: d, default: .claude}\n", "paths.claude-home", "must start with ~/ or $HOME/"},
 		{"other user's home", "paths:\n  claude-home: {description: d, default: ~bob/.claude}\n", "paths.claude-home", "must start with ~/ or $HOME/"},
 		{"dotdot default", "paths:\n  claude-home: {description: d, default: ~/../etc}\n", "paths.claude-home", "must not contain a .. segment"},
-		{"bad slug", "paths:\n  Claude_Home: {description: d}\n", "paths.Claude_Home", "slug"},
+		{"brace in key", "paths:\n  \"a{b}\": {description: d}\n", "paths.a{b}", "placeholder key grammar"},
+		{"newline in key", "paths:\n  \"a\\nb\": {description: d}\n", "paths.a\nb", "placeholder key grammar"},
+		{"backtick in key", "paths:\n  \"a`b\": {description: d}\n", "paths.a`b", "placeholder key grammar"},
+		{"pipe in key", "paths:\n  \"a|b\": {description: d}\n", "paths.a|b", "placeholder key grammar"},
 		{"bad remote", "repos:\n  kb-tools: {description: d, remote: not-a-remote}\n", "repos.kb-tools", `remote "not-a-remote"`},
 		{"unknown section", "things:\n  a: {description: d}\n", "things", "unknown top-level field"},
 		{"not a mapping", "paths:\n  claude-home: ~/.claude\n", "paths.claude-home", "must be a mapping"},
@@ -230,5 +233,27 @@ func TestCheckRegistryDefault_RefusesBackslashAndColon(t *testing.T) {
 		if msg := checkRegistryDefault(in); msg != "" {
 			t.Errorf("checkRegistryDefault(%q) = %q, want accepted", in, msg)
 		}
+	}
+}
+
+// Any key the placeholder parser reads is declarable (#2484): underscores,
+// capitals and the host/owner/name form of a repo key.
+func TestParsePathRegistry_AcceptsEveryPlaceholderKey(t *testing.T) {
+	t.Parallel()
+	in := "paths:\n  shared_drive: {description: d}\n  Claude_Home: {description: d}\n  claude-home: {description: d}\nrepos:\n  example.com/team/tool: {description: d}\n"
+	reg, bad, err := ParsePathRegistry([]byte(in))
+	if err != nil || len(bad) != 0 {
+		t.Fatalf("err = %v, bad = %+v", err, bad)
+	}
+	for _, k := range []string{"shared_drive", "Claude_Home", "claude-home"} {
+		if _, ok := reg.Paths[k]; !ok {
+			t.Errorf("paths key %q dropped", k)
+		}
+	}
+	if _, ok := reg.Repos["example.com/team/tool"]; !ok {
+		t.Errorf("repo key dropped: %+v", reg.Repos)
+	}
+	if err := ValidatePathRegistry([]byte(in)); err != nil {
+		t.Errorf("strict form refused it: %v", err)
 	}
 }

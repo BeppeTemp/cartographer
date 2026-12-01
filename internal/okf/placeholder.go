@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // Path-portability placeholders (D75): a concept or an artifact may cite a
@@ -17,6 +18,25 @@ import (
 // optional escaping backslash (group 1), a literal "repo" or "path" kind
 // (group 2), a colon, then anything but braces (group 3).
 var PlaceholderRe = regexp.MustCompile(`\{\{(\\?)(repo|path):([^{}]+)\}\}`)
+
+// ValidPlaceholderKey reports whether key can be cited by a placeholder: it is
+// the grammar of PlaceholderRe's key group (anything but braces, at least one
+// character), minus what could not be shown safely: a key declared only in
+// paths.yaml reaches the instructions block verbatim, inside a Markdown table
+// cell, so a Unicode control character, any whitespace other than a plain
+// space, a backtick and "|" are refused (PlaceholderRe itself is not
+// narrowed). paths.yaml and `cartographer paths set` both accept exactly this.
+func ValidPlaceholderKey(key string) bool {
+	if key == "" || strings.ContainsAny(key, "{}`|") {
+		return false
+	}
+	for _, r := range key {
+		if unicode.IsControl(r) || (unicode.IsSpace(r) && r != ' ') {
+			return false
+		}
+	}
+	return true
+}
 
 // Placeholder is one parsed occurrence of PlaceholderRe.
 type Placeholder struct {
