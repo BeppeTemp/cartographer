@@ -395,9 +395,9 @@ func TestCmdPathsSuggest_FindsDefault(t *testing.T) {
 		}
 	})
 	for _, want := range []string{
-		"cartographer paths set path:data " + def,
+		"cartographer paths set path:data " + shellArg(def),
 		"the data dir",
-		"cartographer paths set path:notes " + filepath.Join(home, ".config", "notes"),
+		"cartographer paths set path:notes " + shellArg(filepath.Join(home, ".config", "notes")),
 		"(no suggestion — use cartographer paths set path:none <path>",
 	} {
 		if !strings.Contains(out, want) {

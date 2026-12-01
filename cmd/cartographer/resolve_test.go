@@ -31,6 +31,8 @@ func TestCmdResolve_UsageErrors(t *testing.T) {
 		{"bogus"},
 		{"repo:"},
 		{"weird:key"},
+		{"path:a|b"},
+		{"path:a\nb"},
 		{"a", "b"},
 	}
 	for _, args := range cases {

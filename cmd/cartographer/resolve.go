@@ -39,6 +39,11 @@ func cmdResolve(args []string) int {
 		return 2
 	}
 
+	if !okf.ValidPlaceholderKey(key) {
+		fmt.Fprintln(os.Stderr, "Error: key must be non-empty and hold no brace, backtick, pipe, control character or whitespace other than a space")
+		return 2
+	}
+
 	dir, err := clientconfig.TargetDir()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
@@ -75,7 +80,7 @@ func cmdResolve(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		if notFound {
-			fmt.Fprintf(os.Stderr, "To fix it: `cartographer paths set %s:%s <path>`, or `cartographer paths suggest` to propose the missing entries.\n", kind, key)
+			fmt.Fprintf(os.Stderr, "To fix it: `cartographer paths set %s <path>`, or `cartographer paths suggest` to propose the missing entries.\n", shellArg(kind+":"+key))
 		}
 		return 1
 	}

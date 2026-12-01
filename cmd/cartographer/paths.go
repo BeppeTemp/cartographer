@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
@@ -338,16 +339,20 @@ func cmdPathsSuggest(args []string) int {
 		if kbs == "" {
 			kbs = "-"
 		}
-		fmt.Printf("%s\t%s\n", r.Key, kbs)
+		keyShown := r.Key
+		if !okf.ValidPlaceholderKey(r.Key) {
+			keyShown = strconv.Quote(r.Key)
+		}
+		fmt.Printf("%s\t%s\n", keyShown, kbs)
 		if r.Description != "" {
 			fmt.Printf("\t%s\n", r.Description)
 		}
 		if len(candidates) == 0 {
-			fmt.Printf("\t(no suggestion — use cartographer paths set %s <path> or cartographer paths ignore %s)\n", r.Key, r.Key)
+			fmt.Printf("\t(no suggestion — use cartographer paths set %s <path> or cartographer paths ignore %s)\n", shellArg(r.Key), shellArg(r.Key))
 			continue
 		}
 		for _, c := range candidates {
-			fmt.Printf("\tcartographer paths set %s %s\n", r.Key, c)
+			fmt.Printf("\tcartographer paths set %s %s\n", shellArg(r.Key), shellArg(c))
 		}
 	}
 	fmt.Println("\nrun the line you confirm, then: cartographer sync")
@@ -609,4 +614,16 @@ func pathWarnings(kind, value string) []string {
 		}
 	}
 	return nil
+}
+
+// shellArg quotes s for a POSIX shell, so a hint the operator pastes keeps a
+// key with a space as one argument: s is left alone when it holds only
+// [A-Za-z0-9._/:-], else wrapped in single quotes with each embedded single quote closed, escaped and reopened.
+func shellArg(s string) string {
+	if s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._/:-", r))
+	}) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

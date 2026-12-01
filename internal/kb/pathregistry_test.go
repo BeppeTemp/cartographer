@@ -71,7 +71,7 @@ func TestParsePathRegistry_Malformed(t *testing.T) {
 		{"other user's home", "paths:\n  claude-home: {description: d, default: ~bob/.claude}\n", "paths.claude-home", "must start with ~/ or $HOME/"},
 		{"dotdot default", "paths:\n  claude-home: {description: d, default: ~/../etc}\n", "paths.claude-home", "must not contain a .. segment"},
 		{"brace in key", "paths:\n  \"a{b}\": {description: d}\n", "paths.a{b}", "placeholder key grammar"},
-		{"newline in key", "paths:\n  \"a\\nb\": {description: d}\n", "paths.a\nb", "placeholder key grammar"},
+		{"newline in key", "paths:\n  \"a\\nb\": {description: d}\n", `paths."a\nb"`, "placeholder key grammar"},
 		{"backtick in key", "paths:\n  \"a`b\": {description: d}\n", "paths.a`b", "placeholder key grammar"},
 		{"pipe in key", "paths:\n  \"a|b\": {description: d}\n", "paths.a|b", "placeholder key grammar"},
 		{"bad remote", "repos:\n  kb-tools: {description: d, remote: not-a-remote}\n", "repos.kb-tools", `remote "not-a-remote"`},
@@ -255,5 +255,15 @@ func TestParsePathRegistry_AcceptsEveryPlaceholderKey(t *testing.T) {
 	}
 	if err := ValidatePathRegistry([]byte(in)); err != nil {
 		t.Errorf("strict form refused it: %v", err)
+	}
+}
+
+func TestParsePathRegistry_MalformedKeyIsOneLine(t *testing.T) {
+	_, bad, err := ParsePathRegistry([]byte("paths:\n  \"a\\nb\":\n    description: x\n"))
+	if err != nil || len(bad) != 1 {
+		t.Fatalf("bad = %v, err = %v", bad, err)
+	}
+	if got := bad[0].String(); strings.ContainsAny(got, "\n\t") {
+		t.Errorf("message spans lines: %q", got)
 	}
 }
