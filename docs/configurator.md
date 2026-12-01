@@ -338,10 +338,10 @@ directory that is not there any more and `[derived: paths.yaml of kb-a]` next to
 server-push stream; if `cartographer` is not on `PATH` when `sync` runs, the provider keeps its HTTP
 entry with a warning; a client with `roots` in an unbound folder gets a handshake naming no KB.
 
-**`cartographer mcp exec <kb>/<slug>`.** Starts the approved `mcp/<slug>.json` of a KB with its `${VAR}` and
+**`cartographer mcp exec <kb>/<slug>`.** (The target binding below applies from 0.30.1: an older client launches whatever the descriptor resolves to.) Starts the approved `mcp/<slug>.json` of a KB with its `${VAR}` and
 `${secret:<concept>#NAME}` references resolved into the child's environment: it reads the descriptor and each
 secret from Meridian (`secret_resolve` with `reveal`, so an `rw` token that allows secrets; every start is a
-reveal), refuses a descriptor that is not approved or changed since, and replaces itself with the command
+reveal, asking `secret_resolve` with `targets: true` so each name comes with its target in the same read), refuses a descriptor that is not approved or changed since, or whose `${secret:}` references point at other targets than the approved ones (`secret references changed; approve again`; an approval made before the binding existed says `approved before secret references were bound`) and a server that does not answer targets (`update the server`; [D2491](decisions/D2491-secret-ref-binding.md)), and replaces itself with the command
 (Windows: a parent that kills the child on interrupt, ends it with the launcher through a job object, and returns its exit code). Nothing is cached: an unreachable
 server stops with one line on stderr and starts nothing. stdout is the server's. An `http` descriptor is bridged: stdin/stdout stay the client's, each JSON-RPC line is POSTed to the
 URL with the resolved headers (session id and protocol version echoed, JSON or SSE answers one line each, DELETE on EOF), a
@@ -1693,6 +1693,8 @@ never approved this way: `--pending` prints how many are waiting for a per-item 
 terminal it needs `--yes`, like the single form. Names, paths and targets chosen by Meridian are printed with
 every non-printable character escaped (`\n`, `\x1b`, `\u202e`), so a name cannot forge a line, rewrite the screen or read as another command. Then run
 `cartographer sync`.
+
+`approve mcp` for a descriptor that cites `${secret:}` references asks the server where each one points (`secret_resolve` with `targets: true`, no value), prints `secret_target: <concept>#NAME -> <target>` for the person to check, and records a hash of them with the approval: it needs a reachable server and a token that allows `secret_resolve`, and is refused without them. A later start whose targets differ is refused until the descriptor is approved again.
 
 For an MCP descriptor that was approved before, the preview also prints a diff of the changed lines against the approved text (`unchanged since approved on <date>` when the hash is the same). Every form of `approve` and `approve revoke` takes `--sync`: it runs `cartographer sync` after a successful write and exits with its code; a declined or failed approval never syncs.
 

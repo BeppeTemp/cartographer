@@ -225,6 +225,13 @@ type MCPApproval struct {
 	// older client, a hook or artifact approval): "no previous version".
 	// A descriptor holds ${VAR} references only, never a literal.
 	Content string `yaml:"content,omitempty" json:"content,omitempty"`
+	// SecretBinding is the hash of the "concept#NAME -> target" entries the
+	// person saw when approving a descriptor that cites secrets
+	// (contract.SecretBinding): the launcher refuses when the concepts now
+	// point elsewhere. Empty for a descriptor with no secret reference, and for
+	// an approval recorded before the binding existed, which then needs one
+	// new approval.
+	SecretBinding string `yaml:"secret_binding,omitempty" json:"secret_binding,omitempty"`
 }
 
 // ClientBinding is one provider's per-client declaration. An entry carrying an
@@ -970,6 +977,12 @@ func (c *Config) ApproveMCP(sourceKB, name, hash string, at time.Time) error {
 // ApproveMCPContent is ApproveMCP that also stores the approved text, the
 // previous version the next approval diffs against.
 func (c *Config) ApproveMCPContent(sourceKB, name, hash, content string, at time.Time) error {
+	return c.ApproveMCPBound(sourceKB, name, hash, content, "", at)
+}
+
+// ApproveMCPBound is ApproveMCPContent that also records the secret binding
+// (contract.SecretBinding) of the references the descriptor cites.
+func (c *Config) ApproveMCPBound(sourceKB, name, hash, content, binding string, at time.Time) error {
 	if sourceKB == "" || name == "" || hash == "" {
 		return fmt.Errorf("clientconfig: invalid MCP approval")
 	}
@@ -979,7 +992,7 @@ func (c *Config) ApproveMCPContent(sourceKB, name, hash, content string, at time
 	if c.MCPApprovals[sourceKB] == nil {
 		c.MCPApprovals[sourceKB] = make(map[string]MCPApproval)
 	}
-	c.MCPApprovals[sourceKB][name] = MCPApproval{ContentHash: hash, ApprovedAt: at.UTC(), Content: content}
+	c.MCPApprovals[sourceKB][name] = MCPApproval{ContentHash: hash, ApprovedAt: at.UTC(), Content: content, SecretBinding: binding}
 	return nil
 }
 

@@ -28,7 +28,7 @@ func (f execFake) Call(_ context.Context, tool string, _ map[string]any) (string
 		return "", f.down
 	}
 	if tool == "secret_resolve" {
-		return "TOKEN=" + execPlanted, nil
+		return `{"TOKEN":{"target":"secrets/s.sops.yaml#/v","value":"` + execPlanted + `"}}`, nil
 	}
 	b, _ := json.Marshal(map[string]string{"content": f.desc})
 	return string(b), nil
@@ -39,6 +39,10 @@ func (f execFake) Approved(_, slug string) (string, bool) {
 		return "", false
 	}
 	return contract.HashArtifactFiles([]contract.ArtifactFile{{Path: slug + ".json", Content: []byte(f.desc)}}), true
+}
+
+func (f execFake) ApprovedBinding(_, _ string) string {
+	return contract.SecretBinding(map[string]string{"svc#TOKEN": "secrets/s.sops.yaml#/v"})
 }
 
 func (execFake) Environ() []string { return []string{"HOME=/h"} }

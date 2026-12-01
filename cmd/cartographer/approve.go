@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"maps"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+	"github.com/BeppeTemp/cartographer/internal/mcpexec"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
@@ -147,7 +149,15 @@ func cmdApprove(args []string) int {
 		fmt.Fprintf(os.Stderr, "Error: %s %s is installed without approval\n", kind, name)
 		return 2
 	}
-	if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, source, approvalEntryName(kind, name))); err != nil {
+	// An MCP descriptor that cites secrets is approved with where each
+	// reference points now: shown below, recorded with the approval, and
+	// checked again at every launch.
+	targets, err := approvalSecretTargets(a)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		return 2
+	}
+	if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, source, approvalEntryName(kind, name)), targets); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
 	}
@@ -168,7 +178,7 @@ func cmdApprove(args []string) int {
 	// Reloaded under the lock: the preview and the prompt above can take as
 	// long as the operator does, and a sync may have saved meanwhile (D172).
 	if err := withClientConfig(dir, func(c *clientconfig.Config) error {
-		return c.ApproveMCPContent(source, approvalEntryName(kind, name), a.ContentHash, content, time.Now())
+		return c.ApproveMCPBound(source, approvalEntryName(kind, name), a.ContentHash, content, contract.SecretBinding(targets), time.Now())
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
@@ -263,7 +273,7 @@ func approvalEntryName(kind, name string) string {
 // size and execute bit and the content of the files that decide what runs.
 // Everything the server chose (names, source, paths, target) goes through
 // escapeControl.
-func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.MCPApproval) error {
+func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.MCPApproval, targets map[string]string) error {
 	source := escapeControl(strings.TrimPrefix(a.Source, "kb:"))
 	name := escapeControl(a.Name)
 	files, err := contract.ReadArtifactFiles(a, nil, nil)
@@ -305,6 +315,11 @@ func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.M
 			}
 			slices.Sort(refs)
 			fmt.Fprintf(w, "secrets: %s\nlauncher: yes\n", escapeControl(strings.Join(refs, ", ")))
+			// Where each name points now: approving binds these targets (never
+			// a value), and a launch refuses when one of them differs.
+			for _, k := range slices.Sorted(maps.Keys(targets)) {
+				fmt.Fprintf(w, "secret_target: %s -> %s\n", escapeControl(k), escapeControl(targets[k]))
+			}
 		}
 		printApprovalDiff(w, prev, a.ContentHash, files[0].Content)
 		return nil
@@ -434,7 +449,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 	}
 	fmt.Printf("%d artifact(s) waiting for approval:\n\n", len(pending))
 	for _, a := range pending {
-		if err := printApprovalPreview(os.Stdout, a, nil); err != nil {
+		if err := printApprovalPreview(os.Stdout, a, nil, nil); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %s %s: %v\n", escapeControl(a.Kind), escapeControl(a.Name), err)
 			return 2, false
 		}
@@ -480,4 +495,31 @@ func kbScope(kb string) string {
 // approveManifestAll is approveManifest without a KB: every projection judged.
 func approveManifestAll(cfg *clientconfig.Config) (contract.Manifest, error) {
 	return approveManifest(cfg, "")
+}
+
+// approvalSecretTargets asks the server where the secret references of an MCP
+// descriptor point, with no value. nil for any other artifact and for a
+// descriptor that cites none. An approval that cannot show them is refused:
+// what is approved must be what is bound.
+var approvalSecretTargets = func(a contract.Artifact) (map[string]string, error) {
+	if a.Kind != "mcp" {
+		return nil, nil
+	}
+	files, err := contract.ReadArtifactFiles(a, nil, nil)
+	if err != nil || len(files) != 1 {
+		return nil, nil // printApprovalPreview reports the invalid descriptor
+	}
+	spec, err := contract.ParseMCPServerSpec(a.Name, files[0].Content)
+	if err != nil || !spec.HasSecretRef() {
+		return nil, nil
+	}
+	deps, err := productionMCPExecDeps()
+	if err != nil {
+		return nil, fmt.Errorf("cannot bind the secret references of mcp %s: %w", escapeControl(a.Name), err)
+	}
+	t, err := mcpexec.Targets(context.Background(), deps, strings.TrimPrefix(a.Source, "kb:"), spec.SecretRefList())
+	if err != nil {
+		return nil, fmt.Errorf("cannot bind the secret references of mcp %s: %w", escapeControl(a.Name), err)
+	}
+	return t, nil
 }

@@ -130,6 +130,10 @@ func (d cliMCPExecDeps) Approved(kb, slug string) (string, bool) {
 	return a.ContentHash, ok
 }
 
+func (d cliMCPExecDeps) ApprovedBinding(kb, slug string) string {
+	return d.cfg.MCPApprovals[kb][slug].SecretBinding
+}
+
 func (cliMCPExecDeps) Environ() []string { return os.Environ() }
 
 // TokenEnv is the variable carrying the bearer token: the launcher keeps it

@@ -241,6 +241,21 @@ type resolvedSecrets struct {
 	source string
 	legacy bool
 	audit  map[string]string
+	// targets is where each name points: the secrets file and pointer, the
+	// resolver hook and key, or the secrets_source file that holds it. Never a value.
+	targets map[string]string
+}
+
+// declaredTargets lists where declared references point, by name.
+func declaredTargets(refs []sops.SecretRef, hookRefs []hooks.SecretRef) map[string]string {
+	t := make(map[string]string, len(refs)+len(hookRefs))
+	for _, r := range refs {
+		t[r.Name] = r.SOPSFile + "#" + r.SOPSKey
+	}
+	for _, r := range hookRefs {
+		t[r.Name] = hooks.SecretRefPrefix + r.Hook + "#" + r.Key
+	}
+	return t
 }
 
 // resolveFrontmatterSecrets resolves the concept's secrets. A non-empty names
@@ -262,7 +277,9 @@ func resolveFrontmatterSecrets(ctx requestContext, k *kb.KB, conceptID string, f
 		}
 	}
 	if refs != nil && len(hookRefs) > 0 {
-		return resolveDeclaredWithHooks(ctx, k, conceptID, refs, hookRefs, names)
+		res, err := resolveDeclaredWithHooks(ctx, k, conceptID, refs, hookRefs, names)
+		res.targets = declaredTargets(refs, hookRefs)
+		return res, err
 	}
 	keyFile := k.SopsAgeKey()
 	if keyFile == "" {
@@ -273,7 +290,7 @@ func resolveFrontmatterSecrets(ctx requestContext, k *kb.KB, conceptID string, f
 	}
 	if refs != nil {
 		values, err := sops.ResolveNamed(k.Root, refs, names, sops.AgeKeyEnv(keyFile)...)
-		return resolvedSecrets{values: values, source: "declared refs"}, secretError(k, err)
+		return resolvedSecrets{values: values, source: "declared refs", targets: declaredTargets(refs, nil)}, secretError(k, err)
 	}
 	raw, ok := fm.Get("secrets_source")
 	if !ok {
@@ -303,7 +320,11 @@ func resolveFrontmatterSecrets(ctx requestContext, k *kb.KB, conceptID string, f
 			return resolvedSecrets{}, fmt.Errorf("unknown name %q", n)
 		}
 	}
-	return resolvedSecrets{values: values, source: strings.Join(sources, ", "), legacy: true}, nil
+	targets := make(map[string]string, len(owner))
+	for key, file := range owner {
+		targets[key] = file + "#" + key
+	}
+	return resolvedSecrets{values: values, source: strings.Join(sources, ", "), legacy: true, targets: targets}, nil
 }
 
 // resolveDeclaredWithHooks resolves declared refs of which some are served by
@@ -398,11 +419,12 @@ func secretsSources(raw any) (sources []string, ok bool) {
 }
 
 func toolSecretResolve(k *kb.KB) Tool {
-	return Tool{Name: "secret_resolve", Description: "Resolves declared secret_refs (SOPS, or a resolver hook) for any concept (requires rw scope). Returns the key names with values redacted; pass reveal: true to return the values, which then appear in the transcript and in any log that captures it.", InputSchema: json.RawMessage(`{"type":"object","required":["concept_id"],"properties":{"concept_id":{"type":"string"},"names":{"type":"array","items":{"type":"string"}},"reveal":{"type":"boolean","description":"Return the secret values instead of <redacted>; they will appear in the transcript"}}}`), Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
+	return Tool{Name: "secret_resolve", Description: "Resolves declared secret_refs (SOPS or resolver hook) for any concept (requires rw scope). Names only, values redacted; reveal: true returns the values into the transcript and any log of it.", InputSchema: json.RawMessage(`{"type":"object","required":["concept_id"],"properties":{"concept_id":{"type":"string"},"names":{"type":"array","items":{"type":"string"}},"reveal":{"type":"boolean","description":"Return the secret values instead of <redacted>; they will appear in the transcript"},"targets":{"type":"boolean"}}}`), Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
 		var p struct {
 			ConceptID string   `json:"concept_id"`
 			Names     []string `json:"names"`
 			Reveal    bool     `json:"reveal"`
+			Targets   bool     `json:"targets"`
 		}
 		if err := json.Unmarshal(args, &p); err != nil {
 			return errorResult("invalid params: " + err.Error()), nil
@@ -435,6 +457,27 @@ func toolSecretResolve(k *kb.KB) Tool {
 			}
 		}
 		sort.Strings(keys)
+		if p.Targets {
+			// The target and the value of a name come from the same read of
+			// the concept, so what an approval bound is what is launched.
+			type entry struct {
+				Target string `json:"target"`
+				Value  string `json:"value,omitempty"`
+			}
+			out := make(map[string]entry, len(keys))
+			for _, n := range keys {
+				e := entry{Target: res.targets[n]}
+				if p.Reveal {
+					e.Value = values[n]
+				}
+				out[n] = e
+			}
+			b, err := json.Marshal(out)
+			if err != nil {
+				return errorResult("secret_resolve: " + err.Error()), nil
+			}
+			return withResultAudit(textResult(string(b)), res.audit), nil
+		}
 		// Redacted by default (D158): verifying that resolution works must not
 		// require printing a credential into an agent transcript, and a safe
 		// behaviour that has to be opted into is not the safe default.

@@ -1986,10 +1986,17 @@ conservative scan: a false positive denies). They answer `secrets_restricted`. A
 restores them; on an `access: r` rule it is accepted and changes nothing but the Atlas, which then hides the KB's secret
 files. A `surveyor` token always has it.
 
+A write rule scoped to maps, journals or types holds no authority over the KB's secrets either (an unselected rule without
+the key is what grants it): a token whose write rules on a KB are all scoped, or carry `secrets: none`, cannot write
+`secret_refs` or `secrets_source`, whether a call names them or `concept_move`, `concept_archive` or `supersede` carries a
+concept that holds them, and answers `secrets_restricted`.
+
 Rollout notes:
 
 - **Nothing changes until you opt in.** Tokens without `roles` behave exactly as
-  before: unscoped tokens stay admin, `scopes` keep granting whole-KB access.
+  before: unscoped tokens stay admin, `scopes` keep granting whole-KB access. A role whose write rules on a KB are all
+  scoped (maps, journals, types) no longer writes `secret_refs` or `secrets_source` there; add an unselected `rw` rule
+  without `secrets: none` for a token that has to.
 - **Migrate one token at a time.** `roles` and `scopes` on the same token are
   unioned, so a token can gain a narrow role while keeping an existing scope.
 - **Validation is fatal at startup.** A duplicate role or principal ID, two tokens with the same secret value, an
@@ -2179,6 +2186,7 @@ backup before discarding any state.
 - **0.29: a Contradiction is closed by `resolution_status`** (`resolved` or `wontfix`); the new `contradiction_status` lint may flag existing KBs.
 - **0.29: these calls are now errors**: `lint` with an unknown check, `graph_neighbors` on an unknown id, `secret_set` with an empty value, `concept_write` with an unresolvable `secret_refs`, `asset_read` with `encoding: text` on binary content.
 - **0.29: `write_veto` no longer judges** read-only calls or `kb_repair` dry runs.
+- **0.30.1: an MCP approval binds the targets of the secret references it cites** ([D2491](decisions/D2491-secret-ref-binding.md)). The binding applies only on a client at 0.30.1 or later: an older client launches whatever the descriptor resolves to, so update every machine that runs a launcher. An approval made before this release has no binding, so a descriptor that cites `${secret:}` is refused (`approved before secret references were bound`) until it is renewed with `cartographer approve mcp <name> --kb <kb>`; descriptors with no secret reference are unaffected. Update the server before the clients: a new client refuses an old server with "update the server". A `rw` token scoped to maps, journals or types can no longer write `secret_refs` or `secrets_source`, nor any argument that names those fields (`secrets_restricted`).
 - **0.30: `connect --kb all` records `kbs: all`** instead of the names mounted at that moment: the provider follows the server, so a KB mounted later reaches it too. A script that re-runs `connect --kb all` over a provider bound to a list turns that list into `all`; to keep a fixed set, name the KBs (`--kb a,b`) or run `client bind <provider> <kb>[,<kb>...]` (`configurator.md` §`cartographer connect`, the `--kb` row). A `--workspace` binding still records the names mounted now.
 - **0.29: bare `cartographer` no longer opens a TUI**: with no arguments in a terminal it prints a short status of the machine and the usage, otherwise the usage only. Use `cartographer status` for the full report (`configurator.md` §Bare `cartographer`).
 - **`sync` exits 3 when the symlink guard refused a write** (#2099): a script or a timer that treated every non-zero `sync` exit as a crash, or only 0 as success, now sees 3 when a destination is a symlink that is not listed under `providers.<client>.allow_symlinks`; the other providers were still written, and the line on stderr (`sync refused to write: …`) names provider and parts. List the link or replace it (`configurator.md` §Symlinked config files and directories are refused unless listed); a dry run still exits 0.

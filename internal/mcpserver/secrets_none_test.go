@@ -32,6 +32,22 @@ func TestSecretsNoneTools(t *testing.T) {
 	if err := authorizeTool(scoped, k, "docs", "concept_write", []byte(`{"id":"a/b","frontmatter":{"secret_refs":{}}}`)); err == nil || !strings.Contains(err.Error(), "secrets_restricted") {
 		t.Errorf("whole-KB none plus a scoped plain rule: %v", err)
 	}
+	// A token that writes the KB only through scoped rules holds no secrets authority.
+	byMap := auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true, Maps: []string{"x"}}}}
+	byType := auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true, Types: []string{"Note"}}}}
+	byJournal := auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true, Journals: []string{"j"}}}}
+	readOnly := auth.Policy{Permissions: []auth.Permission{{KB: "docs"}}}
+	for name, p := range map[string]auth.Policy{"maps": byMap, "types": byType, "journals": byJournal} {
+		if !p.WithholdsSecrets("docs") || p.WithholdsSecrets("other") {
+			t.Errorf("%s-scoped writer: WithholdsSecrets", name)
+		}
+		if err := authorizeTool(p, k, "docs", "concept_write", []byte(`{"id":"a/b","frontmatter":{"secret_refs":{}}}`)); err == nil || !strings.Contains(err.Error(), "secrets_restricted") {
+			t.Errorf("%s-scoped writer, secret_refs: %v", name, err)
+		}
+	}
+	if readOnly.WithholdsSecrets("docs") || (auth.Policy{Admin: true}).WithholdsSecrets("docs") {
+		t.Error("a read-only or admin policy is not restricted by this check")
+	}
 	stranger := auth.Policy{Permissions: []auth.Permission{{KB: "other", Write: true, NoSecrets: true}}}
 	cases := []struct {
 		tool, args string
