@@ -12,7 +12,7 @@ import (
 // or "" (#2187). A Contradiction (a gap included) is closed by its
 // resolution_status, one of kb.ResolutionStatuses, not by `status`: the gate,
 // kb_status and work_list read only resolution_status, and any value but the
-// exact "open" counts as closed, so a made-up one ("done") closes the item
+// missing, empty or "open" one counts as closed, so a made-up one ("done") closes the item
 // silently and a `status: done` beside an open resolution_status leaves it open.
 func contradictionStatusProblem(fm *okf.Frontmatter, contract *kb.MapContract) string {
 	if fm == nil || !kb.IsContradictionType(fm.Type()) {

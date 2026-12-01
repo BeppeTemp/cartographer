@@ -11,6 +11,16 @@ import (
 type GateResult struct {
 	Pass     bool
 	Blockers []GateBlocker
+	// Warnings are the open non-gap contradictions without a resolution_status
+	// the gate would block on if the status were "open": they never fail it.
+	Warnings []GateWarning
+}
+
+// GateWarning names a Contradiction the gate counts as open but does not block
+// on, because its resolution_status is missing or empty.
+type GateWarning struct {
+	ConceptPath string
+	Message     string
 }
 
 // GateBlocker describes a single blocking contradiction.
@@ -27,9 +37,10 @@ type GateBlocker struct {
 var GapKinds = map[string]bool{"missing_context": true, "open_question": true}
 
 // ResolutionStatuses is the vocabulary of a Contradiction's resolution_status
-// (#2187): open, or one of the two closed outcomes. Only "open" (exact) blocks
-// or counts as open work; any other value closes the page, so a value outside
-// this list closes it silently and is flagged by lint (contradiction_status).
+// (#2187): open, or one of the two closed outcomes. A missing or empty
+// value is open (IsOpenResolution), as is "open"; any other value closes the
+// page, so a value outside this list closes it silently and is flagged by lint
+// (contradiction_status).
 var ResolutionStatuses = []string{"open", "resolved", "wontfix"}
 
 // IsResolutionStatus reports whether s is in ResolutionStatuses.
@@ -40,6 +51,18 @@ func IsResolutionStatus(s string) bool {
 		}
 	}
 	return false
+}
+
+// IsOpenResolution is the one rule for "this Contradiction is open", shared by
+// the gate, kb_status, work_list and contradiction_report: present says whether
+// the key exists, v is its value. Missing, empty and bare (nil) are open, as is the exact
+// string "open"; any other value (a non-string included) closes the page.
+func IsOpenResolution(v any, present bool) bool {
+	if !present || v == nil { // a bare "resolution_status:" key parses as nil
+		return true
+	}
+	s, ok := v.(string)
+	return ok && (s == "" || s == "open")
 }
 
 // IsGapKind reports whether kind is one of the reserved gap kinds.
@@ -77,7 +100,8 @@ func (kb *KB) contradictionFiles() ([]string, error) {
 
 // CommitGate checks for open contradictions involving any of the given concept IDs.
 // It walks all .md files, finds those with type=Contradiction and resolution_status=open,
-// and checks if their "involves" list intersects with changedIDs.
+// and checks if their "involves" list intersects with changedIDs. A Contradiction with a
+// missing or empty resolution_status is open too, but only warns (Warnings).
 // Returns Pass=true if no blocking contradictions found.
 func (kb *KB) CommitGate(changedIDs []okf.ConceptID) (*GateResult, error) {
 	return kb.commitGate(changedIDs, false, "")
@@ -125,14 +149,14 @@ func (kb *KB) commitGate(changedIDs []okf.ConceptID, whole bool, scope string) (
 			continue
 		}
 
-		statusVal, ok := parsed.Get("resolution_status")
-		if !ok {
+		statusVal, present := parsed.Get("resolution_status")
+		if !IsOpenResolution(statusVal, present) {
 			continue
 		}
-		statusStr, ok := statusVal.(string)
-		if !ok || statusStr != "open" {
-			continue
-		}
+		// An unset status is open for every reader but the gate, which warns
+		// instead of blocking so that a patch release fails no existing KB.
+		statusStr, _ := statusVal.(string)
+		unset := statusStr != "open"
 
 		// A gap (D273) never blocks: writing is how it gets answered.
 		if kVal, ok := parsed.Get("contradiction_kind"); ok {
@@ -185,6 +209,14 @@ func (kb *KB) commitGate(changedIDs []okf.ConceptID, whole bool, scope string) (
 			}
 		}
 
+		if unset {
+			result.Warnings = append(result.Warnings, GateWarning{
+				ConceptPath: rel,
+				Message: fmt.Sprintf("%s is a Contradiction without resolution_status: it counts as open but does not block; "+
+					"set resolution_status to open, resolved or wontfix with concept_patch", rel),
+			})
+			continue
+		}
 		result.Pass = false
 		result.Blockers = append(result.Blockers, GateBlocker{
 			ConceptPath: rel,

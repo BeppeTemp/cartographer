@@ -983,7 +983,7 @@ validate a nested per-type grammar.
   Close a Contradiction or a gap with `concept_patch` setting `resolution_status: resolved`
   (or `wontfix`) and a `resolution`, and `resolution_date`; the advanced `conflict_resolve`
   does the same but is not in `tools/list` (callable by name). `status` does not close it,
-  and any `resolution_status` other than the exact `open` counts as closed, so the lint check
+  and any `resolution_status` other than a missing, empty or `open` one counts as closed (a missing or empty one is open; the gate only warns). The lint check
   `contradiction_status` flags a value outside `open`, `resolved`, `wontfix` and a closing
   `status` (`done`, `resolved`…) beside an open one.
   The Surveyor's synthesis task (D1263) writes its hypotheses this way: `provenance`

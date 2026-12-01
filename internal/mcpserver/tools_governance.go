@@ -349,7 +349,8 @@ func toolCommitGate(k *kb.KB) Tool {
 	return Tool{
 		Name: "commit_gate",
 		Description: "Checks for open contradictions blocking a commit. Pass the list of changed concept IDs; " +
-			"returns pass/fail and any blocking Contradiction concepts with resolution_status=open.",
+			"returns pass/fail and any blocking Contradiction concepts with resolution_status=open. A Contradiction " +
+			"without resolution_status counts as open but only warns (warnings), it does not block.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["changed_ids"],
@@ -402,6 +403,9 @@ func toolCommitGate(k *kb.KB) Tool {
 			result := map[string]interface{}{
 				"pass":     gate.Pass,
 				"blockers": blockers,
+			}
+			if w := gateWarningMessages(gate); len(w) > 0 {
+				result["warnings"] = w
 			}
 			return jsonResult(result), nil
 		},
@@ -624,12 +628,24 @@ func toolGateCheck(k *kb.KB) Tool {
 			if !pass {
 				result["blocked_by"] = gateBlockedBy(valErrs, lintFindings, gate.Blockers)
 			}
-			if w := unknownChangedIDs(k, params.ChangedIDs, scopedToIDs); len(w) > 0 {
-				result["warnings"] = w
+			warns := gateWarningMessages(gate)
+			warns = append(warns, unknownChangedIDs(k, params.ChangedIDs, scopedToIDs)...)
+			if len(warns) > 0 {
+				result["warnings"] = warns
 			}
 			return jsonResult(result), nil
 		},
 	}
+}
+
+// gateWarningMessages lists the messages of the contradictions the gate counts as open
+// but does not block on (no resolution_status).
+func gateWarningMessages(g *kb.GateResult) []string {
+	var out []string
+	for _, w := range g.Warnings {
+		out = append(out, w.Message)
+	}
+	return out
 }
 
 // gateUnknownIDCap bounds how many absent changed_ids unknownChangedIDs
@@ -901,13 +917,8 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 				}
 
 				if kb.IsContradictionType(t) {
-					isOpen := false
-					rs, ok := fm.Get("resolution_status")
-					if !ok {
-						isOpen = true
-					} else if rsStr, ok := rs.(string); ok && (rsStr == "open" || rsStr == "") {
-						isOpen = true
-					}
+					rs, rsPresent := fm.Get("resolution_status")
+					isOpen := kb.IsOpenResolution(rs, rsPresent)
 					if isOpen {
 						kind := ""
 						if v, ok := fm.Get("contradiction_kind"); ok {
@@ -1208,9 +1219,12 @@ func listContradictions(ctx requestContext, k *kb.KB, scope, status, kind string
 		}
 
 		rs := "open"
-		if v, ok := fm.Get("resolution_status"); ok {
-			if s, ok := v.(string); ok && s != "" {
+		if rv, rp := fm.Get("resolution_status"); !kb.IsOpenResolution(rv, rp) {
+			// closed: its own value, or a sentinel for a non-string one
+			if s, ok := rv.(string); ok {
 				rs = s
+			} else {
+				rs = "invalid"
 			}
 		}
 
