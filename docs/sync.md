@@ -448,7 +448,7 @@ older version's block is replaced, never nested. Stamping is client-side only, l
 expansion: the KB's own copy is never modified.
 
 Because the stamp changes the bytes on disk, the lockfile records **two** hashes per managed file:
-`content_hash` — the manifest artifact's hash, the one `ComputeDiff` compares — and
+`content_hash` — the manifest artifact's hash, the one `ComputeDiff` compares, together with the recorded `source` when it is non-empty and differs (a renamed KB; an empty one, from a lockfile written before D170, is never drift) — and
 `materialized_hash`, the hash of what was actually written (after expansion, stamping and any
 per-provider translation). An empty `materialized_hash` means "unknown" (a lockfile written before
 D138). Keeping them separate is what stops an artifact containing a placeholder from comparing
