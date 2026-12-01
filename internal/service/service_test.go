@@ -465,6 +465,82 @@ func TestInstall_PrefersStableCaskroomSymlink(t *testing.T) {
 	}
 }
 
+// TestInstall_PrefersStableLinuxbrewSymlink: on Linux os.Executable returns the
+// resolved keg file, so no fixed literal matches it; the prefix is derived from
+// the Cellar path and its bin/ symlink recorded (Linuxbrew, any prefix).
+func TestInstall_PrefersStableLinuxbrewSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Linuxbrew layout: the unit's ExecStart is quoted for a unix path")
+	}
+	home := withTestHome(t, "linux")
+	prefix := filepath.Join(home, ".linuxbrew")
+	kegBin := filepath.Join(prefix, "Cellar", "cartographer", "0.30.0", "bin")
+	if err := os.MkdirAll(kegBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realBin := filepath.Join(kegBin, "cartographer")
+	if err := os.WriteFile(realBin, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stable := filepath.Join(prefix, "bin", "cartographer")
+	if err := os.MkdirAll(filepath.Dir(stable), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realBin, stable); err != nil {
+		t.Fatal(err)
+	}
+	origExecutable := osExecutable
+	osExecutable = func() (string, error) { return realBin, nil }
+	t.Cleanup(func() { osExecutable = origExecutable })
+
+	if got := resolveStableBinPath(realBin); got != stable {
+		t.Fatalf("resolveStableBinPath = %q, want %q", got, stable)
+	}
+	m, _ := newTestManager()
+	if _, err := m.Install(InstallOptions{DataDir: filepath.Join(home, "data"), HTTPAddr: "127.0.0.1:39273"}); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	unit, err := os.ReadFile(filepath.Join(home, ".config", "systemd", "user", "cartographer.service"))
+	if err != nil {
+		t.Fatalf("unit not written: %v", err)
+	}
+	if !strings.Contains(string(unit), "ExecStart="+stable+" ") {
+		t.Errorf("unit = %q, want ExecStart with %q", unit, stable)
+	}
+	if strings.Contains(string(unit), "/Cellar/") {
+		t.Errorf("unit = %q, must not hold the versioned Cellar path", unit)
+	}
+}
+
+// The opt/ link is the second stable form; a keg with no link stays as is.
+func TestResolveStableBinPath_LinuxbrewOptAndNone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Linuxbrew layout: the unit's ExecStart is quoted for a unix path")
+	}
+	withTestHome(t, "linux")
+	prefix := t.TempDir()
+	realBin := filepath.Join(prefix, "Cellar", "cartographer", "1.0", "bin", "cartographer")
+	if err := os.MkdirAll(filepath.Dir(realBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(realBin, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveStableBinPath(realBin); got != realBin {
+		t.Errorf("no link: got %q, want unchanged", got)
+	}
+	opt := filepath.Join(prefix, "opt", "cartographer", "bin", "cartographer")
+	if err := os.MkdirAll(filepath.Dir(opt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realBin, opt); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveStableBinPath(realBin); got != opt {
+		t.Errorf("opt link: got %q, want %q", got, opt)
+	}
+}
+
 func TestInstall_ExistingConfigNotOverwritten_WarnsOnExplicitFlags(t *testing.T) {
 	home := withTestHome(t, "darwin")
 	binDir := t.TempDir()
@@ -1919,13 +1995,15 @@ func TestCheckStableBinary(t *testing.T) {
 		path string
 		bad  bool
 	}{
-		"temp dir":      {filepath.Join(os.TempDir(), "x", "cartographer"), true},
-		"go build":      {"/home/user/.cache/go-build/ab/cartographer", true},
-		"go-build123":   {"/home/user/x/go-build123/b001/cartographer", true},
-		"go-builder":    {"/home/user/go-builder/bin/cartographer", false},
-		"caskroom":      {"/opt/homebrew/Caskroom/cartographer/1.0/cartographer", true},
-		"install.sh":    {"/home/user/.local/bin/cartographer", false},
-		"homebrew link": {"/opt/homebrew/bin/cartographer", false},
+		"temp dir":       {filepath.Join(os.TempDir(), "x", "cartographer"), true},
+		"go build":       {"/home/user/.cache/go-build/ab/cartographer", true},
+		"go-build123":    {"/home/user/x/go-build123/b001/cartographer", true},
+		"go-builder":     {"/home/user/go-builder/bin/cartographer", false},
+		"caskroom":       {"/opt/homebrew/Caskroom/cartographer/1.0/cartographer", true},
+		"cellar":         {"/home/linuxbrew/.linuxbrew/Cellar/cartographer/1.0/bin/cartographer", true},
+		"linuxbrew link": {"/home/linuxbrew/.linuxbrew/bin/cartographer", false},
+		"install.sh":     {"/home/user/.local/bin/cartographer", false},
+		"homebrew link":  {"/opt/homebrew/bin/cartographer", false},
 	} {
 		osExecutable = func() (string, error) { return tc.path, nil }
 		err := CheckStableBinary()

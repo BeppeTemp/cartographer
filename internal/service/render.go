@@ -71,7 +71,16 @@ func buildPATH(binPath string, extra []string) string {
 		// is a unix path list whatever host renders it: splitting the binary's
 		// directory off with the host's separator would spell it with
 		// backslashes when the definition is generated from Windows.
-		add(path.Dir(filepath.ToSlash(binPath)))
+		dir := path.Dir(filepath.ToSlash(binPath))
+		add(dir)
+		// A Homebrew opt link (<prefix>/opt/cartographer/bin): the prefix's own
+		// bin follows, so sops and git installed with Homebrew are found.
+		if path.Base(dir) == "bin" && path.Base(path.Dir(dir)) == "cartographer" && path.Base(path.Dir(path.Dir(dir))) == "opt" {
+			prefix := path.Dir(path.Dir(path.Dir(dir)))
+			if trustedLinkDir(filepath.FromSlash(prefix)) && trustedLinkDir(filepath.FromSlash(path.Join(prefix, "bin"))) {
+				add(path.Join(prefix, "bin"))
+			}
+		}
 	}
 	for _, d := range extra {
 		add(d)
