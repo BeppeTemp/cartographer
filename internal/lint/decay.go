@@ -98,21 +98,34 @@ func reviewSuspended(fm *okf.Frontmatter) bool {
 	return ok && !pastDay(t)
 }
 
-// reviewAfterDate parses review_after as the YYYY-MM-DD date reviewSuspended
-// and wait_undated both read, so the two cannot drift.
+// reviewAfterDate parses review_after as the one date every reader of the
+// field shares (stale_claim, stale_open, wait_undated, work_list, kb_status),
+// so they cannot drift.
 func reviewAfterDate(fm *okf.Frontmatter) (time.Time, bool) {
 	if fm == nil {
 		return time.Time{}, false
 	}
 	ra, _ := frontmatterValue(fm, "review_after").(string)
-	if len(ra) < 10 {
-		return time.Time{}, false
+	return ParseReviewAfter(ra)
+}
+
+// ParseReviewAfter reads a review_after value: exactly YYYY-MM-DD, or a full
+// RFC 3339 timestamp, which counts as its UTC day. Anything else is not a date.
+func ParseReviewAfter(s string) (time.Time, bool) {
+	if t, err := time.Parse("2006-01-02", s); err == nil {
+		return t, true
 	}
-	t, err := time.Parse("2006-01-02", ra[:10])
-	if err != nil {
-		return time.Time{}, false
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UTC().Truncate(24 * time.Hour), true
 	}
-	return t, true
+	return time.Time{}, false
+}
+
+// ReviewAfterPast reports whether a review_after value is a date before today
+// (UTC day). An unparseable value is not past.
+func ReviewAfterPast(s string) bool {
+	t, ok := ParseReviewAfter(s)
+	return ok && pastDay(t)
 }
 
 // closedPhase reports whether status means "finished". archived is finished

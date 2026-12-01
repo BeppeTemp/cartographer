@@ -873,7 +873,6 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
 			// One lint-inputs stamp for the review, work and lint getters below.
 			ctx = withLintStamp(ctx, k)
-			today := time.Now().UTC().Format("2006-01-02")
 			typeCounts := map[string]int{}
 			statusCounts := map[string]int{}
 			total := 0
@@ -911,7 +910,7 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 				// stale_count counts review_after in the past, not stale_after /
 				// stale_open (D346): a Task without review_after stays 0.
 				if ra, ok := fm.Get("review_after"); ok {
-					if raStr, ok := ra.(string); ok && raStr != "" && raStr < today {
+					if raStr, ok := ra.(string); ok && lint.ReviewAfterPast(raStr) {
 						staleCount++
 					}
 				}

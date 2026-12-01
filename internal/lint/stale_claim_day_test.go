@@ -62,3 +62,59 @@ func TestReviewAfterDayGranularity(t *testing.T) {
 		}
 	}
 }
+
+// Every reader of review_after parses it the same way: a plain date, an RFC 3339
+// timestamp (its UTC day) and an unparseable value, in stale_claim, wait_undated,
+// the suspension of stale_open and the review reason of work_list.
+func TestReviewAfterOneReader(t *testing.T) {
+	withNow(t, "2026-06-01")
+	cases := []struct {
+		name, value string
+		past, date  bool
+	}{
+		{"plain past", "2026-05-20", true, true},
+		{"rfc past", "2026-05-20T09:00:00Z", true, true},
+		{"rfc offset past", "2026-05-20T01:00:00+05:00", true, true},
+		// 2026-05-31T20:00Z: the UTC day is yesterday, the local one is today.
+		{"rfc offset utc day", "2026-06-01T01:00:00+05:00", true, true},
+		{"zone-less timestamp", "2026-05-20T09:00:00", false, false},
+		{"space timestamp", "2026-05-20 09:00", false, false},
+		{"rfc future", "2026-06-02T09:00:00Z", false, true},
+		{"rfc today", "2026-06-01T09:00:00Z", false, true},
+		{"garbage", "soon", false, false},
+		{"trailing text", "2026-05-20 later", false, false},
+	}
+	k := tempKB(t)
+	writeFile(t, k.DataRoot(), "m/_map.md", "---\ntype: Map\ntitle: M\nkind: journal\nopen_statuses: [open, in-progress, blocked]\n---\n")
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := ReviewAfterPast(c.value); got != c.past {
+				t.Errorf("ReviewAfterPast = %v, want %v", got, c.past)
+			}
+			if _, ok := ParseReviewAfter(c.value); ok != c.date {
+				t.Errorf("ParseReviewAfter ok = %v, want %v", ok, c.date)
+			}
+			fm, err := okf.ParseFrontmatter("type: Topic\nstatus: active\nreview_after: \"" + c.value + "\"\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := workReason(fm, nil) == WorkReasonReview; got != c.past {
+				t.Errorf("work review reason = %v, want %v", got, c.past)
+			}
+			if got := reviewSuspended(fm); got != (c.date && !c.past) {
+				t.Errorf("reviewSuspended = %v, want %v", got, c.date && !c.past)
+			}
+			if _, ok := reviewAfterDate(fm); ok != c.date {
+				t.Errorf("reviewAfterDate ok = %v, want %v", ok, c.date)
+			}
+			writeFile(t, k.DataRoot(), "m/w.md", "---\ntype: Topic\ntitle: W\nstatus: blocked\ntimestamp: 2026-05-31\nwaiting_on: someone\nreview_after: \""+c.value+"\"\n---\n# W\n")
+			f, _ := Run(k, "", false)
+			if got := hasCheck(f, "m/w.md", "stale_claim"); got != c.past {
+				t.Errorf("stale_claim = %v, want %v", got, c.past)
+			}
+			if got := hasCheck(f, "m/w.md", "wait_undated"); got == c.date {
+				t.Errorf("wait_undated = %v, want %v", got, !c.date)
+			}
+		})
+	}
+}
