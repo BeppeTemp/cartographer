@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fetchAssetImage } from "../api/client";
 import type { Concept, CrossEdge, LintFinding } from "../api/types";
 import { withoutRedundantLinksSection } from "../lib/linksection";
 import { collectionVar } from "../lib/palette";
@@ -61,6 +62,13 @@ export function Inspector({
 }: Props) {
   const [tab, setTab] = useState<Tab>("content");
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const shownId = concept?.id;
+  // The body's images that name an asset of this concept, read from this KB.
+  const loadAsset = useCallback(
+    (path: string, signal: AbortSignal) =>
+      kb && shownId ? fetchAssetImage(kb, shownId, path, signal) : Promise.reject(new Error("no concept")),
+    [kb, shownId],
+  );
 
   // The outline without the document's own H1 (the header shows it).
   const outline = useMemo(() => {
@@ -197,6 +205,7 @@ export function Inspector({
                     cross={concept.cross}
                     onOpenCross={onOpenCross}
                     crossHrefOf={crossHrefOf}
+                    loadAsset={loadAsset}
                   >
                     {withoutRedundantLinksSection(withoutLeadingTitle(concept.body), concept.id, concept.outbound)}
                   </Markdown>

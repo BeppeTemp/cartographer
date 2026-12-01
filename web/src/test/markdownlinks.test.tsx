@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { linkWikiLinks, Markdown, resolveConceptHref } from "../components/Markdown";
+import { assetPathOf, linkWikiLinks, Markdown, resolveConceptHref } from "../components/Markdown";
 
 describe("resolveConceptHref", () => {
   it.each([
@@ -115,5 +115,53 @@ describe("linkWikiLinks cross", () => {
     await userEvent.click(screen.getByRole("link", { name: "kb:kb-b/infra/dns" }));
     expect(open).toHaveBeenCalledWith("kb-b", "infra/dns");
     expect(container.textContent).toContain("kb:kb-b/infra/hidden");
+  });
+});
+
+describe("images in a concept body", () => {
+  it.each([
+    ["schema.svg", "schema.svg"],
+    ["./img/shot.PNG", "img/shot.PNG"],
+    ["my%20plot.webp?v=2#x", "my plot.webp"],
+  ])("%s names the asset %s", (src, want) => {
+    expect(assetPathOf(src)).toBe(want);
+  });
+  it.each([
+    "https://example.com/p.png",
+    "//example.com/p.png",
+    "data:image/png;base64,AA",
+    "/abs/p.png",
+    "../other/p.png",
+    "img/../../p.png",
+    ".hidden/p.png",
+    "notes.txt",
+    "bad%E0%A4%A.png",
+    "#frag",
+  ])("%s names no asset", (src) => expect(assetPathOf(src)).toBeNull());
+
+  it("shows an asset of the concept, read through loadAsset", async () => {
+    const loadAsset = vi.fn().mockResolvedValue("data:image/svg+xml;base64,PHN2Zy8+");
+    const { container } = render(<Markdown conceptId="area/a" loadAsset={loadAsset}>{"![schema](schema.svg)"}</Markdown>);
+    // The placeholder until the read resolves, then the image itself.
+    await vi.waitFor(() => expect(container.querySelector("img")).not.toBeNull());
+    const img = screen.getByRole("img", { name: "schema" });
+    expect(img.tagName).toBe("IMG");
+    expect(img).toHaveAttribute("src", "data:image/svg+xml;base64,PHN2Zy8+");
+    expect(loadAsset).toHaveBeenCalledWith("schema.svg", expect.any(AbortSignal));
+  });
+
+  it("keeps the placeholder for a remote image, a failed read and a non-image answer", async () => {
+    const loadAsset = vi.fn((path: string) =>
+      path === "gone.png" ? Promise.reject(new Error("404")) : Promise.resolve("data:text/html;base64,PGI+"),
+    );
+    const { container } = render(
+      <Markdown conceptId="area/a" loadAsset={loadAsset}>
+        {"![remote](https://example.invalid/p.gif) ![gone](gone.png) ![html](page.png)"}
+      </Markdown>,
+    );
+    await vi.waitFor(() => expect(loadAsset).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getAllByRole("img")).toHaveLength(3);
   });
 });

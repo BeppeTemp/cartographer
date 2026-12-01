@@ -698,6 +698,59 @@ func uiAssets(w http.ResponseWriter, r *http.Request, srv *Server) {
 	writeUIJSON(w, http.StatusOK, map[string]interface{}{"id": id, "assets": payload})
 }
 
+// uiAssetImageTypes is the explicit list of asset types the Atlas may show,
+// by extension: images only, so the route cannot turn the read-only Atlas into
+// a server of a concept's scripts, inventories or documents.
+var uiAssetImageTypes = map[string]string{
+	".avif": "image/avif",
+	".gif":  "image/gif",
+	".jpeg": "image/jpeg",
+	".jpg":  "image/jpeg",
+	".png":  "image/png",
+	".svg":  "image/svg+xml",
+	".webp": "image/webp",
+}
+
+// GET /kbs/{kb}/asset?id=&path= — the bytes of one image asset of a concept
+// the principal sees, for an image a concept body embeds by a relative path.
+// A path that is not an image, not an asset of that concept, or not
+// readable by asset_read answers the same 404 as a concept the caller cannot
+// see. The headers are the branding images' (D2078): nosniff, and for an SVG a
+// policy under which its scripts and external loads do nothing.
+func uiAsset(w http.ResponseWriter, r *http.Request, srv *Server) {
+	id, ok := uiConceptID(w, r, srv.kbRef)
+	if !ok {
+		return
+	}
+	assetPath := r.URL.Query().Get("path")
+	if assetPath == "" {
+		writeUIError(w, http.StatusBadRequest, uiCodeInvalidRequest, "path is required", "path")
+		return
+	}
+	contentType, ok := uiAssetImageTypes[strings.ToLower(path.Ext(assetPath))]
+	if !ok {
+		writeUINotFound(w)
+		return
+	}
+	data, entry, err := srv.kbRef.ReadAsset(okf.ConceptID(id), assetPath)
+	if err != nil {
+		writeUINotFound(w)
+		return
+	}
+	writeUIHeaders(w)
+	h := w.Header()
+	h.Set("Content-Type", contentType)
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	etag := `"` + entry.SHA256 + `"`
+	h.Set("ETag", etag)
+	h.Set("Cache-Control", "private, no-cache")
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	_, _ = w.Write(data)
+}
+
 // uiN reads the optional positive ?n=, capped.
 func uiN(r *http.Request, def, max int) int {
 	n, err := strconv.Atoi(r.URL.Query().Get("n"))

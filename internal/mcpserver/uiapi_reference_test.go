@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,8 +33,10 @@ func referenceUIHandler(t *testing.T) http.Handler {
 	put(k.DataRoot(), "hidden/clash.md", "---\ntype: Contradiction\ntitle: Hidden clash\nresolution_status: open\ncontradiction_kind: factual\n---\nx\n")
 	put(k.DataRoot(), "visible/src-a.md", "---\ntype: Source\ntitle: Source A\nsource_kind: document\ningest_status: pending\n---\nx\n")
 	put(k.DataRoot(), "visible/owner/notes.txt", "hello\n")
+	put(k.DataRoot(), "visible/owner/img/diagram.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>")
 	put(k.DataRoot(), "hidden/pack/index.md", "---\ntype: Note\ntitle: Pack\n---\nx\n")
 	put(k.DataRoot(), "hidden/pack/data.txt", "x\n")
+	put(k.DataRoot(), "hidden/pack/shot.png", "\x89PNG\r\n")
 	put(k.DataRoot(), "visible/api.md", "---\ntype: Service\ntitle: API\nstatus: active\n---\nx\n")
 	put(k.DataRoot(), "hidden/vault.md", "---\ntype: Service\ntitle: Vault\n---\nx\n")
 	// No body link to its successor, as the supersede tool leaves it: the
@@ -199,7 +202,7 @@ func TestUIAPI_HistoryAndAssetsAreVisibilityChecked(t *testing.T) {
 
 	assets := decodeUI(t, getUI(t, h, UIAPIPrefix+"/kbs/docs/assets?id=visible/owner", "narrow"))
 	list := assets["assets"].([]interface{})
-	if assets["id"] != "visible/owner" || len(list) != 1 || list[0].(map[string]interface{})["path"] != "notes.txt" {
+	if assets["id"] != "visible/owner" || len(list) != 2 || list[0].(map[string]interface{})["path"] != "img/diagram.svg" {
 		t.Fatalf("assets = %v", assets)
 	}
 	if rr := getUI(t, h, UIAPIPrefix+"/kbs/docs/assets?id=visible/beta", "narrow"); rr.Code != http.StatusBadRequest {
@@ -210,6 +213,52 @@ func TestUIAPI_HistoryAndAssetsAreVisibilityChecked(t *testing.T) {
 	}
 	if rr := getUI(t, h, UIAPIPrefix+"/kbs/docs/assets?id=hidden/pack", "whole"); rr.Code != http.StatusOK {
 		t.Fatalf("whole assets: %d: %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestUIAPI_AssetServesOnlyImagesOfAVisibleConcept(t *testing.T) {
+	t.Parallel()
+	h := referenceUIHandler(t)
+	rr := getUI(t, h, UIAPIPrefix+"/kbs/docs/asset?id=visible/owner&path=img/diagram.svg", "narrow")
+	if rr.Code != http.StatusOK || rr.Body.String() != `<svg xmlns="http://www.w3.org/2000/svg"/>` {
+		t.Fatalf("svg asset: %d %q", rr.Code, rr.Body)
+	}
+	hdr := rr.Header()
+	if hdr.Get("Content-Type") != "image/svg+xml" || hdr.Get("X-Content-Type-Options") != "nosniff" ||
+		!strings.Contains(hdr.Get("Content-Security-Policy"), "default-src 'none'") || hdr.Get("ETag") == "" {
+		t.Fatalf("svg asset headers: %v", hdr)
+	}
+	req := httptest.NewRequest(http.MethodGet, UIAPIPrefix+"/kbs/docs/asset?id=visible/owner&path=img/diagram.svg", nil)
+	req.Header.Set("Authorization", "Bearer narrow")
+	req.Header.Set("If-None-Match", hdr.Get("ETag"))
+	again := httptest.NewRecorder()
+	h.ServeHTTP(again, req)
+	if again.Code != http.StatusNotModified {
+		t.Fatalf("revalidation: %d", again.Code)
+	}
+
+	if rr := getUI(t, h, UIAPIPrefix+"/kbs/docs/asset?id=hidden/pack&path=shot.png", "whole"); rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("whole png: %d %v", rr.Code, rr.Header())
+	}
+	if rr := getUI(t, h, UIAPIPrefix+"/kbs/docs/asset?id=visible/owner", "narrow"); rr.Code != http.StatusBadRequest {
+		t.Fatalf("asset without path: %d", rr.Code)
+	}
+	// Every refusal is the 404 of a concept the caller cannot see: a hidden
+	// concept, a type that is not an image, a missing file, a path that leaves
+	// the owner, and a concept that is not expanded.
+	hidden := getUI(t, h, UIAPIPrefix+"/kbs/docs/asset?id=hidden/pack&path=shot.png", "narrow")
+	for _, q := range []string{
+		"id=visible/owner&path=notes.txt",
+		"id=visible/owner&path=img/missing.png",
+		"id=visible/owner&path=../alpha.png",
+		"id=visible/owner&path=/etc/passwd.png",
+		"id=visible/alpha&path=x.png",
+		"id=visible/nope&path=x.png",
+	} {
+		rr := getUI(t, h, UIAPIPrefix+"/kbs/docs/asset?"+q, "narrow")
+		if rr.Code != http.StatusNotFound || rr.Body.String() != hidden.Body.String() {
+			t.Fatalf("%s: %d %q, want the hidden 404 %q", q, rr.Code, rr.Body, hidden.Body)
+		}
 	}
 }
 

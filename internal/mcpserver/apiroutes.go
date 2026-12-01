@@ -264,6 +264,10 @@ var apiRoutes = buildAPIRoutes([]apiRoute{
 		Handler: func(m *MultiKBServer, w http.ResponseWriter, r *http.Request, _ string, _ *Server) {
 			m.uiFeedbackDraft(w, r)
 		}},
+	{Pattern: "/kbs/{kb}/asset", Tier: tierInternal, Summary: "Read one image asset of a concept", Errors: errsBadRequest,
+		Query: []apiParam{{Name: "id", Description: "Concept id", Required: true},
+			{Name: "path", Description: "The asset path, relative to the concept", Required: true}},
+		Handler: kbRoute(uiAsset)},
 	{Pattern: "/kbs/{kb}/artifacts", Tier: tierInternal, Summary: "Artifacts of a KB",
 		Handler: func(m *MultiKBServer, w http.ResponseWriter, r *http.Request, _ string, srv *Server) {
 			m.uiArtifactsCached(w, r, srv)
