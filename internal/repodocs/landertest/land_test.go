@@ -2167,12 +2167,7 @@ func TestLanderDaemonStartsNothingWhileAnotherMachineGates(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	for _, err := os.Stat(filepath.Join(state, "pid")); err == nil; _, err = os.Stat(filepath.Join(state, "pid")) {
-		if time.Now().After(deadline) {
-			t.Fatal("the forced lander did not exit")
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	waitLanderExit(t, out, deadline)
 }
 
 // A tag named origin/main, on origin or already in the clone, on a commit whose land.sh is not
@@ -2275,6 +2270,7 @@ func TestLanderDaemonRunsMainsScripts(t *testing.T) {
 	for {
 		_, err := os.Stat(filepath.Join(state, "pid"))
 		if strings.Contains(readTmpOrEmpty(state, "log"), "the queue is empty") && os.IsNotExist(err) {
+			waitLanderExit(t, out, deadline)
 			break
 		}
 		if time.Now().After(deadline) {
