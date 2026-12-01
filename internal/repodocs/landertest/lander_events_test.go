@@ -173,6 +173,7 @@ func TestLanderDaemonRotatesItsLog(t *testing.T) {
 	for {
 		_, err := os.Stat(filepath.Join(state, "pid"))
 		if strings.Contains(readTmpOrEmpty(state, "log"), "the queue is empty") && os.IsNotExist(err) {
+			waitLanderExit(t, out, deadline)
 			break
 		}
 		if time.Now().After(deadline) {

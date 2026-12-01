@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -453,6 +454,7 @@ func TestLanderDaemonPassesTheGateOption(t *testing.T) {
 			log := strings.TrimPrefix(readTmpOrEmpty(state, "log"), before)
 			_, err := os.Stat(filepath.Join(state, "pid"))
 			if strings.Contains(log, "the queue is empty") && os.IsNotExist(err) {
+				waitLanderExit(t, out, deadline)
 				return out + log
 			}
 			if time.Now().After(deadline) {
@@ -469,6 +471,28 @@ func TestLanderDaemonPassesTheGateOption(t *testing.T) {
 	out = daemon([]string{"--gate", "host"})
 	if !strings.Contains(out, ", gate: host), log ") || !strings.Contains(out, " gate: host, the build host\n") {
 		t.Errorf("--gate host reaches the detached lander:\n%s", out)
+	}
+}
+
+// waitLanderExit waits for the detached lander named in the parent's output ("lander started
+// (pid N") to exit: the pid file goes before the process does, and a test that returns on the
+// file races the process still writing to the state directory its cleanup removes (#2471).
+func waitLanderExit(t *testing.T, out string, deadline time.Time) {
+	t.Helper()
+	m := regexp.MustCompile(`lander started \(pid (\d+)`).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no lander pid in:\n%s", out)
+	}
+	pid, _ := strconv.Atoi(m[1])
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return
+	}
+	for p.Signal(syscall.Signal(0)) == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("the detached lander (pid %d) did not exit", pid)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 

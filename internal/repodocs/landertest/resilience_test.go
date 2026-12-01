@@ -36,6 +36,39 @@ func (e *landEnv) statusFile(path string) landStatus {
 	return st
 }
 
+// #2471: the pid file is the last thing the lander removes: status.json already says stopped
+// when the pid file goes, so a reader that sees no pid reads a finished state directory.
+func TestLanderRemovesItsPidFileAfterWritingStopped(t *testing.T) {
+	fakeRm := `#!/bin/sh
+for a in "$@"; do
+  case "$a" in */lander/pid) cp "$(dirname "$a")/status.json" "$(dirname "$a")/../rm-saw.json" 2>/dev/null || true ;; esac
+done
+exec /bin/rm "$@"
+`
+	// The normal exit, then the error path (a contributor's lander dies: event died first).
+	for _, c := range []struct {
+		name  string
+		extra []string
+		ok    bool
+	}{{"exit 0", nil, true}, {"died", []string{"FAKE_PERM=READ"}, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newLandEnv(t)
+			e.write(filepath.Join(e.bin, "rm"), fakeRm)
+			if out, ok := e.land(c.extra...); ok != c.ok {
+				t.Fatalf("land ok=%v, want %v\n%s", ok, c.ok, out)
+			}
+			if st := e.statusFile(filepath.Join(e.tmp, "rm-saw.json")); st.Phase != "stopped" {
+				t.Errorf("status.json was %q when the pid file went, want stopped", st.Phase)
+			}
+			if !c.ok {
+				if evs := e.events(); len(evs) != 1 || evs[0].Event != "died" {
+					t.Errorf("died is recorded: %+v", evs)
+				}
+			}
+		})
+	}
+}
+
 // A fetch of origin that fails is tried again before the lander gives up (LAND_INFRA_TRIES), and
 // one that keeps failing stops it with the queue untouched.
 func TestLanderRetriesAFailedFetch(t *testing.T) {

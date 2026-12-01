@@ -478,7 +478,9 @@ if ! $dry && [ "$action" != --status ]; then
   # worktree-clean, reads this file).
   (cd "$here/.." && pwd -P) >"$state/root"
   status_on=true
-  trap 'rc=$?; [ "$rc" = 0 ] || event died why "${ST_WHY:-exit $rc}"; rm -f "$state/pid" "$state/root" "$state/gate"; status_phase stopped' EXIT
+  # The pid file goes last on purpose: status.json is written by the holder of $state/pid, and a lander
+  # starting in between would race the stopped write (#2471).
+  trap 'rc=$?; [ "$rc" = 0 ] || event died why "${ST_WHY:-exit $rc}"; status_phase stopped; rm -f "$state/pid" "$state/root" "$state/gate"' EXIT
   # The lander mostly waits (on the gate, on GitHub). A Mac on battery sleeps when idle, and
   # asleep the lander advances only in its dark wakes, a quarter of an hour apart, waking
   # with the network still down: caffeinate keeps it awake (not a closed lid) until the
