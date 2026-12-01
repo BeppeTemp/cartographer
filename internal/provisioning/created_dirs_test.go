@@ -527,3 +527,66 @@ func TestWouldPruneRootsConfigFileMustExist(t *testing.T) {
 		t.Fatalf("the real run removed %v or the user's settings dir", real.RemovedRoots)
 	}
 }
+
+// #2480: the own directory of a pruned skill goes when empty even when the ledger
+// (created since 0.30.0) does not list it; a directory that still holds a file stays,
+// and so does an unlisted level that is not an artifact's own.
+func TestPruneRemovesUnlistedEmptyArtifactDir(t *testing.T) {
+	base := t.TempDir()
+	mustMkdir(t, base, ".claude/skills/old")
+	mustMkdir(t, base, ".claude/skills/kept")
+	mustMkdir(t, base, ".claude/other/x")
+	if err := os.WriteFile(filepath.Join(base, ".claude", "skills", "kept", "mine.md"), []byte("user"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pruneEmptyDirs(base, ".claude/skills/old/SKILL.md")
+	if present(base, ".claude/skills/old") {
+		t.Fatal("an empty, unlisted skill directory stayed")
+	}
+	if !present(base, ".claude/skills") || !present(base, ".claude") {
+		t.Fatal("the climb went past the artifact's own directory")
+	}
+	pruneEmptyDirs(base, ".claude/skills/kept/SKILL.md")
+	if !present(base, ".claude/skills/kept/mine.md") {
+		t.Fatal("a directory holding a user file was removed")
+	}
+	pruneEmptyDirs(base, ".claude/other/x/f")
+	if !present(base, ".claude/other/x") {
+		t.Fatal("an unlisted directory that is not an artifact's own was removed")
+	}
+	mustMkdir(t, base, ".claude/agents/a")
+	pruneEmptyDirs(base, ".claude/agents/a/f")
+	if present(base, ".claude/agents/a") {
+		t.Fatal("an empty, unlisted agent directory stayed")
+	}
+}
+
+// #2480: a multi-file skill of an older version leaves skills/<slug>/references, and
+// the exception holds only under a provisioning root.
+func TestPruneUnlistedArtifactSubtree(t *testing.T) {
+	base := t.TempDir()
+	mustMkdir(t, base, ".claude/skills/multi/references/deep")
+	mustMkdir(t, base, ".claude/src/agents/x")
+	mustMkdir(t, base, "src/agents/y")
+	pruneEmptyDirs(base, ".claude/skills/multi/references/deep/x.md")
+	if present(base, ".claude/skills/multi") {
+		t.Fatal("an empty nested skill tree stayed")
+	}
+	pruneEmptyDirs(base, ".claude/src/agents/x/f")
+	pruneEmptyDirs(base, "src/agents/y/f")
+	if !present(base, ".claude/src/agents/x") || !present(base, "src/agents/y") {
+		t.Fatal("a skills/agents directory that is not under a root was removed")
+	}
+}
+
+func TestRootPredictorCountsUnlistedArtifactSubtree(t *testing.T) {
+	base := t.TempDir()
+	mustMkdir(t, base, ".claude/skills/multi/references")
+	if err := configurator.NoteCreatedDirs(base, []string{".claude", ".claude/skills"}); err != nil {
+		t.Fatal(err)
+	}
+	roots, unknown := NewRootPredictor(base).Predict([]string{".claude/skills/multi/references/x.md", ".claude/skills/multi/SKILL.md"})
+	if !reflect.DeepEqual(roots, []string{".claude"}) || len(unknown) != 0 {
+		t.Fatalf("roots %v unknown %v, want [.claude]", roots, unknown)
+	}
+}
