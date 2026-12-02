@@ -62,6 +62,38 @@ An error excludes that skill from the manifest and nothing else: the KB's other
 artifacts still sync, and the reason is reported with the KB, the skill and the
 rule named. Warnings never exclude anything.
 
+### Names that never collide across KBs
+
+A client receives the artifacts of every KB bound to it, and two KBs that ship the same
+`kind` + `name` (a skill, an agent, a hook or an MCP descriptor) into one projection are a
+**collision**: `sync` refuses the whole run, for every provider of the machine, before it writes
+anything, and names the kind, the name and the KBs (D171, [synchronization](sync.md) §Implementation
+choices). Identical content collides too: two KBs that each ship `mcp/drawio.json` stop the sync as
+surely as two different `review-mr` skills. The bundle never collides: a KB artifact named like a
+bundled one replaces it silently, so a KB never names its own `cartographer-…`.
+
+The way out is a name owned by the KB:
+
+- **Set `artifact_prefix` in the KB's `settings.yaml`** before its first skill or agent (`data-plane.md`
+  §The KB's own settings) and name each one `<prefix>-<name>`: the KB `kb-a` with `artifact_prefix: kba`
+  ships `kba-review-mr`. The `artifact_unprefixed` lint check reports one that lacks it, and a write
+  that adds one is refused. The prefix is a slug followed by a single hyphen: a `--` separator
+  (`kba--review-mr`) breaks the naming rule above and the skill is excluded.
+- **Prefix the MCP descriptors and hooks by hand.** `artifact_prefix` checks only skills and agents;
+  MCP descriptors (`mcp/<slug>.json`) and hooks are compared by name all the same, and a shared server such as a
+  GitLab or a diagram tool is the one two teams are likely to declare twice.
+- **Ship a shared descriptor from one KB.** When several KBs need the same MCP server, one KB (a team or
+  platform KB the others declare in `depends_on`, [KB relations](kb-relations.md)) ships it and the
+  others do not; a client bound to them receives it once.
+- **A personal KB bound everywhere** collides with every team KB that ships what it ships: prefix it
+  like any other.
+
+When a collision already blocks a machine, `cartographer doctor` (`kb-collisions`) names it per
+provider, and `cartographer client bind` warns before a new binding creates one. Until the KBs are
+renamed, `knowledge_bases.<kb>.artifacts: false` on the client takes one KB's artifacts out of the
+merge while it stays connected ([configurator](configurator.md) §`.cartographer.yaml`). A collision
+with a KB that came by lineage names the command that opts out of it.
+
 Skills may include executable `scripts/` files and binary `assets/`; provisioning
 preserves each source file's executable bit and transports auxiliary files as raw bytes.
 

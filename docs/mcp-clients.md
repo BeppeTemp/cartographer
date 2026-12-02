@@ -60,6 +60,113 @@ The names of the settings below are generic: host UIs change.
 - No live refresh: a KB added or a token changed shows up when the host re-reads `tools/list`.
 - Everything operator-side (the health system, service restarts, re-authoring) is done on the server host.
 
+## A multi-user application in front of Meridian
+
+An application with its own users (a chat front end, a RAG service, an internal portal) that calls
+Meridian on their behalf should not do it with one shared token: Meridian then sees the application,
+not the person, an error in the application's own filtering exposes every KB the token reaches, and
+every commit names the application. Meridian can take the person from the application instead
+(`auth.proxy_identity`, [transport-auth.md](transport-auth.md) §Identity and audit boundaries), so the
+confinement is the server's and the person is in the audit and the history.
+
+**Meridian's side.**
+
+```yaml
+auth:
+  tokens:
+    - token: ${TOKEN_PORTAL}
+      id: portal
+      kind: client
+      expires_at: 2027-06-30T00:00:00Z
+      proxy: true
+      scopes: [kb:kb-a:rw, kb:kb-b:r]    # the ceiling of every person behind it; whole KBs only
+  roles:
+    - name: kb-a-editor
+      rules: [{kb: kb-a, access: rw, maps: [runbooks]}]
+    - name: kb-b-reader
+      rules: [{kb: kb-b, access: r}]
+  proxy_identity:
+    trusted_addresses: [192.0.2.10/32]   # the application's egress address, nothing wider
+    user_header: X-Portal-User
+    groups_header: X-Portal-Groups
+    group_roles:
+      ops: [kb-a-editor, kb-b-reader]
+      staff: [kb-b-reader]
+```
+
+- The application's token is the **ceiling**: a person gets the roles their groups map to, cut down to
+  what the token holds, so the token names only the KBs the application serves, with whole-KB rules
+  (a proxy token whose rules select maps or types is refused at start), and is never admin.
+- The person's own permissions come from `group_roles`, and may be as narrow as a Map; a person whose
+  groups map to no role is refused `403`.
+- `trusted_addresses` is the address Meridian sees as the TCP peer of the application's requests. A
+  platform that gives the application a new address on each start (a pod) needs a stable egress (a
+  fixed node pool, an egress gateway, a sidecar proxy) and a network policy that lets only it reach
+  Meridian with that token.
+
+**The application's side.**
+
+- On **every** request it sets both headers from its own session (the user it authenticated, the
+  groups its IdP gave), overwriting whatever arrived from the browser, and never forwards a client's
+  value. The user is at most 128 printable bytes, without angle brackets; at most 64 groups.
+- To make the person the git author too, it sends `Cartographer-Author: Name <email>` (control-plane.md,
+  "Who wrote it"). Without it the author is the KB's configured identity (`git.identities`) when there
+  is one, else `user:<name>` at the server's host; the `Cartographer-Token` trailer and the audit name
+  `user:<name>` either way.
+- It does not need to force a `kb` argument to keep a person out of a KB: a KB the person cannot read
+  answers as if it did not exist.
+
+**Check it** with two users in different groups: a read on a KB only the other one can read answers
+as if it did not exist (`not found`), a write by
+one shows `user:<name>` in `concept_history`, a request from another address with the same token is the
+token's own (the header is ignored), and a malformed header is a `400`.
+
+**A request without the header** is the proxy token's own ([transport-auth.md](transport-auth.md) §Identity and audit
+boundaries).
+Send the header from one place in the application's client code, and give work that has no user
+(indexing, jobs) a token of its own instead of the proxy token.
+
+## A runtime that approves every call
+
+Some agent runtimes approve every tool call themselves: a server-side loop with no person watching, an
+SDK whose permission handler answers yes to everything, a catalogue whose default tool list is `*`.
+Nothing on the host side then stands between the model and Cartographer's tools, so what holds is what
+Meridian enforces whatever the host approves:
+
+- **The token's scopes and roles**, checked at one point before any handler runs, with a write
+  re-checked under the git lock ([transport-auth.md](transport-auth.md) §How a permission is enforced).
+  A token that cannot write gets no write tool in `tools/list`, and a call the token may not make is
+  refused even when made by name.
+- **`secrets: none` and `artifacts: r`** on a role rule: no secret is resolved and no skill, agent, hook
+  or MCP descriptor is changed, whatever else the rule grants.
+- **A `write_veto` hook**, when the operator runs one ([hooks.md](hooks.md)): every write is put to it.
+- **The audit trail and the commit trailers**, which name the token's `id` on every call and write.
+
+The URL parameters are not on that list. `?access=read` and `?access=read-min` make a connection
+read-only and shorten its listing, and Meridian refuses writes on it, but whoever writes the URL can
+leave them out: they guard against the model, not against the runtime's configuration. The token is the
+boundary. Hence four rules:
+
+1. **One token for the runtime, read-only:** `kind: client`, an `expires_at`, `r` on only the KBs it
+   needs (§One token per integration, with an `id`). Add `?access=read-min` to the URL as well, so the
+   model sees the minimal read listing instead of the full set (`control-plane.md`, `access=read-min`).
+2. **Never a read-write token in a session that approves by itself.** When the runtime must write, give
+   it a role narrowed to one Map or one concept type, with `secrets: none` and `artifacts: r`, and put a
+   `write_veto` hook in front if the writes need a judgement.
+3. **Treat what the KB returns as data.** A page can hold text written to steer a model. In a runtime
+   that approves everything, that text reaches every other tool of the session: do not mount
+   Cartographer in the same approve-all session as a tool with side effects (a database, a shell, a
+   ticketing system), or give that session a token that can only read.
+4. **List the tools explicitly** in the runtime's own catalogue, never `*`: the read tools the task needs
+   (`search`, `concept_read`, `graph_context`, `concept_list`, `atlas_overview`).
+
+**Consuming a KB's skills server-side.** A runtime that injects a KB's skills into its own prompts
+reads them with the same read-only token: `artifact_list` gives every file with its raw-byte
+`sha256`, `artifact_read` its content and the same `sha256`. Cache by that digest, and ask
+`changes_since` with `from` set to the last `head` it returned: a change to an artifact is counted in
+`other_changes`, so a non-zero count means listing again and re-reading only the files whose digest
+moved. Both artifact tools need a token that reads the whole KB.
+
 ## Plugin tools are not served here
 
 A plugin's MCP tools are served by the local stdio bridge a connected client starts, never by Meridian. A host that

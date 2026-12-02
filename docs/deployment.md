@@ -2251,6 +2251,19 @@ helm pull oci://ghcr.io/beppetemp/charts/cartographer --version <version>
 
 A modified copy of an asset fails the first command. The installers do not require `gh`: they keep verifying `sha256sums.txt` only, and attestation verification is for whoever wants the stronger proof (D1022). The SBOMs are the release assets `cartographer_<version>_<os>_<arch>.sbom.json`. `preview.yml` images and charts are not attested. The chart's `gh attestation verify` line has not been exercised on a published chart: no stable release carries an attested chart yet, so it is untested and may need correcting once one does.
 
+### Internal mirrors
+
+An organization that keeps its own copy of Cartographer, for a network with no route to GitHub or to pin what its hosts run, mirrors three things, and verifies each once, where the copy is made, because the hosts that install from the mirror cannot reach the attestations.
+
+- **The repository.** A mirror is a copy of the tags as published, `LICENSE` and `NOTICE` kept intact (Apache-2.0); a copy whose code differs is a fork, and its binaries are no longer the ones the attestations name. Follow the release tags, not `main`: a tag is what a release was built from.
+- **The release assets and images.** The mirror pipeline downloads the binaries, `sha256sums.txt` and the SBOMs of a tag, runs `gh attestation verify` on each asset (§Verifying a release), and publishes only what passed. Images and the Helm chart are copied by digest (`crane copy` or `skopeo copy` of `ghcr.io/beppetemp/cartographer@sha256:…`) after `gh attestation verify oci://…`, and deployed by that digest, never by a tag the mirror could move. `sha256sums.txt` on the mirror catches a corrupted download, not a replaced asset, since it comes from the same place: the proof is the attestation the pipeline checked. A mirror that wants its hosts to check the copy themselves publishes its own signed list (the asset names, sizes and SHA-256 sums, signed with a key that lives only in the pipeline); Cartographer does not read or verify such a list, the host's own tooling does.
+- **Plugins.** A plugin is a git repository (`plugins.md`): mirror it like any repository and install it from the internal URL. Approval is per version and per tree, so the copy is approved like the original.
+
+What reads GitHub, and what to do on a host that cannot:
+
+- **The installers.** `install.sh` and `install.ps1` read the release list and the assets from GitHub only; the endpoint variables of `install.ps1` exist for its test suite. From a mirror, install by hand: download the binary and the mirrored `sha256sums.txt`, check the line for the asset (`sha256sum -c --ignore-missing sha256sums.txt`), place the binary on `PATH`, and run `cartographer upgrade-repair` as the installers do after a replacement (§Upgrades, schema migration, and repo growth). The Homebrew tap reads GitHub too.
+- **The update check.** Meridian and Compass ask GitHub for the newest release; where that fails the answer is "unknown" and nothing is printed, after a 3 s timeout per lookup. On hosts that never reach GitHub set `CARTOGRAPHER_NO_UPDATE_CHECK=1` (or `update_check: false` on Meridian, §Environment variables), so nothing is attempted. The override variables of `internal/updatecheck` are for tests and are not a way to point the check at a mirror.
+
 ### Client installation (`install.sh`, `install.ps1`)
 
 One channel per platform: `brew install beppetemp/tap/cartographer` on macOS (cask from the tap), `install.ps1` (repo root) on Windows, and `install.sh` (repo root) on Linux or on a macOS without Homebrew. The script downloads the latest `cartographer` binary from the most recent GitHub Release for the current platform:
