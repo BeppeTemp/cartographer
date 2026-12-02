@@ -2,7 +2,7 @@
 topic: architecture
 ---
 
-# D-new-atlas-shows-concept-image-assets — The Atlas shows the image assets a concept embeds
+# D2506 — The Atlas shows the image assets a concept embeds
 
 **Decision.** A Markdown image in a concept body whose source is a relative path naming an image asset of that same
 concept (D106) is shown in the Atlas. Meridian serves the bytes at the internal-tier route

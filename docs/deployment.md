@@ -1357,7 +1357,7 @@ With `web.enabled` on — the default in HTTP mode — the same binary also serv
 - A concept body is rendered as untrusted Markdown: raw HTML is text, and no image is fetched from outside Meridian.
   An image whose relative path names an image asset of the concept itself (`![alt](diagram.svg)` in an expanded
   concept) is read from `GET /api/ui/v1/kbs/{kb}/asset` with the viewer's token and shown; any other image is a
-  placeholder carrying its alt text (D-new-atlas-shows-concept-image-assets).
+  placeholder carrying its alt text (D2506).
 - `/api/ui/v1/…` — the JSON the UI reads (→ `control-plane.md` §Read-only UI API). Its Settings page lists every
   server and per-KB setting with its value and origin, read-only (D743, §Configuration above).
   Meridian's version, at the foot of the left rail, opens the release history: a sheet
