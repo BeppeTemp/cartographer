@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestValidateAuthRolesRejectsSilentlyBrokenPolicy covers the configurations
 // that would otherwise compile into broader or empty access than written.
@@ -20,6 +23,9 @@ func TestValidateAuthRolesRejectsSilentlyBrokenPolicy(t *testing.T) {
 		"parent selector":    {Roles: []RoleSpec{{Name: "a", Rules: []RuleSpec{{KB: "docs", Access: "r", Journals: []string{".."}}}}}},
 		"map and journal": {Roles: []RoleSpec{{Name: "a", Rules: []RuleSpec{
 			{KB: "docs", Access: "r", Maps: []string{"x"}, Journals: []string{"x"}},
+		}}}},
+		"maps and journals in one rule": {Roles: []RoleSpec{{Name: "a", Rules: []RuleSpec{
+			{KB: "docs", Access: "r", Maps: []string{"runbook"}, Journals: []string{"log"}},
 		}}}},
 		"unknown role reference": {
 			Roles:  []RoleSpec{{Name: "a", Rules: []RuleSpec{ok}}},
@@ -79,4 +85,30 @@ func contains(h, n string) bool {
 		}
 	}
 	return false
+}
+
+// TestValidateAuthRolesRefusesMapsAndJournalsInOneRule pins #2508: a concept
+// lies in a map or in a journal, never both, and the selectors of a rule are
+// intersected, so a rule naming both granted nothing without a word. The load
+// refuses it and the message says how to split it.
+func TestValidateAuthRolesRefusesMapsAndJournalsInOneRule(t *testing.T) {
+	err := ValidateAuthRoles(AuthConfig{Roles: []RoleSpec{{Name: "ops", Rules: []RuleSpec{
+		{KB: "docs", Access: "r", Maps: []string{"runbook"}, Journals: []string{"log"}},
+	}}}})
+	if err == nil {
+		t.Fatal("accepted a rule that names both maps and journals")
+	}
+	for _, want := range []string{`role "ops" rule 0`, "maps and journals", "split"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should contain %q", err, want)
+		}
+	}
+	for _, rule := range []RuleSpec{
+		{KB: "docs", Access: "r", Maps: []string{"runbook"}, Types: []string{"Runbook"}},
+		{KB: "docs", Access: "r", Journals: []string{"log"}, Types: []string{"Entry"}},
+	} {
+		if err := ValidateAuthRoles(AuthConfig{Roles: []RoleSpec{{Name: "ops", Rules: []RuleSpec{rule}}}}); err != nil {
+			t.Errorf("refused a rule with one collection selector: %v", err)
+		}
+	}
 }

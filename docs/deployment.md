@@ -2001,7 +2001,7 @@ Rollout notes:
   unioned, so a token can gain a narrow role while keeping an existing scope.
 - **Validation is fatal at startup.** A duplicate role or principal ID, two tokens with the same secret value, an
   unknown role reference, an empty `kb`, an `access` other than `r`/`rw`, an `artifacts` other than `r`/`rw` (or `rw` on an `r` rule), an
-  empty or traversal selector, or a selector declared as both map and journal
+  empty or traversal selector, or a rule that names both `maps` and `journals` (it would match nothing: split it in two)
   aborts the boot. Diagnostics name the role and rule index, never a token.
 - **Selectors are not validated against KB content**: a role may reference a map
   that does not exist yet, and grants nothing until it does.
@@ -2186,6 +2186,7 @@ backup before discarding any state.
 - **0.29: a Contradiction is closed by `resolution_status`** (`resolved` or `wontfix`); the new `contradiction_status` lint may flag existing KBs.
 - **0.29: these calls are now errors**: `lint` with an unknown check, `graph_neighbors` on an unknown id, `secret_set` with an empty value, `concept_write` with an unresolvable `secret_refs`, `asset_read` with `encoding: text` on binary content.
 - **0.29: `write_veto` no longer judges** read-only calls or `kb_repair` dry runs.
+- **A role rule that names both `maps` and `journals` stops the boot** (#2508): it never granted anything (a concept is in a map or in a journal, and the selectors of a rule are intersected), so the role silently lacked both. Split it into one rule for the maps and one for the journals before upgrading.
 - **0.30.1: an MCP approval binds the targets of the secret references it cites** ([D2491](decisions/D2491-secret-ref-binding.md)). The binding applies only on a client at 0.30.1 or later: an older client launches whatever the descriptor resolves to, so update every machine that runs a launcher. An approval made before this release has no binding, so a descriptor that cites `${secret:}` is refused (`approved before secret references were bound`) until it is renewed with `cartographer approve mcp <name> --kb <kb>`; descriptors with no secret reference are unaffected. Update the server before the clients: a new client refuses an old server with "update the server". A `rw` token scoped to maps, journals or types can no longer write `secret_refs` or `secrets_source`, nor any argument that names those fields (`secrets_restricted`). Re-approving needs a reachable server and a token allowed `secret_resolve`.
 - **0.30.1: `review_after` is read only as `YYYY-MM-DD` or RFC 3339** (the latter counts as its UTC day). A timestamp without a time zone is no longer a date: it no longer pauses `stale_open`, and a page that pairs it with `waiting_on` gets `wait_undated`.
 - **0.30.1: a Contradiction without `resolution_status` counts as open** everywhere it is counted; `commit_gate` and `gate_check` warn on such a Contradiction instead of blocking.
