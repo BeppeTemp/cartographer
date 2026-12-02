@@ -8,6 +8,24 @@
 
 KB histories with commits authored as `cartographer <cartographer@localhost>` may need a manual author rewrite before a forge with author push rules accepts the first push.
 
+## [0.30.1](https://github.com/BeppeTemp/cartographer/compare/v0.30.0...v0.30.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **client:** a placeholder key outside the grammar is not resolution drift ([ff57258](https://github.com/BeppeTemp/cartographer/commit/ff5725837d5cb4092b50a63b41890d48e6ab1b51)), closes [#2496](https://github.com/BeppeTemp/cartographer/issues/2496)
+* **client:** a prune removes the empty own directory of a pruned skill or agent ([4d393c7](https://github.com/BeppeTemp/cartographer/commit/4d393c77bbc84f91e07554a694872e6b5d3c3151)), closes [#2480](https://github.com/BeppeTemp/cartographer/issues/2480)
+* **client:** paths.yaml accepts every placeholder key, and resolve honours the declared default ([c7e1a6e](https://github.com/BeppeTemp/cartographer/commit/c7e1a6e40c9fd8b71c4d4141b21bd3edc9c9f05d)), closes [#2484](https://github.com/BeppeTemp/cartographer/issues/2484)
+* **client:** placeholder keys: a cited-only key outside the grammar is never resolved, and two messages quote keys ([f262386](https://github.com/BeppeTemp/cartographer/commit/f262386ebfa93a81d59d71e26c55afea09c8e37e)), closes [#2490](https://github.com/BeppeTemp/cartographer/issues/2490)
+* **client:** record the stable Homebrew path in the service on Linuxbrew ([54051da](https://github.com/BeppeTemp/cartographer/commit/54051dac34fe8a1938659e25cd38aab155e031cc)), closes [#2486](https://github.com/BeppeTemp/cartographer/issues/2486)
+* **dev:** the lander removes its pid file after status.json says stopped ([9287839](https://github.com/BeppeTemp/cartographer/commit/9287839a649989ea6ac689e82737851ae3deea40)), closes [#2471](https://github.com/BeppeTemp/cartographer/issues/2471)
+* **docs:** placeholder grammar, secret-bound approvals and 0.30.1 upgrade notes drift ([fed4c8f](https://github.com/BeppeTemp/cartographer/commit/fed4c8f935ff0a91e0c889386257be8a370be56c)), closes [#2495](https://github.com/BeppeTemp/cartographer/issues/2495)
+* **kb:** read a missing resolution_status as open in every reader ([59e59f4](https://github.com/BeppeTemp/cartographer/commit/59e59f4651b3414075af4a102bf800d2431da033)), closes [#2483](https://github.com/BeppeTemp/cartographer/issues/2483)
+* **kb:** sync rewrites the provenance footer of a renamed KB ([#2482](https://github.com/BeppeTemp/cartographer/issues/2482)) ([7f78f04](https://github.com/BeppeTemp/cartographer/commit/7f78f0450ea5162c917ed09bdaeca044a49a3a66)), closes [#2479](https://github.com/BeppeTemp/cartographer/issues/2479)
+* **lint:** read review_after with one parser, date or RFC 3339 ([752a5f0](https://github.com/BeppeTemp/cartographer/commit/752a5f085e21d7019c92b0dd1f7f60ce4d66225d)), closes [#2485](https://github.com/BeppeTemp/cartographer/issues/2485)
+* **mcp:** an MCP approval binds where its secret references point ([c2d70f9](https://github.com/BeppeTemp/cartographer/commit/c2d70f9751a10b998cae0554c1fc2d73553d6dfd))
+* state that a changed recorded source also triggers a rewrite in ComputeDiff ([6b983a6](https://github.com/BeppeTemp/cartographer/commit/6b983a6ee5865634bfe510b6551d0debe2c510ea)), closes [#2488](https://github.com/BeppeTemp/cartographer/issues/2488)
+
 ## [0.30.0](https://github.com/BeppeTemp/cartographer/compare/v0.29.2...v0.30.0) (2026-11-30)
 
 
