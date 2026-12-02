@@ -1,0 +1,42 @@
+name: dco
+
+# Every commit of a pull request certifies the Developer Certificate of Origin with a
+# `Signed-off-by:` line of its author (CONTRIBUTING.md §Developer Certificate of Origin;
+# scripts/dco-check.sh says what is checked and what is skipped). Its own workflow, not a
+# job of ci.yml: it reads commit messages only, never builds or runs the PR's code, and it
+# must report on a PR that ci.yml's path filters skip.
+#
+# On `merge_group` (D1592) it reports success without checking, as pr-title does: the
+# commits were checked on the pull request and a queued PR cannot change them.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dco-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  dco:
+    name: dco
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checked on the pull request
+        if: github.event_name == 'merge_group'
+        run: echo "the commits were checked on the pull request"
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # The two shas reach the script through the environment, never interpolated.
+      - name: Every commit is signed off by its author
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: scripts/dco-check.sh --warn "$BASE_SHA" "$HEAD_SHA"

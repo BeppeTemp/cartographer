@@ -27,6 +27,9 @@
 # still running is cancelled: that change is no longer its unit's tip, and this change's
 # pre-check replays the whole queued chain on the current main (scripts/ready-check-base.sh).
 #
+# The message gets a `Signed-off-by:` line of the maintainer's git identity (the DCO, which
+# the `dco` workflow checks on the train PR), unless it already holds that line.
+#
 # Trailers the lander reads: `Lander-After: <slug>` (land after that change),
 # `Lander-Hold: yes` (queued, not landed until queued again without it),
 # `Lander-Now: yes` (NOW=1: no collection window, the lander composes at once) and
@@ -168,6 +171,11 @@ args+=(--trailer "Review: $REVIEW")
 # the work of a worktree landed (a reused slug or a copied trailer has another head).
 args+=(--trailer "Lander-Tip: $(git rev-parse HEAD)")
 [ ${#args[@]} -eq 0 ] || git interpret-trailers --in-place "${args[@]}" "$full"
+# The Developer Certificate of Origin (CONTRIBUTING.md §Developer Certificate of Origin): queuing
+# a change certifies it, under the identity commit-tree authors the commit with below, as the
+# `dco` workflow checks on the train PR. A line already there is not written twice.
+ident=$(git var GIT_AUTHOR_IDENT | sed -E 's/ [0-9]+ [-+][0-9]{4}$//')
+grep -qxF "Signed-off-by: $ident" "$full" || git interpret-trailers --in-place --trailer "Signed-off-by: $ident" "$full"
 
 # The size cap, as plan-gate applies it to a PR: a `Size exception: <why>` line in the
 # message is the maintainer's accepted exception.
