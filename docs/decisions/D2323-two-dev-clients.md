@@ -1,6 +1,7 @@
 ---
 topic: project-governance
 supersedes: D992
+amended_by: D2507
 ---
 
 # D2323 — The repository is developed with two clients, the second one's definitions generated
