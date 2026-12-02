@@ -1,7 +1,6 @@
 package repodocs
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,8 +11,7 @@ import (
 )
 
 // The role bodies of the repository's subagents live only in `.claude/agents/`
-// (D-new-two-dev-clients); the second client's definitions are generated from them
-// (kiroagents.go). What still matters in a body's frontmatter is that each one pins a
+// (D2323). What matters in a body's frontmatter is that each one pins a
 // Claude model, so a coordinator never hands a mandate to whatever the session
 // default is, and that the reviewers, the readers and the auditors cannot edit.
 var claudeModelID = regexp.MustCompile(`^claude-[a-z]+-\d+-\d+$`)
@@ -94,157 +92,6 @@ func TestImplementerAgentsNeverRunCheckHosted(t *testing.T) {
 		if strings.Contains(rest, "check-hosted") {
 			t.Errorf(".claude/agents/%s.md: `check-hosted` appears outside the \"never\" sentence: an implementer is not told to run it", name)
 		}
-	}
-}
-
-// AC-P6-4, AC-P6-5, AC-P6-6: the second client's definitions are generated from
-// the Claude ones, one file per role, and nothing else matches the prefix.
-func TestKiroAgentsAreGeneratedFromTheClaudeOnes(t *testing.T) {
-	root := repoRoot(t)
-	mds, _ := filepath.Glob(filepath.Join(root, ".claude", "agents", "cartographer-*.md"))
-	if len(mds) == 0 {
-		t.Fatal("no .claude/agents/cartographer-*.md: the check is not doing anything")
-	}
-	fix := "make kiro-agents"
-	want := map[string]bool{}
-	for _, md := range mds {
-		name := strings.TrimSuffix(filepath.Base(md), ".md")
-		raw, err := os.ReadFile(md)
-		if err != nil {
-			t.Fatal(err)
-		}
-		gen, err := GenerateKiroAgent(name, raw)
-		if err != nil {
-			t.Error(err)
-			continue
-		}
-		rel := filepath.Join(".kiro", "agents", name+".json")
-		want[rel] = true
-		for _, line := range strings.Split(strings.SplitN(string(raw), "---\n", 3)[2], "\n") {
-			if len(line) >= 30 && strings.Contains(string(gen), line) {
-				t.Errorf("%s holds a line of the role's body: a definition carries a pointer, never a copy", rel)
-				break
-			}
-		}
-		if *update {
-			// Never write through a symlink: it could point outside the tree.
-			for _, p := range []string{filepath.Join(root, ".kiro"), filepath.Join(root, ".kiro", "agents"), filepath.Join(root, rel)} {
-				if fi, err := os.Lstat(p); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-					t.Fatalf("%s is a symlink: make kiro-agents refuses to write through it", p)
-				}
-			}
-			if err := os.MkdirAll(filepath.Join(root, ".kiro", "agents"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(root, rel), gen, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			continue
-		}
-		got, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil || string(got) != string(gen) {
-			t.Errorf("%s is missing or differs from its generator. Run `%s` and commit the result.", rel, fix)
-		}
-		var def kiroAgent
-		if err := json.Unmarshal(gen, &def); err != nil {
-			t.Fatal(err)
-		}
-		if readOnlyAgents[name] && (contains(def.Tools, "write") || contains(def.Tools, "code")) {
-			t.Errorf("%s: a read-only role has the write or the code tool (code can rewrite)", rel)
-		}
-		for _, r := range def.Permissions.Rules {
-			if r.Effect != "allow" || (r.Tool != "fs_read" && r.Tool != "fs_write") || (r.Tool == "fs_write" && !contains(def.Tools, "write")) {
-				t.Errorf("%s: the rule %+v is a pre-approval the .claude source does not have", rel, r)
-			}
-		}
-	}
-	existing, _ := filepath.Glob(filepath.Join(root, ".kiro", "agents", "cartographer-*.json"))
-	for _, f := range existing {
-		rel, _ := filepath.Rel(root, f)
-		if !want[rel] {
-			if *update {
-				_ = os.Remove(f)
-				continue
-			}
-			t.Errorf("%s has no .claude/agents source. Run `%s` or delete it.", rel, fix)
-		}
-	}
-}
-
-func TestGenerateKiroAgent(t *testing.T) {
-	md := func(model, tools string) []byte {
-		fm := "---\nname: cartographer-x\ndescription: d\nmodel: " + model + "\n"
-		if tools != "" {
-			fm += "tools: " + tools + "\n"
-		}
-		return []byte(fm + "---\nbody\n")
-	}
-	cases := []struct {
-		name, model, tools, wantErr string
-		wantContains                []string
-		wantAbsent                  []string
-	}{
-		{name: "model spelling and tool table", model: "claude-sonnet-5-5", tools: "Read, Grep, Glob, Bash",
-			wantContains: []string{`"claude-sonnet-5.5"`, `"shell"`}, wantAbsent: []string{"fs_write", `"write"`, `"code"`, "CONTRIBUTING.md"}},
-		{name: "write and edit are one tool", model: "claude-haiku-5-5", tools: "Read, Edit, Write",
-			wantContains: []string{`"claude-haiku-5.5"`, "fs_write", `"code"`, "CONTRIBUTING.md"}},
-		{name: "no tools", model: "claude-sonnet-5-5",
-			wantContains: []string{`"write"`, `"glob"`, "fs_write"}},
-		{name: "unknown tool", model: "claude-sonnet-5-5", tools: "Read, WebFetch", wantErr: "WebFetch"},
-		{name: "bad model", model: "sonnet", wantErr: "model"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			out, err := GenerateKiroAgent("cartographer-x", md(c.model, c.tools))
-			if c.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
-					t.Fatalf("err = %v, want one naming %q", err, c.wantErr)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, s := range c.wantContains {
-				if !strings.Contains(string(out), s) {
-					t.Errorf("output lacks %s:\n%s", s, out)
-				}
-			}
-			for _, s := range c.wantAbsent {
-				if strings.Contains(string(out), s) {
-					t.Errorf("output has %s:\n%s", s, out)
-				}
-			}
-			if strings.Contains(string(out), "allowedTools") || strings.Contains(string(out), "toolsSettings") {
-				t.Error("a V2-only key was written")
-			}
-		})
-	}
-}
-
-// AC-P6-9: the table of CONTRIBUTING.md names exactly the declared development
-// clients, and each has a test of its definitions.
-func TestContributingTableNamesTheDeclaredClients(t *testing.T) {
-	root := repoRoot(t)
-	var header []string
-	for _, line := range strings.Split(readFile(t, root, "CONTRIBUTING.md"), "\n") {
-		if strings.HasPrefix(line, "| Difference |") {
-			for _, c := range strings.Split(strings.Trim(line, "| "), "|") {
-				header = append(header, strings.TrimSpace(c))
-			}
-			break
-		}
-	}
-	var want []string
-	src := readFile(t, root, "internal/repodocs/claude_agents_test.go")
-	for _, c := range DevelopmentClients {
-		want = append(want, c.Name)
-		if !strings.Contains(src, "func "+c.DefinitionsTest+"(") {
-			t.Errorf("%s is a declared development client but %s does not exist in claude_agents_test.go", c.Name, c.DefinitionsTest)
-		}
-	}
-	if len(header) != len(want)+1 || strings.Join(header[1:], ",") != strings.Join(want, ",") {
-		t.Errorf("the table in CONTRIBUTING.md §Working with an agent client has the columns %q, want Difference then %q", header, want)
 	}
 }
 
