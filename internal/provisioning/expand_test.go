@@ -874,3 +874,101 @@ func TestExpandPlaceholders_InvalidKeyStaysOutOfTheTable(t *testing.T) {
 		t.Errorf("warned twice: %q", tracker.warnings)
 	}
 }
+
+// #2496: a skill citing a key outside the grammar ({{path:a|b}}) is never
+// resolved nor recorded as unresolved; it must not read as resolution drift.
+func TestComputeDiffResolved_InvalidKeyIsNotDrift(t *testing.T) {
+	m := contract.MergeArtifacts([]contract.Artifact{
+		skillForDriftTest(map[string]string{"SKILL.md": "see {{path:a|b}} and {{path:ok}}\n"}),
+	})
+	opts := ApplyOptions{ApprovedMCP: approveAll(m),
+		Provider: configurator.ProviderClaudeCode, BaseDir: t.TempDir(), ExpandPlaceholders: true}
+	first, err := Apply(m, opts)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	opts.Lock = first.NewLock
+	if d := ComputeDiffResolved(m, first.NewLock, opts); !d.InSync {
+		t.Errorf("diff after a sync must be in sync: %+v", d)
+	}
+	second, err := Apply(m, opts)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if len(second.Written) != 0 {
+		t.Errorf("second sync must write nothing: %+v", second.Written)
+	}
+}
+
+// A valid key that does not resolve and was not recorded still reads as drift.
+func TestComputeDiffResolved_NewValidUnresolvedKeyIsDrift(t *testing.T) {
+	m := contract.MergeArtifacts([]contract.Artifact{
+		skillForDriftTest(map[string]string{"SKILL.md": "see {{path:ok}}\n"}),
+	})
+	opts := ApplyOptions{ApprovedMCP: approveAll(m),
+		Provider: configurator.ProviderClaudeCode, BaseDir: t.TempDir(), ExpandPlaceholders: true}
+	first, err := Apply(m, opts)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	lock := first.NewLock
+	delete(lock.UnresolvedPlaceholders, "path:ok")
+	if lock.UnresolvedPlaceholders == nil {
+		lock.UnresolvedPlaceholders = map[string]string{}
+	}
+	opts.Lock = lock
+	if d := ComputeDiffResolved(m, lock, opts); d.InSync {
+		t.Errorf("a new unresolved valid key must be drift: %+v", d)
+	}
+}
+
+func skillForDriftTest(files map[string]string) contract.Artifact {
+	a := contract.Artifact{Kind: "skill", Name: "s", Source: "bundle", BuiltIn: true}
+	for p, c := range files {
+		a.Files = append(a.Files, contract.ArtifactFile{Path: p, Content: []byte(c)})
+	}
+	a.ContentHash = contract.HashArtifactFiles(a.Files)
+	return a
+}
+
+// #2496: a lock written before keys were validated may hold a resolution for an
+// out-of-grammar key; one corrective rewrite, then in sync.
+func TestComputeDiffResolved_StaleResolvedInvalidKeyRewritesOnce(t *testing.T) {
+	m := contract.MergeArtifacts([]contract.Artifact{
+		skillForDriftTest(map[string]string{"SKILL.md": "see {{path:a|b}}\n"}),
+	})
+	baseDir := t.TempDir()
+	opts := ApplyOptions{ApprovedMCP: approveAll(m),
+		Provider: configurator.ProviderClaudeCode, BaseDir: baseDir, ExpandPlaceholders: true}
+	first, err := Apply(m, opts)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	lock := first.NewLock
+	lock.ResolvedPlaceholders = map[string]string{"path:a|b": "/old/x"}
+	opts.Lock = lock
+	if d := ComputeDiffResolved(m, lock, opts); d.InSync || len(d.Updated) != 1 {
+		t.Fatalf("stale resolution must report the artifact Updated: %+v", d)
+	}
+	second, err := Apply(m, opts)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if len(second.Written) != 1 {
+		t.Fatalf("Apply must rewrite the artifact once: %+v", second.Written)
+	}
+	body, err := os.ReadFile(filepath.Join(baseDir, ".claude", "skills", "s", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("read SKILL.md: %v", err)
+	}
+	if !strings.Contains(string(body), "{{path:a|b}}") || strings.Contains(string(body), "/old/x") {
+		t.Errorf("SKILL.md must keep the literal placeholder and not the stale path: %q", body)
+	}
+	if _, kept := second.NewLock.ResolvedPlaceholders["path:a|b"]; kept {
+		t.Errorf("entry must be dropped: %v", second.NewLock.ResolvedPlaceholders)
+	}
+	opts.Lock = second.NewLock
+	if d := ComputeDiffResolved(m, second.NewLock, opts); !d.InSync {
+		t.Errorf("must be in sync after the rewrite: %+v", d)
+	}
+}

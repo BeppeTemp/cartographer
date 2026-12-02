@@ -4500,6 +4500,17 @@ func resolutionDriftIDs(a contract.Artifact, opts ApplyOptions, tracker *expansi
 			if !ok || seen[id] {
 				continue
 			}
+			if !okf.ValidPlaceholderKey(key) {
+				// A key outside the grammar is skipped: the tracker marks it invalid,
+				// never unresolved, so comparing it would report drift forever
+				// (#2496). Unless an older lock still records a resolution for it:
+				// then it is reported once, so the file is rewritten verbatim.
+				if _, had := opts.Lock.ResolvedPlaceholders[id]; had {
+					seen[id] = true
+					out = append(out, id)
+				}
+				continue
+			}
 			seen[id] = true
 			cur, resolved := tracker.resolve(kind, key, opts)
 			if resolved {
