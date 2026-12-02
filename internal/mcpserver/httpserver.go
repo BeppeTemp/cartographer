@@ -331,6 +331,8 @@ type MultiKBServer struct {
 	latestVersion func() string
 	// feedback is handed to every server the multi-KB server builds.
 	feedback feedback.Destination
+	// apiAudit records the API reads that are not KB-scoped (apiaudit.go).
+	apiAudit *Server
 	// settings and updateChannel feed GET /api/ui/v1/settings (D743).
 	settings      *config.Config
 	updateChannel string

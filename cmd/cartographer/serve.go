@@ -863,6 +863,7 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		bs := boot(gate.SetPhase)
 		kbs, names, artifactSigners, sqlIdxs := bs.kbs, bs.names, bs.artifactSigners, bs.sqlIdxs
 		multi := mcpserver.NewMultiKBServer(version)
+		multi.SetAPIAuditLog(auditLog) // the API reads not tied to a KB, with or without a KB mounted
 		multi.SetLatestVersionSource(latestVersion)
 		multi.SetSkippedKBs(bs.skipped)
 		multi.SetFeedback(settingsCfg.FeedbackDestination()) // before MountKB: every server and routed view inherits it

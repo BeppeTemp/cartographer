@@ -329,7 +329,7 @@ func (m *MultiKBServer) serveAPI(w http.ResponseWriter, r *http.Request, prefix 
 		return
 	}
 	if !route.kbScoped() {
-		route.Handler(m, w, r, "", nil)
+		m.auditAPIRead(w, r, prefix, route, segments, nil, func(w http.ResponseWriter) { route.Handler(m, w, r, "", nil) })
 		return
 	}
 
@@ -339,5 +339,6 @@ func (m *MultiKBServer) serveAPI(w http.ResponseWriter, r *http.Request, prefix 
 		writeUINotFound(w)
 		return
 	}
-	route.Handler(m, w, r, name, srv)
+	// Every read that reached a route is audited (apiaudit.go).
+	m.auditAPIRead(w, r, prefix, route, segments, srv, func(w http.ResponseWriter) { route.Handler(m, w, r, name, srv) })
 }
