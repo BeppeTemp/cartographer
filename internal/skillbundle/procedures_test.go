@@ -108,7 +108,7 @@ func TestProcedure_Reference(t *testing.T) {
 			t.Errorf("conflict-resolve accepted %q", f)
 		}
 	}
-	if got := ingest.ReferenceFiles(FS); !reflect.DeepEqual(got, []string{"references/source-kinds.md"}) {
+	if got := ingest.ReferenceFiles(FS); !reflect.DeepEqual(got, []string{"references/source-authority.md", "references/source-kinds.md"}) {
 		t.Errorf("ingest files = %v", got)
 	}
 	if got := conflict.ReferenceFiles(FS); len(got) != 0 {

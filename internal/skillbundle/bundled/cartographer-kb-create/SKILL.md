@@ -1,7 +1,7 @@
 ---
 name: cartographer-kb-create
 description: Operator procedure to declare and provision a new Knowledge Base GitOps-style, so it survives pod restarts; also covers authoring the KB's artifacts (skills, subagents, hooks, MCP descriptors) and the SOPS encryption flow.
-version: "3.3"
+version: "3.4"
 ---
 # KB Create — Skill
 
@@ -26,11 +26,12 @@ durable**.
 
 ## Reference Files
 
-Two tasks have a full procedure of their own. Read **only** the file that matches
+Three tasks have a full procedure or guide of their own. Read **only** the file that matches
 what you are doing — not all of them upfront.
 
 | Task | File |
 |---|---|
+| Design the KB: Maps, page types, ownership, relations to other KBs, where to start, the convergence check | `references/ontology.md` |
 | Put a skill, subagent, hook, MCP descriptor or instructions block into the KB | `references/artifacts.md` |
 | Store an encrypted value the KB can resolve (age key, `.sops.yaml`, `Service` concept, `secret_refs`) | `references/secrets.md` |
 
@@ -151,6 +152,10 @@ and a structural mistake made now becomes long-lived knowledge debt. So **before
   when the user is only adding one Map to a KB that already has a structure.
 
 ### Content: Maps and Journals
+- **Design before creating.** Read `references/ontology.md` and propose a layout from its
+  "Where to start" path (purpose, subjects and events, two to four Maps, the `sources` journal),
+  with the relations to other KBs it names: `depends_on` only for "needs", never for "sits under".
+  Show it as text and wait for the user's choice before the first `map_create`.
 - Ask the user to describe the **Maps** (thematic, mixed concept types) or **Journals**
   (chronological logs, e.g. incidents/notes) they need: `name`, `title`, `kind`
   (`map`/`journal`), `concept_types` (a non-empty list makes the map strict: a page of another
