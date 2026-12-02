@@ -50,15 +50,21 @@ func (r *Registry) IsResolver(name string) bool {
 // and never a URL, a key or a value: a resolver is fail_closed by
 // construction, so no value means no resolution. The caller must not hold the
 // KB lock. A value is cached only when the hook answers ttl_seconds, for at
-// most that, MaxSecretTTL and the hook's cache_ttl; the cache is keyed by hook,
-// KB and key, never by a value, and is never persisted nor logged.
+// most that, MaxSecretTTL and the hook's cache_ttl. The cache is keyed by
+// everything the hook is sent (hook, KB, concept, name, key and the caller's
+// principal), so a cached value answers only the request the hook answered; it
+// is never keyed by a value, never persisted nor logged.
 func (r *Registry) ResolveSecrets(ctx context.Context, q SecretQuery, refs []SecretRef) (map[string]string, error) {
 	out := make(map[string]string, len(refs))
+	caller, err := principalKey(q.Principal)
+	if err != nil {
+		return nil, fmt.Errorf("secret_refs: invalid caller")
+	}
 	for _, ref := range refs {
 		if !r.IsResolver(ref.Hook) {
 			return nil, fmt.Errorf("secret_refs %s: resolver unavailable", ref.Name)
 		}
-		ck := secretKey{hook: ref.Hook, kb: q.KB, key: ref.Key}
+		ck := secretKey{hook: ref.Hook, kb: q.KB, concept: q.ConceptID, name: ref.Name, key: ref.Key, caller: caller}
 		if v, ok := r.secrets.get(ck, r.now()); ok {
 			out[ref.Name] = v
 			continue
@@ -97,7 +103,19 @@ func (r *Registry) ResolveSecrets(ctx context.Context, q SecretQuery, refs []Sec
 	return out, nil
 }
 
-type secretKey struct{ hook, kb, key string }
+// secretKey is the request a cached value answers: two callers, or two
+// concepts, never share an entry.
+type secretKey struct{ hook, kb, concept, name, key, caller string }
+
+// principalKey is the caller's part of a cache key: the principal exactly as
+// the hook is sent it (encoding/json sorts the map's keys).
+func principalKey(p map[string]any) (string, error) {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
 
 type secretEntry struct {
 	value   string

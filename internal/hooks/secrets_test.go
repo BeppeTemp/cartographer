@@ -61,14 +61,59 @@ func TestResolveSecrets_TTLCache(t *testing.T) {
 	if _, err := r.ResolveSecrets(context.Background(), q, refs); err != nil || hits.Load() != 3 {
 		t.Fatalf("hits after expiry = %d, %v", hits.Load(), err)
 	}
-	// The cache is keyed by hook, KB and key: a value is never part of a key.
+	// A value is never part of a key.
 	r.secrets.mu.Lock()
 	for k := range r.secrets.m {
-		if strings.Contains(k.hook+k.kb+k.key, "v4lue") {
+		if strings.Contains(k.hook+k.kb+k.concept+k.name+k.key+k.caller, "v4lue") {
 			t.Errorf("a value is in the cache key %+v", k)
 		}
 	}
 	r.secrets.mu.Unlock()
+}
+
+// A cached value answers only the caller and the concept it was resolved for:
+// the hook is asked again for any other.
+func TestResolveSecrets_CacheIsPerCallerAndConcept(t *testing.T) {
+	t.Parallel()
+	s, hits := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		var got struct {
+			ConceptID string         `json:"concept_id"`
+			Principal map[string]any `json:"principal"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		if got.Principal["id"] != "alice" || got.Principal["kind"] != "human" || got.Principal["groups"] != nil || got.ConceptID != "ops/svc" {
+			_, _ = w.Write([]byte(`{"version":1,"decision":"deny","reason":"not for this caller"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"version":1,"value":"v4lue","ttl_seconds":60}`))
+	})
+	r, _, _ := resolverReg(t, s.URL)
+	refs := []SecretRef{{Name: "API", Hook: "acme/vault", Key: "prod/api"}}
+	alice := SecretQuery{KB: "kb-a", ConceptID: "ops/svc", Principal: map[string]any{"id": "alice", "kind": "human"}}
+	for i := 0; i < 2; i++ {
+		if v, err := r.ResolveSecrets(context.Background(), alice, refs); err != nil || v["API"] != "v4lue" {
+			t.Fatalf("alice: %v %v", v, err)
+		}
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("hits for the same caller = %d, want 1 (cached)", hits.Load())
+	}
+	for _, q := range []SecretQuery{
+		{KB: "kb-a", ConceptID: "ops/svc", Principal: map[string]any{"id": "bob", "kind": "human"}},
+		{KB: "kb-a", ConceptID: "ops/svc", Principal: map[string]any{"id": "alice", "kind": "surveyor"}},
+		{KB: "kb-a", ConceptID: "ops/svc", Principal: map[string]any{"id": "alice", "kind": "human", "groups": []string{"x"}}},
+		{KB: "kb-a", ConceptID: "ops/svc"},
+		{KB: "kb-a", ConceptID: "ops/other", Principal: alice.Principal},
+	} {
+		before := hits.Load()
+		v, err := r.ResolveSecrets(context.Background(), q, refs)
+		if err == nil || v != nil || !strings.Contains(err.Error(), "refused by the resolver") {
+			t.Errorf("%+v: %v %v, want the resolver's refusal", q, v, err)
+		}
+		if hits.Load() != before+1 {
+			t.Errorf("%+v: answered from the cache, want the hook asked", q)
+		}
+	}
 }
 
 // The cache_ttl of the hook bounds the TTL the hook answers.

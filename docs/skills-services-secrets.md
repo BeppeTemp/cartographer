@@ -291,8 +291,9 @@ no age key and no `sops`. The hook is sent `kb`, `concept_id`, `name`, `key` and
 `kind`, `via`, `groups`), never the age key nor another value, and answers
 `{"version": 1, "value": "..."}`, optionally with `ttl_seconds`. Without `ttl_seconds` nothing is
 cached; with it the value is kept in memory for at most that, 300 s and the hook's `cache_ttl`, keyed
-by hook, KB and key, at most 256 entries, never persisted nor logged — and reused for every caller
-the core lets resolve that reference, so a resolver that decides per caller answers no TTL. A failure
+by everything the hook is sent (hook, KB, concept, name, key and the whole `principal`), at most 256
+entries, never persisted nor logged: a cached value is reused only for the same caller asking the
+same reference from the same concept, and any other caller or concept asks the hook again. A failure
 (down, timeout, a wrong version, no `value`) is `secret_refs NAME: resolver unavailable`, a `deny`
 answer `secret_refs NAME: refused by the resolver: <reason>`: a resolver is `fail_closed`, there is
 nothing to open to. Everything before stays the core's: the `rw` scope, `secrets: none` (D1894,
