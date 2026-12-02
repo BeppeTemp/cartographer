@@ -23,13 +23,19 @@ package provisioning
 //   - codex: `sandbox_mode` (read-only, workspace-write, ...) in the agent TOML,
 //     per the Codex subagents documentation;
 //   - kiro: `tools` and `allowedTools` in the agent JSON config;
-//   - antigravity: no restriction key is known to us.
+//   - antigravity: `tools` (active built-in names such as `read_file`,
+//     `write_file`, `edit_file`, `run_command`; MCP tools stay available
+//     alongside an explicit `tools` allowlist) and `commandExecutionPolicy`
+//     (`off`, `auto`, `eager`, `sandbox`) in the agent Markdown frontmatter,
+//     per antigravity.google/docs/subagents (probed on CLI 1.5.8 and 1.5.22;
+//     see docs/harnesses.md).
 //
-// None of this has been exercised against the real clients by this repository
-// (D195 verified only Kiro's name/description/prompt). The mechanism therefore
-// copies whatever the author writes and promises nothing about what a client
-// does with it. Do not add a key here "because it is believed to work": the
-// author supplies it, and a wrong key is theirs to find.
+// Except for Antigravity (above) and Kiro's name/description/prompt (D195),
+// these restriction keys have not been exercised against the real clients by
+// this repository. The mechanism therefore copies whatever the author writes
+// and promises nothing about what a client does with it. Do not add a key here
+// "because it is believed to work": the author supplies it, and a wrong key is
+// theirs to find.
 
 import (
 	"bytes"

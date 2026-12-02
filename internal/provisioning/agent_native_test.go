@@ -226,3 +226,60 @@ func TestKiroV2OnlyKeyWarnings(t *testing.T) {
 		}
 	}
 }
+
+// Antigravity rejects or hangs on retired legacy tool names (`view_file`,
+// `write_to_file`, `replace_file_content`) and Claude PascalCase tool names
+// (`Read`, `Bash`, ...) in `providers.antigravity.tools`: each is named with
+// its active Antigravity replacement, while valid names draw no warning.
+func TestAntigravityToolWarnings(t *testing.T) {
+	parse := func(providers string) *okf.Frontmatter {
+		fmRaw, _, _ := okf.SplitFrontmatter("---\nname: a\ndescription: d\n" + providers + "---\nBody\n")
+		fm, err := okf.ParseFrontmatter(fmRaw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fm
+	}
+	w := contract.AntigravityToolWarnings(parse("providers:\n  antigravity:\n    tools:\n      - send_message\n      - \" view_file \"\n      - write_to_file\n      - replace_file_content\n      - Read\n      - Write\n      - Edit\n      - Bash\n      - Grep\n      - Glob\n      - view_file\n"))
+	wantPairs := [][2]string{
+		{"view_file", "read_file"},
+		{"write_to_file", "write_file"},
+		{"replace_file_content", "edit_file"},
+		{"Read", "read_file"},
+		{"Write", "write_file"},
+		{"Edit", "edit_file"},
+		{"Bash", "run_command"},
+		{"Grep", "run_command"},
+		{"Glob", "run_command"},
+	}
+	if len(w) != len(wantPairs) {
+		t.Fatalf("got %d Antigravity tool warnings, want %d: %q", len(w), len(wantPairs), w)
+	}
+	for i, pair := range wantPairs {
+		if !strings.Contains(w[i], `"`+pair[0]+`"`) || !strings.Contains(w[i], `"`+pair[1]+`"`) {
+			t.Errorf("warning[%d] = %q, want %q -> %q", i, w[i], pair[0], pair[1])
+		}
+	}
+	// Comma-separated scalar (pasted from Claude Code frontmatter) and single scalar.
+	wScalar := contract.AntigravityToolWarnings(parse("providers:\n  antigravity:\n    tools: Read, Grep, read_file\n"))
+	if len(wScalar) != 2 || !strings.Contains(wScalar[0], `"Read"`) || !strings.Contains(wScalar[1], `"Grep"`) {
+		t.Errorf("comma-separated scalar warnings = %q", wScalar)
+	}
+	wSingle := contract.AntigravityToolWarnings(parse("providers:\n  antigravity:\n    tools: view_file\n"))
+	if len(wSingle) != 1 || !strings.Contains(wSingle[0], `"view_file"`) {
+		t.Errorf("single scalar warnings = %q", wSingle)
+	}
+	for _, ok := range []string{
+		"providers:\n  antigravity:\n    model: flash\n    tools:\n      - send_message\n      - read_file\n      - run_command\n      - manage_task\n",
+		"providers:\n  antigravity:\n    tools: []\n",
+		"providers:\n  antigravity:\n    tools: {}\n",
+		"providers:\n  antigravity:\n    tools: null\n",
+		"providers:\n  antigravity:\n    commandExecutionPolicy: sandbox\n",
+		"providers:\n  kiro:\n    tools: [view_file, Read]\n",
+		"",
+	} {
+		if w := contract.AntigravityToolWarnings(parse(ok)); len(w) != 0 {
+			t.Errorf("warned for %q: %q", ok, w)
+		}
+	}
+}

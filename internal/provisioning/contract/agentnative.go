@@ -246,6 +246,75 @@ func KiroV2OnlyKeyWarnings(fm *okf.Frontmatter) []string {
 	return out
 }
 
+// antigravityLegacyOrClaudeTools maps tool names that Antigravity's subagent
+// registry does not recognize — retired legacy Antigravity names
+// (https://antigravity.google/docs/hooks) and Claude Code PascalCase names
+// (docs/harnesses.md, probed on CLI 1.5.8) — to their active Antigravity
+// replacement.
+var antigravityLegacyOrClaudeTools = map[string]string{
+	"view_file":            "read_file",
+	"write_to_file":        "write_file",
+	"replace_file_content": "edit_file",
+	"Read":                 "read_file",
+	"Write":                "write_file",
+	"Edit":                 "edit_file",
+	"Bash":                 "run_command",
+	"Grep":                 "run_command",
+	"Glob":                 "run_command",
+}
+
+// AntigravityToolWarnings names, for an agent that artifact_write accepted,
+// retired legacy or Claude PascalCase tool names in `providers.antigravity.tools`
+// and the active Antigravity tool name to write instead. Advisory: Antigravity
+// documents that an unmapped tool name in `tools` can reject or hang subagent
+// startup, while Cartographer keeps copying `providers.antigravity` verbatim
+// (D291).
+func AntigravityToolWarnings(fm *okf.Frontmatter) []string {
+	fields, err := NativeFieldsFor(fm, configurator.ProviderAntigravity)
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	check := func(raw string) {
+		name := strings.TrimSpace(raw)
+		repl, bad := antigravityLegacyOrClaudeTools[name]
+		if !bad || seen[name] {
+			return
+		}
+		seen[name] = true
+		out = append(out, fmt.Sprintf("providers.antigravity.tools includes %q, which is not an active Antigravity tool name and can fail or hang subagent startup; use %q instead (Cartographer copies providers.antigravity verbatim)", name, repl))
+	}
+	for _, f := range fields {
+		if f.Key != "tools" || f.Value == nil {
+			continue
+		}
+		val := f.Value
+		for val != nil && val.Kind == yaml.AliasNode {
+			val = val.Alias
+		}
+		if val == nil {
+			continue
+		}
+		switch val.Kind {
+		case yaml.SequenceNode:
+			for _, item := range val.Content {
+				for item != nil && item.Kind == yaml.AliasNode {
+					item = item.Alias
+				}
+				if item != nil && item.Kind == yaml.ScalarNode {
+					check(item.Value)
+				}
+			}
+		case yaml.ScalarNode:
+			for _, part := range strings.Split(val.Value, ",") {
+				check(part)
+			}
+		}
+	}
+	return out
+}
+
 // nativeProvidersDeclared lists, sorted, the clients that have a non-empty
 // `providers:` entry; "" fields are skipped. Unparseable frontmatter yields nil
 // (the translation reports it on its own).
