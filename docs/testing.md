@@ -568,11 +568,11 @@ fails the eval loudly, and its line is updated in the same change.
 `deploy/helm/cartographer/` (D1441). It needs `helm` and `jq` and no cluster, and `scripts/install-helm.sh <dir>` installs
 the pinned Helm release (one pin, shared by `ci.yml`, `release.yml` and `preview.yml`). It runs `helm lint --strict` and
 `helm template` over every file of the chart's `ci/` directory (Meridian minimal and full, the two partitioned releases,
-the YAML-token source, a scheduled Surveyor, an exec-recipe Surveyor, the two Surveyors-only releases and Meridian without the Atlas) and asserts on what is rendered: one server
+the YAML-token source, a scheduled Surveyor, an exec-recipe Surveyor, the two Surveyors-only releases, Meridian without the Atlas and the hardened release) and asserts on what is rendered: one server
 `Deployment` with `replicas: 1` and `Recreate`, no `StatefulSet` or autoscaler, **no `Secret` object**, no literal
 secret in an environment, the credentials Secret mounted with `defaultMode: 0440` next to an `fsGroup`, the quoted
 `mode: "on"` and `http: ":39273"` in `config.yaml`, the Service selecting the server only, the kept claim (absent with
-`existingClaim`), the probes, the Surveyors (no port, probe or persistent volume, `--once` on a CronJob only, the
+`existingClaim`), the probes, a read-only root filesystem with a `/tmp` `emptyDir` on Meridian, the images by digest and the two NetworkPolicy objects of `ci/meridian-hardened-values.yaml` (none by default), the Surveyors (no port, probe or persistent volume, `--once` on a CronJob only, the
 injected `server_url` only when the entry sets none) and no object shared by the two partitioned releases. `ci/meridian-tls-values.yaml` asserts HTTPS on the liveness and startup probes only (the readiness exec reads the health port), the projected TLS Secret, and the `https://` server URL of a Surveyor, whose checksum changes with the Secret. Every
 refusal of the chart is a negative case that must fail with its message, and the values schema must reject
 `meridian.replicaCount`, `meridian.autoscaling` and a top-level key it does not know. The chart's files may not contain

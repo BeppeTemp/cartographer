@@ -32,6 +32,9 @@ meridian:
     repository: ghcr.io/beppetemp/cartographer
     # Empty means the chart's appVersion, the tag of the release the chart ships with.
     tag: ""
+    # sha256:<64 hex>: pull by digest (repository@digest) and ignore the tag, so the image
+    # cannot change under the same tag. The digest of a release is in its notes and on GHCR.
+    digest: ""
     pullPolicy: IfNotPresent
 
   # Meridian's YAML (config.example.yaml), rendered to the ConfigMap key config.yaml.
@@ -133,8 +136,11 @@ meridian:
     fsGroupChangePolicy: OnRootMismatch
     seccompProfile:
       type: RuntimeDefault
+  # The root filesystem is read-only: Meridian writes only to /data, the credentials it
+  # reads are a read-only mount, and its temporary files go to an emptyDir on /tmp.
   securityContext:
     allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
     capabilities:
       drop: [ALL]
 
@@ -150,7 +156,20 @@ surveyorImage:
   repository: ghcr.io/beppetemp/cartographer-surveyor
   # Empty means the chart's appVersion.
   tag: ""
+  # sha256:<64 hex>: pull by digest. It pins this default image only: an entry whose image
+  # sets its own repository or tag uses its own digest, or none.
+  digest: ""
   pullPolicy: IfNotPresent
+
+# NetworkPolicy objects, for a cluster whose network plugin enforces them. Off by default:
+# with it on, only the release's own Surveyors and the peers of ingressFrom reach Meridian's
+# port (39273), and nothing reaches a Surveyor pod, which serves no port. Egress is not
+# restricted: git remotes, hooks and model endpoints differ per install.
+networkPolicy:
+  enabled: false
+  # NetworkPolicyPeer entries allowed to reach Meridian, e.g. the Ingress controller:
+  # [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]
+  ingressFrom: []
 
 # One entry per perimeter, each with its own ConfigMap and a Deployment or a CronJob.
 # Empty by default. An entry:
@@ -161,7 +180,7 @@ surveyorImage:
 #   config: {...}                 # the Surveyor YAML, no secret in it
 #   files: {recipe.yaml: "..."}   # text files next to the config, plain names
 #   existingSecret: docs-env      # every key becomes an environment variable
-#   image: {repository, tag, pullPolicy}
+#   image: {repository, tag, digest, pullPolicy}
 #   serviceAccountName: ""        # also mounts the API token on that entry's pod
 #   terminationGracePeriodSeconds: 30
 #   resources, nodeSelector, tolerations, affinity, podAnnotations

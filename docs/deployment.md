@@ -615,7 +615,9 @@ The scenario is **Kubernetes minimal**; the chart's `meridian` values are the re
 
 **Config on a read-only mount.** The ConfigMap is read once at start and a change restarts the pod (a checksum annotation). A server YAML that cannot be rewritten keeps working, so `helm upgrade` is the realignment of a retired key, and `kb clone` or `kb rename` run in the pod cannot persist into the ConfigMap: declare KBs in `meridian.config.kbs`.
 
-For raw manifests, `helm template` prints what the chart installs. What the chart does not cover: Compass, a standalone Atlas, an autoscaler, a PodDisruptionBudget, a NetworkPolicy, RBAC and the Secrets themselves.
+**Hardening.** Every container runs with a read-only root filesystem (Meridian writes to `/data`, and its temporary files to an `emptyDir` on `/tmp`); `meridian.image.digest` and `surveyorImage.digest` pull the images by digest; `networkPolicy.enabled` renders a NetworkPolicy that opens Meridian's port to the release's Surveyors and the peers of `networkPolicy.ingressFrom` only, and closes the Surveyor pods (`ci/meridian-hardened-values.yaml`, the chart's README §Hardening).
+
+For raw manifests, `helm template` prints what the chart installs. What the chart does not cover: Compass, a standalone Atlas, an autoscaler, a PodDisruptionBudget, an egress policy, RBAC and the Secrets themselves.
 
 #### Example: stdio
 

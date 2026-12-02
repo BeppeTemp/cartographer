@@ -128,7 +128,13 @@ spec:
             {{- end }}
             - name: data
               mountPath: /data
+            # The root filesystem is read-only (meridian.securityContext): git and sops write
+            # their temporary files here.
+            - name: tmp
+              mountPath: /tmp
       volumes:
+        - name: tmp
+          emptyDir: {}
         - name: config
           configMap:
             name: {{ $full }}-config

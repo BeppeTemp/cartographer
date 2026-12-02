@@ -1,0 +1,56 @@
+{{- if .Values.networkPolicy.enabled -}}
+{{- $root := . -}}
+{{- if .Values.meridian.enabled }}
+# Meridian's port: the release's own Surveyors and the peers of networkPolicy.ingressFrom
+# (the Ingress controller, a proxy, the namespaces of the clients). The readiness exec runs
+# inside the pod and the kubelet's probes come from the node, which most network plugins
+# let through.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "cartographer.fullname" . }}
+  labels:
+    {{- include "cartographer.labels" (dict "root" . "component" "meridian") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cartographer.selectorLabels" (dict "root" . "component" "meridian") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 39273
+      from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "cartographer.name" . }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: NotIn
+                values: [meridian]
+        {{- with .Values.networkPolicy.ingressFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+{{- end }}
+{{- if .Values.surveyors }}
+---
+# A Surveyor serves no port: nothing reaches its pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "cartographer.fullname" . }}-surveyors
+  labels:
+    {{- include "cartographer.labels" (dict "root" . "component" "surveyors") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "cartographer.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: NotIn
+        values: [meridian]
+  policyTypes: [Ingress]
+{{- end }}
+{{- end }}

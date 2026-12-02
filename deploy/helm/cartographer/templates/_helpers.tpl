@@ -30,9 +30,18 @@ app.kubernetes.io/version: {{ .root.Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 {{- end -}}
 
+{{/* An image reference: <repository>@<digest> when a digest is set (the tag is then not used), <repository>:<tag> otherwise. */}}
+{{- define "cartographer.imageRef" -}}
+{{- if .digest -}}
+{{- printf "%s@%s" .repository .digest -}}
+{{- else -}}
+{{- printf "%s:%s" .repository .tag -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "cartographer.meridianImage" -}}
 {{- $i := .Values.meridian.image -}}
-{{- printf "%s:%s" $i.repository (default .Chart.AppVersion $i.tag) -}}
+{{- include "cartographer.imageRef" (dict "repository" $i.repository "tag" (default .Chart.AppVersion $i.tag) "digest" $i.digest) -}}
 {{- end -}}
 
 {{/* A literal token reference: the whole value is ${NAME}, read from the environment at startup. */}}
@@ -188,7 +197,10 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 {{- define "cartographer.surveyorImage" -}}
 {{- $d := .root.Values.surveyorImage -}}
 {{- $o := default dict .sv.image -}}
-{{- printf "%s:%s" (default $d.repository $o.repository) (default (default .root.Chart.AppVersion $d.tag) $o.tag) -}}
+{{- /* surveyorImage.digest pins the default image only: an entry with its own repository or tag (a derived image) uses its own digest or none. */ -}}
+{{- $digest := $o.digest -}}
+{{- if and (not $digest) (not $o.repository) (not $o.tag) -}}{{- $digest = $d.digest -}}{{- end -}}
+{{- include "cartographer.imageRef" (dict "repository" (default $d.repository $o.repository) "tag" (default (default .root.Chart.AppVersion $d.tag) $o.tag) "digest" $digest) -}}
 {{- end -}}
 
 {{/* The pod template of a Surveyor entry, for a Deployment (cron false) or a CronJob (cron true).

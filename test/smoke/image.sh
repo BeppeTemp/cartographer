@@ -47,7 +47,9 @@ docker run --rm -v "$volume:/data" "$image" kb create smoke --no-remote --local 
 echo "→ serving over HTTP"
 # Off loopback with auth off is refused (test/smoke/http.sh), so the token is the
 # way in, as for an operator.
-docker run -d --name "$name" -p 127.0.0.1:0:8080 -v "$volume:/data" \
+# A read-only root with a /tmp tmpfs, as the Helm chart runs Meridian: a write outside /data and
+# /tmp fails the smoke.
+docker run -d --name "$name" --read-only --tmpfs /tmp:rw,size=128m -p 127.0.0.1:0:8080 -v "$volume:/data" \
   -e "CARTOGRAPHER_TOKENS=$token" \
   "$image" serve --data /data --http 0.0.0.0:8080 >/dev/null
 port=$(docker port "$name" 8080/tcp | head -1 | sed 's/.*://')

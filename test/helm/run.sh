@@ -101,6 +101,8 @@ check_meridian() {
   must "$label" "$d" '^      automountServiceAccountToken: false$' "Meridian mounts the API token"
   must "$label" "$d" 'path: /health$' "no /health probe"
   must "$label" "$d" 'containerPort: 39273$' "the container port is not 39273"
+  must "$label" "$d" 'readOnlyRootFilesystem: true$' "the Meridian container root is writable"
+  must "$label" "$d" 'mountPath: /tmp$' "Meridian has no /tmp emptyDir for its temporary files"
   if grep -q 'name: credentials$' "$d"; then
     must "$label" "$d" '^            defaultMode: 0440$' "the credentials Secret is not mounted 0440"
     must "$label" "$d" 'mountPath: /etc/cartographer-credentials$' "the credentials mount path"
@@ -208,6 +210,27 @@ c=$(one meridian-no-atlas ConfigMap meridian)
 must meridian-no-atlas "$c" '^    web:$' "no web block in the Meridian config"
 must meridian-no-atlas "$c" '^      enabled: false$' "atlas.enabled=false did not turn the Atlas off"
 
+# Hardening: digests, NetworkPolicy. Off by default, so the default release has no policy and tags.
+[ -z "$(docs meridian-minimal NetworkPolicy)" ] || fail "meridian-minimal: a NetworkPolicy without networkPolicy.enabled"
+must meridian-minimal "$(one meridian-minimal Deployment meridian)" 'image: "ghcr.io/beppetemp/cartographer:v0.0.0-dev"$' "the default Meridian image is not repository:appVersion"
+d=$(one meridian-hardened Deployment meridian)
+must meridian-hardened "$d" 'image: "ghcr.io/beppetemp/cartographer@sha256:a{64}"$' "meridian.image.digest is not pulled by digest"
+j=$(one meridian-hardened CronJob)
+must meridian-hardened "$j" 'image: "ghcr.io/beppetemp/cartographer-surveyor@sha256:b{64}"$' "surveyorImage.digest does not pin the default Surveyor image"
+d=$(one meridian-hardened Deployment surveyor-derived)
+must meridian-hardened "$d" 'image: "registry.example.com/user/surveyor-kubectl:1.0.0"$' "the default Surveyor digest leaked onto a derived image"
+[ "$(docs meridian-hardened NetworkPolicy | wc -l | tr -d ' ')" = 2 ] || fail "meridian-hardened: want two NetworkPolicy objects (Meridian, Surveyors)"
+n=$(one meridian-hardened NetworkPolicy meridian)
+must meridian-hardened "$n" '^          port: 39273$' "the Meridian policy does not open 39273"
+must meridian-hardened "$n" 'kubernetes.io/metadata.name: ingress-nginx$' "networkPolicy.ingressFrom is not rendered"
+must meridian-hardened "$n" 'operator: NotIn$' "the Meridian policy does not admit the release's Surveyors"
+n=$(one meridian-hardened NetworkPolicy surveyors)
+must meridian-hardened "$n" '^  policyTypes: \[Ingress\]$' "the Surveyor policy is not an ingress policy"
+mustnt meridian-hardened "$n" '^  ingress:' "the Surveyor policy admits traffic"
+helm template ci "$chart" -f "$chart/ci/surveyor-only-values.yaml" --set networkPolicy.enabled=true >"$work/np-so.yaml" \
+  || fail "a Surveyors-only release with networkPolicy.enabled is refused"
+[ "$(grep -c '^kind: NetworkPolicy$' "$work/np-so.yaml")" = 1 ] || fail "a Surveyors-only release must render the Surveyor policy only"
+
 # The partitioned pair: two releases, no object in common.
 render pa rel-a -f "$chart/ci/partitioned-a-values.yaml"
 render pb rel-b -f "$chart/ci/partitioned-b-values.yaml"
@@ -264,6 +287,8 @@ neg "replicaCount" '{meridian: {replicaCount: 2}}'
 neg "autoscaling" '{meridian: {autoscaling: {enabled: true}}}'
 neg "additional properties 'server' not allowed" '{server: {replicaCount: 2}}'
 neg "worker" '{worker: {enabled: true}}'
+neg "/meridian/image/digest" '{meridian: {image: {digest: "sha256:short"}}}'
+neg "additional properties 'egress' not allowed" '{networkPolicy: {egress: []}}'
 sv='mode: deployment, existingSecret: e, config: {kbs: [kb-a]}'
 neg "surveyors[0].name is required" "{surveyors: [{$sv}]}"
 neg "surveyors[0].name is required" "{surveyors: [{name: Bad_Name, $sv}]}"
