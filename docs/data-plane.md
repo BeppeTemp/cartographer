@@ -1015,7 +1015,7 @@ validate a nested per-type grammar.
   **Dedup** (`source_register`): `sha256` decides when both sides have one,
   otherwise an exact `locator` match; a title match is not a duplicate. Marking a
   source ingested is a plain `concept_patch` of its frontmatter. `lint` reports an
-  `ingested` Source nobody cites as `source_uncited`;
+  `ingested` Source nobody cites as `source_uncited`; **trust** is a convention of the bundled skills, not a server key: a Source carries a free `authority` field and the KB lists its levels, highest first, as `field_values.Source.authority` of the ledger journal, so lint checks the value and `map_list` shows the order; the server neither ranks nor propagates it (pages inherit it through `provenance` when an agent reads them);
   `concept_delete` of a cited Source needs `force: true`; `kb_status` counts
   sources by status (`sources`).
   **Shape and how to read it (D1201).** The optional `source_shape`

@@ -323,7 +323,7 @@ func TestIngestPlanSkillCarriesTheCampaignContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	for _, want := range []string{"if_match", "work_list", "gate_check", "IngestPlan", "IngestUnit", "references/unit-writing.md", "never run it", "operator", "review_after"} {
+	for _, want := range []string{"if_match", "work_list", "gate_check", "IngestPlan", "IngestUnit", "references/unit-writing.md", "references/unit-review.md", "independent reviewer", "review_verdict", "never run it", "operator", "review_after"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the ingest-plan skill lost %q (D1256)", want)
 		}
@@ -502,6 +502,54 @@ func TestDocsSkillNamesItsProcedure(t *testing.T) {
 	for _, want := range []string{"cartographer docs", "graph_context", "concept_read", "cartographer-feedback", "content words", "cite the concept ids"} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("the docs skill lost %q", want)
+		}
+	}
+}
+
+// TestCreateSkillRoutesTheOntologyGuide pins the design guide of
+// cartographer-kb-create: the starting path, the rule that depends_on is not
+// belonging, and the convergence check the ingest planner reuses.
+func TestCreateSkillRoutesTheOntologyGuide(t *testing.T) {
+	t.Parallel()
+	guide, err := fs.ReadFile(FS, "bundled/cartographer-kb-create/references/ontology.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"## Where to start", "## Convergence check", "depends_on", "declared by the **parent**", "Two hierarchies", "[[kb:<name>/<id>]]"} {
+		if !strings.Contains(string(guide), want) {
+			t.Errorf("the ontology guide lost %q", want)
+		}
+	}
+	plan, err := fs.ReadFile(FS, "bundled/cartographer-kb-ingest-plan/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(plan), "convergence check") {
+		t.Error("the ingest-plan skill no longer runs the convergence check")
+	}
+}
+
+// TestSourceAuthorityIsOnTheSource pins the trust convention: the authority
+// field lives on the Source, the order is the field_values list of the ledger,
+// and a conflict still opens a Contradiction instead of overwriting.
+func TestSourceAuthorityIsOnTheSource(t *testing.T) {
+	t.Parallel()
+	ref, err := fs.ReadFile(FS, "bundled/cartographer-kb-ingest/references/source-authority.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"authority:", "highest first", `"authority": [`, "Contradiction", "Favours:", "cited_by_ids"} {
+		if !strings.Contains(string(ref), want) {
+			t.Errorf("the source-authority reference lost %q", want)
+		}
+	}
+	for _, skill := range []string{"cartographer-kb-ingest", "cartographer-kb-ingest-plan"} {
+		body, err := fs.ReadFile(FS, "bundled/"+skill+"/SKILL.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), "references/source-authority.md") {
+			t.Errorf("%s does not route to the source-authority reference", skill)
 		}
 	}
 }

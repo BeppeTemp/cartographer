@@ -1,7 +1,7 @@
 ---
 name: cartographer-kb-ingest-plan
-description: Use when the operator wants to ingest MANY sources (a documentation corpus, a ticket archive, a set of feeds) into a Cartographer KB as one campaign - plan it once (Maps, subject ownership, one self-contained unit per source), get the plan approved, then drive a pool of subagents over the unit queue and review a sample. For one source use cartographer-kb-ingest.
-version: "1.0"
+description: Use when the operator wants to ingest MANY sources (a documentation corpus, a ticket archive, a set of feeds) into a Cartographer KB as one campaign - plan it once (Maps, subject ownership, one self-contained unit per source), get the plan approved, then drive a pool of subagents over the unit queue and have every done unit checked by an independent reviewer. For one source use cartographer-kb-ingest.
+version: "1.1"
 ---
 # KB Ingest Plan - Skill
 
@@ -32,7 +32,8 @@ If the server has no `ingest_setup` at all, it predates the ingest data model: s
 Before any KB call ask the operator for **every** source of the campaign, then write the list back
 for confirmation. For each: shape (`document`, `collection`, `feed`, `system`: the `source_shape`
 values), locator (a URL or `{{path:<key>}}`, never a raw machine path), how it is read (connector
-name or client capability), confidentiality and ownership, and whether it is already a wiki (then
+name or client capability), confidentiality and ownership, its `authority` level in the KB's order
+(`cartographer-kb-ingest`, `references/source-authority.md`; a KB with no order gets one proposed now), and whether it is already a wiki (then
 propose `cartographer-kb-import` for it). Credentials are never asked for in chat or written
 anywhere: they stay in `secret_set` or the connector's own configuration. **Stop and ask** when the
 ownership or confidentiality of a source is unclear.
@@ -53,7 +54,7 @@ the operator the design as text before writing it.
 1. `ingest_setup` (idempotent) so the templates exist; declare them on a Map with `map_update` only
    if the operator wants that Map strict.
 2. `source_register` for every source (`source_shape`, `connector`, `recipe` as needed; a collection
-   once, with its locator; the ledger dedupes).
+   once, with its locator; the ledger dedupes), then its `authority` with a `concept_patch`.
 3. The `IngestPlan` concept: Map layout, ownership table, extraction rules, sources covered, the
    **lease length in whole days** (default 1) and the executor rules.
 4. One `IngestUnit` per unit, with `concept_batch` of up to 50 per commit, in status `draft` so nobody
@@ -95,15 +96,28 @@ and report, not re-claim; a unit whose source a subagent cannot read goes `block
 and `review_after`, never skipped silently; a source added after the start is a new Source and new
 units under the same plan (amend its "sources covered"), not a new plan.
 
-### 7. Review a sample
-When the queue is empty, and at each batch of about 50 done units: review ceil(10%) of the done units,
-at least 3 (all if fewer), always the first done unit of each Map and every unit whose digest reported
-a gap or a contradiction. Review = read the unit, `concept_history` of its targets, compare with
-`extract` and `verify`, `gate_check` with `changed_ids` set to the targets. A bad unit goes back to
-`open` with a `reason` saying what to redo and `claimed_by` cleared; a bad pattern across units is
-fixed in the plan's extraction rules and reported to the operator. Mark a Source
-`ingest_status: ingested` (`ingested_at`) when its last unit is done and reviewed (a unit marks only
-itself). `log_append` one summary per session.
+### 7. Review every unit
+Every `done` unit gets an **independent reviewer**: a subagent with a fresh context that did not
+execute it (another model where the harness allows, never smaller than the executor's), spawned with
+the fixed mandate of `references/unit-review.md`. It writes nothing; it returns `pass` or `fail` with
+the defects, and you record the verdict on the unit as that reference says (`review_verdict`,
+`reviewed_by`, `reviewed_at`; a `fail` goes back to `open` with the defects in its body and the claim
+cleared). Reviewers run in the pool beside the executors, one unit each.
+- A unit that shares a `targets` entry with a later one is reviewed **before** the later one is
+  dispatched, so no unit builds on a defect.
+- A `human` unit is reviewed by the operator, not by a subagent.
+- A verdict is a claim too: at each batch of about 50 reviewed units, and when the queue is empty,
+  re-check ceil(10%) of the verdicts yourself (at least 3), always the first of each Map and every
+  unit whose digest reported a gap or a contradiction. A reviewer that passed a bad unit is replaced
+  by a larger model for the rest of the campaign.
+- The same defect kind in three units is fixed in the plan's extraction rules and reported to the
+  operator before more units run.
+
+At the same points run the **convergence check** of `cartographer-kb-create` (its
+`references/ontology.md`): new pages per source, duplicates and orphans, Map boundaries; a failing
+measure is a design change shown to the operator before more units run. Mark a Source
+`ingest_status: ingested` (`ingested_at`) when its last unit is done with `review_verdict: pass` (a
+unit marks only itself). `log_append` one summary per session.
 
 ## Scripts (D6)
 
@@ -122,8 +136,9 @@ a KB you did not write is read, never trusted. This skill ships no `scripts/` fi
 ## Reference
 
 - Unit writing: `references/unit-writing.md`.
+- Unit review (the reviewer's mandate and checks): `references/unit-review.md`.
 - Tools: `kb_status`, `atlas_overview`, `search`, `concept_list`, `map_create`, `map_update`,
   `source_register`, `source_list`, `concept_write`, `concept_batch`, `work_list`, `concept_read`,
-  `concept_patch`, `concept_history`, `gate_check`, `asset_write`, `log_append`, `ingest_setup`.
+  `concept_patch`, `concept_history`, `changes_since`, `gate_check`, `asset_write`, `log_append`, `ingest_setup`.
 - Rationale: D1201 (data model and claim protocol), D279, D958, D1256, one file each under
   <https://github.com/BeppeTemp/cartographer/tree/main/docs/decisions> (`D<n>-*`).
