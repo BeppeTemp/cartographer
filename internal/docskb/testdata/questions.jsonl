@@ -80,3 +80,5 @@
 {"q": "does a mounted name beat a kb_aliases alias when a KB looks up a sibling?", "want": ["internals-contributing/cross-kb-links"]}
 {"q": "which branch is the depends_on of a KB read from?", "want": ["internals-contributing/kb-relations"]}
 {"q": "how does a KB declare the other KBs it depends on, and what is the remote guard?", "want": ["internals-contributing/kb-relations"]}
+{"q": "should an application call /api/v1 or /api/ui/v1?", "want": ["using-cartographer/api/the-prefix-api-v1-never-api-ui-v1"]}
+{"q": "what may a release change in a stable route and what never?", "want": ["using-cartographer/api/what-each-tier-promises"]}
