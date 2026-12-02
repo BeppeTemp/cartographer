@@ -1519,8 +1519,11 @@ maps groups to roles. The header is believed only from `trusted_addresses` (CIDR
 of the TCP peer, no `/0`, no implicit loopback; `X-Forwarded-For` is never used)
 and only on a `proxy: true` token. The proxy must overwrite both headers on every
 inbound request, and the server must not be reachable with the proxy token from
-an address that is not the proxy. A request without the header stays the proxy
-token's own, so a setup with one injected bearer keeps working unchanged. The
+an address that is not the proxy. `require_user` (default `true`) refuses with
+`401` a request on the proxy token that names no person: an absent header, or a
+peer outside `trusted_addresses`. A setup where the proxy also forwards requests
+without a person (one injected bearer for everyone) sets `require_user: false`,
+and such a request stays the proxy token's own. The
 block reloads with tokens and roles. Audit and commit trailers then name
 `user:<name>`.
 

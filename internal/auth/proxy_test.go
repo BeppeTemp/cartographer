@@ -168,3 +168,81 @@ func TestProxyRepeatedUserHeaderAfterAnEmptyOneIs400(t *testing.T) {
 		t.Fatalf("status %d, want 400", rec.Code)
 	}
 }
+
+// requireUserStore is proxyStore with require_user on, as a config gets it by
+// default.
+func requireUserStore(t *testing.T) *TokenStore {
+	t.Helper()
+	store := proxyStore(t, Policy{Permissions: []Permission{{KB: "kb-a", Write: true}}}, true)
+	store.snap.Load().proxy.RequireUser = true
+	return store
+}
+
+// With require_user a proxy token is never served as itself: every request on
+// it names a person the server believes, or is refused.
+func TestProxyRequireUserRefusesARequestWithoutAPerson(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		peer string
+		hdr  map[string]string
+		code int
+		id   string
+	}{
+		{"person named", "192.0.2.7:1", map[string]string{"X-User": "alice", "X-Groups": "staff"}, 200, "user:alice"},
+		{"no header", "192.0.2.7:1", nil, 401, ""},
+		{"blank header", "192.0.2.7:1", map[string]string{"X-User": "  ", "X-Groups": "staff"}, 401, ""},
+		{"untrusted peer", "198.51.100.1:1", map[string]string{"X-User": "alice", "X-Groups": "staff"}, 401, ""},
+		{"untrusted peer, no header", "198.51.100.1:1", nil, 401, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			code, p := doProxy(requireUserStore(t), c.peer, c.hdr)
+			if code != c.code || p.ID != c.id {
+				t.Fatalf("status %d principal %q, want %d %q", code, p.ID, c.code, c.id)
+			}
+		})
+	}
+}
+
+// A request that outlived its authentication is rechecked under the same rule.
+func TestProxyRequireUserRecheck(t *testing.T) {
+	store := requireUserStore(t)
+	for _, c := range []struct {
+		hdr  map[string]string
+		want bool
+	}{{nil, false}, {map[string]string{"X-User": "alice", "X-Groups": "staff"}, true}} {
+		req := httptest.NewRequest("POST", "/mcp", nil)
+		req.RemoteAddr = "192.0.2.7:1"
+		for k, v := range c.hdr {
+			req.Header.Set(k, v)
+		}
+		if p, ok := store.recheck(req, "proxy-tok")(); ok != c.want || (ok && p.ID != "user:alice") {
+			t.Errorf("headers %v: recheck = %q %v, want %v", c.hdr, p.ID, ok, c.want)
+		}
+	}
+}
+
+// On a public path a proxy token under require_user brings no principal: the
+// identity is not resolved there, and the token is never a principal itself.
+func TestProxyRequireUserPublicPathCarriesNoTokenPrincipal(t *testing.T) {
+	store := requireUserStore(t)
+	for _, c := range []struct {
+		hdr  map[string]string
+		want string
+	}{{nil, ""}, {map[string]string{"X-User": "alice", "X-Groups": "staff"}, ""}} {
+		var got Principal
+		h := store.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = PrincipalFromContext(r.Context())
+		}))
+		req := httptest.NewRequest("GET", "/health", nil)
+		req.RemoteAddr = "192.0.2.7:1"
+		req.Header.Set("Authorization", "Bearer proxy-tok")
+		for k, v := range c.hdr {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 200 || got.ID != c.want {
+			t.Errorf("headers %v: status %d principal %q, want 200 %q", c.hdr, rec.Code, got.ID, c.want)
+		}
+	}
+}

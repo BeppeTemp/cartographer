@@ -67,6 +67,10 @@ type ProxyConfig struct {
 	Resolver IdentityResolver
 	// Hook is the operator's identity hook, nil when there is none.
 	Hook IdentityHook
+	// RequireUser: a request on a proxy token must name a person the server
+	// believes (trusted peer, identity found), or it is refused with 401; the
+	// token is never the principal itself.
+	RequireUser bool
 }
 
 // ParseTrustedAddresses reads CIDRs strictly: a /0 prefix (trust everyone) and
@@ -190,12 +194,16 @@ func Clamp(p, ceiling Policy) Policy {
 	return out
 }
 
-// resolve turns a request on a proxy token into the person's principal. ok
-// false: respond with status and msg. A request that is not from a trusted
-// peer, or has no identity, passes as the token's own.
+// resolve turns a request on a proxy token into the person's principal. A
+// non-zero status: respond with status and msg. A request that is not from a
+// trusted peer, or has no identity, passes as the token's own, unless
+// RequireUser refuses it with 401.
 func (c *ProxyConfig) resolve(r *http.Request, token Principal) (p Principal, status int, msg string) {
-	if c == nil || !c.trusts(r.RemoteAddr) {
+	if c == nil {
 		return token, 0, ""
+	}
+	if !c.trusts(r.RemoteAddr) {
+		return c.tokenItself(token)
 	}
 	read := c.Resolver
 	if read == nil {
@@ -207,7 +215,7 @@ func (c *ProxyConfig) resolve(r *http.Request, token Principal) (p Principal, st
 		return Principal{}, http.StatusBadRequest, "malformed identity"
 	}
 	if !found {
-		return token, 0, ""
+		return c.tokenItself(token)
 	}
 	// The header identity is judged BEFORE the hook sees it: over-limit proxy
 	// input never reaches a plugin.
@@ -244,4 +252,13 @@ func (c *ProxyConfig) resolve(r *http.Request, token Principal) (p Principal, st
 		return Principal{}, http.StatusForbidden, "no role for this user"
 	}
 	return Principal{ID: "user:" + id.User, Policy: mapped, Kind: KindHuman, Via: id.Via, ProxyToken: true, Groups: id.Groups}, 0, ""
+}
+
+// tokenItself is the answer for a proxy-token request that names no person the
+// server believes: the token's own principal, or 401 under RequireUser.
+func (c *ProxyConfig) tokenItself(token Principal) (Principal, int, string) {
+	if c.RequireUser {
+		return Principal{}, http.StatusUnauthorized, "unauthorized"
+	}
+	return token, 0, ""
 }

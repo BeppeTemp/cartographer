@@ -537,7 +537,7 @@ func (ts *TokenStore) Middleware(next http.Handler) http.Handler {
 			// zero principal reads nothing. /health relies on it to name KBs
 			// only to a caller that proved who it is.
 			if token, ok := extractBearer(r); ok {
-				if principal, valid := ts.PrincipalOf(token); valid {
+				if principal, valid := ts.publicPrincipal(token); valid {
 					r = r.WithContext(ContextWithPrincipal(r.Context(), principal))
 				}
 			}
@@ -565,6 +565,10 @@ func (ts *TokenStore) Middleware(next http.Handler) http.Handler {
 			var status int
 			var msg string
 			if principal, status, msg = proxy.resolve(r, principal); status != 0 {
+				if status == http.StatusUnauthorized {
+					unauthorized(w)
+					return
+				}
 				if status == http.StatusServiceUnavailable {
 					w.Header().Set("Retry-After", strconv.Itoa(hooks.RetryAfterSeconds)) // the identity hook's breaker window
 				}
@@ -576,6 +580,18 @@ func (ts *TokenStore) Middleware(next http.Handler) http.Handler {
 		ctx = context.WithValue(ctx, recheckKey, ts.recheck(r, token))
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// publicPrincipal is who a valid bearer is on a public path. The proxy
+// identity is never resolved there (no identity hook call), so a proxy token
+// under RequireUser, which is never a principal itself, brings none.
+func (ts *TokenStore) publicPrincipal(token string) (Principal, bool) {
+	proxy := ts.snap.Load().proxy
+	entry, st := ts.lookupEntry(token)
+	if st != lookupOK || (entry.proxy && proxy != nil && proxy.RequireUser) {
+		return Principal{}, false
+	}
+	return clonePrincipal(entry.principal), true
 }
 
 // Recheck answers, for a request that has outlived its authentication (an

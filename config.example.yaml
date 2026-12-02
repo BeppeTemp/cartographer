@@ -104,6 +104,12 @@ auth:
   #   Separator of the groups header.
   #   groups_separator: ","
   #
+  #   Every request on the proxy token must name a person the server believes
+  #   (from trusted_addresses, with the user header), or it is refused with 401;
+  #   the token is never a principal itself, and on a public path it brings none.
+  #   false serves such a request as the proxy token's own.
+  #   require_user: true
+  #
   #   Group name to the roles it grants. A person's permissions are the union of
   #   their groups' roles, clamped by the proxy token's own; no mapped group is a
   #   403.

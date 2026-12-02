@@ -31,6 +31,7 @@ server	auth.proxy_identity.trusted_addresses	CIDRs (or addresses) of the proxy's
 server	auth.proxy_identity.user_header	Header carrying the person's name; required. The proxy must overwrite it on every inbound request. At most 128 bytes, printable, no angle brackets.
 server	auth.proxy_identity.groups_header	Header carrying the person's groups (at most 64 of 128 bytes); without it nobody maps to a role.
 server	auth.proxy_identity.groups_separator	Separator of the groups header.
+server	auth.proxy_identity.require_user	Every request on the proxy token must name a person the server believes (from trusted_addresses, with the user header), or it is refused with 401; the token is never a principal itself, and on a public path it brings none. false serves such a request as the proxy token's own.
 server	auth.proxy_identity.group_roles	Group name to the roles it grants. A person's permissions are the union of their groups' roles, clamped by the proxy token's own; no mapped group is a 403.
 server	auth.reload_interval	How often a running server looks at the config file for a changed auth section (tokens, roles) and applies it without a restart. 0 stops the polling; SIGHUP reloads at any time. A reload that fails validation, or that changes the auth mode, is refused and the tokens in force are kept.
 server	kbs	The KBs to clone and mount: each entry has a remote. A KB that is a folder under data is discovered and needs no entry. KBs from CARTOGRAPHER_KB_REMOTES are added to this list (bare remotes: name and branch need the file).
