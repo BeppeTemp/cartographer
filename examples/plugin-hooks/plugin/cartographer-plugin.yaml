@@ -1,0 +1,10 @@
+schema: 2
+name: example-governance
+version: 0.1.0
+display_name: Example governance
+description: Names the audit_sink and secret_resolver hooks of an example service that copies the audit chain to an external store and resolves secrets from an external vault.
+cartographer: ">=0.29.0"
+components:
+  # A hook is served by a pinned plugin with a server side. The side holds no file:
+  # the hooks are wired by the operator in Meridian's config (meridian.yaml).
+  server: {}

@@ -226,3 +226,8 @@ start. The manifest of a plugin does not yet declare which hook points it serves
 not cross-checked against it. Where and how the hook is called — the URL, the credential, the
 timeout, the failure policy and the mode — is always the operator's. Removing every `hooks:` entry
 restores the behaviour of a server without hooks exactly.
+
+The minimal plugin is a manifest whose `components` holds a bare `server: {}`: the server side is what approves
+a hook, so a plugin with an atlas side only is loaded but serves none, and the start stops naming the hook.
+`examples/plugin-hooks` is such a plugin with a reference service for `audit_sink` and `secret_resolver`, tested
+against the server's hook client and the schemas above.
