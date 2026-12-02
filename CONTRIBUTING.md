@@ -203,10 +203,37 @@ Health coverage say "not checked here" instead of a zero; never make a check sil
 
 `make gate` fails until all three are done. The check's decision (`make decisions-new`) is the usual one.
 
+## Developer Certificate of Origin
+
+Every commit you contribute certifies the [Developer Certificate of Origin 1.1](https://developercertificate.org):
+that you wrote the change, or have the right to submit it under the project's license (`LICENSE`), and that
+you understand it is public. You certify it with a line in each commit message, naming the commit's author:
+
+```
+Signed-off-by: Your Name <you@example.com>
+```
+
+`git commit -s` writes it from your `user.name` and `user.email`. To sign off commits already made:
+`git commit --amend --no-edit -s` for the last one, `git rebase --signoff <base branch>` for every
+commit of the branch, then push with `--force-with-lease`. Use a real name or the name you are known by,
+and an email you can be reached at (a GitHub `noreply` address is fine).
+
+The `dco` workflow (`scripts/dco-check.sh`) checks every commit a pull request adds for a
+`Signed-off-by:` line whose name and email are its author's. Today it warns and does not block: a
+commit without one is listed, with the commands above, in a warning on the pull request, and the job
+stays green. It becomes required when external contributors arrive regularly (D2509).
+Merge commits and commits authored by a bot (Dependabot, release-please) are skipped. A maintainer's
+change queued with `make ready` is signed off by `scripts/ready.sh` with the maintainer's identity:
+queuing it is the certification.
+
+`make signoff` is another thing: its `signoff` status attests that the gate ran on a sha, and says
+nothing about the DCO.
+
 ## Pull requests
 
 - Fork and open a PR against `main`. Direct pushes are disabled; every change
-  goes through a PR with green CI (`make gate` locally first). In your clone,
+  goes through a PR with green CI (`make gate` locally first), and every commit is signed off
+  (§Developer Certificate of Origin). In your clone,
   add the upstream remote once, so that worktrees branch from it and your fork
   (`origin`) only receives pushes:
   `git remote add upstream https://github.com/beppetemp/cartographer.git`.
