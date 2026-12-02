@@ -137,6 +137,14 @@
       }
     },
     "surveyorImage": { "$ref": "#/definitions/image" },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "ingressFrom": { "type": "array", "items": { "type": "object" } }
+      }
+    },
     "surveyors": {
       "type": "array",
       "items": {
@@ -174,6 +182,7 @@
       "properties": {
         "repository": { "type": "string" },
         "tag": { "type": "string" },
+        "digest": { "type": "string", "pattern": "^(sha256:[a-f0-9]{64})?$" },
         "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
       }
     },

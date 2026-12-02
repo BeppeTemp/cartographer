@@ -1,0 +1,37 @@
+# Hardened: images pinned by digest, NetworkPolicy on with the Ingress controller's namespace
+# allowed, one Surveyor on the default image (pinned by surveyorImage.digest) and one on a
+# derived image (its own tag, so the default digest does not apply to it).
+meridian:
+  image:
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  tokens:
+    existingSecret:
+      name: cartographer-tokens
+  credentials:
+    enabled: false
+  config:
+    kbs:
+      - remote: https://git.example.com/user/kb-a.git
+surveyorImage:
+  digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+surveyors:
+  - name: docs-night
+    mode: cronjob
+    schedule: "15 2 * * *"
+    existingSecret: docs-night-env
+    config:
+      kbs: [kb-a]
+  - name: derived
+    mode: deployment
+    existingSecret: derived-env
+    image:
+      repository: registry.example.com/user/surveyor-kubectl
+      tag: "1.0.0"
+    config:
+      kbs: [kb-a]

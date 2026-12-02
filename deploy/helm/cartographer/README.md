@@ -19,7 +19,8 @@ exist: set `meridian.image.tag` (and `surveyorImage.tag`). `values.yaml` is the 
   replica, autoscaling or workload-kind value, and the values schema rejects such a key. Several Meridians
   are several releases.
 - **No secret value, no `Secret` object.** Every secret is a reference to a Secret you create first.
-- No Compass, no standalone Atlas, no ServiceAccount, RBAC, NetworkPolicy or PodDisruptionBudget.
+- No Compass, no standalone Atlas, no ServiceAccount, RBAC or PodDisruptionBudget. A NetworkPolicy only when
+  `networkPolicy.enabled` asks for it (§Hardening).
 
 ## Secrets to create
 
@@ -51,6 +52,7 @@ Each has a values file in `ci/`, rendered and checked by `make helm-check` in th
 | Surveyors only, against a plain-HTTP Meridian (`allow_insecure_http` injected) | `ci/surveyor-only-http-values.yaml` |
 | Kubernetes with native TLS: a `kubernetes.io/tls` Secret, a health port | `ci/meridian-tls-values.yaml` |
 | Meridian without the Atlas | `ci/meridian-no-atlas-values.yaml` |
+| Hardened: images by digest, NetworkPolicy with the Ingress controller allowed | `ci/meridian-hardened-values.yaml` |
 
 ## Meridian
 
@@ -93,6 +95,23 @@ release again fails in Helm on ownership: set `meridian.persistence.existingClai
 `meridian.persistence.emptyDir: true` is an explicit opt-in that loses the audit log, the conflict
 registries, `usage.json` and every clone at each restart. `meridian.credentials.enabled: false` mounts no
 credentials Secret and Meridian keeps `audit.key` on the data volume.
+
+## Hardening
+
+- **Read-only root filesystem, always.** Meridian and every Surveyor run with `readOnlyRootFilesystem: true`,
+  no privilege escalation, every capability dropped and the `RuntimeDefault` seccomp profile. Meridian writes
+  only to `/data` (the update check's cache included); git and `sops` (each call gets a fresh `HOME` under the
+  temp directory) write their temporary files to an `emptyDir` on `/tmp`. Overriding `meridian.securityContext` keeps the keys
+  you do not set (Helm merges maps); setting `readOnlyRootFilesystem: false` is the only way back.
+- **Images by digest.** `meridian.image.digest` and `surveyorImage.digest` (`sha256:<64 hex>`) pull
+  `<repository>@<digest>` and ignore the tag, so the image cannot change under a moved tag. The digest of each
+  image is attested at release (`deployment.md` §Verifying a release). `surveyorImage.digest` pins the default
+  Surveyor image only: an entry whose `image` sets its own repository or tag uses its own `image.digest`, or none.
+- **NetworkPolicy.** `networkPolicy.enabled: true` renders two policies, for a cluster whose network plugin
+  enforces them: Meridian's port 39273 is reachable only from the release's own Surveyors and from the peers in
+  `networkPolicy.ingressFrom` (add the Ingress controller's namespace, and the namespaces of in-cluster clients),
+  and nothing reaches a Surveyor pod, which serves no port. Egress is not restricted: git remotes, hook
+  endpoints and model endpoints differ per install, so an egress policy is yours to add.
 
 ## Surveyors
 
