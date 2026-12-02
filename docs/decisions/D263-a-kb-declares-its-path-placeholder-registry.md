@@ -1,5 +1,6 @@
 ---
 topic: sync-provisioning
+amended_by: D2489
 ---
 
 # D263 — A KB declares its path placeholder registry

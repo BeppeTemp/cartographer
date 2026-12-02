@@ -212,7 +212,8 @@ reaches an agent through a chain, and each link can stop it:
    server receives the agent's data through it, signed or not), a **hook**, and any
    artifact shipping a file with the execute bit or declaring `hooks`/MCP servers in
    its frontmatter. Each needs the user's `cartographer approve <kind> <name> --kb <kb>`,
-   bound to the exact content hash (a change needs a new approval), signed or not.
+   bound to the exact content hash (a change needs a new approval), signed or not. An MCP approval
+   that cites `${secret:}` is also bound to where each reference points (D2491): a change of target needs a new approval.
 4. **Materialization** — `cartographer sync` writes the translated artifact into
    the client's native directory.
 

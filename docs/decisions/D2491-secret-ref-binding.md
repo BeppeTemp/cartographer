@@ -13,10 +13,9 @@ when the set differs from the approved one: `secret references changed; approve 
 are all scoped (maps, journals, types) or carry `secrets: none` cannot write `secret_refs` or `secrets_source` there.
 
 **Why.** What a launched server receives is decided by two things: the descriptor and the concept that says what each name
-resolves to. Approving only the descriptor bytes leaves the second one to whoever may write that concept. Binding the
-target makes the approval cover what is actually resolved, while a value rotation (`secret_set`) keeps the targets and
-needs no new approval. Restricting who may write the pointing fields keeps the reference to a person with secrets
-authority. The cost: an approval made before the binding existed has none, so a descriptor that cites secrets needs one
+resolves to. Binding the target too means the approval
+covers what is actually resolved, while a value rotation (`secret_set`) keeps the targets and needs no new approval.
+Restricting who may write the pointing fields keeps the reference to a person with secrets authority. The cost: an approval made before the binding existed has none, so a descriptor that cites secrets needs one
 new approval, a client needs a server that answers `targets`, and the binding is enforced only by a client at 0.30.1 or later: an older client launches what the descriptor resolves to, so every machine that runs a launcher must be updated.
 
 **Alternatives rejected.** Hashing the values: a rotation would force a re-approval and the client would have to keep a
