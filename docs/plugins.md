@@ -78,6 +78,35 @@ components:
   `components.surveyor.permissions.<key>: not allowed on the surveyor side`); the server and the Atlas for nothing.
   `Manifest.Permissions` is always the client side's.
 
+### SDK levels: what each one added
+
+A family's level rises when a plugin written for the new level would not load correctly on a build that
+has the old one: a new folder or file the family reads, a new required key, a key whose meaning changes.
+A change a plugin of the old level never sees (a check made stricter on content no valid plugin had, a
+fix) keeps the level. A level is never lowered and a build never drops a level it had: a plugin written
+for level 1 of a family loads on every later build that registers the family. A plugin declares the
+lowest level that has what it uses, so it loads on the most builds. One row per family and level, in
+the order of `core.Families` (the families this build registers; `TestSDKLevelsHaveAChangelogRow` fails when a registered family or level
+has no row here):
+
+| Side | Family | Level | Since | What it added |
+|---|---|---|---|---|
+| client | `artifacts` | 1 | 0.28.0 | `skills/`, `agents/`, `hooks/` (schema 1; schema 2 names the family from 0.29.0) |
+| client | `providers` | 1 | 0.28.0 | `providers/<id>.yaml`: an agent client the build does not know |
+| client | `scripts` | 1 | 0.28.0 | `plugin.star` and `lib/`: commands, MCP tools and event handlers |
+| surveyor | `connectors` | 1 | 0.29.0 | `connectors/`: connectors a Surveyor runs |
+| surveyor | `recipes` | 1 | 0.29.0 | `recipes/` and `surveyor.star`: exec and Starlark recipes |
+| server | `presets` | 1 | 0.29.0 | `presets/<name>/preset.yaml` and its templates: a map or journal contract |
+| server | `presets` | 2 | 0.30.0 | `presets/<name>/dashboards/<name>.yaml`, at most 32 per preset |
+| server | `roles` | 1 | 0.29.0 | `roles/<name>.yaml`: a role an `auth.roles` entry takes with `from:` |
+| atlas | `apps` | 1 | 0.29.0 | `apps/`: external-app entries in the Atlas rail |
+| atlas | `branding` | 1 | 0.29.0 | `branding/branding.yaml` and its images: the company name and logos |
+| atlas | `views` | 1 | 0.29.0 | `views/`: read-only views over a public API route |
+
+The other contracts a plugin meets have their own version: the hook protocol (`Cartographer-Hook-Version`,
+`1` since 0.29.0, [hooks](hooks.md) §Transport and versioning) and the public read API (`info.version` of
+`/api/v1/openapi.json`, [api](api.md)).
+
 ### Version ranges
 
 A range is comparators separated by spaces, all of which must hold. A comparator is `>=`, `>`, `<=`, `<` or `=`
