@@ -1,0 +1,105 @@
+# The public read API: contract
+
+Meridian serves a read-only HTTP API for applications that are not agents: a dashboard, a portal, a
+search box, a console that draws a KB. This page is the contract such an application builds against:
+the prefix, the routes it may rely on, what "stable" promises and how a change is announced. The
+mechanics (the route table, the generator, the event stream) are in
+[control-plane](control-plane.md) §The public API document; the keys in [deployment](deployment.md)
+(`api.enabled`, `api.cors_origins`, `api.max_streams_per_token`, `api.max_streams`); why in `D1910` and `D1916`.
+
+Writes are not part of it: an application that writes is an MCP client of `/mcp` ([mcp-clients](mcp-clients.md)).
+
+## The prefix: `/api/v1`, never `/api/ui/v1`
+
+| Prefix | For | Tiers served | Promise |
+|---|---|---|---|
+| `/api/v1` | any application | `stable`, `preview` | this page |
+| `/api/ui/v1` | the Atlas only | every tier, `internal` included | none: it changes with the Atlas, in any release |
+
+An application should call `/api/v1`. Both prefixes are served by the same handlers from one route table (`internal/mcpserver/apiroutes.go`), so a
+`stable` route answers the same body at both. Only `/api/v1` carries the promise: an application that calls
+`/api/ui/v1` depends on routes and shapes the Atlas may change in any release, gets the operator wording
+the Atlas shows, and is not covered by `api.cors_origins`. Move such a client to `/api/v1`: for a
+`stable` or `preview` route the change is the prefix only.
+
+`/api/v1` exists only when the operator sets `api.enabled: true` (default `false`; independent of
+`web.enabled`). Without it every `/api/v1` path is a `404`.
+
+## Authentication and visibility
+
+Every route but `GET /api/v1/openapi.json` takes the bearer tokens of `/mcp` (`Authorization: Bearer
+<token>`), with the same RBAC: a route answers only what the token may read, and a KB the token cannot
+see answers the same `404` as a KB that does not exist. A token in the query string is never read. A
+browser page on another origin reads the API only when the operator lists that origin in
+`api.cors_origins` ([transport-auth](transport-auth.md) §Origin).
+
+## The stable routes
+
+These are the routes marked `x-stability: stable` in [`openapi.json`](openapi.json), all `GET`
+(`HEAD` too, but on the event stream):
+
+| Route | Returns | Query |
+|---|---|---|
+| `/api/v1/openapi.json` | the OpenAPI 3.1 document of `/api/v1`; no token needed | |
+| `/api/v1/whoami` | the caller: `id`, `admin`, `permissions` | |
+| `/api/v1/kbs` | the KBs the caller can see something in: `kbs` | |
+| `/api/v1/kbs/{kb}/overview` | counts and collections: `concepts`, `collections`, `lint` | |
+| `/api/v1/kbs/{kb}/concept` | one concept: frontmatter, body, outline, links in and out, cross-KB links | `id` (required) |
+| `/api/v1/kbs/{kb}/search` | keyword search: `query`, `mode`, `count`, `results` | `q` (required), `scope`, `limit`, `include_archived` |
+| `/api/v1/kbs/{kb}/changes` | what changed since a time: `since`, `head`, `commit_count`, `concepts`, `other_changes`, `truncated` | `since`, `limit` |
+| `/api/v1/kbs/{kb}/events` | a resumable `text/event-stream` of the KB's commits: `hello`, `changes`, `reset`, `end` | `cursor` (or `Last-Event-ID`) |
+
+The schema of each body, with every field and which are required, is the document itself
+(`GET /api/v1/openapi.json`, or the committed copy `docs/openapi.json` of the release you run). Every
+other route of `/api/v1` is `preview`, among them the link graph (`/graph`, `/graph/clusters`,
+`/graph/external`), the map of KBs (`/kb-map`), the history, the lint findings and the dashboards.
+
+## What each tier promises
+
+**Stable.** Within the same document `info.version` (today `1`), a release never:
+
+- removes a stable route, changes its method or moves it to another tier but `stable`;
+- removes a field of a stable body, renames it, changes its JSON type, or makes a required field optional;
+- adds a required query parameter, or gives an existing parameter a different meaning;
+- removes a code of the error envelope or answers a success with a different status.
+
+A release may add a stable route, an optional query parameter, a field to a body (a new field can be
+required: it is always present in the answer), a new error code and a new event type on the stream.
+A client therefore ignores fields and event types it does not know, and treats an unknown error `code`
+by its HTTP status. Breaking one of the rules above is a new `info.version` and a new prefix
+(`/api/v2`) beside the old one, announced in the release notes.
+
+**Preview.** Readable by any application, documented in the same OpenAPI document (as a free-form
+object, without a typed schema), and free to change in any minor release (`0.x` → `0.x+1`). A client
+of a preview route pins the minor release it was written against. A preview route becomes stable by
+gaining a typed schema: the change is announced in the release notes and is visible in
+`docs/openapi.json`.
+
+**Internal.** Not served at `/api/v1`: such a path answers `404` like an unknown one. These routes
+(settings, secrets, artifacts, operator panels) are the Atlas's own and carry no promise.
+
+## Errors
+
+Every error is a JSON body `{"error": {"code", "message", "field"?}}` (`ErrorEnvelope` in the
+document) with the matching HTTP status: `400` `invalid_request` (a bad or missing parameter, named in
+`field`), `401` (no or bad token), `404` `not_found` (an unknown path, a KB or concept the token cannot
+see, or an internal route), `405` `method_not_allowed`, `429` `too_many_streams` (with `Retry-After`),
+`500` `internal` (or `unsupported` on the event stream, when the connection cannot stream), `503` `unavailable`. The `message` is for people: match on `code` and the status.
+
+## How the contract is held
+
+- The document is generated from the route table: `make openapi` writes `docs/openapi.json`, and
+  `TestOpenAPI_CommittedCopyIsCurrent` fails when it is stale, so every change to a route's shape
+  shows as a diff of `docs/openapi.json` in review.
+- `api_contract_test.go` checks the table and the document against each other in both directions,
+  and that the live body of every stable route fits its schema.
+- A stable route must declare a typed response (`apitypes_test.go` fails on one without it).
+
+## Changes to the stable routes
+
+Additive changes only, as the rules above allow:
+
+| Release | Change |
+|---|---|
+| 0.29.0 | `/api/v1` and its eight stable routes |
+| 0.30.0 | `/kbs` rows gain `relations`, `relations_unavailable`, `relations_unavailable_reason`; `/concept` gains `cross` (the cross-KB links); `/changes` concepts gain `surveyor_runs`. New preview routes: `/kb-map`, `/kbs/{kb}/graph/external`, `/kbs/{kb}/diff`, `/kbs/{kb}/dashboards`, `/kbs/{kb}/dashboards/{name}` |
