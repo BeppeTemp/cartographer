@@ -1,0 +1,22 @@
+# The lines to add to Meridian's YAML config. plugins_dir is the store
+# `cartographer plugin vendor examples/plugin-hooks/plugin --to <dir>` filled; the digest is the one it printed. Each credential is a file name in
+# credentials_dir holding the bearer token the service expects (service -token-file).
+plugins_dir: /srv/cartographer/plugins
+plugins:
+  example-governance:
+    digest: <the digest plugin vendor printed>
+hooks:
+  - name: example-governance/siem
+    point: audit_sink
+    plugin: example-governance
+    url: http://127.0.0.1:8090/audit
+    credential: example-governance.token
+    failure_policy: fail_open   # the local chain stays the source of truth; delivery retries
+    batch_size: 100
+  - name: example-governance/vault
+    point: secret_resolver
+    plugin: example-governance
+    url: http://127.0.0.1:8090/secret
+    credential: example-governance.token
+    failure_policy: fail_closed # required for a resolver
+    cache_ttl: 60s
