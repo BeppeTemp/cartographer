@@ -440,7 +440,10 @@ auth:
 
 Within a rule, empty `maps`, `journals` and `types` are wildcards and non-empty
 selectors are intersected: the rule above allows writing `Runbook` concepts
-under `infra/` and nothing else. There are no deny rules — permissions are
+under `infra/` and nothing else. A concept is in a map or in a journal, never
+both, so a rule names `maps` or `journals`, not both: such a rule would match
+nothing, and Meridian refuses it at startup (#2508). Write one rule for the maps
+and one for the journals, and the principal gets both. There are no deny rules — permissions are
 unioned, so evaluation is order-independent and adding a role can only widen a
 principal's access. Roles and legacy `scopes` may coexist on one token and are
 unioned, so a deployment migrates one token at a time.
@@ -450,8 +453,8 @@ a digest of the token; a plaintext token prefix is never used.
 
 Configuration is validated at startup and Meridian refuses to start on a
 duplicate role or principal ID, two tokens with one secret value, an unknown role reference, an empty KB, an
-access other than `r`/`rw`, an empty or traversal selector, or a selector
-declared both as a map and a journal. No diagnostic ever contains a token
+access other than `r`/`rw`, an empty or traversal selector, or a rule that
+names both `maps` and `journals`. No diagnostic ever contains a token
 value.
 
 ### Roles from a plugin

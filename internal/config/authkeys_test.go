@@ -42,7 +42,8 @@ func TestLoadAcceptsKnownAuthKeys(t *testing.T) {
   roles:
     - name: r
       rules:
-        - {kb: docs, access: r, maps: [infra], journals: [j], types: [Runbook]}
+        - {kb: docs, access: r, maps: [infra], types: [Runbook]}
+        - {kb: docs, access: r, journals: [j]}
   tokens:
     - plain
     - {token: abc, id: ci, scopes: ["kb:docs:r"], roles: [r]}

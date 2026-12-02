@@ -1151,13 +1151,6 @@ func validateRule(role string, i int, rule RuleSpec) error {
 			return fmt.Errorf("%s: %s is declared but empty, which would grant every %s; omit the key for all", where, key, strings.TrimSuffix(key, "s"))
 		}
 	}
-	// A selector naming the same collection as both a map and a journal is an
-	// operator mistake: the two are intersected, so the rule would match
-	// nothing while reading as if it granted something.
-	journals := make(map[string]bool, len(rule.Journals))
-	for _, j := range rule.Journals {
-		journals[j] = true
-	}
 	for _, group := range [][]string{rule.Maps, rule.Journals, rule.Types} {
 		for _, sel := range group {
 			if sel == "" {
@@ -1170,10 +1163,11 @@ func validateRule(role string, i int, rule RuleSpec) error {
 			}
 		}
 	}
-	for _, m := range rule.Maps {
-		if journals[m] {
-			return fmt.Errorf("%s: %q declared as both map and journal", where, m)
-		}
+	// A concept lies in a map or in a journal, never both, and the selectors
+	// of a rule are intersected: a rule naming both would match nothing while
+	// reading as if it granted both (#2508). Two rules grant the union.
+	if len(rule.Maps) > 0 && len(rule.Journals) > 0 {
+		return fmt.Errorf("%s: names both maps and journals, which no concept matches (a concept is in a map or in a journal); split it into one rule for the maps and one for the journals", where)
 	}
 	return nil
 }
