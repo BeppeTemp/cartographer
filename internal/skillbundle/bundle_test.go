@@ -553,3 +553,58 @@ func TestSourceAuthorityIsOnTheSource(t *testing.T) {
 		}
 	}
 }
+
+// TestCorrectSkillMeasuresTheReachBeforeWriting pins cartographer-kb-correct:
+// the classes of error, the three ways the reach is measured, the operator's
+// agreement on it, the correction recorded as a Source, and a source's text
+// never rewritten.
+func TestCorrectSkillMeasuresTheReachBeforeWriting(t *testing.T) {
+	t.Parallel()
+	data, err := fs.ReadFile(FS, "bundled/cartographer-kb-correct/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, want := range []string{
+		"kb-error", "source-error", "source-outdated", "undecided",
+		"cited_by_ids", "direction: in", "record_miss: false",
+		"source_kind: correction", "## Errata", "never rewritten",
+		"Show and agree", "never write an\nartifact", "Stop and\nask",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the correct skill lost %q", want)
+		}
+	}
+}
+
+// TestAnswerSkillCitesAndStaysReadOnly pins cartographer-kb-answer: a cited
+// answer, the read budget, the currency checks and the reader brief, and no
+// write tool named in the skill or in the brief.
+func TestAnswerSkillCitesAndStaysReadOnly(t *testing.T) {
+	t.Parallel()
+	skillText, err := fs.ReadFile(FS, "bundled/cartographer-kb-answer/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	brief, err := fs.ReadFile(FS, "bundled/cartographer-kb-answer/references/kb-reader.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Not in the KB", "8 reads", "superseded_by", "involves=<id>", "references/kb-reader.md", "read **whole**"} {
+		if !strings.Contains(string(skillText), want) {
+			t.Errorf("the answer skill lost %q", want)
+		}
+	}
+	for _, want := range []string{"write\nnothing", "sources:", "not covered:", "involves=<id>"} {
+		if !strings.Contains(string(brief), want) {
+			t.Errorf("the reader brief lost %q", want)
+		}
+	}
+	for _, text := range []string{string(skillText), string(brief)} {
+		for _, tool := range []string{"concept_write", "concept_patch", "concept_batch", "concept_new", "source_register", "map_create"} {
+			if strings.Contains(text, "`"+tool+"`") {
+				t.Errorf("the answer skill or the reader brief names the write tool %s", tool)
+			}
+		}
+	}
+}
