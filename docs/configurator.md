@@ -1230,7 +1230,7 @@ refused). Flags, output and limits are in [surveyor-recipes.md](surveyor-recipes
 
 ### `cartographer resolve repo:<key>|path:<name>`
 
-Resolves a path portability placeholder (D75) and prints the local path to stdout, in the order `sync` uses (D263): the `paths:` entry, then, for a repo, the repo index (by the KB's declared `remote` when there is one), then the KB's declared `default` when it exists on this machine. It doesn't talk to the
+Resolves a path portability placeholder (D75) and prints the local path to stdout, in the order `sync` uses (D263): the `paths:` entry, then, for a repo, the repo index (by the KB's declared `remote` when there is one), then the KB's declared `default` when it exists on this machine (for `repo:`, a git clone). It doesn't talk to the
 server: it reads `.cartographer.yaml` (`placeholders.search_roots`, `placeholders.paths`), the declarations the last sync recorded in the lockfile (`placeholder_decls`) and, if needed, scans the
 filesystem (`internal/repoindex`) — it works even before a `connect`, where no declaration is known. It's the runtime fallback
 for an agent that encounters, in a concept's body, a placeholder missing from the "Local
@@ -1257,10 +1257,10 @@ another machine. The warning is separate from the depth message below, so a typo
 mistaken for a depth problem ([D216](decisions/D216-the-client-half-reaches-parity-on-windows.md)). The same warnings
 surface in `AppliedResult.Warnings` when a `{{repo:…}}` placeholder is resolved during `sync`.
 
-Exit code: `0` resolved (path on stdout), `1` not resolved (no `paths:` entry or existing declared default, no clone
+Exit code: `0` resolved (path on stdout), `1` not resolved (no `paths:` entry or existing declared default (for `repo:`, a git clone), no clone
 found under `placeholders.search_roots`, or an ambiguous key across several distinct remotes — error message on
-stderr with the full form to use), `2` usage error (missing argument or not in the
-`repo:...`/`path:...` form).
+stderr with the full form to use), `2` usage error (missing argument, not in the
+`repo:...`/`path:...` form, or a key outside the placeholder key grammar, [D2489](decisions/D2489-placeholder-key-grammar.md)).
 
 ### `cartographer config [--json] [--all]`
 

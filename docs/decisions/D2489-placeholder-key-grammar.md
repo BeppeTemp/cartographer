@@ -1,5 +1,6 @@
 ---
 topic: sync-provisioning
+amends: D263
 ---
 
 # D2489 — One key grammar for placeholders, paths.yaml and paths set
@@ -10,4 +11,4 @@ topic: sync-provisioning
 
 **Alternatives rejected.** Narrowing the parser to the slug: breaks every existing citation. Keeping the slug in `paths.yaml`: leaves the citations undeclarable. Escaping the key in the instructions table: changes what agents read, and a key with a newline has no sensible rendering anyway.
 
-**Consequences.** Every key accepted before is still accepted. `paths set` now refuses a key with braces, which it stored before and which could never match a placeholder. The grammar guards the keys declared in `paths.yaml` and set with `paths set`. A key only cited in a page (`PlaceholderRe` is still `[^{}]+`) and resolved through the operator's own config or the repo index is not covered: a known gap, left to a follow-up. A new place that prints a key verbatim relies on this predicate, so widening it needs the same review.
+**Consequences.** Every key accepted before is still accepted. `paths set` now refuses a key with braces, which it stored before and which could never match a placeholder. The grammar guards the keys declared in `paths.yaml` and set with `paths set`. A key only cited in a page (`PlaceholderRe` is still `[^{}]+`) is refused at expansion too (#2490). A new place that prints a key verbatim relies on this predicate, so widening it needs the same review.
