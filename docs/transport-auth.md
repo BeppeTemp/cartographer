@@ -616,7 +616,7 @@ a warning, and they never refuse the start.
 **Per-user identity from a trusted proxy (D1894).** Behind an SSO proxy the
 person can be the principal. With `auth.proxy_identity` declared
 (`trusted_addresses`, `user_header`, optional `groups_header` and
-`groups_separator`, `group_roles`), a request whose TCP peer is in
+`groups_separator`, `group_roles`, `require_user`), a request whose TCP peer is in
 `trusted_addresses` AND whose bearer is a `proxy: true` token may carry the
 user header; the principal is then `user:<name>` (kind human, `Via` the proxy
 token id) with the union of the roles its groups map to, **clamped by the proxy
@@ -626,8 +626,11 @@ secrets restrictions carry over, so the person never sees or resolves secrets
 the token cannot). The ceiling is applied per KB, so a proxy token must use
 whole-KB rules only: one whose scopes or roles select maps, journals or types
 is refused at load, and ids starting with `user:` are reserved. A header from another peer or on another token is
-ignored, never an error; an absent header leaves the request the proxy token's
-own; no mapped group is a `403`; an invalid value (user over 128 bytes,
+ignored, never an error. With `require_user` (default `true`) a request on a
+`proxy: true` token must name a person the server believes, or it is a `401`:
+an absent or blank user header, or a peer outside `trusted_addresses`, and the
+token is never the principal itself (on a public path it brings no principal);
+`require_user: false` keeps such a request the proxy token's own. No mapped group is a `403`; an invalid value (user over 128 bytes,
 non-printable, angle brackets, over 64 groups) is a `400`, never truncated.
 The proxy must overwrite both headers on every request. Everything keyed on the
 principal id (activity, usage, the author fallback, the `Cartographer-Token`

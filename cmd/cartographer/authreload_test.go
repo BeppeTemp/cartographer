@@ -378,3 +378,26 @@ func TestPluginTokenPinIsJudgedOnTheEffectiveSet(t *testing.T) {
 		t.Fatalf("the replaced token set must not be judged: %v", err)
 	}
 }
+
+// require_user is on when the file does not set it: a request on the proxy
+// token that names nobody is a 401, never the token's own principal. false
+// keeps the token as the principal.
+func TestProxyIdentityRequireUserDefaultsOn(t *testing.T) {
+	base := strings.Replace(reloadProxy, "{GROUPS}", "{staff: [reader]}", 1)
+	off := strings.Replace(base, "    group_roles:", "    require_user: false\n    group_roles:", 1)
+	for _, c := range []struct {
+		name, body string
+		code       int
+		id         string
+	}{{"unset", base, 401, ""}, {"false", off, 200, "sso"}} {
+		t.Run(c.name, func(t *testing.T) {
+			_, store, _ := reloadFixture(t, c.body)
+			if code, p := proxyReq(store, ""); code != c.code || p.ID != c.id {
+				t.Fatalf("no user: status %d principal %q, want %d %q", code, p.ID, c.code, c.id)
+			}
+			if code, p := proxyReq(store, "alice"); code != 200 || p.ID != "user:alice" {
+				t.Fatalf("alice: status %d principal %q", code, p.ID)
+			}
+		})
+	}
+}

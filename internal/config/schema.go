@@ -70,6 +70,8 @@ var Schema = settingschema.Schema{Keys: []settingschema.Key{
 		Description: "Header carrying the person's groups (at most 64 of 128 bytes); without it nobody maps to a role."},
 	{Path: "auth.proxy_identity.groups_separator", Scope: settingschema.ScopeServer, Type: "string", Default: `","`,
 		Description: "Separator of the groups header."},
+	{Path: "auth.proxy_identity.require_user", Scope: settingschema.ScopeServer, Type: "bool", Default: "true",
+		Description: "Every request on the proxy token must name a person the server believes (from trusted_addresses, with the user header), or it is refused with 401; the token is never a principal itself, and on a public path it brings none. false serves such a request as the proxy token's own."},
 	{Path: "auth.proxy_identity.group_roles", Scope: settingschema.ScopeServer, Type: "map", Default: "{}", Example: "staff: [runbook-editor]",
 		Description: "Group name to the roles it grants. A person's permissions are the union of their groups' roles, clamped by the proxy token's own; no mapped group is a 403."},
 	{Path: "auth.reload_interval", Scope: settingschema.ScopeServer, Type: "duration", Default: "30s", Restart: true, Example: "30s",

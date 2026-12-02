@@ -180,6 +180,14 @@ type ProxyIdentitySpec struct {
 	// GroupsSeparator splits the groups header; "," when empty.
 	GroupsSeparator string              `yaml:"groups_separator,omitempty"`
 	GroupRoles      map[string][]string `yaml:"group_roles"`
+	// RequireUser refuses with 401 a request on a proxy token that names no
+	// person the server believes; nil is on (RequiresUser).
+	RequireUser *bool `yaml:"require_user,omitempty"`
+}
+
+// RequiresUser is require_user with its default: on unless set to false.
+func (p *ProxyIdentitySpec) RequiresUser() bool {
+	return p.RequireUser == nil || *p.RequireUser
 }
 
 // DefaultAuthReloadInterval is the poll of the config file for auth changes.
