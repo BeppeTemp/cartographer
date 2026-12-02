@@ -10,8 +10,8 @@ only the pages relevant to your task.
 | [getting-started.md](getting-started.md) | Zero-to-wiki tutorial: install, first KB, connect an agent, first session |
 | [faq.md](faq.md) | Questions about concurrent writes, `sync` and how Cartographer compares with an instruction file, Notion or Obsidian |
 | [agent-install.md](agent-install.md) | Command-by-command runbook for an agent to install Cartographer, mount a first KB, connect, and verify |
-| [mcp-clients.md](mcp-clients.md) | Using Meridian from a host with no Cartographer client side (Open WebUI, a gateway, an SDK agent loop): connect, tokens with an `id`, what the model receives, limits |
-| [deployment.md](deployment.md) | Deployment components, deployment scenarios (with the deployment film) and recipes (native, stdio, single VM, Kubernetes, several servers, the Helm chart), server configuration, health, backup/DR, upgrades, CI/CD and the Surveyor (a third role, with the Surveyor-at-work animation) |
+| [mcp-clients.md](mcp-clients.md) | Using Meridian from a host with no Cartographer client side (Open WebUI, a gateway, an SDK agent loop): connect, tokens with an `id`, what the model receives, a multi-user application with per-person identity, a runtime that approves every call, limits |
+| [deployment.md](deployment.md) | Deployment components, deployment scenarios (with the deployment film) and recipes (native, stdio, single VM, Kubernetes, several servers, the Helm chart), server configuration, health, backup/DR, upgrades, CI/CD, internal mirrors and the Surveyor (a third role, with the Surveyor-at-work animation) |
 | [surveyor-connectors.md](surveyor-connectors.md) | Writing a Surveyor connector as a plugin: exec, Starlark or MCP, `list` and its cursor, deletes, `fetch`, credentials, testing with `plugin test`, and what a connector cannot do (the KB has no per-concept ACL) |
 | [surveyor-recipes.md](surveyor-recipes.md) | Surveyor exec recipes: the `recipes.<name>` keys, protocol v2 (stdin request with a verb, JSON-lines listing, spec and check), failures, trust model, example script |
 | [configurator.md](configurator.md) | Compass (the multi-provider client) and service subcommands (`cartographer setup/agents/connect/disconnect/reconnect/status/sync/call/doctor/update/kb/service/…`): flags, generated files per provider, `.cartographer.yaml`, lockfile v2, installation |
@@ -22,7 +22,7 @@ only the pages relevant to your task.
 | [api.md](api.md) | The public read API for applications: the `/api/v1` prefix (never `/api/ui/v1`), the stable routes, what each tier promises, errors and the changes to the stable routes |
 | [hooks.md](hooks.md) | The hook protocol: HTTP webhooks at four points of the core (write veto, audit sink, secret resolver, identity), versioning, failure policy and breaker, request and response of each point with examples, and the JSON Schemas in `docs/schemas/hooks/` |
 | [plugins.md](plugins.md) | Plugins: a git repository or folder that adds clients, skills, subagents, hooks, commands and MCP tools; manifest, approval per version, the Starlark script model and its permissions, a worked example; the plugins film is at the top |
-| [use-cases.md](use-cases.md) | Executable patterns for runbooks, imports, source ingest, KB conformance, provider sharing and multi-KB separation |
+| [use-cases.md](use-cases.md) | Executable patterns for runbooks, imports, source ingest, KB conformance, binary originals, agent-kept feeds, IDs derived from an external key, provider sharing, multi-KB separation and confidential pages in a Map of their own |
 
 ## Internals & contributing
 

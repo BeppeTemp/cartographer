@@ -428,6 +428,38 @@ works with a read-only `$HOME`: it only reads the client configuration and the t
 client-side unless the provider reaches Cartographer through the command; no built-in provider does
 today.
 
+**From a script or a job.** `call --batch -` is the client for code that reads or writes a KB without an
+agent: no JSON-RPC, no `initialize`, no session header to handle, the token read from the client
+configuration, the scope and the author rule of the bridge. What it needs is a connected client, so a job
+runs `connect` once with a token of its own (§Headless hosts, CI and agent containers); the provider
+named there is the one every `call` names, and `connect` also writes that provider's files, which a job
+that runs no agent ignores. A hand-written `.cartographer.yaml` is not enough: the bridge reads the
+server's routed endpoint from the state `connect` records, and fails without it. The KB is the `kb`
+argument of each line, as on any routed connection, and a write is authored as the client's identity for the
+KB (`knowledge_bases.<kb>.identity`) or the git user of the folder; without either, as the KB's
+`git.identities`, else the token's `id`. Two shapes:
+
+```bash
+# one shot: todo.json is [{"id": ..., "hash": ...}]; one result line per request, in order
+jq -c '.[] | {tool: "concept_patch", id: .id, arguments: {kb: "kb-a", id: .id, if_match: .hash, frontmatter: {status: "done"}}}' todo.json \
+  | cartographer call --provider codex --batch - --output json > results.jsonl
+```
+
+```python
+# a long-running process: one bridge, a request written, its line read back
+p = subprocess.Popen(["cartographer", "call", "--provider", "codex", "--batch", "-", "--output", "json",
+                      "--timeout", "8h"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def call(tool, args, rid):
+    p.stdin.write(json.dumps({"tool": tool, "arguments": args, "id": rid}) + "\n"); p.stdin.flush()
+    return json.loads(p.stdout.readline())   # {"line", "id", "tool", "ok", "result" | "error"}
+```
+
+Results come back one line per request as soon as each is ready, so the second shape works as a
+coprocess; `--timeout` bounds the whole invocation (5 minutes by default), so a long-lived one sets it.
+With `--output json` a line's `result` is the raw MCP result: the tool's answer is the text of its
+`content`, JSON for the tools that answer JSON. A failing line does not stop the others: check `ok` on
+each and the exit code at the end.
+
 Existing configurations are untouched: the scope is per provider, absent means the historical global
 catalogue, and no upgrade changes it. Full rules, the project-local destination matrix, the
 repository-hygiene guarantees and the providers that cannot be scoped at all → `sync.md`
