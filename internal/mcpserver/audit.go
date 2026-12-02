@@ -300,6 +300,12 @@ func (s *Server) beginAuditCall(ctx context.Context, who auditWho, tool string, 
 // NEXT call's attempt-phase append fail in required mode — see
 // beginAuditCall and docs/deployment.md's readiness/recovery description.
 func (c auditCall) end(s *Server, outcome string, result ToolResult) {
+	c.endWith(s, outcome, result, resultBytes(result))
+}
+
+// endWith is end with the size of the answer given by the caller: an HTTP
+// read measures the body it wrote, not a tool result.
+func (c auditCall) endWith(s *Server, outcome string, result ToolResult, size int64) {
 	if !c.recorded {
 		return
 	}
@@ -314,7 +320,7 @@ func (c auditCall) end(s *Server, outcome string, result ToolResult) {
 		Tool: c.tool, ReadOnly: c.readOnly, Resources: withAuditResources(c.resources, result.AuditResources),
 		Phase: audit.PhaseCompletion, Outcome: outcome,
 		DurationMs: time.Since(c.start).Milliseconds(), CommitSHA: result.CommitSHA,
-		ResultBytes: resultBytes(result), PrincipalKind: c.who.kind, Via: c.who.via,
+		ResultBytes: size, PrincipalKind: c.who.kind, Via: c.who.via,
 	})
 }
 

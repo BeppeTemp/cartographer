@@ -679,6 +679,8 @@ amplification per session is measurable from the log without logging content.
 The field is hashed only when present, so events written before it verify
 unchanged. A write a `write_veto` hook judged adds the resources `hook` (its name) and `hook_verdict` (`deny`, `dry_run_deny` or `error`) to its pair; a veto is audited as an authorization denial (`unauthorized`). A `secret_resolve` or `service_get` that asked a `secret_resolver` hook adds `secret_resolver` (the hook names, sorted, comma-separated) to its completion event: never the key nor the value.
 
+The read routes of the HTTP APIs (`/api/ui/v1`, the Atlas, and `/api/v1`) are audited the same way (D2512): every request that reaches a route records one pair whose `tool` is the method and the route pattern (`GET /api/v1/kbs/{kb}/concept`), with `read_only` set, the KB of a KB-scoped route, the principal, `result_bytes` (the body before compression) and the outcome from the status (`success` below 400, `application_error` for 4xx, `internal_error` for 5xx). Its resources are only the query parameters `id`, `scope`, `kind` and `name` and the path variables other than `{kb}`; a free-text query, a cursor or a limit is never recorded. A request answered `404` before a route matches (unknown path, a KB the caller cannot see) records nothing. In `required` mode a read that cannot be recorded answers `503` before it runs, with or without a KB mounted. A read whose handler panics is recorded as `internal_error`. The Atlas polls, so an open tab adds a pair at every poll.
+
 A record also names the kind of the token behind the principal
 (`principal_kind`: `human`, `client` or `surveyor`; empty when the call has no
 principal) and, when a trusted proxy named a person, the id of the proxy token
