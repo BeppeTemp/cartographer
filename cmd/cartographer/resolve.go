@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/okf"
@@ -62,7 +63,8 @@ func cmdResolve(args []string) int {
 	}
 
 	if !okf.ValidPlaceholderKey(key) {
-		fmt.Fprintln(os.Stderr, "Error: key must be non-empty and hold no brace, backtick, pipe, control character or whitespace other than a space")
+		fmt.Fprintf(os.Stderr, "Error: %s is %s\n", strconv.Quote(rest[0]), okf.InvalidPlaceholderKeyReason())
+		fmt.Fprintln(os.Stderr, "To fix it: rename the key in the KB that cites it; `cartographer paths set` and `cartographer paths suggest` cannot resolve it.")
 		return 2
 	}
 
