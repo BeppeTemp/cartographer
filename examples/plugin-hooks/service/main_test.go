@@ -36,11 +36,13 @@ func newService(t *testing.T) (*service, *hooks.Registry) {
 	if err := os.WriteFile(filepath.Join(creds, "example-governance.token"), []byte(testToken+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The 2 s default timeout is for production; a loaded Windows shard
+	// exceeds it (#2509, #2515), so the test uses the maximum.
 	reg, err := hooks.NewRegistry([]hooks.Hook{
 		{Name: "example-governance/siem", Point: hooks.PointAuditSink, Plugin: "example-governance", URL: ts.URL + "/audit",
-			Credential: "example-governance.token", FailurePolicy: hooks.FailOpen},
+			Credential: "example-governance.token", FailurePolicy: hooks.FailOpen, Timeout: hooks.MaxTimeout},
 		{Name: "example-governance/vault", Point: hooks.PointSecretResolver, Plugin: "example-governance", URL: ts.URL + "/secret",
-			Credential: "example-governance.token", FailurePolicy: hooks.FailClosed},
+			Credential: "example-governance.token", FailurePolicy: hooks.FailClosed, Timeout: hooks.MaxTimeout},
 	}, hooks.Options{CredentialsDir: creds, Approved: func(p, _ string) bool { return p == "example-governance" }, Logf: func(string, ...any) {}})
 	if err != nil {
 		t.Fatal(err)
