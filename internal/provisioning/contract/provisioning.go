@@ -329,8 +329,13 @@ func WindowsReservedName(name string) bool {
 	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
 		return true
 	default:
-		if len(b) == 4 && (strings.HasPrefix(b, "COM") || strings.HasPrefix(b, "LPT")) && b[3] >= '0' && b[3] <= '9' {
-			return true
+		// COM1-COM9, LPT1-LPT9, and the superscript digits ¹ ² ³ Windows
+		// reserves as well (COM¹ ... LPT³).
+		if len(b) > 3 && (strings.HasPrefix(b, "COM") || strings.HasPrefix(b, "LPT")) {
+			switch b[3:] {
+			case "1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³":
+				return true
+			}
 		}
 	}
 	return false

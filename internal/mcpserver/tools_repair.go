@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/BeppeTemp/cartographer/internal/auth"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -836,6 +837,26 @@ func moveLegacySkill(k *kb.KB, from, to string) error {
 	fm, err := okf.ParseFrontmatter(fmRaw)
 	if err != nil {
 		return fmt.Errorf("%s/SKILL.md: %w", from, err)
+	}
+	// Every path the folder would have at its new name, as for any writer.
+	var renamed []string
+	if err := filepath.WalkDir(filepath.Dir(absFrom), func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil || d.IsDir() {
+			return werr
+		}
+		r, rerr := filepath.Rel(filepath.Dir(absFrom), p)
+		if rerr != nil {
+			return rerr
+		}
+		renamed = append(renamed, to+"/"+filepath.ToSlash(r))
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, r := range renamed {
+		if why := artifactPathRefusal(k, r); why != "" {
+			return fmt.Errorf("path not allowed: %s: %s", r, why)
+		}
 	}
 	newName := filepath.Base(to)
 	fm.Set("name", newName)

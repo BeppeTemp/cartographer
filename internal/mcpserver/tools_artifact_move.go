@@ -361,6 +361,11 @@ func planArtifactMove(src, dst *kb.KB, paths []string) (*artifactMovePlan, *Tool
 		}
 
 		u.isDir = info.IsDir()
+		// Every path the target would get, the files inside a moved skill or
+		// hook included, must be one a client and a Windows server can hold.
+		if why := artifactPathRefusal(dst, u.rel); why != "" {
+			return refuse("%s: path not allowed: %s", u.rel, why)
+		}
 		switch {
 		case u.isDir && (u.info.Kind == "skill" || u.info.Kind == "hook"):
 			// The folder moves whole into a KB that commits it: a hidden entry
@@ -398,6 +403,14 @@ func planArtifactMove(src, dst *kb.KB, paths []string) (*artifactMovePlan, *Tool
 			}
 		default:
 			return refuse("%s is not the kind of file or directory a %s is", u.rel, u.info.Kind)
+		}
+		for _, f := range u.files {
+			if f.rel == "" {
+				continue
+			}
+			if why := artifactPathRefusal(dst, u.rel+"/"+f.rel); why != "" {
+				return refuse("%s/%s: path not allowed: %s", u.rel, f.rel, why)
+			}
 		}
 		callFiles += len(u.files)
 		for _, f := range u.files {
