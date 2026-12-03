@@ -283,7 +283,13 @@ func AntigravityToolWarnings(fm *okf.Frontmatter) []string {
 			return
 		}
 		seen[name] = true
-		out = append(out, fmt.Sprintf("providers.antigravity.tools includes %q, which is not an active Antigravity tool name and can fail or hang subagent startup; use %q instead (Cartographer copies providers.antigravity verbatim)", name, repl))
+		msg := fmt.Sprintf("providers.antigravity.tools includes %q, which is not an active Antigravity tool name and can fail or hang subagent startup; use %q instead (Cartographer copies providers.antigravity verbatim)", name, repl)
+		if name == "Grep" || name == "Glob" {
+			// Antigravity documents no read-only search tool: run_command is the
+			// closest name, but it grants shell execution.
+			msg += fmt.Sprintf("; note that `run_command` runs shell commands (bounded by `commandExecutionPolicy`), so drop %q to keep the agent read-only", name)
+		}
+		out = append(out, msg)
 	}
 	for _, f := range fields {
 		if f.Key != "tools" || f.Value == nil {

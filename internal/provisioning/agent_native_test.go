@@ -259,6 +259,12 @@ func TestAntigravityToolWarnings(t *testing.T) {
 		if !strings.Contains(w[i], `"`+pair[0]+`"`) || !strings.Contains(w[i], `"`+pair[1]+`"`) {
 			t.Errorf("warning[%d] = %q, want %q -> %q", i, w[i], pair[0], pair[1])
 		}
+		// Only Grep and Glob map to run_command for lack of a read-only search
+		// tool: their warning must say that it grants shell execution.
+		shellNote := strings.Contains(w[i], "runs shell commands") && strings.Contains(w[i], "commandExecutionPolicy") && strings.Contains(w[i], "read-only")
+		if wantNote := pair[0] == "Grep" || pair[0] == "Glob"; shellNote != wantNote {
+			t.Errorf("warning[%d] = %q: shell-execution note present = %v, want %v", i, w[i], shellNote, wantNote)
+		}
 	}
 	// Comma-separated scalar (pasted from Claude Code frontmatter) and single scalar.
 	wScalar := contract.AntigravityToolWarnings(parse("providers:\n  antigravity:\n    tools: Read, Grep, read_file\n"))

@@ -483,8 +483,10 @@ project hook.UserPromptSubmit absent
 
 ## antigravity
 
-- **Aligned with**: CLI `agy` `1.5.8` — 2026-11-13, global and project
-  capabilities probed (`antigravity-cli-home`); `1.4.0` — 2026-11-06, MCP tool
+- **Aligned with**: CLI `agy` `1.5.22` — 2026-12-02, agent `tools` and
+  `commandExecutionPolicy` re-probed (see the bullet below); `1.5.8` —
+  2026-11-13, global and project capabilities probed (`antigravity-cli-home`);
+  `1.4.0` — 2026-11-06, MCP tool
   visibility: per-tool `_meta["antigravity/alwaysLoad"]` (since 1.3.3);
   `enabledTools`/`disabledTools` in `mcp_config.json`; `1.3.2` — 2026-10-09,
   probed (#478, #639). App `2.19.1` — 2026-10-01 (documentary review; the app
