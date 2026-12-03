@@ -65,7 +65,7 @@ func TestNonPortableSegment_AgreesWithTheClient(t *testing.T) {
 	// Characters Windows forbids in a file name (#2530): refused by the server on
 	// every OS; the client does not check them, as a file already written
 	// elsewhere must keep syncing.
-	for _, c := range []string{"<", ">", "|", `"`, "*", "?", "\x01", "\x1f", "\x7f", "\u0085"} {
+	for _, c := range []string{"<", ">", "|", `"`, "*", "?", `\`, "\x01", "\x1f", "\x7f", "\u0085"} {
 		p := "skills/a/references/a" + c + "b.md"
 		if seg, _ := nonPortableSegment(p); seg != "a"+c+"b.md" {
 			t.Errorf("nonPortableSegment(%q) = %q, want the segment refused", p, seg)
@@ -308,35 +308,109 @@ func TestArtifactMove_PastWindowsMaxPathIsRefused(t *testing.T) {
 // The kb_repair skill rename refuses a file name inside the skill that Windows
 // cannot hold, and leaves the skill where it was (#2498).
 func TestRepairLegacySkillName_NonPortableFileIsRefused(t *testing.T) {
-	// D214: as above, the skill holds references/aux.md, a name Windows cannot hold.
+	// D214: as above, the skill holds references/aux.md or a backslash file, names
+	// Windows cannot hold (a backslash is a path separator there).
 	if runtime.GOOS == "windows" {
-		t.Skip("the skill holds a device-name file (aux.md), which a Windows file system cannot hold: the case runs on the other OSes")
+		t.Skip("the skill holds a device-name or backslash file, which a Windows file system cannot hold: the case runs on the other OSes")
+	}
+	for _, name := range []string{"aux.md", `a\b.md`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			k, s := repairKB(t, 0)
+			writeKBSkill(t, k, "kb-create", legacySkillText)
+			abs := filepath.Join(k.Root, "skills", "kb-create", "references", name)
+			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(abs, []byte("x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := k.CommitOpAs("test: reference", "", ""); err != nil {
+				t.Fatal(err)
+			}
+			before := commitCount(t, k)
+			out := repairApply(t, s, "legacy_skill_name")
+			if out["applied"].(float64) != 0 || commitCount(t, k) != before {
+				t.Fatalf("the rename must not apply: %v", out)
+			}
+			if !strings.Contains(fmt.Sprint(out), name) {
+				t.Errorf("the refusal does not name %s: %v", name, out)
+			}
+			if _, err := os.Stat(abs); err != nil {
+				t.Errorf("the skill was touched: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(k.Root, "skills", "cartographer-kb-create")); !os.IsNotExist(err) {
+				t.Errorf("the new directory exists: %v", err)
+			}
+		})
+	}
+}
+
+// A backslash is refused in an artifact_write path and in an artifact_move
+// destination, naming the segment and why (#2539); a control character is
+// named with its code point and the git remedy on every artifact tool, and a
+// file that holds one already in the git is still refused by read and delete.
+func artifactCall(t *testing.T, s *Server, tool string, args map[string]any) string {
+	t.Helper()
+	b, _ := json.Marshal(args)
+	res := s.callTool(authLocalContext(), tool, b)
+	if !res.IsError {
+		t.Errorf("%s %v: accepted", tool, args)
+	}
+	return xferText(res)
+}
+
+// A write refused before the disk needs no file: it runs on every OS.
+func TestArtifactWrite_BackslashIsRefused(t *testing.T) {
+	t.Parallel()
+	f := newTransferFixture(t)
+	text := artifactCall(t, f.srvA, "artifact_write", map[string]any{"path": `skills/a/references/a\b.md`, "content": "x\n"})
+	if !strings.Contains(text, "path not allowed") {
+		t.Errorf("artifact_write backslash: %s", text)
+	}
+	// Windows reads the backslash as a separator and refuses the non-canonical path first.
+	if runtime.GOOS != "windows" && !strings.Contains(text, `the segment "a\\b.md" holds the character "\", which Windows reads as a path separator`) {
+		t.Errorf("artifact_write backslash: %s", text)
+	}
+	if _, err := os.Lstat(filepath.Join(f.a.Root, "skills", "a")); !os.IsNotExist(err) {
+		t.Errorf("the refused write reached the disk: %v", err)
+	}
+}
+
+// The control-character remedy depends on the operation: a path to create is
+// renamed, a file already in the git is removed or renamed with git.
+func TestArtifactBackslashAndControlCharacterMessages(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture holds a control-character file name, which a Windows file system cannot hold")
 	}
 	t.Parallel()
-	k, s := repairKB(t, 0)
-	writeKBSkill(t, k, "kb-create", legacySkillText)
-	abs := filepath.Join(k.Root, "skills", "kb-create", "references", "aux.md")
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-		t.Fatal(err)
+	f := newTransferFixture(t)
+	call := func(tool string, args map[string]any) string { return artifactCall(t, f.srvA, tool, args) }
+
+	// The destination of artifact_move: a file name holding a backslash, valid
+	// on this OS, is committed in the source and refused for the target.
+	amWriteBytes(t, f.a, "skills/bs/SKILL.md", []byte("---\nname: bs\ndescription: A skill.\n---\nx\n"), 0o644)
+	amWriteBytes(t, f.a, `skills/bs/references/a\b.md`, []byte("x\n"), 0o644)
+	xferCommit(t, f.a)
+	if text := call("artifact_move", map[string]any{"target_kb": "kb-b", "reason": "test", "paths": []string{"skills/bs"}}); !strings.Contains(text, "path not allowed") || !strings.Contains(text, `"a\\b.md"`) || !strings.Contains(text, "path separator") {
+		t.Errorf("artifact_move backslash: %s", text)
 	}
-	if err := os.WriteFile(abs, []byte("x\n"), 0o644); err != nil {
-		t.Fatal(err)
+
+	// A control character: named, with the remedy, on every tool.
+	cc := "skills/a/references/a\x01b.md"
+	base := []string{"path not allowed", `the segment "a\x01b.md" holds the control character U+0001`}
+	check := func(tool, text, remedy string) {
+		for _, w := range append(base, remedy) {
+			if !strings.Contains(text, w) {
+				t.Errorf("%s: %q missing from: %s", tool, w, text)
+			}
+		}
 	}
-	if _, err := k.CommitOpAs("test: reference", "", ""); err != nil {
-		t.Fatal(err)
-	}
-	before := commitCount(t, k)
-	out := repairApply(t, s, "legacy_skill_name")
-	if out["applied"].(float64) != 0 || commitCount(t, k) != before {
-		t.Fatalf("the rename must not apply: %v", out)
-	}
-	if !strings.Contains(fmt.Sprint(out), "aux.md") {
-		t.Errorf("the refusal does not name aux.md: %v", out)
-	}
-	if _, err := os.Stat(abs); err != nil {
-		t.Errorf("the skill was touched: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(k.Root, "skills", "cartographer-kb-create")); !os.IsNotExist(err) {
-		t.Errorf("the new directory exists: %v", err)
-	}
+	const gitRemedy, nameRemedy = "with git in the KB's repository", "choose another name"
+	check("artifact_write", call("artifact_write", map[string]any{"path": cc, "content": "x\n"}), nameRemedy)
+	// A file already in the git (written on another OS) is refused too.
+	amWriteBytes(t, f.a, cc, []byte("x\n"), 0o644)
+	xferCommit(t, f.a)
+	check("artifact_read", call("artifact_read", map[string]any{"path": cc}), gitRemedy)
+	check("artifact_delete", call("artifact_delete", map[string]any{"path": cc}), gitRemedy)
 }
