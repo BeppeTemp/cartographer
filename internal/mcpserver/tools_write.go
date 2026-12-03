@@ -83,9 +83,14 @@ func toolConceptWrite(k *kb.KB, sim *similarFinder, facts *factFinder) Tool {
 
 			isNew := conceptIsNew(k, params.ID)
 			// index_entry is creation only, as in concept_new (D714, D1099):
-			// refused before anything is written.
+			// refused before anything is written. An id that cannot be read
+			// (non-canonical) is not "an existing concept": the write below
+			// answers with its invalid-id error, as it does without index_entry.
 			var indexPlan pendingIndexEntry
 			if params.IndexEntry {
+				if _, rerr := k.ReadConcept(okf.ConceptID(params.ID)); rerr != nil && !errors.Is(rerr, okf.ErrNotFound) {
+					return errorResult(fmt.Sprintf("concept_write %q: %v", params.ID, relPathErr(rerr, k.Root))), nil
+				}
 				if !isNew || params.IfMatch != "" {
 					return errorResult(fmt.Sprintf("concept_write %q: 'index_entry' applies only to a creation", params.ID)), nil
 				}
@@ -681,6 +686,13 @@ func toolConceptPatch(k *kb.KB, facts *factFinder) Tool {
 				return errorResult(fmt.Sprintf("concept_patch %q: %v", params.ID, relPathErr(err, k.Root))), nil
 			}
 
+			// The hash is compared before any edit is matched: a concept that
+			// changed since if_match is a stale_write (re-read it), not an
+			// old_string_not_found against content the caller never saw.
+			if data.ContentHash != params.IfMatch {
+				return errorResult("stale_write: " + okf.ErrStaleWrite.Error() + staleConceptSuffix(ctx, k, params.ID)), nil
+			}
+
 			// Apply every edit in memory first (sequentially, each seeing the
 			// previous edit's result): nothing is written until all edits
 			// succeed, so a failure mid-batch leaves the concept untouched.
@@ -843,9 +855,14 @@ func toolIndexPatch(k *kb.KB) Tool {
 				return errorResult("'old_string' is required"), nil
 			}
 
-			content, _, err := k.IndexHash(params.Path)
+			content, curHash, err := k.IndexHash(params.Path)
 			if err != nil {
 				return errorResult(fmt.Sprintf("index_patch %q: %v", params.Path, relPathErr(err, k.Root))), nil
+			}
+			// Compared before any edit is matched, as in concept_patch (#2532);
+			// PatchIndex still checks it under the lock.
+			if curHash != params.IfMatch {
+				return errorResult("stale_write: " + okf.ErrStaleWrite.Error() + staleIndexSuffix(k, params.Path)), nil
 			}
 			original := content
 
