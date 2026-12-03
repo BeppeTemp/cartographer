@@ -511,6 +511,24 @@ func ContentHashDirOS(dirPath string) (string, error) {
 // files. It is the counterpart of ContentHashDir and includes paths and modes.
 func ContentHashFiles(files []contract.ArtifactFile) string { return contract.HashArtifactFiles(files) }
 
+// shellSafeKBName is the KB name rule (kb.ValidMountName, a package this one
+// does not link): only such a name is a bare shell word in a suggested command.
+var shellSafeKBName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// keyIDPattern is what a genuine key ID looks like: a SHA-256, lowercase hex.
+var keyIDPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// printableKeyID returns the server-sent key ID as is when it is 64 lowercase
+// hexadecimal characters, else quoted and escaped: the message sits beside a
+// command meant to be pasted, and the ID is not trusted text.
+func printableKeyID(id string) string {
+	if keyIDPattern.MatchString(id) {
+		return id
+	}
+	// %q leaves a backtick as is: escape it too, the message holds a code span.
+	return strings.ReplaceAll(fmt.Sprintf("%q", id), "`", `\x60`)
+}
+
 // VerifyArtifactSignature verifies a KB artifact against the pinned key matching
 // its signature key ID. A missing signature is deliberately unsigned, not an error.
 func VerifyArtifactSignature(a contract.Artifact, keys map[string]ed25519.PublicKey) error {
@@ -522,7 +540,16 @@ func VerifyArtifactSignature(a contract.Artifact, keys map[string]ed25519.Public
 	}
 	key, ok := keys[a.Signature.KeyID]
 	if !ok {
-		return fmt.Errorf("provisioning: unknown signing key for KB %q (key ID %s): %w", strings.TrimPrefix(a.Source, "kb:"), a.Signature.KeyID, ErrSignature)
+		// The key ID is a SHA-256 of the public key, which --pin-key does not
+		// take: the message says so and names the flag that fixes it (#2497).
+		// The name comes from the server and the command is meant to be pasted.
+		// It names a provider: with none, connect targets every detected agent.
+		kbName := strings.TrimPrefix(a.Source, "kb:")
+		pinName := kbName
+		if !shellSafeKBName.MatchString(pinName) {
+			pinName = "<kb>"
+		}
+		return fmt.Errorf("provisioning: unknown signing key for KB %q (key ID %s, the SHA-256 of the signer's public key, not the key itself): pin the KB's Ed25519 public key, 64 hexadecimal characters from the KB's operator, with `cartographer connect <provider> --pin-key %s=<public key>`, naming an agent already connected as <provider> (with none named, connect targets every detected agent): %w", kbName, printableKeyID(a.Signature.KeyID), pinName, ErrSignature)
 	}
 	if err := artifactsig.Verify(key, artifactsig.Identity{Source: a.Source, Kind: a.Kind, Name: a.Name, Version: a.Version, ContentHash: a.ContentHash}, a.Signature); err != nil {
 		return fmt.Errorf("provisioning: verify %s/%s: %w: %w", a.Kind, a.Name, err, ErrSignature)

@@ -23,7 +23,7 @@ Diagnostics. `cartographer version` and `cartographer --version` are aliases;
 the help of root, `paths`, `kb`, `client` and `workspace` (`help`, `-h` or
 `--help` as the only argument) and of `service` (`-h` or `--help` only) writes to
 stdout and exits 0, with no client config needed; `-h`/`--help` anywhere in the arguments of
-`agents`, `status`, `approve`, `config`, `mcp`, `update`, `client`, `workspace` and
+`agents`, `status`, `approve`, `config`, `mcp`, `update`, `client`, `workspace`, `resolve` and
 `service sync-timer` does the same, and no subcommand, at any depth (`surveyor`, `surveyor source test`, `kb secrets`, every `plugin <sub>`, `docs export`), answers help with an `Error:` line or exit 2 (`TestEveryCommandHelpIsASuccess` walks the tree from the usage text); no argument outside a terminal
 prints the usage on stdout and exits 0, and an unknown subcommand fails on
 stderr with exit 2.
@@ -567,7 +567,12 @@ error that names both fixes. Nothing upgrades `http` to `https` by itself.
 `knowledge_bases.<kb>.signing_keys` in `.cartographer.yaml` stores public-key pins per KB. Pins are
 operator-supplied and are never learned from `sync_pull`; multiple pins permit
 key rotation. Pin the new key, switch the Meridian signer, then remove the old
-pin after all clients have synchronized.
+pin after all clients have synchronized. An artifact signed by a key that no pin of its KB matches (none pinned, or
+a signer switched before its key was pinned) fails the sync with `unknown signing key for KB "<kb>" (key ID <id>, …)`
+and the command that fixes it, `cartographer connect <provider> --pin-key <kb>=<public key>`: `<provider>` is an agent
+already connected (with none named, `connect` targets every detected agent), and `<kb>` is filled in only when the name
+the server sent holds only letters, digits, `-` and `_`. The key ID is the SHA-256 of the public key, not what
+`--pin-key` takes, which is the 64-hexadecimal-character Ed25519 public key from the KB's operator.
 
 If no provider is detected and no explicit name is passed, the command exits with an error
 (exit 1) without writing anything.
@@ -910,6 +915,20 @@ same convention `status` uses. An unreachable server is one `warning` finding, n
 The bootstrap hook and the scheduled timer deliberately do **not** run it: it is an operator command,
 and running every check on every session start is exactly the background cost D60 avoided by keeping
 the bootstrap script silent and deterministic.
+
+### `cartographer audit verify|export --log <path> [--archive <dir>] [--public-key <hex> [--signed-since <RFC3339>]] [--out <path>]`
+
+The operator commands of the server's audit log, offline: they read the files and never call a running server. `verify` checks the hash chain across the active log, the archived segments and the signed checkpoint index; `export` writes the verified entries as JSON for a reviewer, to `--out` or stdout, and refuses a chain it cannot verify. The flags, shared by both:
+
+| Flag | Meaning |
+|---|---|
+| `--log <path>` | The active audit log (required) |
+| `--archive <dir>` | The directory of the rotated segments and of `checkpoints.json`, when the server's `audit.archive_dir` moved it; empty is the default, `audit-archive` beside `--log` |
+| `--public-key <hex>` | The Ed25519 public key of the log; with it the entries must be signed from a start (a signing-required checkpoint, the first signed entry, or `--signed-since`) |
+| `--signed-since <RFC3339>` | The time from which every entry must be signed; needs `--public-key` |
+| `--out <path>` | `export` only: the output file (default stdout) |
+
+Exit codes: `0` verified, `1` chain broken, unreadable or a signature wrong, `2` bad usage, `3` chain intact with attempts that never completed. What each code means and how rotation, retention and the checkpoint index keep the chain checkable is in [transport-auth.md](transport-auth.md) §Operational audit.
 
 ### `cartographer kb rename <old> <new> [--data <dir>] [--config <path>] [--local] [--restart]`
 
@@ -1293,6 +1312,7 @@ Exit code: `0` resolved (path on stdout), `1` not resolved (no `paths:` entry or
 found under `placeholders.search_roots`, or an ambiguous key across several distinct remotes — error message on
 stderr with the full form to use), `2` usage error (missing argument, not in the
 `repo:...`/`path:...` form, or a key outside the placeholder key grammar, [D2489](decisions/D2489-placeholder-key-grammar.md)).
+`resolve -h` (or `--help`, anywhere in the arguments) prints the argument's syntax, the resolution order and these exit codes on stdout and exits `0`.
 
 ### `cartographer config [--json] [--all]`
 
@@ -1343,7 +1363,13 @@ cartographer paths --help                   # the usage above, on stdout, exit 0
 - `set` writes `paths:` in `.cartographer.yaml` (`clientconfig.Save`: other keys survive). The key is
   accepted with or without its `repo:`/`path:` prefix and stored **without** it, which is how
   resolution looks it up — one map serves both kinds, `paths:` being checked before the repo cache
-  and scan. A path that is absolute or starts with `~` is stored as written (`~` kept, expanded at resolution time); any other (`.`, `../dotfiles`) is made absolute against the current directory first, because the sync that resolves it runs from a hook or the timer in another directory. The command prints the path it registered. A path that does
+  and scan: the entry stored for `kubeconfig` resolves the `repo:` and the `path:` placeholder of that name alike, whichever
+  prefix was typed. The prefix only picks the checks below (a `repo:` path should be a git clone; an unprefixed key takes the
+  kind the lockfile knows it under, if one) and which ignore `set` lifts. An argument that starts with neither prefix is the
+  key, whole: `foo:bar` is the name `foo:bar`, not a kind `foo`, and matches the placeholders of either kind whose key is
+  `foo:bar`; `set` adds a line on stdout saying so (`note: foo:bar has no repo: or path: prefix: …`), the exit code unchanged.
+  A key is a literal name, not a path: `path:x/../y` is stored as `x/../y`, never normalized, and matches only a placeholder
+  that spells it the same way. `paths set -h` says the same. A path that is absolute or starts with `~` is stored as written (`~` kept, expanded at resolution time); any other (`.`, `../dotfiles`) is made absolute against the current directory first, because the sync that resolves it runs from a hook or the timer in another directory. The command prints the path it registered. A path that does
   not exist is recorded anyway with a warning (you may be about to clone it); for a `repo:` key, a
   path that is not a git clone is a warning too, never an error.
 - `ignore` marks a key as deliberately absent on this machine (D282), for a work repo on a personal

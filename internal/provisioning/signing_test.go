@@ -117,6 +117,35 @@ func TestVerifiedManifest_SignatureFailuresWrapErrSignature(t *testing.T) {
 	if !errors.Is(err, provisioning.ErrSignature) || !strings.Contains(err.Error(), `KB "kb-a"`) {
 		t.Errorf("wrong pin error = %v, want ErrSignature naming the KB", err)
 	}
+	// #2497: a signed KB with no pin, or none matching, names the flag that pins
+	// the key and says the key ID printed is not what that flag takes.
+	for _, pins := range []map[string][]ed25519.PublicKey{nil, {"kb-a": {pubB}}} {
+		_, err = provisioning.VerifiedManifest(m, pins)
+		if !errors.Is(err, provisioning.ErrSignature) {
+			t.Fatalf("pins %v: error = %v, want ErrSignature", pins, err)
+		}
+		for _, want := range []string{"unknown signing key", "key ID " + sig.KeyID, "not the key itself", "`cartographer connect <provider> --pin-key kb-a=<public key>`", "an agent already connected"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("pins %v: error %q lacks %q", pins, err, want)
+			}
+		}
+	}
+	// The key ID is the server's: a hostile one is quoted, never raw (#2497).
+	hostile := "k\n`rm -rf`\x1b[31m"
+	m.Artifacts[0].Signature.KeyID = hostile
+	_, err = provisioning.VerifiedManifest(m, nil)
+	if !errors.Is(err, provisioning.ErrSignature) {
+		t.Fatalf("hostile key ID: error = %v, want ErrSignature", err)
+	}
+	if !strings.Contains(err.Error(), `key ID "k\n\x60rm -rf\x60\x1b[31m"`) {
+		t.Errorf("key ID not quoted and escaped: %q", err)
+	}
+	for _, raw := range []string{"\n", "\x1b", "`rm"} {
+		if strings.Contains(err.Error(), raw) {
+			t.Errorf("error holds %q raw: %q", raw, err)
+		}
+	}
+	m.Artifacts[0].Signature.KeyID = sig.KeyID
 	// Flip a bit of the decoded signature: overwriting the last characters with
 	// a fixed value is a no-op whenever the signature already ends that way.
 	raw, err := base64.RawStdEncoding.DecodeString(sig.Value)
@@ -127,5 +156,20 @@ func TestVerifiedManifest_SignatureFailuresWrapErrSignature(t *testing.T) {
 	sig.Value = base64.RawStdEncoding.EncodeToString(raw)
 	if _, err := provisioning.VerifiedManifest(m, map[string][]ed25519.PublicKey{"kb-a": {pubA}}); !errors.Is(err, provisioning.ErrSignature) {
 		t.Errorf("tampered signature error = %v, want ErrSignature", err)
+	}
+}
+
+// #2497: the KB name comes from the server, so one that is not a bare shell word
+// never enters the command the error suggests pasting.
+func TestUnknownSigningKeyCommandOmitsUnsafeKBName(t *testing.T) {
+	for _, name := range []string{"kb-a; echo x", "kb a", "$(echo x)", "`echo x`", "kb-a|x", "kb-a\n", ""} {
+		a := contract.Artifact{Kind: "skill", Name: "s", Source: "kb:" + name, Signature: &artifactsig.Signature{KeyID: "id"}}
+		err := provisioning.VerifyArtifactSignature(a, nil)
+		if !errors.Is(err, provisioning.ErrSignature) {
+			t.Fatalf("name %q: error = %v, want ErrSignature", name, err)
+		}
+		if want := "`cartographer connect <provider> --pin-key <kb>=<public key>`"; !strings.Contains(err.Error(), want) {
+			t.Errorf("name %q: error %q lacks %q", name, err, want)
+		}
 	}
 }
