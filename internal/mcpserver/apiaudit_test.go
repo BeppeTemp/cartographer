@@ -1,9 +1,11 @@
 package mcpserver
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/audit"
@@ -176,5 +178,85 @@ func TestAPIAudit_PanicIsRecordedAsInternalError(t *testing.T) {
 	got := auditEntries(t, path)
 	if len(got) != 2 || got[1].Phase != audit.PhaseCompletion || got[1].Outcome != audit.OutcomeInternalErr {
 		t.Fatalf("entries %+v, want a completion with internal_error", got)
+	}
+}
+
+// The Atlas polls, and its reads are audited (D2512): the audit route shows
+// tool calls by default, whatever the number of reads after them, and the
+// reads only with api=1.
+func TestUIAudit_APIReadsOnlyWithParameter(t *testing.T) {
+	t.Parallel()
+	l, err := audit.OpenWithOptions(filepath.Join(t.TempDir(), "audit.jsonl"), audit.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	k := uiFixtureKB(t, "docs")
+	ts := auth.NewScopedTokenStore([]auth.ScopedToken{{Principal: "boss", Token: "admin", Policy: auth.Policy{Admin: true}}})
+	multi := NewMultiKBServer("test")
+	multi.MountKB("docs", func(s *Server) {
+		RegisterKBTools(s, k, Deps{})
+		s.SetAuditLog(l)
+		s.SetKBName("docs")
+	})
+	multi.EnableWeb(nil)
+	h := ts.Middleware(multi.Handler())
+
+	var recWith func(i int, kbName, tool string, readOnly bool, outcome string)
+	rec := func(i int, kbName, tool string) {
+		t.Helper()
+		recWith(i, kbName, tool, tool != "concept_read", audit.OutcomeSuccess)
+	}
+	recWith = func(i int, kbName, tool string, readOnly bool, outcome string) {
+		t.Helper()
+		_, err := l.AppendEvent(audit.Entry{
+			RequestID: fmt.Sprintf("r%d", i), Phase: audit.PhaseCompletion, Outcome: outcome,
+			Tool: tool, KB: kbName, PrincipalID: "someone", ReadOnly: readOnly,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const calls, reads = 10, 150
+	for i := 0; i < calls; i++ {
+		rec(i, "docs", "concept_read")
+	}
+	for i := 0; i < reads; i++ {
+		rec(1000+i, "docs", "GET /api/ui/v1/kbs/{kb}/revision")
+	}
+	rec(5000, "", "GET /api/ui/v1/whoami")
+	rec(5001, "", "HEAD /api/ui/v1/kbs")
+	// An unknown tool call keeps the client's name and is not read-only: a
+	// "GET x" name must not hide it. A failed API read shows too.
+	recWith(6000, "docs", "GET x", false, audit.OutcomeUnknownTool)
+	recWith(6001, "docs", "GET /api/ui/v1/kbs/{kb}/concept", true, audit.OutcomeApplicationErr)
+
+	count := func(url string) (tools, apiReads int) {
+		t.Helper()
+		for _, raw := range decodeUI(t, getUI(t, h, url, "admin"))["entries"].([]interface{}) {
+			tool := raw.(map[string]interface{})["tool"].(string)
+			if strings.HasPrefix(tool, "GET ") || strings.HasPrefix(tool, "HEAD ") {
+				apiReads++
+			} else {
+				tools++
+			}
+		}
+		return
+	}
+	// By name the spoofed "GET x" and the failed read count as API rows, but
+	// both must stay visible by default; no routine read does.
+	if tools, reads := count(UIAPIPrefix + "/kbs/docs/audit"); tools != calls || reads != 2 {
+		t.Fatalf("default audit = %d tool calls, %d API reads; want %d, 2", tools, reads, calls)
+	}
+	seen := map[string]bool{}
+	for _, raw := range decodeUI(t, getUI(t, h, UIAPIPrefix+"/kbs/docs/audit", "admin"))["entries"].([]interface{}) {
+		e := raw.(map[string]interface{})
+		seen[e["tool"].(string)+"/"+e["outcome"].(string)] = true
+	}
+	if !seen["GET x/unknown_tool"] || !seen["GET /api/ui/v1/kbs/{kb}/concept/application_error"] || seen["GET /api/ui/v1/kbs/{kb}/revision/success"] {
+		t.Fatalf("default audit rows = %v", seen)
+	}
+	if tools, got := count(UIAPIPrefix + "/kbs/docs/audit?api=1"); tools+got != 100 || got == 0 {
+		t.Fatalf("api=1 audit = %d tool calls, %d API reads; want 100 rows with API reads", tools, got)
 	}
 }

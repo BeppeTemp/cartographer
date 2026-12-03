@@ -808,8 +808,21 @@ func uiConflicts(w http.ResponseWriter, r *http.Request, srv *Server) {
 	uiRelay(w, "conflicts", res, err)
 }
 
-// GET /kbs/{kb}/audit?limit= — the newest audit entries for this KB, newest
-// first. The log names every principal that called a tool, so it is for an
+// isRoutineAPIRead reports whether an audit record is the routine trace of an
+// HTTP API read (D2512): an attempt, or a successful completion, of a tool
+// that is a method and a route. The record must be read-only too: an API read
+// is recorded so, while an unknown tool call carries the client's name with
+// read_only false, so a client cannot hide behind a "GET x" name. A failed
+// read (refused, 4xx, 5xx) is not routine and always shows.
+func isRoutineAPIRead(e audit.Entry) bool {
+	if !e.ReadOnly || !(strings.HasPrefix(e.Tool, "GET ") || strings.HasPrefix(e.Tool, "HEAD ")) {
+		return false
+	}
+	return e.Phase != audit.PhaseCompletion || e.Outcome == audit.OutcomeSuccess
+}
+
+// GET /kbs/{kb}/audit?limit=&api= — the newest audit entries for this KB, newest
+// first, tool calls only unless api=1 adds the API reads. The log names every principal that called a tool, so it is for an
 // admin only; a KB without an audit sink answers enabled: false.
 func uiAudit(w http.ResponseWriter, r *http.Request, name string, srv *Server) {
 	if uiBadLimit(w, r) {
@@ -829,7 +842,17 @@ func uiAudit(w http.ResponseWriter, r *http.Request, name string, srv *Server) {
 	limit := uiLimit(r, 100, uiAuditMaxLimit)
 	// The sink can be shared by every KB: the filter goes into the backward
 	// read, so a quiet KB still gets a full page and nothing past it is parsed.
-	all, err := l.TailFunc(limit, func(e audit.Entry) bool { return e.KB == "" || e.KB == name })
+	// The API's own reads (a tool "GET /route", D2512) are recorded in the
+	// same log and the Atlas polls: left in, they push the tool calls out of
+	// the page within minutes. Their routine records show only with api=1
+	// (the failed ones always show), and the limit counts after this filter.
+	withAPI := r.URL.Query().Get("api") == "1"
+	all, err := l.TailFunc(limit, func(e audit.Entry) bool {
+		if !withAPI && isRoutineAPIRead(e) {
+			return false
+		}
+		return e.KB == "" || e.KB == name
+	})
 	if err != nil {
 		writeUIInternal(w, "audit: tail", err)
 		return
