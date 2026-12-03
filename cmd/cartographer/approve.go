@@ -321,7 +321,7 @@ func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.M
 				fmt.Fprintf(w, "secret_target: %s -> %s\n", escapeControl(k), escapeControl(targets[k]))
 			}
 		}
-		printApprovalDiff(w, prev, a.ContentHash, files[0].Content)
+		printApprovalDiff(w, prev, a.ContentHash, files[0].Content, targets)
 		return nil
 	}
 	if err != nil {

@@ -333,3 +333,37 @@ func TestApprovalPreviewShowsSecretTargets(t *testing.T) {
 		t.Errorf("a hook has no secret targets: %v %v", got, err)
 	}
 }
+
+// Only the target of a ${secret:} reference moves: the descriptor text and its
+// hash are the same, and the preview must not say "unchanged" (#2502).
+func TestCmdApprove_MCPReapprovalShowsAMovedSecretTarget(t *testing.T) {
+	approveFixture(t, false)
+	desc := `{"type":"stdio","command":"srv","env":{"K":"${secret:ops/svc#TOKEN}"}}`
+	a := contract.Artifact{Kind: "mcp", Name: "tools", Source: "kb:kb-a", ContentHash: "abcdef0123456789", Files: []contract.ArtifactFile{{Path: "tools.json", Content: []byte(desc)}}}
+	approveManifest = func(*clientconfig.Config, string) (contract.Manifest, error) {
+		return contract.Manifest{Revision: "r", Artifacts: []contract.Artifact{a}}, nil
+	}
+	target := "secrets/a.sops.yaml#/token"
+	old := approvalSecretTargets
+	t.Cleanup(func() { approvalSecretTargets = old })
+	approvalSecretTargets = func(contract.Artifact) (map[string]string, error) {
+		return map[string]string{"ops/svc#TOKEN": target}, nil
+	}
+	run := func() string {
+		var code int
+		out := withStdout(t, func() { code = cmdApprove([]string{"mcp", "tools", "--kb", "kb-a", "--yes"}) })
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+		return out
+	}
+	run()
+	if out := run(); !strings.Contains(out, "unchanged since approved on") {
+		t.Errorf("same text, same targets:\n%s", out)
+	}
+	target = "secrets/b.sops.yaml#/token"
+	out := run()
+	if strings.Contains(out, "\nunchanged since approved") || !strings.Contains(out, "secret targets changed") {
+		t.Errorf("a moved target must be reported:\n%s", out)
+	}
+}
