@@ -262,3 +262,13 @@ func TestCmdResolve_DeclaredDefault(t *testing.T) {
 		t.Errorf("explicit entry lost to the default: %q", out)
 	}
 }
+
+func TestCmdResolve_InvalidKeyHintsARename(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	var code int
+	stderr := withStderr(t, func() { code = cmdResolve([]string{"path:a|b"}) })
+	if code != 2 || !strings.Contains(stderr, "not a valid key") || !strings.Contains(stderr, "rename the key in the KB") || strings.Contains(stderr, "paths set <") {
+		t.Errorf("code %d, stderr %q", code, stderr)
+	}
+}
