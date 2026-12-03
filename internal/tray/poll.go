@@ -249,6 +249,7 @@ func Run(ctx context.Context, d Deps, interval time.Duration, emit func(Snapshot
 	polls := 0
 	failed := 0 // consecutive transient probe failures
 	upgraded := false
+	exeFinal := false // the verdict cannot change any more: stop asking
 	poll := func() {
 		snap := d.snapshot(&good, &lastErr, cm)
 		snap.Upgraded = upgraded
@@ -283,7 +284,7 @@ func Run(ctx context.Context, d Deps, interval time.Duration, emit func(Snapshot
 	}
 	// checkExe returns true when Run must return.
 	checkExe := func() bool {
-		if d.ExeChanged == nil || upgraded {
+		if d.ExeChanged == nil || exeFinal {
 			return false
 		}
 		changed, relaunch := d.ExeChanged()
@@ -291,6 +292,10 @@ func Run(ctx context.Context, d Deps, interval time.Duration, emit func(Snapshot
 			return false
 		}
 		upgraded = true
+		// Without a relaunch (the launch path is gone) the verdict is not
+		// final: a build may appear at the path later, and then the manager
+		// can relaunch the tray, so keep asking on the next ticks.
+		exeFinal = relaunch
 		return relaunch && d.OnUpgrade != nil && d.OnUpgrade()
 	}
 	poll()
