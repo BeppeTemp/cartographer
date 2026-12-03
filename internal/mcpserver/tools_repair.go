@@ -861,7 +861,7 @@ func moveLegacySkill(k *kb.KB, from, to string) error {
 	newName := filepath.Base(to)
 	fm.Set("name", newName)
 	text := "---\n" + fm.Serialize() + "\n---\n" + body
-	info, err := classifyArtifactPath(to + "/SKILL.md")
+	info, err := classifyArtifactPathFor(to+"/SKILL.md", true)
 	if err != nil {
 		return err
 	}

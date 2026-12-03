@@ -119,6 +119,15 @@ func hiddenEntryUnder(dir string) (string, error) {
 // paths, traversal ("../"), a hidden segment under any kind (hiddenPathSegment),
 // and anything not matching one of those shapes.
 func classifyArtifactPath(relPath string) (artifactPathInfo, error) {
+	return classifyArtifactPathFor(relPath, false)
+}
+
+// classifyArtifactPathFor is classifyArtifactPath for an operation that names a
+// file that may exist (read, delete, a move's source: the default) or one it is
+// about to create (newPath: artifact_write, the kb_repair rename target). Only the
+// remedy of a control-character refusal differs: a file in the git is removed or
+// renamed with git, a path to be created is renamed by the caller.
+func classifyArtifactPathFor(relPath string, newPath bool) (artifactPathInfo, error) {
 	if relPath == "" {
 		return artifactPathInfo{}, fmt.Errorf("'path' is required")
 	}
@@ -133,8 +142,20 @@ func classifyArtifactPath(relPath string) (artifactPathInfo, error) {
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
 		return artifactPathInfo{}, fmt.Errorf("path not allowed: %q escapes the KB root", relPath)
 	}
-	if strings.IndexFunc(relPath, unicode.IsControl) >= 0 {
-		return artifactPathInfo{}, fmt.Errorf("path not allowed: %q holds a control character", relPath)
+	if i := strings.IndexFunc(relPath, unicode.IsControl); i >= 0 {
+		c, _ := utf8.DecodeRuneInString(relPath[i:])
+		seg := relPath
+		for _, s := range strings.Split(relPath, "/") {
+			if strings.IndexFunc(s, unicode.IsControl) >= 0 {
+				seg = s
+				break
+			}
+		}
+		remedy := "no artifact tool reaches such a file: remove or rename it with git in the KB's repository"
+		if newPath {
+			remedy = "choose another name"
+		}
+		return artifactPathInfo{}, fmt.Errorf("path not allowed: the segment %q holds the control character U+%04X; %s", seg, c, remedy)
 	}
 	if seg, hidden := hiddenPathSegment(clean); hidden {
 		return artifactPathInfo{}, fmt.Errorf("path not allowed: %q has the hidden segment %q: an artifact path has no segment starting with a dot", relPath, seg)
@@ -203,7 +224,8 @@ func classifyArtifactPath(relPath string) (artifactPathInfo, error) {
 // name holding a colon, which NTFS reads as a stream: "ref:x.md" is written as
 // an empty "ref" with its content in the stream "x.md", and git commits the
 // empty file (#2499), or a character Windows forbids in a file name
-// (< > | " * ? and 0x00-0x1F, #2530).
+// (< > | " * ? and 0x00-0x1F, #2530), or a backslash, which Windows reads as a
+// path separator (#2539).
 //
 // artifact_write, artifact_move and the kb_repair skill rename check it on every OS
 // (#2498), as a client checks every path a
@@ -221,6 +243,9 @@ func nonPortableSegment(rel string) (seg, why string) {
 			return s, "ends with a dot or a blank, which Windows drops"
 		case strings.Contains(s, ":"):
 			return s, "holds a colon, which Windows reads as a file stream"
+		}
+		if strings.Contains(s, `\`) {
+			return s, `holds the character "\", which Windows reads as a path separator`
 		}
 		if i := strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || strings.ContainsRune(`<>|"*?`, r) }); i >= 0 {
 			c, _ := utf8.DecodeRuneInString(s[i:])
@@ -659,7 +684,7 @@ func toolArtifactWrite(k *kb.KB) Tool {
 			if err := json.Unmarshal(args, &params); err != nil {
 				return errorResult("invalid params: " + err.Error()), nil
 			}
-			info, err := classifyArtifactPath(params.Path)
+			info, err := classifyArtifactPathFor(params.Path, true)
 			if err != nil {
 				return errorResult(relPathErr(err, k.Root)), nil
 			}
