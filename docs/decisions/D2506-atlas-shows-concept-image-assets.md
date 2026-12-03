@@ -24,4 +24,7 @@ the public API tiers: the only reader is the Atlas; it can be promoted when an e
 **Consequences.** Every refusal (hidden concept, missing file, path leaving the owner, type off the list, concept not
 expanded) is the same `404`, so the route reveals nothing a caller could not read with `asset_read`. An SVG is served
 with `nosniff` and a CSP with `default-src 'none'` and `sandbox`, and is shown only through an `<img>`, where its scripts
-never run. The static demo exports no asset: there the image stays a placeholder.
+never run. The bytes carry `Cache-Control: private, no-cache` with the sha256 as `ETag` (`304` on a match), one more
+exception to the `no-store` of the other UI routes (D2077), so the Atlas revalidates an image instead of reading it again.
+A read is audited like `asset_read`, with the concept id and the asset path: `path` joins the query parameters the API
+audit records (D2512). The static demo exports no asset: there the image stays a placeholder.
