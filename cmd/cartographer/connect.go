@@ -846,7 +846,7 @@ func printConnectResult(dir string, providers []string, opts connectOptions, res
 			fmt.Printf("[dry-run] would connect: %s\n", p)
 		}
 	} else {
-		code = printProviderStatuses(os.Stdout, providers, res.Skipped)
+		code = printProviderStatuses(os.Stdout, providers, res.Skipped, res.Applied)
 	}
 	if !opts.DryRun {
 		printRestartHints(os.Stdout, providers)

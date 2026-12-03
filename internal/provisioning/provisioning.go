@@ -440,6 +440,11 @@ type AppliedResult struct {
 	// retries and reports again, which is right for a condition only the
 	// operator can clear.
 	Refused []contract.Artifact
+	// RefusedInvalid is the subset of Refused that was refused for its own
+	// content (a file path or an MCP/prompt-file spec the client refuses, an
+	// invalid name), not for its destination: no symlink is involved, and the
+	// fix is in the KB, not on the client (#2531).
+	RefusedInvalid []contract.Artifact
 	// RefusedRemovals: managed artifacts that could not be removed because
 	// they, or their registration, sit behind a symlink (D148). Kept apart from
 	// Refused on purpose: a refused write leaves the provider unwired, a
@@ -1738,6 +1743,7 @@ hookLoop:
 		// (#1502).
 		if !contract.ValidArtifactName(a.Name) {
 			result.Refused = append(result.Refused, a)
+			result.RefusedInvalid = append(result.RefusedInvalid, a)
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s/%q not installed: not a valid artifact name", a.Kind, a.Name))
 			for _, mf := range opts.Lock.Managed {
 				if mf.Kind == a.Kind && mf.Name == a.Name {
@@ -1893,6 +1899,9 @@ hookLoop:
 					// Held like any refused write: the previous file stays and the
 					// lockfile keeps owning it. The text is the one status prints.
 					result.Refused = append(result.Refused, a)
+					if errors.Is(err, ErrInvalidArtifactFile) {
+						result.RefusedInvalid = append(result.RefusedInvalid, a)
+					}
 					result.Warnings = append(result.Warnings, heldForPromptFile(a, opts, err))
 					carryManaged(a)
 					continue
@@ -1914,6 +1923,16 @@ hookLoop:
 		} else {
 			// skill/hook: destRel is a directory, one or more files inside it.
 			fullDestDir := filepath.Join(opts.BaseDir, destRel)
+			if opts.DryRun {
+				// The real run refuses a refused file path before it writes
+				// (copyArtifactFiles): the plan refuses it too, and keeps the
+				// lock entries, instead of reporting writes and removals.
+				if files, rerr := contract.ReadArtifactFiles(a, opts.BundleFS, opts.KBRoots); rerr == nil {
+					if perr := CheckArtifactFilePaths(files); perr != nil && refuseArtifact(a, fmt.Errorf("provisioning: %w in %s", perr, a.Name)) {
+						continue
+					}
+				}
+			}
 			if !opts.DryRun {
 				// A hook whose registration target is refused is refused before
 				// its script is copied: the copy would overwrite the installed

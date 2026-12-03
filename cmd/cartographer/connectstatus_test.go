@@ -117,7 +117,7 @@ func TestDoConnect_ARefusedHookAloneIsPartial(t *testing.T) {
 	if len(res.MCPEntries) == 0 {
 		t.Errorf("MCPEntries empty: the written entry must still be announced")
 	}
-	line, ok := providerStatusLine("claude", skipped)
+	line, ok := providerStatusLine("claude", skipped, nil)
 	if ok || !strings.HasPrefix(line, "partially connected: claude") {
 		t.Errorf("status = %q (%v), want partially connected", line, ok)
 	}
@@ -153,7 +153,7 @@ func TestSkippedParts_ARefusedRemovalIsNotASkippedPart(t *testing.T) {
 	if len(skipped["claude"]) != 0 {
 		t.Fatalf("skipped = %v, want none", skipped["claude"])
 	}
-	if line, ok := providerStatusLine("claude", skipped["claude"]); !ok || line != "connected: claude" {
+	if line, ok := providerStatusLine("claude", skipped["claude"], nil); !ok || line != "connected: claude" {
 		t.Errorf("status = %q (%v), want connected", line, ok)
 	}
 	// A refused write of the same kind still counts.

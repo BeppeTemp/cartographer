@@ -917,6 +917,7 @@ func pullTarget(c *client.MCPClient, target kbTarget) pullResult {
 		return pullResult{err: fmt.Errorf("sync_pull: decode response: %w", err)}
 	}
 	arts := make([]contract.Artifact, 0, len(pm.Artifacts))
+	issues := slices.Clone(pm.Issues)
 	for _, pa := range pm.Artifacts {
 		files := make([]contract.ArtifactFile, len(pa.Files))
 		for i, pf := range pa.Files {
@@ -938,8 +939,18 @@ func pullTarget(c *client.MCPClient, target kbTarget) pullResult {
 		if !provisioning.ValidArtifactName(pa.Name) {
 			return pullResult{err: fmt.Errorf("sync_pull: invalid artifact name %q for %s", pa.Name, pa.Kind)}
 		}
+		// A file path the client refuses costs this artifact only, for the two
+		// kinds whose Apply checks every path (copyArtifactFiles): it stays in
+		// the manifest so that Apply refuses it (nothing is written, an
+		// installed copy keeps its lock entry) and the rest of the KB syncs.
+		// Any other kind takes its bytes without looking at a path, so it
+		// would install: its refusal stays fatal for the pull.
 		if err := provisioning.CheckArtifactFilePaths(files); err != nil {
-			return pullResult{err: fmt.Errorf("sync_pull: %s/%s: %w", escapeControl(pa.Kind), escapeControl(pa.Name), err)}
+			if pa.Kind != "skill" && pa.Kind != "hook" {
+				return pullResult{err: fmt.Errorf("sync_pull: %s/%s: %w", escapeControl(pa.Kind), escapeControl(pa.Name), err)}
+			}
+			issues = append(issues, fmt.Sprintf("%s/%s not installed: %s; remove or rename that file in the KB (artifact_delete / artifact_move of that path)",
+				escapeControl(pa.Kind), escapeControl(pa.Name), escapeControl(strings.TrimPrefix(err.Error(), provisioning.ErrInvalidArtifactFile.Error()+": "))))
 		}
 		if got := provisioning.ContentHashFiles(files); got != pa.ContentHash {
 			return pullResult{err: fmt.Errorf("sync_pull: content hash mismatch for %s/%s", escapeControl(pa.Kind), escapeControl(pa.Name))}
@@ -960,7 +971,7 @@ func pullTarget(c *client.MCPClient, target kbTarget) pullResult {
 	if pm.Feedback != nil {
 		fb = pm.Feedback.Destination
 	}
-	return pullResult{artifacts: arts, placeholders: pm.Placeholders, pathRegistry: pm.PathRegistry, relations: pm.Relations, relationsUnavailable: pm.RelationsUnavailable, issues: pm.Issues, feedback: fb}
+	return pullResult{artifacts: arts, placeholders: pm.Placeholders, pathRegistry: pm.PathRegistry, relations: pm.Relations, relationsUnavailable: pm.RelationsUnavailable, issues: issues, feedback: fb}
 }
 
 // collisionsForProvider narrows DetectCollisions to the ones a single provider

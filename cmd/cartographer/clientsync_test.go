@@ -1553,17 +1553,22 @@ func TestSync_UnchangedFileDoesNotReportMCPEntryWrite(t *testing.T) {
 
 // TestFetchMergedManifestRefusesUntrustedNamesAndPaths: the client does not
 // trust an artifact name or a file path from the server; a non-canonical path,
-// a duplicate after cleaning or a name that is not one segment stops the sync.
+// a duplicate after cleaning or a name that is not one segment is refused.
+//
+// A refused name stops the pull; a refused file path costs that artifact only
+// (#2531): the manifest keeps it, with a warning, so that Apply refuses it.
 func TestFetchMergedManifestRefusesUntrustedNamesAndPaths(t *testing.T) {
 	cases := map[string]struct {
 		name  string
 		paths []string
+		// artifactOnly: the path is refused per artifact, not for the pull.
+		artifactOnly bool
 	}{
-		"dot-slash":  {"s", []string{"./SKILL.md"}},
-		"dotdot":     {"s", []string{"a/../SKILL.md"}},
-		"duplicates": {"s", []string{"SKILL.md", "./SKILL.md"}},
-		"name-dot":   {".", []string{"SKILL.md"}},
-		"name-sep":   {"a/b", []string{"SKILL.md"}},
+		"dot-slash":  {"s", []string{"./SKILL.md"}, true},
+		"dotdot":     {"s", []string{"a/../SKILL.md"}, true},
+		"duplicates": {"s", []string{"SKILL.md", "./SKILL.md"}, true},
+		"name-dot":   {".", []string{"SKILL.md"}, false},
+		"name-sep":   {"a/b", []string{"SKILL.md"}, false},
 	}
 	for label, c := range cases {
 		t.Run(label, func(t *testing.T) {
@@ -1581,7 +1586,14 @@ func TestFetchMergedManifestRefusesUntrustedNamesAndPaths(t *testing.T) {
 			srv := prefixAwareMCPServer(t, map[string]string{"one": ""}, "sync_pull", func(string) string { return string(body) })
 			defer srv.Close()
 			cfg := &clientconfig.Config{ServerURL: srv.URL + "/mcp", KnownKBs: []string{"one"}}
-			if m, err := fetchMergedManifest(cfg); err == nil {
+			m, err := fetchMergedManifest(cfg)
+			if c.artifactOnly {
+				if err != nil || len(m.Artifacts) != 1 {
+					t.Fatalf("err = %v, artifacts = %v, want the artifact kept for Apply to refuse", err, m.Artifacts)
+				}
+				return
+			}
+			if err == nil {
 				t.Fatalf("accepted: %+v", m.Artifacts)
 			}
 		})

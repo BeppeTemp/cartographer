@@ -1,6 +1,7 @@
 package provisioning
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -21,6 +22,9 @@ func refuse(result *AppliedResult, a contract.Artifact, err error) bool {
 		return false
 	}
 	result.Refused = append(result.Refused, a)
+	if errors.Is(err, ErrInvalidArtifactFile) {
+		result.RefusedInvalid = append(result.RefusedInvalid, a)
+	}
 	result.Warnings = append(result.Warnings, fmt.Sprintf("%s/%s not installed: %v", a.Kind, a.Name, err))
 	return true
 }

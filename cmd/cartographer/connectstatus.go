@@ -70,28 +70,79 @@ func symlinkHint(p string) string {
 	return fmt.Sprintf(" (replace the link or list it under providers.%s.allow_symlinks with cartographer client symlinks %s --add <link>)", p, p)
 }
 
+// invalidKinds returns, per provider, the parts of skipped that are kinds of
+// artifact refused only for their own content (AppliedResult.RefusedInvalid):
+// no symlink is involved, so they get no symlink hint (#2531). A kind that also
+// has an artifact refused for its destination is not in the set.
+func invalidKinds(applied map[string]provisioning.AppliedResult) map[string][]string {
+	out := map[string][]string{}
+	for p, r := range applied {
+		invalid := map[string]bool{}
+		for _, a := range r.RefusedInvalid {
+			invalid[a.Kind+"\x00"+a.Name+"\x00"+a.Source] = true
+		}
+		link := map[string]bool{}
+		var kinds []string
+		for _, a := range r.Refused {
+			part := pluralKind(escapeControl(a.Kind))
+			if invalid[a.Kind+"\x00"+a.Name+"\x00"+a.Source] {
+				kinds = appendUnique(kinds, part)
+			} else {
+				link[part] = true
+			}
+		}
+		kinds = slices.DeleteFunc(kinds, func(k string) bool { return link[k] })
+		sort.Strings(kinds)
+		if len(kinds) > 0 {
+			out[p] = kinds
+		}
+	}
+	return out
+}
+
 // providerStatusLine is the line `connect` prints for one provider after a real
 // run: connected (nothing refused), partially connected (some parts refused) or
 // not connected (the MCP entry was refused, whatever else was written). The
-// second result is false when the provider is not fully wired.
-func providerStatusLine(p string, skipped []string) (string, bool) {
-	switch {
-	case len(skipped) == 0:
+// second result is false when the provider is not fully wired. invalid names the
+// parts refused for their own content, which are not a symlink's.
+func providerStatusLine(p string, skipped, invalid []string) (string, bool) {
+	if len(skipped) == 0 {
 		return "connected: " + p, true
+	}
+	var link []string
+	for _, part := range skipped {
+		if !slices.Contains(invalid, part) {
+			link = append(link, part)
+		}
+	}
+	var refusedClause string
+	if len(invalid) > 0 {
+		refusedClause = fmt.Sprintf("%s: refused artifact, the KB holds one this client refuses: the warning above names it and the fix", strings.Join(invalid, ", "))
+	}
+	switch {
 	case slices.Contains(skipped, partMCPEntry):
-		return fmt.Sprintf("not connected: %s (%s skipped: destination is a symlink)%s", p, strings.Join(skipped, ", "), symlinkHint(p)), false
+		line := fmt.Sprintf("not connected: %s (%s skipped: destination is a symlink)%s", p, strings.Join(link, ", "), symlinkHint(p))
+		if refusedClause != "" {
+			line = fmt.Sprintf("not connected: %s (%s skipped: destination is a symlink; %s)%s", p, strings.Join(link, ", "), refusedClause, symlinkHint(p))
+		}
+		return line, false
+	case len(link) == 0:
+		return fmt.Sprintf("partially connected: %s (skipped: %s)", p, refusedClause), false
+	case refusedClause != "":
+		return fmt.Sprintf("partially connected: %s (skipped: %s: destination is a symlink; %s)%s", p, strings.Join(link, ", "), refusedClause, symlinkHint(p)), false
 	default:
-		return fmt.Sprintf("partially connected: %s (skipped: %s: destination is a symlink)%s", p, strings.Join(skipped, ", "), symlinkHint(p)), false
+		return fmt.Sprintf("partially connected: %s (skipped: %s: destination is a symlink)%s", p, strings.Join(link, ", "), symlinkHint(p)), false
 	}
 }
 
 // printProviderStatuses prints providerStatusLine for each provider and returns
 // the exit code the run earns: exitPartiallyConnected when any is not fully
 // wired, 0 otherwise.
-func printProviderStatuses(w io.Writer, providers []string, skipped map[string][]string) int {
+func printProviderStatuses(w io.Writer, providers []string, skipped map[string][]string, applied map[string]provisioning.AppliedResult) int {
 	code := 0
+	invalid := invalidKinds(applied)
 	for _, p := range providers {
-		line, ok := providerStatusLine(p, skipped[p])
+		line, ok := providerStatusLine(p, skipped[p], invalid[p])
 		fmt.Fprintln(w, line)
 		if !ok {
 			code = exitPartiallyConnected
