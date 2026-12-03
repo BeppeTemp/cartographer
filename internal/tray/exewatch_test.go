@@ -2,9 +2,11 @@ package tray
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -143,6 +145,8 @@ func TestRunReturnsWhenOnUpgradeExits(t *testing.T) {
 	d := f.deps()
 	d.ExeChanged = func() (bool, bool) { return true, true }
 	d.OnUpgrade = func() bool { return true }
+	var lg logCapture
+	d.Logf = lg.logf
 	done := make(chan struct{})
 	go func() { Run(context.Background(), d, 0, func(Snapshot) {}); close(done) }()
 	f.ticks <- time.Now()
@@ -150,6 +154,54 @@ func TestRunReturnsWhenOnUpgradeExits(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not return")
+	}
+	if got := lg.joined(); !strings.Contains(got, "restarting") {
+		t.Errorf("exit for a relaunch must log restarting: %q", got)
+	}
+}
+
+type logCapture struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (c *logCapture) logf(f string, a ...any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.lines = append(c.lines, fmt.Sprintf(f, a...))
+}
+
+func (c *logCapture) joined() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.Join(c.lines, "\n")
+}
+
+// A tray that does not exit (Windows: the hook is nil or false) never logs
+// "restarting", and says once what the user must do.
+func TestRunNoExitLogsNoRestarting(t *testing.T) {
+	for name, hook := range map[string]func() bool{"nil": nil, "false": func() bool { return false }} {
+		t.Run(name, func(t *testing.T) {
+			f := upgradeEnv()
+			d := f.deps()
+			d.ExeChanged = func() (bool, bool) { return true, true }
+			d.OnUpgrade = hook
+			var lg logCapture
+			d.Logf = lg.logf
+			ctx, cancel := context.WithCancel(context.Background())
+			out := make(chan Snapshot, 16)
+			done := make(chan struct{})
+			go func() { Run(ctx, d, 0, func(s Snapshot) { out <- s }); close(done) }()
+			<-out
+			f.ticks <- time.Now()
+			<-out
+			cancel()
+			<-done
+			got := lg.joined()
+			if strings.Contains(got, "restarting") || strings.Count(got, "restart the tray to use it") != 1 {
+				t.Errorf("log = %q", got)
+			}
+		})
 	}
 }
 

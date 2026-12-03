@@ -61,7 +61,8 @@ func NewExeWatch(path string, logf func(string, ...any)) (*ExeWatch, error) {
 // the new binary. When the path is gone (a plist that names a versioned
 // Cellar path) a relaunch would find nothing, so the tray must stay up; the
 // caller keeps calling, and the verdict turns to relaunch when a build appears
-// at the path again. It logs each verdict once.
+// at the path again. It logs each verdict once, without saying what the tray
+// does next: only the caller knows whether it exits (see Run's checkExe).
 func (w *ExeWatch) Changed() (changed, relaunch bool) {
 	cur, err := w.read(w.start.Path)
 	if err == nil && cur == w.start {
@@ -89,7 +90,7 @@ func (w *ExeWatch) Changed() (changed, relaunch bool) {
 			if err == nil {
 				now = cur.Target
 			}
-			w.logf("tray: executable changed (%s -> %s), restarting", w.start.Target, now)
+			w.logf("tray: executable changed (%s -> %s)", w.start.Target, now)
 		}
 	}
 	return true, err == nil
