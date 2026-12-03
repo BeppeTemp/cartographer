@@ -204,6 +204,41 @@ type Diff struct {
 	Updated []contract.Artifact
 	Removed []ManagedFile
 	InSync  bool
+	// Refused: skills and hooks Apply refuses for a file path the client
+	// refuses, set aside by SetAsideRefused so that status does not count
+	// them as pending: a sync cannot install them (#2540). Empty from
+	// ComputeDiff.
+	Refused []contract.Artifact
+}
+
+// SetAsideRefused moves out of Added and Updated every skill or hook whose file
+// path the client refuses (what copyArtifactFiles refuses at Apply) into
+// Refused, and judges InSync again without them: sync changes nothing for such
+// an artifact, so it is no drift. revisionApplied says the manifest revision
+// is the one the lock recorded. An artifact Apply would stop at before it looks
+// at the path (not authorized: it waits for an approval; an invalid name) is
+// left where it is: that refusal comes first. What status cannot know, a
+// symlinked destination, stays unsaid: Refused names the file-path reason.
+// authorized says whether an artifact is installable without a pending approval.
+func SetAsideRefused(d Diff, revisionApplied bool, authorized func(contract.Artifact) bool) Diff {
+	moved := false
+	keep := func(arts []contract.Artifact) []contract.Artifact {
+		var out []contract.Artifact
+		for _, a := range arts {
+			if (a.Kind == "skill" || a.Kind == "hook") && contract.ValidArtifactName(a.Name) && (authorized == nil || authorized(a)) && CheckArtifactFilePaths(a.Files) != nil {
+				d.Refused = append(d.Refused, a)
+				moved = true
+				continue
+			}
+			out = append(out, a)
+		}
+		return out
+	}
+	d.Added, d.Updated = keep(d.Added), keep(d.Updated)
+	if moved {
+		d.InSync = revisionApplied && len(d.Added) == 0 && len(d.Updated) == 0 && len(d.Removed) == 0
+	}
+	return d
 }
 
 // ApplyOptions collects the parameters for Apply.
@@ -751,18 +786,25 @@ var ErrInvalidArtifactFile = errors.New("invalid artifact file")
 // not ValidArtifactFilePath, or two files that name the same path
 // (case-insensitively: the filesystems a client runs on may fold case).
 func CheckArtifactFilePaths(files []contract.ArtifactFile) error {
+	_, err := RefusedFilePath(files)
+	return err
+}
+
+// RefusedFilePath is CheckArtifactFilePaths that also names the path the client
+// refuses ("" when none): the duplicate one for a duplicate.
+func RefusedFilePath(files []contract.ArtifactFile) (string, error) {
 	seen := make(map[string]bool, len(files))
 	for _, f := range files {
 		if !ValidArtifactFilePath(f.Path) {
-			return fmt.Errorf("%w: invalid file path %q", ErrInvalidArtifactFile, f.Path)
+			return f.Path, fmt.Errorf("%w: invalid file path %q", ErrInvalidArtifactFile, f.Path)
 		}
 		k := strings.ToLower(f.Path)
 		if seen[k] {
-			return fmt.Errorf("%w: duplicate file path %q", ErrInvalidArtifactFile, f.Path)
+			return f.Path, fmt.Errorf("%w: duplicate file path %q", ErrInvalidArtifactFile, f.Path)
 		}
 		seen[k] = true
 	}
-	return nil
+	return "", nil
 }
 
 // --- Manifest ---

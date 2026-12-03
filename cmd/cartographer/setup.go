@@ -738,6 +738,7 @@ func runSetup(o setupOptions, interactive, yes, dryRun bool, ask setupPrompter) 
 	// The exit-3 check below reflects only the connects of this run, also in a
 	// process that ran setup or connect before (#1757).
 	connectNotWired = nil
+	connectLinkRefused = false
 	for {
 		facts, err = gatherSetupFacts(o)
 		if err == nil {
@@ -1024,7 +1025,11 @@ func runSetupPlan(p setupPlan) int {
 	printSetupTray(skipAgents)
 
 	if partial || len(connectNotWired) > 0 {
-		fmt.Fprintf(os.Stderr, "Setup finished, but not every agent is wired: %s. Replace the symlink named in the warnings above with a regular file or directory, or list it under providers.<provider>.allow_symlinks with `cartographer client symlinks <provider> --add <link>`, then rerun `cartographer setup` (finished steps are skipped).\n", cmp.Or(strings.Join(connectNotWired, "; "), "see the connect output above"))
+		fix := "Replace the symlink named in the warnings above with a regular file or directory, or list it under providers.<provider>.allow_symlinks with `cartographer client symlinks <provider> --add <link>`"
+		if !connectLinkRefused && len(connectNotWired) > 0 {
+			fix = "The KB holds an artifact this client refuses: the warning above names it and the fix (in the KB, not on this machine)"
+		}
+		fmt.Fprintf(os.Stderr, "Setup finished, but not every agent is wired: %s. %s, then rerun `cartographer setup` (finished steps are skipped).\n", cmp.Or(strings.Join(connectNotWired, "; "), "see the connect output above"), fix)
 		return exitPartiallyConnected
 	}
 

@@ -743,6 +743,7 @@ func TestRunSetup_ConnectExitThreeIsNotSetUp(t *testing.T) {
 	setupConnect = func(a []string) int {
 		*calls = append(*calls, "connect")
 		connectNotWired = append(connectNotWired, "opencode (MCP entry skipped)")
+		connectLinkRefused = true
 		return exitPartiallyConnected
 	}
 	var code int
@@ -762,6 +763,34 @@ func TestRunSetup_ConnectExitThreeIsNotSetUp(t *testing.T) {
 	}
 	if strings.Contains(out, "Cartographer is set up.") {
 		t.Errorf("output = %q, announces success", out)
+	}
+}
+
+// A connect that skipped only an artifact the client refuses for its content
+// has no symlink to replace: setup's closing line says the KB holds it.
+func TestRunSetup_RefusedArtifactEndsWithoutSymlinkHint(t *testing.T) {
+	calls := stubSetup(t, setupFacts{})
+	t.Cleanup(func() { connectNotWired, connectLinkRefused = nil, false })
+	setupConnect = func(a []string) int {
+		*calls = append(*calls, "connect")
+		connectNotWired = append(connectNotWired, "claude (skills skipped)")
+		connectLinkRefused = false
+		return exitPartiallyConnected
+	}
+	var code int
+	withStdout(t, func() {
+		errs := withStderr(t, func() {
+			code = runSetup(setupOptions{NoRemote: true, Name: "kb-a"}, false, true, false, noPrompt())
+		})
+		if strings.Contains(errs, "allow_symlinks") || strings.Contains(errs, "symlink") {
+			t.Errorf("stderr = %q, names a symlink", errs)
+		}
+		if !strings.Contains(errs, "The KB holds an artifact this client refuses") {
+			t.Errorf("stderr = %q, want the KB cause", errs)
+		}
+	})
+	if code != exitPartiallyConnected {
+		t.Errorf("runSetup = %d", code)
 	}
 }
 

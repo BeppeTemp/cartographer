@@ -23,6 +23,11 @@ const exitPartiallyConnected = 3
 // "Cartographer is set up." (#1693).
 var connectNotWired []string
 
+// connectLinkRefused is set when a connect run of this process had a part
+// refused for a symlink destination (not for an artifact's own content), so
+// setup's closing line gives the symlink hint only then.
+var connectLinkRefused bool
+
 // The parts of a provider's wiring that connect names when the guard refused
 // them. partMCPEntry is the one without which the agent cannot reach
 // Cartographer at all.
@@ -143,6 +148,11 @@ func printProviderStatuses(w io.Writer, providers []string, skipped map[string][
 	invalid := invalidKinds(applied)
 	for _, p := range providers {
 		line, ok := providerStatusLine(p, skipped[p], invalid[p])
+		for _, part := range skipped[p] {
+			if !slices.Contains(invalid[p], part) {
+				connectLinkRefused = true
+			}
+		}
 		fmt.Fprintln(w, line)
 		if !ok {
 			code = exitPartiallyConnected

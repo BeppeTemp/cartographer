@@ -155,6 +155,14 @@ func printServerLines(w, errw io.Writer, s statusSnapshot) {
 	}
 }
 
+// printRefusedLines names each artifact the client refuses (#2540): neither
+// drift nor a `+` line, since a sync cannot apply it.
+func printRefusedLines(p providerStatus) {
+	for _, r := range p.Refused {
+		fmt.Printf("  refused %s/%s [%s]: %s; %s\n", escapeControl(r.Kind), escapeControl(r.Name), escapeControl(r.Source), r.Reason, r.Remedy)
+	}
+}
+
 func renderStatus(output string, s statusSnapshot, code int) int {
 	if output == "json" {
 		_ = json.NewEncoder(os.Stdout).Encode(s)
@@ -188,6 +196,7 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 			printPromptFileLines(p)
 			printInstructionsSizeLines(p)
 			printMCPNotReceivedLines(p)
+			printRefusedLines(p)
 			continue
 		}
 		if p.State != "drift" {
@@ -216,6 +225,7 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 		printPromptFileLines(p)
 		printInstructionsSizeLines(p)
 		printMCPNotReceivedLines(p)
+		printRefusedLines(p)
 		for _, d := range p.Diverged {
 			fmt.Printf("  diverged on disk (%s): %s/%s at %s\n", escapeControl(d.Trust), escapeControl(d.Kind), escapeControl(d.Name), escapeControl(d.Path))
 			if d.Detail != "" {

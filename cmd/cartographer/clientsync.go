@@ -355,6 +355,32 @@ func manifestIssues(manifests map[string]contract.Manifest) []string {
 	return out
 }
 
+// dropPullDuplicates removes from the apply results the warning of an artifact
+// whose file path the client refuses when the pull already reported it with its
+// remedy (pullTarget, #2540): the two say the same thing, and only the pull's
+// line names the fix.
+func dropPullDuplicates(results map[string]provisioning.AppliedResult, manifests map[string]contract.Manifest) {
+	issues := manifestIssues(manifests)
+	if len(issues) == 0 {
+		return
+	}
+	const marker = " not installed: " + "provisioning: invalid artifact file"
+	for p, r := range results {
+		var kept []string
+		for _, w := range r.Warnings {
+			if i := strings.Index(w, marker); i > 0 {
+				id := w[:i] + " not installed: "
+				if slices.ContainsFunc(issues, func(is string) bool { return strings.HasPrefix(is, id) || strings.Contains(is, ": "+id) }) {
+					continue
+				}
+			}
+			kept = append(kept, w)
+		}
+		r.Warnings = kept
+		results[p] = r
+	}
+}
+
 // all returns every candidate, in a deterministic order.
 func (cs candidateSet) all() []contract.Artifact {
 	out := append([]contract.Artifact(nil), cs.Bare...)
@@ -945,12 +971,12 @@ func pullTarget(c *client.MCPClient, target kbTarget) pullResult {
 		// installed copy keeps its lock entry) and the rest of the KB syncs.
 		// Any other kind takes its bytes without looking at a path, so it
 		// would install: its refusal stays fatal for the pull.
-		if err := provisioning.CheckArtifactFilePaths(files); err != nil {
+		if badPath, err := provisioning.RefusedFilePath(files); err != nil {
 			if pa.Kind != "skill" && pa.Kind != "hook" {
 				return pullResult{err: fmt.Errorf("sync_pull: %s/%s: %w", escapeControl(pa.Kind), escapeControl(pa.Name), err)}
 			}
-			issues = append(issues, fmt.Sprintf("%s/%s not installed: %s; remove or rename that file in the KB (artifact_delete / artifact_move of that path)",
-				escapeControl(pa.Kind), escapeControl(pa.Name), escapeControl(strings.TrimPrefix(err.Error(), provisioning.ErrInvalidArtifactFile.Error()+": "))))
+			reason, remedy := refusedFileReason(badPath, err)
+			issues = append(issues, fmt.Sprintf("%s/%s not installed: %s; %s", escapeControl(pa.Kind), escapeControl(pa.Name), reason, remedy))
 		}
 		if got := provisioning.ContentHashFiles(files); got != pa.ContentHash {
 			return pullResult{err: fmt.Errorf("sync_pull: content hash mismatch for %s/%s", escapeControl(pa.Kind), escapeControl(pa.Name))}
@@ -1620,7 +1646,9 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 		// A refusal is not one warning among others: the artifact is not
 		// installed, and only the operator can clear the condition (D148).
 		for _, rf := range append(slices.Clone(r.Refused), r.RefusedRemovals...) {
-			if !refusedForSymlink(rf, r.Warnings) {
+			// A refusal for the artifact's own content is no symlink one, whether or
+			// not its warning was kept (dropPullDuplicates).
+			if slices.ContainsFunc(r.RefusedInvalid, func(a contract.Artifact) bool { return a.Kind == rf.Kind && a.Name == rf.Name && a.Source == rf.Source }) || !refusedForSymlink(rf, r.Warnings) {
 				continue // the warning below names its own cause
 			}
 			fmt.Fprintf(wr, "[%s] %s: %s/%s [%s] — its destination is a symlink, so the write would land outside the client (list the link under providers.<provider>.allow_symlinks to follow it)\n",
@@ -1649,6 +1677,18 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 	if needsMCPApproval {
 		fmt.Fprintln(wr, "Pending artifacts (MCP descriptors, hooks, executable files) require an approval: cartographer approve <kind> <name> --kb <kb>, then cartographer sync")
 	}
+}
+
+// refusedFileReason is the reason and the remedy a skill or hook refused for a
+// file path is reported with, by sync and by status alike (#2540). A path with
+// a control character is out of reach of the artifact tools (they refuse it,
+// reads and deletes included): only git in the KB's repository can fix it.
+func refusedFileReason(badPath string, err error) (reason, remedy string) {
+	reason = escapeControl(strings.TrimPrefix(err.Error(), provisioning.ErrInvalidArtifactFile.Error()+": "))
+	if hasControlRune(badPath) {
+		return reason, "remove or rename that file with git in the KB's repository (the artifact tools refuse that path)"
+	}
+	return reason, "remove or rename that file in the KB (artifact_delete / artifact_move of that path)"
 }
 
 // refusedForSymlink reports whether a refusal is the symlink one: the warning
