@@ -82,6 +82,16 @@ type Deps struct {
 	// ForceLocal keeps the local mode whatever the client config says (an
 	// explicit --config).
 	ForceLocal bool
+	// ExeChanged says the tray's own executable was replaced and whether a
+	// relaunch from its launch path would find the new one (ExeWatch.Changed);
+	// optional. It is asked on every poll tick, never elsewhere: it debounces
+	// by counting calls.
+	ExeChanged func() (changed, relaunch bool)
+	// OnUpgrade runs once when ExeChanged turns true with relaunch; it returns
+	// true to make Run return (the caller exits non-zero and the service
+	// manager relaunches the tray). False, nil, or no relaunch shows
+	// Snapshot.Upgraded instead.
+	OnUpgrade func() bool
 }
 
 // NewDeps wires the production implementation: statusFn is
@@ -238,8 +248,10 @@ func Run(ctx context.Context, d Deps, interval time.Duration, emit func(Snapshot
 	every := max(1, int(AgentsInterval/interval))
 	polls := 0
 	failed := 0 // consecutive transient probe failures
+	upgraded := false
 	poll := func() {
 		snap := d.snapshot(&good, &lastErr, cm)
+		snap.Upgraded = upgraded
 		switch {
 		case !cm.transient:
 			failed = 0
@@ -269,12 +281,27 @@ func Run(ctx context.Context, d Deps, interval time.Duration, emit func(Snapshot
 		last, have = snap, true
 		emit(snap)
 	}
+	// checkExe returns true when Run must return.
+	checkExe := func() bool {
+		if d.ExeChanged == nil || upgraded {
+			return false
+		}
+		changed, relaunch := d.ExeChanged()
+		if !changed {
+			return false
+		}
+		upgraded = true
+		return relaunch && d.OnUpgrade != nil && d.OnUpgrade()
+	}
 	poll()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticks:
+			if checkExe() {
+				return
+			}
 			poll()
 			servePending()
 		case <-requests:

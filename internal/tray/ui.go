@@ -216,6 +216,9 @@ func InfoItems(s Snapshot) []MenuItem {
 	if s.PushLagKBs > 0 {
 		items = append(items, MenuItem{Status: true, Text: "Commits not pushed", Badge: pushLagText(s.PushLagKBs), Tone: ToneBusy})
 	}
+	if s.Upgraded {
+		items = append(items, MenuItem{Status: true, Text: UpgradedText, Tone: ToneUpdate})
+	}
 	if s.LatestVersion != "" {
 		items = append(items, MenuItem{Status: true, Text: "Update available", Badge: withV(s.LatestVersion), Tone: ToneUpdate})
 	}

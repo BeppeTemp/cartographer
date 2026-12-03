@@ -110,6 +110,9 @@ type Snapshot struct {
 	// Rejected (ModeClient): the server answered 401 or 403 to the client
 	// token, so it is up but this client may not read it.
 	Rejected bool
+	// Upgraded: the executable was replaced under the running tray and it does
+	// not relaunch itself here; the menu says to restart it.
+	Upgraded bool
 }
 
 // KBs splits KBNames.
