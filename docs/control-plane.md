@@ -204,6 +204,16 @@ shapes above, an artifact path has **no hidden segment**. A segment that starts 
 hook folder (a KB written before the rule) can no longer be read, rewritten or deleted through these tools;
 git and the file system still can.
 
+`artifact_write` also refuses, on every OS and before anything reaches the disk, a path a Windows file system
+does not hold under its own spelling: a segment that is a Windows device name (`con`, `prn`, `aux`, `nul`,
+`com1`-`com9`, `lpt1`-`lpt9`, `conin$`, `conout$`, with or without an extension) or that ends with a dot or a
+blank. A client refuses the same spellings in a path the server sends (`sync.md` §Security), and would drop the
+whole artifact. On a Windows server it also refuses a path whose full length,
+the KB's location included, reaches what git reads there without `core.longpaths` (260 UTF-16 units for the
+file, 248 for its folder), unless the KB's git config sets `core.longpaths`: Go would write the file, git would
+not see it, and every later write of the KB would fail on it. `artifact_read` and `artifact_delete` do not
+apply these checks, so such a file written earlier can still be removed.
+
 See `docs/sync.md` for the full model (Manifest, Lock, Diff, layered triggers).
 
 > Multi-KB: agent clients use the routed endpoint `/mcp/routed`, where the KB is a `kb` tool argument (required for 2+ KBs in the connection's `?kbs=` set, absent for one) — see the paragraph above. On the per-KB plumbing endpoints `?kb=<name>` (query param) or `/mcp/<name>` (path) select one KB's isolated `Server` for the whole session and no tool takes a `kb` argument. Tool names are never prefixed (D288, D325).

@@ -19,11 +19,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/lint"
 	"github.com/BeppeTemp/cartographer/internal/okf"
@@ -191,6 +194,71 @@ func classifyArtifactPath(relPath string) (artifactPathInfo, error) {
 	return artifactPathInfo{}, fmt.Errorf(
 		"path %q is not a whitelisted artifact path (skills/<slug>/**, agents/<slug>.md, hooks/**, mcp/<slug>.json, instructions.md, templates/<slug>.md, paths.yaml, glossary.yaml)",
 		relPath)
+}
+
+// nonPortableSegment returns the first segment of the slash path rel that a
+// Windows file system does not hold under its own spelling, and why: a device
+// name ("con", "NUL.txt", "com1": contract.WindowsReservedName, the list a
+// client refuses), or a name ending in a dot or a blank, which Windows drops.
+// artifact_write checks it on every OS (#2498), as a client checks every path a
+// server sends (contract.ValidArtifactFilePath): on a Windows server git cannot
+// add the file Go wrote, so the commit fails and the file it cannot see either
+// stays and fails every later write; a KB written elsewhere is synced by
+// Windows clients, which refuse the whole artifact. Reads and deletes do not
+// check it, so a file written before the rule can still be removed.
+func nonPortableSegment(rel string) (seg, why string) {
+	for _, s := range strings.Split(rel, "/") {
+		switch {
+		case contract.WindowsReservedName(s):
+			return s, "is a Windows device name"
+		case strings.HasSuffix(s, ".") || strings.HasSuffix(s, " "):
+			return s, "ends with a dot or a blank, which Windows drops"
+		}
+	}
+	return "", ""
+}
+
+// hostIsWindows is runtime.GOOS == "windows", a variable so that a test on
+// another OS can apply the Windows path limit.
+var hostIsWindows = runtime.GOOS == "windows"
+
+// The path lengths, in UTF-16 units, that git for Windows reads without
+// core.longpaths: a file's full path under MAX_PATH (260, its NUL included), a
+// directory's under 248 (what CreateDirectory takes).
+const (
+	windowsMaxPath    = 260
+	windowsMaxDirPath = 248
+)
+
+// windowsPathTooLong reports, on a Windows server, the length of abs or of its
+// directory that git cannot read without core.longpaths, and the limit it
+// reaches; 0, 0 when it fits, on any other OS, and when the KB's git config
+// sets core.longpaths. Go writes such a path anyway (it prefixes \\?\), git
+// does not see it, and every later write of the KB fails on it (#2498).
+func windowsPathTooLong(k *kb.KB, abs string) (n, limit int) {
+	if !hostIsWindows {
+		return 0, 0
+	}
+	if d := utf16Len(filepath.Dir(abs)); d >= windowsMaxDirPath {
+		n, limit = d, windowsMaxDirPath
+	} else if f := utf16Len(abs); f >= windowsMaxPath {
+		n, limit = f, windowsMaxPath
+	} else {
+		return 0, 0
+	}
+	if gitx.ConfigTrue(k.Root, "core.longpaths") {
+		return 0, 0
+	}
+	return n, limit
+}
+
+// utf16Len is the length of s in UTF-16 units, the unit of Windows' limits.
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r) // never -1: ranging a string yields no surrogate
+	}
+	return n
 }
 
 // sha256Hex returns the hex-encoded sha256 of data — the if_match currency
@@ -540,6 +608,11 @@ func toolArtifactWrite(k *kb.KB) Tool {
 			if err != nil {
 				return errorResult(relPathErr(err, k.Root)), nil
 			}
+			// Before anything reaches the disk: a name git cannot add on
+			// Windows would stay and fail every later write (#2498).
+			if seg, why := nonPortableSegment(params.Path); seg != "" {
+				return errorResult(fmt.Sprintf("artifact_write %q: path not allowed: the segment %q %s; an artifact path must be one every client can write, choose another name", params.Path, seg, why)), nil
+			}
 
 			if params.Encoding != "" && params.Encoding != "text" && params.Encoding != "base64" {
 				return errorResult("encoding must be text or base64"), nil
@@ -567,6 +640,9 @@ func toolArtifactWrite(k *kb.KB) Tool {
 			abs, err := k.ResolveRootPath(params.Path)
 			if err != nil {
 				return errorResult(relPathErr(err, k.Root)), nil
+			}
+			if n, limit := windowsPathTooLong(k, abs); n > 0 {
+				return errorResult(fmt.Sprintf("artifact_write %q: path not allowed: on this Windows server its full path (the KB's location included) is %d characters, past the %d git reads there without core.longpaths: use a shorter path", params.Path, n, limit-1)), nil
 			}
 			if err := rejectArtifactSymlinks(k.Root, params.Path); err != nil {
 				return errorResult(relPathErr(err, k.Root)), nil

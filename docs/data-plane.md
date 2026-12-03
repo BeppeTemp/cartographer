@@ -75,6 +75,8 @@ An artifact path has no hidden segment: a file or folder of `skills/`, `agents/`
 whose name starts with a dot is no artifact, and the `artifact_*` tools refuse it with `path not allowed`
 (`classifyArtifactPath`, one guard for `artifact_read`/`write`/`delete`/`move`). The KB is files only: a nested
 `.git` is no part of an artifact, and its commits record no gitlink (`concurrency.md` §How changes land).
+`artifact_write` also refuses, on every OS, a name Windows does not hold as spelled (a device name, a trailing
+dot or blank), and on a Windows server a path past the length git reads there (`control-plane.md` §KB-root artifacts).
 
 `kb create` writes `data/.gitignore` with the junk patterns (`.DS_Store`, `__pycache__/`, `*.pyc`,
 `*.pyo`, `*~`, `*.swp`, `Thumbs.db`, `.tmp-wiki-*` — `kb.JunkPatterns`), only when it creates the KB: the root

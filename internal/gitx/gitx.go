@@ -149,6 +149,14 @@ func IsRepo(dir string) bool {
 	return cmd.Run() == nil
 }
 
+// ConfigTrue reports whether the git configuration in effect in dir sets key to
+// true (`git config --bool`). An unset key, a false one, or a git that does not
+// answer is false.
+func ConfigTrue(dir, key string) bool {
+	out, err := runGit(dir, "config", "--bool", "--get", key)
+	return err == nil && strings.TrimSpace(out) == "true"
+}
+
 // CheckRepo tells "this is not a repository" apart from "git refused to look":
 // IsRepo folds both into false, so a repository git declines to open (a changed
 // owner, "dubious ownership") reads as one that has nothing to commit. ok is
