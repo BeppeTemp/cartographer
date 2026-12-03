@@ -33,7 +33,8 @@ meridian:
     # Empty means the chart's appVersion, the tag of the release the chart ships with.
     tag: ""
     # sha256:<64 hex>: pull by digest (repository@digest) and ignore the tag, so the image
-    # cannot change under the same tag. The digest of a release is in its notes and on GHCR.
+    # cannot change under the same tag. The digest of a release is read from GHCR (the image page, or
+    # `docker buildx imagetools inspect <image>:<tag>`); the release notes do not carry it.
     digest: ""
     pullPolicy: IfNotPresent
 

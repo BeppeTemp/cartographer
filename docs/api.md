@@ -33,6 +33,9 @@ see answers the same `404` as a KB that does not exist. A token in the query str
 browser page on another origin reads the API only when the operator lists that origin in
 `api.cors_origins` ([transport-auth](transport-auth.md) §Origin).
 
+Every read is audited, one record per request, and in `audit.mode: required` a read that cannot be recorded
+answers `503` ([transport-auth](transport-auth.md) §Operational audit, D2512).
+
 ## The stable routes
 
 These are the routes marked `x-stability: stable` in [`openapi.json`](openapi.json), all `GET`
