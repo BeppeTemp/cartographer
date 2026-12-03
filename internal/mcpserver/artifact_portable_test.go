@@ -34,6 +34,10 @@ func TestNonPortableSegment_AgreesWithTheClient(t *testing.T) {
 		"hooks/h/run.sh ",
 		"skills/a/dir./x.md",
 		"skills/a/dir /x.md",
+		"skills/a/references/ref:x.md",
+		"skills/a/SKILL.md::$DATA",
+		"skills/a/c:/x.md",
+		"hooks/h:x/hook.json",
 	}
 	allowed := []string{
 		"skills/a/SKILL.md",
@@ -87,7 +91,9 @@ func assertWritable(t *testing.T, k *kb.KB, s *Server, path string) {
 
 // A name Windows cannot hold is refused before anything reaches the disk, on
 // every OS: on a Windows server git could not add the file, the rollback could
-// not remove it, and every later write of the KB failed (#2498).
+// not remove it, and every later write of the KB failed (#2498); a colon made
+// NTFS write an empty file and the content in a stream, and git committed the
+// empty file (#2499).
 func TestArtifactWrite_NonPortableNameIsRefusedBeforeTheDisk(t *testing.T) {
 	t.Parallel()
 	k, _ := setupGitKB(t)
@@ -100,6 +106,8 @@ func TestArtifactWrite_NonPortableNameIsRefusedBeforeTheDisk(t *testing.T) {
 		{"skills/b/references/nul.txt", "x\n", "nul.txt", "skills/b"},
 		{"agents/com1.md", "x\n", "com1.md", "agents/com1.md"},
 		{"hooks/h/run.sh.", "x\n", "run.sh.", "hooks/h"},
+		{"skills/c/references/ref:x.md", "x\n", "ref:x.md", "skills/c"},
+		{"skills/d/SKILL.md:x", "---\nname: d\ndescription: A skill.\n---\nbody\n", "SKILL.md:x", "skills/d"},
 	}
 	for _, c := range cases {
 		res := writeArtifact(t, s, c.path, c.content)

@@ -206,8 +206,9 @@ git and the file system still can.
 
 `artifact_write` also refuses, on every OS and before anything reaches the disk, a path a Windows file system
 does not hold under its own spelling: a segment that is a Windows device name (`con`, `prn`, `aux`, `nul`,
-`com1`-`com9`, `lpt1`-`lpt9`, the same with `¹`, `²`, `³` for the digit, `conin$`, `conout$`, with or without an extension) or that ends with a dot or a
-blank. A client refuses the same spellings in a path the server sends (`sync.md` §Security), and would drop the
+`com1`-`com9`, `lpt1`-`lpt9`, the same with `¹`, `²`, `³` for the digit, `conin$`, `conout$`, with or without an extension), that ends with a dot or a
+blank, or that holds a colon (NTFS writes `ref:x.md` as an empty `ref` with the content in a stream, and git
+commits the empty file). A client refuses the same spellings in a path the server sends (`sync.md` §Security), and would drop the
 whole artifact. On a Windows server it also refuses a path whose full length,
 the KB's location included, reaches what git reads there without `core.longpaths` (260 UTF-16 units for the
 file, 248 for its folder), unless the KB's git config sets `core.longpaths`: Go would write the file, git would
