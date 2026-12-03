@@ -254,7 +254,11 @@ func (r *resolver) call(ctx context.Context, tool string, args map[string]any) (
 		for _, s := range r.secrets {
 			msg = strings.ReplaceAll(msg, s, redactedText)
 		}
-		return "", fmt.Errorf("%s: %s (secrets are never cached, the MCP server was not started)", tool, client.Escape(msg))
+		hint := ""
+		if strings.Contains(msg, "needs_whole_kb") {
+			hint = "; resolving the descriptor's ${secret:} references needs an unscoped rw rule on the whole KB, without secrets: none, and this token's rules are narrowed to part of the KB (Maps, journals or types)"
+		}
+		return "", fmt.Errorf("%s: %s%s (secrets are never cached, the MCP server was not started)", tool, client.Escape(msg), hint)
 	}
 	return out, nil
 }

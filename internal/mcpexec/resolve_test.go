@@ -177,6 +177,15 @@ func TestResolveUnreachableIsNeverCached(t *testing.T) {
 	}
 }
 
+func TestResolveScopedTokenSaysWhyItNeedsTheWholeKB(t *testing.T) {
+	d := newDeps(stdioDesc)
+	d.down = errors.New("forbidden: needs_whole_kb: this tool has no partial meaning")
+	_, err := Resolve(context.Background(), d, "kb-a/svc")
+	if err == nil || !strings.Contains(err.Error(), "needs an unscoped rw rule on the whole KB") || !strings.Contains(err.Error(), "secrets: none") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestResolveMultilineAndOrder(t *testing.T) {
 	d := newDeps(`{"type":"http","url":"https://example.com/mcp","headers":{"Authorization":"Bearer ${secret:services/svc#TOKEN}","X-M":"${secret:services/svc#MULTI}|${secret:services/svc#TOKEN}"}}`)
 	d.approved = hashOf("svc", d.desc)
