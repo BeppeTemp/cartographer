@@ -66,7 +66,7 @@ func (t *expansionTracker) resolve(kind, key string, opts ApplyOptions) (string,
 			t.invalid = map[string]bool{}
 		}
 		t.invalid[id] = true
-		t.warnings = append(t.warnings, fmt.Sprintf("placeholder key %q is not a valid key (no brace, backtick, pipe, control character or whitespace other than a space): left unresolved", id))
+		t.warnings = append(t.warnings, fmt.Sprintf("placeholder key %q is %s: left unresolved", id, okf.InvalidPlaceholderKeyReason()))
 		return "", false
 	}
 	var resolved string

@@ -593,3 +593,47 @@ func TestCmdPathsSet_BareKeyIsExplainedAndKeysAreLiteral(t *testing.T) {
 		}
 	}
 }
+
+func TestCmdPathsList_InvalidKeyHasAReason(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	writeClientConfig(t, home, "")
+	lf := provisioning.LockFile{Providers: map[string]provisioning.Lock{
+		"claude": {Provider: "claude", PlaceholderSources: map[string][]string{"path:a|b": {"kb-a"}}},
+	}}
+	if err := provisioning.WriteLockFile(lockFilePath(home), lf); err != nil {
+		t.Fatal(err)
+	}
+	out := withStdout(t, func() {
+		if code := cmdPaths([]string{"list"}); code != 0 {
+			t.Errorf("paths list = %d", code)
+		}
+	})
+	if !strings.Contains(out, "UNRESOLVED: not a valid key") {
+		t.Errorf("an invalid key must say so:\n%s", out)
+	}
+}
+
+func TestCmdPathsList_InvalidKeyIsEscapedAndCountedApart(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	writeClientConfig(t, home, "")
+	bad := "path:a\x1b[31m\nb|c"
+	lf := provisioning.LockFile{Providers: map[string]provisioning.Lock{
+		"claude": {Provider: "claude", PlaceholderSources: map[string][]string{bad: {"kb-a"}}},
+	}}
+	if err := provisioning.WriteLockFile(lockFilePath(home), lf); err != nil {
+		t.Fatal(err)
+	}
+	out := withStdout(t, func() { cmdPaths([]string{"list"}) })
+	if strings.ContainsRune(out, 0x1b) || strings.Count(out, "UNRESOLVED") != 1 || strings.Contains(out, "1 unresolved") || !strings.Contains(out, "rename each in the KB") {
+		t.Errorf("output:\n%q", out)
+	}
+	var listed struct {
+		Placeholders []placeholderRow `json:"placeholders"`
+	}
+	out = withStdout(t, func() { cmdPaths([]string{"list", "--json"}) })
+	if err := json.Unmarshal([]byte(out), &listed); err != nil || len(listed.Placeholders) != 1 || !strings.HasPrefix(listed.Placeholders[0].Reason, "not a valid key") {
+		t.Errorf("json: %v %s", err, out)
+	}
+}
