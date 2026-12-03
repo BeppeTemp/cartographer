@@ -8,18 +8,29 @@ import (
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
 // printApprovalDiff says how the descriptor being approved differs from the
 // last approved one: unchanged, a diff of the changed lines, or that no version was recorded.
 // Nothing is printed for a first approval. Every line goes through escapeControl.
-func printApprovalDiff(w io.Writer, prev *clientconfig.MCPApproval, hash string, content []byte) {
+func printApprovalDiff(w io.Writer, prev *clientconfig.MCPApproval, hash string, content []byte, targets map[string]string) {
 	if prev == nil {
 		return
 	}
 	when := prev.ApprovedAt.Format("2006-01-02")
+	// The approval also binds where each ${secret:} reference points; the
+	// descriptor text can stay the same while a target moves (D2491).
+	binding := contract.SecretBinding(targets)
 	if prev.ContentHash == hash {
-		fmt.Fprintf(w, "unchanged since approved on %s\n", when)
+		switch {
+		case prev.SecretBinding == binding:
+			fmt.Fprintf(w, "unchanged since approved on %s\n", when)
+		case prev.SecretBinding == "":
+			fmt.Fprintf(w, "descriptor unchanged since approved on %s, but that approval recorded no secret targets; approving binds the secret_target lines above\n", when)
+		default:
+			fmt.Fprintf(w, "descriptor unchanged since approved on %s, but the secret targets changed (see the secret_target lines above)\n", when)
+		}
 		return
 	}
 	if prev.Content == "" {
@@ -31,6 +42,9 @@ func printApprovalDiff(w io.Writer, prev *clientconfig.MCPApproval, hash string,
 		if !strings.HasPrefix(l, " ") {
 			fmt.Fprintln(w, escapeControl(l))
 		}
+	}
+	if prev.SecretBinding != binding {
+		fmt.Fprintln(w, "the secret targets changed too (see the secret_target lines above)")
 	}
 }
 

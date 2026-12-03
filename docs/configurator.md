@@ -1754,7 +1754,7 @@ every non-printable character escaped (`\n`, `\x1b`, `\u202e`), so a name cannot
 
 `approve mcp` for a descriptor that cites `${secret:}` references asks the server where each one points (`secret_resolve` with `targets: true`, no value), prints `secret_target: <concept>#NAME -> <target>` for the person to check, and records a hash of them with the approval: it needs a reachable server and a token that allows `secret_resolve`, and is refused without them. A later start whose targets differ is refused until the descriptor is approved again.
 
-For an MCP descriptor that was approved before, the preview also prints a diff of the changed lines against the approved text (`unchanged since approved on <date>` when the hash is the same). Every form of `approve` and `approve revoke` takes `--sync`: it runs `cartographer sync` after a successful write and exits with its code; a declined or failed approval never syncs.
+For an MCP descriptor that was approved before, the preview also prints a diff of the changed lines against the approved text (`unchanged since approved on <date>` when the hash and the secret targets are the same; when only the target of a `${secret:}` reference moved, it says the descriptor is unchanged but the secret targets changed, as the approval binds them). Every form of `approve` and `approve revoke` takes `--sync`: it runs `cartographer sync` after a successful write and exits with its code; a declined or failed approval never syncs.
 
 **One-time migration (D1166).** The first `sync` of a client configuration that has never run it approves,
 by itself, a hook, skill or agent that needs approval, has no approval recorded and is already installed
