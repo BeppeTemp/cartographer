@@ -81,6 +81,11 @@ type landEvent struct {
 	Changes, Secs, Gates, Probes                       *int
 }
 
+// rawEvents is events.jsonl as the lander wrote it, for a failure message (#2514).
+func (e *landEnv) rawEvents() string {
+	return readTmpOrEmpty(filepath.Join(e.tmp, "lander"), "events.jsonl")
+}
+
 func (e *landEnv) events() []landEvent {
 	e.t.Helper()
 	var evs []landEvent
@@ -116,7 +121,7 @@ func TestLanderLogsISOTimesEventsAndTheTrainsTotal(t *testing.T) {
 	}
 	// Red, red again, the prefix a (green): three gates before a lands alone.
 	if !regexp.MustCompile(`train train/\S+ landed: 1 change\(s\), \d+m\d\ds from its composition, 3 gate\(s\) and 0 probe\(s\) in all`).MatchString(out) {
-		t.Errorf("the train's total is logged:\n%s", out)
+		t.Errorf("the train's total is logged; the whole lander output:\n%s\nevents.jsonl:\n%s", out, e.rawEvents())
 	}
 	var kinds []string
 	for _, ev := range e.events() {
@@ -140,7 +145,7 @@ func TestLanderLogsISOTimesEventsAndTheTrainsTotal(t *testing.T) {
 		}
 	}
 	if got := strings.Join(kinds, " "); got != "composed gated gated gated rejected landed" {
-		t.Errorf("the events of the train: %q", got)
+		t.Errorf("the events of the train: %q\nthe whole lander output:\n%s\nevents.jsonl:\n%s", got, out, e.rawEvents())
 	}
 	// A lander that stops on an error records why; a dry run and --status record nothing.
 	e = newLandEnv(t)
