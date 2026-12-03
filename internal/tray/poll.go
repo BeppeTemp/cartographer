@@ -249,6 +249,7 @@ func Run(ctx context.Context, d Deps, interval time.Duration, emit func(Snapshot
 	polls := 0
 	failed := 0 // consecutive transient probe failures
 	upgraded := false
+	noted := false    // the "restart the tray" line was logged
 	exeFinal := false // the verdict cannot change any more: stop asking
 	poll := func() {
 		snap := d.snapshot(&good, &lastErr, cm)
@@ -296,7 +297,15 @@ func Run(ctx context.Context, d Deps, interval time.Duration, emit func(Snapshot
 		// final: a build may appear at the path later, and then the manager
 		// can relaunch the tray, so keep asking on the next ticks.
 		exeFinal = relaunch
-		return relaunch && d.OnUpgrade != nil && d.OnUpgrade()
+		if relaunch && d.OnUpgrade != nil && d.OnUpgrade() {
+			d.logf("tray: restarting on the new executable")
+			return true
+		}
+		if !noted {
+			noted = true
+			d.logf("tray: restart the tray to use it")
+		}
+		return false
 	}
 	poll()
 	for {
