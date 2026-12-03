@@ -225,6 +225,13 @@ func cmdPathsList(args []string) int {
 		return 1
 	}
 	rows := placeholderRows(lf)
+	for i := range rows {
+		// The lock records no reason for a key outside the grammar (sync only
+		// warns), so say it here rather than print an empty one.
+		if _, key, ok := okf.SplitPlaceholderID(rows[i].Key); ok && !rows[i].Resolved() && rows[i].Reason == "" && !okf.ValidPlaceholderKey(key) {
+			rows[i].Reason = okf.InvalidPlaceholderKeyReason()
+		}
+	}
 	// A missing config is not an error here: nothing is ignored yet.
 	var ignored []string
 	if cfg, err := clientconfig.Load(dir); err == nil {
@@ -245,32 +252,42 @@ func cmdPathsList(args []string) int {
 		fmt.Println("no placeholder recorded — run `cartographer sync` first, or the connected KBs cite none")
 		return 0
 	}
-	unresolved := 0
+	unresolved, invalid := 0, 0
 	for _, r := range rows {
-		kbs := strings.Join(r.KBs, ",")
+		kbs := escapeControl(strings.Join(r.KBs, ","))
 		if kbs == "" {
 			kbs = "-"
 		}
+		// Key, KB names, path, reason and description come from KB content or
+		// the lockfile: shown escaped, never raw to the terminal.
+		key := escapeControl(r.Key)
 		if r.Resolved() {
-			fmt.Printf("%s\t%s\t%s\n", r.Key, kbs, r.Path)
+			fmt.Printf("%s\t%s\t%s\n", key, kbs, escapeControl(r.Path))
 		} else if r.Ignored {
-			fmt.Printf("%s\t%s\tIGNORED (absent on this machine)\n", r.Key, kbs)
+			fmt.Printf("%s\t%s\tIGNORED (absent on this machine)\n", key, kbs)
 		} else {
-			unresolved++
-			fmt.Printf("%s\t%s\tUNRESOLVED: %s\n", r.Key, kbs, r.Reason)
+			if _, k, ok := okf.SplitPlaceholderID(r.Key); ok && !okf.ValidPlaceholderKey(k) {
+				invalid++
+			} else {
+				unresolved++
+			}
+			fmt.Printf("%s\t%s\tUNRESOLVED: %s\n", key, kbs, escapeControl(r.Reason))
 		}
 		// What the KB says the key points at (D263), on its own line so the
 		// tab-separated first line stays what scripts already read.
 		if r.Description != "" {
-			line := "\t" + r.Description
+			line := "\t" + escapeControl(r.Description)
 			if r.Default != "" {
-				line += " (default " + r.Default + ")"
+				line += " (default " + escapeControl(r.Default) + ")"
 			}
 			fmt.Println(line)
 		}
 	}
 	if unresolved > 0 {
 		fmt.Printf("\n%d unresolved — record each with `cartographer paths set <key> <path>` (or `cartographer paths ignore <key>` if it never exists here), then run `cartographer sync`\n", unresolved)
+	}
+	if invalid > 0 {
+		fmt.Printf("\n%d with a key that is not valid — `paths set` refuses them: rename each in the KB that cites it\n", invalid)
 	}
 	return 0
 }

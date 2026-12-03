@@ -38,6 +38,12 @@ func ValidPlaceholderKey(key string) bool {
 	return true
 }
 
+// InvalidPlaceholderKeyReason is the reason a key outside ValidPlaceholderKey
+// is left unresolved, for the sync warning and `paths list` alike (D2489).
+func InvalidPlaceholderKeyReason() string {
+	return "not a valid key (no brace, backtick, pipe, control character or whitespace other than a space)"
+}
+
 // Placeholder is one parsed occurrence of PlaceholderRe.
 type Placeholder struct {
 	// Escaped is true for {{\repo:…}}: the authoritative way to write the
