@@ -38,6 +38,10 @@ func TestNonPortableSegment_AgreesWithTheClient(t *testing.T) {
 		"skills/a/SKILL.md::$DATA",
 		"skills/a/c:/x.md",
 		"hooks/h:x/hook.json",
+		"skills/a/references/a\x01b.md",
+		"skills/a/references/a\x1fb.md",
+		"skills/a/references/a\x7fb.md",
+		"skills/a/references/a\u0085b.md",
 	}
 	allowed := []string{
 		"skills/a/SKILL.md",
@@ -56,6 +60,15 @@ func TestNonPortableSegment_AgreesWithTheClient(t *testing.T) {
 		}
 		if contract.ValidArtifactFilePath(p) {
 			t.Errorf("%q: the client accepts what the server refuses", p)
+		}
+	}
+	// Characters Windows forbids in a file name (#2530): refused by the server on
+	// every OS; the client does not check them, as a file already written
+	// elsewhere must keep syncing.
+	for _, c := range []string{"<", ">", "|", `"`, "*", "?", "\x01", "\x1f", "\x7f", "\u0085"} {
+		p := "skills/a/references/a" + c + "b.md"
+		if seg, _ := nonPortableSegment(p); seg != "a"+c+"b.md" {
+			t.Errorf("nonPortableSegment(%q) = %q, want the segment refused", p, seg)
 		}
 	}
 	for _, p := range allowed {
@@ -108,6 +121,10 @@ func TestArtifactWrite_NonPortableNameIsRefusedBeforeTheDisk(t *testing.T) {
 		{"hooks/h/run.sh.", "x\n", "run.sh.", "hooks/h"},
 		{"skills/c/references/ref:x.md", "x\n", "ref:x.md", "skills/c"},
 		{"skills/d/SKILL.md:x", "---\nname: d\ndescription: A skill.\n---\nbody\n", "SKILL.md:x", "skills/d"},
+		{"skills/e/references/a<b.md", "x\n", "a<b.md", "skills/e"},
+		{"skills/f/references/a?b.md", "x\n", "a?b.md", "skills/f"},
+		{"skills/g/references/a*b.md", "x\n", "a*b.md", "skills/g"},
+		{"skills/h/references/a|b.md", "x\n", "a|b.md", "skills/h"},
 	}
 	for _, c := range cases {
 		res := writeArtifact(t, s, c.path, c.content)

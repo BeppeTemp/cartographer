@@ -202,7 +202,8 @@ func classifyArtifactPath(relPath string) (artifactPathInfo, error) {
 // client refuses), a name ending in a dot or a blank, which Windows drops, or a
 // name holding a colon, which NTFS reads as a stream: "ref:x.md" is written as
 // an empty "ref" with its content in the stream "x.md", and git commits the
-// empty file (#2499).
+// empty file (#2499), or a character Windows forbids in a file name
+// (< > | " * ? and 0x00-0x1F, #2530).
 //
 // artifact_write, artifact_move and the kb_repair skill rename check it on every OS
 // (#2498), as a client checks every path a
@@ -220,6 +221,13 @@ func nonPortableSegment(rel string) (seg, why string) {
 			return s, "ends with a dot or a blank, which Windows drops"
 		case strings.Contains(s, ":"):
 			return s, "holds a colon, which Windows reads as a file stream"
+		}
+		if i := strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || strings.ContainsRune(`<>|"*?`, r) }); i >= 0 {
+			c, _ := utf8.DecodeRuneInString(s[i:])
+			if unicode.IsControl(c) {
+				return s, fmt.Sprintf("holds the control character U+%04X, which Windows forbids in a file name", c)
+			}
+			return s, fmt.Sprintf("holds the character %q, which Windows forbids in a file name", string(c))
 		}
 	}
 	return "", ""
