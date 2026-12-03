@@ -2,6 +2,7 @@ package repodocs
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,13 @@ import (
 
 	"gopkg.in/yaml.v3"
 )
+
+type freezeCase struct {
+	name      string
+	releases  string // "<tag>:<draft> ..."
+	open      bool
+	candidate string // oldest candidate of the pending version, when open
+}
 
 // scripts/freeze-open.sh is the one place that says whether the freeze is open: a
 // release candidate newer than the latest stable release exists (D1384); the
@@ -26,70 +34,69 @@ func TestFreezeOpenFromTheCandidate(t *testing.T) {
 	if err != nil {
 		t.Skip("bash not on PATH")
 	}
-	cases := []struct {
-		name      string
-		releases  *string // "<tag>:<draft> ..."; nil = not injected (unreadable)
-		open      bool
-		candidate string // oldest candidate of the pending version, when open
-	}{
-		{"no candidate", ptr("v0.8.0:false"), false, ""},
-		{"candidate newer than stable", ptr("v0.9.0-rc.20260101:true v0.8.0:false"), true, "v0.9.0-rc.20260101"},
-		{"stable published, candidate still there", ptr("v0.9.0-rc.20260101:false v0.9.0:false v0.8.0:false"), false, ""},
-		{"stable still a draft", ptr("v0.9.0-rc.20260101:false v0.9.0:true v0.8.0:false"), true, "v0.9.0-rc.20260101"},
-		{"numeric, not lexical", ptr("v0.10.0-rc.20260101:false v0.9.0:false"), true, "v0.10.0-rc.20260101"},
-		{"two candidates of one version", ptr("v0.9.0-rc.20260103:false v0.9.0-rc.20260101:false v0.8.0:false"), true, "v0.9.0-rc.20260101"},
+	cases := []freezeCase{
+		{"no candidate", "v0.8.0:false", false, ""},
+		{"candidate newer than stable", "v0.9.0-rc.20260101:true v0.8.0:false", true, "v0.9.0-rc.20260101"},
+		{"stable published, candidate still there", "v0.9.0-rc.20260101:false v0.9.0:false v0.8.0:false", false, ""},
+		{"stable still a draft", "v0.9.0-rc.20260101:false v0.9.0:true v0.8.0:false", true, "v0.9.0-rc.20260101"},
+		{"numeric, not lexical", "v0.10.0-rc.20260101:false v0.9.0:false", true, "v0.10.0-rc.20260101"},
+		{"two candidates of one version", "v0.9.0-rc.20260103:false v0.9.0-rc.20260101:false v0.8.0:false", true, "v0.9.0-rc.20260101"},
 		// AC-P4-2: the oldest candidate across both shapes, the counter numeric.
-		{"two candidates of one day", ptr("v0.9.0-rc.20260101.2:false v0.9.0-rc.20260101.1:false v0.8.0:false"), true, "v0.9.0-rc.20260101.1"},
-		{"old shape before .1 of its day", ptr("v0.9.0-rc.20260101.1:false v0.9.0-rc.20260101:false v0.8.0:false"), true, "v0.9.0-rc.20260101"},
-		{"an older day first, whatever the counter", ptr("v0.9.0-rc.20260102.1:false v0.9.0-rc.20260101.7:false v0.8.0:false"), true, "v0.9.0-rc.20260101.7"},
-		{"nine before ten", ptr("v0.9.0-rc.20260101.10:false v0.9.0-rc.20260101.9:false v0.8.0:false"), true, "v0.9.0-rc.20260101.9"},
-		{"candidate of a lower version", ptr("v0.8.0-rc.20260101:false v0.9.0:false"), false, ""},
+		{"two candidates of one day", "v0.9.0-rc.20260101.2:false v0.9.0-rc.20260101.1:false v0.8.0:false", true, "v0.9.0-rc.20260101.1"},
+		{"old shape before .1 of its day", "v0.9.0-rc.20260101.1:false v0.9.0-rc.20260101:false v0.8.0:false", true, "v0.9.0-rc.20260101"},
+		{"an older day first, whatever the counter", "v0.9.0-rc.20260102.1:false v0.9.0-rc.20260101.7:false v0.8.0:false", true, "v0.9.0-rc.20260101.7"},
+		{"nine before ten", "v0.9.0-rc.20260101.10:false v0.9.0-rc.20260101.9:false v0.8.0:false", true, "v0.9.0-rc.20260101.9"},
+		{"candidate of a lower version", "v0.8.0-rc.20260101:false v0.9.0:false", false, ""},
+	}
+	bashVersion := "unknown"
+	if v, err := exec.Command(bash, "--version").Output(); err == nil {
+		bashVersion, _, _ = strings.Cut(string(v), "\n")
+	}
+	// run runs the script and returns stdout, stderr and the exit code (-1 when it did not run).
+	run := func(c freezeCase, mode string) (string, string, int, error) {
+		cmd := exec.Command(bash, "scripts/freeze-open.sh", mode)
+		cmd.Dir = repoRoot(t)
+		cmd.Env = append(cmd.Environ(), "GH_REPO=example/repo", "FREEZE_RELEASES="+c.releases)
+		var stdout, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		code := 0
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code, err = ee.ExitCode(), nil
+		} else if err != nil {
+			code = -1
+		}
+		return stdout.String(), stderr.String(), code, err
 	}
 	for _, c := range cases {
-		cmd := exec.Command(bash, "scripts/freeze-open.sh", "--candidate")
-		cmd.Dir = repoRoot(t)
-		cmd.Env = append(cmd.Environ(), "GH_REPO=example/repo")
-		if c.releases != nil {
-			cmd.Env = append(cmd.Env, "FREEZE_RELEASES="+*c.releases)
-		} else {
-			// No injection and a gh that fails: the listing is unreadable and counts as open.
-			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			cmd.Env = append(cmd.Env, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-		}
-		out, err := cmd.Output()
-		var ee *exec.ExitError
+		out, errout, code, err := run(c, "--candidate")
+		detail := fmt.Sprintf("exit %d, stdout %q, stderr %q, %s", code, out, errout, bashVersion)
 		switch {
-		case err == nil:
+		case err != nil:
+			t.Errorf("%s: freeze-open.sh did not run: %v (%s)", c.name, err, detail)
+		case code == 0:
 			if !c.open {
-				t.Errorf("%s: freeze reported open, want closed", c.name)
+				t.Errorf("%s: freeze reported open, want closed (%s)", c.name, detail)
 			}
-			if got := strings.TrimSpace(string(out)); got != c.candidate {
-				t.Errorf("%s: candidate %q, want %q", c.name, got, c.candidate)
+			if got := strings.TrimSpace(out); got != c.candidate {
+				t.Errorf("%s: candidate %q, want %q (%s)", c.name, got, c.candidate, detail)
 			}
-		case errors.As(err, &ee) && ee.ExitCode() == 1:
+		case code == 1:
 			if c.open {
-				t.Errorf("%s: freeze reported closed, want open", c.name)
+				t.Errorf("%s: freeze reported closed, want open (%s)", c.name, detail)
 			}
 		default:
-			t.Errorf("%s: freeze-open.sh: %v", c.name, err)
+			t.Errorf("%s: freeze-open.sh --candidate failed (%s)", c.name, detail)
 		}
 		// The lander's mode says the same in a word, with the same exit code.
-		if c.releases == nil {
-			continue
-		}
-		st := exec.Command(bash, "scripts/freeze-open.sh", "--state")
-		st.Dir = repoRoot(t)
-		st.Env = append(st.Environ(), "GH_REPO=example/repo", "FREEZE_RELEASES="+*c.releases)
-		got, _ := st.Output()
-		want, code := "closed\n", 1
+		got, errOut, code, err := run(c, "--state")
+		want, wantCode := "closed\n", 1
 		if c.open {
-			want, code = "open\n", 0
+			want, wantCode = "open\n", 0
 		}
-		if string(got) != want || st.ProcessState.ExitCode() != code {
-			t.Errorf("%s: --state printed %q exit %d, want %q exit %d", c.name, got, st.ProcessState.ExitCode(), want, code)
+		if err != nil || got != want || code != wantCode {
+			t.Errorf("%s: --state printed %q exit %d (err %v), want %q exit %d (stderr %q, %s)", c.name, got, code, err, want, wantCode, errOut, bashVersion)
 		}
 	}
 }
@@ -197,8 +204,6 @@ func TestWorkflowsDoNotLoopOverUncheckedListings(t *testing.T) {
 		}
 	}
 }
-
-func ptr(s string) *string { return &s }
 
 // The rule a bot follows to arm auto-merge, shared by both workflows (D329, D1020).
 func TestDependabotEligible(t *testing.T) {
