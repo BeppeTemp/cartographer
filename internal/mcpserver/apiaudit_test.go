@@ -49,6 +49,7 @@ func TestAPIAudit_ReadsAreRecorded(t *testing.T) {
 		{UIAPIPrefix + "/kbs/docs/secrets", "GET " + UIAPIPrefix + "/kbs/{kb}/secrets", "docs", audit.OutcomeSuccess, nil},
 		{APIPrefix + "/kbs/docs/concept?id=visible/alpha", "GET " + APIPrefix + "/kbs/{kb}/concept", "docs", audit.OutcomeSuccess, map[string]string{"id": "visible/alpha"}},
 		{UIAPIPrefix + "/kbs/docs/concept?id=visible/nope", "GET " + UIAPIPrefix + "/kbs/{kb}/concept", "docs", audit.OutcomeApplicationErr, map[string]string{"id": "visible/nope"}},
+		{UIAPIPrefix + "/kbs/docs/asset?id=visible/alpha&path=img/diagram.svg", "GET " + UIAPIPrefix + "/kbs/{kb}/asset", "docs", audit.OutcomeApplicationErr, map[string]string{"id": "visible/alpha", "path": "img/diagram.svg"}},
 		{APIPrefix + "/kbs", "GET " + APIPrefix + "/kbs", "", audit.OutcomeSuccess, nil},
 	}
 	for _, c := range cases {
