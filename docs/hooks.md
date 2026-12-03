@@ -164,7 +164,7 @@ checks (`rw`, `secrets: none`, redaction unless `reveal`). See
 | Response field | Meaning |
 |---|---|
 | `value` | the secret; required unless the answer denies |
-| `ttl_seconds` | optional: cache the value for this long (at most 300 s and the entry's `cache_ttl`), for the same request only: same `principal`, KB, concept, name and key; absent, nothing is cached |
+| `ttl_seconds` | optional: cache the value for this long (at most 300 s and the entry's `cache_ttl`), across requests for that long, only for the same `principal`, KB, concept, name and key; absent, nothing is cached |
 | `decision`, `reason` | `deny` refuses the resolution (`refused by the resolver: <reason>`) |
 
 <!-- hook-example: secret_resolver request -->

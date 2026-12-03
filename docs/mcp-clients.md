@@ -118,10 +118,11 @@ auth:
 
 **Check it** with two users in different groups: a read on a KB only the other one can read answers
 as if it did not exist (`not found`), a write by
-one shows `user:<name>` in `concept_history`, a request from another address with the same token is the
-token's own (the header is ignored), and a malformed header is a `400`.
+one shows `user:<name>` in `concept_history`, a request from another address with the same token is a `401` (with
+`require_user: false` it is the token's own and the header is ignored), and a malformed header is a `400`.
 
-**A request without the header** is the proxy token's own ([transport-auth.md](transport-auth.md) §Identity and audit
+**A request without the header** is a `401` (`auth.proxy_identity.require_user`, default `true`); with
+`require_user: false` it is the proxy token's own ([transport-auth.md](transport-auth.md) §Identity and audit
 boundaries).
 Send the header from one place in the application's client code, and give work that has no user
 (indexing, jobs) a token of its own instead of the proxy token.

@@ -80,7 +80,7 @@ one at a time by hand. The bundled `cartographer-kb-ingest-plan` skill (D1256) i
 operator: it collects the sources, designs the Maps and the subject-ownership table, writes an `IngestPlan`
 and one self-contained `IngestUnit` per source, and waits for approval. Small or local models then execute
 the units one each with `cartographer-kb-ingest` in unit mode, claiming them from `work_list` with an
-`if_match` patch, while the planner reviews a sample of the done units. When the corpus is already a wiki to
+`if_match` patch, while an independent reviewer checks every done unit. When the corpus is already a wiki to
 be mapped wholesale, use `cartographer-kb-import` instead.
 
 ## Follow a live source
@@ -201,7 +201,7 @@ Rules only add (there is no deny), so the team role names every Map it may see, 
 invisible to it until the role lists it (a changed role applies without a restart). A person in both
 groups gets the union. Maps and Journals go in **separate rules**: the selectors of one rule are
 intersected, a page is in a Map or in a Journal, never both, so a rule naming both matches no page and
-grants nothing, and Meridian starts with it all the same.
+grants nothing, so Meridian refuses to start with it (#2508).
 
 **What the Map hides**, from every principal it is not granted to: a page of it answers `not found` like
 a page that does not exist, `search`, `concept_list`, `graph_*` and `changes_since` leave it out before
