@@ -2044,7 +2044,7 @@ The refusal is **per provider** (and, in a sync, per artifact):
   entry, the instructions block, a hook and its registration) and still write every other provider and
   artifact. After the warnings `connect` names the outcome per provider ([D1722](decisions/D1722-connect-status-exit-three.md)):
   `connected: <p>` when nothing was refused; `partially connected: <p> (skipped: <parts>: destination is a symlink)` when some
-  parts were written and some refused; `not connected: <p> (<parts> skipped: destination is a symlink)` when the MCP entry was
+  parts were written and some refused (an artifact the KB holds that this client refuses, for example a file path it cannot write, reads `skills: refused artifact` instead, with no symlink hint: the warning names it and the fix); `not connected: <p> (<parts> skipped: destination is a symlink)` when the MCP entry was
   refused, whatever else was written, because without it the agent cannot reach Cartographer. The parts are what the run
   refused: `MCP entry`, `bootstrap hook`, `write-findings hook`, and the kinds of artifact (`skills`, `agents`, `hooks`,
   `instructions`). A refused *removal* (`<kind>/<name> not removed`) stays a warning and does not count as a skipped part: the provider is still wired. `wrote MCP entry <name>` is printed (by `connect` and `sync`) only for an entry that was written. **`connect`

@@ -3,8 +3,10 @@ package provisioning_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"sort"
@@ -2023,6 +2025,92 @@ func TestBuildManifest_VariantsFolderIsIgnored(t *testing.T) {
 	for _, a := range m.Artifacts {
 		if a.Kind == "variant" {
 			t.Fatalf("variant artifact built: %+v", a)
+		}
+	}
+}
+
+// A skill or hook whose file path is refused is refused by the real run, which
+// keeps the lock entries of an installed copy; the dry run must plan the same:
+// no write, no removal, the same refusal, warnings and carried lock (#2531).
+func TestApply_DryRunRefusedFilePathPlansTheRealRefusal(t *testing.T) {
+	for _, kind := range []string{"skill", "hook"} {
+		main, mainContent := "SKILL.md", "# s"
+		if kind == "hook" {
+			main, mainContent = "hook.json", `{"event":"Stop","command":"x"}`
+		}
+		for _, installed := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/installed=%v", kind, installed), func(t *testing.T) {
+				baseDir := t.TempDir()
+				manifest := func(extra string) contract.Manifest {
+					files := []contract.ArtifactFile{{Path: main, Content: []byte(mainContent)}, {Path: extra, Content: []byte("x")}}
+					return contract.Manifest{Artifacts: []contract.Artifact{{
+						Kind: kind, Name: "s", Source: "kb:kb-a", ContentHash: provisioning.ContentHashFiles(files), Files: files,
+					}}}
+				}
+				opts := provisioning.ApplyOptions{Provider: configurator.ProviderClaudeCode, BaseDir: baseDir, SkipLockWrite: true, ApprovedMCP: approveAll(manifest("references/ok.md"))}
+				if installed {
+					first, err := provisioning.Apply(manifest("references/ok.md"), opts)
+					if err != nil || len(first.NewLock.Managed) == 0 {
+						t.Fatalf("first apply: %v %+v", err, first.NewLock)
+					}
+					opts.Lock = first.NewLock
+				}
+				refused := manifest("references/aux.md")
+				opts.ApprovedMCP = approveAll(refused)
+				opts.DryRun = true
+				plan, err := provisioning.Apply(refused, opts)
+				if err != nil {
+					t.Fatalf("dry run: %v", err)
+				}
+				opts.DryRun = false
+				applied, err := provisioning.Apply(refused, opts)
+				if err != nil {
+					t.Fatalf("Apply: %v", err)
+				}
+				if len(plan.Written) != 0 || len(prunedPaths(plan)) != 0 {
+					t.Errorf("dry run writes %v prunes %v", plan.Written, prunedPaths(plan))
+				}
+				if len(applied.Written) != 0 || len(prunedPaths(applied)) != 0 || len(applied.Refused) != 1 {
+					t.Errorf("real run: written %v pruned %v refused %v", applied.Written, prunedPaths(applied), applied.Refused)
+				}
+				if !reflect.DeepEqual(plan.Refused, applied.Refused) || !reflect.DeepEqual(plan.Warnings, applied.Warnings) || !reflect.DeepEqual(plan.NewLock.Managed, applied.NewLock.Managed) {
+					t.Errorf("dry run and real run differ:\nrefused %v / %v\nwarnings %v / %v\nlock %v / %v",
+						plan.Refused, applied.Refused, plan.Warnings, applied.Warnings, plan.NewLock.Managed, applied.NewLock.Managed)
+				}
+			})
+		}
+	}
+}
+
+// An invalid name is refused with Refused and RefusedInvalid both filled; in a
+// dry run a refused file path does the same, so RefusedInvalid stays a subset
+// of Refused (#2531).
+func TestApply_RefusedInvalidIsASubsetOfRefused(t *testing.T) {
+	mk := func(name string, files ...contract.ArtifactFile) contract.Artifact {
+		return contract.Artifact{Kind: "skill", Name: name, Source: "kb:kb-a", ContentHash: provisioning.ContentHashFiles(files), Files: files}
+	}
+	skillMD := contract.ArtifactFile{Path: "SKILL.md", Content: []byte("# s")}
+	m := contract.Manifest{Artifacts: []contract.Artifact{
+		mk("a/b", skillMD),
+		mk("badpath", skillMD, contract.ArtifactFile{Path: "references/aux.md", Content: []byte("x")}),
+		mk("good", skillMD),
+	}}
+	for _, dry := range []bool{true, false} {
+		res, err := provisioning.Apply(m, provisioning.ApplyOptions{Provider: configurator.ProviderClaudeCode, BaseDir: t.TempDir(), SkipLockWrite: true, DryRun: dry})
+		if err != nil {
+			t.Fatalf("dry=%v: %v", dry, err)
+		}
+		names := func(as []contract.Artifact) []string {
+			var out []string
+			for _, a := range as {
+				out = append(out, a.Name)
+			}
+			sort.Strings(out)
+			return out
+		}
+		want := []string{"a/b", "badpath"}
+		if !slices.Equal(names(res.Refused), want) || !slices.Equal(names(res.RefusedInvalid), want) {
+			t.Errorf("dry=%v: refused %v invalid %v, want both %v", dry, names(res.Refused), names(res.RefusedInvalid), want)
 		}
 	}
 }

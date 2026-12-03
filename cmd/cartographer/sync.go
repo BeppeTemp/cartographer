@@ -219,13 +219,20 @@ func syncRefusedExit(w io.Writer, res syncResult) int {
 	}
 	// Grouped by cause (#2422): a corrupted marker block is no link, and the
 	// allow_symlinks hint would send the operator after one that is not there.
+	// An artifact refused for its own content (#2531) is no link either: the
+	// fix is in the KB.
 	links := map[string][]string{}
 	markers := map[string][]string{}
+	invalid := map[string][]string{}
+	invalidParts := invalidKinds(res.Applied)
 	for p, parts := range res.Refused {
 		for _, part := range parts {
-			if part == partMCPEntry && slices.Contains(res.CorruptMCP, p) {
+			switch {
+			case part == partMCPEntry && slices.Contains(res.CorruptMCP, p):
 				markers[p] = append(markers[p], part)
-			} else {
+			case slices.Contains(invalidParts[p], part):
+				invalid[p] = append(invalid[p], part)
+			default:
 				links[p] = append(links[p], part)
 			}
 		}
@@ -235,6 +242,9 @@ func syncRefusedExit(w io.Writer, res syncResult) int {
 	}
 	if len(markers) > 0 {
 		fmt.Fprintf(w, "Error: sync refused to write: %s (fix the markers by hand: `cartographer doctor` lists the file)\n", notWired(slices.Sorted(maps.Keys(markers)), markers))
+	}
+	if len(invalid) > 0 {
+		fmt.Fprintf(w, "Error: sync refused to write: %s (the KB holds an artifact this client refuses: the warning above names it and the fix)\n", notWired(slices.Sorted(maps.Keys(invalid)), invalid))
 	}
 	return exitPartiallyConnected
 }
