@@ -84,10 +84,14 @@ type providerStatus struct {
 	ShadowedInstructions string `json:"shadowed_instructions,omitempty"`
 	// PromptFileIssues are the agents sync holds for their `prompt_file` and
 	// the files it names that are missing, in the words sync reports them.
-	PromptFileIssues []string         `json:"prompt_file_issues,omitempty"`
-	Added            []statusArtifact `json:"added,omitempty"`
-	Updated          []statusArtifact `json:"updated,omitempty"`
-	Removed          []statusArtifact `json:"removed,omitempty"`
+	PromptFileIssues []string `json:"prompt_file_issues,omitempty"`
+	// Refused lists the skills and hooks the KB ships with a file path this
+	// client refuses: sync installs the rest and skips them, so they are not
+	// drift (#2540). Additive; absent when empty.
+	Refused []statusRefused  `json:"refused,omitempty"`
+	Added   []statusArtifact `json:"added,omitempty"`
+	Updated []statusArtifact `json:"updated,omitempty"`
+	Removed []statusArtifact `json:"removed,omitempty"`
 	// Diverged lists managed artifacts whose files on disk no longer match
 	// what was materialized (D139): edited by hand, deleted, or with their
 	// managed key/block removed from a shared file. `cartographer sync`
@@ -274,6 +278,59 @@ type workspaceStatus struct {
 	// Bind is the `workspace bind` command that rebinds the folder as it is
 	// bound, lineage options included (bindCommand); never serialized.
 	Bind string `json:"-"`
+}
+
+// statusRefused is one artifact the client refuses for its own content, with
+// the reason and the remedy sync's warning gives (#2540).
+type statusRefused struct {
+	Kind   string `json:"kind"`
+	Name   string `json:"name"`
+	Source string `json:"source,omitempty"`
+	Reason string `json:"reason"`
+	Remedy string `json:"remedy"`
+}
+
+// withoutRefusedIssues drops the pull issues that name an artifact a provider
+// shows as refused (#2540): "<kind>/<name> not installed: ...", with the KB
+// prefix a run over several KBs adds.
+func withoutRefusedIssues(issues []string, providers []providerStatus) []string {
+	return slices.DeleteFunc(slices.Clone(issues), func(is string) bool {
+		for _, p := range providers {
+			for _, r := range p.Refused {
+				id := r.Kind + "/" + r.Name + " not installed: "
+				if strings.HasPrefix(is, id) || strings.Contains(is, ": "+id) {
+					return true
+				}
+			}
+		}
+		return false
+	})
+}
+
+// authorizedFor says whether an artifact of m installs without waiting for an
+// approval, as Apply judges it before it looks at a file path.
+func authorizedFor(cfg *clientconfig.Config, provider configurator.Provider, m contract.Manifest) func(contract.Artifact) bool {
+	opts := provisioning.ApplyOptions{Provider: provider, ApprovedMCP: cfg.ApprovedMCPHashes(), ActivePlugins: manifestPlugins(m)}
+	return func(a contract.Artifact) bool { return provisioning.ArtifactAuthorized(a, opts) }
+}
+
+func snapshotRefused(arts []contract.Artifact) []statusRefused {
+	var out []statusRefused
+	seen := map[string]bool{}
+	for _, a := range arts {
+		k := a.Kind + "\x00" + a.Name + "\x00" + a.Source
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		badPath, err := provisioning.RefusedFilePath(a.Files)
+		if err == nil {
+			continue
+		}
+		reason, remedy := refusedFileReason(badPath, err)
+		out = append(out, statusRefused{Kind: a.Kind, Name: a.Name, Source: a.Source, Reason: reason, Remedy: remedy})
+	}
+	return out
 }
 
 type statusArtifact struct {
@@ -716,6 +773,7 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 			// The held regions of the block are judged where sync carries them.
 			ro.BaseDir, ro.HeldKBs = provisioning.LockBaseDir(lockFile.ForProvider(p.Name), dir), heldWithInstructions(lockFile.ForProvider(p.Name), heldHere)
 			d = provisioning.ComputeDiffResolved(pm, diffLock, ro)
+			d = provisioning.SetAsideRefused(d, pm.Revision == diffLock.AppliedRevision, authorizedFor(cfg, configurator.Provider(p.Name), pm))
 			if r := unitemizedDrift("", pm, diffLock, d); r != "" {
 				reasons = append(reasons, r)
 			}
@@ -776,6 +834,7 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 			})...)
 		}
 		p.PendingPrune = pendingPrunes(lockFile, p.Name, provProjections[p.Name], dir)
+		p.Refused = snapshotRefused(d.Refused)
 		held := heldArtifacts(pm, d, cfg, configurator.Provider(p.Name))
 		if d.InSync && len(p.Diverged) == 0 && len(held) == 0 && len(p.PendingPrune) == 0 && len(reasons) == 0 {
 			p.State = "in_sync"
@@ -794,6 +853,9 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 	}
 	// Now that the providers say which agents they show as held.
 	s.Issues, s.CatalogueWarnings = statusIssues(manifests, s.Providers)
+	// A refused skill or hook is named by its provider's refused line, with the
+	// same reason and remedy: the pull issue behind it is not repeated here.
+	s.Issues = withoutRefusedIssues(s.Issues, s.Providers)
 	if s.Server != "" && s.Client != "" && s.Client != "dev" && s.Server != "dev" && s.Client != s.Server && s.State == "in_sync" {
 		s.State = "version_skew"
 	}
@@ -896,6 +958,8 @@ func workspaceProviderDiff(cfg *clientconfig.Config, ps []syncProjection, manife
 			ro.WithholdKBs = sp.lineageKBs()
 		}
 		d := provisioning.ComputeDiffResolved(pm, diffLock, ro)
+		d = provisioning.SetAsideRefused(d, pm.Revision == diffLock.AppliedRevision, authorizedFor(cfg, provider, pm))
+		merged.Refused = append(merged.Refused, d.Refused...)
 		merged.Added = append(merged.Added, d.Added...)
 		merged.Updated = append(merged.Updated, d.Updated...)
 		merged.Removed = append(merged.Removed, d.Removed...)

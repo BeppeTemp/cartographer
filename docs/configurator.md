@@ -189,7 +189,7 @@ decides every step **before** running any:
 - **Interactive** (a TTY, no `--no-input`): asks for the remote when none is mounted — blank means
   a local-only KB, confirmed explicitly (D134) — then which of the detected agents to connect, prints
   the plan and asks `Proceed? [Y/n]` (skipped by `--yes`). `--dry-run` prints the plan and exits 0.
-- **Exit codes:** 0 set up; 3 every step ran but an agent is partially or not connected because a destination is a symlink (`connect`'s exit 3: setup names the agents and what was skipped instead of "Cartographer is set up."); 1 a step failed (whatever code the step itself returned: the service and the KB may exist by then) or the operator cancelled; 2 usage, preflight or
+- **Exit codes:** 0 set up; 3 every step ran but an agent is partially or not connected because a destination is a symlink, or because the KB holds a skill or hook whose file path the client refuses (`connect`'s exit 3: setup names the agents and what was skipped instead of "Cartographer is set up."; its closing line gives the symlink / `allow_symlinks` hint only when a symlink refusal happened, and for a refused artifact says the KB holds an artifact this client refuses); 1 a step failed (whatever code the step itself returned: the service and the KB may exist by then) or the operator cancelled; 2 usage, preflight or
   choice error (nothing changed). A failed step prints `Setup stopped at …`; a rerun skips what is
   done. On Linux a freshly installed user unit without lingering gets the `loginctl enable-linger`
   hint (systemd only: cron has no logout problem). The run ends on the Atlas URL and on restarting the agent sessions.
@@ -668,6 +668,8 @@ provider. Read-only.
 ```bash
 cartographer status
 ```
+
+A skill or hook the KB ships with a file path the client refuses (`references/aux.md`, a Windows device name, a control character) is not drift: `sync` installs the rest and skips it, so it changes nothing. `status` names it under the provider, in sync or not, as `refused <kind>/<name> [kb:<kb>]: <reason>; <remedy>` (the reason and the remedy of the `sync` warning), never as a `+` line (it names the file-path reason: a skill or hook that waits for an approval or has an invalid name stays pending, and a symlinked destination, which `status` cannot know, is only found by `sync`), and it neither makes the provider `drift` nor changes the exit code by itself (`sync` exits 3 for it). In `--output json` the provider carries an additive `refused` list of `{kind, name, source, reason, remedy}`, absent when empty (#2540). The remedy is to remove or rename the file in the KB (`artifact_delete` / `artifact_move` of that path), or, for a path holding a control character, which the artifact tools refuse, with git in the KB's repository.
 
 Each provider also reports `bound_kbs` and `binding_origin` in `--output json` (and on its `kbs` line): `explicit` for a list of names, `all` for `kbs: all`, `default` for no binding; the last two follow the server.
 

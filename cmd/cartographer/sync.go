@@ -722,6 +722,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	if err != nil {
 		return syncResult{}, err
 	}
+	dropPullDuplicates(results, manifests)
 	printApplySummary(out, dir, results, opts.DryRun, mcpNotReceivedReasons(projections, manifests, approvals, dir))
 	if len(followers) > 0 {
 		printArrivalApprovals(out, results, addedKBs)

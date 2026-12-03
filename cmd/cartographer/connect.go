@@ -1587,6 +1587,7 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 				}
 			}
 		}
+		dropPullDuplicates(applied, manifests)
 		res.Applied = applied
 		// What the server left out of its catalogue (#1775), once per run.
 		res.Warnings = appendUnique(res.Warnings, manifestIssues(manifests)...)
