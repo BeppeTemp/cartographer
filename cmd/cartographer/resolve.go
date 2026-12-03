@@ -14,6 +14,17 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/repoindex"
 )
 
+const resolveUsage = `Usage: cartographer resolve repo:<key>|path:<name>
+
+Print the local path a {{repo:<key>}} or {{path:<name>}} placeholder resolves to
+on this machine, in the order sync uses: the paths: entry of .cartographer.yaml,
+then, for repo:, the clones under placeholders.search_roots, then the default
+the KB declares in paths.yaml. No network call.
+
+Exit codes: 0 resolved (the path on stdout); 1 not resolved or ambiguous (stderr
+says why; a key not found is fixed with cartographer paths set <kind>:<key> <path>);
+2 bad usage.`
+
 // cmdResolve resolves a single {{repo:<key>}}/{{path:<name>}} placeholder
 // (D75 WP5) and prints the local path it resolves to. It is the runtime
 // fallback for an agent that meets an unresolved placeholder in a concept
@@ -24,8 +35,19 @@ import (
 // Exit codes: 0 resolved (path printed on stdout), 1 resolution error
 // (ambiguous/not found), 2 usage error (bad argument, no client config).
 func cmdResolve(args []string) int {
-	fs := flag.NewFlagSet("resolve", flag.ExitOnError)
-	fs.Parse(args)
+	// Help is answered before the flag set: its default usage named neither
+	// the argument's syntax nor the exit codes (#2497), and -h after the
+	// argument would otherwise count as a second argument.
+	if hasHelpFlag(args) {
+		fmt.Fprintln(os.Stdout, resolveUsage)
+		return 0
+	}
+	fs := flag.NewFlagSet("resolve", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fs.Usage = func() { fmt.Fprintln(os.Stderr, resolveUsage) }
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
 
 	rest := fs.Args()
 	if len(rest) != 1 {

@@ -42,6 +42,31 @@ func TestCmdResolve_UsageErrors(t *testing.T) {
 	}
 }
 
+// #2497: -h printed only "Usage of resolve:"; the help names the argument's
+// syntax and the exit codes, on stdout with exit 0, wherever -h stands.
+func TestCmdResolve_HelpNamesSyntaxAndExitCodes(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	for _, args := range [][]string{{"-h"}, {"--help"}, {"repo", "-h"}, {"path:x", "--help"}} {
+		var code int
+		out := withStdout(t, func() { code = cmdResolve(args) })
+		if code != 0 {
+			t.Errorf("cmdResolve(%v) = %d, want 0", args, code)
+		}
+		for _, want := range []string{"Usage: cartographer resolve repo:<key>|path:<name>", "Exit codes:", "cartographer paths set"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("cmdResolve(%v) stdout lacks %q:\n%s", args, want, out)
+			}
+		}
+	}
+	// An unknown flag stays a usage error, its usage on stderr.
+	var code int
+	errOut := withStderr(t, func() { code = cmdResolve([]string{"--bogus"}) })
+	if code != 2 || !strings.Contains(errOut, "repo:<key>|path:<name>") {
+		t.Errorf("cmdResolve(--bogus) = %d, stderr %q; want 2 and the usage", code, errOut)
+	}
+}
+
 func TestCmdResolve_PathResolved(t *testing.T) {
 	home := t.TempDir()
 	setHome(t, home)

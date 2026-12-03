@@ -545,3 +545,51 @@ func TestCmdPathsSet_RefusesUnusableKeys(t *testing.T) {
 		t.Errorf("paths = %v", cfg.Paths)
 	}
 }
+
+// #2497: a key without a recognized prefix is stored whole (a colon included)
+// and serves both kinds; set says so on stdout, with the exit code unchanged. A
+// prefixed key gets no note, and a key is a name: x/../y is stored as typed.
+func TestCmdPathsSet_BareKeyIsExplainedAndKeysAreLiteral(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	writeClientConfig(t, home, "")
+	dir := t.TempDir()
+	for _, c := range []struct {
+		arg, stored string
+		note        bool
+	}{
+		{"foo:bar", "foo:bar", true},
+		{"plain", "plain", true},
+		{"path:x/../y", "x/../y", false},
+	} {
+		var code int
+		out := withStdout(t, func() { code = cmdPaths([]string{"set", c.arg, dir}) })
+		if code != 0 {
+			t.Fatalf("paths set %s = %d, want 0", c.arg, code)
+		}
+		note := "note: " + c.stored + " has no repo: or path: prefix: it is stored as the name " + c.stored +
+			" and resolves {{repo:" + c.stored + "}} and {{path:" + c.stored + "}}"
+		if got := strings.Contains(out, note); got != c.note {
+			t.Errorf("paths set %s: note printed = %v, want %v:\n%s", c.arg, got, c.note, out)
+		}
+		if cfg, _ := clientconfig.Load(home); cfg.Paths[c.stored] != dir {
+			t.Errorf("paths set %s: paths = %v, want %q stored as typed", c.arg, cfg.Paths, c.stored)
+		}
+	}
+	// A key whose kind the lock file records is not a bare one: no note (#2497).
+	if err := provisioning.WriteLockFile(lockFilePath(home), provisioning.LockFile{Providers: map[string]provisioning.Lock{
+		"claude": {Provider: "claude", ResolvedPlaceholders: map[string]string{"path:known": dir}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	out := withStdout(t, func() { cmdPaths([]string{"set", "known", dir}) })
+	if strings.Contains(out, "note:") || !strings.Contains(out, "paths: path:known -> ") {
+		t.Errorf("paths set known (recorded kind): want no note and the kind applied:\n%s", out)
+	}
+	help := withStdout(t, func() { cmdPaths([]string{"set", "-h"}) })
+	for _, want := range []string{"with or without its prefix", "resolves {{repo:<name>}} and", "is the name foo:bar, not a kind", "A key is a literal name, not a path: x/../y", "never normalized"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("paths set -h lacks %q:\n%s", want, help)
+		}
+	}
+}

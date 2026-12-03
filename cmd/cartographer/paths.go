@@ -195,6 +195,13 @@ func printPathsUsage(w io.Writer) {
 	fmt.Fprintln(w, "  ignore <key>    mark <key> as absent on this machine: it stops being reported (listed as ignored)")
 	fmt.Fprintln(w, "  unset <key>     remove a recorded entry or an ignore, restoring the report")
 	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "A key is written with or without its prefix: repo:<name>, path:<name> or a bare <name>.")
+	fmt.Fprintln(w, "set stores the entry under the bare name, so one entry resolves {{repo:<name>}} and")
+	fmt.Fprintln(w, "{{path:<name>}} alike; the prefix only picks the checks (a repo: path should be a git")
+	fmt.Fprintln(w, "clone) and which ignore it lifts. A bare key is taken whole, a colon included: foo:bar")
+	fmt.Fprintln(w, "is the name foo:bar, not a kind. A key is a literal name, not a path: x/../y is stored")
+	fmt.Fprintln(w, "as typed, never normalized, and matches only a placeholder that spells it the same way.")
+	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "set, ignore and unset edit .cartographer.yaml; apply them with: cartographer sync")
 }
 
@@ -395,6 +402,7 @@ func cmdPathsSet(args []string) int {
 		return 2
 	}
 	key, kind := pathsConfigKey(args[0])
+	bare := kind == ""
 	if !okf.ValidPlaceholderKey(key) {
 		fmt.Fprintln(os.Stderr, "Error: key must be non-empty and hold no brace, backtick, pipe, control character or whitespace other than a space")
 		return 2
@@ -430,6 +438,12 @@ func cmdPathsSet(args []string) int {
 		label = kind + ":" + key // the kind the user typed (or the recorded one) is part of the id
 	}
 	fmt.Printf("paths: %s -> %s\n", label, value)
+	if bare && kind == "" {
+		// A bare key with no kind known (typed or recorded) is stored whole, a
+		// colon included: say what it matches, so a mistyped kind (rep:x) does
+		// not pass for one (#2497). Information only.
+		fmt.Printf("note: %s has no repo: or path: prefix: it is stored as the name %s and resolves {{repo:%s}} and {{path:%s}}\n", key, key, key, key)
+	}
 	fmt.Println("apply it with: cartographer sync")
 	return 0
 }

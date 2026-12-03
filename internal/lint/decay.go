@@ -177,7 +177,7 @@ func decayFindings(in conceptInput) []Finding {
 		!closedPhase(in.Parsed, in.Contract) && !kb.IsRetired(NormValue(statusOf(in.Parsed))) {
 		if _, ok := reviewAfterDate(in.Parsed); !ok {
 			out = append(out, newFinding("wait_undated", Finding{Path: in.RelPath,
-				Message: "waiting_on names a blocker but review_after is not a YYYY-MM-DD date, so the wait never comes back: set review_after to the day it should be looked at again, or drop waiting_on"}))
+				Message: "waiting_on names a blocker but review_after is neither a YYYY-MM-DD date nor an RFC 3339 timestamp with a time zone, so the wait never comes back: set review_after to the day it should be looked at again, or drop waiting_on"}))
 		}
 	}
 

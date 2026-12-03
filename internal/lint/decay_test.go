@@ -352,6 +352,10 @@ func TestWaitUndated(t *testing.T) {
 	if !strings.Contains(m, "set review_after") || !strings.Contains(m, "drop waiting_on") {
 		t.Errorf("message must name both closings: %s", m)
 	}
+	// #2497: the message names both forms ParseReviewAfter reads, not only the date.
+	if !strings.Contains(m, "YYYY-MM-DD") || !strings.Contains(m, "RFC 3339") {
+		t.Errorf("message must name both accepted forms: %s", m)
+	}
 }
 
 // #1273: the evidence counts the variants the proposal folds, not only the

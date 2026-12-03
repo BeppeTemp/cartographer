@@ -791,9 +791,12 @@ The operator commands are offline by design — they read the files, not a
 running server, because an audit trail is most needed when Meridian is down:
 
 ```
-cartographer audit verify --log /var/lib/cartographer/audit.jsonl [--public-key <hex> [--signed-since <RFC3339>]]
-cartographer audit export --log /var/lib/cartographer/audit.jsonl --out report.json
+cartographer audit verify --log /var/lib/cartographer/audit.jsonl [--archive <dir>] [--public-key <hex> [--signed-since <RFC3339>]]
+cartographer audit export --log /var/lib/cartographer/audit.jsonl [--archive <dir>] --out report.json
 ```
+
+`--archive` names `audit.archive_dir` when it is not the default `audit-archive` beside the log
+(the flags: `configurator.md` §`cartographer audit`).
 
 Exit codes of `verify` (and `export`): `0` verified; `1` chain broken, unreadable or a
 signature wrong; `2` bad usage; `3` the chain is intact but holds attempts with no
