@@ -199,8 +199,13 @@ func classifyArtifactPath(relPath string) (artifactPathInfo, error) {
 // nonPortableSegment returns the first segment of the slash path rel that a
 // Windows file system does not hold under its own spelling, and why: a device
 // name ("con", "NUL.txt", "com1": contract.WindowsReservedName, the list a
-// client refuses), or a name ending in a dot or a blank, which Windows drops.
-// artifact_write, artifact_move and the kb_repair skill rename check it on every OS (#2498), as a client checks every path a
+// client refuses), a name ending in a dot or a blank, which Windows drops, or a
+// name holding a colon, which NTFS reads as a stream: "ref:x.md" is written as
+// an empty "ref" with its content in the stream "x.md", and git commits the
+// empty file (#2499).
+//
+// artifact_write, artifact_move and the kb_repair skill rename check it on every OS
+// (#2498), as a client checks every path a
 // server sends (contract.ValidArtifactFilePath): on a Windows server git cannot
 // add the file Go wrote, so the commit fails and the file it cannot see either
 // stays and fails every later write; a KB written elsewhere is synced by
@@ -213,6 +218,8 @@ func nonPortableSegment(rel string) (seg, why string) {
 			return s, "is a Windows device name"
 		case strings.HasSuffix(s, ".") || strings.HasSuffix(s, " "):
 			return s, "ends with a dot or a blank, which Windows drops"
+		case strings.Contains(s, ":"):
+			return s, "holds a colon, which Windows reads as a file stream"
 		}
 	}
 	return "", ""
