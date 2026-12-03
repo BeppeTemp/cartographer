@@ -38,6 +38,10 @@ type ExeWatch struct {
 	read    func(string) (ExeIdentity, error) // ReadExeIdentity; a test may replace it
 	logf    func(string, ...any)
 	strikes int
+	wasGone bool // the last differing check found the path unreadable
+	// loggedGone and loggedRelaunch remember which verdict was logged, so a
+	// path that is gone and later comes back logs each once.
+	loggedGone, loggedRelaunch bool
 }
 
 // NewExeWatch records the identity of the executable at path.
@@ -55,24 +59,38 @@ func NewExeWatch(path string, logf func(string, ...any)) (*ExeWatch, error) {
 // twice). relaunch says the launch path itself still resolves, to another
 // build: a service manager that starts the tray again from that path then finds
 // the new binary. When the path is gone (a plist that names a versioned
-// Cellar path) a relaunch would find nothing, so the tray must stay up. It
-// logs the change once.
+// Cellar path) a relaunch would find nothing, so the tray must stay up; the
+// caller keeps calling, and the verdict turns to relaunch when a build appears
+// at the path again. It logs each verdict once.
 func (w *ExeWatch) Changed() (changed, relaunch bool) {
 	cur, err := w.read(w.start.Path)
 	if err == nil && cur == w.start {
 		w.strikes = 0
 		return false, false
 	}
+	if gone := err != nil; gone != w.wasGone {
+		// The verdict turned (gone <-> another build at the path): it must
+		// hold for two consecutive checks again.
+		w.wasGone = gone
+		w.strikes = 0
+	}
 	w.strikes++
 	if w.strikes < 2 {
 		return false, false
 	}
-	if w.strikes == 2 && w.logf != nil {
-		now := "gone"
-		if err == nil {
-			now = cur.Target
+	logged := &w.loggedGone
+	if err == nil {
+		logged = &w.loggedRelaunch
+	}
+	if !*logged {
+		*logged = true
+		if w.logf != nil {
+			now := "gone"
+			if err == nil {
+				now = cur.Target
+			}
+			w.logf("tray: executable changed (%s -> %s), restarting", w.start.Target, now)
 		}
-		w.logf("tray: executable changed (%s -> %s), restarting", w.start.Target, now)
 	}
 	return true, err == nil
 }

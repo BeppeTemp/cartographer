@@ -201,3 +201,76 @@ func TestRunMenuOpenDoesNotCheckExe(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// The launch path is removed, then a new build appears there: the watch turns
+// from gone to relaunch after two consecutive checks, logging each verdict once.
+func TestExeWatchGoneThenRelaunch(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "cartographer")
+	t0 := time.Unix(1_700_000_000, 0)
+	writeExe(t, exe, "x", t0)
+	var logged []string
+	w, _ := NewExeWatch(exe, func(f string, a ...any) { logged = append(logged, f) })
+	if err := os.Remove(exe); err != nil {
+		t.Fatal(err)
+	}
+	w.Changed()
+	for range 3 {
+		if c, r := w.Changed(); !c || r {
+			t.Fatalf("gone: changed %v relaunch %v", c, r)
+		}
+	}
+	writeExe(t, exe, "new build", t0.Add(time.Hour))
+	if c, _ := w.Changed(); c {
+		t.Fatal("one check of the new build must not decide")
+	}
+	if c, r := w.Changed(); !c || !r {
+		t.Fatalf("new build: changed %v relaunch %v", c, r)
+	}
+	w.Changed()
+	if len(logged) != 2 {
+		t.Fatalf("logged %d lines, want one per verdict: %q", len(logged), logged)
+	}
+}
+
+// Run keeps checking after a verdict without relaunch: the row stays, and a
+// later relaunch verdict makes it return.
+func TestRunRelaunchAfterGone(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "cartographer")
+	t0 := time.Unix(1_700_000_000, 0)
+	writeExe(t, exe, "x", t0)
+	w, err := NewExeWatch(exe, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := upgradeEnv()
+	d := f.deps()
+	d.ExeChanged = w.Changed
+	d.OnUpgrade = func() bool { return true }
+	out := make(chan Snapshot, 16)
+	done := make(chan struct{})
+	go func() { Run(context.Background(), d, 0, func(s Snapshot) { out <- s }); close(done) }()
+	<-out
+	if err := os.Remove(exe); err != nil {
+		t.Fatal(err)
+	}
+	f.ticks <- time.Now()
+	f.ticks <- time.Now()
+	if s := <-out; !s.Upgraded {
+		t.Fatalf("no row: %+v", s)
+	}
+	select {
+	case <-done:
+		t.Fatal("Run returned while the path is gone")
+	default:
+	}
+	writeExe(t, exe, "new build", t0.Add(time.Hour))
+	f.ticks <- time.Now()
+	f.ticks <- time.Now()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after the build came back")
+	}
+}
