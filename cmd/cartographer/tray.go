@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -96,8 +97,12 @@ func cmdTray(args []string) int {
 		defer f.Close()
 		detachOwnConsole() // the tray task's console window (D1479)
 	}
+	var exeWatch *tray.ExeWatch
 	if exe, err := os.Executable(); err == nil {
 		log.Printf("tray: started from %s", exe) // the first line of tray.log: the file exists once the tray ran
+		if w, err := tray.NewExeWatch(exe, log.Printf); err == nil {
+			exeWatch = w
+		}
 	}
 
 	ui, err := tray.NewUI()
@@ -116,10 +121,24 @@ func cmdTray(args []string) int {
 	deps.Client = trayClientTarget
 	deps.ForceLocal = trayConfigPassed(fs) // a hand use: the local server, as before
 	deps.Logf = logf
+	if exeWatch != nil {
+		deps.ExeChanged = exeWatch.Changed
+		deps.OnUpgrade = trayUpgradeHook(trayGOOS)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return runTray(ctx, ui, deps, *interval, actions)
+}
+
+// trayUpgradeHook is the Deps.OnUpgrade of a tray whose executable was
+// replaced: exit (true) only where the service manager relaunches a tray that
+// exits non-zero; nil elsewhere, where the menu shows a row instead.
+func trayUpgradeHook(goos string) func() bool {
+	if !tray.RelaunchesOnFailure(goos) {
+		return nil
+	}
+	return func() bool { return true }
 }
 
 // trayStatusFn is the tray's view of the service on every tick: the light
@@ -152,6 +171,13 @@ func runTray(ctx context.Context, ui tray.UI, deps tray.Deps, interval time.Dura
 		}
 		actions.Handle(a)
 	}
+	var upgraded atomic.Bool
+	if inner := deps.OnUpgrade; inner != nil {
+		deps.OnUpgrade = func() bool {
+			upgraded.Store(inner())
+			return upgraded.Load()
+		}
+	}
 	pollDone := make(chan struct{})
 	go func() {
 		defer close(pollDone)
@@ -168,6 +194,9 @@ func runTray(ctx context.Context, ui tray.UI, deps tray.Deps, interval time.Dura
 	cancel() // the user quit: stop polling
 	<-pollDone
 	actions.Wait()
+	if upgraded.Load() {
+		return exitStatusError // launchd's KeepAlive relaunches the tray on the new binary
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return exitStatusError

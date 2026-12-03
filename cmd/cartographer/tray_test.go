@@ -454,3 +454,50 @@ func TestAgentStateLogOnTransitionOnly(t *testing.T) {
 		t.Errorf("unchanged state logged %q", lines)
 	}
 }
+
+func TestTrayUpgradeHookOnlyWhereTheManagerRelaunches(t *testing.T) {
+	for goos, want := range map[string]bool{"darwin": true, "windows": false, "linux": false} {
+		if got := trayUpgradeHook(goos) != nil; got != want {
+			t.Errorf("%s: hook set = %v, want %v", goos, got, want)
+		}
+	}
+}
+
+// After an upgrade runTray exits non-zero when the hook exits, and stays up
+// (exit 0 on cancel) when there is none.
+func TestRunTrayExitsNonZeroAfterUpgrade(t *testing.T) {
+	run := func(hook func() bool, cancelAfter bool) int {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		ticks := make(chan time.Time, 4)
+		deps := tray.Deps{
+			Status:     func() (service.Status, error) { return service.Status{}, nil },
+			Probe:      func(string) (*client.Health, error) { return nil, errors.New("down") },
+			NewTicker:  func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} },
+			ExeChanged: func() (bool, bool) { return true, true },
+			OnUpgrade:  hook,
+		}
+		ui := rangeUI{seen: make(chan struct{}, 1)}
+		done := make(chan int, 1)
+		go func() { done <- runTray(ctx, ui, deps, time.Second, tray.NewActions(service.NewManager(), nil)) }()
+		<-ui.seen
+		ticks <- time.Now()
+		if cancelAfter {
+			time.Sleep(100 * time.Millisecond)
+			cancel()
+		}
+		select {
+		case code := <-done:
+			return code
+		case <-time.After(5 * time.Second):
+			t.Fatal("runTray did not return")
+			return -1
+		}
+	}
+	if code := run(trayUpgradeHook("darwin"), false); code != exitStatusError {
+		t.Errorf("with a relaunching manager: %d, want %d", code, exitStatusError)
+	}
+	if code := run(trayUpgradeHook("windows"), true); code != 0 {
+		t.Errorf("without one: %d, want 0", code)
+	}
+}
