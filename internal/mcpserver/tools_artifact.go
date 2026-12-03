@@ -122,6 +122,31 @@ func classifyArtifactPath(relPath string) (artifactPathInfo, error) {
 	return classifyArtifactPathFor(relPath, false)
 }
 
+// controlCharRefusal is the one control-character guard of every artifact path:
+// the segment holding the character and its code point, and the remedy of the
+// operation. A file already in the git is removed or renamed with git (no
+// artifact tool reaches it); a path about to be created is renamed by the
+// caller (#2530, #2544).
+func controlCharRefusal(relPath string, newPath bool) error {
+	i := strings.IndexFunc(relPath, unicode.IsControl)
+	if i < 0 {
+		return nil
+	}
+	c, _ := utf8.DecodeRuneInString(relPath[i:])
+	seg := relPath
+	for _, s := range strings.Split(relPath, "/") {
+		if strings.IndexFunc(s, unicode.IsControl) >= 0 {
+			seg = s
+			break
+		}
+	}
+	remedy := "no artifact tool reaches such a file: remove or rename it with git in the KB's repository"
+	if newPath {
+		remedy = "choose another name"
+	}
+	return fmt.Errorf("path not allowed: the segment %q holds the control character U+%04X; %s", seg, c, remedy)
+}
+
 // classifyArtifactPathFor is classifyArtifactPath for an operation that names a
 // file that may exist (read, delete, a move's source: the default) or one it is
 // about to create (newPath: artifact_write, the kb_repair rename target). Only the
@@ -142,20 +167,8 @@ func classifyArtifactPathFor(relPath string, newPath bool) (artifactPathInfo, er
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
 		return artifactPathInfo{}, fmt.Errorf("path not allowed: %q escapes the KB root", relPath)
 	}
-	if i := strings.IndexFunc(relPath, unicode.IsControl); i >= 0 {
-		c, _ := utf8.DecodeRuneInString(relPath[i:])
-		seg := relPath
-		for _, s := range strings.Split(relPath, "/") {
-			if strings.IndexFunc(s, unicode.IsControl) >= 0 {
-				seg = s
-				break
-			}
-		}
-		remedy := "no artifact tool reaches such a file: remove or rename it with git in the KB's repository"
-		if newPath {
-			remedy = "choose another name"
-		}
-		return artifactPathInfo{}, fmt.Errorf("path not allowed: the segment %q holds the control character U+%04X; %s", seg, c, remedy)
+	if err := controlCharRefusal(relPath, newPath); err != nil {
+		return artifactPathInfo{}, err
 	}
 	if seg, hidden := hiddenPathSegment(clean); hidden {
 		return artifactPathInfo{}, fmt.Errorf("path not allowed: %q has the hidden segment %q: an artifact path has no segment starting with a dot", relPath, seg)
@@ -266,6 +279,29 @@ func artifactPathRefusal(k *kb.KB, rel string) string {
 	if seg, why := nonPortableSegment(rel); seg != "" {
 		return fmt.Sprintf("the segment %q %s; an artifact path must be one every client can write, choose another name", seg, why)
 	}
+	return windowsPathRefusal(k, rel)
+}
+
+// existingArtifactPathRefusal is artifactPathRefusal for a file that is already
+// in the KB and that a writer carries to a new name: the files inside a moved
+// skill or hook, and the kb_repair rename of one (#2544). The checks are the
+// same and only the remedy differs, because the file exists and no name can be
+// chosen for it. A name holding a control character has no artifact tool that
+// reaches the file, so it goes with git; every other refused spelling is
+// deleted or renamed with artifact_delete first.
+func existingArtifactPathRefusal(k *kb.KB, rel string) string {
+	if seg, why := nonPortableSegment(rel); seg != "" {
+		remedy := "delete or rename that file first (artifact_delete reaches it)"
+		if strings.IndexFunc(seg, unicode.IsControl) >= 0 {
+			remedy = "remove or rename it with git in the KB's repository (no artifact tool reaches it)"
+		}
+		return fmt.Sprintf("the segment %q %s; %s", seg, why, remedy)
+	}
+	return windowsPathRefusal(k, rel)
+}
+
+// windowsPathRefusal is the Windows path-length half of both refusals above.
+func windowsPathRefusal(k *kb.KB, rel string) string {
 	abs, err := k.ResolveRootPath(rel)
 	if err != nil {
 		return "" // the caller's own resolution reports it

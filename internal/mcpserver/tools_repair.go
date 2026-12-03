@@ -854,7 +854,7 @@ func moveLegacySkill(k *kb.KB, from, to string) error {
 		return err
 	}
 	for _, r := range renamed {
-		if why := artifactPathRefusal(k, r); why != "" {
+		if why := existingArtifactPathRefusal(k, r); why != "" {
 			return fmt.Errorf("path not allowed: %s: %s", r, why)
 		}
 	}

@@ -259,16 +259,17 @@ func artifactMoveReport(pl *artifactMovePlan, srcName, dstName, srcSHA, dstSHA s
 // is the artifact (skills/<slug>, hooks/<name>) and not a file in it: moving
 // half a skill would leave neither KB with a working one.
 func parseArtifactUnit(raw string) (artifactUnit, error) {
-	for _, r := range raw {
-		if r < 0x20 || r == 0x7f {
-			return artifactUnit{}, fmt.Errorf("path %q has a control character", raw)
-		}
-	}
 	if raw == "" {
 		return artifactUnit{}, fmt.Errorf("'paths' has an empty entry")
 	}
 	if filepath.IsAbs(raw) {
 		return artifactUnit{}, fmt.Errorf("path not allowed: absolute path %q", raw)
+	}
+	// A path holding a control character reaches the same check every artifact
+	// tool uses, so it is named with its segment, its code point and the git
+	// remedy (#2544).
+	if err := controlCharRefusal(raw, false); err != nil {
+		return artifactUnit{}, err
 	}
 	clean := filepath.ToSlash(filepath.Clean(raw))
 	if seg, hidden := hiddenPathSegment(clean); hidden {
@@ -408,7 +409,7 @@ func planArtifactMove(src, dst *kb.KB, paths []string) (*artifactMovePlan, *Tool
 			if f.rel == "" {
 				continue
 			}
-			if why := artifactPathRefusal(dst, u.rel+"/"+f.rel); why != "" {
+			if why := existingArtifactPathRefusal(dst, u.rel+"/"+f.rel); why != "" {
 				return refuse("%s/%s: path not allowed: %s", u.rel, f.rel, why)
 			}
 		}
