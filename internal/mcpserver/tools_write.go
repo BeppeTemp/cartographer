@@ -1787,7 +1787,7 @@ func toolSnapshot(k *kb.KB) Tool {
 func toolSupersede(k *kb.KB) Tool {
 	return Tool{
 		Name:        "supersede",
-		Description: "Marks a concept as superseded by another: sets status=superseded and records the successor. Returns findings on it.",
+		Description: "Marks a concept superseded by another: sets status and successor, drops its curated index line. Returns findings.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["source_id", "target_id"],
@@ -1850,8 +1850,21 @@ func toolSupersede(k *kb.KB) Tool {
 				return errorResult(fmt.Sprintf("supersede: write: %v", relPathErr(err, k.Root))), nil
 			}
 
+			// The retired page's line leaves its map's curated index in the same
+			// commit, as concept_archive and concept_delete do (D344, D1768): the
+			// index_lists_retired finding would otherwise wait for the timer. A
+			// failed edit is a note, the supersede stands.
+			var indexNotes []string
+			if note := dropDeletedEntry(ctx, k, params.SourceID); note != "" {
+				indexNotes = append(indexNotes, note)
+			}
+
 			_ = k.AppendLog(fmt.Sprintf("supersede: %s → %s", params.SourceID, params.TargetID), time.Now())
 			text := fmt.Sprintf("superseded %s → %s", params.SourceID, params.TargetID)
+			if len(indexNotes) > 0 {
+				enc, _ := json.Marshal(indexNotes)
+				text += "\ncurated_indexes:\n" + string(enc)
+			}
 			f, repaired, _ := repairWritten(k, []string{params.SourceID}, nil, newCallerView(ctx, k))
 			if f != nil {
 				enc, _ := json.Marshal(f)
@@ -2718,15 +2731,17 @@ func mayRewriteIndex(ctx requestContext, k *kb.KB, mapName string) bool {
 	return p.Policy.Allows(kbName(k), mapName, journalName, "", true)
 }
 
-// dropDeletedEntry removes the line that links a deleted concept from its map's
-// curated index, in the same commit as the delete (D714, #1764). A generated
-// index is the server's and is left alone, and so is the index of a caller
-// whose grant is narrower than the map (type-narrowed): the delete stands and a
-// note says the line is still there. An expanded concept's own index is a
+// dropDeletedEntry removes the line that links a retired concept from its map's
+// curated index, in the same commit as the write that retires it: a delete
+// (concept_delete, concept_batch; D714, #1764) or a supersede (#2512). A
+// generated index is the server's and is left alone, and so is the index of a
+// caller whose grant is narrower than the map (type-narrowed): the write stands
+// and a note says the line is still there. An expanded concept's own index is a
 // concept in the graph: a satellite still listed there is an inbound link that
-// refuses the delete, and the index of a deleted expanded concept goes with it.
+// refuses a delete, and the index of a deleted expanded concept goes with it.
 // Returns one note, or "" when there was nothing to do; a failed edit is a note,
-// not an error: the delete stands and the write gate's broken_link names it.
+// not an error: the write stands and, after a delete, the write gate's
+// broken_link names the line.
 func dropDeletedEntry(ctx requestContext, k *kb.KB, id string) string {
 	mapName, ok := conceptMapName(id)
 	if !ok || strings.Count(id, "/") != 1 {
