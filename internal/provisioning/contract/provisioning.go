@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -451,7 +452,7 @@ func BuildManifest(bundleFS fs.FS, kbRoots map[string]string, opts BuildOptions)
 			// Previously discarded. An unreadable SKILL.md is not fatal — the
 			// rest of the KB must still sync — but it must not be invisible
 			// either (D191).
-			issue := fmt.Sprintf("KB %q: skill not loaded: %v", kbName, loadErr)
+			issue := skillNotLoadedIssue(kbName, kbRoot, loadErr)
 			issues = append(issues, issue)
 			if opts.SkillDiagnostic != nil {
 				opts.SkillDiagnostic(issue)
@@ -1670,4 +1671,81 @@ func AgentSkipReason(a Artifact, provider configurator.Provider) string {
 		return "strict_tools"
 	}
 	return ""
+}
+
+// skillNotLoadedIssue is the finding for a skill folder that did not load. The
+// error of the loader names host paths; a client of a shared server addresses
+// a skill by its KB path, so every path below kbRoot is shown relative to it,
+// slash-separated (never an absolute server path). A folder without SKILL.md
+// also says how to settle it (#2541). The folder name belongs to the KB, so
+// control characters in the message and in the remedy are escaped: a name with
+// a newline stays one line of one finding.
+func skillNotLoadedIssue(kbName, kbRoot string, loadErr error) string {
+	// The loader builds its paths with filepath.Join, so they are cleaned:
+	// the roots are cleaned the same way, and the resolved form comes first.
+	forms := []string{filepath.Clean(kbRoot)}
+	if res, err := filepath.EvalSymlinks(kbRoot); err == nil && filepath.Clean(res) != forms[0] {
+		forms = append([]string{filepath.Clean(res)}, forms...)
+	}
+	sep := string(filepath.Separator)
+	msg := loadErr.Error()
+	for _, r := range forms {
+		msg = strings.ReplaceAll(msg, r+sep, "")
+		msg = replaceBareRoot(msg, r)
+	}
+	if sep != "/" {
+		msg = strings.ReplaceAll(msg, sep, "/")
+	}
+	issue := fmt.Sprintf("KB %q: skill not loaded: %s", kbName, escapeControl(msg))
+	var pe *fs.PathError
+	if errors.Is(loadErr, fs.ErrNotExist) && errors.As(loadErr, &pe) && filepath.Base(pe.Path) == "SKILL.md" {
+		rel := path.Join("skills", "<name>", "SKILL.md")
+		for _, r := range forms {
+			if got, err := filepath.Rel(r, filepath.Clean(pe.Path)); err == nil && got != ".." && !strings.HasPrefix(got, ".."+sep) {
+				rel = filepath.ToSlash(got)
+				break
+			}
+		}
+		issue += fmt.Sprintf(" (add %s with artifact_write, or remove the folder's files with artifact_delete)", escapeControl(rel))
+	}
+	return issue
+}
+
+// replaceBareRoot turns the root into "." where it is a whole path: at the end
+// of the text or followed by ':' or a space, never where it is only the start
+// of a longer name ("/data/kb2/x" is not "/data/kb").
+func replaceBareRoot(msg, root string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(msg, root)
+		if i < 0 {
+			break
+		}
+		end := i + len(root)
+		if end == len(msg) || msg[end] == ':' || msg[end] == ' ' {
+			b.WriteString(msg[:i])
+			b.WriteByte('.')
+		} else {
+			b.WriteString(msg[:end])
+		}
+		msg = msg[end:]
+	}
+	b.WriteString(msg)
+	return b.String()
+}
+
+// escapeControl spells every rune of s that is not printable (control, bidi
+// and zero-width characters, line and paragraph separators) as a Go escape;
+// the plain space stays.
+func escapeControl(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r != ' ' && !unicode.IsPrint(r) {
+			q := strconv.QuoteRune(r)
+			b.WriteString(q[1 : len(q)-1])
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
