@@ -1354,6 +1354,10 @@ With `web.enabled` on — the default in HTTP mode — the same binary also serv
   KB changes. Widgets are `stat`, `note`, `kanban`, `list`, `agenda`, `table`, `timeline` and `links` (cards like the Work board's, a `review_after` that is due in red,
   a kanban column showing the resolver's total, not the rows shown; an agenda lists the overdue entries first, then one row per day; a table sorts by a click on a header, a timeline lists the dated entries oldest first, grouped by `group_by` when given; `links` lists concept titles as links into the Atlas and an id the reader cannot see as "not found"; an id of another KB (`kb:<name>/<id>`) that resolved is drawn as text, the KB name beside the title, and one that did not as "not available" (`unresolved`) or "not reachable from this connection" (`out_of_scope`)); a widget that failed to resolve draws an error tile beside
   its neighbours, and an agent's edit appears within one revision poll. Editing is the agents' job: the page has no controls.
+- A concept body is rendered as untrusted Markdown: raw HTML is text, and no image is fetched from outside Meridian.
+  An image whose relative path names an image asset of the concept itself (`![alt](diagram.svg)` in an expanded
+  concept) is read from `GET /api/ui/v1/kbs/{kb}/asset` with the viewer's token and shown; any other image is a
+  placeholder carrying its alt text (D2506).
 - `/api/ui/v1/…` — the JSON the UI reads (→ `control-plane.md` §Read-only UI API). Its Settings page lists every
   server and per-KB setting with its value and origin, read-only (D743, §Configuration above).
   Meridian's version, at the foot of the left rail, opens the release history: a sheet

@@ -1707,6 +1707,14 @@ body.is-resizing {
   border-radius: var(--radius-control);
 }
 
+.markdown__asset {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-block: var(--space-2);
+  border-radius: var(--radius-control);
+}
+
 .markdown__external {
   color: var(--text-muted);
 }

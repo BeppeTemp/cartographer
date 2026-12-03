@@ -16,7 +16,7 @@ import (
 // apiAuditParams are the query parameters copied into Resources: identifiers
 // only, as auditResourceFields does for the tools. Free text (q), cursors and
 // limits are never recorded.
-var apiAuditParams = []string{"id", "scope", "kind", "name"}
+var apiAuditParams = []string{"id", "scope", "kind", "name", "path"}
 
 // apiAuditResources reads the allow-listed query parameters and the path
 // variables other than {kb} of one request.

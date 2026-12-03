@@ -492,19 +492,33 @@ export function brandingURL(file: "branding/logo-light" | "branding/logo-dark", 
 }
 
 /**
- * A branding file read with the bearer token, for a page whose token is in memory: a <link> or <img>
+ * A file read with the bearer token, for a page whose token is in memory: a <link> or <img>
  * cannot send it. A data: URL (the page's CSP allows img-src data:, not blob:).
  */
-export async function fetchBrandingFile(url: string, signal?: AbortSignal): Promise<string> {
+async function fetchDataURL(url: string, what: string, signal?: AbortSignal): Promise<string> {
   const response = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal, credentials: "same-origin" });
-  if (!response.ok) throw new ApiError(response.status, "error", `branding file: ${response.status}`);
+  if (!response.ok) throw new ApiError(response.status, "error", `${what}: ${response.status}`);
   const blob = await response.blob();
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new ApiError(0, "error", "branding file unreadable"));
+    reader.onerror = () => reject(new ApiError(0, "error", `${what} unreadable`));
     reader.readAsDataURL(blob);
   });
+}
+
+export function fetchBrandingFile(url: string, signal?: AbortSignal): Promise<string> {
+  return fetchDataURL(url, "branding file", signal);
+}
+
+/**
+ * An image asset of a concept, by its path relative to the concept, as a data: URL. The static demo
+ * exports no asset: there it rejects, and the image stays a placeholder.
+ */
+export function fetchAssetImage(kb: string, id: string, path: string, signal?: AbortSignal): Promise<string> {
+  if (STATIC_MODE) return Promise.reject(new ApiError(404, "not_found", "not found"));
+  const q = new URLSearchParams({ id, path });
+  return fetchDataURL(`${BASE}/kbs/${encodeURIComponent(kb)}/asset?${q}`, "asset", signal);
 }
 
 /**

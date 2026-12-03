@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
@@ -14,9 +15,12 @@ import { isResolvedCross, parseCrossRef } from "../lib/crosslink";
  *    that reintroduces HTML;
  *  - external links open with noopener noreferrer and are marked, so a click
  *    leaving the atlas is a deliberate one;
- *  - images are not fetched. A remote image in a concept body would be the one
- *    network request this UI promises never to make, and an off-origin GET is
- *    a tracking pixel whether or not it was meant as one.
+ *  - remote images are not fetched. A remote image in a concept body would be
+ *    the one network request this UI promises never to make, and an off-origin
+ *    GET is a tracking pixel whether or not it was meant as one. An image whose
+ *    relative path names an image asset of the concept itself is read from
+ *    Meridian, through `loadAsset`, and shown; every other image is a
+ *    placeholder.
  */
 export function Markdown({
   children,
@@ -27,6 +31,7 @@ export function Markdown({
   cross,
   onOpenCross,
   crossHrefOf,
+  loadAsset,
 }: {
   children: string;
   /** Called with a concept id when a [[wiki-link]] or a relative `.md` link is followed. */
@@ -46,6 +51,9 @@ export function Markdown({
   onOpenCross?(kb: string, id: string): void;
   /** The Atlas address of a page of another KB, for open-in-new-tab. */
   crossHrefOf?(kb: string, id: string): string;
+  /** Reads an image asset of the concept, by its path relative to the
+   *  concept, as a data: URL; without it every image is a placeholder. */
+  loadAsset?(path: string, signal: AbortSignal): Promise<string>;
 }) {
   return (
     <div className="markdown">
@@ -110,12 +118,9 @@ export function Markdown({
             );
           },
           img({ node: _node, alt, src }) {
-            return (
-              <span className="markdown__image" role="img" aria-label={alt || "image"}>
-                <span aria-hidden="true">image</span>
-                <code>{alt || src || "unnamed"}</code>
-              </span>
-            );
+            const path = loadAsset && typeof src === "string" ? assetPathOf(src) : null;
+            if (path !== null && loadAsset) return <AssetImage path={path} alt={alt} load={loadAsset} />;
+            return <ImagePlaceholder alt={alt} src={typeof src === "string" ? src : undefined} />;
           },
         }}
       >
@@ -123,6 +128,61 @@ export function Markdown({
       </ReactMarkdown>
     </div>
   );
+}
+
+function ImagePlaceholder({ alt, src }: { alt?: string; src?: string }) {
+  return (
+    <span className="markdown__image" role="img" aria-label={alt || "image"}>
+      <span aria-hidden="true">image</span>
+      <code>{alt || src || "unnamed"}</code>
+    </span>
+  );
+}
+
+/** An image asset of the concept: the placeholder until it is read, and for
+ *  good when it cannot be (missing, not an image, the static demo). */
+function AssetImage({ path, alt, load }: { path: string; alt?: string; load(path: string, signal: AbortSignal): Promise<string> }) {
+  const [url, setURL] = useState<string | null>(null);
+  useEffect(() => {
+    const ctl = new AbortController();
+    setURL(null);
+    load(path, ctl.signal).then(
+      (u) => {
+        // Only a data: URL of an image reaches the DOM, whatever the server answered.
+        if (!ctl.signal.aborted && u.startsWith("data:image/")) setURL(u);
+      },
+      () => {},
+    );
+    return () => ctl.abort();
+  }, [path, load]);
+  if (url === null) return <ImagePlaceholder alt={alt} src={path} />;
+  return <img className="markdown__asset" src={url} alt={alt ?? ""} loading="lazy" />;
+}
+
+/** The image types Meridian serves as assets; it checks again. */
+const ASSET_IMAGE = /\.(avif|gif|jpe?g|png|svg|webp)$/i;
+
+/**
+ * The asset path an image source names, relative to the concept: null for a
+ * remote or absolute source, a path that leaves the concept's folder, or a
+ * file that is not an image.
+ */
+export function assetPathOf(src: string): string | null {
+  if (/^([a-z][a-z0-9+.-]*:|\/|#|\\)/i.test(src)) return null;
+  let path = src.replace(/[?#].*$/, "");
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    return null;
+  }
+  const out: string[] = [];
+  for (const seg of path.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === ".." || seg.startsWith(".") || seg.includes("\\")) return null;
+    out.push(seg);
+  }
+  const joined = out.join("/");
+  return joined && ASSET_IMAGE.test(joined) ? joined : null;
 }
 
 /** The id a rewritten wiki-link carries. A body is author-written text, so the
