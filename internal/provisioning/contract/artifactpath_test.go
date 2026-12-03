@@ -14,3 +14,19 @@ func TestValidArtifactFilePath(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsReservedName_SuperscriptDigits(t *testing.T) {
+	for _, n := range []string{"COM1", "com9", "LPT3", "COM\u00b9", "com\u00b2", "COM\u00b3", "lpt\u00b9.txt", "LPT\u00b2", "lpt\u00b3 "} {
+		if !WindowsReservedName(n) {
+			t.Errorf("%q must be reserved", n)
+		}
+		if ValidArtifactFilePath("a/" + n) {
+			t.Errorf("a/%s must be refused", n)
+		}
+	}
+	for _, n := range []string{"COM", "COM0", "COM10", "COM\u00b9\u00b9", "COM\u2074", "console", "lpt"} {
+		if WindowsReservedName(n) {
+			t.Errorf("%q must not be reserved", n)
+		}
+	}
+}
