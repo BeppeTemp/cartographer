@@ -823,9 +823,10 @@ func hookClientWarnings(info artifactPathInfo, relPath string, data []byte) []st
 	return []string{fmt.Sprintf("this hook's event is not fired by: %s (it is not registered there at sync)", strings.Join(misses, ", "))}
 }
 
-// agentClientWarnings names, for an agent that passed validation, the keys of
-// its `providers.kiro` entry that only Kiro's V2 engine reads (#1717). Empty for
-// any other artifact.
+// agentClientWarnings returns advisory client-specific warnings for an agent
+// that passed validation: Kiro V2-only keys (#1717) and Antigravity retired or
+// Claude-named tools in `providers.antigravity.tools`. Empty for any other
+// artifact.
 func agentClientWarnings(info artifactPathInfo, data []byte) []string {
 	if info.Kind != "agent" {
 		return nil
@@ -838,7 +839,8 @@ func agentClientWarnings(info artifactPathInfo, data []byte) []string {
 	if err != nil {
 		return nil
 	}
-	return contract.KiroV2OnlyKeyWarnings(fm)
+	out := contract.KiroV2OnlyKeyWarnings(fm)
+	return append(out, contract.AntigravityToolWarnings(fm)...)
 }
 
 func isStructuredArtifact(info artifactPathInfo, relPath string) bool {

@@ -483,8 +483,10 @@ project hook.UserPromptSubmit absent
 
 ## antigravity
 
-- **Aligned with**: CLI `agy` `1.5.8` — 2026-11-13, global and project
-  capabilities probed (`antigravity-cli-home`); `1.4.0` — 2026-11-06, MCP tool
+- **Aligned with**: CLI `agy` `1.5.22` — 2026-12-02, agent `tools` and
+  `commandExecutionPolicy` re-probed (see the bullet below); `1.5.8` —
+  2026-11-13, global and project capabilities probed (`antigravity-cli-home`);
+  `1.4.0` — 2026-11-06, MCP tool
   visibility: per-tool `_meta["antigravity/alwaysLoad"]` (since 1.3.3);
   `enabledTools`/`disabledTools` in `mcp_config.json`; `1.3.2` — 2026-10-09,
   probed (#478, #639). App `2.19.1` — 2026-10-01 (documentary review; the app
@@ -528,19 +530,13 @@ project hook.UserPromptSubmit absent
     `AGENTS.md`): skills, MCP, `agent.delegate`, `agent.invoke`, and all six
     hook events; beside a tracked `AGENTS.md`, `.agents/rules/*.md` is loaded
     with `trigger: always_on` and ignored without frontmatter.
-  - agent `tools` & `commandExecutionPolicy` (changed since 1.3.2): on `1.5.8`,
-    omitted `tools` grants the default read/web/schedule/MCP set without
-    `run_command`/`write_file`/`edit_file`; Antigravity tool names (`read_file`,
-    `write_file`) plus `commandExecutionPolicy: off` (with `run_command`)
-    restrict the subagent, while Claude PascalCase names (`Read`, `Grep`) fail
-    executor startup (`tool "Read" not found in registry`). Cartographer must
-    keep dropping unmapped Claude `tools` unless authored natively.
+  - agent `tools` & `commandExecutionPolicy` (changed since 1.3.2; re-probed on `1.5.22`, 2026-12-02): omitted `tools` grants the default read/web/schedule/MCP set without `run_command`/`write_file`/`edit_file`; explicit Antigravity tool names (`read_file`, `write_file`, `run_command`) plus `commandExecutionPolicy` restrict only built-in tools while keeping MCP tools (`call_mcp_tool` and eager `mcp_<server>_<tool>`) available, whereas retired (`view_file`) or Claude PascalCase (`Read`, `Grep`) names fail or hang executor startup (`tool "Read" not found in registry`). Cartographer drops unmapped Claude `tools` and warns in `artifact_write` on retired/Claude names in `providers.antigravity.tools`.
   - write-findings (D353, #639): still **not supportable**. `PostToolUse` on
     `1.5.8` still emits `toolCall`, `error`, `conversationId`, `stepIdx`,
     `transcriptPath`, `workspacePaths`, etc., with **no tool result**; `call_mcp_tool`
     names the tool (`ServerName`, `ToolName`, `Arguments`), not Claude's matcher.
 - **Watch items**: the IDE app's workspace scope and `.gemini/config.json`, not
-  probed; a tool result field in `PostToolUse` would reopen write-findings.
+  probed; a tool result field in `PostToolUse` would reopen write-findings; live `/docs/mcp` lists `serverUrl` as primary with `url` accepted (D1030 emits `url`).
 - **Probe notes**: back up and restore `~/.gemini/config/*` (and verify hashes) around a global probe; run `agy -p "<prompt>" --print-timeout 240s [--dangerously-skip-permissions] </dev/null` and clean up scratch dirs afterwards. The MCP test server must be global (`~/.gemini/config/mcp_config.json`) or in `.agents/mcp_config.json`.
 - **Capabilities**: one line per scope and id, `<scope> <id> <status> [<probe-date> <recipe>]`; the Go table is
   `internal/provisioning/contract/capabilities.go`.

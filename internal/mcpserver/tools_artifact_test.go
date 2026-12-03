@@ -972,3 +972,34 @@ func TestArtifactWrite_AgentKiroV2KeysWarn(t *testing.T) {
 		t.Errorf("V3 permissions must be accepted without a warning: %+v", tr.Content)
 	}
 }
+
+// An Antigravity agent whose providers.antigravity.tools carries retired legacy
+// or Claude PascalCase tool names is accepted with a warning naming the active
+// replacement; active Antigravity tool names draw none.
+func TestArtifactWrite_AgentAntigravityToolsWarn(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	s := New("test")
+	RegisterKBTools(s, k, Deps{})
+	n := 0
+	write := func(providers string) ToolResult {
+		n++
+		name := fmt.Sprintf("agyagent%d", n)
+		r := runMCPSequence(t, s, []string{initMsg, artifactCallMsg(t, 2, "artifact_write", map[string]any{
+			"path": "agents/" + name + ".md", "content": "---\nname: " + name + "\ndescription: d\n" + providers + "---\nBody\n",
+		})})
+		return decodeToolResult(t, r[1])
+	}
+	tr := write("providers:\n  antigravity:\n    tools: [send_message, view_file, Read]\n")
+	if tr.IsError || !containsText(tr, "warnings") || !containsText(tr, "view_file") || !containsText(tr, "read_file") || !containsText(tr, "Read") {
+		t.Errorf("retired/Claude Antigravity tools must be accepted with a warning: %+v", tr.Content)
+	}
+	tr = write("providers:\n  antigravity:\n    tools: [send_message, read_file, run_command, manage_task]\n")
+	if tr.IsError || containsText(tr, "warnings") {
+		t.Errorf("active Antigravity tools must be accepted without a warning: %+v", tr.Content)
+	}
+	tr = write("providers:\n  kiro:\n    allowedTools: [read]\n  antigravity:\n    tools: Read, view_file\n")
+	if tr.IsError || !containsText(tr, "providers.kiro.allowedTools") || !containsText(tr, "providers.antigravity.tools") {
+		t.Errorf("combined Kiro and Antigravity warnings must both surface: %+v", tr.Content)
+	}
+}
