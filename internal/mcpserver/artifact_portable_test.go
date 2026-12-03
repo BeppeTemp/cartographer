@@ -175,8 +175,8 @@ func TestArtifactWrite_PastWindowsMaxPathIsRefused(t *testing.T) {
 		dirLen, fileLen int
 		limit           string
 	}{
-		{"file at MAX_PATH", 200, windowsMaxPath, "past the 259"},
-		{"directory at 248", windowsMaxDirPath, windowsMaxDirPath + 20, "past the 247"},
+		{"file at MAX_PATH", 200, windowsMaxPath, "of its file, the KB's location included, is 260 characters, past the 259"},
+		{"directory at 248", windowsMaxDirPath, windowsMaxDirPath + 20, "of its folder, the KB's location included, is 248 characters, past the 247"},
 	}
 	for i, c := range cases {
 		path := longArtifactPath(t, k.Root, "long-"+string(rune('a'+i)), c.dirLen, c.fileLen)

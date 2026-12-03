@@ -230,26 +230,26 @@ const (
 	windowsMaxDirPath = 248
 )
 
-// windowsPathTooLong reports, on a Windows server, the length of abs or of its
-// directory that git cannot read without core.longpaths, and the limit it
-// reaches; 0, 0 when it fits, on any other OS, and when the KB's git config
+// windowsPathTooLong reports, on a Windows server, what of abs git cannot read
+// without core.longpaths ("folder" or "file"), its length and the limit it
+// reaches; n is 0 when it fits, on any other OS, and when the KB's git config
 // sets core.longpaths. Go writes such a path anyway (it prefixes \\?\), git
 // does not see it, and every later write of the KB fails on it (#2498).
-func windowsPathTooLong(k *kb.KB, abs string) (n, limit int) {
+func windowsPathTooLong(k *kb.KB, abs string) (what string, n, limit int) {
 	if !hostIsWindows {
-		return 0, 0
+		return "", 0, 0
 	}
 	if d := utf16Len(filepath.Dir(abs)); d >= windowsMaxDirPath {
-		n, limit = d, windowsMaxDirPath
+		what, n, limit = "folder", d, windowsMaxDirPath
 	} else if f := utf16Len(abs); f >= windowsMaxPath {
-		n, limit = f, windowsMaxPath
+		what, n, limit = "file", f, windowsMaxPath
 	} else {
-		return 0, 0
+		return "", 0, 0
 	}
 	if gitx.ConfigTrue(k.Root, "core.longpaths") {
-		return 0, 0
+		return "", 0, 0
 	}
-	return n, limit
+	return what, n, limit
 }
 
 // utf16Len is the length of s in UTF-16 units, the unit of Windows' limits.
@@ -641,8 +641,8 @@ func toolArtifactWrite(k *kb.KB) Tool {
 			if err != nil {
 				return errorResult(relPathErr(err, k.Root)), nil
 			}
-			if n, limit := windowsPathTooLong(k, abs); n > 0 {
-				return errorResult(fmt.Sprintf("artifact_write %q: path not allowed: on this Windows server its full path (the KB's location included) is %d characters, past the %d git reads there without core.longpaths: use a shorter path", params.Path, n, limit-1)), nil
+			if what, n, limit := windowsPathTooLong(k, abs); n > 0 {
+				return errorResult(fmt.Sprintf("artifact_write %q: path not allowed: on this Windows server the full path of its %s, the KB's location included, is %d characters, past the %d git reads there without core.longpaths: use a shorter path", params.Path, what, n, limit-1)), nil
 			}
 			if err := rejectArtifactSymlinks(k.Root, params.Path); err != nil {
 				return errorResult(relPathErr(err, k.Root)), nil
