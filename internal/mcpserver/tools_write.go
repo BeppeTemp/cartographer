@@ -1804,7 +1804,7 @@ func toolSnapshot(k *kb.KB) Tool {
 func toolSupersede(k *kb.KB) Tool {
 	return Tool{
 		Name:        "supersede",
-		Description: "Marks a concept superseded by another: sets status and successor, drops its curated index line. Returns findings.",
+		Description: "Retires or replaces a page: status, successor, drops its index line (a status edit alone keeps it). Returns findings.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["source_id", "target_id"],

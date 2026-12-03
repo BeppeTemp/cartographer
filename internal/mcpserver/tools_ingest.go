@@ -21,7 +21,7 @@ import (
 func toolIngestSetup(k *kb.KB) Tool {
 	return Tool{
 		Name:        "ingest_setup",
-		Description: "Writes templates/ingest-plan.md and templates/ingest-unit.md when absent (idempotent, nothing overwritten). Declares no map: map_create / map_update next.",
+		Description: "Writes templates/ingest-plan.md and templates/ingest-unit.md if absent. Concept templates: template_list, concept_new template ingest-unit; file: artifact_read. Declares no map.",
 		InputSchema: json.RawMessage(`{"type": "object", "properties": {}}`),
 		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
 			files := []struct{ slug, typ, text string }{
@@ -61,6 +61,7 @@ func toolIngestSetup(k *kb.KB) Tool {
 					warnings = append(warnings, fmt.Sprintf("%s not read: %v", rel, rerr))
 				}
 			}
+			notes = append(notes, "the templates are concept templates: template_list lists them, concept_new(template: \"ingest-unit\") creates a unit, artifact_read templates/<name>.md reads the file (not concept_read)")
 			notes = append(notes, "no map was created or declared: choose the Maps with map_create, and declare the templates on one with map_update only if you want it strict")
 			resp := map[string]interface{}{"written": written, "present": present, "notes": notes}
 			if len(warnings) > 0 {
