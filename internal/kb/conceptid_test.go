@@ -67,3 +67,21 @@ func TestWriteConceptRefusesCaseOnlyTwin(t *testing.T) {
 		t.Errorf("existing non-slug page refused: %v", err)
 	}
 }
+
+// #2545: a case twin that is a parent directory is named a directory.
+func TestWriteConceptCaseTwinDirectoryMessage(t *testing.T) {
+	t.Parallel()
+	k := newTestKB(t)
+	fm, _ := okf.ParseFrontmatter("type: Note\ntitle: T")
+	if err := os.MkdirAll(filepath.Join(k.DataRoot(), "pages"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := k.WriteConcept("PAGES/new", fm, "x\n", "")
+	want := `"PAGES/new" differs only in case from the existing directory "pages/": use "pages/new"`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if err := k.CheckNewConceptID("PAGES/new"); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("CheckNewConceptID err = %v, want %q", err, want)
+	}
+}
