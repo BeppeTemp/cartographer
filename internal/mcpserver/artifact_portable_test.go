@@ -257,15 +257,23 @@ func TestArtifactMove_NonPortableDestinationIsRefused(t *testing.T) {
 	xferCommit(t, f.a)
 	headA, headB := xferHead(t, f.a), xferHead(t, f.b)
 
-	for _, c := range []struct{ path, seg string }{
-		{"skills/con", "con"},
-		{"skills/okay", "aux.md"},
-		{"agents/nul.md", "nul.md"},
+	amWriteBytes(t, f.a, "skills/ctl/SKILL.md", []byte("---\nname: ctl\ndescription: A skill.\n---\nx\n"), 0o644)
+	amWriteBytes(t, f.a, "skills/ctl/references/a\x01b.md", []byte("x\n"), 0o644)
+	xferCommit(t, f.a)
+	headA, headB = xferHead(t, f.a), xferHead(t, f.b)
+
+	for _, c := range []struct{ path, seg, remedy string }{
+		{"skills/con", "con", "delete or rename that file first"},
+		{"skills/okay", "aux.md", "delete or rename that file first (artifact_delete reaches it)"},
+		{"agents/nul.md", "nul.md", "delete or rename that file first"},
+		{"skills/ctl", `a\x01b.md`, "remove or rename it with git in the KB's repository (no artifact tool reaches it)"},
+		// A control character in the requested path: the refusal of every tool.
+		{`skills/q\u0001r`, `q\x01r`, "with git in the KB's repository"},
 	} {
 		res := f.move(t, `{"target_kb":"kb-b","reason":"test","paths":["`+c.path+`"]}`)
 		text := xferText(res)
-		if !res.IsError || !strings.Contains(text, "path not allowed") || !strings.Contains(text, `"`+c.seg+`"`) {
-			t.Errorf("artifact_move %s: isError=%v, want a refusal naming %q: %s", c.path, res.IsError, c.seg, text)
+		if !res.IsError || !strings.Contains(text, "path not allowed") || !strings.Contains(text, `"`+c.seg+`"`) || !strings.Contains(text, c.remedy) || strings.Contains(text, "choose another name") {
+			t.Errorf("artifact_move %s: isError=%v, want a refusal naming %q with %q: %s", c.path, res.IsError, c.seg, c.remedy, text)
 		}
 		if amExists(f.b, c.path) {
 			t.Errorf("artifact_move %s reached the target", c.path)
@@ -313,7 +321,7 @@ func TestRepairLegacySkillName_NonPortableFileIsRefused(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the skill holds a device-name or backslash file, which a Windows file system cannot hold: the case runs on the other OSes")
 	}
-	for _, name := range []string{"aux.md", `a\b.md`} {
+	for _, name := range []string{"aux.md", `a\b.md`, "a\x01b.md"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			k, s := repairKB(t, 0)
@@ -333,8 +341,12 @@ func TestRepairLegacySkillName_NonPortableFileIsRefused(t *testing.T) {
 			if out["applied"].(float64) != 0 || commitCount(t, k) != before {
 				t.Fatalf("the rename must not apply: %v", out)
 			}
-			if !strings.Contains(fmt.Sprint(out), name) {
-				t.Errorf("the refusal does not name %s: %v", name, out)
+			remedy := "delete or rename that file first"
+			if name == "a\x01b.md" {
+				remedy = "with git in the KB's repository"
+			}
+			if got := fmt.Sprint(out); !strings.Contains(got, remedy) || strings.Contains(got, "choose another name") {
+				t.Errorf("the refusal has not the remedy %q: %v", remedy, out)
 			}
 			if _, err := os.Stat(abs); err != nil {
 				t.Errorf("the skill was touched: %v", err)
@@ -413,4 +425,28 @@ func TestArtifactBackslashAndControlCharacterMessages(t *testing.T) {
 	xferCommit(t, f.a)
 	check("artifact_read", call("artifact_read", map[string]any{"path": cc}), gitRemedy)
 	check("artifact_delete", call("artifact_delete", map[string]any{"path": cc}), gitRemedy)
+}
+
+// The backslash is named, never turned into a nested path, whatever the OS
+// cleans it to (#2544): clean is what Windows' filepath.Clean gives.
+func TestNonCanonicalPathError_NamesTheBackslash(t *testing.T) {
+	t.Parallel()
+	err := nonCanonicalPathError(`skills/x/a\b.md`, "skills/x/a/b.md", true)
+	for _, w := range []string{"path not allowed", `the segment "a\\b.md"`, "path separator", "choose another name"} {
+		if err == nil || !strings.Contains(err.Error(), w) {
+			t.Errorf("%q missing from: %v", w, err)
+		}
+	}
+	if err != nil && strings.Contains(err.Error(), "use ") {
+		t.Errorf("a nested path is proposed: %v", err)
+	}
+	// Not a new path (read, delete, a move's source): on a Windows server the
+	// same guard refuses the delete, so only git reaches the file.
+	err = nonCanonicalPathError(`skills/x/a\b.md`, "skills/x/a/b.md", false)
+	if err == nil || !strings.Contains(err.Error(), "with git in the KB's repository (no artifact tool reaches it on this server)") || strings.Contains(err.Error(), "artifact_delete") {
+		t.Errorf("newPath false: %v", err)
+	}
+	if err := nonCanonicalPathError("skills//x", "skills/x", true); err == nil || !strings.Contains(err.Error(), `use "skills/x"`) {
+		t.Errorf("a plain non-canonical path lost its message: %v", err)
+	}
 }
