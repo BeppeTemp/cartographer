@@ -66,7 +66,7 @@ func TestStatus_RefusedSkillIsNotDrift(t *testing.T) {
 	if strings.Contains(out, "+ skill/bad") {
 		t.Errorf("listed as pending:\n%s", out)
 	}
-	want := `refused skill/bad [kb:one]: invalid file path "references/aux.md"; remove or rename that file in the KB (artifact_delete / artifact_move of that path)`
+	want := `refused skill/bad [kb:one]: invalid file path "references/aux.md"; delete that file in the KB with artifact_delete, or rename it with git in the KB's repository`
 	if !strings.Contains(out, want) {
 		t.Errorf("missing %q:\n%s", want, out)
 	}
@@ -145,7 +145,7 @@ func TestRefusedFileReason_ControlCharacterRemedyIsGit(t *testing.T) {
 		t.Errorf("reason holds a raw control character: %q", reason)
 	}
 	_, plain := refusedFileReason("references/aux.md", err)
-	if !strings.Contains(plain, "artifact_delete / artifact_move") {
+	if !strings.Contains(plain, "with artifact_delete, or rename it with git") {
 		t.Errorf("remedy = %q", plain)
 	}
 }
@@ -204,7 +204,7 @@ func TestConnect_RefusedSkillPrintsTheRemedyOnce(t *testing.T) {
 	if strings.Contains(stderr, "provisioning: invalid artifact file") {
 		t.Errorf("the apply-time duplicate without the remedy is printed:\n%s", stderr)
 	}
-	if n := strings.Count(stderr, "artifact_delete / artifact_move of that path"); n != 1 {
+	if n := strings.Count(stderr, "delete that file in the KB with artifact_delete, or rename it with git"); n != 1 {
 		t.Errorf("remedy printed %d times, want once:\n%s", n, stderr)
 	}
 }

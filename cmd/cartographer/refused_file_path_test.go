@@ -63,7 +63,7 @@ func TestSync_RefusedFilePathSkipsOnlyThatArtifact(t *testing.T) {
 		if strings.Contains(stderr, "could not be pulled") {
 			t.Fatalf("round %d: the KB was dropped:\n%s", round, stderr)
 		}
-		for _, want := range []string{"skill/bad not installed", "references/aux.md", "artifact_delete / artifact_move"} {
+		for _, want := range []string{"skill/bad not installed", "references/aux.md", "with artifact_delete, or rename it with git"} {
 			if !strings.Contains(stderr, want) {
 				t.Errorf("round %d: warning missing %q:\n%s", round, want, stderr)
 			}
