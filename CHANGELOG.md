@@ -8,6 +8,8 @@
 
 KB histories with commits authored as `cartographer <cartographer@localhost>` may need a manual author rewrite before a forge with author push rules accepts the first push.
 
+## [0.31.1](https://github.com/BeppeTemp/cartographer/compare/v0.31.0...v0.31.1) (2026-12-04)
+
 ## [0.31.0](https://github.com/BeppeTemp/cartographer/compare/v0.30.1...v0.31.0) (2026-12-04)
 
 
