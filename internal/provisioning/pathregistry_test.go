@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -338,5 +339,32 @@ func TestApply_AgreesWithResolveDeclaredPath(t *testing.T) {
 	got, err := ResolveDeclaredPath(nil, "shared_drive", decl, true)
 	if err != nil || got != res.NewLock.ResolvedPlaceholders["path:shared_drive"] || got != filepath.Join(home, "shared") {
 		t.Errorf("resolve = %q, %v; sync = %q", got, err, res.NewLock.ResolvedPlaceholders["path:shared_drive"])
+	}
+}
+
+// #2562: the lock records which KBs declare a key, apart from the KBs citing it.
+func TestApply_RecordsTheDeclaringKB(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	if err := os.MkdirAll(filepath.Join(home, "shared"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m, kbRoot := placeholderKB(t)
+	opts := clientApplyOptions(kbRoot, t.TempDir(), Lock{})
+	opts.Placeholders = map[string][]string{"path:shared": {"kb-a"}}
+	opts.KBOrder = []string{"kb-a", "kb-b"}
+	opts.PathRegistries = map[string]contract.PathRegistry{
+		"kb-a": registryOf(nil, nil),
+		"kb-b": registryOf(map[string]contract.PathDecl{"shared": {Description: "b", Default: "~/shared"}}, nil),
+	}
+	res, err := Apply(m, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.NewLock.PlaceholderSources["path:shared"]; !slices.Equal(got, []string{"kb-a"}) {
+		t.Errorf("sources = %v", got)
+	}
+	if got := res.NewLock.PlaceholderDeclaredBy["path:shared"]; !slices.Equal(got, []string{"kb-b"}) {
+		t.Errorf("declared by = %v, want [kb-b]", got)
 	}
 }

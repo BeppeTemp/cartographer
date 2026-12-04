@@ -155,6 +155,10 @@ type Lock struct {
 	// Absent — an older lockfile, a KB with no registry — means "nothing
 	// declared", which is what those files meant.
 	PlaceholderDecls map[string]contract.PathDecl `json:"placeholder_decls,omitempty"`
+	// PlaceholderDeclaredBy maps a recorded key that has a declaration to the
+	// KBs whose paths.yaml declare it, which are not always the KBs citing it
+	// (PlaceholderSources): `paths list` names them beside the default.
+	PlaceholderDeclaredBy map[string][]string `json:"placeholder_declared_by,omitempty"`
 	// InstalledBindings records, per gated artifact (source, kind, name), the
 	// contract.PlaceholderBinding its installed files were expanded under, so a
 	// sync rewrites an artifact whose approved resolutions moved to another
@@ -1560,8 +1564,8 @@ func Apply(m contract.Manifest, opts ApplyOptions) (AppliedResult, error) {
 	// table covers concept-only keys and artifacts that are not rewritten in
 	// this run.
 	var sources map[string][]string
+	var declaredBy map[string][]string
 	if opts.ExpandPlaceholders {
-		var declaredBy map[string][]string
 		var conflicts []string
 		tracker.decls, declaredBy, conflicts = MergePathRegistries(opts.KBOrder, opts.PathRegistries)
 		result.RegistryWarnings = conflicts
@@ -2339,6 +2343,12 @@ hookLoop:
 					result.NewLock.PlaceholderDecls = map[string]contract.PathDecl{}
 				}
 				result.NewLock.PlaceholderDecls[id] = d
+				if kbs := declaredBy[id]; len(kbs) > 0 {
+					if result.NewLock.PlaceholderDeclaredBy == nil {
+						result.NewLock.PlaceholderDeclaredBy = map[string][]string{}
+					}
+					result.NewLock.PlaceholderDeclaredBy[id] = slices.Clone(kbs)
+				}
 			}
 		}
 	}
