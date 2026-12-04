@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -291,5 +293,140 @@ func TestSnapshotArtifacts_NeedsNetwork(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Errorf("dials = %d, want 2 (only approved descriptors that declare a network)", calls)
+	}
+}
+
+// A hook approved for one resolution of its placeholder, whose path then
+// moves, is held by sync: status shows it as held too, with the changed
+// placeholder and the approve command, in the table and in the JSON (#2560).
+func TestStatusShowsArtifactHeldForChangedPlaceholderPath(t *testing.T) {
+	p1, p2 := t.TempDir(), t.TempDir()
+	hook := contract.Artifact{Kind: "hook", Name: "greet", Source: "kb:kb-a", ContentHash: "h1",
+		Files: []contract.ArtifactFile{
+			{Path: "hook.json", Content: []byte(`{"event":"SessionStart","command":"./run.sh"}` + "\n")},
+			{Path: "run.sh", Content: []byte("#!/bin/sh\nexec {{path:tool}}/run\n"), Executable: true},
+		}}
+	m := contract.Manifest{Artifacts: []contract.Artifact{hook}}
+	cfg := &clientconfig.Config{Paths: map[string]string{"tool": p1}}
+	opts := statusResolveOptions(cfg, string(configurator.ProviderClaudeCode), m)
+	entries, gated := provisioning.ApprovalBindingEntries(hook, opts)
+	if !gated {
+		t.Fatal("setup: the hook is not gated")
+	}
+	if err := cfg.ApproveBound("kb-a", provisioning.ApprovalName(hook), "h1", "", "", contract.PlaceholderBinding(entries), entries, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	bind := approvalCheckOptions(cfg, configurator.ProviderClaudeCode, m, m)
+	if got := snapshotArtifactsBound(m.Artifacts, cfg, bind); got[0].Trust != "approved" || got[0].ResolutionChanges != nil {
+		t.Fatalf("unchanged path: %+v, want approved and not held", got[0])
+	}
+
+	cfg.Paths["tool"] = p2
+	bind = approvalCheckOptions(cfg, configurator.ProviderClaudeCode, m, m)
+	got := snapshotArtifactsBound(m.Artifacts, cfg, bind)
+	if got[0].Trust != "approval_stale" || len(got[0].ResolutionChanges) != 1 ||
+		!strings.Contains(got[0].ResolutionChanges[0], "path:tool") || !strings.Contains(got[0].ResolutionChanges[0], p1+" -> "+p2) {
+		t.Fatalf("moved path: %+v, want approval_stale with the path:tool change", got[0])
+	}
+	if got[0].Approve != "cartographer approve hook greet --kb kb-a" {
+		t.Errorf("approve command %q", got[0].Approve)
+	}
+
+	s := statusSnapshot{Schema: statusSchema, State: "drift", Providers: []providerStatus{{Name: "claude", Connected: true, State: "drift", Revision: "r", LockRevision: "r", Updated: got}}}
+	table := withStdout(t, func() { renderStatus("table", s, 0) })
+	for _, want := range []string{"held: a placeholder it cites resolves differently", "path:tool", p1 + " -> " + p2, "review and approve: cartographer approve hook greet --kb kb-a", "approval pending"} {
+		if !strings.Contains(table, want) {
+			t.Errorf("table lacks %q:\n%s", want, table)
+		}
+	}
+	if strings.Contains(table, "the sync registers it itself") {
+		t.Errorf("a held hook is said to be registered by the sync:\n%s", table)
+	}
+	js := withStdout(t, func() { renderStatus("json", s, 0) })
+	if !strings.Contains(js, `"resolution_changes"`) || !strings.Contains(js, `"approve":"cartographer approve hook greet --kb kb-a"`) {
+		t.Errorf("json lacks the held fields: %s", js)
+	}
+}
+
+// An approved MCP descriptor whose placeholder path moved is held by sync
+// though the diff calls it in sync: status lists it held too (#2560).
+func TestStatusShowsMCPHeldForChangedPlaceholderPath(t *testing.T) {
+	p1, p2 := t.TempDir(), t.TempDir()
+	body := []byte(`{"type":"stdio","command":"true","args":["--directory","{{path:data}}"]}`)
+	files := []contract.ArtifactFile{{Path: "local-tools.json", Content: body}}
+	mcp := contract.Artifact{Kind: "mcp", Name: "local-tools", Source: "kb:kb-a", Files: files, ContentHash: contract.HashArtifactFiles(files)}
+	m := contract.Manifest{Artifacts: []contract.Artifact{mcp}}
+	cfg := &clientconfig.Config{Paths: map[string]string{"data": p1}}
+	opts := statusResolveOptions(cfg, string(configurator.ProviderClaudeCode), m)
+	entries, gated := provisioning.ApprovalBindingEntries(mcp, opts)
+	if !gated {
+		t.Fatal("setup: the descriptor is not gated")
+	}
+	if err := cfg.ApproveBound("kb-a", provisioning.ApprovalName(mcp), mcp.ContentHash, "", "", contract.PlaceholderBinding(entries), entries, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if h := heldArtifacts(m, m, provisioning.Diff{InSync: true}, cfg, configurator.ProviderClaudeCode); len(h) != 0 {
+		t.Fatalf("unchanged path: %+v, want nothing held", h)
+	}
+
+	cfg.Paths["data"] = p2
+	h := heldArtifacts(m, m, provisioning.Diff{InSync: true}, cfg, configurator.ProviderClaudeCode)
+	if len(h) != 1 {
+		t.Fatalf("moved path: held %+v, want the descriptor", h)
+	}
+	got := snapshotArtifactsBound(h, cfg, approvalCheckOptions(cfg, configurator.ProviderClaudeCode, m, m))
+	if got[0].Trust != "approval_stale" || len(got[0].ResolutionChanges) != 1 || !strings.Contains(got[0].ResolutionChanges[0], p1+" -> "+p2) ||
+		got[0].Approve != "cartographer approve mcp local-tools --kb kb-a" {
+		t.Errorf("held descriptor: %+v", got[0])
+	}
+}
+
+// A placeholder a KB declares itself (a paths.yaml default, no operator
+// mapping) resolves in status as it does in sync: the projected manifest the
+// artifacts are judged on does not carry the registries, the provider's own
+// does (#2560).
+func TestStatusResolvesKBDeclaredPathDefault(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, d := range []string{"d1", "d2"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d1, d2 := filepath.Join(home, "d1"), filepath.Join(home, "d2")
+	hook := contract.Artifact{Kind: "hook", Name: "h1", Source: "kb:kb-a", ContentHash: "h1",
+		Files: []contract.ArtifactFile{
+			{Path: "hook.json", Content: []byte(`{"event":"SessionStart","command":"./run.sh"}` + "\n")},
+			{Path: "run.sh", Content: []byte("#!/bin/sh\nexec {{path:tool}}/run\n"), Executable: true},
+		}}
+	reg := func(dir string) map[string]contract.PathRegistry {
+		return map[string]contract.PathRegistry{"kb-a": {Paths: map[string]contract.PathDecl{"tool": {Description: "t", Default: "$HOME/" + filepath.Base(dir)}}}}
+	}
+	src := contract.Manifest{Artifacts: []contract.Artifact{hook}, PathRegistries: reg(d1)}
+	cfg := &clientconfig.Config{}
+	opts := statusResolveOptions(cfg, string(configurator.ProviderClaudeCode), src)
+	entries, gated := provisioning.ApprovalBindingEntries(hook, opts)
+	if !gated || entries["path:tool"] != d1 {
+		t.Fatalf("setup: gated=%v entries=%v, want path:tool=%s", gated, entries, d1)
+	}
+	if err := cfg.ApproveBound("kb-a", provisioning.ApprovalName(hook), "h1", "", "", contract.PlaceholderBinding(entries), entries, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	pm, _ := provisioning.ProjectManifest(src, configurator.ProviderClaudeCode, contract.ScopeGlobal, contract.ProjectOptions{})
+	if len(pm.PathRegistries) != 0 {
+		t.Skip("the projection now carries the registries")
+	}
+
+	held := heldArtifacts(pm, src, provisioning.Diff{InSync: true}, cfg, configurator.ProviderClaudeCode)
+	if len(held) != 0 {
+		t.Fatalf("unchanged default: %+v held, want none", held)
+	}
+	src.PathRegistries = reg(d2)
+	held = heldArtifacts(pm, src, provisioning.Diff{InSync: true}, cfg, configurator.ProviderClaudeCode)
+	got := snapshotArtifactsBound(held, cfg, approvalCheckOptions(cfg, configurator.ProviderClaudeCode, src, pm))
+	if len(got) != 1 || len(got[0].ResolutionChanges) != 1 || !strings.Contains(got[0].ResolutionChanges[0], d1+" -> "+d2) {
+		t.Fatalf("moved default: %+v, want path:tool %s -> %s", got, d1, d2)
 	}
 }

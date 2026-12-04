@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -310,15 +311,42 @@ func withoutRefusedIssues(issues []string, providers []providerStatus) []string 
 // approvalCheckOptions is what Apply judges an approval with for one provider:
 // the stored hashes and placeholder bindings, and the resolution inputs sync
 // resolves with, so a held artifact is reported held by status too.
-func approvalCheckOptions(cfg *clientconfig.Config, provider configurator.Provider, m contract.Manifest) provisioning.ApplyOptions {
-	opts := statusResolveOptions(cfg, string(provider), m)
+//
+// src is the manifest that carries the resolution inputs (the KBs' placeholder
+// vocabularies and path registries): a projected manifest m does not carry
+// them, and without them a path a KB declares itself would read as unresolved
+// (#2560). m is the manifest whose artifacts are judged.
+func approvalCheckOptions(cfg *clientconfig.Config, provider configurator.Provider, src, m contract.Manifest) provisioning.ApplyOptions {
+	opts := statusResolveOptions(cfg, string(provider), src)
+	opts.ActivePlugins = manifestPlugins(m)
 	return provisioning.WithApprovalBindings(m, opts)
+}
+
+// resolutionSource is the manifest a provider's approvals are judged with: the
+// provider's own, plus the placeholders and path registries of each of its
+// projections (a workspace's manifest carries those of its KBs).
+func resolutionSource(manifests map[string]contract.Manifest, provider string, projs []syncProjection) contract.Manifest {
+	src := manifests[provider]
+	src.Placeholders = maps.Clone(src.Placeholders)
+	src.PathRegistries = maps.Clone(src.PathRegistries)
+	if src.Placeholders == nil {
+		src.Placeholders = map[string][]string{}
+	}
+	if src.PathRegistries == nil {
+		src.PathRegistries = map[string]contract.PathRegistry{}
+	}
+	for _, sp := range projs {
+		pm := manifests[projectionKey(sp)]
+		maps.Copy(src.Placeholders, pm.Placeholders)
+		maps.Copy(src.PathRegistries, pm.PathRegistries)
+	}
+	return src
 }
 
 // authorizedFor says whether an artifact of m installs without waiting for an
 // approval, as Apply judges it before it looks at a file path.
-func authorizedFor(cfg *clientconfig.Config, provider configurator.Provider, m contract.Manifest) func(contract.Artifact) bool {
-	opts := approvalCheckOptions(cfg, provider, m)
+func authorizedFor(cfg *clientconfig.Config, provider configurator.Provider, src, m contract.Manifest) func(contract.Artifact) bool {
+	opts := approvalCheckOptions(cfg, provider, src, m)
 	return func(a contract.Artifact) bool { return provisioning.ArtifactAuthorized(a, opts) }
 }
 
@@ -352,6 +380,12 @@ type statusArtifact struct {
 	// the reason is not the usual one: its frontmatter is not valid YAML, so the
 	// approval gate cannot tell what it declares. Empty otherwise.
 	HeldReason string `json:"held_reason,omitempty"`
+	// ResolutionChanges lists, as sync prints them ("path:key: old -> new"), the
+	// placeholders an approved artifact cites that now resolve differently from
+	// the approval; Approve is the command that approves the new resolution. Both
+	// are empty unless the artifact is held for that reason (#2560).
+	ResolutionChanges []string `json:"resolution_changes,omitempty"`
+	Approve           string   `json:"approve,omitempty"`
 	// Detail says why a diverged artifact is diverged when the reason alone
 	// does not: an "unrunnable" hook names the command and what is wrong with
 	// it (D267).
@@ -781,7 +815,7 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 			// The held regions of the block are judged where sync carries them.
 			ro.BaseDir, ro.HeldKBs = provisioning.LockBaseDir(lockFile.ForProvider(p.Name), dir), heldWithInstructions(lockFile.ForProvider(p.Name), heldHere)
 			d = provisioning.ComputeDiffResolved(pm, diffLock, ro)
-			d = provisioning.SetAsideRefused(d, pm.Revision == diffLock.AppliedRevision, authorizedFor(cfg, configurator.Provider(p.Name), pm))
+			d = provisioning.SetAsideRefused(d, pm.Revision == diffLock.AppliedRevision, authorizedFor(cfg, configurator.Provider(p.Name), manifests[p.Name], pm))
 			if r := unitemizedDrift("", pm, diffLock, d); r != "" {
 				reasons = append(reasons, r)
 			}
@@ -843,15 +877,17 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 		}
 		p.PendingPrune = pendingPrunes(lockFile, p.Name, provProjections[p.Name], dir)
 		p.Refused = snapshotRefused(d.Refused)
-		held := heldArtifacts(pm, d, cfg, configurator.Provider(p.Name))
+		src := resolutionSource(manifests, p.Name, provProjections[p.Name])
+		held := heldArtifacts(pm, src, d, cfg, configurator.Provider(p.Name))
 		if d.InSync && len(p.Diverged) == 0 && len(held) == 0 && len(p.PendingPrune) == 0 && len(reasons) == 0 {
 			p.State = "in_sync"
 			continue
 		}
 		p.State = "drift"
 		p.DriftReason = reasons
-		p.Added, p.Updated, p.Removed = snapshotArtifacts(d.Added, cfg), snapshotArtifacts(d.Updated, cfg), snapshotRemoved(d.Removed)
-		p.Updated = append(p.Updated, snapshotArtifacts(held, cfg)...)
+		bindOpts := approvalCheckOptions(cfg, configurator.Provider(p.Name), src, pm)
+		p.Added, p.Updated, p.Removed = snapshotArtifactsBound(d.Added, cfg, bindOpts), snapshotArtifactsBound(d.Updated, cfg, bindOpts), snapshotRemoved(d.Removed)
+		p.Updated = append(p.Updated, snapshotArtifactsBound(held, cfg, bindOpts)...)
 		p.ApprovalPending = onlyWaitingForApproval(p.Added, p.Updated) && len(p.Removed) == 0 && len(p.Diverged) == 0 && len(reasons) == 0 && len(p.PendingPrune) == 0
 		tagHookSettings(p.Added, provProjections[p.Name], manifests)
 		tagHookSettings(p.Updated, provProjections[p.Name], manifests)
@@ -969,7 +1005,7 @@ func workspaceProviderDiff(cfg *clientconfig.Config, ps []syncProjection, manife
 			ro.WithholdKBs = sp.lineageKBs()
 		}
 		d := provisioning.ComputeDiffResolved(pm, diffLock, ro)
-		d = provisioning.SetAsideRefused(d, pm.Revision == diffLock.AppliedRevision, authorizedFor(cfg, provider, pm))
+		d = provisioning.SetAsideRefused(d, pm.Revision == diffLock.AppliedRevision, authorizedFor(cfg, provider, manifests[projectionKey(sp)], pm))
 		merged.Refused = append(merged.Refused, d.Refused...)
 		merged.Added = append(merged.Added, d.Added...)
 		merged.Updated = append(merged.Updated, d.Updated...)
@@ -1121,6 +1157,30 @@ func snapshotArtifacts(artifacts []contract.Artifact, cfg *clientconfig.Config) 
 	return out
 }
 
+// snapshotArtifactsBound is snapshotArtifacts for artifacts judged with the
+// binding checks of opts: one whose approval stands by hash but whose
+// placeholders resolve differently from the approved ones is held by sync, so
+// it is shown as an approval gone stale, with the changes and the command sync
+// prints (#2560).
+func snapshotArtifactsBound(artifacts []contract.Artifact, cfg *clientconfig.Config, opts provisioning.ApplyOptions) []statusArtifact {
+	out := snapshotArtifacts(artifacts, cfg)
+	for i, a := range artifacts {
+		changes := provisioning.BindingChanges(a, opts)
+		if changes == nil {
+			continue
+		}
+		out[i].Trust = "approval_stale"
+		out[i].ResolutionChanges = changes
+		if plugin := provisioning.PluginName(a.Source); plugin != "" {
+			out[i].Approve = "cartographer plugin approve " + plugin
+		} else {
+			_, kb, _ := strings.Cut(a.Source, ":") // a held artifact is a KB's: a plugin is handled above
+			out[i].Approve = fmt.Sprintf("cartographer approve %s %s --kb %s", a.Kind, a.Name, kb)
+		}
+	}
+	return out
+}
+
 // statusDial is the seam for the quick reachability check of `requires`.
 var statusDial = mcpprobe.Dial
 
@@ -1234,15 +1294,24 @@ func statusIssues(manifests map[string]contract.Manifest, shown []providerStatus
 // heldArtifacts are the artifacts of m that wait for an approval without being
 // in the diff: installed earlier (before D1141) and unchanged on the server, so
 // ComputeDiff calls them in sync while Apply holds them and reports them pending.
-func heldArtifacts(m contract.Manifest, d provisioning.Diff, cfg *clientconfig.Config, provider configurator.Provider) []contract.Artifact {
+func heldArtifacts(m, src contract.Manifest, d provisioning.Diff, cfg *clientconfig.Config, provider configurator.Provider) []contract.Artifact {
 	inDiff := map[string]bool{}
 	for _, a := range append(append([]contract.Artifact(nil), d.Added...), d.Updated...) {
 		inDiff[a.Kind+"\x00"+a.Name] = true
 	}
-	opts := approvalCheckOptions(cfg, provider, m)
+	opts := approvalCheckOptions(cfg, provider, src, m)
 	var out []contract.Artifact
 	for _, a := range m.Artifacts {
-		if a.Kind == "mcp" || a.Kind == "instructions" || inDiff[a.Kind+"\x00"+a.Name] || provisioning.ArtifactAuthorized(a, opts) {
+		// An MCP descriptor is judged by its own approval flow, except when its
+		// approval stands by hash and its placeholders moved: sync holds it then.
+		if a.Kind == "instructions" || inDiff[a.Kind+"\x00"+a.Name] {
+			continue
+		}
+		if a.Kind == "mcp" {
+			if provisioning.BindingChanges(a, opts) == nil {
+				continue
+			}
+		} else if provisioning.ArtifactAuthorized(a, opts) {
 			continue
 		}
 		out = append(out, a)
