@@ -19,9 +19,9 @@ var sourceSites = map[string]struct {
 	n   int // comparisons in the file: a new one fails until classified here
 	why string
 }{
-	"cmd/cartographer/approve.go":                    {7, "KB approval paths: a plugin artifact has no pending state and never reaches them"},
+	"cmd/cartographer/approve.go":                    {8, "KB approval paths: a plugin artifact has no pending state and never reaches them"},
 	"cmd/cartographer/approve_migration.go":          {1, "D1141 migration: InstalledBeforeApprovals refuses a non-KB source"},
-	"cmd/cartographer/clientsync.go":                 {10, "a held KB (the server could not mount it) carries the lock entries and the region of its kb: source; a plugin entry is never one; pullTarget rejects a served source that is not the bundle or the pulled KB; kb_options apply to kb: only; kbShadowsBundle: a plugin artifact is not kb:, so it is dropped when a KB ships the same kind and name and never shadows anything"},
+	"cmd/cartographer/clientsync.go":                 {11, "a held KB (the server could not mount it) carries the lock entries and the region of its kb: source; a plugin entry is never one; pullTarget rejects a served source that is not the bundle or the pulled KB; kb_options apply to kb: only; kbShadowsBundle: a plugin artifact is not kb:, so it is dropped when a KB ships the same kind and name and never shadows anything"},
 	"cmd/cartographer/cliskill.go":                   {1, "bundle only"},
 	"cmd/cartographer/doctor.go":                     {3, "a plugin lock entry is a residue only when its plugin is no longer configured; the transversal KBs allowed for the instructions kind are keyed by their kb: source, so a plugin entry never matches"},
 	"cmd/cartographer/doctor_mcpvars.go":             {2, "reads the approved KB descriptors and names their KB; a plugin descriptor has no approval entry and is skipped"},
@@ -45,6 +45,7 @@ var sourceSites = map[string]struct {
 	"internal/provisioning/approvalmigration.go":     {1, "refuses a non-KB source"},
 	"internal/provisioning/expand.go":                {2, "placeholders expand with an empty KB for a plugin (global placeholders only)"},
 	"internal/provisioning/kbguide.go":               {1, "instructions are KB-only"},
+	"internal/provisioning/binding.go":               {2, "the placeholder binding: a KB artifact binds under its own KB scope, a plugin one under its plugin key with no KB declaration; both are handled explicitly"},
 	"internal/provisioning/contract/provisioning.go": {16, "authorization, verification and merge: see source.go and source_test.go"},
 	"internal/provisioning/contract/resolver.go":     {1, "requires applies to everything not bundled, plugins included"},
 	"internal/provisioning/provisioning.go":          {29, "apply, authorization and warnings: see source.go and source_test.go; kbWithheld: a withheld lineage KB is matched by its kb: source, a plugin or bundle source is never withheld; launcherSpec: `mcp exec <kb>/<slug>` reads a KB descriptor, so a plugin descriptor gets no launcher and is skipped"},

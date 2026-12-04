@@ -157,7 +157,8 @@ func cmdApprove(args []string) int {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
 	}
-	if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, source, approvalEntryName(kind, name)), targets); err != nil {
+	placeholders, _ := provisioning.ApprovalBindingEntries(a, approvalResolveOptions(cfg, m))
+	if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, source, approvalEntryName(kind, name)), targets, placeholders); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
 	}
@@ -178,7 +179,7 @@ func cmdApprove(args []string) int {
 	// Reloaded under the lock: the preview and the prompt above can take as
 	// long as the operator does, and a sync may have saved meanwhile (D172).
 	if err := withClientConfig(dir, func(c *clientconfig.Config) error {
-		return c.ApproveMCPBound(source, approvalEntryName(kind, name), a.ContentHash, content, contract.SecretBinding(targets), time.Now())
+		return c.ApproveBound(source, approvalEntryName(kind, name), a.ContentHash, content, contract.SecretBinding(targets), contract.PlaceholderBinding(placeholders), placeholders, time.Now())
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
@@ -273,7 +274,7 @@ func approvalEntryName(kind, name string) string {
 // size and execute bit and the content of the files that decide what runs.
 // Everything the server chose (names, source, paths, target) goes through
 // escapeControl.
-func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.MCPApproval, targets map[string]string) error {
+func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.MCPApproval, targets, placeholders map[string]string) error {
 	source := escapeControl(strings.TrimPrefix(a.Source, "kb:"))
 	name := escapeControl(a.Name)
 	files, err := contract.ReadArtifactFiles(a, nil, nil)
@@ -329,7 +330,35 @@ func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.M
 	}
 	fmt.Fprintf(w, "Approve %s %s from KB %s\nhash: %s\n", escapeControl(a.Kind), name, source, shortHash(a.ContentHash))
 	printApprovalContent(w, a, files)
+	printPlaceholderTargets(w, placeholders)
+	printPlaceholderDiff(w, prev, placeholders)
 	return nil
+}
+
+// approvalResolveOptions is what an approval resolves the placeholders of an
+// artifact with: the same inputs sync resolves with, so the paths the preview
+// shows are the ones it installs. m carries each KB's declared keys.
+func approvalResolveOptions(cfg *clientconfig.Config, m contract.Manifest) provisioning.ApplyOptions {
+	return provisioning.ApplyOptions{
+		ExpandPlaceholders: true,
+		SearchRoots:        cfg.ScanRoots(),
+		Paths:              cfg.Paths,
+		PathRegistries:     m.PathRegistries,
+	}
+}
+
+// printPlaceholderTargets shows every placeholder the artifact cites with the
+// path it resolves to on this machine: approving binds exactly these (and a
+// sync holds the artifact back when one of them later resolves elsewhere).
+func printPlaceholderTargets(w io.Writer, entries map[string]string) {
+	for _, id := range slices.Sorted(maps.Keys(entries)) {
+		v := entries[id]
+		if v == contract.UnresolvedPlaceholder {
+			fmt.Fprintf(w, "placeholder: {{%s}} -> (unresolved here: left as written)\n", escapeControl(id))
+			continue
+		}
+		fmt.Fprintf(w, "placeholder: {{%s}} -> %s\n", escapeControl(id), escapeControl(v))
+	}
 }
 
 // escapeControl makes text the server chose safe to print on a terminal: any
@@ -420,7 +449,9 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2, false
 	}
-	opts := provisioning.ApplyOptions{ApprovedMCP: cfg.ApprovedMCPHashes()}
+	opts := approvalResolveOptions(cfg, m)
+	opts.ApprovedMCP = cfg.ApprovedMCPHashes()
+	opts = provisioning.WithApprovalBindings(m, opts)
 	var pending, mcps []contract.Artifact
 	for _, a := range m.Artifacts {
 		if kbName != "" && a.Source != "kb:"+kbName {
@@ -448,8 +479,11 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 		return 0, false
 	}
 	fmt.Printf("%d artifact(s) waiting for approval:\n\n", len(pending))
-	for _, a := range pending {
-		if err := printApprovalPreview(os.Stdout, a, nil, nil); err != nil {
+	ropts := approvalResolveOptions(cfg, m)
+	placeholders := make([]map[string]string, len(pending))
+	for i, a := range pending {
+		placeholders[i], _ = provisioning.ApprovalBindingEntries(a, ropts)
+		if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, strings.TrimPrefix(a.Source, "kb:"), provisioning.ApprovalName(a)), nil, placeholders[i]); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %s %s: %v\n", escapeControl(a.Kind), escapeControl(a.Name), err)
 			return 2, false
 		}
@@ -470,8 +504,8 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 	}
 	now := time.Now()
 	if err := withClientConfig(dir, func(c *clientconfig.Config) error {
-		for _, a := range pending {
-			if err := c.ApproveMCP(strings.TrimPrefix(a.Source, "kb:"), provisioning.ApprovalName(a), a.ContentHash, now); err != nil {
+		for i, a := range pending {
+			if err := c.ApproveBound(strings.TrimPrefix(a.Source, "kb:"), provisioning.ApprovalName(a), a.ContentHash, "", "", contract.PlaceholderBinding(placeholders[i]), placeholders[i], now); err != nil {
 				return err
 			}
 		}

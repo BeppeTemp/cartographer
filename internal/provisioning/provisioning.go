@@ -22,7 +22,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -156,6 +155,11 @@ type Lock struct {
 	// Absent — an older lockfile, a KB with no registry — means "nothing
 	// declared", which is what those files meant.
 	PlaceholderDecls map[string]contract.PathDecl `json:"placeholder_decls,omitempty"`
+	// InstalledBindings records, per gated artifact (source, kind, name), the
+	// contract.PlaceholderBinding its installed files were expanded under, so a
+	// sync rewrites an artifact whose approved resolutions moved to another
+	// approved value. Absent means no placeholder was resolved.
+	InstalledBindings map[string]string `json:"installed_bindings,omitempty"`
 	// PathsSectionHash is the hash of the placeholder section last written
 	// into the instructions block (paragraph + "Local paths" table, D262). A
 	// mismatch rewrites the block even when no artifact changed — the table
@@ -251,7 +255,13 @@ type ApplyOptions struct {
 	// ApprovedMCP holds exact local approvals keyed as "kb:<source>\x00<ApprovalName>":
 	// MCP descriptors, hooks and executable artifacts (D1141).
 	// It is authorization, not verification; Signed is never mutated by it.
+	// Next to each hash it carries the stored placeholder binding of the same
+	// approval (binding.go).
 	ApprovedMCP map[string]string
+	// bindingHeld marks the gated artifacts whose approval stands by hash but
+	// whose placeholders resolve differently from what was approved (id -> the
+	// changes); set by withBindingChecks, never by a caller.
+	bindingHeld map[string][]string
 	Lock        Lock // current lockfile
 	// MCPLauncher is the absolute path of the cartographer command a client
 	// starts as `<launcher> mcp exec <kb>/<slug>` for a descriptor that holds a
@@ -459,6 +469,10 @@ type AppliedResult struct {
 	// UnknownRoots (dry run only): recorded roots the prediction could not read.
 	UnknownRoots  []string
 	NeedsApproval []contract.Artifact
+	// ResolutionHeld says, for the NeedsApproval artifacts that were approved
+	// for their content, which placeholders now resolve differently from what
+	// the approval bound ("kind:key: old -> new"): what is installed stays.
+	ResolutionHeld []ResolutionHold
 	// HeldKBsWithoutSection are the ApplyOptions.HeldKBs whose region is not in
 	// the block on disk: nothing is carried for them, so the client drops their
 	// instructions lock entry instead of holding it.
@@ -1552,6 +1566,9 @@ func Apply(m contract.Manifest, opts ApplyOptions) (AppliedResult, error) {
 		sort.Strings(ids)
 		tracker.preResolve(ids, opts)
 		tracker.resolveDeclared(sources, declaredBy, opts)
+		// What an approval bound (binding.go): an artifact whose placeholders now
+		// resolve elsewhere is not authorized until it is approved again.
+		opts = opts.withBindingChecks(m, tracker)
 	}
 
 	// Artifacts to update (add + update).
@@ -1684,6 +1701,9 @@ func Apply(m contract.Manifest, opts ApplyOptions) (AppliedResult, error) {
 		heldKeys[key] = true
 		if !toWriteKeys[key] {
 			result.NeedsApproval = append(result.NeedsApproval, heldArtifact(a))
+			if changes := opts.bindingHeld[heldID(a)]; changes != nil {
+				result.ResolutionHeld = append(result.ResolutionHeld, ResolutionHold{Artifact: heldArtifact(a), Changes: changes})
+			}
 		}
 	}
 
@@ -1772,6 +1792,9 @@ hookLoop:
 		if !artifactAuthorized(a, opts) {
 			// Not approved: notify, don't write.
 			result.NeedsApproval = append(result.NeedsApproval, heldArtifact(a))
+			if changes := opts.bindingHeld[heldID(a)]; changes != nil {
+				result.ResolutionHeld = append(result.ResolutionHeld, ResolutionHold{Artifact: heldArtifact(a), Changes: changes})
+			}
 			continue
 		}
 
@@ -1931,7 +1954,7 @@ hookLoop:
 				// kind (D50) — it only differs based on the
 				// KB content and local resolution, never on the destination
 				// provider.
-				content = expandPlaceholders(content, opts, tracker)
+				content = newArtifactExpander(a, nil, opts, tracker)(content)
 				content = stampArtifact(content, a)
 				promptRef, _, err := resolvePromptFile(a, opts, content)
 				if err != nil {
@@ -2191,6 +2214,27 @@ hookLoop:
 		result.PriorUnresolved = append(result.PriorUnresolved, id)
 	}
 	if opts.ExpandPlaceholders {
+		written := make(map[string]bool, len(result.Written))
+		for _, w := range result.Written {
+			written[w.Kind+"\x00"+w.Name] = true
+		}
+		for _, a := range m.Artifacts {
+			_, scope, files, gated := approvalBindingScope(a, opts)
+			if !gated {
+				continue
+			}
+			id := heldID(a)
+			b, had := opts.Lock.InstalledBindings[id]
+			if written[a.Kind+"\x00"+a.Name] && artifactAuthorized(a, opts) {
+				b, had = contract.PlaceholderBinding(bindingEntries(scope, files, opts, tracker)), true
+			}
+			if had && b != "" {
+				if result.NewLock.InstalledBindings == nil {
+					result.NewLock.InstalledBindings = map[string]string{}
+				}
+				result.NewLock.InstalledBindings[id] = b
+			}
+		}
 		// placeholderSources already lists every key an authorized artifact
 		// cites; this only guarantees the invariant `paths list` relies on —
 		// every key in the two maps has a sources entry.
@@ -3394,7 +3438,7 @@ func artifactAuthorized(a contract.Artifact, opts ApplyOptions) bool {
 		// Fail closed: a plugin artifact installs while its plugin is active
 		// (approved, enabled, tree verified by the caller) and never on any
 		// other ground. Signed is not read and there is no per-artifact approval.
-		return opts.ActivePlugins[PluginName(a.Source)]
+		return opts.ActivePlugins[PluginName(a.Source)] && opts.bindingHeld[heldID(a)] == nil
 	}
 	if ArtifactRequiresApproval(a, opts) {
 		// An MCP server receives the agent's data, so a KB descriptor always
@@ -3403,7 +3447,8 @@ func artifactAuthorized(a contract.Artifact, opts ApplyOptions) bool {
 		// one. What runs on this machine (a hook, any executable file, D1141)
 		// follows the same contract: the server signs whatever a token wrote, so
 		// Signed proves the origin and is never consent.
-		return a.ContentHash != "" && opts.ApprovedMCP[a.Source+"\x00"+ApprovalName(a)] == a.ContentHash
+		return a.ContentHash != "" && opts.ApprovedMCP[a.Source+"\x00"+ApprovalName(a)] == a.ContentHash &&
+			opts.bindingHeld[heldID(a)] == nil
 	}
 	// Everything else a KB ships is installed (D906): the pull has already
 	// rejected a path that escapes its directory and an artifact whose signature
@@ -3459,19 +3504,7 @@ func ArtifactRequiresApproval(a contract.Artifact, opts ApplyOptions) bool {
 			return opts.KBRoots != nil
 		}
 	}
-	// A path the client will not write is refused at the copy; here it is
-	// compared in cleaned form, so no spelling of SKILL.md escapes the check.
-	for _, f := range files {
-		if f.Executable {
-			return true
-		}
-		if (a.Kind == "skill" && strings.EqualFold(path.Clean(filepath.ToSlash(f.Path)), "SKILL.md")) || a.Kind == "agent" {
-			if FrontmatterDeclaresCommands(f.Content) {
-				return true
-			}
-		}
-	}
-	return false
+	return filesGated(a, files)
 }
 
 // FrontmatterDeclaresCommands reports whether a skill's or agent's frontmatter
@@ -4568,6 +4601,24 @@ func resolutionDriftIDs(a contract.Artifact, opts ApplyOptions, tracker *expansi
 	if !opts.ExpandPlaceholders || a.Kind == "instructions" || a.Kind == "mcp" {
 		return nil
 	}
+	// A gated artifact is compared by the binding it was installed under: it is
+	// expanded through its own scope (binding.go), not through the shared table
+	// the lock records.
+	if _, scope, files, gated := approvalBindingScope(a, opts); gated {
+		entries := bindingEntries(scope, files, opts, tracker)
+		if contract.PlaceholderBinding(entries) == opts.Lock.InstalledBindings[heldID(a)] {
+			return nil
+		}
+		ids := make([]string, 0, len(entries))
+		for id := range entries {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		if len(ids) == 0 {
+			ids = []string{"binding"}
+		}
+		return ids
+	}
 	if opts.Lock.ResolvedPlaceholders == nil && opts.Lock.UnresolvedPlaceholders == nil {
 		return nil
 	}
@@ -4635,6 +4686,7 @@ func ComputeDiffResolved(m contract.Manifest, lock Lock, opts ApplyOptions) Diff
 	sort.Strings(ids)
 	tracker.preResolve(ids, opts)
 	tracker.resolveDeclared(sources, declaredBy, opts)
+	opts = opts.withBindingChecks(m, tracker)
 	queued := make(map[string]bool, len(d.Added)+len(d.Updated))
 	for _, a := range append(append([]contract.Artifact(nil), d.Added...), d.Updated...) {
 		queued[a.Kind+"\x00"+a.Name] = true
@@ -4771,6 +4823,7 @@ func copyArtifactFiles(a contract.Artifact, opts ApplyOptions, fullDestDir strin
 	}
 	files = append(append([]contract.ArtifactFile{}, files...), generated...)
 
+	expand := newArtifactExpander(a, files, opts, tracker)
 	expanded := make([]contract.ArtifactFile, 0, len(files))
 	// Only a skill's principal file carries the provenance block; every other
 	// file in the folder is copied untouched (D138).
@@ -4787,7 +4840,7 @@ func copyArtifactFiles(a contract.Artifact, opts ApplyOptions, fullDestDir strin
 		if !filepath.IsLocal(local) {
 			return nil, nil, "", "", fmt.Errorf("provisioning: invalid file path %q in %s", f.Path, a.Name)
 		}
-		content := expandPlaceholders(f.Content, opts, tracker)
+		content := expand(f.Content)
 		if stampTarget != "" && filepath.ToSlash(f.Path) == stampTarget {
 			content = stampArtifact(content, a)
 			stamped = true
@@ -4873,4 +4926,11 @@ func cliHashPartOf(sentence string) string {
 		return ""
 	}
 	return "\x00cli\x00" + sentence
+}
+
+// ResolutionHold is one artifact held back because its placeholders resolve
+// differently from what its approval bound.
+type ResolutionHold struct {
+	Artifact contract.Artifact
+	Changes  []string
 }

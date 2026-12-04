@@ -681,6 +681,9 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 		return contract.Manifest{}, nil
 	}
 	out.Artifacts = kbShadowsBundle(out.Artifacts)
+	// What each KB declares for its keys: an approval binds the paths its
+	// placeholders resolve to, which a KB's own declaration takes part in.
+	out.PathRegistries = maps.Clone(cs.PathRegistries)
 	return out, nil
 }
 
@@ -1622,6 +1625,19 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 			// (D906, D1141): the rest of what a KB ships is installed.
 			needsMCPApproval = true
 			fmt.Fprintf(wr, "[%s] needs_approval: %s/%s [%s]\n", p, escapeControl(na.Kind), escapeControl(na.Name), escapeControl(na.Source))
+		}
+		// An approved artifact whose placeholders resolve elsewhere than they did
+		// at approval: what is installed stays, and the new approval says yes.
+		for _, h := range r.ResolutionHeld {
+			fmt.Fprintf(wr, "[%s] held: %s/%s [%s] — a placeholder it cites resolves differently from the approved one; what is installed stays as it is:\n", p, escapeControl(h.Artifact.Kind), escapeControl(h.Artifact.Name), escapeControl(h.Artifact.Source))
+			for _, c := range h.Changes {
+				fmt.Fprintf(wr, "[%s]   %s\n", p, escapeControl(c))
+			}
+			if plugin := provisioning.PluginName(h.Artifact.Source); plugin != "" {
+				fmt.Fprintf(wr, "[%s]   review and approve: cartographer plugin approve %s\n", p, escapeControl(plugin))
+			} else {
+				fmt.Fprintf(wr, "[%s]   review and approve: cartographer approve %s %s --kb %s\n", p, escapeControl(h.Artifact.Kind), escapeControl(h.Artifact.Name), escapeControl(strings.TrimPrefix(h.Artifact.Source, "kb:")))
+			}
 		}
 		for _, ua := range r.Unsupported {
 			fmt.Fprintf(wr, "[%s] unsupported: %s/%s [%s] (not installed for this provider: its kind has no destination there, or a warning says why it was skipped)\n", p, escapeControl(ua.Kind), escapeControl(ua.Name), escapeControl(ua.Source))

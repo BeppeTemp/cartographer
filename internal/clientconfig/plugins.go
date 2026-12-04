@@ -67,6 +67,13 @@ type PluginEntry struct {
 	Tools []string `yaml:"tools,omitempty"`
 	// Settings holds scalar values (string, bool, number) for the manifest's settings.
 	Settings map[string]any `yaml:"settings,omitempty"`
+	// PathBinding and PathTargets are the placeholder binding of the approved
+	// tree's gated artifacts (a hook, an executable file): the hash of the
+	// "kind:key -> resolved path" entries the person saw when approving, and
+	// the entries. Empty for a tree citing none, and for an approval recorded
+	// before the binding existed (one new approval, if the tree cites any).
+	PathBinding string            `yaml:"path_binding,omitempty"`
+	PathTargets map[string]string `yaml:"path_targets,omitempty"`
 }
 
 // PluginEnabled and PluginApproved make the entry a core.Entry (the plugin

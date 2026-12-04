@@ -164,6 +164,37 @@ func printConsent(w io.Writer, p core.Plugin, e clientconfig.PluginEntry, cfg *c
 		printApprovalContent(w, a, a.Files)
 	}
 	printScriptContent(w, p)
+	entries := pluginPlaceholderEntries(cfg, p.Manifest.Name, p)
+	printPlaceholderTargets(w, entries)
+	if e.Approved != "" {
+		printPlaceholderDiff(w, &clientconfig.MCPApproval{PathBinding: e.PathBinding, PathTargets: e.PathTargets}, entries)
+	}
+}
+
+// pluginPlaceholderEntries is what approving the plugin binds: the placeholders
+// its hooks and executable files cite, each with the path it resolves to now (the
+// operator's `paths:` and the repo index; a plugin has no KB declaration).
+func pluginPlaceholderEntries(cfg *clientconfig.Config, name string, p core.Plugin) map[string]string {
+	arts := make([]contract.Artifact, len(p.Artifacts))
+	for i, a := range p.Artifacts {
+		a.Source = contract.PluginSourcePrefix + name
+		arts[i] = a
+	}
+	return provisioning.PluginBindingEntries(arts, provisioning.ApplyOptions{ExpandPlaceholders: true, Paths: cfg.Paths, SearchRoots: cfg.ScanRoots()})
+}
+
+// pluginBindingStale reports whether the approved tree of name cites placeholders
+// that now resolve differently from the ones its approval bound: sync holds its
+// gated artifacts until `plugin approve` binds the new ones.
+func (c lifecycleCtx) pluginBindingStale(cfg *clientconfig.Config, name string, e clientconfig.PluginEntry) bool {
+	if e.Approved == "" || e.Enabled == false {
+		return false
+	}
+	t, err := c.store.Open(name, e.Approved, pluginOpts())
+	if err != nil {
+		return false
+	}
+	return contract.PlaceholderBinding(pluginPlaceholderEntries(cfg, name, t)) != e.PathBinding
 }
 
 // finishApprove records the consent under the lock: Approved := digest, enabled.
@@ -196,8 +227,16 @@ func (c lifecycleCtx) finishApprove(name, digest, version string) int {
 		// approved; it is never read to decide what runs.
 		if t, err := c.store.Open(name, digest, pluginOpts()); err == nil {
 			cur.Tools = pluginToolNames(t)
+			// The approval also binds where the placeholders its gated artifacts
+			// cite resolve now (shown by printConsent).
+			entries := pluginPlaceholderEntries(cfg, name, t)
+			cur.PathBinding, cur.PathTargets = contract.PlaceholderBinding(entries), nil
+			if cur.PathBinding != "" {
+				cur.PathTargets = entries
+			}
 		} else {
 			cur.Tools = nil
+			cur.PathBinding, cur.PathTargets = "", nil
 		}
 		if err := cfg.SetPlugin(name, cur); err != nil {
 			return pluginFail(1, "%s", escapeControl(err.Error()))
@@ -237,7 +276,7 @@ func pluginApprove(args []string) int {
 	if !ok {
 		return unknownPlugin(name)
 	}
-	if e.Installed == "" || e.Approved == e.Installed {
+	if e.Installed == "" || (e.Approved == e.Installed && !c.pluginBindingStale(cfg, name, e)) {
 		fmt.Fprintf(c.out, "nothing is waiting for approval for %s\n", name)
 		c.emit(pluginResult{Name: name, Message: "nothing is waiting"})
 		return 0
