@@ -8,8 +8,10 @@
 # declared repository.
 #
 # Verifies (operator channel only — no agent/model):
-#   1. `sync` projects the KB's skill into the declared repository, and the
-#      repository's `git status` stays clean.
+#   0. Before the operator accepts the declared repository, `sync` projects
+#      nothing into it and `workspace list` shows it as pending.
+#   1. After `workspace accept`, `sync` projects the KB's skill into the declared
+#      repository, and the repository's `git status` stays clean.
 #   2. The repository that is only cited (`bind: false`) receives nothing.
 #   3. `workspace list` shows the binding with its source.
 #   4. The bridge started in the repository serves the KB with write tools.
@@ -117,6 +119,20 @@ if run_client "${DIR}/sync1.log" sync; then
     _assert_pass "sync succeeds"
 else
     _assert_fail "sync failed: $(cat "${DIR}/sync1.log")"
+fi
+
+echo ""
+echo "--- Phase 1b: the declared repository is pending until the operator accepts it ---"
+
+assert_file_not_exists "${REPO_WORKED}/.claude/skills/team-skill/SKILL.md"
+run_client "${DIR}/list-pending.log" workspace list
+assert_file_contains "${DIR}/list-pending.log" "pending:"
+CANON_WORKED="$(cd "$REPO_WORKED" && pwd -P)"
+run_client "${DIR}/accept.log" workspace accept "$CANON_WORKED" || true
+if run_client "${DIR}/sync1b.log" sync; then
+    _assert_pass "sync after the accept"
+else
+    _assert_fail "sync after the accept failed: $(cat "${DIR}/sync1b.log")"
 fi
 
 echo ""

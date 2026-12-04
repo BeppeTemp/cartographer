@@ -401,6 +401,7 @@ func TestAccessProfileKeepsTheHTTPEntryDespiteWorkspaceBindings(t *testing.T) {
 	derived.SetDerived(clientconfig.DerivedState{Bindings: map[string][]clientconfig.DerivedBinding{
 		"claude": {{Path: t.TempDir(), KBs: []string{"kb-a"}}},
 	}})
+	derived.AcceptAllPending()
 	cfg = derived
 	check("derived binding")
 }

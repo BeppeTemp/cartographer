@@ -117,6 +117,10 @@ type DerivedState struct {
 	Bindings   map[string][]DerivedBinding    `json:"bindings,omitempty"`
 	Unresolved map[string][]DerivedUnresolved `json:"unresolved,omitempty"`
 
+	// Announced is the pending bindings a sync already told the operator about,
+	// so an unchanged one is not repeated (derived_consent.go).
+	Announced []DerivedConsent `json:"announced,omitempty"`
+
 	// Lineage is keyed by seed KB; LastChange is the most recent change of
 	// bindings and lineage. An older client ignores both keys.
 	Lineage    map[string]DerivedLineage `json:"lineage,omitempty"`
@@ -339,6 +343,18 @@ func (c *Config) RenameDerivedKB(old, newName string) bool {
 			c.derived.Unresolved[p] = kept
 		}
 	}
+	var announced []DerivedConsent
+	for _, e := range c.derived.Announced {
+		if e.KB == old {
+			changed = true
+			if newName == "" {
+				continue
+			}
+			e.KB = newName
+		}
+		announced = append(announced, e)
+	}
+	c.derived.Announced = announced
 	renameList := func(list []string) []string {
 		var kept []string
 		for _, n := range list {
@@ -436,7 +452,7 @@ func (c *Config) applyLineage(w WorkspaceBinding) WorkspaceBinding {
 	kbs := append([]string(nil), w.KBs...)
 	for _, seed := range w.KBs {
 		for _, k := range c.derived.Lineage[seed].Closure {
-			if containsString(kbs, k) || containsString(w.Exclude, k) {
+			if containsString(kbs, k) || containsString(w.Exclude, k) || (w.Derived && !containsString(w.LineageAllow, k)) {
 				continue
 			}
 			kbs = append(kbs, k)
@@ -461,9 +477,25 @@ func (c *Config) withDerived(provider string, out []WorkspaceBinding) []Workspac
 		if explicit[d.Path] {
 			continue
 		}
-		w := WorkspaceBinding{Path: d.Path, Remote: d.Remote, KBs: d.KBs, Derived: true}
+		// Only what the operator accepted for this path and remote applies
+		// (derived_consent.go); a binding with none is pending and absent.
+		var kbs []string
+		for _, kb := range d.KBs {
+			if c.consented(kb, d.Path, d.Remote) {
+				kbs = append(kbs, kb)
+			}
+		}
+		if len(kbs) == 0 {
+			continue
+		}
+		w := WorkspaceBinding{Path: d.Path, Remote: d.Remote, KBs: kbs, Derived: true}
+		for _, kb := range kbs {
+			w.LineageAllow = append(w.LineageAllow, c.consentFor(kb, d.Path, d.Remote).lineage()...)
+		}
 		for _, s := range d.Sources {
-			w.Sources = append(w.Sources, s.KB)
+			if containsString(kbs, s.KB) {
+				w.Sources = append(w.Sources, s.KB)
+			}
 		}
 		out = append(out, w)
 	}

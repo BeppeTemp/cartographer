@@ -610,6 +610,26 @@ cannot do that, for most clients look for project skills only up to the reposito
 `harnesses.md`) and the bridge started in it serves the KB. A provider in provider scope is
 unchanged.
 
+**A derived repository is applied only after the operator accepts it (D-new-derived-binding-consent).**
+`paths.yaml` is KB content, so what it declares is a candidate: nothing is projected into the clone, and no
+dependency KB of the declaring KB is added to it, until `cartographer workspace accept <path>` (or
+`accept --all-pending`, the explicit non-interactive form; nothing accepts on its own). `sync`, the
+automatic session-start one included, writes nothing there and prints, once per pending KB, `pending: <path>
+declared by <kb> (remote <remote>) is not applied until you accept it` with the accept command; `status`
+(and `status --output json`, `pending_derived`) and `workspace list` list the pending ones every time, and a
+dry run prints them all and writes nothing. `accept` records exactly what a sync listed to the operator: a KB declared since the last sync that listed it stays pending and is reported as `not accepted` (so does it for `--all-pending`) until a sync lists it, and the dependency KBs recorded with a KB are exactly the ones the announcement listed with it: a dependency a KB gains after that announcement is announced again by the next sync (a changed set counts as fresh), is reported by `accept` as `not accepted … newly pending dependencies`, and is not applied until a later accept. The consent follows a `kb rename` only while the clone and remote are the same, and goes with an unmounted KB. The consent is
+client state in `workspace-consent.json` next to `workspace-derived.json`, never in a KB, and exact on the KB,
+the canonical path and the clone's remote: another remote, another path, a renamed or unmounted KB, or
+`workspace reject <path>` stops it matching; a second KB declaring an accepted clone is pending for itself
+alone while the accepted one keeps applying. An explicit binding needs no accept and wins on its path. A clone whose
+origin is no longer the declared remote is not derived at all (the D1019 remote guard, unchanged): the next sync
+unbinds the path and prunes what Cartographer projected there (files edited by hand stay), `status` does not list it
+as pending, and the consent stays tied to the old remote, so restoring the origin re-applies it at once. A path
+is left pending, with what an earlier sync projected there kept in place and no longer updated, only by `workspace
+reject <path>` or when the KB declares a new remote the clone's origin now matches; sync never deletes those files for
+lack of consent, and `status` lists the path. Derived bindings stored before this rule
+are pending once after upgrade and need one accept.
+
 - **Opt out per entry**: `bind: false` on a `repos:` entry keeps the placeholder without binding
   the repository (a repository the KB only cites). `bind: true` and no `bind` are the same.
 - **Several KBs** declaring one clone bind it to all of them, as `workspace bind --kb kb-a,kb-b`

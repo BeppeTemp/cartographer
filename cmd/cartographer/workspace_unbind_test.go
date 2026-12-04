@@ -52,7 +52,7 @@ func TestUnbindSyncRemovesCreatedGithubDir(t *testing.T) {
 	if !configurator.WasDirCreated(fresh, ".github") {
 		t.Fatal("the sync did not record the .github it made")
 	}
-	if _, err := pruneOrphanProjections(st, lf, otherWorkspace(), nil, t.TempDir(), nil); err != nil {
+	if _, err := pruneOrphanProjections(st, lf, otherWorkspace(), nil, t.TempDir(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(fresh, ".github")); !os.IsNotExist(err) {
@@ -71,7 +71,7 @@ func TestUnbindSyncRemovesCreatedGithubDir(t *testing.T) {
 	if err := os.WriteFile(wf, []byte("name: ci\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pruneOrphanProjections(st, lf, otherWorkspace(), nil, t.TempDir(), nil); err != nil {
+	if _, err := pruneOrphanProjections(st, lf, otherWorkspace(), nil, t.TempDir(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(wf); err != nil {

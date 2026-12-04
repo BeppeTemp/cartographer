@@ -91,7 +91,7 @@ func TestDisconnectAndUnbindAnnounceRoots(t *testing.T) {
 		ws := t.TempDir()
 		lf, _ := copilotWorkspaceSync(t, ws)
 		var out, errb bytes.Buffer
-		if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, otherWorkspace(), nil, t.TempDir(), nil); err != nil {
+		if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, otherWorkspace(), nil, t.TempDir(), nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		if got := countLines(out.String(), "[copilot] removed empty directory .github"); got != 1 {

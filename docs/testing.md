@@ -696,7 +696,7 @@ though a later sync only iterates the *declared* projections.
 
 `22_workspace_derived_binding` asserts the other way to get a binding (D1019):
 a KB's `paths.yaml` declares two repositories, one with `bind: false`, and no
-`workspace bind` runs in either. `sync` projects into the declared one only, its
+`workspace bind` runs in either. `sync` projects nothing until `workspace accept`, then into the declared one only, its
 `git status` stays clean with a tracked `CLAUDE.md` untouched (the block goes to
 the excluded `CLAUDE.local.md`), the bridge started there serves the KB with its
 write tools, and an explicit `--no-kb` binding on the same path replaces the

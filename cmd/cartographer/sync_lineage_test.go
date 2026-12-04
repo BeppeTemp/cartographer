@@ -524,7 +524,26 @@ func workspaceLineageEnv(t *testing.T) (*lineageEnv, string) {
 	if err := clientconfig.Save(e.dir, e.cfg); err != nil {
 		t.Fatal(err)
 	}
+	e.accept(t, "client-kb", repo)
 	return e, repo
+}
+
+// accept records the operator's consent for the repository a KB declares.
+func (e *lineageEnv) accept(t *testing.T, kb, repo string, lineage ...string) {
+	t.Helper()
+	if len(lineage) == 0 {
+		lineage = []string{"core-kb"}
+	}
+	c := clientconfig.DerivedConsent{KB: kb, Path: repo, Remote: "example.com/owner/worked-on", Lineage: strings.Join(lineage, ",")}
+	var list []clientconfig.DerivedConsent
+	for _, o := range clientconfig.LoadConsent(e.dir) {
+		if o.KB != kb || o.Path != repo {
+			list = append(list, o)
+		}
+	}
+	if err := clientconfig.SaveConsent(e.dir, append(list, c)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (e *lineageEnv) syncOut(t *testing.T, opts syncOptions) (stdout, stderr string, err error) {
@@ -863,6 +882,7 @@ func TestDerivedLineageInstructions(t *testing.T) {
 	if err := clientconfig.Save(e.dir, e.cfg); err != nil {
 		t.Fatal(err)
 	}
+	e.accept(t, "client-kb", tracked)
 	_ = repo
 	if _, _, err := e.syncOut(t, syncOptions{}); err != nil {
 		t.Fatal(err)

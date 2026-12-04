@@ -129,7 +129,7 @@ func TestPruneOrphanWorktrees(t *testing.T) {
 
 	var out, errb bytes.Buffer
 	lf := mk()
-	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), nil); err != nil {
+	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), gone) || strings.Contains(errb.String(), gone) {
@@ -145,7 +145,7 @@ func TestPruneOrphanWorktrees(t *testing.T) {
 	out.Reset()
 	lf = mk()
 	declared[0].WorktreesUnlisted = true
-	pruned, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), nil)
+	pruned, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestPruneOrphanMissingDirOnlyDropsWorktrees(t *testing.T) {
 	lf.SetProjection(key(other), provisioning.Lock{})
 	declared := []syncProjection{{Provider: "claude", Workspace: "/elsewhere", Scope: contract.ScopeProject}}
 	var out, errb bytes.Buffer
-	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), nil); err != nil {
+	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if containsKey(lf, key(wt)) || strings.Contains(out.String()+errb.String(), wt) {
@@ -259,7 +259,7 @@ func TestWorktreesRealListingFailurePrunesNothing(t *testing.T) {
 	lf := &provisioning.LockFile{}
 	lf.SetProjection(k, provisioning.Lock{Worktree: true, Managed: []provisioning.ManagedFile{{Kind: "agent", Name: "a", Path: ".claude/agents/a.md"}}})
 	var out, errb bytes.Buffer
-	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, ps, nil, t.TempDir(), nil); err != nil {
+	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, ps, nil, t.TempDir(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !containsKey(lf, k) {
@@ -297,7 +297,7 @@ func TestPruneOrphanProjectionsRemovesOnlyVerifiedFiles(t *testing.T) {
 	}})
 	declared := []syncProjection{{Provider: "claude", Workspace: "/elsewhere", Scope: contract.ScopeProject}}
 	var out, errb bytes.Buffer
-	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), nil); err != nil {
+	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(skillDir, "SKILL.md")); !os.IsNotExist(err) {
@@ -353,7 +353,7 @@ func TestPruneOrphanProjections_PermissionDeniedIsRefusal(t *testing.T) {
 	declared := []syncProjection{{Provider: "claude", Workspace: "/elsewhere", Scope: contract.ScopeProject}}
 	var out, errb bytes.Buffer
 	var den []string
-	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), &den); err != nil {
+	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), &den, nil); err != nil {
 		t.Fatalf("a permission error aborted the run: %v", err)
 	}
 	if !containsKey(lf, provisioning.Projection{Provider: "claude", Workspace: denied}) {
@@ -405,7 +405,7 @@ func TestPruneOrphanProjectionsRetriesPartiallyRemovedArtifact(t *testing.T) {
 	run := func() (string, []string) {
 		var out, errb bytes.Buffer
 		var den []string
-		if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), &den); err != nil {
+		if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), &den, nil); err != nil {
 			t.Fatal(err)
 		}
 		return errb.String(), den
@@ -466,7 +466,7 @@ func TestPruneOrphanProjectionsKeepsAnUnreadableWorkspace(t *testing.T) {
 	declared := []syncProjection{{Provider: "claude", Workspace: "/elsewhere", Scope: contract.ScopeProject}}
 	var out, errb bytes.Buffer
 	var den []string
-	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), &den); err != nil {
+	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), &den, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !containsKey(lf, key) || len(den) != 1 {
@@ -476,7 +476,7 @@ func TestPruneOrphanProjectionsKeepsAnUnreadableWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	den = nil
-	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), &den); err != nil {
+	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, declared, nil, t.TempDir(), &den, nil); err != nil {
 		t.Fatal(err)
 	}
 	if containsKey(lf, key) || len(den) != 0 {

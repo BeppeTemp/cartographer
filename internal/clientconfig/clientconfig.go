@@ -112,6 +112,7 @@ type Config struct {
 	// every sync, stored apart from this file (derived.go) and never written
 	// to it. Read it through WorkspaceBindings/ResolveWorkspace.
 	derived DerivedState
+	consent []DerivedConsent
 
 	// source is the config file Load read this Config from; empty for a Config
 	// built in memory. OnLoad hooks use it to tell the configs of several
@@ -802,6 +803,7 @@ func Load(dir string) (*Config, error) {
 		return nil, err
 	}
 	cfg.derived = LoadDerived(dir)
+	cfg.consent = LoadConsent(dir)
 	cfg.source = Path(dir)
 	if OnLoad != nil {
 		if err := OnLoad(&cfg); err != nil {

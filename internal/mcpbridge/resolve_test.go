@@ -356,6 +356,7 @@ func TestResolveCLIProviderIsNarrowedByBindings(t *testing.T) {
 	cfg.SetDerived(clientconfig.DerivedState{Bindings: map[string][]clientconfig.DerivedBinding{
 		"fork-cli": {{Path: derived, KBs: []string{"kb-b"}}},
 	}})
+	cfg.AcceptAllPending()
 	if cfg.WorkspaceScope("fork-cli") == clientconfig.ScopeWorkspace {
 		t.Fatal("the test needs the default scope")
 	}
@@ -380,6 +381,7 @@ func TestResolveCLIProviderIsNarrowedByBindings(t *testing.T) {
 	cfg.SetDerived(clientconfig.DerivedState{Bindings: map[string][]clientconfig.DerivedBinding{
 		"claude": {{Path: derived, KBs: []string{"kb-b"}}},
 	}})
+	cfg.AcceptAllPending()
 	if got := Resolve(cfg, "claude", derived); got.Binding != nil {
 		t.Errorf("claude at provider scope got a derived binding: %+v", got)
 	}
