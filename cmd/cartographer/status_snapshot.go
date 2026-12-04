@@ -307,10 +307,18 @@ func withoutRefusedIssues(issues []string, providers []providerStatus) []string 
 	})
 }
 
+// approvalCheckOptions is what Apply judges an approval with for one provider:
+// the stored hashes and placeholder bindings, and the resolution inputs sync
+// resolves with, so a held artifact is reported held by status too.
+func approvalCheckOptions(cfg *clientconfig.Config, provider configurator.Provider, m contract.Manifest) provisioning.ApplyOptions {
+	opts := statusResolveOptions(cfg, string(provider), m)
+	return provisioning.WithApprovalBindings(m, opts)
+}
+
 // authorizedFor says whether an artifact of m installs without waiting for an
 // approval, as Apply judges it before it looks at a file path.
 func authorizedFor(cfg *clientconfig.Config, provider configurator.Provider, m contract.Manifest) func(contract.Artifact) bool {
-	opts := provisioning.ApplyOptions{Provider: provider, ApprovedMCP: cfg.ApprovedMCPHashes(), ActivePlugins: manifestPlugins(m)}
+	opts := approvalCheckOptions(cfg, provider, m)
 	return func(a contract.Artifact) bool { return provisioning.ArtifactAuthorized(a, opts) }
 }
 
@@ -902,6 +910,9 @@ func statusResolveOptions(cfg *clientconfig.Config, provider string, m contract.
 		PathRegistries:     m.PathRegistries,
 		FeedbackMode:       m.FeedbackMode,
 		KBOrder:            kbOrderForProviders(cfg, []string{provider})[provider],
+		// What Apply judges an approval with, so status holds back what sync holds.
+		ApprovedMCP:   cfg.ApprovedMCPHashes(),
+		ActivePlugins: manifestPlugins(m),
 	}
 }
 
@@ -1228,7 +1239,7 @@ func heldArtifacts(m contract.Manifest, d provisioning.Diff, cfg *clientconfig.C
 	for _, a := range append(append([]contract.Artifact(nil), d.Added...), d.Updated...) {
 		inDiff[a.Kind+"\x00"+a.Name] = true
 	}
-	opts := provisioning.ApplyOptions{Provider: provider, ApprovedMCP: cfg.ApprovedMCPHashes(), ActivePlugins: manifestPlugins(m)}
+	opts := approvalCheckOptions(cfg, provider, m)
 	var out []contract.Artifact
 	for _, a := range m.Artifacts {
 		if a.Kind == "mcp" || a.Kind == "instructions" || inDiff[a.Kind+"\x00"+a.Name] || provisioning.ArtifactAuthorized(a, opts) {

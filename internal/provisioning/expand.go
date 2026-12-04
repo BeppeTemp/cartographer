@@ -40,6 +40,9 @@ type expansionTracker struct {
 	// winning declaration: the remote a repo key is looked up by, and the
 	// default used when nothing else resolves the key.
 	decls map[string]contract.PathDecl
+	// scopedResolved and scopedUnresolved memoize resolveFor, keyed "scope\x00kind:key".
+	scopedResolved   map[string]string
+	scopedUnresolved map[string]string
 }
 
 func newExpansionTracker() *expansionTracker {
@@ -69,32 +72,76 @@ func (t *expansionTracker) resolve(kind, key string, opts ApplyOptions) (string,
 		t.warnings = append(t.warnings, fmt.Sprintf("placeholder key %q is %s: left unresolved", id, okf.InvalidPlaceholderKeyReason()))
 		return "", false
 	}
-	var resolved string
-	var err error
-	// The order is fixed (D263): the operator's `paths:` entry, then — for a
-	// repo — the repo index (by the declared remote when there is one), then
-	// the KB's declared default, used only if it exists here. A default never
-	// overrides an explicit mapping, and a default that does not exist is an
-	// unresolved key, not a wrong path.
 	decl, declared := t.decls[id]
-	switch kind {
-	case "repo":
-		if t.resolver == nil {
-			t.resolver = repoindex.NewResolver(opts.Paths, opts.SearchRoots, repoindex.DefaultDepth)
-		}
-		var warnings []string
-		resolved, warnings, err = ResolveDeclaredRepo(t.resolver, key, decl, declared)
-		t.warnings = append(t.warnings, warnings...)
-	case "path":
-		resolved, err = ResolveDeclaredPath(opts.Paths, key, decl, declared)
-	default:
-		err = fmt.Errorf("unknown placeholder kind %q", kind)
-	}
+	resolved, err := t.lookup(kind, key, decl, declared, opts)
 	if err != nil {
 		t.unresolved[id] = err.Error()
 		return "", false
 	}
 	t.resolved[id] = resolved
+	return resolved, true
+}
+
+// lookup is the one resolution of a valid key, whichever declaration feeds it.
+// The order is fixed (D263): the operator's `paths:` entry, then — for a
+// repo — the repo index (by the declared remote when there is one), then the
+// KB's declared default, used only if it exists here. A default never
+// overrides an explicit mapping, and a default that does not exist is an
+// unresolved key, not a wrong path.
+func (t *expansionTracker) lookup(kind, key string, decl contract.PathDecl, declared bool, opts ApplyOptions) (string, error) {
+	switch kind {
+	case "repo":
+		if t.resolver == nil {
+			t.resolver = repoindex.NewResolver(opts.Paths, opts.SearchRoots, repoindex.DefaultDepth)
+		}
+		resolved, warnings, err := ResolveDeclaredRepo(t.resolver, key, decl, declared)
+		t.warnings = append(t.warnings, warnings...)
+		return resolved, err
+	case "path":
+		return ResolveDeclaredPath(opts.Paths, key, decl, declared)
+	}
+	return "", fmt.Errorf("unknown placeholder kind %q", kind)
+}
+
+// resolveFor is resolve for a placeholder of an artifact that waits for an
+// approval (scope is its source KB, "" for a plugin): the operator's `paths:`
+// entry still wins and stays global, but a declaration (default, remote) is
+// read only from the registry of scope itself, never from another bound KB's,
+// so what an approval covers cannot be steered from outside the KB it was
+// approved from. Memoized per scope for the whole Apply; an unresolved key is
+// not recorded in the global tables (they describe the KBs' shared view) and
+// is returned with its reason.
+func (t *expansionTracker) resolveFor(scope, kind, key string, opts ApplyOptions) (string, bool) {
+	id := kind + ":" + key
+	memo := scope + "\x00" + id
+	if p, ok := t.scopedResolved[memo]; ok {
+		return p, true
+	}
+	if _, ok := t.scopedUnresolved[memo]; ok {
+		return "", false
+	}
+	if !okf.ValidPlaceholderKey(key) {
+		return "", false
+	}
+	var decl contract.PathDecl
+	var declared bool
+	if scope != "" {
+		decl, declared = opts.PathRegistries[scope].ByID()[id]
+	}
+	resolved, err := t.lookup(kind, key, decl, declared, opts)
+	if t.scopedResolved == nil {
+		t.scopedResolved, t.scopedUnresolved = map[string]string{}, map[string]string{}
+	}
+	if err != nil {
+		t.scopedUnresolved[memo] = err.Error()
+		if _, shared := t.resolved[id]; shared {
+			t.warnings = append(t.warnings, fmt.Sprintf(
+				"placeholder %s in an artifact that waits for approval%s is left unresolved: only %s's own paths.yaml declares it for such an artifact, and the operator's `paths:` entry is the other source (%v)",
+				id, scopeLabel(scope), scopeOwner(scope), err))
+		}
+		return "", false
+	}
+	t.scopedResolved[memo] = resolved
 	return resolved, true
 }
 
@@ -243,7 +290,7 @@ func placeholderSources(m contract.Manifest, opts ApplyOptions) map[string][]str
 // unresolved placeholder is left verbatim in the output and recorded on
 // tracker — it never blocks materialization (D75 WP3).
 func expandPlaceholders(content []byte, opts ApplyOptions, tracker *expansionTracker) []byte {
-	return expandPlaceholdersAs(content, opts, tracker, true)
+	return expandPlaceholdersAs(content, opts, tracker, true, nil)
 }
 
 // expandInstructionsText is expandPlaceholders for the text of an instructions
@@ -253,13 +300,13 @@ func expandPlaceholders(content []byte, opts ApplyOptions, tracker *expansionTra
 // escaped placeholder is still unescaped and the documentation metasyntax is
 // still verbatim, exactly as when it is resolved (#1897).
 func expandInstructionsText(content []byte, opts ApplyOptions, tracker *expansionTracker) []byte {
-	return expandPlaceholdersAs(content, opts, tracker, !opts.WithholdLocalPaths)
+	return expandPlaceholdersAs(content, opts, tracker, !opts.WithholdLocalPaths, nil)
 }
 
 // expandPlaceholdersAs is the shared walk: resolve says whether a placeholder
 // that is neither escaped nor metasyntax is looked up (and recorded on tracker)
 // or left verbatim.
-func expandPlaceholdersAs(content []byte, opts ApplyOptions, tracker *expansionTracker, resolve bool) []byte {
+func expandPlaceholdersAs(content []byte, opts ApplyOptions, tracker *expansionTracker, resolve bool, scope *string) []byte {
 	if !opts.ExpandPlaceholders || !okf.PlaceholderRe.Match(content) {
 		return content
 	}
@@ -285,7 +332,13 @@ func expandPlaceholdersAs(content []byte, opts ApplyOptions, tracker *expansionT
 			return match
 		}
 
-		resolved, ok := tracker.resolve(p.Kind, p.Key, opts)
+		var resolved string
+		var ok bool
+		if scope != nil {
+			resolved, ok = tracker.resolveFor(*scope, p.Kind, p.Key, opts)
+		} else {
+			resolved, ok = tracker.resolve(p.Kind, p.Key, opts)
+		}
 		if !ok {
 			return match
 		}
@@ -425,4 +478,18 @@ func UnresolvedPlaceholdersWarning(unresolved map[string]string, fresh map[strin
 	}
 	b.WriteString("\n  fix: cartographer paths set <key> <path>, or, if it never exists here: cartographer paths ignore <key>")
 	return b.String()
+}
+
+func scopeLabel(scope string) string {
+	if scope == "" {
+		return ""
+	}
+	return " of KB " + strconv.Quote(scope)
+}
+
+func scopeOwner(scope string) string {
+	if scope == "" {
+		return "the plugin's own mapping"
+	}
+	return "KB " + strconv.Quote(scope)
 }
