@@ -12,6 +12,8 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/mcpexec"
+	"github.com/BeppeTemp/cartographer/internal/provisioning"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
 const mcpExecUsage = `usage: cartographer mcp exec <kb>/<slug>
@@ -80,6 +82,12 @@ func cmdMCPExec(args []string) int {
 type cliMCPExecDeps struct {
 	c   *client.MCPClient
 	cfg *clientconfig.Config
+	// scoped memoizes, per KB, the resolution of its descriptors' placeholders.
+	scoped map[string]func(kind, key string) (string, bool)
+	// registry reads the paths.yaml a KB declared (its sync_pull); a seam for tests.
+	registry func(ctx context.Context, kb string) (*contract.PathRegistry, error)
+	// regErr is, per KB, why its paths.yaml could not be read (shared across copies).
+	regErr map[string]error
 }
 
 func productionMCPExecDeps() (mcpexec.Deps, error) {
@@ -98,7 +106,9 @@ func productionMCPExecDeps() (mcpexec.Deps, error) {
 		return nil, err
 	}
 	c := client.New(endpoint, resolveToken(cfg)).WithInsecureHTTP(cfg.InsecureHTTPAllowed()).WithTokenEnv(tokenEnvName(cfg))
-	return cliMCPExecDeps{c: c, cfg: cfg}, nil
+	d := cliMCPExecDeps{c: c, cfg: cfg, scoped: map[string]func(kind, key string) (string, bool){}, regErr: map[string]error{}}
+	d.registry = d.pullRegistry
+	return d, nil
 }
 
 // Call returns the first text block: the server may append a notice block, and
@@ -139,3 +149,65 @@ func (cliMCPExecDeps) Environ() []string { return os.Environ() }
 // TokenEnv is the variable carrying the bearer token: the launcher keeps it
 // for its own calls and hides it from the descriptor and the child.
 func (d cliMCPExecDeps) TokenEnv() string { return tokenEnvName(d.cfg) }
+
+// ResolvePlaceholder resolves a placeholder of a descriptor of kb the way sync
+// does for an artifact that waits for an approval: the operator's `paths:`
+// entries, the repo index, then the declaration of that KB's own paths.yaml
+// (read from its sync_pull) and no other KB's.
+func (d cliMCPExecDeps) ResolvePlaceholder(ctx context.Context, kb, kind, key string) (string, bool) {
+	resolve, ok := d.scoped[kb]
+	if !ok {
+		regs := map[string]contract.PathRegistry{}
+		if d.registry != nil {
+			reg, err := d.registry(ctx, kb)
+			if err != nil && d.regErr != nil {
+				d.regErr[kb] = err
+			}
+			if reg != nil {
+				regs[kb] = *reg
+			}
+		}
+		resolve = provisioning.ScopedPlaceholderResolver(kb, provisioning.ApplyOptions{
+			Paths: d.cfg.Paths, SearchRoots: d.cfg.ScanRoots(), PathRegistries: regs,
+		})
+		if d.scoped != nil {
+			d.scoped[kb] = resolve
+		}
+	}
+	return resolve(kind, key)
+}
+
+// RegistryError is why the paths.yaml of kb could not be read, nil when it was.
+func (d cliMCPExecDeps) RegistryError(kb string) error { return d.regErr[kb] }
+
+// pullRegistry is the paths.yaml of kb as its sync_pull serves it: nil with no
+// error when the KB declares none. A failed pull is returned, not read as "no
+// registry": the operator's `paths:` still resolve, and a refusal says the
+// declarations were unavailable. It is pulled once per start (a launch is one
+// process), so a declaration is always the one the server serves now.
+func (d cliMCPExecDeps) pullRegistry(ctx context.Context, kb string) (*contract.PathRegistry, error) {
+	// Through callTool (D120): the routed endpoint takes the KB as an argument.
+	args := syncPullArgs()
+	args["kb"] = kb
+	raw, err := callTool(d.c, kbTarget{Name: kb}, "sync_pull", args)
+	if err != nil {
+		return nil, err
+	}
+	// Several text blocks come back as a JSON array of strings: the answer is the first.
+	var blocks []string
+	if json.Unmarshal(raw, &blocks) == nil && len(blocks) > 0 {
+		raw = json.RawMessage(blocks[0])
+	}
+	var pm pulledManifestJSON
+	if err := json.Unmarshal(raw, &pm); err != nil {
+		return nil, fmt.Errorf("sync_pull: decode response: %w", err)
+	}
+	return pm.PathRegistry, nil
+}
+
+// ApprovedPaths is the placeholder binding recorded with the approval of the
+// descriptor, and the resolved paths it was computed from.
+func (d cliMCPExecDeps) ApprovedPaths(kb, slug string) (string, map[string]string) {
+	a := d.cfg.MCPApprovals[kb][slug]
+	return a.PathBinding, a.PathTargets
+}

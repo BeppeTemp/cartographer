@@ -40,7 +40,7 @@ func MCPDescriptorTarget(spec contract.MCPServerSpec) (string, error) {
 	case "http":
 		return NormalizeMCPHTTPURL(spec.URL)
 	case "stdio":
-		if err := contract.ValidateMCPStdioCommand(spec.Command); err != nil {
+		if err := contract.ValidateMCPStdioCommandTemplate(spec.Command); err != nil {
 			return "", err
 		}
 		return spec.Command, nil

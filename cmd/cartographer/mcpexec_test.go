@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/mcpexec"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
@@ -153,5 +155,104 @@ func TestMCPExecBridgesHTTPDescriptor(t *testing.T) {
 	code, stderr, _ = runMCPExec(t, execFake{desc: desc, approved: true}, "kb-a/svc")
 	if code != 1 || !strings.Contains(stderr, "plain http refused") || strings.Contains(stderr, execPlanted) {
 		t.Fatalf("code %d, stderr %q", code, stderr)
+	}
+}
+
+// execPathFake adds to execFake what a launch of a descriptor citing
+// placeholders needs: the approved binding and the resolution.
+type execPathFake struct {
+	execFake
+	paths   map[string]string
+	binding string
+	targets map[string]string
+}
+
+func (f execPathFake) ResolvePlaceholder(_ context.Context, _, kind, key string) (string, bool) {
+	v, ok := f.paths[kind+":"+key]
+	return v, ok
+}
+
+func (f execPathFake) ApprovedPaths(_, _ string) (string, map[string]string) {
+	return f.binding, f.targets
+}
+
+func runMCPExecPaths(t *testing.T, f execPathFake, args ...string) (int, string, *mcpexec.Launch) {
+	t.Helper()
+	oldDeps, oldRun, oldErr := mcpExecDeps, mcpExecRun, os.Stderr
+	var started *mcpexec.Launch
+	mcpExecDeps = func() (mcpexec.Deps, error) { return f, nil }
+	mcpExecRun = func(l *mcpexec.Launch) (int, error) { started = l; return 0, nil }
+	r, w, _ := os.Pipe()
+	os.Stderr = w
+	code := cmdMCPExec(args)
+	w.Close()
+	os.Stderr = oldErr
+	mcpExecDeps, mcpExecRun = oldDeps, oldRun
+	out, _ := io.ReadAll(r)
+	return code, string(out), started
+}
+
+// `mcp exec` starts the descriptor with its placeholders resolved to the paths
+// the approval bound, and refuses when they moved (#2493).
+func TestMCPExecExpandsPlaceholdersOfTheApprovedPaths(t *testing.T) {
+	root := t.TempDir()
+	desc := `{"type":"stdio","command":"srv","args":["--directory","{{repo:tool-x}}"]}`
+	entries := map[string]string{"repo:tool-x": root}
+	f := execPathFake{execFake: execFake{desc: desc, approved: true}, paths: entries,
+		binding: contract.PlaceholderBinding(entries), targets: entries}
+	code, stderr, l := runMCPExecPaths(t, f, "kb-a/svc")
+	if code != 0 || l == nil || len(l.Args) != 2 || l.Args[1] != root {
+		t.Fatalf("code %d, launch %+v, stderr %q", code, l, stderr)
+	}
+
+	moved := execPathFake{execFake: f.execFake, paths: map[string]string{"repo:tool-x": t.TempDir()}, binding: f.binding, targets: entries}
+	code, stderr, l = runMCPExecPaths(t, moved, "kb-a/svc")
+	if code == 0 || l != nil || !strings.Contains(stderr, "cartographer approve mcp svc --kb kb-a") {
+		t.Fatalf("a moved resolution: code %d, launch %v, stderr %q", code, l, stderr)
+	}
+	gone := execPathFake{execFake: f.execFake, paths: map[string]string{}, binding: f.binding, targets: entries}
+	if code, stderr, l = runMCPExecPaths(t, gone, "kb-a/svc"); code == 0 || l != nil || !strings.Contains(stderr, "repo:tool-x") {
+		t.Fatalf("an unresolved placeholder: code %d, launch %v, stderr %q", code, l, stderr)
+	}
+}
+
+// The production Deps resolve through the descriptor's own KB: the operator's
+// `paths:` entry first, then that KB's declaration, never another KB's.
+func TestCLIMCPExecDepsResolveThroughTheDescriptorsKB(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	declared := filepath.Join(home, "own")
+	if err := os.MkdirAll(declared, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mapped := t.TempDir()
+	cfg := &clientconfig.Config{Paths: map[string]string{"mapped": mapped}}
+	regs := map[string]*contract.PathRegistry{
+		"kb-a": {Paths: map[string]contract.PathDecl{"declared": {Default: "~/own"}}},
+	}
+	d := cliMCPExecDeps{cfg: cfg, scoped: map[string]func(kind, key string) (string, bool){},
+		registry: func(_ context.Context, kb string) (*contract.PathRegistry, error) { return regs[kb], nil }}
+	ctx := context.Background()
+	if got, ok := d.ResolvePlaceholder(ctx, "kb-a", "path", "mapped"); !ok || got != mapped {
+		t.Errorf("operator mapping = %q, %v", got, ok)
+	}
+	if got, ok := d.ResolvePlaceholder(ctx, "kb-a", "path", "declared"); !ok || got != declared {
+		t.Errorf("own KB declaration = %q, %v", got, ok)
+	}
+	if got, ok := d.ResolvePlaceholder(ctx, "kb-b", "path", "declared"); ok {
+		t.Errorf("another KB's declaration resolved: %q", got)
+	}
+}
+
+// A sync_pull that fails is told apart from a key nobody declared.
+func TestCLIMCPExecDepsReportAFailedRegistryPull(t *testing.T) {
+	d := cliMCPExecDeps{cfg: &clientconfig.Config{}, scoped: map[string]func(kind, key string) (string, bool){}, regErr: map[string]error{},
+		registry: func(context.Context, string) (*contract.PathRegistry, error) { return nil, errors.New("server down") }}
+	if _, ok := d.ResolvePlaceholder(context.Background(), "kb-a", "path", "declared"); ok {
+		t.Fatal("resolved with no registry")
+	}
+	if err := d.RegistryError("kb-a"); err == nil || !strings.Contains(err.Error(), "server down") {
+		t.Fatalf("RegistryError = %v", err)
 	}
 }

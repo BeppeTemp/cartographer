@@ -44,6 +44,89 @@ type TokenEnver interface {
 	TokenEnv() string
 }
 
+// PlaceholderResolver is implemented by a Deps that resolves the
+// {{repo:...}}/{{path:...}} placeholders of a stdio descriptor on this machine
+// (D75). The approval binds the paths they resolve to, so a launch resolves
+// them through the scope of the descriptor's own KB and compares.
+type PlaceholderResolver interface {
+	// ResolvePlaceholder answers one placeholder of a descriptor of kb.
+	ResolvePlaceholder(ctx context.Context, kb, kind, key string) (string, bool)
+	// ApprovedPaths returns the placeholder binding recorded with the approval
+	// of mcp/<slug>.json (contract.PlaceholderBinding, "" when none) and the
+	// entries it was computed from.
+	ApprovedPaths(kb, slug string) (binding string, targets map[string]string)
+}
+
+// RegistryErrorer is implemented by a PlaceholderResolver that reads the KB's
+// declared paths from the server: it says why they could not be read, so a
+// refusal tells a failed pull from a key that is simply not declared.
+type RegistryErrorer interface {
+	RegistryError(kb string) error
+}
+
+// expandPlaceholders resolves the placeholders a stdio descriptor cites in
+// command, args and env_literal, and refuses the launch unless every one
+// resolves, to the paths the approval bound, and the result passes the rules a
+// literal descriptor does.
+func expandPlaceholders(ctx context.Context, d Deps, kb, slug, ref string, spec contract.MCPServerSpec) (contract.MCPServerSpec, error) {
+	cited := contract.MCPPlaceholders(spec)
+	if len(cited) == 0 {
+		// Nothing to resolve; an escaped {{\repo:x}} is still unescaped, like
+		// every other kind.
+		out, _ := contract.ExpandMCPSpec(spec, func(string, string) (string, bool) { return "", false })
+		if err := contract.ValidateExpandedMCPSpec(slug, out); err != nil {
+			return spec, fmt.Errorf("%s", client.Escape(err.Error()))
+		}
+		return out, nil
+	}
+	pr, ok := d.(PlaceholderResolver)
+	if !ok {
+		return spec, fmt.Errorf("mcp %s: it cites placeholders this launcher cannot resolve", ref)
+	}
+	entries := map[string]string{}
+	var unresolved []string
+	out, _ := contract.ExpandMCPSpec(spec, func(kind, key string) (string, bool) {
+		v, found := pr.ResolvePlaceholder(ctx, kb, kind, key)
+		if found {
+			entries[kind+":"+key] = v
+		} else {
+			entries[kind+":"+key] = contract.UnresolvedPlaceholder
+		}
+		return v, found
+	})
+	for id, v := range entries {
+		if v == contract.UnresolvedPlaceholder {
+			unresolved = append(unresolved, id)
+		}
+	}
+	if len(unresolved) > 0 {
+		sort.Strings(unresolved)
+		why := ""
+		if re, ok := d.(RegistryErrorer); ok {
+			if err := re.RegistryError(kb); err != nil {
+				// Distinct from "not resolved": the KB's declarations could not be read.
+				why = fmt.Sprintf(" (the KB's paths.yaml could not be read from the server: %s)", client.Escape(err.Error()))
+			}
+		}
+		return spec, fmt.Errorf("mcp %s: placeholder(s) %s not resolved on this machine%s; run `cartographer paths list`", ref, client.Escape(strings.Join(unresolved, ", ")), why)
+	}
+	have, targets := pr.ApprovedPaths(kb, slug)
+	switch {
+	case have == "":
+		return spec, fmt.Errorf("mcp %s: approved before its resolved paths were bound; approve again with `cartographer approve mcp %s --kb %s`", ref, slug, kb)
+	case have != contract.PlaceholderBinding(entries):
+		msg := fmt.Sprintf("mcp %s: a placeholder resolves differently from the approved one", ref)
+		for _, c := range contract.PlaceholderChanges(targets, entries) {
+			msg += "\n  " + client.Escape(c)
+		}
+		return spec, fmt.Errorf("%s\nreview and approve: cartographer approve mcp %s --kb %s", msg, slug, kb)
+	}
+	if err := contract.ValidateExpandedMCPSpec(slug, out); err != nil {
+		return spec, fmt.Errorf("%s", client.Escape(err.Error()))
+	}
+	return out, nil
+}
+
 // sameEnvKey compares variable names the way the OS does.
 func sameEnvKey(a, b string) bool {
 	if runtime.GOOS == "windows" {
@@ -152,6 +235,10 @@ func Resolve(ctx context.Context, d Deps, ref string) (*Launch, error) {
 	hash := contract.HashArtifactFiles([]contract.ArtifactFile{{Path: slug + ".json", Content: data}})
 	if want, ok := d.Approved(kb, slug); !ok || want != hash {
 		return nil, fmt.Errorf("mcp %s: not approved, or the descriptor changed since you approved it; run `cartographer sync`, then `cartographer approve mcp %s --kb %s`", ref, slug, kb)
+	}
+	// Before any secret is read: a launch that is refused fetches nothing.
+	if spec, err = expandPlaceholders(ctx, d, kb, slug, ref, spec); err != nil {
+		return nil, err
 	}
 	l := &Launch{Spec: spec, Command: spec.Command, Args: spec.Args, URL: spec.URL, ref: ref,
 		redactKey: map[string]bool{}, redactHdr: map[string]bool{}, Headers: map[string]string{}}

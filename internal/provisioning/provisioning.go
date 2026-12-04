@@ -1672,17 +1672,28 @@ func Apply(m contract.Manifest, opts ApplyOptions) (AppliedResult, error) {
 	// A revoked MCP approval must be observed even when the manifest hash is
 	// unchanged. Add it to the authorization pass so its previously managed
 	// provider entry is pruned instead of surviving on stale local state.
+	// A descriptor held because its placeholders resolve elsewhere than they did at
+	// approval is not revoked: its provider entry stays as installed (heldKeys
+	// below) and it is reported as waiting for the new approval.
+	mcpHeld := make(map[string]bool)
+	for _, a := range m.Artifacts {
+		if a.Kind == "mcp" && opts.bindingHeld[heldID(a)] != nil {
+			mcpHeld[a.Kind+"\x00"+a.Name] = true
+		}
+	}
 	for _, a := range m.Artifacts {
 		key := a.Kind + "\x00" + a.Name
 		if a.Kind == "mcp" && !toWriteKeys[key] && !artifactAuthorized(a, opts) {
 			toWrite = append(toWrite, a)
 			toWriteKeys[key] = true
-			unauthorizedMCPKeys[key] = true
+			if !mcpHeld[key] {
+				unauthorizedMCPKeys[key] = true
+			}
 		}
 	}
 	for _, a := range toWrite {
-		if a.Kind == "mcp" && !artifactAuthorized(a, opts) {
-			unauthorizedMCPKeys[a.Kind+"\x00"+a.Name] = true
+		if key := a.Kind + "\x00" + a.Name; a.Kind == "mcp" && !artifactAuthorized(a, opts) && !mcpHeld[key] {
+			unauthorizedMCPKeys[key] = true
 		}
 	}
 
@@ -1692,6 +1703,9 @@ func Apply(m contract.Manifest, opts ApplyOptions) (AppliedResult, error) {
 	// lock entries are kept. It is reported as pending on every run, whether or
 	// not its content changed.
 	heldKeys := make(map[string]bool)
+	for key := range mcpHeld {
+		heldKeys[key] = true
+	}
 	for _, a := range m.Artifacts {
 		if a.Kind == "mcp" || a.Kind == "instructions" || contract.IsReservedHook(a.Kind, a.Name) ||
 			contract.DestDirScoped(a.Kind, a.Name, opts.Provider, opts.Scope) == "" || artifactAuthorized(a, opts) {
@@ -1871,6 +1885,18 @@ hookLoop:
 					}
 					return AppliedResult{}, fmt.Errorf("provisioning: mcp %s: %w", a.Name, specErr)
 				}
+				// Placeholders in command, args and env_literal resolve here, client
+				// side, after the parse and on the parsed copy: the approval hash
+				// stays on the source bytes and its binding on the resolved values.
+				var skip string
+				if kbSpec, skip = expandMCPDescriptor(a, kbSpec, opts, tracker); skip != "" {
+					if skip != "-" {
+						result.Warnings = append(result.Warnings, skip)
+					}
+					result.Unsupported = append(result.Unsupported, a)
+					carryManaged(a)
+					continue
+				}
 				// env_literal constants are plain values: they join env (the keys
 				// are disjoint, ParseMCPServerSpec enforces it) in a copy, so the
 				// parsed descriptor is not aliased.
@@ -1930,6 +1956,24 @@ hookLoop:
 				result.Warnings = append(result.Warnings, warnings...)
 				relPaths = []string{rp}
 			} else {
+				// A dry run reads the descriptor too, to say what a real run would
+				// skip and to show the resolved command.
+				if content, cerr := singleArtifactContent(a, opts); cerr == nil {
+					if ks, perr := contract.ParseMCPServerSpec(a.Name, content); perr == nil {
+						cited := len(contract.MCPPlaceholders(ks)) > 0
+						var skip string
+						if ks, skip = expandMCPDescriptor(a, ks, opts, tracker); skip != "" {
+							if skip != "-" {
+								result.Warnings = append(result.Warnings, skip)
+							}
+							result.Unsupported = append(result.Unsupported, a)
+							carryManaged(a)
+							continue
+						} else if cited {
+							result.Warnings = append(result.Warnings, mcpResolvedPreview(a.Name, ks))
+						}
+					}
+				}
 				relPaths = []string{destRel}
 				// The MCP config file the real run edits (.claude.json, opencode.json…).
 				result.Warnings = appendFollowedLinkNotes(result.Warnings, opts.BaseDir, filepath.Join(opts.BaseDir, destRel))
@@ -3593,6 +3637,8 @@ func launcherSpec(a contract.Artifact, spec contract.MCPServerSpec, opts ApplyOp
 // It intentionally keeps a bare command unmodified so provider configuration
 // retains the user's normal PATH semantics.
 func PreflightStdioMCP(m contract.Manifest, opts ApplyOptions) error {
+	var tracker *expansionTracker
+	checked := false
 	for _, a := range m.Artifacts {
 		if a.Kind != "mcp" || !artifactAuthorized(a, opts) {
 			continue
@@ -3615,6 +3661,25 @@ func PreflightStdioMCP(m contract.Manifest, opts ApplyOptions) error {
 		}
 		if spec.Type != "stdio" {
 			continue
+		}
+		if len(contract.MCPPlaceholders(spec)) > 0 {
+			// The command that will run is the resolved one. A descriptor held for
+			// a changed resolution, or one Apply skips for an unresolved or refused
+			// placeholder, installs nothing and has nothing to check.
+			if !opts.ExpandPlaceholders {
+				continue
+			}
+			if !checked {
+				tracker, checked = newExpansionTracker(), true
+				opts = opts.withBindingChecks(m, tracker)
+			}
+			if opts.bindingHeld[heldID(a)] != nil {
+				continue
+			}
+			var skip string
+			if spec, skip = expandMCPDescriptor(a, spec, opts, tracker); skip != "" {
+				continue
+			}
 		}
 		if err := checkCommand(a.Name, opts.Provider, spec.Command); err != nil {
 			return err
@@ -4598,7 +4663,7 @@ func translateAgentForCodex(name string, content []byte) ([]byte, error) {
 // server-side Apply) knows nothing to compare against, so it never reports
 // drift. A file that cannot be read is reported as a warning, never fatal.
 func resolutionDriftIDs(a contract.Artifact, opts ApplyOptions, tracker *expansionTracker) []string {
-	if !opts.ExpandPlaceholders || a.Kind == "instructions" || a.Kind == "mcp" {
+	if !opts.ExpandPlaceholders || a.Kind == "instructions" {
 		return nil
 	}
 	// A gated artifact is compared by the binding it was installed under: it is

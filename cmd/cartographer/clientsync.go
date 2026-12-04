@@ -1143,7 +1143,9 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 		// Preflight the projection's OWN view: validating the whole candidate
 		// set would fail a sync over a local command belonging to a KB this
 		// projection is not even bound to (D170).
-		if err := provisioning.PreflightStdioMCP(manifests[projectionKey(p)], provisioning.ApplyOptions{Provider: configurator.Provider(p.Provider), BaseDir: p.BaseDir, Scope: p.Scope, ApprovedMCP: approvedMCP, MCPLauncher: mcpLauncher}); err != nil {
+		if err := provisioning.PreflightStdioMCP(manifests[projectionKey(p)], provisioning.ApplyOptions{Provider: configurator.Provider(p.Provider), BaseDir: p.BaseDir, Scope: p.Scope, ApprovedMCP: approvedMCP, MCPLauncher: mcpLauncher,
+			// A descriptor's command may cite placeholders: the command checked is the resolved one.
+			ExpandPlaceholders: true, SearchRoots: portability.SearchRoots, Paths: portability.Paths, PathRegistries: manifests[projectionKey(p)].PathRegistries}); err != nil {
 			return nil, err
 		}
 		if err := prepareWorkspace(portability.Streams, p, workspaceProviders(lockFile, projections, p.Workspace), dryRun, workspaceOwnership(&lockFile, projections, manifests, p.Workspace), derivedLocalFiles(projections, p.Workspace)...); err != nil {

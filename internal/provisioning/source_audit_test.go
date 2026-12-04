@@ -43,6 +43,7 @@ var sourceSites = map[string]struct {
 	"internal/mcpserver/tools_sync.go":               {1, "server side, KB only"},
 	"internal/plugin/core/manifest.go":               {1, "reserved plugin names, not a source comparison"},
 	"internal/provisioning/approvalmigration.go":     {1, "refuses a non-KB source"},
+	"internal/provisioning/mcpexpand.go":             {2, "a descriptor's placeholders are resolved for a KB descriptor only, through its own KB's scope; a plugin descriptor citing one is skipped with a warning"},
 	"internal/provisioning/expand.go":                {2, "placeholders expand with an empty KB for a plugin (global placeholders only)"},
 	"internal/provisioning/kbguide.go":               {1, "instructions are KB-only"},
 	"internal/provisioning/binding.go":               {2, "the placeholder binding: a KB artifact binds under its own KB scope, a plugin one under its plugin key with no KB declaration; both are handled explicitly"},
