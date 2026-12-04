@@ -163,7 +163,7 @@ func classifyArtifactPathFor(relPath string, newPath bool) (artifactPathInfo, er
 	// Only the canonical spelling is accepted, so the callers' symlink walk and
 	// the join visit the same components.
 	if clean != relPath {
-		return artifactPathInfo{}, fmt.Errorf("path not allowed: %q is not canonical, use %q", relPath, clean)
+		return artifactPathInfo{}, nonCanonicalPathError(relPath, clean, newPath)
 	}
 
 	if clean == "instructions.md" {
@@ -217,6 +217,22 @@ func classifyArtifactPathFor(relPath string, newPath bool) (artifactPathInfo, er
 		relPath)
 }
 
+// nonCanonicalPathError is the refusal of a path that is not its own clean
+// spelling. A backslash is named first, as on every OS: Windows' filepath.Clean
+// turns it into a separator, which would otherwise propose a nested path (#2544).
+func nonCanonicalPathError(relPath, clean string, newPath bool) error {
+	if strings.Contains(relPath, `\`) {
+		if seg, why := nonPortableSegment(relPath); seg != "" {
+			remedy := "remove or rename it with git in the KB's repository (no artifact tool reaches it on this server)"
+			if newPath {
+				remedy = "choose another name"
+			}
+			return fmt.Errorf("path not allowed: %s", nonPortableRefusal(seg, why, remedy))
+		}
+	}
+	return fmt.Errorf("path not allowed: %q is not canonical, use %q", relPath, clean)
+}
+
 // nonPortableSegment returns the first segment of the slash path rel that a
 // Windows file system does not hold under its own spelling, and why: a device
 // name ("con", "NUL.txt", "com1": contract.WindowsReservedName, the list a
@@ -258,13 +274,28 @@ func nonPortableSegment(rel string) (seg, why string) {
 	return "", ""
 }
 
-// artifactPathRefusal is the one guard of every writer that creates an artifact
-// path in k (artifact_write, artifact_move onto its target, the kb_repair skill
-// rename): "" when rel (slash path under the KB root) can be written, else why
-// not, for "path not allowed: ..." (#2498).
-func artifactPathRefusal(k *kb.KB, rel string) string {
+// nonPortableRefusal is the one text of a refused spelling, for every writer
+// and guard: the segment, why, and the remedy of the caller.
+func nonPortableRefusal(seg, why, remedy string) string {
+	return fmt.Sprintf("the segment %q %s; an artifact path must be one every client can write, %s", seg, why, remedy)
+}
+
+// existingArtifactPathRefusal is the guard of a file that already exists and
+// only moves or is renamed with its skill or hook (artifact_move onto its
+// target, the kb_repair skill rename): "" when rel (slash path under the KB
+// root) can be carried, else why not, for "path not allowed: ..." (#2498). The
+// remedy is not to choose another name but to deal with that file (#2544).
+func existingArtifactPathRefusal(k *kb.KB, rel string) string {
+	remedy := "delete or rename that file first (artifact_delete reaches it)"
+	if seg, _ := nonPortableSegment(rel); seg != "" && strings.IndexFunc(seg, unicode.IsControl) >= 0 {
+		remedy = "remove or rename it with git in the KB's repository (no artifact tool reaches it)"
+	}
+	return artifactPathRefusalFor(k, rel, remedy)
+}
+
+func artifactPathRefusalFor(k *kb.KB, rel, remedy string) string {
 	if seg, why := nonPortableSegment(rel); seg != "" {
-		return fmt.Sprintf("the segment %q %s; an artifact path must be one every client can write, choose another name", seg, why)
+		return nonPortableRefusal(seg, why, remedy)
 	}
 	abs, err := k.ResolveRootPath(rel)
 	if err != nil {
@@ -691,7 +722,7 @@ func toolArtifactWrite(k *kb.KB) Tool {
 			// Before anything reaches the disk: a name git cannot add on
 			// Windows would stay and fail every later write (#2498).
 			if seg, why := nonPortableSegment(params.Path); seg != "" {
-				return errorResult(fmt.Sprintf("artifact_write %q: path not allowed: the segment %q %s; an artifact path must be one every client can write, choose another name", params.Path, seg, why)), nil
+				return errorResult(fmt.Sprintf("artifact_write %q: path not allowed: %s", params.Path, nonPortableRefusal(seg, why, "choose another name"))), nil
 			}
 
 			if params.Encoding != "" && params.Encoding != "text" && params.Encoding != "base64" {

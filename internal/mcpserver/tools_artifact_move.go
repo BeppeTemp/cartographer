@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
@@ -259,10 +260,11 @@ func artifactMoveReport(pl *artifactMovePlan, srcName, dstName, srcSHA, dstSHA s
 // is the artifact (skills/<slug>, hooks/<name>) and not a file in it: moving
 // half a skill would leave neither KB with a working one.
 func parseArtifactUnit(raw string) (artifactUnit, error) {
-	for _, r := range raw {
-		if r < 0x20 || r == 0x7f {
-			return artifactUnit{}, fmt.Errorf("path %q has a control character", raw)
-		}
+	if raw != "" && strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		// The refusal every other artifact tool gives, with its segment, code
+		// point and git remedy (#2544).
+		_, err := classifyArtifactPath(raw)
+		return artifactUnit{}, err
 	}
 	if raw == "" {
 		return artifactUnit{}, fmt.Errorf("'paths' has an empty entry")
@@ -363,7 +365,7 @@ func planArtifactMove(src, dst *kb.KB, paths []string) (*artifactMovePlan, *Tool
 		u.isDir = info.IsDir()
 		// Every path the target would get, the files inside a moved skill or
 		// hook included, must be one a client and a Windows server can hold.
-		if why := artifactPathRefusal(dst, u.rel); why != "" {
+		if why := existingArtifactPathRefusal(dst, u.rel); why != "" {
 			return refuse("%s: path not allowed: %s", u.rel, why)
 		}
 		switch {
@@ -408,7 +410,7 @@ func planArtifactMove(src, dst *kb.KB, paths []string) (*artifactMovePlan, *Tool
 			if f.rel == "" {
 				continue
 			}
-			if why := artifactPathRefusal(dst, u.rel+"/"+f.rel); why != "" {
+			if why := existingArtifactPathRefusal(dst, u.rel+"/"+f.rel); why != "" {
 				return refuse("%s/%s: path not allowed: %s", u.rel, f.rel, why)
 			}
 		}
