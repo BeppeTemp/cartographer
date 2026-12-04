@@ -1688,7 +1688,7 @@ func refusedFileReason(badPath string, err error) (reason, remedy string) {
 	if hasControlRune(badPath) {
 		return reason, "remove or rename that file with git in the KB's repository (the artifact tools refuse that path)"
 	}
-	return reason, "remove or rename that file in the KB (artifact_delete / artifact_move of that path)"
+	return reason, "delete that file in the KB with artifact_delete, or rename it with git in the KB's repository"
 }
 
 // refusedForSymlink reports whether a refusal is the symlink one: the warning

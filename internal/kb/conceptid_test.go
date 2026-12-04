@@ -85,3 +85,19 @@ func TestWriteConceptCaseTwinDirectoryMessage(t *testing.T) {
 		t.Fatalf("CheckNewConceptID err = %v, want %q", err, want)
 	}
 }
+
+// #2550: the suggested id keeps the twin directory as spelled on disk and
+// slugifies every later segment that is not a slug.
+func TestWriteConceptCaseTwinDirectorySuggestionSlugifiesLaterSegments(t *testing.T) {
+	t.Parallel()
+	k := newTestKB(t)
+	fm, _ := okf.ParseFrontmatter("type: Note\ntitle: T")
+	if err := os.MkdirAll(filepath.Join(k.DataRoot(), "pages"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := k.WriteConcept("PAGES/New", fm, "x\n", "")
+	want := `"PAGES/New" differs only in case from the existing directory "pages/": use "pages/new"`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+}
