@@ -8,6 +8,83 @@
 
 KB histories with commits authored as `cartographer <cartographer@localhost>` may need a manual author rewrite before a forge with author push rules accepts the first push.
 
+## [0.31.0](https://github.com/BeppeTemp/cartographer/compare/v0.30.1...v0.31.0) (2026-12-04)
+
+
+### Atlas
+
+#### Features
+
+* show the image assets a concept embeds ([#2506](https://github.com/BeppeTemp/cartographer/issues/2506)) ([2d30701](https://github.com/BeppeTemp/cartographer/commit/2d30701880ccbf96af20b1af2f913adec4c28ce3))
+
+#### Bug Fixes
+
+* leave API reads out of the audit block by default ([b9f279c](https://github.com/BeppeTemp/cartographer/commit/b9f279c6e1f6529b88b3ae514e364231d53839f7)), closes [#2527](https://github.com/BeppeTemp/cartographer/issues/2527)
+
+
+### MCP tools
+
+#### Bug Fixes
+
+* a proxy request names its user, or is refused ([7c4cb79](https://github.com/BeppeTemp/cartographer/commit/7c4cb79b57c53ad0a5c0e707a52d9039efead620))
+* a skill that does not load is named by its KB path, with the remedy ([ba15cb4](https://github.com/BeppeTemp/cartographer/commit/ba15cb426e43e1368af2ba7845e3ae3492f3eae4)), closes [#2541](https://github.com/BeppeTemp/cartographer/issues/2541)
+* a stale if_match answers stale_write before any edit is matched ([f1c793c](https://github.com/BeppeTemp/cartographer/commit/f1c793c2960ae01e2dfcd2bea19a47d4a0d193d3)), closes [#2532](https://github.com/BeppeTemp/cartographer/issues/2532)
+* an id invalid in its Map segment answers with the id's error under index_entry ([be642c9](https://github.com/BeppeTemp/cartographer/commit/be642c96f6efb5e397a80e112881a41668763203)), closes [#2545](https://github.com/BeppeTemp/cartographer/issues/2545)
+* artifact_move and kb_repair name the control character and the right remedy ([0e5bf9b](https://github.com/BeppeTemp/cartographer/commit/0e5bf9bb9a2e2c80cba18e25cb19102c57dfb6c0)), closes [#2544](https://github.com/BeppeTemp/cartographer/issues/2544)
+* artifact_write refuses a colon in an artifact path ([f66b19a](https://github.com/BeppeTemp/cartographer/commit/f66b19a7734d39f78a5151d4a9dbb70b1e071755)), closes [#2499](https://github.com/BeppeTemp/cartographer/issues/2499)
+* record HTTP API reads ([875bccb](https://github.com/BeppeTemp/cartographer/commit/875bccbe2e625d61fd02c2ab438cbf2e1792e8b4))
+* refuse a backslash in an artifact path and name the control character ([17f4393](https://github.com/BeppeTemp/cartographer/commit/17f43934d28a994ecd69ab76d61d7d7e0fd68661)), closes [#2539](https://github.com/BeppeTemp/cartographer/issues/2539)
+* refuse the characters Windows forbids in an artifact file name ([bbecd46](https://github.com/BeppeTemp/cartographer/commit/bbecd46c3f4888f79a173921cc11a6aa71908525)), closes [#2530](https://github.com/BeppeTemp/cartographer/issues/2530)
+* say how to start an ingest, what the templates are, how to retire a page ([443a8a5](https://github.com/BeppeTemp/cartographer/commit/443a8a595742d73b0cbda95592c763b65feb370a)), closes [#2534](https://github.com/BeppeTemp/cartographer/issues/2534)
+* scope the secret cache per caller ([6f79ad8](https://github.com/BeppeTemp/cartographer/commit/6f79ad8bcd5a3b0b2248176daec1a933132b45d0))
+* supersede drops the retired page's curated index entry ([43ea172](https://github.com/BeppeTemp/cartographer/commit/43ea1726d12651b8f2cdea5ec251ccc6b11dfbcc)), closes [#2512](https://github.com/BeppeTemp/cartographer/issues/2512)
+* the artifact writers refuse a path Windows cannot hold, before it reaches the disk ([08b6beb](https://github.com/BeppeTemp/cartographer/commit/08b6bebb9d2996620f96dd92d291eeba3c44457e)), closes [#2498](https://github.com/BeppeTemp/cartographer/issues/2498)
+
+
+### Client & CLI
+
+#### Features
+
+* warn on retired or Claude tool names in providers.antigravity.tools ([#2517](https://github.com/BeppeTemp/cartographer/issues/2517)) ([1c9c7a9](https://github.com/BeppeTemp/cartographer/commit/1c9c7a9a712017d7901356e87f491cde4573b06a))
+
+#### Bug Fixes
+
+* a refused file's remedy and a directory-twin suggestion name a way that works ([f5a772e](https://github.com/BeppeTemp/cartographer/commit/f5a772e78813720526a1deded99ba5d6c6697511)), closes [#2550](https://github.com/BeppeTemp/cartographer/issues/2550)
+* CLI wording: resolve -h, what paths set stores, the unknown signing key error, wait_undated and the audit flags ([60f2da9](https://github.com/BeppeTemp/cartographer/commit/60f2da9c589e6bb0b2227bcbc812a06855aee23b)), closes [#2497](https://github.com/BeppeTemp/cartographer/issues/2497)
+* log "restarting" only when the tray exits for a relaunch ([3ad7dec](https://github.com/BeppeTemp/cartographer/commit/3ad7dec32b8c005688520f19f74ba7c6f854c466)), closes [#2529](https://github.com/BeppeTemp/cartographer/issues/2529)
+* paths list says why a key outside the grammar is unresolved ([418f99b](https://github.com/BeppeTemp/cartographer/commit/418f99b06c7fa42e78a9960e7af9e2b346e4cc44)), closes [#2504](https://github.com/BeppeTemp/cartographer/issues/2504)
+* report a moved secret target in the re-approval preview ([112dd80](https://github.com/BeppeTemp/cartographer/commit/112dd808cf4b1c10559ab12e6d6a5bf3e533b8c4)), closes [#2502](https://github.com/BeppeTemp/cartographer/issues/2502)
+* resolve tells an invalid key to be renamed in the KB ([135ee45](https://github.com/BeppeTemp/cartographer/commit/135ee455609de4ae1df888d156dd6cc6952827c4)), closes [#2505](https://github.com/BeppeTemp/cartographer/issues/2505)
+* restart the tray after its executable is replaced ([5902b9f](https://github.com/BeppeTemp/cartographer/commit/5902b9fc03da1fbfee93b6ad22907e19451ffdd9)), closes [#2518](https://github.com/BeppeTemp/cartographer/issues/2518)
+* say why mcp exec needs the whole KB ([950d826](https://github.com/BeppeTemp/cartographer/commit/950d8264b191df3d06f2b38dc664ed3b78ef54f6)), closes [#2503](https://github.com/BeppeTemp/cartographer/issues/2503)
+* skip only the artifact whose file path is refused ([bf1da9b](https://github.com/BeppeTemp/cartographer/commit/bf1da9be5c4c9560e7f21c31d17705a82b905740)), closes [#2531](https://github.com/BeppeTemp/cartographer/issues/2531)
+* status names an artifact the client refuses instead of reporting drift ([4d74692](https://github.com/BeppeTemp/cartographer/commit/4d746923873f7766f156cf9a66b00899cde4e5a1)), closes [#2540](https://github.com/BeppeTemp/cartographer/issues/2540)
+* the tray keeps checking its executable after the launch path is gone ([352b59f](https://github.com/BeppeTemp/cartographer/commit/352b59f12b62ed7bcb36cc2c0a14652008253b76)), closes [#2528](https://github.com/BeppeTemp/cartographer/issues/2528)
+
+
+### Server & KB
+
+#### Features
+
+* cartographer-kb-correct and cartographer-kb-answer, two new bundled skills ([d824bd9](https://github.com/BeppeTemp/cartographer/commit/d824bd93f483fa5b2e47b827ade8201c4f90cc12))
+* the ancestors of a KB in order of distance, for one caller ([137c0fa](https://github.com/BeppeTemp/cartographer/commit/137c0faa345689fe9b6e417f77566aec78f360be))
+
+#### Bug Fixes
+
+* do not suggest an id the write refuses for a case-twin directory ([bbe78ff](https://github.com/BeppeTemp/cartographer/commit/bbe78ffd3f849d5b1286bb6ccb7e7066873dfd9a)), closes [#2553](https://github.com/BeppeTemp/cartographer/issues/2553)
+
+
+### General
+
+#### Bug Fixes
+
+* **docs:** a refused file's remedy is artifact_delete or git, not artifact_move ([bd3e9b9](https://github.com/BeppeTemp/cartographer/commit/bd3e9b92ac9797afe6ea3d41f4f4387d30292f27))
+* **docs:** list every spelling artifact_write refuses in data-plane.md ([2fcf81e](https://github.com/BeppeTemp/cartographer/commit/2fcf81ef824632c62ced8445b03c1b311969b8eb)), closes [#2536](https://github.com/BeppeTemp/cartographer/issues/2536)
+* **docs:** statements the 0.31 changes made stale ([47a60a0](https://github.com/BeppeTemp/cartographer/commit/47a60a00af3a5d5cf6ede0c18142edd95aa29e7f)), closes [#2522](https://github.com/BeppeTemp/cartographer/issues/2522)
+* **docs:** the index_entry id check and the Windows backslash remedy ([1154cba](https://github.com/BeppeTemp/cartographer/commit/1154cbab96af13f9d7eb00ebd9d3f3cc61dbd276))
+* give the plugin-hooks example hooks the maximum timeout ([05cd94a](https://github.com/BeppeTemp/cartographer/commit/05cd94a8b9a3ee1eb3f7b861c6b1bcd426cb16ec)), closes [#2509](https://github.com/BeppeTemp/cartographer/issues/2509) [#2515](https://github.com/BeppeTemp/cartographer/issues/2515)
+* refuse a role rule that names both maps and journals ([cd05eaf](https://github.com/BeppeTemp/cartographer/commit/cd05eafb8135134852c6e526e6595cdf5553e065)), closes [#2508](https://github.com/BeppeTemp/cartographer/issues/2508)
+
 ## [0.30.1](https://github.com/BeppeTemp/cartographer/compare/v0.30.0...v0.30.1) (2026-12-02)
 
 
