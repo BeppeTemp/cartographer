@@ -88,6 +88,23 @@ func TestWriteConceptCaseTwinDirectoryMessage(t *testing.T) {
 
 // #2550: the suggested id keeps the twin directory as spelled on disk and
 // slugifies every later segment that is not a slug.
+func TestWriteConceptCaseTwinDirectoryNoSuggestionForUnslugifiableSegment(t *testing.T) {
+	t.Parallel()
+	k := newTestKB(t)
+	fm, _ := okf.ParseFrontmatter("type: Note\ntitle: T")
+	if err := os.MkdirAll(filepath.Join(k.DataRoot(), "pages"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := k.WriteConcept("PAGES/___", fm, "x\n", "")
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, `"pages/"`) || strings.Contains(msg, `use "`) || !strings.Contains(msg, `the segment "___"`) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestWriteConceptCaseTwinDirectorySuggestionSlugifiesLaterSegments(t *testing.T) {
 	t.Parallel()
 	k := newTestKB(t)

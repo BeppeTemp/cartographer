@@ -86,13 +86,20 @@ func checkConceptName(id okf.ConceptID, absPath string, expanded, fileExists, ke
 	}
 	twinErr := func(segIdx int, twin string) error {
 		canon := append(append([]string{}, segs[:segIdx]...), twin)
+		unslugged := ""
 		for _, seg := range segs[segIdx+1:] {
 			if !SlugPattern.MatchString(seg) {
 				if slug := Slugify(seg); slug != "" {
 					seg = slug
+				} else if unslugged == "" {
+					unslugged = seg
 				}
 			}
 			canon = append(canon, seg)
+		}
+		if unslugged != "" && segIdx < len(segs)-1 {
+			return fmt.Errorf("%w: %q differs only in case from the existing directory %q: the segment %q has no letter or digit a slug can keep: choose an ASCII name for it",
+				okf.ErrInvalidPath, string(id), strings.Join(canon[:segIdx+1], "/")+"/", unslugged)
 		}
 		if segIdx < len(segs)-1 {
 			return fmt.Errorf("%w: %q differs only in case from the existing directory %q: use %q",
