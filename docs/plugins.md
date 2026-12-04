@@ -18,7 +18,7 @@ the same tree to the same digest), the acquisition, the diff and `ProviderCells`
 
 A plugin is trusted to the extent it was approved: the approval preview lists every permission, every file that runs
 and every script in full, and a script can reach nothing its approved manifest does not grant. Nothing about it
-runs, and nothing is delivered, before that approval.
+runs, and nothing is delivered, before that approval. The approval also binds where the placeholders its hooks and executable files cite resolve here (operator `paths:` and repo index only); a sync that finds another resolution holds them until `cartographer plugin approve <name>` ([sync](sync.md)).
 
 ## Manifest
 

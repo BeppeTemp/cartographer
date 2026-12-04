@@ -4,6 +4,7 @@
 package clientconfig
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/BeppeTemp/cartographer/internal/settingschema"
@@ -232,6 +233,14 @@ type MCPApproval struct {
 	// an approval recorded before the binding existed, which then needs one
 	// new approval.
 	SecretBinding string `yaml:"secret_binding,omitempty" json:"secret_binding,omitempty"`
+	// PathBinding is the hash of the "kind:key -> resolved path" entries the
+	// person saw when approving an artifact that cites {{repo:…}} or
+	// {{path:…}} placeholders (contract.PlaceholderBinding), and PathTargets
+	// the entries themselves, kept so a sync can say what moved. Empty for an
+	// artifact citing none, and for an approval recorded before the binding
+	// existed, which then needs one new approval if the artifact cites any.
+	PathBinding string            `yaml:"path_binding,omitempty" json:"path_binding,omitempty"`
+	PathTargets map[string]string `yaml:"path_targets,omitempty" json:"path_targets,omitempty"`
 }
 
 // ClientBinding is one provider's per-client declaration. An entry carrying an
@@ -983,6 +992,12 @@ func (c *Config) ApproveMCPContent(sourceKB, name, hash, content string, at time
 // ApproveMCPBound is ApproveMCPContent that also records the secret binding
 // (contract.SecretBinding) of the references the descriptor cites.
 func (c *Config) ApproveMCPBound(sourceKB, name, hash, content, binding string, at time.Time) error {
+	return c.ApproveBound(sourceKB, name, hash, content, binding, "", nil, at)
+}
+
+// ApproveBound is ApproveMCPBound that also records the resolved placeholder
+// binding (contract.PlaceholderBinding) and entries of the artifact approved.
+func (c *Config) ApproveBound(sourceKB, name, hash, content, binding, pathBinding string, pathTargets map[string]string, at time.Time) error {
 	if sourceKB == "" || name == "" || hash == "" {
 		return fmt.Errorf("clientconfig: invalid MCP approval")
 	}
@@ -992,7 +1007,12 @@ func (c *Config) ApproveMCPBound(sourceKB, name, hash, content, binding string, 
 	if c.MCPApprovals[sourceKB] == nil {
 		c.MCPApprovals[sourceKB] = make(map[string]MCPApproval)
 	}
-	c.MCPApprovals[sourceKB][name] = MCPApproval{ContentHash: hash, ApprovedAt: at.UTC(), Content: content, SecretBinding: binding}
+	a := MCPApproval{ContentHash: hash, ApprovedAt: at.UTC(), Content: content, SecretBinding: binding}
+	if pathBinding != "" {
+		a.PathBinding = pathBinding
+		a.PathTargets = pathTargets
+	}
+	c.MCPApprovals[sourceKB][name] = a
 	return nil
 }
 
@@ -1012,7 +1032,20 @@ func (c *Config) ApprovedMCPHashes() map[string]string {
 	out := make(map[string]string)
 	for source, entries := range c.MCPApprovals {
 		for name, approval := range entries {
-			out["kb:"+source+"\x00"+name] = approval.ContentHash
+			key := "kb:" + source + "\x00" + name
+			out[key] = approval.ContentHash
+			if approval.PathBinding != "" {
+				out[key+PathBindingKeySuffix] = approval.PathBinding
+				out[key+PathTargetsKeySuffix] = encodeTargets(approval.PathTargets)
+			}
+		}
+	}
+	// A plugin's gated artifacts bind the placeholders they cite like a KB's.
+	for name, e := range c.Plugins {
+		if e.Approved != "" && e.PathBinding != "" {
+			key := "plugin:" + name + "\x00plugin"
+			out[key+PathBindingKeySuffix] = e.PathBinding
+			out[key+PathTargetsKeySuffix] = encodeTargets(e.PathTargets)
 		}
 	}
 	return out
@@ -1465,4 +1498,23 @@ func (c *Config) dropUnsupportedProviders(keep map[string]bool) {
 		c.Unsupported = append(c.Unsupported, name)
 	}
 	sort.Strings(c.Unsupported)
+}
+
+// The suffixes the stored placeholder binding travels under in the map
+// ApprovedMCPHashes returns (provisioning.PathBindingKeySuffix and
+// PathTargetsKeySuffix are the same strings; a test keeps them equal).
+const (
+	PathBindingKeySuffix = "\x00path-binding"
+	PathTargetsKeySuffix = "\x00path-targets"
+)
+
+func encodeTargets(m map[string]string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }

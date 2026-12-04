@@ -406,14 +406,24 @@ func TestApply_ExpandPlaceholders_SkillMultiFilePlaceholder(t *testing.T) {
 	}
 
 	baseDir := t.TempDir()
-	result, err := Apply(m, ApplyOptions{ApprovedMCP: approveAll(m),
+	opts := ApplyOptions{
 		KBRoots:            map[string]string{"kb": kbRoot},
 		Provider:           configurator.ProviderClaudeCode,
 		BaseDir:            baseDir,
 		Lock:               Lock{},
 		ExpandPlaceholders: true,
 		Paths:              map[string]string{"tools": "/opt/tools"},
-	})
+	}
+	// The skill ships an executable file, so its approval binds the paths it cites.
+	opts.ApprovedMCP = approveAll(m)
+	for _, a := range m.Artifacts {
+		if e, gated := ApprovalBindingEntries(a, opts); gated {
+			k := a.Source + "\x00" + ApprovalName(a)
+			opts.ApprovedMCP[k+PathBindingKeySuffix] = contract.PlaceholderBinding(e)
+			opts.ApprovedMCP[k+PathTargetsKeySuffix] = EncodeBindingTargets(e)
+		}
+	}
+	result, err := Apply(m, opts)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}

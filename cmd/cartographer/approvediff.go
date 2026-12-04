@@ -99,3 +99,28 @@ func lineDiff(a, b []string) []string {
 	}
 	return out
 }
+
+// printPlaceholderDiff says how the resolved placeholders being approved differ
+// from the ones the last approval bound: nothing is printed for a first approval
+// or for an artifact that cites none and never did. Every line goes through
+// escapeControl.
+func printPlaceholderDiff(w io.Writer, prev *clientconfig.MCPApproval, entries map[string]string) {
+	if prev == nil {
+		return
+	}
+	binding := contract.PlaceholderBinding(entries)
+	when := prev.ApprovedAt.Format("2006-01-02")
+	switch {
+	case prev.PathBinding == binding:
+		if binding != "" {
+			fmt.Fprintf(w, "resolved paths unchanged since approved on %s\n", when)
+		}
+	case prev.PathBinding == "":
+		fmt.Fprintf(w, "the approval of %s recorded no resolved paths; approving binds the placeholder lines above\n", when)
+	default:
+		fmt.Fprintf(w, "resolved paths changed since approved on %s:\n", when)
+		for _, l := range contract.PlaceholderChanges(prev.PathTargets, entries) {
+			fmt.Fprintf(w, "  %s\n", escapeControl(l))
+		}
+	}
+}
