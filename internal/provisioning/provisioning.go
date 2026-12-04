@@ -481,6 +481,13 @@ type AppliedResult struct {
 	// provider (DestDir == ""). Distinct from NeedsApproval: no approval
 	// unblocks them — the provider simply doesn't support them.
 	Unsupported []contract.Artifact
+	// MCPSkipped: stdio descriptors Apply did not write because a placeholder
+	// they cite does not resolve on this machine; installed entries stay. Not
+	// Unsupported: the provider supports them, and the fix is a path here.
+	MCPSkipped []MCPSkip
+	// MCPOnlyUnresolved: the unresolved keys ("kind:key") cited by nothing but
+	// the MCPSkipped descriptors, which are skipped, not left verbatim.
+	MCPOnlyUnresolved []string
 	// Refused: artifacts not materialized because their destination, or a
 	// directory component of it, is a symlink (D148). Distinct from
 	// Unsupported and NeedsApproval: the provider supports the kind and the
@@ -1889,11 +1896,9 @@ hookLoop:
 				// side, after the parse and on the parsed copy: the approval hash
 				// stays on the source bytes and its binding on the resolved values.
 				var skip string
-				if kbSpec, skip = expandMCPDescriptor(a, kbSpec, opts, tracker); skip != "" {
-					if skip != "-" {
-						result.Warnings = append(result.Warnings, skip)
-					}
-					result.Unsupported = append(result.Unsupported, a)
+				var skipKeys []string
+				if kbSpec, skip, skipKeys = expandMCPDescriptor(a, kbSpec, opts, tracker); skip != "" {
+					result.noteMCPSkip(a, skip, skipKeys)
 					carryManaged(a)
 					continue
 				}
@@ -1962,11 +1967,9 @@ hookLoop:
 					if ks, perr := contract.ParseMCPServerSpec(a.Name, content); perr == nil {
 						cited := len(contract.MCPPlaceholders(ks)) > 0
 						var skip string
-						if ks, skip = expandMCPDescriptor(a, ks, opts, tracker); skip != "" {
-							if skip != "-" {
-								result.Warnings = append(result.Warnings, skip)
-							}
-							result.Unsupported = append(result.Unsupported, a)
+						var skipKeys []string
+						if ks, skip, skipKeys = expandMCPDescriptor(a, ks, opts, tracker); skip != "" {
+							result.noteMCPSkip(a, skip, skipKeys)
 							carryManaged(a)
 							continue
 						} else if cited {
@@ -2323,6 +2326,7 @@ hookLoop:
 		}
 		if len(recUnresolved) > 0 {
 			result.NewLock.UnresolvedPlaceholders = recUnresolved
+			result.MCPOnlyUnresolved = mcpOnlyUnresolved(m, opts, result.MCPSkipped, recUnresolved)
 		}
 		if len(sources) > 0 {
 			result.NewLock.PlaceholderSources = sources
@@ -3677,7 +3681,7 @@ func PreflightStdioMCP(m contract.Manifest, opts ApplyOptions) error {
 				continue
 			}
 			var skip string
-			if spec, skip = expandMCPDescriptor(a, spec, opts, tracker); skip != "" {
+			if spec, skip, _ = expandMCPDescriptor(a, spec, opts, tracker); skip != "" {
 				continue
 			}
 		}
