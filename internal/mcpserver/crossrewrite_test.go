@@ -318,10 +318,15 @@ func TestCrossMovesNeverReachTheWire(t *testing.T) {
 // AC-cross-kb-rewrite-9
 func TestOneLockAtATime(t *testing.T) {
 	t.Parallel()
-	// Two separate clocks: how long one lock probe waits before it calls the
-	// lock held, and how long the whole scenario may take on a loaded runner.
+	// Two separate clocks. The probe waits for a lock that another of the three
+	// concurrent operations may legitimately hold (a commit or a push under it,
+	// queued behind others on a slow runner: concept_move alone takes 6-10 s on
+	// Windows), so it is of the order of completionWait, not of one commit. A
+	// lock held by the goroutine that asks is never released, so the probe still
+	// times out then. completionWait bounds the whole scenario and is the clock
+	// that catches a lock-order deadlock.
 	const (
-		probeWait      = 5 * time.Second
+		probeWait      = 30 * time.Second
 		completionWait = 60 * time.Second
 	)
 	var rig moveRig
