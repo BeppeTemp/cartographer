@@ -91,11 +91,26 @@ jobs:
       # release PR carries; the notes are the CHANGELOG.md section release.yml
       # publishes, not the PR body, which release-please replaces with a link when
       # the notes pass GitHub's limit (#2131).
+      # A section with no entries (exit 3: the release holds only development
+      # entries, which the grouping leaves out) is no failure here: no notes are
+      # written and the steps after this one leave the PR body and comments as they
+      # are. release.yml keeps failing on it: nothing a user installs, no release.
       - if: steps.branch.outputs.name != ''
+        id: notes
         run: |
           set -euo pipefail
           v=$(jq -r '.["."]' .release-please-manifest.json)
-          go run ./internal/changelog/gen -file CHANGELOG.md -section "$v" -compact -split 60000 -out "$RUNNER_TEMP/notes"
+          # Built and run as a binary, never `go run`: `go run` reports the exit code of the
+          # program it runs as 1 ("exit status 3"), so the exit 3 below would never be seen.
+          go build -o "$RUNNER_TEMP/changelog-gen" ./internal/changelog/gen
+          rc=0
+          "$RUNNER_TEMP/changelog-gen" -file CHANGELOG.md -section "$v" -compact -split 60000 -out "$RUNNER_TEMP/notes" || rc=$?
+          if [ "$rc" -eq 3 ]; then
+            echo "::notice::no user-facing entries yet in the section of $v: the release PR body is left as it is"
+            echo "empty=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
       # The token goes on `origin` for the push only, and comes off it again.
       - if: steps.regen.outputs.committed == 'true'
         env:
@@ -109,7 +124,7 @@ jobs:
       # marked `<!-- release-notes-part:N -->`: edited in place, created when
       # missing, deleted past the last part. Written only when the text changes: a
       # body edit re-runs pr-title. Runs `gh` only.
-      - if: steps.branch.outputs.name != ''
+      - if: steps.branch.outputs.name != '' && steps.notes.outputs.empty != 'true'
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           BRANCH: ${{ steps.branch.outputs.name }}
