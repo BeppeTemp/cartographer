@@ -8,6 +8,14 @@
 
 KB histories with commits authored as `cartographer <cartographer@localhost>` may need a manual author rewrite before a forge with author push rules accepts the first push.
 
+## [0.31.1](https://github.com/BeppeTemp/cartographer/compare/v0.31.0...v0.31.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ci:** privacy.yml scans only a new branch's own commits ([c84f9e8](https://github.com/BeppeTemp/cartographer/commit/c84f9e8598dfb15f89adc65e348c24176d5727dc)), closes [#2525](https://github.com/BeppeTemp/cartographer/issues/2525)
+* **ci:** release-pr no longer fails while the pending release holds only development entries ([11b877f](https://github.com/BeppeTemp/cartographer/commit/11b877ffea903d6838bc93e528b5b870eecdf81f)), closes [#2558](https://github.com/BeppeTemp/cartographer/issues/2558)
+
 ## [0.31.0](https://github.com/BeppeTemp/cartographer/compare/v0.30.1...v0.31.0) (2026-12-04)
 
 
