@@ -242,10 +242,11 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 			if a.HeldReason != "" {
 				fmt.Printf("    held for approval: %s\n", escapeControl(a.HeldReason))
 			}
+			printResolutionHeld(a)
 			if a.Reach == "needs_network" {
 				fmt.Printf("    needs %s: unreachable now\n", escapeControl(a.Needs))
 			}
-			if a.Kind == "hook" {
+			if a.Kind == "hook" && len(a.ResolutionChanges) == 0 {
 				printHookRegistrationHint(p.Name, a, "new hook")
 			}
 		}
@@ -258,10 +259,11 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 			if a.HeldReason != "" {
 				fmt.Printf("    held for approval: %s\n", escapeControl(a.HeldReason))
 			}
+			printResolutionHeld(a)
 			if a.Reach == "needs_network" {
 				fmt.Printf("    needs %s: unreachable now\n", escapeControl(a.Needs))
 			}
-			if a.Kind == "hook" {
+			if a.Kind == "hook" && len(a.ResolutionChanges) == 0 {
 				printHookRegistrationHint(p.Name, a, "hook updated")
 			}
 		}
@@ -349,6 +351,20 @@ func driftHeader(p providerStatus) string {
 // registration, read from the exported accessors rather than a second table,
 // and asks nothing of the user. The file is relative to the scope's base
 // directory: a provider with no registration of its own prints nothing.
+// printResolutionHeld says what sync says of an approved artifact whose
+// placeholders resolve differently from the approval: the changes and the
+// command that approves them.
+func printResolutionHeld(a statusArtifact) {
+	if len(a.ResolutionChanges) == 0 {
+		return
+	}
+	fmt.Println("    held: a placeholder it cites resolves differently from the approved one; what is installed stays as it is:")
+	for _, c := range a.ResolutionChanges {
+		fmt.Printf("      %s\n", escapeControl(c))
+	}
+	fmt.Printf("    review and approve: %s\n", escapeControl(a.Approve))
+}
+
 func printHookRegistrationHint(provider string, a statusArtifact, lead string) {
 	p := configurator.Provider(provider)
 	// The same resolution sync prints with (#1300): a derived workspace binding
