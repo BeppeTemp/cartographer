@@ -402,7 +402,7 @@ dispatched by hand with one of three actions.
   as a draft: `release.yml` publishes it only after the binaries and the versioned images exist, then pushes the
   Homebrew cask and moves `:latest`, so no client is told of a version it cannot install (D1350).
   The release page shows the grouped `CHANGELOG.md` section of the tag, set by that same step.
-  The release page and the release PR show the same compact notes, built from that section
+- **The release notes.** The release page and the release PR show the same compact notes, built from that section
   (`gen -compact`): one bullet per commit (a commit release-please lists several times is
   one bullet), short SHAs and `#N` as plain text that GitHub links itself, breaking changes
   first and then each area's Features, Bug Fixes and Performance Improvements; `CHANGELOG.md` keeps the full links.
@@ -411,6 +411,10 @@ dispatched by hand with one of three actions.
   `<!-- release-notes-part:N -->` after the first part, which `release-pr` keeps in step and
   deletes once the notes fit (release-please replaces a body over GitHub's 65536 characters
   with a link).
+- **A section with no entries yet.** The release holds only `ci`, `dev`, `demo` or
+  `deploy` commits, which the grouping leaves out. It is no failure of `release-pr`: `gen` exits 3,
+  the job logs a notice and leaves the PR body and comments as they are; `release.yml` still
+  fails on it, because a release with nothing a user installs is not published.
 - **Freeze, opened by the candidate.** It is open from the moment a candidate tag
   `vX.Y.Z-rc.<YYYYMMDD>.<n>` with `X.Y.Z` greater than the latest stable release exists, until
   that version is released (`release.yml` deletes its candidates) or the candidate is

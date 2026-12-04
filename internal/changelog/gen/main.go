@@ -8,9 +8,12 @@
 //	gen -file CHANGELOG.md -section 0.28.0 -compact   the compact notes (one bullet per commit, plain references): the release PR body and the release page
 //	gen -file CHANGELOG.md -section 0.28.0 -split 60000 -out dir   write it as part-1.md, part-2.md, ... and body.md (part 1 framed as release-please writes a release PR body)
 //	                                          none over 60000 characters (the release PR body and comments)
+//
+// A -section whose version has no entries exits 3, any other failure 1.
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -19,6 +22,11 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/changelog"
 )
+
+// exitEmptySection is the exit code of -section on a version whose section has
+// no entries: release-pr tells it from a failure and leaves the PR as it is,
+// while release.yml treats every non-zero code as a failure.
+const exitEmptySection = 3
 
 func main() {
 	file := flag.String("file", "", "changelog file to regroup in place")
@@ -59,6 +67,9 @@ func main() {
 			}
 		}
 		fmt.Fprintf(os.Stderr, "changelog gen: %v\n", err)
+		if errors.Is(err, changelog.ErrEmptySection) {
+			os.Exit(exitEmptySection)
+		}
 		os.Exit(1)
 	}
 	if *stdin == *check && *file == "" || *file != "" && (*stdin || *check) {

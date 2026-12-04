@@ -9,6 +9,7 @@
 package changelog
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -341,6 +342,10 @@ func renderAreas(features, fixes [][]entry) []string {
 	return out
 }
 
+// ErrEmptySection is what Section returns for a version whose heading has
+// nothing under it (a release holding only development entries).
+var ErrEmptySection = errors.New("the section is empty")
+
 // Section returns the CHANGELOG.md section of one version: from its
 // `## [<version>]` heading, heading included, up to the next `## [` heading or
 // the end of the file, trailing blank lines trimmed. The published release
@@ -366,7 +371,7 @@ func Section(text, version string) (string, error) {
 		end--
 	}
 	if end == start+1 {
-		return "", fmt.Errorf("the section of version %s is empty", version)
+		return "", fmt.Errorf("the section of version %s is empty: %w", version, ErrEmptySection)
 	}
 	return strings.Join(lines[start:end], "\n") + "\n", nil
 }
