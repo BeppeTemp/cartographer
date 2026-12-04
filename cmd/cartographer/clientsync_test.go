@@ -1746,6 +1746,61 @@ func TestPrintApplySummary_UnresolvedPlaceholderWarningKeepsItsLines(t *testing.
 	}
 }
 
+// A descriptor skipped for an unresolved placeholder is reported by name with
+// its keys, never as unsupported, and the generic warning does not say its key
+// is left verbatim (#2561).
+func TestPrintApplySummary_MCPSkippedForUnresolvedPlaceholder(t *testing.T) {
+	results := map[string]provisioning.AppliedResult{
+		"claude": {
+			MCPSkipped: []provisioning.MCPSkip{{
+				Artifact: contract.Artifact{Kind: "mcp", Name: "srv", Source: "kb:kb-a"},
+				Keys:     []string{"repo:srv"},
+			}},
+			MCPOnlyUnresolved: []string{"repo:srv"},
+			NewLock:           provisioning.Lock{UnresolvedPlaceholders: map[string]string{"repo:srv": "no clone found"}},
+		},
+	}
+	out := withStdout(t, func() { printApplySummary(os.Stdout, t.TempDir(), results, false, nil) })
+	if !strings.Contains(out, "mcp/srv") || !strings.Contains(out, "repo:srv") || !strings.Contains(out, "skipped until they resolve") {
+		t.Errorf("the skipped descriptor is not named with its key: %q", out)
+	}
+	if strings.Contains(out, "unsupported") || strings.Contains(out, "left verbatim") {
+		t.Errorf("output = %q, want no unsupported line and no left verbatim", out)
+	}
+}
+
+// The real sync path: the server lists repo:srv among the manifest's
+// placeholders because the descriptor itself cites it, and an approved
+// descriptor skipped for it must still not make the summary say the key is left
+// verbatim (#2561).
+func TestMaterializeForProviders_MCPOnlyUnresolvedKeyIsNotLeftVerbatim(t *testing.T) {
+	dir := t.TempDir()
+	content := []byte(`{"type":"stdio","command":"srv-bin","args":["{{repo:srv}}"]}`)
+	a := contract.Artifact{
+		Kind: "mcp", Name: "srv", Source: "kb:kb-a", ContentHash: "h1",
+		Files: []contract.ArtifactFile{{Path: "srv.json", Content: content}},
+	}
+	m := contract.Manifest{Revision: "r", Artifacts: []contract.Artifact{a}, Placeholders: map[string][]string{"repo:srv": {"kb-a"}}}
+	entries, _ := provisioning.ApprovalBindingEntries(a, provisioning.ApplyOptions{ExpandPlaceholders: true})
+	key := "kb:kb-a\x00srv"
+	approved := map[string]string{key: "h1"}
+	if b := contract.PlaceholderBinding(entries); b != "" {
+		approved[key+provisioning.PathBindingKeySuffix] = b
+		approved[key+provisioning.PathTargetsKeySuffix] = provisioning.EncodeBindingTargets(entries)
+	}
+	results, err := materializeForProviders(uniformManifests(m, []string{"claude"}), globalProjections([]string{"claude"}, dir), dir, "", true, false, portabilityOptions{}, nil, approved)
+	if err != nil {
+		t.Fatalf("materializeForProviders: %v", err)
+	}
+	out := withStdout(t, func() { printApplySummary(os.Stdout, dir, results, true, nil) })
+	if !strings.Contains(out, "mcp/srv") || !strings.Contains(out, "repo:srv") {
+		t.Fatalf("the skipped descriptor is not named: %q", out)
+	}
+	if strings.Contains(out, "left verbatim") || strings.Contains(out, "unsupported") {
+		t.Errorf("output = %q, want no left verbatim and no unsupported", out)
+	}
+}
+
 // A lockfile entry whose path leaves the client directory is ignored on read
 // and sync says so on stderr, naming the provider and the path (#1824).
 func TestMaterializeForProviders_ReportsDroppedLockEntry(t *testing.T) {
