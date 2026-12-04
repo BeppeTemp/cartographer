@@ -88,6 +88,9 @@ func toolConceptWrite(k *kb.KB, sim *similarFinder, facts *factFinder) Tool {
 			// answers with its invalid-id error, as it does without index_entry.
 			var indexPlan pendingIndexEntry
 			if params.IndexEntry {
+				if cerr := k.CheckNewConceptID(okf.ConceptID(params.ID)); cerr != nil {
+					return errorResult(fmt.Sprintf("concept_write %q: %v", params.ID, relPathErr(cerr, k.Root))), nil
+				}
 				if _, rerr := k.ReadConcept(okf.ConceptID(params.ID)); rerr != nil && !errors.Is(rerr, okf.ErrNotFound) {
 					return errorResult(fmt.Sprintf("concept_write %q: %v", params.ID, relPathErr(rerr, k.Root))), nil
 				}
@@ -184,6 +187,9 @@ func toolConceptNew(k *kb.KB, sim *similarFinder, facts *factFinder) Tool {
 			}
 			var indexPlan pendingIndexEntry
 			if params.IndexEntry {
+				if cerr := k.CheckNewConceptID(id); cerr != nil {
+					return errorResult(fmt.Sprintf("concept_new %q: %v", params.ID, relPathErr(cerr, k.Root))), nil
+				}
 				var planErr error
 				if indexPlan, planErr = planIndexEntry(k, params.ID); planErr != nil {
 					return errorResult(fmt.Sprintf("concept_new %q: %v", params.ID, planErr)), nil
@@ -3523,6 +3529,11 @@ func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 				}
 
 				if op.IndexEntry {
+					if op.Op == "write" {
+						if cerr := k.CheckNewConceptID(okf.ConceptID(op.ID)); cerr != nil {
+							return errorResult(fmt.Sprintf("%s: %v", label, relPathErr(cerr, k.Root))), nil
+						}
+					}
 					if op.Op != "write" || existed || op.IfMatch != "" {
 						return errorResult(fmt.Sprintf("%s: 'index_entry' applies only to a creation", label)), nil
 					}

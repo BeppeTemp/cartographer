@@ -737,3 +737,47 @@ func TestFailedCommit_LockHeldPastTheWaitIsDiscardedByTheNextWrite(t *testing.T)
 		t.Fatalf("the next write's own page is missing: %v\n%s", err, gitOut(t, k, "ls-files"))
 	}
 }
+
+// #2545: with index_entry, an id invalid in its Map segment answers with the
+// id's own error (or the case twin's), as without index_entry; a twin that is
+// a parent directory is called a directory.
+func TestIndexEntry_InvalidIDAnswersWithIDError(t *testing.T) {
+	t.Parallel()
+	k := gateKB(t)
+	mapMD := "---\ntype: Map\nkind: map\ntitle: Ops\n---\n# Ops\n"
+	s := gateSeed(t, k, map[string]string{
+		"ops/_map": mapMD,
+		"ops/one":  "---\ntype: Note\ntitle: One\n---\n# One\n",
+	})
+	fm := `{"type":"note","title":"X"}`
+	rows := []struct{ id, want string }{
+		{"zzz/Bad Id", `use "zzz/bad-id"`},
+		{"OPS/one", "differs only in case"},
+		{"OPS/new", `existing directory "ops/"`},
+		{"zzz/bad_id", `use "zzz/bad-id"`},
+	}
+	for _, r := range rows {
+		w := `{"id":"` + r.id + `","frontmatter":` + fm + `,"body":"x\n","index_entry":true}`
+		text, isErr := callJSON(t, s, adminCtx, "concept_write", w)
+		if !isErr || !strings.Contains(text, r.want) {
+			t.Errorf("concept_write %s: %q (err=%v), want %q", r.id, text, isErr, r.want)
+		}
+		// concept_batch and concept_new refuse an id with an uppercase letter
+		// or a space in their own id validation, before the index_entry
+		// code: still an id error, never an index_entry one.
+		wantBatch := r.want
+		if r.id != strings.ToLower(r.id) || strings.Contains(r.id, " ") {
+			wantBatch = "invalid ConceptID (use kebab-case path segments)"
+		}
+		b := `{"operations":[{"op":"write","id":"` + r.id + `","frontmatter":` + fm + `,"body":"x\n","index_entry":true}]}`
+		text, isErr = callJSON(t, s, adminCtx, "concept_batch", b)
+		if !isErr || !strings.Contains(text, wantBatch) || strings.Contains(text, "'index_entry'") {
+			t.Errorf("concept_batch %s: %q (err=%v), want %q", r.id, text, isErr, wantBatch)
+		}
+		n := `{"template":"note","id":"` + r.id + `","index_entry":true}`
+		text, isErr = callJSON(t, s, adminCtx, "concept_new", n)
+		if !isErr || !strings.Contains(text, wantBatch) || strings.Contains(text, "'index_entry'") {
+			t.Errorf("concept_new %s: %q (err=%v), want %q", r.id, text, isErr, wantBatch)
+		}
+	}
+}

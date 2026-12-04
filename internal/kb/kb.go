@@ -1491,6 +1491,30 @@ func (kb *KB) prepareWriteConcept(id okf.ConceptID, fm *okf.Frontmatter, body st
 	return kb.prepareWriteConceptMode(id, fm, body, ifMatch, forceExpanded, false, false)
 }
 
+// CheckNewConceptID runs, without writing, the id check a creation of id
+// would run: a valid id, a canonical slug for each new segment, no case twin
+// and no Windows device name (checkConceptName), with the file's existence
+// read from disk. index_entry calls it first so an invalid id answers with the
+// id's own error whatever segment is wrong (#2545).
+func (kb *KB) CheckNewConceptID(id okf.ConceptID) error {
+	if id == "" {
+		return fmt.Errorf("%w: empty ConceptID", okf.ErrInvalidConcept)
+	}
+	if err := okf.ValidateID(string(id)); err != nil {
+		return err
+	}
+	relPath, expanded, err := kb.resolveConceptRelPath(id, true)
+	if err != nil {
+		return err
+	}
+	absPath, err := kb.ResolvePath(relPath)
+	if err != nil {
+		return err
+	}
+	_, statErr := os.Stat(absPath)
+	return checkConceptName(id, absPath, expanded, statErr == nil, false)
+}
+
 // prepareWriteConceptMode is prepareWriteConcept with the repair mode of
 // RepairConcept (D356): the concept must exist, and the type and depth rules
 // reject only what the write would add to the errors the page already has.
