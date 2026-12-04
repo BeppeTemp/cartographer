@@ -1033,8 +1033,9 @@ passing `cfg.SearchRoots`/`cfg.Paths`.
   the declaration of the descriptor's **own** KB only, and the expanded descriptor is held to the rules a literal one
   passes (`command` an absolute path or a bare name without shell metacharacters, no `${` or newline in an
   `env_literal` value). A descriptor whose key does not resolve, or whose resolved value breaks those rules, is not
-  written (an entry an earlier sync wrote stays as it is) and is listed `unsupported`; the unresolved key is in the
-  sync's one unresolved-placeholders warning, never written as a literal `{{…}}`. `mcp exec` and `mcp probe` resolve
+  written (an entry an earlier sync wrote stays as it is). Sync names a descriptor skipped for an unresolved key
+  (`skipped: mcp/<name> … unresolved placeholder(s) <keys>; the entry is skipped until they resolve`), and lists one
+  skipped for a resolved value the rules refuse as `unsupported` with its reason; a key is never written as a literal `{{…}}`. `mcp exec` and `mcp probe` resolve
   the same way at every start. A dry run prints the resolved command line (`would start …`). The expanded path is a
   machine-local absolute path: a provider config file that git tracks (a project `.mcp.json`) receives it like any
   other entry, so a descriptor shared across a team with a path in a tracked file is better written with a bare

@@ -116,8 +116,14 @@ func TestMCPPlaceholders_UnresolvedSkipsTheEntryWithOneWarning(t *testing.T) {
 	if e := claudeMCPEntry(t, base); e != nil {
 		t.Fatalf("an entry with an unresolved placeholder was written: %+v", e)
 	}
-	if len(res.Written) != 0 || len(res.Unsupported) != 1 {
-		t.Fatalf("want the entry skipped: written=%d unsupported=%d", len(res.Written), len(res.Unsupported))
+	if len(res.Written) != 0 || len(res.Unsupported) != 0 || len(res.MCPSkipped) != 1 {
+		t.Fatalf("want the entry skipped by name, not unsupported: written=%d unsupported=%d skipped=%d", len(res.Written), len(res.Unsupported), len(res.MCPSkipped))
+	}
+	if sk := res.MCPSkipped[0]; sk.Artifact.Name != "local-tools" || len(sk.Keys) != 1 || sk.Keys[0] != "path:data" {
+		t.Errorf("the skip does not name the descriptor and its unresolved key: %+v", sk)
+	}
+	if len(res.MCPOnlyUnresolved) != 1 || res.MCPOnlyUnresolved[0] != "path:data" {
+		t.Errorf("a key only the skipped descriptor cites is not marked: %v", res.MCPOnlyUnresolved)
 	}
 	if _, ok := res.NewLock.UnresolvedPlaceholders["path:data"]; !ok {
 		t.Errorf("the unresolved key is not recorded for the sync's one warning: %v", res.NewLock.UnresolvedPlaceholders)
@@ -300,8 +306,8 @@ func TestMCPPlaceholders_DryRunShowsTheResolvedCommand(t *testing.T) {
 	// An unresolved key is skipped in the plan too.
 	o = approvedMCPOpts(t, base, Lock{}, map[string]string{"bin": bin}, a)
 	o.DryRun = true
-	if res = applyWith(t, a, o); len(res.Unsupported) != 1 {
-		t.Errorf("the plan does not skip an unresolved descriptor: %+v", res.Unsupported)
+	if res = applyWith(t, a, o); len(res.MCPSkipped) != 1 || len(res.Unsupported) != 0 {
+		t.Errorf("the plan does not skip an unresolved descriptor by name: %+v", res.MCPSkipped)
 	}
 }
 

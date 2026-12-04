@@ -982,3 +982,20 @@ func TestComputeDiffResolved_StaleResolvedInvalidKeyRewritesOnce(t *testing.T) {
 		t.Errorf("must be in sync after the rewrite: %+v", d)
 	}
 }
+
+// TestUnresolvedPlaceholdersWarningMCP: a key only skipped MCP descriptors cite
+// is not said to be left verbatim (#2561).
+func TestUnresolvedPlaceholdersWarningMCP(t *testing.T) {
+	un := map[string]string{"repo:srv": "x", "path:page": "y"}
+	all := UnresolvedPlaceholdersWarningMCP(un, nil, map[string]bool{"repo:srv": true, "path:page": true})
+	if strings.Contains(all, "left verbatim") || !strings.Contains(all, "skipped MCP") {
+		t.Errorf("MCP-only keys reported as left verbatim: %q", all)
+	}
+	mixed := UnresolvedPlaceholdersWarningMCP(un, nil, map[string]bool{"repo:srv": true})
+	if !strings.Contains(mixed, "1 left verbatim") || !strings.Contains(mixed, "1 cited only by skipped MCP") {
+		t.Errorf("mixed warning: %q", mixed)
+	}
+	if got := UnresolvedPlaceholdersWarningMCP(un, nil, nil); !strings.Contains(got, "(left verbatim)") {
+		t.Errorf("no MCP-only key must keep the old summary: %q", got)
+	}
+}

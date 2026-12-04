@@ -1641,6 +1641,15 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 				fmt.Fprintf(wr, "[%s]   review and approve: cartographer approve %s %s --kb %s\n", p, escapeControl(h.Artifact.Kind), escapeControl(h.Artifact.Name), escapeControl(strings.TrimPrefix(h.Artifact.Source, "kb:")))
 			}
 		}
+		// A descriptor skipped for an unresolved placeholder is no unsupported
+		// kind: it says which keys, and that it waits for them.
+		for _, sk := range r.MCPSkipped {
+			keys := make([]string, len(sk.Keys))
+			for i, k := range sk.Keys {
+				keys[i] = safeField(k)
+			}
+			fmt.Fprintf(wr, "[%s] %s: %s/%s [%s] — unresolved placeholder(s) %s; the entry is skipped until they resolve (cartographer paths list)\n", p, verb("skipped", "would skip"), escapeControl(sk.Artifact.Kind), escapeControl(sk.Artifact.Name), escapeControl(sk.Artifact.Source), strings.Join(keys, ", "))
+		}
 		for _, ua := range r.Unsupported {
 			fmt.Fprintf(wr, "[%s] unsupported: %s/%s [%s] (not installed for this provider: its kind has no destination there, or a warning says why it was skipped)\n", p, escapeControl(ua.Kind), escapeControl(ua.Name), escapeControl(ua.Source))
 		}
@@ -1684,7 +1693,7 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 		ignored = cfg.IgnoredPaths
 	}
 	unresolved, fresh := unresolvedAcross(results, ignored)
-	if w := provisioning.UnresolvedPlaceholdersWarning(unresolved, fresh); w != "" {
+	if w := provisioning.UnresolvedPlaceholdersWarningMCP(unresolved, fresh, mcpOnlyAcross(results, unresolved)); w != "" {
 		fmt.Fprintf(wr, "warning: %s\n", escapeText(w))
 	}
 	// Two KBs declaring one key differently (D263): the same conflict for
@@ -1748,6 +1757,25 @@ func unresolvedAcross(results map[string]provisioning.AppliedResult, ignored []s
 		}
 	}
 	return unresolved, fresh
+}
+
+// mcpOnlyAcross is the set of unresolved keys that, for every projection that
+// lacks them, only skipped MCP descriptors cite.
+func mcpOnlyAcross(results map[string]provisioning.AppliedResult, unresolved map[string]string) map[string]bool {
+	out := map[string]bool{}
+	for id := range unresolved {
+		only := true
+		for _, r := range results {
+			if _, miss := r.NewLock.UnresolvedPlaceholders[id]; miss && !containsString(r.MCPOnlyUnresolved, id) {
+				only = false
+				break
+			}
+		}
+		if only {
+			out[id] = true
+		}
+	}
+	return out
 }
 
 // registryWarningsAcross is the sorted, de-duplicated union of every

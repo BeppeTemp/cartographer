@@ -439,11 +439,31 @@ func buildPathsTable(resolved map[string]string) string {
 // printed once. Callers aggregate across providers first: the same key
 // missing for three providers is one problem.
 func UnresolvedPlaceholdersWarning(unresolved map[string]string, fresh map[string]bool) string {
+	return UnresolvedPlaceholdersWarningMCP(unresolved, fresh, nil)
+}
+
+// UnresolvedPlaceholdersWarningMCP is UnresolvedPlaceholdersWarning for a sync
+// where mcpOnly names the keys only skipped MCP descriptors cite: those are not
+// left verbatim anywhere, so the summary does not say they are.
+func UnresolvedPlaceholdersWarningMCP(unresolved map[string]string, fresh map[string]bool, mcpOnly map[string]bool) string {
 	if len(unresolved) == 0 {
 		return ""
 	}
+	verbatim := 0
+	for id := range unresolved {
+		if !mcpOnly[id] {
+			verbatim++
+		}
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d placeholder(s) not resolved on this machine (left verbatim) — cartographer paths list", len(unresolved))
+	switch {
+	case verbatim == len(unresolved):
+		fmt.Fprintf(&b, "%d placeholder(s) not resolved on this machine (left verbatim) — cartographer paths list", len(unresolved))
+	case verbatim == 0:
+		fmt.Fprintf(&b, "%d placeholder(s) not resolved on this machine (cited only by skipped MCP descriptors) — cartographer paths list", len(unresolved))
+	default:
+		fmt.Fprintf(&b, "%d placeholder(s) not resolved on this machine (%d left verbatim, %d cited only by skipped MCP descriptors) — cartographer paths list", len(unresolved), verbatim, len(unresolved)-verbatim)
+	}
 
 	var ids []string
 	for id := range unresolved {
