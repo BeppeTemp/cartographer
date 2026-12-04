@@ -1001,11 +1001,11 @@ wins and one warning per sync names both.
 1. `.cartographer.yaml` `paths:` — always wins;
 2. for `repo:` — the repo index, looked up by the declared `remote` when there is one (so another
    clone sharing the short name is not a match, nor an ambiguity), else by the key;
-3. the declared `default`, used **only if it exists** on this machine (for `repo:`, only if it is
-   a live clone);
+3. the declared `default`, used **only if it exists** on this machine (for `repo:` a directory is
+   not enough: it must be a git clone, else the reason says the declared default "is not a git clone");
 4. otherwise unresolved, with a reason naming the missing default.
 
-A declared key nothing cites is offered too: it joins the "Local paths" table when it resolves and
+`cartographer paths list` lists a key under the KBs citing it and, on the description line, names the KBs that declare it (`[declared by …]`, from the lockfile's `placeholder_declared_by`): the description and default are theirs, never the citing KB's. A declared key nothing cites is offered too: it joins the "Local paths" table when it resolves and
 is dropped silently when it does not — it is never reported unresolved. A cited key outside the key grammar (a brace, backtick, `|`, control character or whitespace other than a space) is never resolved: the page keeps the placeholder as written, the table has no row for it and each provider's sync prints one warning naming it (the tracker is per provider). **Trust**: the registry is
 unsigned KB content, like a concept body. It can only propose a path under the reader's home, only
 as a fallback, only when that path exists, and it executes nothing; Compass re-checks the home

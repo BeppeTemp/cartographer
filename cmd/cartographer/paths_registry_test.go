@@ -131,6 +131,33 @@ func TestCmdPathsList_ShowsDescriptionAndDefault(t *testing.T) {
 	}
 }
 
+// #2562: a key cited by one KB and declared by another shows the declaring KB
+// beside the default, instead of attributing it to the citing KB.
+func TestCmdPathsList_NamesTheDeclaringKB(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	lf := provisioning.LockFile{Providers: map[string]provisioning.Lock{
+		"claude": {
+			Provider:               "claude",
+			UnresolvedPlaceholders: map[string]string{"path:shared": "missing"},
+			PlaceholderSources:     map[string][]string{"path:shared": {"kb-a"}},
+			PlaceholderDecls:       map[string]contract.PathDecl{"path:shared": {Description: "shared dir", Default: "~/shared"}},
+			PlaceholderDeclaredBy:  map[string][]string{"path:shared": {"kb-b"}},
+		},
+	}}
+	if err := provisioning.WriteLockFile(lockFilePath(home), lf); err != nil {
+		t.Fatal(err)
+	}
+	out := withStdout(t, func() { cmdPaths([]string{"list"}) })
+	if !strings.Contains(out, "shared dir (default ~/shared) [declared by kb-b]") {
+		t.Errorf("list must name the declaring KB:\n%s", out)
+	}
+	out = withStdout(t, func() { cmdPaths([]string{"list", "--json"}) })
+	if !strings.Contains(out, `"declared_by"`) || !strings.Contains(out, `"kb-b"`) {
+		t.Errorf("json must carry declared_by:\n%s", out)
+	}
+}
+
 // Registries follow the binding exactly like the keys do.
 func TestPathRegistriesForProjection(t *testing.T) {
 	a := contract.PathRegistry{Paths: map[string]contract.PathDecl{"x": {Description: "a"}}}

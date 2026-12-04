@@ -34,6 +34,9 @@ type placeholderRow struct {
 	// for the key (D263), empty when no bound KB declares it.
 	Description string `json:"description,omitempty"`
 	Default     string `json:"default,omitempty"`
+	// DeclaredBy names the KBs whose paths.yaml declare the key: Description
+	// and Default are theirs, whatever KBs cite the key (KBs).
+	DeclaredBy []string `json:"declared_by,omitempty"`
 	// Ignored is set when the operator marked the key as absent on this
 	// machine (D282): it is still listed, but is not reported as a problem.
 	Ignored bool `json:"ignored,omitempty"`
@@ -76,6 +79,7 @@ func placeholderRows(lf provisioning.LockFile) []placeholderRow {
 		for id, d := range l.PlaceholderDecls {
 			if r := row(id); r.Description == "" {
 				r.Description, r.Default = d.Description, d.Default
+				r.DeclaredBy = slices.Clone(l.PlaceholderDeclaredBy[id])
 			}
 		}
 	}
@@ -279,6 +283,9 @@ func cmdPathsList(args []string) int {
 			line := "\t" + escapeControl(r.Description)
 			if r.Default != "" {
 				line += " (default " + escapeControl(r.Default) + ")"
+			}
+			if len(r.DeclaredBy) > 0 {
+				line += " [declared by " + escapeControl(strings.Join(r.DeclaredBy, ",")) + "]"
 			}
 			fmt.Println(line)
 		}
