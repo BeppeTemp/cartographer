@@ -56,11 +56,13 @@ func filesGated(a contract.Artifact, files []contract.ArtifactFile) bool {
 // approvalBindingScope says whether a is an artifact whose approval binds its
 // placeholder resolutions, and with which key (the one its approval is stored
 // under), scope (the KB whose paths.yaml may declare its keys, "" for a plugin,
-// which has none) and files. An MCP descriptor is out of scope: its
-// placeholders are not expanded.
+// which has none) and files. For an MCP descriptor the files are one synthetic
+// file holding only the text its placeholders are expanded in (command, args
+// and env_literal values): a placeholder in its url or headers is not
+// resolved, so it is not bound.
 func approvalBindingScope(a contract.Artifact, opts ApplyOptions) (key, scope string, files []contract.ArtifactFile, gated bool) {
 	o, _ := a.Origin()
-	if o.BuiltIn || o.Kind == "instructions" || o.Kind == "mcp" {
+	if o.BuiltIn || o.Kind == "instructions" {
 		return "", "", nil, false
 	}
 	kb := strings.HasPrefix(o.Source, "kb:")
@@ -72,6 +74,12 @@ func approvalBindingScope(a contract.Artifact, opts ApplyOptions) (key, scope st
 		key = PluginApprovalKey(PluginName(o.Source))
 	default:
 		return "", "", nil, false
+	}
+	if o.Kind == "mcp" {
+		if !kb {
+			return "", "", nil, false
+		}
+		return key, scope, mcpBindingFiles(o, opts), true
 	}
 	files = o.Files
 	if len(files) == 0 {
@@ -267,4 +275,34 @@ func withFiles(a contract.Artifact, files []contract.ArtifactFile) contract.Arti
 		a.Files = files
 	}
 	return a
+}
+
+// mcpBindingFiles is the one synthetic file an MCP descriptor's binding is
+// computed over: the text its placeholders are expanded in. Nothing when the
+// descriptor cannot be read or parsed (it is refused at the write).
+func mcpBindingFiles(a contract.Artifact, opts ApplyOptions) []contract.ArtifactFile {
+	content, err := singleArtifactContent(a, opts)
+	if err != nil {
+		return nil
+	}
+	spec, err := contract.ParseMCPServerSpec(a.Name, content)
+	if err != nil {
+		return nil
+	}
+	text := contract.MCPPlaceholderText(spec)
+	if text == "" {
+		return nil
+	}
+	return []contract.ArtifactFile{{Path: a.Name + ".json", Content: []byte(text)}}
+}
+
+// ScopedPlaceholderResolver resolves the placeholders of the artifacts of one KB
+// the way Apply does for an artifact that waits for an approval: the
+// operator's `paths:` entry, the repo index, then the declaration of that KB's
+// own paths.yaml (opts.PathRegistries[scope]) and no other KB's. It is what
+// `mcp exec` launches with, so the paths a launch uses are the ones approved.
+func ScopedPlaceholderResolver(scope string, opts ApplyOptions) func(kind, key string) (string, bool) {
+	t := newExpansionTracker()
+	opts.ExpandPlaceholders = true
+	return func(kind, key string) (string, bool) { return t.resolveFor(scope, kind, key, opts) }
 }

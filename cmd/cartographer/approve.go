@@ -322,7 +322,22 @@ func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.M
 				fmt.Fprintf(w, "secret_target: %s -> %s\n", escapeControl(k), escapeControl(targets[k]))
 			}
 		}
+		if len(placeholders) > 0 {
+			// Approving binds the paths each placeholder resolves to here, and the
+			// command line below is what the client will start with them.
+			printPlaceholderTargets(w, placeholders)
+			resolved, unresolved := contract.ExpandMCPSpec(spec, func(kind, key string) (string, bool) {
+				v, ok := placeholders[kind+":"+key]
+				return v, ok && v != contract.UnresolvedPlaceholder
+			})
+			if len(unresolved) == 0 {
+				fmt.Fprintf(w, "runs: %s\n", escapeControl(strings.Join(append([]string{resolved.Command}, resolved.Args...), " ")))
+			} else {
+				fmt.Fprintln(w, "runs: nothing until every placeholder above resolves: the entry is skipped meanwhile")
+			}
+		}
 		printApprovalDiff(w, prev, a.ContentHash, files[0].Content, targets)
+		printPlaceholderDiff(w, prev, placeholders)
 		return nil
 	}
 	if err != nil {

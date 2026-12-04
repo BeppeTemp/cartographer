@@ -258,7 +258,7 @@ func parseMCPServerSpec(name string, data []byte) (MCPServerSpec, error) {
 		if spec.URL != "" || len(spec.Headers) != 0 {
 			return MCPServerSpec{}, fmt.Errorf("mcp %q: stdio transport rejects url and headers", name)
 		}
-		if err := ValidateMCPStdioCommand(spec.Command); err != nil {
+		if err := ValidateMCPStdioCommandTemplate(spec.Command); err != nil {
 			return MCPServerSpec{}, fmt.Errorf("mcp %q: %w", name, err)
 		}
 	default:
