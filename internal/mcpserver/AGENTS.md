@@ -8,7 +8,7 @@ test or a decision record: none of them is a preference.
 1. `func toolName(k *kb.KB) Tool` in the `tools_<domain>.go` that owns the domain.
 2. Handler: deserialize args → call `kb`/`okf` → `textResult`/`errorResult`.
 3. Register it in `RegisterKBTools` (`tools.go`). A new tool is core or advanced: add it to the agent list of `TestServer_ToolsProfile` or to `advancedToolNames`, and give it a resource class in `policy.go` (`resourceClassForTool`), or registration panics.
-4. Test in `server_test.go`.
+4. Test in `server_test.go`. A new read route or read tool gets a row in the derived-view table (`derivedview_*_test.go`), or an exemption with a reason: `TestDerivedViews_Every*IsCovered` fails otherwise.
 5. `make gate` green. A new tool grows the cells of `TestFixedCallCostBudget` and must fit their budgets.
    A tool that reveals or changes a secret goes in `secretTools` (`policy.go`) and in `TestSecretsNoneTools`, or a `secrets: none` token slips past it.
 6. Update `docs/control-plane.md` §MCP API, and add a decision file if the choice
