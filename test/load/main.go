@@ -8,8 +8,11 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -22,7 +25,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: load gen|probe [flags]")
+		return fmt.Errorf("usage: load gen|probe|phase-a [flags]")
 	}
 	switch args[0] {
 	case "gen":
@@ -30,13 +33,17 @@ func run(args []string) error {
 		return err
 	case "probe":
 		return cmdProbe(args[1:])
+	case "phase-a":
+		return phaseAMain(args[1:], realDeps(), os.Stdout)
 	}
-	return fmt.Errorf("unknown command %q (gen, probe)", args[0])
+	return fmt.Errorf("unknown command %q (gen, probe, phase-a)", args[0])
 }
 
-func genFlags(fs *flag.FlagSet) *GenConfig {
+func genFlags(fs *flag.FlagSet, withKBs bool) *GenConfig {
 	c := DefaultGenConfig()
-	fs.IntVar(&c.KBs, "kbs", c.KBs, "number of KBs")
+	if withKBs {
+		fs.IntVar(&c.KBs, "kbs", c.KBs, "number of KBs")
+	}
 	fs.IntVar(&c.ConceptsMin, "concepts-min", c.ConceptsMin, "fewest concepts per KB")
 	fs.IntVar(&c.ConceptsMax, "concepts-max", c.ConceptsMax, "most concepts per KB")
 	fs.StringVar(&c.Root, "root", "", "root directory (default: a new temp dir, printed)")
@@ -49,7 +56,7 @@ func genFlags(fs *flag.FlagSet) *GenConfig {
 
 func cmdGen(args []string) (*Layout, error) {
 	fs := flag.NewFlagSet("gen", flag.ContinueOnError)
-	cfg := genFlags(fs)
+	cfg := genFlags(fs, true)
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -66,7 +73,7 @@ func cmdGen(args []string) (*Layout, error) {
 // kb_status, RSS. It is the check of the harness itself; phase A builds on it.
 func cmdProbe(args []string) error {
 	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
-	cfg := genFlags(fs)
+	cfg := genFlags(fs, true)
 	bin := fs.String("bin", "bin/cartographer", "the built binary (make build)")
 	wait := fs.Duration("timeout", 10*time.Minute, "how long to wait for the server to be ready")
 	if err := fs.Parse(args); err != nil {
@@ -119,5 +126,50 @@ func cmdProbe(args []string) error {
 	sm := rep.Summary("kb_status")
 	peak, cpu := Peak(s.Stop())
 	fmt.Printf("kb_status first pass: p50 %v p99 %v max %v; peak RSS %d MiB, CPU %v\n", sm.P50, sm.P99, sm.Max, peak/1024, cpu)
+	return nil
+}
+
+// phaseAMain is `load phase-a`: for each N it generates, starts, measures and
+// writes the report. It prints numbers and states no threshold; the exit code
+// is 0 whenever it measured.
+func phaseAMain(args []string, d deps, stdout io.Writer) error {
+	fs := flag.NewFlagSet("phase-a", flag.ContinueOnError)
+	cfg := genFlags(fs, false)
+	kbs := fs.String("kbs", "50,100,300", "comma-separated numbers of KBs")
+	bin := fs.String("bin", "bin/cartographer", "the built binary (make build; the harness never builds)")
+	out := fs.String("out", "load-report", "directory of report.md, report.json and the server logs")
+	quick := fs.Bool("quick", false, "N=20 only, 5 s wait instead of 90 s: a check of the harness itself")
+	early := fs.Duration("wait-early", 5*time.Second, "first /health checkpoint, after ready")
+	late := fs.Duration("wait-late", 90*time.Second, "second /health checkpoint, after ready (past the startup repairs)")
+	keep := fs.Bool("keep", false, "keep each N's KBs on disk")
+	timeout := fs.Duration("timeout", 30*time.Minute, "how long to wait for the server to be ready")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	// Absolute: connect and sync run with the throwaway home as their directory.
+	if abs, err := filepath.Abs(*bin); err == nil {
+		*bin = abs
+	}
+	o := PhaseOptions{Bin: *bin, Out: *out, Gen: *cfg, WaitEarly: *early, WaitLate: *late, Keep: *keep, Timeout: *timeout}
+	if *quick {
+		o.KBs, o.WaitEarly, o.WaitLate = []int{20}, time.Second, 5*time.Second
+	} else {
+		for _, s := range strings.Split(*kbs, ",") {
+			n, err := strconv.Atoi(strings.TrimSpace(s))
+			if err != nil || n < 1 {
+				return fmt.Errorf("-kbs %q: %q is not a positive number", *kbs, s)
+			}
+			o.KBs = append(o.KBs, n)
+		}
+	}
+	if o.WaitLate < o.WaitEarly {
+		return fmt.Errorf("-wait-late must not be below -wait-early")
+	}
+	res, err := RunPhaseA(context.Background(), o, d, func(s string) { fmt.Fprintln(stdout, s) })
+	if err != nil {
+		return err
+	}
+	fmt.Fprint(stdout, "\n"+RenderMarkdown(res))
+	fmt.Fprintf(stdout, "\nreport: %s, %s\n", filepath.Join(o.Out, "report.md"), filepath.Join(o.Out, "report.json"))
 	return nil
 }

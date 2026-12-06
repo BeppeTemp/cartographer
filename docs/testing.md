@@ -1272,6 +1272,8 @@ a `# vX.Y.Z` comment.
   install on Windows. The ordering of stop, exit and start is asserted against a
   fake task whose process outlives `Stop-ScheduledTask` for a few polls (D266); how
   long the real one takes to release the port is not.
+- The load harness, `test/load/`: a Go program run by hand on the build host, never by a workflow or a `make`
+  target; only its unit tests are in the gate. What it measures and how to run it: `test/load/README.md`.
 
 These belong to production validation or an explicit release exercise, not to
 the deterministic repository gate.
