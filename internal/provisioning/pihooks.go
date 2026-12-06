@@ -73,7 +73,7 @@ func registerPiHook(baseDir, hookName, fullDestDir string) (relPath, warning str
 	if err := mkdirAllNoFollow(baseDir, filepath.Dir(fullPath), 0o755); err != nil {
 		return "", "", false, fmt.Errorf("provisioning: mkdir %s: %w", filepath.Dir(fullPath), err)
 	}
-	if err := writeFileNoFollow(fullPath, []byte(content), 0o644); err != nil {
+	if err := writeFileAtomicNoFollow(baseDir, fullPath, []byte(content), 0o644); err != nil {
 		return "", "", false, fmt.Errorf("provisioning: write pi extension %s: %w", fullPath, err)
 	}
 	return rel, "", true, nil
