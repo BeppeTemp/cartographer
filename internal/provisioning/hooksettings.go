@@ -964,7 +964,7 @@ func registerOpenCodePlugin(baseDir, hookName, fullDestDir string, scope contrac
 	if err := mkdirAllNoFollow(baseDir, filepath.Dir(fullPath), 0o755); err != nil {
 		return "", "", false, fmt.Errorf("provisioning: mkdir %s: %w", filepath.Dir(fullPath), err)
 	}
-	if err := writeFileNoFollow(fullPath, []byte(content), 0o644); err != nil {
+	if err := writeFileAtomicNoFollow(baseDir, fullPath, []byte(content), 0o644); err != nil {
 		return "", "", false, fmt.Errorf("provisioning: write opencode plugin %s: %w", fullPath, err)
 	}
 	return rel, warning, true, nil
