@@ -13,6 +13,7 @@ import (
 // The kb package cannot import config, so it keeps its own table of the keys
 // a settings.yaml accepts. The schema is the source: this test fails when the
 // two drift, in either direction, and when a key has no field to copy to.
+// AC-kb-contains-3: `contains` is in both tables and copies onto no server policy.
 func TestKBSettingsKeysMatchSchema(t *testing.T) {
 	var kbKeys, serverKeys []string
 	for _, k := range KBKeys {

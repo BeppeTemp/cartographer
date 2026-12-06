@@ -31,7 +31,7 @@ const (
 	kindStaleDays settingKind = iota // integer >= 1; below MinUsageStaleDays it is raised at resolution
 	kindBranch                       // a git branch name
 	kindSlug                         // artifact_prefix: a lowercase slug, at most MaxArtifactPrefix characters
-	kindRelations                    // depends_on: a list of {name, remote}, checked item by item
+	kindRelations                    // depends_on, contains: a list of {name, remote}, checked item by item
 	kindPathList                     // remote_path_prefixes: a list of absolute paths, checked item by item
 )
 
@@ -64,6 +64,10 @@ var settingsKeys = map[string]settingSpec{
 	// remote's default branch only (KB.Relations); the working copy's value is
 	// parsed and shown. Each item is checked on its own (parseRelations).
 	relationsKey: {kind: kindRelations},
+	// contains lists the KBs this KB groups: the item shape and the validation of
+	// depends_on, and, like it, read from the remote's default branch only
+	// (KB.Contains). A grouping only: nothing is fetched, bound or inherited.
+	containsKey: {kind: kindRelations},
 	// remote_path_prefixes are the path prefixes of the remote hosts the KB
 	// documents: the machine_path lint check does not flag a path under one.
 	RemotePathPrefixesKey: {kind: kindPathList},
@@ -210,6 +214,7 @@ type Settings struct {
 	keys      []string
 	mapping   *yaml.Node
 	relations []Relation // the well-formed items of depends_on
+	contained []Relation // the well-formed items of contains
 	prefixes  []string   // the well-formed items of remote_path_prefixes
 }
 
@@ -300,12 +305,16 @@ func ParseSettings(data []byte) (Settings, []SettingsMalformed, error) {
 		}
 		seen[key] = true
 		if spec.kind == kindRelations {
-			rels, itemBad, ok := parseRelations(v)
+			rels, itemBad, ok := parseRelations(key, v)
 			bad = append(bad, itemBad...)
 			if !ok {
 				continue
 			}
-			out.relations = rels
+			if key == containsKey {
+				out.contained = rels
+			} else {
+				out.relations = rels
+			}
 			out.keys = append(out.keys, key)
 			out.mapping.Content = append(out.mapping.Content, k, v)
 			continue
