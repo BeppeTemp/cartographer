@@ -162,9 +162,11 @@ const (
 )
 
 type similarHit struct {
-	ID    string  `json:"id"`
-	Title string  `json:"title"`
-	Score float64 `json:"score"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// Score is nil, so absent, for a caller who reads only part of the KB: the
+	// index's score depends on concepts that caller cannot read.
+	Score *float64 `json:"score,omitempty"`
 }
 
 // similarFinder runs the search tool's ranking for the write tools. Nil
@@ -192,12 +194,18 @@ func (sf *similarFinder) find(ctx requestContext, id, title string) []similarHit
 		return nil
 	}
 	hits, _, _ := expandedKeywordHits(ctx, sf.k, sf.rec, sf.deps, title, "", similarSearchWindow, false)
+	whole := WholeVisible(ctx, sf.k, false)
 	var out []similarHit
 	for _, h := range hits {
 		if h.ID == id || lint.Jaccard(want, lint.TitleTokens(h.Title)) < lint.TitleJaccardMin || lint.SeriesSiblings(title, id, h.Title, h.ID) || lint.QualifierSiblings(title, id, h.Title, h.ID) {
 			continue
 		}
-		out = append(out, similarHit{ID: h.ID, Title: h.Title, Score: h.Score})
+		hit := similarHit{ID: h.ID, Title: h.Title}
+		if whole {
+			score := h.Score
+			hit.Score = &score
+		}
+		out = append(out, hit)
 		if len(out) == similarMax {
 			break
 		}
