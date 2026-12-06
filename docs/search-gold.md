@@ -20,3 +20,16 @@ under floors. It runs in `go test ./...` with no flag, in seconds. The docs retr
 - `SEARCHGOLD_REPORT=1` prints the measured table and gates nothing. To add a type or a case,
   change the generator, rerun in report mode, and edit `goldFloors` in the same review: a floor
   moves only by that edit (D2591).
+
+## Trees of KBs
+
+`searchgold_tree_test.go` spreads the same corpus over three KBs, a cluster of pages to a KB, and
+asks `search` from one end of the tree: `ancestor` cases from `kb-c`, which depends on `kb-b`, which
+depends on `kb-a`, with `lineage: true`; `subtree` cases from `kb-a`, which contains `kb-b`, which
+contains `kb-c`, with `subtree: true`. A case is the title or the body words of a page of another
+KB of the tree and wants it as `<kb>/<id>`: the right page of the wrong KB is a miss. The floors are
+`search/<backend>/ancestor` and `search/<backend>/subtree` of `goldFloors`, recall@10 and MRR as above.
+`TestSearchGold_TreeIsDeterministic` pins the generator. A cluster is never split between KBs: a
+neighbour in a nearer KB that also matches in full ties the wanted page at the first place of its own
+KB and wins the merge (the interleave compares no score across KBs, D135), which is the merge's rule,
+not a drift for the gold to flag.
