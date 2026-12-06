@@ -103,5 +103,6 @@ nav:
       - Decisions: decisions.md
       - Go conventions: conventions.md
       - Testing: testing.md
+      - Search gold: search-gold.md
       - References: references.md
       - Brand: brand/index.md

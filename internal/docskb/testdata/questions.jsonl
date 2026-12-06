@@ -84,3 +84,5 @@
 {"q": "what may a release change in a stable route and what never?", "want": ["using-cartographer/api/what-each-tier-promises"]}
 {"q": "descent takes one of two values, full and projected: the consent of the ancestor", "want": ["internals-contributing/kb-inheritance", "internals-contributing/kb-inheritance/descent"]}
 {"q": "descent is read only from the settings.yaml committed on the default branch of the remote", "want": ["internals-contributing/kb-inheritance", "internals-contributing/kb-inheritance/descent"]}
+{"q": "how do I change a search ranking floor of the gold?", "want": ["internals-contributing/search-gold"]}
+{"q": "what are the phrasing types of the search gold?", "want": ["internals-contributing/search-gold"]}
