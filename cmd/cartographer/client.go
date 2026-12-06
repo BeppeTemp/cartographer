@@ -91,7 +91,7 @@ func printClientUsage(w *os.File) {
 	fmt.Fprintln(w, "       cartographer client update [--check=true|false]")
 	fmt.Fprintln(w, "       cartographer client realign [--reorder]   brings the file up to date; --reorder also writes its keys in the order of the settings table")
 	fmt.Fprintln(w, "       cartographer client symlinks <provider> [--add <path>] [--remove <path>]   lists or edits the links writes may follow")
-	fmt.Fprintln(w, "       cartographer client kb <kb> [--artifacts=true|false] [--access=read|write] [--transversal=true|false]   shows or sets the KB's options on every provider")
+	fmt.Fprintln(w, "       cartographer client kb <kb> [--artifacts=true|false] [--access=read|write] [--transversal=true|false] [--trade=true|false]   shows or sets the KB's options on every provider")
 }
 
 // clientRealign is `sync`'s realignment of the client file on demand
@@ -178,6 +178,7 @@ func clientKB(dir string, cfg *clientconfig.Config, args []string) int {
 	artifacts := fs.String("artifacts", "", "Sync the KB's skills, subagents, hooks and MCP descriptors: true or false")
 	access := fs.String("access", "", "Connect the KB read-only (read) or read-write (write, the default) on every provider")
 	transversal := fs.String("transversal", "", "Give every session of a provider in workspace scope the KB's instructions and read access, wherever the folder is bound: true or false")
+	trade := fs.String("trade", "", "Declare the KB your trade: its instructions and read access reach every session of a provider in workspace scope, and its artifacts every bound folder (an unbound folder gets instructions and read access), below the folder's own KBs: true or false (exclusive with --transversal)")
 	if err := fs.Parse(flagArgs); err != nil || fs.NArg() != 0 || kb == "" {
 		printClientUsage(os.Stderr)
 		return 2
@@ -214,7 +215,26 @@ func clientKB(dir string, cfg *clientconfig.Config, args []string) int {
 		if !slices.Contains(cfg.KnownKBs, kb) {
 			fmt.Fprintf(os.Stderr, "warning: %q is not among the KBs the server last advertised; the setting is saved and applies if it is mounted\n", kb)
 		}
+		if v && cfg.KBTrade(kb) {
+			fmt.Fprintf(os.Stderr, "Error: %s is a trade KB: trade and transversal are exclusive (clear --trade first)\n", kb)
+			return 2
+		}
 		cfg.SetKBTransversal(kb, v)
+		changed = true
+	}
+	if *trade != "" {
+		v, err := strconv.ParseBool(*trade)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: invalid --trade %q (want true or false)\n", *trade)
+			return 2
+		}
+		if err := cfg.SetKBTrade(kb, v); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return 2
+		}
+		if v && !slices.Contains(cfg.KnownKBs, kb) {
+			fmt.Fprintf(os.Stderr, "warning: %q is not among the KBs the server last advertised; the setting is saved and applies if it is mounted\n", kb)
+		}
 		changed = true
 	}
 	if changed {
@@ -225,7 +245,8 @@ func clientKB(dir string, cfg *clientconfig.Config, args []string) int {
 	fmt.Printf("%-11s %t\n", "artifacts", cfg.KBArtifacts(kb))
 	fmt.Printf("%-11s %s\n", "access", cfg.KBAccess(kb))
 	fmt.Printf("%-11s %t\n", "transversal", cfg.KBTransversal(kb))
-	if cfg.KBTransversal(kb) {
+	fmt.Printf("%-11s %t\n", "trade", cfg.KBTrade(kb))
+	if cfg.KBTransversal(kb) || cfg.KBTrade(kb) {
 		printTransversalNotes(os.Stdout, cfg)
 	}
 	if changed {

@@ -31,6 +31,14 @@ type KBOption struct {
 	// a migration input and does not accept it). Read it through
 	// Config.KBTransversal and Config.TransversalKBs.
 	Transversal bool `yaml:"-"`
+	// Trade true declares the KB the person's trade: what they bring to every
+	// folder, below the place. Like a transversal KB its instructions and read
+	// access reach every session of a provider in workspace scope, and unlike
+	// one its artifacts reach every folder projection too, at the lowest rank (a
+	// KB of the place wins a name they share). Exclusive with Transversal. Only
+	// the grouped layout carries it. Read it through Config.KBTrade and
+	// Config.TradeKBs.
+	Trade bool `yaml:"-"`
 }
 
 // The two values of KBOption.Access. Absent equals KBAccessWrite.
@@ -41,7 +49,7 @@ const (
 
 // isZero reports whether the entry sets nothing, so it can be dropped.
 func (o KBOption) isZero() bool {
-	return o.Artifacts == nil && (o.Access == "" || o.Access == KBAccessWrite) && !o.Transversal
+	return o.Artifacts == nil && (o.Access == "" || o.Access == KBAccessWrite) && !o.Transversal && !o.Trade
 }
 
 // KBArtifacts reports whether kb's artifacts are synced. False only for an
@@ -114,6 +122,57 @@ func (c *Config) SetKBTransversal(kb string, on bool) {
 	c.setKBOption(kb, o)
 }
 
+// KBTrade reports whether kb is declared a trade KB (see KBOption.Trade).
+func (c *Config) KBTrade(kb string) bool {
+	if c == nil || kb == "" {
+		return false
+	}
+	return c.KBOptions[kb].Trade
+}
+
+// SetKBTrade sets kb's trade flag; off removes it like SetKBTransversal. It
+// refuses a KB that is transversal: the two are exclusive.
+func (c *Config) SetKBTrade(kb string, on bool) error {
+	o := c.KBOptions[kb]
+	if on && o.Transversal {
+		return fmt.Errorf("clientconfig: %s is transversal: trade and transversal are exclusive (clear one first)", kb)
+	}
+	o.Trade = on
+	c.setKBOption(kb, o)
+	return nil
+}
+
+// DeclaredTradeKBs is the trade KBs provider declares, sorted, whatever the
+// server mounts or holds; empty outside workspace scope.
+func (c *Config) DeclaredTradeKBs(provider string) []string {
+	if c == nil || c.WorkspaceScope(provider) != ScopeWorkspace {
+		return nil
+	}
+	var flagged []string
+	for kb, o := range c.KBOptions {
+		if kb != "" && o.Trade {
+			flagged = append(flagged, kb)
+		}
+	}
+	sort.Strings(flagged)
+	return flagged
+}
+
+// TradeKBs is DeclaredTradeKBs restricted to the KBs the server mounts and
+// this run does not hold, as TransversalKBs does.
+func (c *Config) TradeKBs(provider string) []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, kb := range RoutedBinding(c.KnownKBs, c.DeclaredTradeKBs(provider)) {
+		if !containsString(c.HeldKBs, kb) {
+			out = append(out, kb)
+		}
+	}
+	return out
+}
+
 // TransversalKBs returns the transversal KBs provider gets, sorted and
 // deduplicated: none unless provider is in workspace scope (in provider scope
 // the global catalogue already reaches every session, and providers.<p>.kbs is
@@ -145,7 +204,9 @@ func (c *Config) DeclaredTransversalKBs(provider string) []string {
 	}
 	var flagged []string
 	for kb, o := range c.KBOptions {
-		if kb != "" && o.Transversal {
+		// A trade KB reaches every session the way a transversal one does (its
+		// instructions, its read access, its hold), and its artifacts too.
+		if kb != "" && (o.Transversal || o.Trade) {
 			flagged = append(flagged, kb)
 		}
 	}
@@ -226,6 +287,9 @@ func (c *Config) validateKBOptions(path string) error {
 	for _, k := range names {
 		if k == "" {
 			return fmt.Errorf("clientconfig: %s: knowledge_bases has an entry with an empty KB name", path)
+		}
+		if c.KBOptions[k].Trade && c.KBOptions[k].Transversal {
+			return fmt.Errorf("clientconfig: %s: knowledge_bases.%s sets both trade and transversal: they are exclusive, keep one", path, k)
 		}
 		if a := c.KBOptions[k].Access; a != "" && a != KBAccessRead && a != KBAccessWrite {
 			return fmt.Errorf("clientconfig: %s: knowledge_bases.%s.access %q is not valid: the values are %q and %q (remove the key for %q)", path, k, a, KBAccessRead, KBAccessWrite, KBAccessWrite)

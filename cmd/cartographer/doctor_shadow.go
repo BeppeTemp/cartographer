@@ -28,8 +28,16 @@ func checkWorkspaceShadows(cfg *clientconfig.Config, providers []string, cands c
 	var out []doctorFinding
 	for _, provider := range providers {
 		var arts []contract.Artifact
-		for _, a := range cands.forProvider(cfg, provider) {
-			if (a.Kind == "agent" || a.Kind == "skill") && strings.HasPrefix(a.Source, "kb:") {
+		trade := cfg.TradeKBs(provider)
+		// A trade KB's artifacts reach every bound folder (tradeFor): they shadow
+		// a tracked file there like a bound KB's.
+		// A KB can come by both sets (a trade KB the provider is also bound to): one
+		// finding per KB and artifact.
+		seen := map[string]bool{}
+		for _, a := range append(cands.forProvider(cfg, provider), cands.forKBs(trade)...) {
+			id := a.Source + "\x00" + a.Kind + "\x00" + a.Name
+			if (a.Kind == "agent" || a.Kind == "skill") && strings.HasPrefix(a.Source, "kb:") && !seen[id] {
+				seen[id] = true
 				arts = append(arts, a)
 			}
 		}
@@ -49,7 +57,7 @@ func checkWorkspaceShadows(cfg *clientconfig.Config, providers []string, cands c
 			}
 			for _, a := range dropUnmarkedInherited(arts, inherited) {
 				// In workspace scope the folder gets only the KBs bound to it.
-				if cfg.WorkspaceScope(provider) == clientconfig.ScopeWorkspace && !slices.Contains(w.KBs, strings.TrimPrefix(a.Source, "kb:")) {
+				if cfg.WorkspaceScope(provider) == clientconfig.ScopeWorkspace && !slices.Contains(w.KBs, strings.TrimPrefix(a.Source, "kb:")) && !slices.Contains(trade, strings.TrimPrefix(a.Source, "kb:")) {
 					continue
 				}
 				dest := provisioning.ProjectDestination(a.Kind, a.Name, configurator.Provider(provider))

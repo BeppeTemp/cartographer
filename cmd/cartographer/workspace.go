@@ -92,6 +92,10 @@ type syncProjection struct {
 	// sentence a collision involving it ends with: where it comes from and the
 	// command that opts out. Its keys are the projection's lineage KBs.
 	LineageHints map[string]string
+	// TradeKBs are the trade KBs of the projection's provider
+	// (Config.TradeKBs): their artifacts reach this folder projection at the
+	// lowest rank. Empty for a projection that is not a folder's.
+	TradeKBs []string
 }
 
 // ownKBs is the KB list a printed `workspace bind` command names: OwnKBs when
@@ -216,6 +220,7 @@ func projectionsFor(cfg *clientconfig.Config, provider, clientBaseDir string) ([
 			Derived:   w.Derived,
 
 			LineageHints: workspaceLineageHints(provider, w),
+			TradeKBs:     cfg.TradeKBs(provider),
 		}
 		if unreadable != "" {
 			// Nothing in it can be read: no git, no worktree listing. Its
@@ -279,6 +284,46 @@ func dropUnmarkedInherited(arts []contract.Artifact, inherited []string) []contr
 		out = append(out, a)
 	}
 	return out
+}
+
+// tradeFor is what the trade KBs of the projection's provider add to a folder
+// projection: everything of theirs but the instructions (those reach the
+// user-level block, as a transversal KB's do), for every folder, at the lowest
+// rank (precedenceFor). A trade KB the folder is bound to by hand is already in
+// it whole.
+func (cs candidateSet) tradeFor(p syncProjection) []contract.Artifact {
+	var out []contract.Artifact
+	for _, kb := range p.TradeKBs {
+		if slices.Contains(p.KBs, kb) {
+			continue
+		}
+		for _, a := range cs.forKBs([]string{kb}) {
+			if a.Source == "kb:"+kb && a.Kind != "instructions" {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
+// precedenceFor is precedence() with the trade axis: every KB of the place (a
+// KB the projection is bound to) wins over every trade KB, so a name or a
+// directive they share is the place's and the trade KB is never refused for it.
+func (cs candidateSet) precedenceFor(p syncProjection) provisioning.Precedence {
+	prec := cs.precedence()
+	if len(p.TradeKBs) == 0 {
+		return prec
+	}
+	parents := make(map[string][]string, len(p.TradeKBs))
+	for _, t := range p.TradeKBs {
+		parents[t] = nil
+	}
+	for _, k := range p.KBs {
+		if _, isTrade := parents[k]; !isTrade {
+			prec = append(prec, provisioning.Chain{Self: k, Parents: parents})
+		}
+	}
+	return prec
 }
 
 // unreadableMarks names the skills of an inherited KB dropped because their
@@ -393,6 +438,7 @@ func (cs candidateSet) forProjectionAll(cfg *clientconfig.Config, p syncProjecti
 			out = append(out, a)
 		}
 	}
+	out = append(out, cs.tradeFor(p)...)
 	out = dropKBArtifacts(cfg, out)
 	return append(out, cs.projectedFor(cfg, p.KBs)...)
 }
@@ -1376,7 +1422,7 @@ func buildProjectionManifests(st syncStreams, cfg *clientconfig.Config, projecti
 			pi.KBs = slices.DeleteFunc(slices.Clone(p.KBs), func(k string) bool { return slices.Contains(p.lineageKBs(), k) })
 		}
 		var shadowedHere []provisioning.Shadowed
-		merged, err := mergeAcrossPlugins(arts, cs.precedence(), report, func(s provisioning.Shadowed) { shadowedHere = append(shadowedHere, s) })
+		merged, err := mergeAcrossPlugins(arts, cs.precedenceFor(p), report, func(s provisioning.Shadowed) { shadowedHere = append(shadowedHere, s) })
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("%s: %w%s", p.Label(), err, lineageCollisionHint(p, err))
 		}

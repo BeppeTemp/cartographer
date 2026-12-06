@@ -44,3 +44,6 @@ A directive of a brief KB (no `block: full`) is not compared: its curated text i
 
 A KB the projection holds only by lineage brings the skills marked `inherit: true` and no other; one bound by hand is never inherited and brings all of them. After verification the `Skills:` line of each inherited region lists the names that stayed, and the inherited regions of one block share the names `provisioning.InheritedSkillNamesMax` allows, the rest counted as `+N more (kb_guide)` on the region that ran out. However many levels there are, the cost is that one cap.
 
+## The trade axis
+
+`knowledge_bases.<kb>.trade: true` (`cartographer client kb <kb> --trade=true`) declares a KB the person's trade, exclusive with `transversal`. In workspace scope its instructions reach the user-level block, it is read-only in every session, and a server that cannot mount it holds it, all as for a transversal KB (D2410). Its other artifacts also reach every folder a sync projects into (a bound workspace or one of its worktrees; an unbound folder gets its instructions and read access, not its artifacts), below the folder's own KBs: a skill name or a directive it shares with a KB of the place is the place's, and it is never refused for it.

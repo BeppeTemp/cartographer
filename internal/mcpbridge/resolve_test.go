@@ -556,3 +556,37 @@ func TestTransversalNotInLineage(t *testing.T) {
 		t.Errorf("a lineage KB must keep the folder's access: %+v", s)
 	}
 }
+
+// AC-kb-inheritance-21: a trade KB reaches an unbound folder read-only, as a
+// transversal one does; the two are exclusive.
+func TestTradeReadScope(t *testing.T) {
+	root := mkdir(t, t.TempDir())
+	cfg := transversalConfig(t)
+	cfg.SetKBTransversal("kb-a", false)
+	if err := cfg.SetKBTrade("kb-a", true); err != nil {
+		t.Fatal(err)
+	}
+	bind(t, cfg, root, "kb-b")
+	s := Resolve(cfg, "claude", root)
+	if !reflect.DeepEqual(s.KBs, []string{"kb-a", "kb-b"}) || !reflect.DeepEqual(s.ReadOnlyKBs, []string{"kb-a"}) {
+		t.Fatalf("a trade KB is read-only in a bound folder it is not bound to: %+v", s)
+	}
+	// An unbound folder of a workspace-scope provider with an explicit binding
+	// reaches it too, read-only.
+	cfg.Clients = map[string]clientconfig.ClientBinding{"claude": {KBs: []string{"kb-b", "kb-c"}, KBsSet: true}}
+	cfg.UnboundModes = map[string]string{"default": "write"}
+	if got := Resolve(cfg, "claude", t.TempDir()).Query(); got != "kbs=kb-a,kb-b,kb-c&readonly=kb-a" {
+		t.Errorf("unbound folder, write mode: query = %q", got)
+	}
+	cfg.UnboundModes = nil
+	if got := Resolve(cfg, "claude", t.TempDir()).Query(); got != "kbs=kb-a,kb-b,kb-c&access=read" {
+		t.Errorf("unbound folder, read mode: query = %q", got)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, clientconfig.FileName), []byte("server_url: http://127.0.0.1:39273/mcp\nknowledge_bases:\n  kb-a:\n    trade: true\n    transversal: true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := clientconfig.Load(dir); err == nil || !strings.Contains(err.Error(), "exclusive") {
+		t.Fatalf("trade with transversal on one KB is a load error: %v", err)
+	}
+}

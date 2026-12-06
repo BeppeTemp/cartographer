@@ -174,3 +174,23 @@ func TestCheckWorkspaceShadowsLineagePerWorkspace(t *testing.T) {
 		t.Fatalf("only the workspace that binds kb-a by hand shadows: %+v", got)
 	}
 }
+
+// A trade KB's skill reaches every bound folder, so it shadows a tracked file
+// there though the folder is not bound to the KB.
+func TestCheckWorkspaceShadowsTradeKB(t *testing.T) {
+	ws := shadowRepo(t, []string{".claude/skills/review-mr/SKILL.md"}, nil)
+	cfg, cs := shadowFixture(map[string][]string{"claude": {ws}}, kbArt("skill", "review-mr"))
+	cfg.KnownKBs = []string{"kb-a", "kb-t"}
+	cs.Named["kb-t"] = []contract.Artifact{{Kind: "skill", Name: "review-mr", Source: "kb:kb-t"}}
+	cs.Named["kb-a"] = nil
+	if err := cfg.SetWorkspaceScope("claude", clientconfig.ScopeWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.SetKBTrade("kb-t", true); err != nil {
+		t.Fatal(err)
+	}
+	got := checkWorkspaceShadows(cfg, []string{"claude"}, cs)
+	if len(got) != 1 || !strings.Contains(got[0].Message, "kb-t") {
+		t.Fatalf("the trade KB's skill must shadow the tracked file: %+v", got)
+	}
+}
