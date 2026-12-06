@@ -19,41 +19,94 @@ type KBPush struct {
 	Remedy          string `json:"remedy,omitempty"`
 }
 
-// pushHealthTTL is how long a KB's push state is reused: /health is polled by
-// the tray and status, and each reading runs git subprocesses.
+// pushHealthTTL is the refresh period of the push states: /health is polled by
+// the tray and status, and each reading runs git subprocesses, so a background
+// refresher reads them (D2595) and /health only reports the
+// last value.
 const pushHealthTTL = 15 * time.Second
+
+// pushHealthWorkers bounds the git readings the refresher runs at once.
+const pushHealthWorkers = 4
 
 type pushHealthEntry struct {
 	at  time.Time
 	val *KBPush
 }
 
-// pushHealthCache memoises pushHealthFor per KB name. The value does not
-// depend on the caller, so the scope check stays outside it.
+// pushHealthCache holds pushHealthFor per KB name, filled by the refresher.
+// The value does not depend on the caller, so the scope check stays outside it.
 type pushHealthCache struct {
 	mu      sync.Mutex
-	ttl     time.Duration // 0 means pushHealthTTL
+	ttl     time.Duration // the refresh period; 0 means pushHealthTTL
 	entries map[string]pushHealthEntry
 	reads   int // readings that reached git, for the cache test
 }
 
-func (c *pushHealthCache) get(name string, k *kb.KB, now time.Time) *KBPush {
-	ttl := c.ttl
-	if ttl == 0 {
-		ttl = pushHealthTTL
-	}
+// peek returns the last value stored for name, nil when none was filled yet or
+// nothing is worth showing. It never runs git.
+func (c *pushHealthCache) peek(name string) *KBPush {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e, ok := c.entries[name]; ok && now.Sub(e.at) < ttl && !now.Before(e.at) {
-		return e.val
-	}
-	c.reads++
+	return c.entries[name].val
+}
+
+// refresh reads k's push state and stores it. TRAP: git runs outside the lock,
+// or every /health would wait for the slowest KB.
+func (c *pushHealthCache) refresh(name string, k *kb.KB, now time.Time) {
 	val := pushHealthFor(k, now)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reads++
 	if c.entries == nil {
 		c.entries = map[string]pushHealthEntry{}
 	}
 	c.entries[name] = pushHealthEntry{at: now, val: val}
-	return val
+}
+
+// refreshPushHealth reads the push state of every mounted KB with at most
+// pushHealthWorkers readings at once, and returns when all are stored or ctx
+// ends.
+func (m *MultiKBServer) refreshPushHealth(ctx context.Context) {
+	sem := make(chan struct{}, pushHealthWorkers)
+	var wg sync.WaitGroup
+	for name, srv := range m.servers {
+		if srv.kbRef == nil {
+			continue
+		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			return
+		}
+		wg.Add(1)
+		go func(name string, k *kb.KB) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			m.pushHealth.refresh(name, k, time.Now())
+		}(name, srv.kbRef)
+	}
+	wg.Wait()
+}
+
+// StartPushHealthRefresher fills the push state /health reports, at once and
+// then one period after each pass ends, until ctx ends. Call it after the KBs
+// are mounted; /health shows no push state before the first pass stores it.
+func (m *MultiKBServer) StartPushHealthRefresher(ctx context.Context) {
+	period := m.pushHealth.ttl
+	if period == 0 {
+		period = pushHealthTTL
+	}
+	go func() {
+		for {
+			m.refreshPushHealth(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(period):
+			}
+		}
+	}()
 }
 
 // pushHealthVisible is the scope rule: sync_status, which reports the same

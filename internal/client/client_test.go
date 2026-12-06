@@ -1057,3 +1057,32 @@ func TestSurveyorHeaderOnToolsCallOnly(t *testing.T) {
 		t.Fatalf("headers:\n%s\nwant:\n%s", strings.Join(got, "\n"), want)
 	}
 }
+
+// TestHealth_AuthenticatedRequestOutlivesTheProbeTimeout (#2572): the timeout
+// of Health bounds the anonymous probe only; a server that answers the token
+// request later than that still answers.
+func TestHealth_AuthenticatedRequestOutlivesTheProbeTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			time.Sleep(300 * time.Millisecond)
+		}
+		w.Write([]byte(`{"status":"ok","version":"v1","kbs":[{"name":"kb-a"}]}`))
+	}))
+	defer srv.Close()
+	c := client.New(srv.URL, "sekret")
+	c.HTTP.Timeout = 5 * time.Second
+	h, err := c.Health(100 * time.Millisecond)
+	if err != nil || h.KBs == nil {
+		t.Fatalf("a slow authenticated answer failed: %+v, %v", h, err)
+	}
+	// The anonymous probe still keeps the short timeout.
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+	}))
+	defer slow.Close()
+	c = client.New(slow.URL, "sekret")
+	c.HTTP.Timeout = 5 * time.Second
+	if _, err := c.Health(50 * time.Millisecond); err == nil {
+		t.Fatal("the anonymous probe waited past its timeout")
+	}
+}

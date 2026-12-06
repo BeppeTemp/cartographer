@@ -978,6 +978,9 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		// in the background (D2077).
 		multi.WarmUI()
 
+		// /health reports the push state of each KB from memory; this fills it.
+		multi.StartPushHealthRefresher(repairCtx)
+
 		// The read-only Atlas UI (D227). Mounted only in HTTP mode and only when
 		// enabled: with web.enabled off, /ui/ and /api/ui/v1 are not routed at all
 		// and the HTTP surface is byte-identical to what it was before the UI.
