@@ -1,9 +1,6 @@
 package mcpserver
 
 import (
-	"fmt"
-	"os"
-
 	"github.com/BeppeTemp/cartographer/internal/kb"
 )
 
@@ -36,42 +33,8 @@ type lineagePlan struct {
 // no relation: the relations are a whole-KB file and relationViewFor does not
 // check it (only the findings do).
 func lineageFor(ctx requestContext, k *kb.KB) (lineagePlan, error) {
-	self := k.MountName()
-	if self == "" {
-		self = k.AuthName
-	}
-	plan := lineagePlan{Searched: []string{self}, OutOfScope: []string{}}
-	if !WholeVisible(ctx, k, false) {
-		return plan, nil
-	}
-	ancestors, err := kb.Lineage(kb.RelationEnv{
-		Mounts:   k.Mounts(),
-		Readable: func(n string) bool { return kbRosterVisible(ctx, n) },
-	}, k)
-	if err != nil {
-		// The cause stays in the log, as for the other readers of relations.
-		fmt.Fprintf(os.Stderr, "cartographer: lineage of %q: %v\n", self, err)
-		plan.Unavailable = true
-		return plan, nil
-	}
-	set := routedSetFrom(ctx)
-	m := k.Mounts()
-	for _, a := range ancestors {
-		if set != nil && !containsString(set, a.Name) {
-			plan.OutOfScope = append(plan.OutOfScope, a.Name)
-			continue
-		}
-		t, ok := m.Lookup(a.Name)
-		if !ok || searchStateFor(t) == nil {
-			continue // not mounted here, or never registered: absent
-		}
-		if len(plan.Searched) >= lineageSearchMaxKBs {
-			// Past the cap: left out and flagged, but the walk goes on so that
-			// out_of_scope does not depend on where the cap falls.
-			plan.Truncated = true
-			continue
-		}
-		plan.Searched = append(plan.Searched, a.Name)
-	}
-	return plan, nil
+	c := ancestorsReach(ctx, k)
+	// The walk goes on past the cap so that out_of_scope does not depend on
+	// where the cap falls: the cap only trims Searched.
+	return planFrom(reachSelf(k), c.KBs, c.OutOfScope, c.Unavailable), nil
 }
