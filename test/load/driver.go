@@ -177,3 +177,33 @@ func (c *Client) Search(ctx context.Context, kb, query string) (Reply, error) {
 func (c *Client) ConceptRead(ctx context.Context, kb, id string) (Reply, error) {
 	return c.CallTool(ctx, "concept_read", map[string]any{"kb": kb, "id": id})
 }
+
+// Health times one GET /health, anonymous or with the bearer token (the token
+// path is the slow one: it computes the capabilities of every KB).
+func (c *Client) Health(ctx context.Context, withToken bool) (time.Duration, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+"/health", nil)
+	if err != nil {
+		return 0, err
+	}
+	if withToken && c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	hc := c.HTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 10 * time.Minute}
+	}
+	t0 := time.Now()
+	resp, err := hc.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+		return 0, err
+	}
+	d := time.Since(t0)
+	if resp.StatusCode != http.StatusOK {
+		return d, fmt.Errorf("/health: HTTP %d", resp.StatusCode)
+	}
+	return d, nil
+}
