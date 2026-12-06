@@ -29,6 +29,13 @@ type Relation struct {
 // relationsKey is the settings.yaml key that carries the relations.
 const relationsKey = "depends_on"
 
+// containsKey is the settings.yaml key a parent KB lists the KBs it groups in.
+// It has the item shape and the validation of depends_on, and it is a grouping
+// only: nothing is fetched, bound or inherited because of it, so it must never
+// enter the binding path (sync_pull's relations, the closure of
+// ResolveRelations).
+const containsKey = "contains"
+
 // mountNameRe is the rule for a KB mount name. config.ValidateKBName is the
 // original; this package cannot import config, and a config test pins the two
 // together (TestValidMountNameMatchesConfig).
@@ -65,26 +72,27 @@ func NormalizeDeclaredRemote(raw string) (string, error) {
 	return string(norm), nil
 }
 
-// parseRelations checks the value of `depends_on` item by item, so one typo
-// does not drop every dependency: the well-formed items are returned, each bad
-// one is a SettingsMalformed keyed depends_on[<i>]. ok is false when the value
-// is not a list at all (the key is then left out whole, with one finding).
-func parseRelations(v *yaml.Node) (rels []Relation, bad []SettingsMalformed, ok bool) {
+// parseRelations checks the value of `depends_on` (or `contains`, key says
+// which) item by item, so one typo does not drop every item: the well-formed
+// items are returned, each bad one is a SettingsMalformed keyed <key>[<i>]. ok
+// is false when the value is not a list at all (the key is then left out whole,
+// with one finding).
+func parseRelations(key string, v *yaml.Node) (rels []Relation, bad []SettingsMalformed, ok bool) {
 	if v.Kind == yaml.ScalarNode && v.Tag == "!!null" {
-		return nil, nil, true // `depends_on:` with no value declares none
+		return nil, nil, true // `<key>:` with no value declares none
 	}
 	if v.Kind != yaml.SequenceNode {
-		return nil, []SettingsMalformed{{Key: relationsKey, Reason: "must be a list of {name, remote} items"}}, false
+		return nil, []SettingsMalformed{{Key: key, Reason: "must be a list of {name, remote} items"}}, false
 	}
 	seen := map[string]bool{}
 	for i, item := range v.Content {
-		key := fmt.Sprintf("%s[%d]", relationsKey, i)
+		itemKey := fmt.Sprintf("%s[%d]", key, i)
 		r, reason := parseRelationItem(item)
 		if reason == "" && seen[r.Name] {
 			reason = fmt.Sprintf("%q declared twice", r.Name)
 		}
 		if reason != "" {
-			bad = append(bad, SettingsMalformed{Key: key, Reason: reason + "; the item is ignored"})
+			bad = append(bad, SettingsMalformed{Key: itemKey, Reason: reason + "; the item is ignored"})
 			continue
 		}
 		seen[r.Name] = true
@@ -134,33 +142,51 @@ func parseRelationItem(item *yaml.Node) (Relation, string) {
 // KB.Relations, which looks at the default branch only.
 func (s Settings) Relations() []Relation { return append([]Relation(nil), s.relations...) }
 
+// Contained is Relations for `contains`: the working copy's well-formed items,
+// for display; KB.Contains is the reader consumers use.
+func (s Settings) Contained() []Relation { return append([]Relation(nil), s.contained...) }
+
 // RelationsAt reads `depends_on` as committed on ref. Like `branch` (D903), the
 // working copy is not read, so a working branch cannot widen a binding. An
 // absent file or key is none; a git failure is an error, never "none"; a file
 // that does not parse, or a malformed item, yields the well-formed items (the
 // finding is reported by settings_findings).
 func (k *KB) RelationsAt(ref string) ([]Relation, error) {
-	rels, _, err := k.relationsAndFindingsAt(ref)
-	return rels, err
+	r, err := k.relationsReadAt(ref)
+	return r.rels, err
 }
 
-// relationsAndFindingsAt is RelationsAt that also returns the findings of the
-// depends_on items it left out, worded as settings_findings prints them: they
-// come from the same read as the relations, not from the working copy (#2465).
-func (k *KB) relationsAndFindingsAt(ref string) ([]Relation, []string, error) {
+// ContainsAt is RelationsAt for `contains`: the items committed on ref, from the
+// same read, with the same errors.
+func (k *KB) ContainsAt(ref string) ([]Relation, error) {
+	r, err := k.relationsReadAt(ref)
+	return r.contained, err
+}
+
+// relationsRead is what one read of settings.yaml on a ref yields: the items of
+// depends_on and of contains, and the findings of the items it left out of
+// either, worded as settings_findings prints them.
+type relationsRead struct {
+	rels, contained []Relation
+	findings        []string
+}
+
+// relationsReadAt reads depends_on and contains in one git read; the findings
+// come from the same read as the items, not from the working copy (#2465).
+func (k *KB) relationsReadAt(ref string) (relationsRead, error) {
 	relationsGitReads.Add(1)
 	text, exists, err := gitx.ShowFileIfExists(k.Root, ref, SettingsFile)
 	if err != nil {
 		// The raw git output can carry absolute server paths: it goes to the log only.
 		fmt.Fprintf(os.Stderr, "cartographer: read %s on %s: %v\n", SettingsFile, ref, err)
-		return nil, nil, fmt.Errorf("could not read %s on %s: git did not answer (details in the server log)", SettingsFile, ref)
+		return relationsRead{}, fmt.Errorf("could not read %s on %s: git did not answer (details in the server log)", SettingsFile, ref)
 	}
 	if !exists {
-		return nil, nil, nil
+		return relationsRead{}, nil
 	}
 	s, bad, perr := ParseSettings([]byte(text))
 	if perr != nil {
-		return nil, nil, nil
+		return relationsRead{}, nil
 	}
 	var findings []string
 	for _, m := range bad {
@@ -168,24 +194,31 @@ func (k *KB) relationsAndFindingsAt(ref string) ([]Relation, []string, error) {
 			findings = append(findings, f)
 		}
 	}
-	return s.Relations(), findings, nil
+	return relationsRead{rels: s.Relations(), contained: s.Contained(), findings: findings}, nil
 }
 
-// isRelationsFinding reports whether a settings finding is about depends_on:
-// SettingsMalformed.String starts it with the key, bare or indexed.
+// isRelationsFinding reports whether a settings finding is about depends_on or
+// contains: SettingsMalformed.String starts it with the key, bare or indexed.
+// Both keys are read from the default branch and only for display and grouping:
+// contains must never enter the binding path.
 func isRelationsFinding(f string) bool {
-	return strings.HasPrefix(f, relationsKey+":") || strings.HasPrefix(f, relationsKey+"[")
+	for _, key := range []string{relationsKey, containsKey} {
+		if strings.HasPrefix(f, key+":") || strings.HasPrefix(f, key+"[") {
+			return true
+		}
+	}
+	return false
 }
 
 // SettingsFindings is SettingsInfo().Findings for kb_status, with the findings
-// of depends_on taken from the read Relations memoizes (the remote's default
-// branch) in place of the working copy's: a malformed item committed there is
+// of depends_on and contains taken from the read Relations memoizes (the
+// remote's default branch) in place of the working copy's: a malformed item committed there is
 // reported as soon as the relations see the commit, without a restart (#2465).
 // While that read fails (before the first sync, git not answering) the working
 // copy's depends_on findings are kept.
 func (k *KB) SettingsFindings() []string {
 	wc := k.SettingsInfo().Findings
-	_, relFindings, err := k.relationsMemoized()
+	r, err := k.relationsMemoized()
 	if err != nil {
 		return wc
 	}
@@ -195,7 +228,7 @@ func (k *KB) SettingsFindings() []string {
 			out = append(out, f)
 		}
 	}
-	return append(out, relFindings...)
+	return append(out, r.findings...)
 }
 
 // relationsMaxAge is how long Relations and NormalizedOrigin answer from memory
@@ -214,10 +247,9 @@ func RelationsGitReads() int64 { return relationsGitReads.Load() }
 type relationsMemo struct {
 	mu sync.Mutex
 	// relations
-	ref       string // ref the memo was read on
-	sha       string // its commit
-	rels      []Relation
-	findings  []string // the depends_on findings of the same read
+	ref       string        // ref the memo was read on
+	sha       string        // its commit
+	read      relationsRead // depends_on, contains and the findings of the same read
 	have      bool
 	checkedAt time.Time // last time ref/sha were confirmed
 	// origin
@@ -277,42 +309,60 @@ func (k *KB) relationsRef() (string, error) {
 // on the ref's commit: within relationsMaxAge it is an in-memory read, after
 // it one rev-parse confirms the commit did not move. An error is never kept.
 func (k *KB) Relations() ([]Relation, error) {
-	rels, _, err := k.relationsMemoized()
-	return rels, err
+	r, err := k.relationsMemoized()
+	return r.rels, err
 }
 
-// relationsMemoized is Relations with the depends_on findings of the same read.
-func (k *KB) relationsMemoized() ([]Relation, []string, error) {
+// Contains returns the KBs this KB declares in `contains`, as committed on the
+// remote's default branch: the same ref rules, errors and memoized read as
+// Relations (one git read serves both). A git failure, or a default branch not
+// known yet (ErrRelationsRefUnknown), is an error, never none.
+func (k *KB) Contains() ([]Relation, error) {
+	r, err := k.relationsMemoized()
+	return r.contained, err
+}
+
+// copy returns r with its slices copied, so a caller cannot write the memo.
+func (r relationsRead) copy() relationsRead {
+	return relationsRead{
+		rels:      append([]Relation(nil), r.rels...),
+		contained: append([]Relation(nil), r.contained...),
+		findings:  append([]string(nil), r.findings...),
+	}
+}
+
+// relationsMemoized is the memoized read of depends_on, contains and their findings.
+func (k *KB) relationsMemoized() (relationsRead, error) {
 	m := &k.relMemo
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
 	if m.have && now.Sub(m.checkedAt) < relationsMaxAge {
-		return append([]Relation(nil), m.rels...), append([]string(nil), m.findings...), nil
+		return m.read.copy(), nil
 	}
 	ref, err := k.relationsRef()
 	if err != nil {
 		m.have = false
-		return nil, nil, err
+		return relationsRead{}, err
 	}
 	relationsGitReads.Add(1)
 	sha, err := gitx.HeadSHAAt(k.Root, ref)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: resolve %s: %v\n", ref, err)
 		m.have = false
-		return nil, nil, fmt.Errorf("could not read %s on %s: git did not answer (details in the server log)", SettingsFile, ref)
+		return relationsRead{}, fmt.Errorf("could not read %s on %s: git did not answer (details in the server log)", SettingsFile, ref)
 	}
 	if m.have && m.ref == ref && m.sha == sha {
 		m.checkedAt = now
-		return append([]Relation(nil), m.rels...), append([]string(nil), m.findings...), nil
+		return m.read.copy(), nil
 	}
-	rels, findings, err := k.relationsAndFindingsAt(sha)
+	read, err := k.relationsReadAt(sha)
 	if err != nil {
 		m.have = false
-		return nil, nil, err
+		return relationsRead{}, err
 	}
-	m.have, m.rels, m.findings, m.ref, m.sha, m.checkedAt = true, rels, findings, ref, sha, now
-	return append([]Relation(nil), rels...), append([]string(nil), findings...), nil
+	m.have, m.read, m.ref, m.sha, m.checkedAt = true, read, ref, sha, now
+	return read.copy(), nil
 }
 
 // NormalizedOrigin is NormalizedOriginErr for a display: a failure to read the
