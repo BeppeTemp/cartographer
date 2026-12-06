@@ -216,6 +216,25 @@ type GuideKB struct {
 	// first-line `preamble: none` opt-out (see KBCuratedInstructions).
 	Curated      string
 	SkipPreamble bool
+	// Inherited are the KBs this one depends on that the caller receives
+	// something of (kb-inheritance): a readable one as a pointer to its own
+	// guide, a projected one with its rules.
+	Inherited []InheritedGuide
+}
+
+// InheritedGuide is one ancestor in a KB's guide.
+type InheritedGuide struct {
+	Name string
+	// Projected is true for an ancestor the caller cannot read, whose rules
+	// (Curated) the guide carries; false for a readable one, named only.
+	Projected bool
+	Curated   string
+	// Locked is the ancestor's `rules: locked`.
+	Locked bool
+	// Served is true when the connection serves the ancestor, so `kb_guide`
+	// with its `kb` answers; a readable ancestor the connection does not serve
+	// is named only.
+	Served bool
 }
 
 // GuideOptions shapes the guide of one connection.
@@ -287,7 +306,48 @@ func RenderGuide(kbs []GuideKB, opts GuideOptions) string {
 		sb.WriteString(k.Curated)
 		sb.WriteString("\n")
 	}
+	for _, k := range kbs {
+		writeInherited(&sb, k, opts.Routed)
+	}
 	return sb.String()
+}
+
+// writeInherited renders the ancestors of k after its own rules: the locked
+// ones first, then the nearest in the order given (the chain's). A readable
+// ancestor is a line pointing to its guide; a projected one brings its rules,
+// attributed, since the caller can read nothing of it.
+func writeInherited(sb *strings.Builder, k GuideKB, routed bool) {
+	if len(k.Inherited) == 0 {
+		return
+	}
+	ordered := make([]InheritedGuide, 0, len(k.Inherited))
+	for _, locked := range []bool{true, false} {
+		for _, a := range k.Inherited {
+			if a.Locked == locked {
+				ordered = append(ordered, a)
+			}
+		}
+	}
+	for _, a := range ordered {
+		if !a.Projected {
+			if routed && a.Served {
+				fmt.Fprintf(sb, "\nThe %q KB, which %q depends on, has rules of its own: read them with `kb_guide` `kb: %s`.\n", a.Name, k.Name, a.Name)
+			} else {
+				fmt.Fprintf(sb, "\nThe %q KB, which %q depends on, has rules of its own.\n", a.Name, k.Name)
+			}
+			continue
+		}
+		if a.Curated == "" {
+			continue
+		}
+		hold := "where they conflict with %q's own, the nearer KB wins"
+		if a.Locked {
+			hold = "they are locked: none of their keyed directives can be overridden, and where they conflict with %q's own prose, they hold"
+		}
+		fmt.Fprintf(sb, "\nThe following directives are the %q KB's, which %q depends on and you cannot read; "+hold+".\n\n", a.Name, k.Name, k.Name)
+		sb.WriteString(a.Curated)
+		sb.WriteString("\n")
+	}
 }
 
 // crossLinkBullet is the guide line on cross-KB links, rendered when the

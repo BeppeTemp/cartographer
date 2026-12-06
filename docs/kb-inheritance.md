@@ -35,3 +35,8 @@ An instructions file git tracks (D2400) takes no region of a lineage KB, locked 
 A line is removed only where the winner's value stays: when a lineage KB wins a key against a hand-bound KB and its region is withheld from a tracked file, the hand-bound KB's line stays unless another winner's region is in the file (one drop is recorded per loser and winner).
 
 A locked KB's region comes first in the block, ahead of unrelated bound KBs, then each bound KB follows its ancestors'.
+
+## The guide
+
+`initialize` and `kb_guide` carry what a KB inherits to a connection that has no managed block (`GuideKB` reads `chainFor`, the one chain every surface uses). After the KB's own rules, an ancestor the caller reads is one line (with `kb_guide` `kb: <name>` on a routed connection), and an ancestor it cannot read but that projects is its curated `instructions.md` behind a sentence naming it, the KB that depends on it and that the caller cannot read it, locked ones first. An unreadable ancestor that does not project is not in the chain, so the guide is byte-identical to its absence; a chain that cannot be read adds nothing and never fails a handshake.
+
