@@ -579,6 +579,10 @@ Two properties are load-bearing:
   (which reads further ranked pages when hidden candidates would leave a page
   short) and in the vector store. A caller therefore cannot infer hidden
   concepts from short pages or shifted pagination.
+- **No score for a partial reader.** A caller that does not read the whole KB
+  gets no `score` on `search` hits or `similar` advice (the field is absent,
+  not zero); its results come in ranking order
+  ([D2567](decisions/D2567-search-score-narrowed.md)).
 - **Collections have no type.** Whether a map or journal is listed at all
   (`map_list`, `atlas_overview`, the UI's KB list and overview) is decided by
   the `maps`/`journals` selectors alone; the `types` selector applies to the

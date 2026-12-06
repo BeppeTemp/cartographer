@@ -269,7 +269,8 @@ func TestSearchRelated_NarrowedEquivalence(t *testing.T) {
 	args := `{"query":"needle","related":10}`
 
 	got, _ := callJSON(t, full, narrowCtx, "search", args)
-	want, _ := callJSON(t, stripped, adminCtx, "search", args)
+	// Narrowed on both sides: a narrowed answer carries no score, an admin's does.
+	want, _ := callJSON(t, stripped, narrowCtx, "search", args)
 	if got != want {
 		t.Errorf("narrowed %s\nstripped %s", got, want)
 	}
@@ -279,7 +280,7 @@ func TestSearchRelated_NarrowedEquivalence(t *testing.T) {
 	// Without this the test proves nothing: the hidden pages do reach the
 	// admin's block and change what it shows.
 	admin, _ := callJSON(t, full, adminCtx, "search", args)
-	if !strings.Contains(admin, "hidden/h1") || admin == want {
+	if !strings.Contains(admin, "hidden/h1") || strings.Contains(want, "hidden/h1") {
 		t.Errorf("the hidden pages should shape the admin's block: %s", admin)
 	}
 }

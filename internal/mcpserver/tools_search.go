@@ -72,6 +72,28 @@ type searchHit struct {
 	Bytes int64 `json:"bytes"`
 }
 
+// unscoredHit is a hit as a caller who does not read the whole KB gets it:
+// results in ranking order, with no score. The embedded hit's Score is
+// shadowed by the shallower, nil and omitted one, so the field is absent, not
+// zero.
+type unscoredHit struct {
+	searchHit
+	Score *float64 `json:"score,omitempty"`
+}
+
+// reportedHits is the hits a caller is shown: as they are for a caller who
+// reads the whole KB, without the score for a narrowed one.
+func reportedHits(ctx requestContext, k *kb.KB, hits []searchHit) interface{} {
+	if WholeVisible(ctx, k, false) {
+		return hits
+	}
+	out := make([]unscoredHit, len(hits))
+	for i, h := range hits {
+		out[i] = unscoredHit{searchHit: h}
+	}
+	return out
+}
+
 // searchHitLess orders hits: full matches before partial ones whatever the
 // score (D343), then score, then id.
 func searchHitLess(a, b searchHit) bool {
@@ -221,7 +243,7 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 		"query":   params.Query,
 		"mode":    mode,
 		"count":   len(hits),
-		"results": hits,
+		"results": reportedHits(ctx, k, hits),
 	}
 	if len(expandedTo) > 0 {
 		result["expanded_to"] = expandedTo

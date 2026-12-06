@@ -489,9 +489,10 @@ func TestSearchCentralityPriorNarrowed(t *testing.T) {
 	if ids, _ := searchScores(t, full, adminCtx, `{"query":"zeppelin"}`); ids[0] != "ops/bb" {
 		t.Fatalf("admin should see the hidden linkers lift bb: %v", ids)
 	}
+	// A narrowed answer carries no score: the order is what is compared.
 	gotIDs, got := searchScores(t, full, narrowCtx, `{"query":"zeppelin"}`)
 	wantIDs, want := searchScores(t, stripped, adminCtx, `{"query":"zeppelin"}`)
-	if strings.Join(gotIDs, ",") != strings.Join(wantIDs, ",") || got["ops/bb"] != want["ops/bb"] {
+	if strings.Join(gotIDs, ",") != strings.Join(wantIDs, ",") {
 		t.Fatalf("narrowed %v %v, stripped %v %v", gotIDs, got, wantIDs, want)
 	}
 }
