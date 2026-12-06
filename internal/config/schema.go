@@ -234,6 +234,8 @@ var KBKeys = []settingschema.Key{
 		Description: "Absolute path prefixes of the remote hosts this KB documents. The machine_path lint check does not flag a path under one, wherever it appears (prose, list, table); the match is by path segment, so /home/user/services covers /home/user/services/app and not /home/user/servicesX. An item that is not an absolute path, has a . or .. segment, or is a home root or above (/home, /home/user, /Users/user, /root, C:\\Users\\user: it would switch the check off for client-local paths) is ignored and reported. Absent: nothing changes.",
 		Example:     "- /home/user/services",
 		Previous:    []string{"Absolute path prefixes of the remote hosts this KB documents. The machine_path lint check does not flag a path under one, wherever it appears (prose, list, table); the match is by path segment, so /home/user/services covers /home/user/services/app and not /home/user/servicesX. An item that is not an absolute path is ignored and reported. Absent: nothing changes."}},
+	{Path: "descent", Scope: settingschema.ScopeKB, Type: "string", Values: "full | projected", Default: "full",
+		Description: "Whether this KB consents to be projected to the readers of the KBs that depend on it who cannot read it: full (the default) or projected. For now the key only declares the consent: nothing reads it yet. Only the settings.yaml committed on the remote's default branch counts. Another value is ignored and reported."},
 }
 
 // kbKeyHome is the reason given for a KB-scope key met in kbs[] (D906).

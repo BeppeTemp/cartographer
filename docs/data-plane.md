@@ -868,10 +868,9 @@ punctuation that follows a path, so fixing the first is not how the author learn
 
 ## The KB's own settings (`settings.yaml`)
 
-How a KB behaves lives in the KB, not in the server that mounts it (D746): five people
-mounting the same KB get the same behaviour. `settings.yaml` at the KB root, beside
+How a KB behaves lives in the KB, not in the server that mounts it (D746): five people mounting the same KB get the same behaviour. `settings.yaml` at the KB root, beside
 `paths.yaml`, is the **only** place a KB's policy is set (D906): the server's `kbs[]` keeps the keys of the machine
-(`name`, `remote`) and the optional `branch` override. It carries six keys (`depends_on`, the KBs this KB needs, is in `docs/kb-relations.md`; `contains`, the KBs it groups, takes the same items, is read from the default branch only and binds nothing; its `remote` is a `host/owner/name` or a clone URL with a host, so a `file://` remote cannot be a relation target), and the write gate, the safe repairs and the doctor's cadence are not among them (D907):
+(`name`, `remote`) and the optional `branch` override. It carries seven keys (`depends_on`, the KBs this KB needs, is in `docs/kb-relations.md`; `contains`, the KBs it groups, takes the same items, is read from the default branch only and binds nothing; its `remote` is a `host/owner/name` or a clone URL with a host, so a `file://` remote cannot be a relation target), and the write gate, the safe repairs and the doctor's cadence are not among them (D907):
 
 - `usage_stale_days`: days a skill or agent may go unused by every client before `kb_status.usage` counts it as stale
   (and `artifact_unused` flags it in Health, D1043). Default 42, minimum 7, and no value turns the signal off: a value under 7 is raised
@@ -884,6 +883,7 @@ mounting the same KB get the same behaviour. `settings.yaml` at the KB root, bes
   lint check (§Artifact checks) and keeps a KB's `review-mr` from being selected in a session on
   another project or shadowed by a repository's agent of the same name;
 - `remote_path_prefixes` (D2413): absolute path prefixes of the remote hosts the KB documents; `machine_path` skips a path under one, by segment (`/srv/app` covers `/srv/app/x`, not `/srv/appX`); a home root or above (`/home/user`, `C:\Users\user`) or a bad item is reported and left out, and a client-local path under a declared prefix is not flagged;
+- `descent`: `full` (default) or `projected`, what the KB lets the readers of its descendants receive of it, in `docs/kb-inheritance.md`; read from the default branch only, like `depends_on`;
 - how changes land: `branch`, the branch Cartographer commits and pushes to, in place of the
   remote's default one (D335, D903). It is a decision of the team that owns the KB, the same
   for every server that mounts it, unless one server overrides it for itself with `kbs[].branch`
