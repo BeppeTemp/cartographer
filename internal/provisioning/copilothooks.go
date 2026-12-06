@@ -118,7 +118,7 @@ func registerCopilotHook(baseDir, hookName, fullDestDir string) (relPath, warnin
 	if err := mkdirAllNoFollow(baseDir, filepath.Dir(fullPath), 0o755); err != nil {
 		return "", "", false, fmt.Errorf("provisioning: mkdir %s: %w", filepath.Dir(fullPath), err)
 	}
-	if err := writeFileNoFollow(fullPath, append(content, '\n'), 0o644); err != nil {
+	if err := writeFileAtomicNoFollow(baseDir, fullPath, append(content, '\n'), 0o644); err != nil {
 		return "", "", false, fmt.Errorf("provisioning: write copilot hook file %s: %w", fullPath, err)
 	}
 	return rel, "", true, nil

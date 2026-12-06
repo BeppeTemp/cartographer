@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
@@ -251,5 +252,70 @@ func TestOpenCodeWriteFindings_ProbeAnswering2ThenFailingKeepsTheShape(t *testin
 	data, _ := os.ReadFile(filepath.Join(base, filepath.FromSlash(rel)))
 	if !strings.Contains(string(data), "execute.after") || !strings.Contains(string(data), "writeTools") {
 		t.Errorf("the generic plugin was written instead of the write-findings one:\n%s", data)
+	}
+}
+
+// #2587: a second registration of an unchanged hook leaves the generated file
+// (OpenCode plugin, Copilot and Pi hook files) alone, inode and mtime, leaves
+// no temp file behind, and a changed command is still written.
+func TestRegisterGeneratedHookFile_UnchangedFileIsLeftAlone(t *testing.T) {
+	prev := openCodeVersionProbe
+	openCodeVersionProbe = func() (string, error) { return "1.2.0", nil }
+	defer func() { openCodeVersionProbe = prev }()
+
+	register := map[string]func(base, dest string) (string, bool, error){
+		"opencode": func(base, dest string) (string, bool, error) {
+			rel, _, ok, err := registerOpenCodePlugin(base, "guard", dest, contract.ScopeGlobal)
+			return rel, ok, err
+		},
+		"copilot": func(base, dest string) (string, bool, error) {
+			rel, _, ok, err := registerCopilotHook(base, "guard", dest)
+			return rel, ok, err
+		},
+		"pi": func(base, dest string) (string, bool, error) {
+			rel, _, ok, err := registerPiHook(base, "guard", dest)
+			return rel, ok, err
+		},
+	}
+	for name, reg := range register {
+		t.Run(name, func(t *testing.T) {
+			dest := t.TempDir()
+			spec := func(cmd string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dest, "hook.json"), []byte(`{"event":"PostToolUse","command":"`+cmd+`"}`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			spec("./h.sh")
+			base := t.TempDir()
+			rel, ok, err := reg(base, dest)
+			if err != nil || !ok {
+				t.Fatalf("register: %v %v", ok, err)
+			}
+			path := filepath.Join(base, filepath.FromSlash(rel))
+			old := time.Now().Add(-time.Hour)
+			if err := os.Chtimes(path, old, old); err != nil {
+				t.Fatal(err)
+			}
+			before, _ := os.Stat(path)
+			if _, ok, err := reg(base, dest); err != nil || !ok {
+				t.Fatalf("second register: %v %v", ok, err)
+			}
+			after, _ := os.Stat(path)
+			if !os.SameFile(before, after) || !after.ModTime().Equal(old) {
+				t.Error("an unchanged generated file was rewritten")
+			}
+			spec("./other.sh")
+			if _, ok, err := reg(base, dest); err != nil || !ok {
+				t.Fatalf("third register: %v %v", ok, err)
+			}
+			if data, _ := os.ReadFile(path); !strings.Contains(string(data), "other.sh") {
+				t.Errorf("a changed hook was not written:\n%s", data)
+			}
+			left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*.cartographer-tmp-*"))
+			if len(left) > 0 {
+				t.Errorf("temp files left behind: %v", left)
+			}
+		})
 	}
 }
