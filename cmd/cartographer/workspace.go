@@ -308,7 +308,8 @@ func (cs candidateSet) forProjection(cfg *clientconfig.Config, p syncProjection)
 			out = append(out, a)
 		}
 	}
-	return dropKBArtifacts(cfg, out)
+	out = dropKBArtifacts(cfg, out)
+	return append(out, cs.projectedFor(cfg, p.KBs)...)
 }
 
 // --- `cartographer workspace` ---
@@ -1221,7 +1222,7 @@ func buildProjectionManifests(st syncStreams, cfg *clientconfig.Config, projecti
 				out[projectionKey(p)] = contract.MergeArtifacts(nil)
 				continue
 			}
-			merged, err := mergeAcrossPlugins(plugins, report)
+			merged, err := mergeAcrossPlugins(plugins, nil, report, nil)
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("%s: %w", p.Label(), err)
 			}
@@ -1286,7 +1287,8 @@ func buildProjectionManifests(st syncStreams, cfg *clientconfig.Config, projecti
 			arts = withoutInstructionsOf(arts, p.lineageKBs())
 			pi.KBs = slices.DeleteFunc(slices.Clone(p.KBs), func(k string) bool { return slices.Contains(p.lineageKBs(), k) })
 		}
-		merged, err := mergeAcrossPlugins(arts, report)
+		var shadowedHere []provisioning.Shadowed
+		merged, err := mergeAcrossPlugins(arts, cs.precedence(), report, func(s provisioning.Shadowed) { shadowedHere = append(shadowedHere, s) })
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("%s: %w%s", p.Label(), err, lineageCollisionHint(p, err))
 		}
@@ -1300,6 +1302,11 @@ func buildProjectionManifests(st syncStreams, cfg *clientconfig.Config, projecti
 		verified.PathRegistries = cs.pathRegistriesForProjection(cfg, p)
 		verified.FeedbackMode = cs.feedbackForProjection(cfg, pi)
 		verified.KBIssues, verified.ReadKBs = cs.issuesForProjection(cfg, p)
+		// A shadowed artifact is named wherever the run's issues are: sync and
+		// status both read KBIssues.
+		for _, sh := range shadowedHere {
+			verified.KBIssues = append(verified.KBIssues, contract.KBIssue{Text: describeShadowed(sh)})
+		}
 		out[projectionKey(p)] = verified
 	}
 	return out, failed, cs.Relations, nil

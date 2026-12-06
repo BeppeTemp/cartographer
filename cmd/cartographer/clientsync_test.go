@@ -794,7 +794,7 @@ func TestCollisionsForProvider(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := collisionsForProvider(candidates, tc.bound)
+			got := collisionsForProvider(candidates, tc.bound, nil)
 			if len(got) != tc.want {
 				t.Errorf("collisionsForProvider(%v) = %+v, want %d", tc.bound, got, tc.want)
 			}

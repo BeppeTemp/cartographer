@@ -49,11 +49,15 @@ type lineageServer struct {
 	issues map[string][]string
 	// skillName: every KB's pull serves its skill under this name, so two KBs collide.
 	skillName string
+	// inheritance: per KB, the `inheritance` field of its pull (nil: absent, an
+	// older server); inhUnavail: the server could not read the chain.
+	inheritance map[string]map[string]any
+	inhUnavail  map[string]bool
 }
 
 func newLineageServer(t *testing.T, mounted ...string) *lineageServer {
 	t.Helper()
-	s := &lineageServer{mounted: mounted, relations: map[string]*contract.Relations{}, errKB: map[string]bool{}, noRead: map[string]bool{}, registry: map[string]map[string]any{}, pulls: map[string]int{}}
+	s := &lineageServer{mounted: mounted, relations: map[string]*contract.Relations{}, errKB: map[string]bool{}, noRead: map[string]bool{}, registry: map[string]map[string]any{}, pulls: map[string]int{}, inheritance: map[string]map[string]any{}, inhUnavail: map[string]bool{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -134,6 +138,11 @@ func newLineageServer(t *testing.T, mounted ...string) *lineageServer {
 			}
 			if reg := s.registry[kb]; reg != nil {
 				m["path_registry"] = reg
+			}
+			if s.inhUnavail[kb] {
+				m["inheritance_unavailable"] = true
+			} else if inh := s.inheritance[kb]; inh != nil {
+				m["inheritance"] = inh
 			}
 			if s.noRead[kb] {
 				m["relations_unavailable"] = true
