@@ -529,6 +529,11 @@ func conceptGitPath(k *kb.KB, id string) (string, error) {
 // a deletion. On failure it returns nil and the error message.
 func readConceptAtRev(k *kb.KB, guard *historyGuard, id, rev string) (*kb.ConceptData, string) {
 	notFound := fmt.Sprintf("concept_read %q: not found at rev %s", id, rev)
+	// A partial reader learns nothing of a commit outside its view: the
+	// same answer as for a sha that does not exist (#2591).
+	if !guard.commitReadable(rev) {
+		return nil, notFound
+	}
 	path, err := conceptGitPath(k, id)
 	if err != nil {
 		return nil, fmt.Sprintf("concept_read %q: %v", id, err)

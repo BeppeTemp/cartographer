@@ -132,6 +132,27 @@ func (g *historyGuard) commitVisible(sha string) bool {
 	return true
 }
 
+// commitReadable reports whether commit sha touched at least one concept file
+// the caller can read: the rule of the changes view (a file is listed when
+// pathVisible holds for it). A commit that touched only pages outside the
+// perimeter, or that cannot be read (it does not exist), is not the caller's
+// to know: concept_read answers it like a revision that does not exist (#2591).
+// A path outside data/ is no concept and does not make a commit readable.
+// A merge commit lists no files (diff-tree runs without -m), so a partial
+// reader gets not-found for it: deliberate, it is never shown a commit it
+// cannot place inside its view.
+func (g *historyGuard) commitReadable(sha string) bool {
+	if g == nil {
+		return true
+	}
+	for _, f := range g.commitFiles(sha) {
+		if strings.HasPrefix(f.Path, "data/") && g.pathVisible(sha, f.Path, f.Status) {
+			return true
+		}
+	}
+	return false
+}
+
 // renamedFromHidden reports whether commit sha renamed some file to path from
 // a place outside the perimeter.
 func (g *historyGuard) renamedFromHidden(sha, path string) bool {

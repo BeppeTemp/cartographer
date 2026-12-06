@@ -276,3 +276,46 @@ func TestTransferCommitNamesOnlyReachableKBs(t *testing.T) {
 		t.Fatalf("admin history changed: %+v", h)
 	}
 }
+
+// A partial reader gets one answer for a commit that touched only pages it
+// cannot read and for a sha that does not exist (#2591): the rev must not
+// tell it the commit exists.
+func TestConceptReadRevOutsideTheViewIsNotFound(t *testing.T) {
+	t.Parallel()
+	c := newChangesLinksKB(t)
+	c.write("ops/page", "open text\n")
+	c.commitMsg("concept_write: ops/page")
+	pageSHA, err := gitx.HeadSHA(c.k.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.write("hidden/page", "classified\n")
+	c.commitMsg("concept_write: hidden/page")
+	hiddenSHA, err := gitx.HeadSHA(c.k.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := strings.Repeat("0", len(hiddenSHA))
+
+	readRev := func(ctx requestContext, rev string) ToolResult {
+		return c.s.callTool(ctx, "concept_read", json.RawMessage(`{"id":"ops/page","rev":"`+rev+`"}`))
+	}
+	msgOf := func(res ToolResult, rev string) string {
+		return strings.ReplaceAll(res.Content[0].Text, rev, "<rev>")
+	}
+	hidden, absent := readRev(opsOnlyCtx(), hiddenSHA), readRev(opsOnlyCtx(), missing)
+	if !hidden.IsError || !absent.IsError {
+		t.Fatalf("hidden commit served (%s) or missing sha served (%s)", rawResult(hidden), rawResult(absent))
+	}
+	if msgOf(hidden, hiddenSHA) != msgOf(absent, missing) || !strings.Contains(hidden.Content[0].Text, "not found at rev "+hiddenSHA) {
+		t.Fatalf("answers differ: %q vs %q", hidden.Content[0].Text, absent.Content[0].Text)
+	}
+	// A commit that touched the page itself is served as before.
+	if res := readRev(opsOnlyCtx(), pageSHA); res.IsError || !strings.Contains(rawResult(res), "open text") {
+		t.Fatalf("visible commit not served: %s", rawResult(res))
+	}
+	// A whole reader still reads the page at a commit that did not touch it.
+	if res := readRev(authLocalContext(), hiddenSHA); res.IsError || !strings.Contains(rawResult(res), "open text") {
+		t.Fatalf("whole reader changed: %s", rawResult(res))
+	}
+}
