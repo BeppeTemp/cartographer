@@ -85,6 +85,12 @@ func factEntries(body string, boilerplate map[string]bool) []factEntry {
 			// content, so the test reads the unmasked line.
 			continue
 		}
+		if datedItemRe.MatchString(t) {
+			// A list item that opens with an ISO date is the page's own dated
+			// record, like D2086's status lines, and a bulk change writes it
+			// identically on every page it touches (#2565).
+			continue
+		}
 		if len(t) < repeatedFactMinBytes {
 			continue
 		}
