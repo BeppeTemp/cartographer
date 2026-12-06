@@ -13,7 +13,6 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
-	"github.com/BeppeTemp/cartographer/internal/plugin/star"
 	_ "github.com/BeppeTemp/cartographer/internal/pluginserver" // registers the roles/ and presets/ families
 )
 
@@ -82,7 +81,7 @@ func loadPinnedPlugins(cfg *config.Config) (server, atlas []*core.Plugin, err er
 		return nil, nil, nil
 	}
 	pins := cfg.PluginPins()
-	server, sp := core.LoadPinned(cfg.PluginsDir, pins, core.SideServer, core.Options{RunningVersion: version, Side: core.SideServer, CheckScripts: star.Check})
+	server, sp := core.LoadPinned(cfg.PluginsDir, pins, core.SideServer, core.Options{RunningVersion: version, Side: core.SideServer, CheckScripts: checkScripts})
 	atlas, ap := core.LoadPinned(cfg.PluginsDir, pins, core.SideAtlas, core.Options{RunningVersion: version, Side: core.SideAtlas})
 	// "no <side> side" is LoadPinned's reason for a plugin that simply has no
 	// such side; it is a problem only when the plugin has neither.

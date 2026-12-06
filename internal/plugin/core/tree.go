@@ -229,6 +229,13 @@ func ReadTree(files []TreeFile, opts Options) (Plugin, []string) {
 			problems = append(problems, opts.CheckScripts(SideSurveyor, fs)...)
 		}
 	}
+	// The server side has one script, server.star, which registers the tools
+	// Meridian serves; a server side without it has nothing to check.
+	if len(problems) == 0 && ServerScriptsOn() && opts.CheckScripts != nil && opts.loads(SideServer) && p.Unsupported[SideServer] == "" {
+		if fs := serverScriptFiles(stored); len(fs) > 0 {
+			problems = append(problems, opts.CheckScripts(SideServer, fs)...)
+		}
+	}
 	sort.Slice(p.Artifacts, func(i, j int) bool {
 		a, b := p.Artifacts[i], p.Artifacts[j]
 		return a.Kind+"\x00"+a.Name < b.Kind+"\x00"+b.Name
@@ -247,6 +254,18 @@ func surveyorScriptFiles(files []TreeFile) []TreeFile {
 	var out []TreeFile
 	for _, f := range files {
 		if f.Path == SurveyorScript || strings.HasPrefix(f.Path, "recipes/") {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// serverScriptFiles are the files the server side's script check reads:
+// server.star alone.
+func serverScriptFiles(files []TreeFile) []TreeFile {
+	var out []TreeFile
+	for _, f := range files {
+		if f.Path == ServerScript {
 			out = append(out, f)
 		}
 	}

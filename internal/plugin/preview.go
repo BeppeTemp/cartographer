@@ -80,7 +80,7 @@ func Preview(w io.Writer, p core.Plugin, in PreviewInfo, opts core.Options) {
 	if isSchema2(p) {
 		previewSides(w, p, in)
 	} else {
-		previewPermissions(w, "permissions:", m.Permissions)
+		previewPermissions(w, "permissions:", core.SideClient, m.Permissions)
 	}
 	if len(m.Settings) > 0 {
 		var keys []string
@@ -118,7 +118,7 @@ func isSchema2(p core.Plugin) bool {
 }
 
 // previewPermissions prints one permission block under head.
-func previewPermissions(w io.Writer, head string, pm *core.Permissions) {
+func previewPermissions(w io.Writer, head string, side core.Side, pm *core.Permissions) {
 	fmt.Fprintln(w, head)
 	n := 0
 	say := func(what string, vals ...string) {
@@ -133,7 +133,15 @@ func previewPermissions(w io.Writer, head string, pm *core.Permissions) {
 			n++
 		}
 		say("may reach hosts: ", pm.Net...)
-		say("may reach private-network hosts (once the Surveyor grants each): ", pm.NetPrivate...)
+		if pm.OperatorHosts {
+			fmt.Fprintln(w, "  may reach the hosts the operator lists under plugins.<name>.allow_hosts in the server config")
+			n++
+		}
+		grantor := "the Surveyor"
+		if side == core.SideServer {
+			grantor = "the server config"
+		}
+		say("may reach private-network hosts (once "+grantor+" grants each): ", pm.NetPrivate...)
 		say("may read environment variables: ", pm.Env...)
 		if pm.Files != nil {
 			say("may read files: ", pm.Files.Read...)
@@ -173,12 +181,20 @@ func previewSides(w io.Writer, p core.Plugin, in PreviewInfo) {
 		if why := p.Unsupported[side]; why != "" {
 			fmt.Fprintf(w, "not loadable by this build: %s\n", esc(why))
 		}
-		previewPermissions(w, head, c.Permissions)
+		previewPermissions(w, head, side, c.Permissions)
 		if side == core.SideSurveyor {
 			for _, f := range p.Files {
 				if f.Path == core.SurveyorScript {
 					// The script is code the Surveyor runs: say so, as the exec files are.
 					fmt.Fprintf(w, "  %s (%d bytes) registers Starlark recipes (runs code on the Surveyor)\n", core.SurveyorScript, len(f.Content))
+				}
+			}
+		}
+		if side == core.SideServer && core.ServerScriptsOn() {
+			for _, f := range p.Files {
+				if f.Path == core.ServerScript {
+					// The script is code Meridian runs: say so, as the surveyor side does.
+					fmt.Fprintf(w, "  %s (%d bytes) registers tools Meridian serves (runs code on the server, on the KBs the operator lists)\n", core.ServerScript, len(f.Content))
 				}
 			}
 		}

@@ -113,6 +113,11 @@ type Permissions struct {
 	// to a private or loopback address. It grants nothing alone:
 	// the Surveyor config must list the same host under allow_private_hosts.
 	NetPrivate []string `yaml:"net_private"`
+	// OperatorHosts (server side with the scripts family only) says the plugin
+	// reaches, besides net, the hosts the operator lists under
+	// plugins.<name>.allow_hosts in the server config: a host the tree cannot
+	// know, stated in the approved tree rather than widened by config alone.
+	OperatorHosts bool `yaml:"operator_hosts"`
 }
 
 // Files holds the path globs a plugin asks to read and to write.
@@ -138,7 +143,7 @@ type Options struct {
 	ReservedName func(string) bool
 	// CheckScripts loads the script files of a side's tree (plugin.star and lib/
 	// for the client; surveyor.star and the files under recipes/ for the
-	// surveyor) and
+	// surveyor; server.star for the server) and
 	// returns why they do not, one problem each; nil checks nothing. It is a hook
 	// because the Starlark runtime lives in internal/plugin/star and internal/plugin/starcore, which import
 	// this package.
@@ -339,6 +344,9 @@ func (v *validator) manifest(m *Manifest, opts Options) {
 		if len(m.Permissions.NetPrivate) > 0 {
 			v.add("permissions.net_private", "not allowed on the client side (only components.surveyor may declare it)")
 		}
+		if m.Permissions.OperatorHosts {
+			v.add("permissions.operator_hosts", "%s", operatorHostsRefusal())
+		}
 		v.permissions("permissions", m.Permissions)
 	}
 }
@@ -394,7 +402,7 @@ func (v *validator) manifestV2(m *Manifest, sides int, opts Options) {
 			}
 		}
 		if c.Permissions != nil {
-			v.sidePermissions(base+".permissions", side, c.Permissions)
+			v.sidePermissions(base+".permissions", side, side == SideServer && c.SDK["scripts"] > 0 && ServerScriptsOn(), c.Permissions)
 		}
 	}
 }
@@ -407,12 +415,28 @@ func sidesText() []string {
 	return out
 }
 
+// operatorHostsRefusal says why operator_hosts is refused where it is: a build
+// that does not offer the server scripts family knows no such key.
+func operatorHostsRefusal() string {
+	if !ServerScriptsOn() {
+		return `unknown key "operator_hosts"`
+	}
+	return "only a server side that declares the scripts family may ask for it"
+}
+
 // sidePermissions applies the per-side permission table: the client may ask for
-// everything, the Surveyor for net and env, the server and the Atlas for nothing.
-func (v *validator) sidePermissions(base string, side Side, p *Permissions) {
+// everything, the Surveyor for net and env, a server side that runs a script
+// (scripts declared under its sdk) for kb, net, env, net_private and
+// operator_hosts, a data-only server side and the Atlas for nothing.
+func (v *validator) sidePermissions(base string, side Side, scripts bool, p *Permissions) {
 	refuse := func(key string, asked bool) {
 		if asked {
 			v.add(base+"."+key, "not allowed on the %s side", side)
+		}
+	}
+	if side != SideServer || !scripts {
+		if p.OperatorHosts {
+			v.add(base+".operator_hosts", "%s", operatorHostsRefusal())
 		}
 	}
 	switch side {
@@ -420,7 +444,30 @@ func (v *validator) sidePermissions(base string, side Side, p *Permissions) {
 		refuse("kb", p.KB != "")
 		refuse("files", p.Files != nil)
 		v.netPrivate(base, p)
-	case SideServer, SideAtlas:
+	case SideServer:
+		if scripts {
+			// A server has no user home to grant: files never applies.
+			refuse("files", p.Files != nil)
+			v.netPrivate(base, p)
+			break
+		}
+		// A data-only server side asks for nothing: what it needs a script for,
+		// it cannot have. A build that does not offer the family refuses it as
+		// one that never had it.
+		why := "not allowed on the server side"
+		if ServerScriptsOn() {
+			why += " without the scripts family"
+		}
+		for _, k := range []struct {
+			key   string
+			asked bool
+		}{{"kb", p.KB != ""}, {"net", len(p.Net) > 0}, {"env", len(p.Env) > 0}, {"files", p.Files != nil}, {"net_private", len(p.NetPrivate) > 0}} {
+			if k.asked {
+				v.add(base+"."+k.key, "%s", why)
+			}
+		}
+		return
+	case SideAtlas:
 		refuse("kb", p.KB != "")
 		refuse("net", len(p.Net) > 0)
 		refuse("env", len(p.Env) > 0)

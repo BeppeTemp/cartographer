@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"unicode/utf8"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -95,4 +96,49 @@ func ParamsSchema(thread *starlark.Thread, v starlark.Value) ([]byte, error) {
 		return nil, err
 	}
 	return raw, nil
+}
+
+// ToolNameRe is the grammar of a tool's local name, on every side that
+// registers tools; the served name adds the plugin's (plugin.ToolName).
+var ToolNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
+
+// ToolRegistrar is the tool(name, impl, description, params={...},
+// writes=False) builtin. A client's plugin.star and a server's server.star
+// register tools by the same rule; kind is the Registration.Kind its host gives
+// a tool.
+func ToolRegistrar(kind string) *starlark.Builtin {
+	return starlark.NewBuiltin("tool", func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+		reg, pos, err := Registering(thread, "tool")
+		if err != nil {
+			return nil, err
+		}
+		var name, desc string
+		var impl, params starlark.Value = nil, starlark.None
+		var writes bool
+		if err := starlark.UnpackArgs("tool", args, kwargs, "name", &name, "impl", &impl, "description", &desc, "params?", &params, "writes?", &writes); err != nil {
+			return nil, err
+		}
+		if !ToolNameRe.MatchString(name) {
+			return nil, fmt.Errorf("tool: name %q must match %s", name, ToolNameRe)
+		}
+		fn, err := ImplFunc("tool", impl)
+		if err != nil {
+			return nil, err
+		}
+		if err := CheckText("tool", "description", desc); err != nil {
+			return nil, err
+		}
+		schema, err := ParamsSchema(thread, params)
+		if err != nil {
+			return nil, fmt.Errorf("tool %s: params: %w", name, err)
+		}
+		return starlark.None, reg.Add(Registration{Kind: kind, Name: name, Help: desc, Params: schema, Writes: writes, Pos: pos, Impl: fn}, "tool "+name)
+	})
+}
+
+// ToolOptions are the Options of an entry script whose only registration is
+// tool(...): a server side's server.star. The host names the entry and the
+// kind, and links no Starlark itself (TestStarlarkIsConfined).
+func ToolOptions(entry, kind string) Options {
+	return Options{Entry: entry, Registrars: starlark.StringDict{"tool": ToolRegistrar(kind)}}
 }

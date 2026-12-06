@@ -15,6 +15,11 @@ const (
 	// no lib/ file, which belongs to the client side) and is stored with the
 	// recipes family.
 	SurveyorScript = "surveyor.star"
+	// ServerScript is the script of the server side: the one file that
+	// registers the tools Meridian serves. Like surveyor.star it is a single
+	// file at the root that loads nothing, stored with the server scripts
+	// family.
+	ServerScript = "server.star"
 	// LibDir holds the flat *.star files plugin.star may load.
 	LibDir = "lib"
 	// MaxScriptBytes caps one script file; MaxLibFiles the files of lib/.
