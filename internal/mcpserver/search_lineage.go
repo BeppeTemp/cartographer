@@ -13,6 +13,9 @@ type searchQuery struct {
 	Query           string
 	Limit           int
 	IncludeArchived *bool
+	// Subtree is set when the call asked for `subtree`: the block then names
+	// the descendants and the notes speak of both directions.
+	Subtree bool
 
 	// onPass, set by a test, is called before each pass with the name of the
 	// KB it is about to read.
@@ -33,6 +36,9 @@ type lineageBlock struct {
 	OutOfScope  []lineageOutOfScope `json:"out_of_scope"`
 	Truncated   bool                `json:"truncated,omitempty"`
 	Unavailable bool                `json:"unavailable,omitempty"`
+	// Subtree is the names of Searched that are descendants: present only for
+	// a call with `subtree`, [] when none (D1327).
+	Subtree *[]string `json:"subtree,omitempty"`
 }
 
 // lineageAnswer is the merge of the passes of one lineage search, before any
@@ -66,11 +72,19 @@ func searchLineage(ctx requestContext, k *kb.KB, plan lineagePlan, q searchQuery
 	for _, n := range plan.OutOfScope {
 		ans.Lineage.OutOfScope = append(ans.Lineage.OutOfScope, lineageOutOfScope{KB: n, Hint: bindHint(ctx, n)})
 	}
+	unavailableNote := "the dependencies of this KB could not be read: only this KB was searched"
+	truncatedNote := "the lineage has more KBs than one search reads: the farthest were not searched"
+	if q.Subtree {
+		d := append([]string{}, plan.Descendants...)
+		ans.Lineage.Subtree = &d
+		unavailableNote = "the KBs this one depends on or groups could not be read: the answer may leave some out"
+		truncatedNote = "this KB reaches more KBs than one search reads: the farthest were not searched"
+	}
 	if plan.Unavailable {
-		ans.Notes = append(ans.Notes, "the dependencies of this KB could not be read: only this KB was searched")
+		ans.Notes = append(ans.Notes, unavailableNote)
 	}
 	if plan.Truncated {
-		ans.Notes = append(ans.Notes, "the lineage has more KBs than one search reads: the farthest were not searched")
+		ans.Notes = append(ans.Notes, truncatedNote)
 	}
 
 	type source struct {

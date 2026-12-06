@@ -29,7 +29,8 @@ var searchInputSchema = json.RawMessage(`{
 		"record_miss": {"type": "boolean"},
 		"include_archived": {"type": "boolean"},
 		"related": {"type": "integer"},
-		"lineage": {"type": "boolean"}
+		"lineage": {"type": "boolean"},
+		"subtree": {"type": "boolean"}
 	}
 }`)
 
@@ -121,7 +122,7 @@ func toolSearch(k *kb.KB, rec *searchReconciler, misses *searchMissLog, reads *r
 	if deps.SQLIndex != nil {
 		description = "Keyword search over concepts (SQLite FTS5, substring matching); returns IDs, best first."
 	}
-	description += " A hit with read: \"whole\" is read whole. Glossary aliases match too (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true also searches the KBs this one depends on."
+	description += " A hit with read: \"whole\" is read whole. Glossary aliases match too (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true also searches the KBs this one depends on; subtree: true the KBs it groups."
 
 	return Tool{
 		Name:        "search",
@@ -157,6 +158,9 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 		// Lineage also searches the ancestors of the KB, merged in one answer;
 		// absent or false is the search of this KB alone.
 		Lineage bool `json:"lineage"`
+		// Subtree also searches the KBs this one groups (its `contains`,
+		// transitively), merged in the same answer, alone or with Lineage.
+		Subtree bool `json:"subtree"`
 		// Mode and UseSemantic are declared only to reject them: semantic and
 		// hybrid search are gone (D135), and a stale caller must fail loudly
 		// instead of silently receiving keyword results it did not ask for.
@@ -177,8 +181,12 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 	}
 
 	// A scope is an id prefix of one KB: it has no meaning across several.
-	if params.Lineage && params.Scope != "" {
-		return errorResult("'scope' cannot be combined with 'lineage': a scope is an id prefix of one KB"), nil
+	if (params.Lineage || params.Subtree) && params.Scope != "" {
+		arg := "lineage"
+		if params.Subtree {
+			arg = "subtree"
+		}
+		return errorResult("'scope' cannot be combined with '" + arg + "': a scope is an id prefix of one KB"), nil
 	}
 
 	limit := params.Limit
@@ -198,12 +206,12 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 	var mode string
 	var expandedTo []string
 	archivedFallback := false
-	if params.Lineage {
-		plan, err := lineageFor(ctx, k)
+	if params.Lineage || params.Subtree {
+		plan, err := reachFor(ctx, k, params.Lineage, params.Subtree)
 		if err != nil {
 			return ToolResult{}, err
 		}
-		ans, err := searchLineage(ctx, k, plan, searchQuery{Query: params.Query, Limit: limit, IncludeArchived: params.IncludeArchived})
+		ans, err := searchLineage(ctx, k, plan, searchQuery{Query: params.Query, Limit: limit, IncludeArchived: params.IncludeArchived, Subtree: params.Subtree})
 		if err != nil {
 			return ToolResult{}, err
 		}
@@ -315,7 +323,7 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 	}
 	res := jsonResult(result)
 	if lin != nil {
-		// One audit record for the call, naming the ancestors it read.
+		// One audit record for the call, naming the other KBs it read.
 		if names := joinAuditList(lin.Lineage.Searched[min(1, len(lin.Lineage.Searched)):]); names != "" {
 			res.AuditResources = map[string]string{"lineage": names}
 		}
