@@ -332,6 +332,10 @@ func cmdWorkspace(args []string) int {
 		return cmdWorkspaceList(rest)
 	case "resolve":
 		return cmdWorkspaceResolve(rest)
+	case "accept":
+		return cmdWorkspaceAccept(rest)
+	case "reject":
+		return cmdWorkspaceReject(rest)
 	default:
 		fmt.Fprintln(os.Stderr, workspaceUsage)
 		return 2
@@ -346,7 +350,10 @@ const workspaceUsage = `usage: cartographer workspace bind <provider> <path> --k
        cartographer workspace unbind <provider> <path>
        cartographer workspace unbind <provider> --all
        cartographer workspace list [provider]
-       cartographer workspace resolve [<path>] [--provider <name>]`
+       cartographer workspace resolve [<path>] [--provider <name>]
+       cartographer workspace accept <path> [--kb <name>[,<name>...]]   (a repository a KB's paths.yaml declares)
+       cartographer workspace accept --all-pending
+       cartographer workspace reject <path>`
 
 // loadWorkspaceConfig is the shared prologue: the config dir and the config.
 func loadWorkspaceConfig() (string, *clientconfig.Config, error) {
@@ -867,6 +874,11 @@ func cmdWorkspaceList(args []string) int {
 	}
 	if !any {
 		fmt.Println("no provider is in workspace scope (bind one with `cartographer workspace bind`)")
+	}
+	for _, p := range cfg.PendingDerived() {
+		for _, l := range pendingDerivedLines(p) {
+			fmt.Println(l)
+		}
 	}
 	return 0
 }
@@ -1921,7 +1933,7 @@ func joinCapped(items []string, max int) string {
 // removed by `disconnect`, which owns that decision — reaching it from here
 // would delete a connected provider's catalogue because it was absent from one
 // `sync --client` invocation.
-func pruneOrphanProjections(st syncStreams, lockFile *provisioning.LockFile, declared []syncProjection, manifests map[string]contract.Manifest, clientBaseDir string, denied *[]string) ([]string, error) {
+func pruneOrphanProjections(st syncStreams, lockFile *provisioning.LockFile, declared []syncProjection, manifests map[string]contract.Manifest, clientBaseDir string, denied *[]string, held map[string]bool) ([]string, error) {
 	wanted := map[string]bool{}
 	providersInPlay := map[string]bool{}
 	unlisted := map[string]bool{}
@@ -1942,6 +1954,11 @@ func pruneOrphanProjections(st syncStreams, lockFile *provisioning.LockFile, dec
 			continue
 		}
 		if wanted[projectionKey(syncProjection{Provider: key.Provider, Workspace: key.Workspace})] {
+			continue
+		}
+		if held[key.Workspace] {
+			// A derived repository waiting for the operator's consent: what an
+			// earlier sync wrote there stays, and is no longer updated.
 			continue
 		}
 		if _, err := os.Stat(key.Workspace); os.IsNotExist(err) && lockFile.ForProjection(key).Worktree {

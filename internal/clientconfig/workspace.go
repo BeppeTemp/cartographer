@@ -80,6 +80,10 @@ type WorkspaceBinding struct {
 	// effectiveWorkspaces returns, and maps each KB brought by lineage to the
 	// own KBs of the binding it came from. KBs is then the effective set.
 	Lineage map[string][]string `yaml:"-"`
+
+	// LineageAllow is, on a derived binding, the lineage KBs the operator
+	// accepted with it (derived_consent.go); only those come along.
+	LineageAllow []string `yaml:"-"`
 }
 
 // OwnKBs is the KBs the binding names itself: KBs without the ones brought by

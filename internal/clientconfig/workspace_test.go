@@ -489,6 +489,7 @@ func lineageCfg(t *testing.T, closures map[string][]string, derived ...DerivedBi
 		st.Lineage[k] = DerivedLineage{Closure: c}
 	}
 	cfg.SetDerived(st)
+	cfg.AcceptAllPending() // records the dependencies just stored
 	return cfg
 }
 

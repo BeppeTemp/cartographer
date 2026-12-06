@@ -1,5 +1,6 @@
 ---
 topic: sync-provisioning
+amended_by: D2585
 ---
 
 # D1019 — A repository a KB declares is bound to it

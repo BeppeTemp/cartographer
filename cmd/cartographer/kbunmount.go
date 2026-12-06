@@ -417,6 +417,11 @@ func removeBindings(name string) error {
 			cfg.Workspaces[p] = ws
 		}
 		cfg.RenameKBOption(name, "")
+		if cfg.RenameConsentKB(name, "") {
+			if err := clientconfig.SaveConsent(dir, cfg.Consent()); err != nil {
+				return err
+			}
+		}
 		if cfg.RenameDerivedKB(name, "") {
 			if err := clientconfig.SaveDerived(dir, cfg.Derived()); err != nil {
 				return err

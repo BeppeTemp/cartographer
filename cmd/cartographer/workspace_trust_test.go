@@ -150,6 +150,7 @@ func TestDerivedBindingIsInactiveWithTheLine(t *testing.T) {
 	home, ws := trustHome(t)
 	cfg := workspaceScoped("codex", "kb-a")
 	cfg.SetDerived(clientconfig.DerivedState{Bindings: map[string][]clientconfig.DerivedBinding{"codex": {{Path: ws, KBs: []string{"kb-a"}}}}})
+	cfg.AcceptAllPending()
 	st := workspaceStatuses(cfg, "codex", home)
 	if len(st) != 1 || st[0].State != "inactive" || !strings.Contains(st[0].Detail, "trust_level = \"trusted\"") {
 		t.Errorf("status: %+v", st)
@@ -191,6 +192,7 @@ func TestUntrustedCodexTextMatchesTheBinding(t *testing.T) {
 	// A derived binding is never offered `workspace bind`.
 	dcfg := workspaceScoped("codex", "kb-a")
 	dcfg.SetDerived(clientconfig.DerivedState{Bindings: map[string][]clientconfig.DerivedBinding{"codex": {{Path: ws, KBs: []string{"kb-a"}}}}})
+	dcfg.AcceptAllPending()
 	ds := workspaceStatuses(dcfg, "codex", home)
 	if len(ds) != 1 || strings.Contains(ds[0].Detail, "workspace bind") || !strings.Contains(ds[0].Detail, "trust_level") {
 		t.Errorf("derived detail: %+v", ds)
@@ -224,8 +226,11 @@ func TestWorkspaceArgumentErrorsAndDerivedUnbind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := clientconfig.DerivedState{Bindings: map[string][]clientconfig.DerivedBinding{"codex": {{Path: ws, KBs: []string{"kb-a"}}}}}
+	state := clientconfig.DerivedState{Bindings: map[string][]clientconfig.DerivedBinding{"codex": {{Path: ws, Remote: "example.com/owner/r", KBs: []string{"kb-a"}}}}}
 	if err := clientconfig.SaveDerived(home, state); err != nil {
+		t.Fatal(err)
+	}
+	if err := clientconfig.SaveConsent(home, []clientconfig.DerivedConsent{{KB: "kb-a", Path: ws, Remote: "example.com/owner/r"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := cfg.SetWorkspaceScope("codex", clientconfig.ScopeWorkspace); err != nil {
@@ -258,6 +263,7 @@ func TestDoctorFlagsSymlinkedWorkspaceProjectionRoot(t *testing.T) {
 	}
 	cfg := workspaceScoped("claude", "kb-a")
 	cfg.SetDerived(clientconfig.DerivedState{Bindings: map[string][]clientconfig.DerivedBinding{"claude": {{Path: ws, KBs: []string{"kb-a"}}}}})
+	cfg.AcceptAllPending()
 	var found bool
 	for _, f := range checkWorkspaceProjections(home, cfg, []string{"claude"}) {
 		if f.Check == "symlink" && f.Path == link {

@@ -172,7 +172,7 @@ type pendingPrune struct {
 // no binding declares any more: what a refused prune left (#2218) or an unbind
 // not yet synced. It only reads: the prune itself is sync's (pruneOrphanProjections),
 // and it judges the same cases it skips, so status never lists what sync would drop silently.
-func pendingPrunes(lockFile provisioning.LockFile, provider string, declared []syncProjection, clientBaseDir string) []pendingPrune {
+func pendingPrunes(lockFile provisioning.LockFile, provider string, declared []syncProjection, clientBaseDir string, held map[string]bool) []pendingPrune {
 	wanted := map[string]bool{}
 	for _, d := range declared {
 		wanted[projectionKey(d)] = true
@@ -182,7 +182,7 @@ func pendingPrunes(lockFile provisioning.LockFile, provider string, declared []s
 	}
 	var out []pendingPrune
 	for _, key := range lockFile.Projections() {
-		if key.Global() || key.Provider != provider || wanted[projectionKey(syncProjection{Provider: key.Provider, Workspace: key.Workspace})] {
+		if key.Global() || key.Provider != provider || wanted[projectionKey(syncProjection{Provider: key.Provider, Workspace: key.Workspace})] || held[key.Workspace] {
 			continue
 		}
 		lock := lockFile.ForProjection(key)
@@ -476,11 +476,14 @@ type statusSnapshot struct {
 	LastChange *clientconfig.DerivedChange `json:"last_change,omitempty"`
 	// KBChange is what the last sync that changed the mounted KBs added and
 	// removed (additive); absent when nothing was recorded.
-	KBChange  *clientconfig.KBChange `json:"kb_change,omitempty"`
-	Artifacts int                    `json:"artifact_count"`
-	State     string                 `json:"state"`
-	Error     *statusError           `json:"error,omitempty"`
-	Service   *serviceSnapshot       `json:"service,omitempty"`
+	KBChange *clientconfig.KBChange `json:"kb_change,omitempty"`
+	// PendingDerived are the repositories a KB declares that wait for
+	// `workspace accept` (additive); absent when none.
+	PendingDerived []pendingDerivedStatus `json:"pending_derived,omitempty"`
+	Artifacts      int                    `json:"artifact_count"`
+	State          string                 `json:"state"`
+	Error          *statusError           `json:"error,omitempty"`
+	Service        *serviceSnapshot       `json:"service,omitempty"`
 	// MountMode is the topology the server is serving right now, and
 	// ConfiguredMountMode the one this client's MCP entries were written
 	// against (D187). When they differ the entries are for the wrong endpoint
@@ -621,7 +624,7 @@ func outputFlag(args []string) (string, []string, error) {
 }
 
 func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool) statusSnapshot {
-	s := statusSnapshot{Schema: statusSchema, Client: version, State: "in_sync", Providers: providerStatuses(cfg), ServerURL: cfg.ServerURL, Update: snapshotUpdate(), Plugins: snapshotPlugins(cfg), LastChange: lastChangeStillBound(cfg, cfg.Derived().LastChange), KBChange: cfg.KBChange}
+	s := statusSnapshot{Schema: statusSchema, Client: version, State: "in_sync", Providers: providerStatuses(cfg), ServerURL: cfg.ServerURL, Update: snapshotUpdate(), Plugins: snapshotPlugins(cfg), LastChange: lastChangeStillBound(cfg, cfg.Derived().LastChange), KBChange: cfg.KBChange, PendingDerived: snapshotPendingDerived(cfg)}
 	if includeService && isLoopbackURL(cfg.ServerURL) {
 		if st, err := statusServiceFn(); err == nil {
 			s.Service = newServiceSnapshot(st)
@@ -875,7 +878,7 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 				ApprovedMCP: cfg.ApprovedMCPHashes(), ActivePlugins: manifestPlugins(manifests[projectionKey(sp)]),
 			})...)
 		}
-		p.PendingPrune = pendingPrunes(lockFile, p.Name, provProjections[p.Name], dir)
+		p.PendingPrune = pendingPrunes(lockFile, p.Name, provProjections[p.Name], dir, cfg.HeldDerivedPaths())
 		p.Refused = snapshotRefused(d.Refused)
 		src := resolutionSource(manifests, p.Name, provProjections[p.Name])
 		held := heldArtifacts(pm, src, d, cfg, configurator.Provider(p.Name))

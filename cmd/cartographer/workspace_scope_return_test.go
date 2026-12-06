@@ -39,9 +39,13 @@ func scopeReturnHome(t *testing.T, provider string) (home, ws string) {
 func saveDerivedFor(t *testing.T, home, provider string) {
 	t.Helper()
 	state := clientconfig.DerivedState{Bindings: map[string][]clientconfig.DerivedBinding{
-		provider: {{Path: filepath.Join(home, "derived-repo"), KBs: []string{"kb-a"}}},
+		provider: {{Path: filepath.Join(home, "derived-repo"), Remote: "example.com/owner/r", KBs: []string{"kb-a"}}},
 	}}
 	if err := clientconfig.SaveDerived(home, state); err != nil {
+		t.Fatal(err)
+	}
+	// An accepted derived binding is what keeps the scope (a pending one applies nothing).
+	if err := clientconfig.SaveConsent(home, []clientconfig.DerivedConsent{{KB: "kb-a", Path: filepath.Join(home, "derived-repo"), Remote: "example.com/owner/r"}}); err != nil {
 		t.Fatal(err)
 	}
 }

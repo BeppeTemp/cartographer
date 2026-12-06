@@ -82,6 +82,10 @@ func restoredLineage(prev clientconfig.DerivedState, lineage map[string]clientco
 // widening is the difference between two snapshots of the bindings.
 type widening struct {
 	Added, Removed []clientconfig.DerivedChangeItem
+	// Pending are the derived bindings waiting for consent; Announced the ones
+	// an earlier sync already told the operator about.
+	Pending   []clientconfig.PendingDerived
+	Announced []clientconfig.DerivedConsent
 }
 
 // count is the number of added items that came by via.
@@ -118,12 +122,13 @@ func (w widening) record(now time.Time) *clientconfig.DerivedChange {
 func bindingSnapshot(cfg *clientconfig.Config, targets []string) map[clientconfig.DerivedChangeItem]bool {
 	out := map[clientconfig.DerivedChangeItem]bool{}
 	for _, p := range targets {
-		for _, b := range cfg.Derived().Bindings[p] {
-			for _, kb := range b.KBs {
-				out[clientconfig.DerivedChangeItem{KB: kb, Path: b.Path, Via: clientconfig.LastChangeViaPaths}] = true
-			}
-		}
 		for _, w := range cfg.WorkspaceBindings(p) {
+			if w.Derived {
+				// Only what the operator accepted is bound (workspace_consent.go).
+				for _, kb := range w.OwnKBs() {
+					out[clientconfig.DerivedChangeItem{KB: kb, Path: w.Path, Via: clientconfig.LastChangeViaPaths}] = true
+				}
+			}
 			for kb, seeds := range w.Lineage {
 				out[clientconfig.DerivedChangeItem{KB: kb, Path: w.Path, Via: clientconfig.LastChangeViaLineage, From: slices.Min(seeds)}] = true
 			}
@@ -183,6 +188,7 @@ func printWidenedBindings(out io.Writer, w widening, dryRun bool) {
 	for _, it := range w.Removed {
 		fmt.Fprintln(out, prefix+line(it, "no longer "))
 	}
+	printPendingDerived(out, w.Pending, w.Announced, dryRun)
 }
 
 // syncWidening is what one sync added to what is bound, by stage.

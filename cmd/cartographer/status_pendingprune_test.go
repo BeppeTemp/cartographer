@@ -23,20 +23,20 @@ func TestStatus_PendingPruneNamesWorkspaceAndReason(t *testing.T) {
 	var lf provisioning.LockFile
 	lf.SetProjection(key, provisioning.Lock{AppliedRevision: "rev1", BaseDir: ws})
 
-	got := pendingPrunes(lf, "codex", nil, home)
+	got := pendingPrunes(lf, "codex", nil, home, nil)
 	if len(got) != 1 || got[0].Workspace != ws || !strings.Contains(got[0].Reason, "next sync retries") {
 		t.Fatalf("pendingPrunes = %+v", got)
 	}
 	// Another provider's orphan, a declared workspace and the global projection are not this provider's.
 	declared := []syncProjection{{Provider: "codex", Workspace: ws, BaseDir: ws, Scope: contract.ScopeProject}}
-	if got := pendingPrunes(lf, "codex", declared, home); len(got) != 0 {
+	if got := pendingPrunes(lf, "codex", declared, home, nil); len(got) != 0 {
 		t.Errorf("a declared workspace is not pending: %+v", got)
 	}
-	if got := pendingPrunes(lf, "claude", nil, home); len(got) != 0 {
+	if got := pendingPrunes(lf, "claude", nil, home, nil); len(got) != 0 {
 		t.Errorf("another provider's projection is not pending: %+v", got)
 	}
 	// A listing that failed keeps every undeclared projection without judging it.
-	if got := pendingPrunes(lf, "codex", []syncProjection{{Provider: "codex", WorktreesUnlisted: true}}, home); len(got) != 0 {
+	if got := pendingPrunes(lf, "codex", []syncProjection{{Provider: "codex", WorktreesUnlisted: true}}, home, nil); len(got) != 0 {
 		t.Errorf("unlisted worktrees: %+v", got)
 	}
 

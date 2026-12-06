@@ -141,6 +141,11 @@ func TestStatusLineageDrift(t *testing.T) {
 	if _, _, err := e.syncOut(t, syncOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	// The dependency that appeared is applied once the operator accepts it.
+	e.accept(t, "client-kb", e.cfg.Paths["worked-on"], "core-kb", "extra-kb")
+	if _, _, err := e.syncOut(t, syncOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	if p := claudeStatus(t, firstOf(statusOf(t, e))); p.State != "in_sync" {
 		t.Errorf("after the sync that applies it: state %q, reasons %v", p.State, p.DriftReason)
 	}
