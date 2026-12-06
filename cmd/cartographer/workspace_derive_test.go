@@ -104,6 +104,7 @@ func TestComputeDerived_DeclaredReposAreBound(t *testing.T) {
 	if un := st.Unresolved["claude"]; len(un) != 1 || un[0].Key != "missing" {
 		t.Errorf("unresolved = %+v, want the key with no clone", un)
 	}
+	cfg.AcceptAllPending()
 	if ws := workspaceStatuses(cfg, "claude", t.TempDir()); len(ws) != 2 || ws[1].State != "unresolved" || !strings.Contains(ws[1].Detail, "no local clone") {
 		t.Errorf("status = %+v, want the binding then `declared, no local clone`", ws)
 	}
@@ -205,6 +206,7 @@ func materializeDerived(t *testing.T, provider string, tracked ...string) string
 	cfg.SetDerived(clientconfig.DerivedState{Bindings: map[string][]clientconfig.DerivedBinding{
 		provider: {{Path: repo, Remote: "example.com/owner/worked-on", KBs: []string{"kb-a"}, Sources: []clientconfig.DerivedSource{{KB: "kb-a", Key: "worked-on"}}}},
 	}})
+	cfg.AcceptAllPending()
 	target := t.TempDir()
 	projections, err := allProjections(cfg, []string{provider}, target)
 	if err != nil {
@@ -251,6 +253,7 @@ func TestDerivedProjection_NeverEditsATrackedFile(t *testing.T) {
 		assertCleanTree(t, repo)
 		cfg := workspaceScoped("codex", "kb-a")
 		cfg.SetDerived(clientconfig.DerivedState{Bindings: map[string][]clientconfig.DerivedBinding{"codex": {{Path: repo, KBs: []string{"kb-a"}}}}})
+		cfg.AcceptAllPending()
 		ws := workspaceStatuses(cfg, "codex", t.TempDir())
 		if len(ws) == 0 || !strings.Contains(ws[0].Detail, "AGENTS.md is tracked by git") || !strings.Contains(ws[0].Detail, "workspace bind") {
 			t.Errorf("status must name the tracked file and the explicit-bind alternative: %+v", ws)
@@ -315,6 +318,7 @@ func TestDerivedGitErrorSkipsOnlyThatBinding(t *testing.T) {
 	cfg.SetDerived(clientconfig.DerivedState{Bindings: map[string][]clientconfig.DerivedBinding{
 		"claude": {{Path: repo, Remote: "example.com/owner/worked-on", KBs: []string{"kb-a"}, Sources: []clientconfig.DerivedSource{{KB: "kb-a", Key: "worked-on"}}}},
 	}})
+	cfg.AcceptAllPending()
 	target := t.TempDir()
 	projections, err := allProjections(cfg, []string{"claude"}, target)
 	if err != nil {
@@ -368,6 +372,7 @@ func TestDerivedProjection_AntigravityLocalRulesFallback(t *testing.T) {
 	cfg.SetDerived(clientconfig.DerivedState{Bindings: map[string][]clientconfig.DerivedBinding{
 		"antigravity": {{Path: repo, Remote: "example.com/owner/worked-on", KBs: []string{"kb-a"}, Sources: []clientconfig.DerivedSource{{KB: "kb-a", Key: "worked-on"}}}},
 	}})
+	cfg.AcceptAllPending()
 	target := t.TempDir()
 	projections, err := allProjections(cfg, []string{"antigravity"}, target)
 	if err != nil {

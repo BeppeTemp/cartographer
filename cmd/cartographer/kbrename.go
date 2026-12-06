@@ -447,6 +447,11 @@ func rewriteBindings(old, newName string) error {
 			cfg.Workspaces[p] = ws
 		}
 		cfg.RenameKBOption(old, newName)
+		if cfg.RenameConsentKB(old, newName) {
+			if err := clientconfig.SaveConsent(dir, cfg.Consent()); err != nil {
+				return err
+			}
+		}
 		if cfg.RenameDerivedKB(old, newName) {
 			if err := clientconfig.SaveDerived(dir, cfg.Derived()); err != nil {
 				return err

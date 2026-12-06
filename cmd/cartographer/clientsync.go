@@ -1092,6 +1092,9 @@ type portabilityOptions struct {
 	// PruneDenied, when set, collects the workspaces whose orphaned projection
 	// could not be removed for lack of permission (#2178).
 	PruneDenied *[]string
+	// HeldDerived are the derived repositories waiting for the operator's
+	// consent: an earlier projection there is neither pruned nor updated.
+	HeldDerived map[string]bool
 	// WriteDenied, when set, collects the providers whose write was denied
 	// (#2242): the pass goes on with the others. Nil keeps the error fatal.
 	WriteDenied *[]writeDenial
@@ -1171,7 +1174,7 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 	// This runs before the projections are applied, so the files are gone
 	// before anything is written in their place.
 	if !dryRun {
-		orphans, err := pruneOrphanProjections(portability.Streams, &lockFile, projections, manifests, targetDir, portability.PruneDenied)
+		orphans, err := pruneOrphanProjections(portability.Streams, &lockFile, projections, manifests, targetDir, portability.PruneDenied, portability.HeldDerived)
 		if err != nil {
 			return nil, err
 		}

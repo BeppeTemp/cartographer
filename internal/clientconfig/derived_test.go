@@ -18,6 +18,7 @@ func workspaceCfg(t *testing.T, derived ...DerivedBinding) *Config {
 		t.Fatal(err)
 	}
 	cfg.SetDerived(DerivedState{Bindings: map[string][]DerivedBinding{"claude": derived}})
+	cfg.AcceptAllPending()
 	return cfg
 }
 

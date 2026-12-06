@@ -8,7 +8,8 @@
 # at provider scope.
 #
 # Verifies (operator channel only — no agent/model):
-#   1. A derived repository under an explicitly bound folder keeps core-kb.
+#   1. A derived repository under an explicitly bound folder gets nothing until the
+#      operator accepts it (`workspace accept`), then keeps core-kb.
 #   2. A provider bound to client-kb receives core-kb.
 #   3. A repository tracking CLAUDE.md never gets core-kb in it while core-kb's skills
 #      arrive, and its status says the instructions are not written.
@@ -111,6 +112,23 @@ if run_client "${DIR}/sync1.log" sync; then
     _assert_pass "sync succeeds"
 else
     _assert_fail "sync failed: $(cat "${DIR}/sync1.log")"
+fi
+
+echo ""
+echo "--- Phase 1b: the derived repository is pending until the operator accepts it ---"
+assert_file_contains "${DIR}/sync1.log" "pending: "
+assert_file_contains "${DIR}/sync1.log" "accept with: cartographer workspace accept"
+assert_file_not_exists "${REPO_DERIVED}/.claude/skills/skill-client-kb/SKILL.md"
+assert_file_not_exists "${REPO_DERIVED}/.claude/skills/skill-core-kb/SKILL.md"
+if run_client "${DIR}/accept.log" workspace accept "$REPO_DERIVED"; then
+    _assert_pass "the operator accepts the derived repository the sync listed"
+else
+    _assert_fail "accept failed: $(cat "${DIR}/accept.log")"
+fi
+if run_client "${DIR}/sync1b.log" sync; then
+    _assert_pass "sync after the acceptance"
+else
+    _assert_fail "sync after the acceptance failed: $(cat "${DIR}/sync1b.log")"
 fi
 
 echo ""

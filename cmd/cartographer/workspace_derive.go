@@ -127,10 +127,14 @@ func deriveWorkspaceBindings(cfg *clientconfig.Config, targets []string, dir str
 	if pre != nil {
 		next.Lineage = restoredLineage(stored, next.Lineage, pre.failed, errw)
 	}
+	pending := cfg.PendingDerived()
 	widened := diffSnapshots(before, bindingSnapshot(cfg, targets), pre)
 	if len(widened.Added)+len(widened.Removed) > 0 {
 		next.LastChange = widened.record(time.Now())
 	}
+
+	widened.Pending, widened.Announced = pending, stored.Announced
+	next.Announced = cfg.AnnouncedSet()
 
 	commit := func() error {
 		if dryRun {
