@@ -40,6 +40,7 @@ only the pages relevant to your task.
 | [decisions.md](decisions.md) | How to refer to and add a decision, plus the generated list of every record under `docs/decisions/` (one file each); decisions explain why, while topic docs define current behavior |
 | [conventions.md](conventions.md) | Go conventions (language, style, errors, data-plane safety, tests, dependencies) |
 | [testing.md](testing.md) | Deterministic unit, smoke and end-to-end strategy plus release checks |
+| [search-gold.md](search-gold.md) | The ranking gold of `search` and `graph_context`: a KB generated in code, five phrasing types, recall@10 and MRR floors per tool and backend |
 | [references.md](references.md) | Bibliography (Karpathy, OKF, MCP spec, SOPS, agentskills.io) |
 | [brand/index.md](brand/index.md) | Mark, palette tokens, typography and voice; the brand assets live beside it in `docs/brand/` |
 
@@ -108,6 +109,7 @@ page that was not touched; the table and the file change together, and a test
 | A new user-visible name of a component, or a sentence that names one | The four components are Meridian (the server), Surveyor, Atlas and Compass (the client), always in that order: say Meridian or Compass when the sentence names the component, and keep "MCP server", third-party servers, agent clients and MCP/HTTP clients, command names, config keys, images and routes as they are. A new name goes in `deployment.md` §Components, the Atlas labels, the CLI help and the Helm chart in the same change (D1867) |
 | New external dependency | A decision file under `docs/decisions/` + `conventions.md` §dependencies |
 | New test level or pre-release checklist change | `testing.md` |
+| Search or `graph_context` ranking, or `internal/mcpserver/searchgold*_test.go` | `search-gold.md`: rerun `SEARCHGOLD_REPORT=1`, edit `goldFloors` in review |
 | Which CI jobs a PR runs (the `web`, `forge` and `helm` path filters; `windows` and `demo` are no longer read by a job, D1592) | the table in `scripts/ci-filters.sh` and its test `internal/repodocs/ci_filters_test.go` (D994), then `testing.md` §Go tests; never regex inline in `ci.yml` |
 | The read tools, `demo/astronomy` or any page under `docs/` | They reach `deploy/demo/`'s image (`deployment.md` §The hosted MCP demo, retired: no live endpoint) when `demo.yml` rebuilds it; nothing to update by hand (D751) |
 | Any page under `docs/` or `docs/decisions/` (also `README.md`, `CONTRIBUTING.md`) | Also reaches `cartographer docs` (embedded, `docsfs.go`) at the next release (the hosted demo's `cartographer-docs` KB is retired with it); the generated KB must stay lint-clean and the retrieval eval green (`internal/docskb`, `testing.md` §Go tests); a page missing from the tables above fails the generator |

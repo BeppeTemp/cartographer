@@ -562,6 +562,10 @@ in the docs (a heading, a first sentence in the reader's words, a link), never b
 special case in the generator or the test; a heading rename changes a concept id and
 fails the eval loudly, and its line is updated in the same change.
 
+### Search gold
+
+The ranking gold of `search` and `graph_context` on a generated KB runs in `go test ./...`: see [search-gold.md](search-gold.md).
+
 ### Helm chart
 
 `make helm-check` runs [`test/helm/run.sh`](https://github.com/BeppeTemp/cartographer/blob/main/test/helm/run.sh) on
