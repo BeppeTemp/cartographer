@@ -7,6 +7,16 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 )
 
+// With no routed path and no agent connected the error sends the user to
+// connect, not to a sync that records nothing there.
+func TestBridgeEndpointNoRoutedPathNamesConnect(t *testing.T) {
+	t.Setenv("CARTOGRAPHER_ALLOW_INSECURE_HTTP", "")
+	b := &Bridge{Cfg: &clientconfig.Config{ServerURL: "https://example.com/mcp"}}
+	if _, err := b.endpoint(Scope{}); err == nil || !strings.Contains(err.Error(), "connect") {
+		t.Errorf("no routed path, no agent: err = %v, want a message naming connect", err)
+	}
+}
+
 func TestBridgeEndpointGate(t *testing.T) {
 	t.Setenv("CARTOGRAPHER_ALLOW_INSECURE_HTTP", "")
 	mk := func(url string, allow bool) *Bridge {
