@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/kb"
+	"github.com/BeppeTemp/cartographer/internal/kbtest"
 )
 
 // mapListEntries runs map_list and decodes every entry as a raw key set, so a
@@ -181,5 +183,26 @@ func TestMapListMinimalMapAddsNoKey(t *testing.T) {
 				t.Errorf("%s: minimal map carries %q = %s", name, key, v)
 			}
 		}
+	}
+}
+
+// An empty answer is `[]` (D1327): for a caller whose rules show no Map, and
+// for a KB that has none.
+func TestMapListEmptyIsAnEmptyList(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	k.AuthName = "docs"
+	s := New("test")
+	RegisterKBTools(s, k, Deps{})
+	narrow := restrictedContext(auth.Policy{Permissions: []auth.Permission{{KB: "docs", Maps: []string{"does-not-exist"}}}})
+	if got, isErr := callJSON(t, s, narrow, "map_list", `{}`); isErr || got != "[]" {
+		t.Errorf("no visible Map: %q (error %v), want []", got, isErr)
+	}
+
+	bare := kbtest.New(t)
+	s2 := New("test")
+	RegisterKBTools(s2, bare, Deps{})
+	if got := callOK(t, s2, "map_list", `{}`); got != "[]" {
+		t.Errorf("KB with no Map: %q, want []", got)
 	}
 }

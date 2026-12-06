@@ -1156,10 +1156,6 @@ func toolMapList(k *kb.KB) Tool {
 			if err != nil {
 				return errorResult(fmt.Sprintf("map_list: %v", err)), nil
 			}
-			if len(archives) == 0 {
-				return textResult("No maps found."), nil
-			}
-
 			type mapInfo struct {
 				Name string `json:"name"`
 				// Map repeats Name under the key the other map tools use (#836).
@@ -1212,7 +1208,8 @@ func toolMapList(k *kb.KB) Tool {
 				Malformed  []mapMalformed `json:"malformed,omitempty"`
 			}
 
-			var infos []mapInfo
+			// Empty is `[]`, never null or prose (D1327).
+			infos := []mapInfo{}
 			for _, name := range archives {
 				kind := "map"
 				if meta, err := k.ReadArchiveMeta(name); err == nil {
