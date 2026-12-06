@@ -247,11 +247,19 @@ func describePluginCollision(c provisioning.PluginCollision) string {
 	return fmt.Sprintf("warning: %s %s is declared by %s: %s", escapeControl(c.Kind), escapeControl(c.Name), escapeControl(strings.Join(labels, " and ")), tail)
 }
 
-// mergeAcrossPlugins drops the collisions a plugin is part of, reports each
+// mergeAcrossPlugins drops what a nearer KB shadows (shadow, nil: silent), then the collisions a plugin is part of, reports each
 // through report (nil: silent), then merges strictly so KB against KB is still
 // an error. Dropping comes first, or the strict merge would see plugin against
 // KB as a plain KB collision or let one claimant win silently.
-func mergeAcrossPlugins(arts []contract.Artifact, report func(provisioning.PluginCollision)) (contract.Manifest, error) {
+func mergeAcrossPlugins(arts []contract.Artifact, prec provisioning.Precedence, report func(provisioning.PluginCollision), shadow func(provisioning.Shadowed)) (contract.Manifest, error) {
+	// A KB that depends on another wins the names they share (a KB's own
+	// opt-out has dropped its artifacts already); bundle and plugin rules follow.
+	arts, shadowed := provisioning.ResolveInheritance(arts, prec)
+	if shadow != nil {
+		for _, s := range shadowed {
+			shadow(s)
+		}
+	}
 	kept, dropped := provisioning.DropPluginCollisions(arts)
 	if report != nil {
 		for _, c := range dropped {
@@ -667,4 +675,10 @@ func consentInstalledPlugins(o pluginPrep, dir string, fresh []installedNow, cha
 		return 1
 	}
 	return 0
+}
+
+// describeShadowed words one artifact a nearer KB replaced: the one a KB that
+// depends on another KB wins over it, so nothing is refused.
+func describeShadowed(s provisioning.Shadowed) string {
+	return fmt.Sprintf("%s %s of KB %s is shadowed by KB %s, which depends on it: %s's is installed", escapeControl(s.Kind), escapeControl(s.Name), escapeControl(s.KB), escapeControl(s.By), escapeControl(s.By))
 }

@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -62,6 +63,13 @@ type pulledManifestJSON struct {
 	// arrays when the KB declares none): nil means an older server, never
 	// "no relations".
 	Relations *contract.Relations `json:"relations,omitempty"`
+	// Inheritance is the KB's ancestor chain as the server resolved it for this
+	// caller, with the artifacts a projected ancestor hands down (always sent by
+	// a server that supports it, empty when none: nil means an older server).
+	// InheritanceUnavailable replaces it when the server could not read the
+	// chain: neither "none" nor an older server.
+	Inheritance            *pulledInheritanceJSON `json:"inheritance,omitempty"`
+	InheritanceUnavailable bool                   `json:"inheritance_unavailable,omitempty"`
 	// RelationsUnavailable replaces Relations when the server could not read
 	// them (a fresh clone has no origin/HEAD yet): the artifacts are delivered,
 	// and the client must not read the absence as "no relations".
@@ -74,6 +82,17 @@ type pulledManifestJSON struct {
 	Feedback *struct {
 		Destination string `json:"destination"`
 	} `json:"feedback,omitempty"`
+}
+
+// pulledInheritanceJSON is sync_pull's `inheritance` field. Artifacts appear on a
+// projected entry only; each is the ancestor's own (source kb:<entry>), signed by it.
+type pulledInheritanceJSON struct {
+	Ancestors []struct {
+		Name      string               `json:"name"`
+		Mode      string               `json:"mode"`
+		Parents   []string             `json:"parents"`
+		Artifacts []pulledArtifactJSON `json:"artifacts,omitempty"`
+	} `json:"ancestors"`
 }
 
 // lockFilePath returns the path to the v2 multi-provider lockfile inside targetDir.
@@ -171,6 +190,13 @@ type candidateSet struct {
 	// read its relations (relations_unavailable): neither "none" nor an older
 	// server.
 	RelationsUnavailable map[string]bool
+	// Chains is, per KB whose sync_pull carried `inheritance`, its ancestry:
+	// the precedence of a lineage reads these and nothing else, so an older
+	// server (no entry) keeps D171. Projected is, per such KB, the artifacts
+	// its projected ancestors handed down (source kb:<ancestor>, signed by it):
+	// they join a projection that holds the KB, never another.
+	Chains    map[string]provisioning.Chain
+	Projected map[string][]contract.Artifact
 	// Plugins are the skills, agents and hooks of the active plugins
 	// (loadActivePlugins). They are not a KB's: no binding selects them and
 	// kb_options does not apply, so they join each projection after the KB
@@ -408,6 +434,70 @@ func (cs candidateSet) forKBs(names []string) []contract.Artifact {
 	return out
 }
 
+// precedence is the union of the chains the pulled KBs reported: X wins over Y
+// only if Y is an ancestor of X. It is empty (D171 as before) when no pull
+// carried one.
+func (cs candidateSet) precedence() provisioning.Precedence {
+	names := make([]string, 0, len(cs.Chains))
+	for n := range cs.Chains {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	out := make(provisioning.Precedence, 0, len(names))
+	for _, n := range names {
+		out = append(out, cs.Chains[n])
+	}
+	return out
+}
+
+// projectedFor returns the artifacts the projected ancestors of the named KBs
+// hand down, in a deterministic order. Only skills join a projection for now:
+// an ancestor's instructions region reaches a block through the order and the
+// tracked-file rules of kb-inheritance-rules, never before (D2400). A KB that
+// is itself named arrives whole from its own pull, so it is not added twice.
+//
+// What a carrier hands down follows the carrier's own options: a KB with
+// `artifacts: false` installs none of what it carries, whatever the ancestor's
+// options are (the ancestor is not bound, so they never applied to it).
+func (cs candidateSet) projectedFor(cfg *clientconfig.Config, names []string) []contract.Artifact {
+	own := make(map[string]bool, len(names))
+	for _, n := range names {
+		own["kb:"+n] = true
+	}
+	sorted := append([]string(nil), names...)
+	sort.Strings(sorted)
+	seen := map[string]bool{}
+	var out []contract.Artifact
+	for _, n := range sorted {
+		if !cfg.KBArtifacts(n) {
+			continue
+		}
+		for _, a := range cs.Projected[n] {
+			key := a.Kind + "\x00" + a.Name + "\x00" + a.Source
+			if a.Kind != "skill" || own[a.Source] || seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// projectsKB reports whether one of names carries artifacts of the projected
+// ancestor kb: a projection receives them, so `approve --kb <ancestor>` must
+// reach them although the ancestor is in no binding.
+func (cs candidateSet) projectsKB(names []string, kb string) bool {
+	for _, n := range names {
+		for _, a := range cs.Projected[n] {
+			if a.Source == "kb:"+kb {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // forProvider returns the candidates one provider may receive.
 //
 // The bare endpoint is the one case bindings cannot express: there is no KB
@@ -426,6 +516,7 @@ func (cs candidateSet) forProvider(cfg *clientconfig.Config, provider string) []
 	// SelectForSources drops every plugin artifact and dropKBArtifacts only
 	// touches kb: ones: the plugins are appended after both (decision 8).
 	kept := dropKBArtifacts(cfg, provisioning.SelectForSources(cs.forKBs(bound), bound))
+	kept = append(kept, cs.projectedFor(cfg, bound)...)
 	return append(kept, cs.Plugins...)
 }
 
@@ -565,6 +656,7 @@ func fetchMergedManifest(cfg *clientconfig.Config) (contract.Manifest, error) {
 // what it advertises.
 func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manifest, error) {
 	kbs := slices.Clone(cfg.KnownKBs)
+	lateCheck := false
 	perKB := client.PerKBName(cfg.ServerURL)
 	projections := approveProjections(cfg)
 	if perKB != "" {
@@ -577,27 +669,47 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 		// the KBs of the projections that receive it.
 		bound := false
 		for _, p := range projections {
-			if kb != "" && !slices.Contains(p.KBs, kb) {
+			if slices.Contains(p.KBs, kb) {
+				bound = true
+			}
+		}
+		// A KB in no binding may still be a projected ancestor of a bound one,
+		// which only the pull tells: then every projection is pulled and the
+		// check below runs on what came back.
+		widen := kb != "" && !bound && !slices.Contains(cfg.KnownKBs, kb)
+		for _, p := range projections {
+			if kb != "" && !widen && !slices.Contains(p.KBs, kb) {
 				continue
 			}
 			for _, k := range p.KBs {
-				if k == kb {
-					bound = true
-				}
 				if !slices.Contains(kbs, k) {
 					kbs = append(kbs, k)
 				}
 			}
 		}
-		if kb != "" && len(kbs) > 0 && !slices.Contains(cfg.KnownKBs, kb) && !bound {
-			// Neither synced nor bound: nothing here can see it (#2347). Say
-			// so before any network call.
-			return contract.Manifest{}, fmt.Errorf("KB %s is not bound to any folder and not synced yet (not in known_kbs); bind it with cartographer workspace bind or run cartographer sync first, then retry", escapeControl(kb))
-		}
+		lateCheck = widen && len(kbs) > 0
+	}
+	notBound := func() error {
+		return fmt.Errorf("KB %s is not bound to any folder and not synced yet (not in known_kbs); bind it with cartographer workspace bind or run cartographer sync first, then retry", escapeControl(kb))
 	}
 	cs, failed, err := fetchCandidatesPartial(cfg, kbs)
 	if err != nil {
+		if lateCheck {
+			// The KB may only have been a projected ancestor: with the pull
+			// failed, what the operator can act on is the binding.
+			return contract.Manifest{}, notBound()
+		}
 		return contract.Manifest{}, err
+	}
+	if lateCheck {
+		reachable := false
+		for _, p := range projections {
+			reachable = reachable || cs.projectsKB(p.KBs, kb)
+		}
+		if !reachable {
+			// Neither synced, bound nor projected: nothing here can see it (#2347).
+			return contract.Manifest{}, notBound()
+		}
 	}
 	// A failure of a known KB stays fatal; a bound-only KB (not mounted,
 	// unreadable) leaves out the projections that need it, as sync does.
@@ -617,7 +729,7 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 		// A server that names no KB has no binding to judge: one merge of
 		// everything it serves, as sync's fail-closed projections cannot be
 		// expressed against it.
-		merged, err := mergeAcrossPlugins(cs.all(), nil)
+		merged, err := mergeAcrossPlugins(cs.all(), cs.precedence(), nil, nil)
 		if err != nil {
 			return contract.Manifest{}, err
 		}
@@ -627,7 +739,7 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 	seen := map[string]bool{}
 	first := true
 	add := func(arts []contract.Artifact) error {
-		merged, err := mergeAcrossPlugins(arts, nil)
+		merged, err := mergeAcrossPlugins(arts, cs.precedence(), nil, nil)
 		if err != nil {
 			return err
 		}
@@ -649,7 +761,7 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 	reached := map[string]bool{}
 	judged := 0
 	for _, p := range projections {
-		if kb != "" && !slices.Contains(p.KBs, kb) {
+		if kb != "" && !slices.Contains(p.KBs, kb) && !cs.projectsKB(p.KBs, kb) {
 			continue
 		}
 		if needsAny(p.KBs, unavailable) {
@@ -770,7 +882,7 @@ func fetchCandidatesPartial(cfg *clientconfig.Config, kbNames []string) (candida
 // already holds the response (doctor, via serverFacts) passes it instead of
 // probing the server again.
 func pullCandidatesPartial(cfg *clientconfig.Config, health *client.Health, kbNames []string) (candidateSet, []kbPullFailure, error) {
-	cs := candidateSet{Named: make(map[string][]contract.Artifact), Placeholders: make(map[string][]string), PathRegistries: make(map[string]contract.PathRegistry), Relations: make(map[string]contract.Relations), Issues: make(map[string][]string), FeedbackModes: make(map[string]string), Plugins: loadActivePlugins(cfg).Artifacts}
+	cs := candidateSet{Named: make(map[string][]contract.Artifact), Placeholders: make(map[string][]string), PathRegistries: make(map[string]contract.PathRegistry), Relations: make(map[string]contract.Relations), Chains: make(map[string]provisioning.Chain), Projected: make(map[string][]contract.Artifact), Issues: make(map[string][]string), FeedbackModes: make(map[string]string), Plugins: loadActivePlugins(cfg).Artifacts}
 	token := resolveToken(cfg)
 	tokenEnv := tokenEnvName(cfg)
 	// A selection the server no longer advertises costs only the providers that
@@ -854,6 +966,12 @@ func pullCandidatesPartial(cfg *clientconfig.Config, health *client.Health, kbNa
 			failed = append(failed, kbPullFailure{KB: target.Name, Err: err})
 			continue
 		}
+		if res.inheritanceUnavailable && target.Name != "" {
+			// The server could not read the chain: never "no ancestors". This KB's
+			// pull failed for every projection that holds it, which keeps its state.
+			failed = append(failed, kbPullFailure{KB: target.Name, Err: fmt.Errorf("kb=%s: the server could not read its ancestors (inheritance_unavailable); its projections keep their state until it can", escapeControl(target.Name))})
+			continue
+		}
 		if target.Name == "" {
 			cs.BareFeedback = mergeFeedbackMode(cs.BareFeedback, res.feedback)
 		} else if res.feedback != "" {
@@ -872,6 +990,14 @@ func pullCandidatesPartial(cfg *clientconfig.Config, health *client.Health, kbNa
 				cs.Named[target.Name] = append(cs.Named[target.Name], a)
 			}
 		}
+		for _, a := range res.projected {
+			// The same ancestor reached through two KBs must be one artifact.
+			key := a.Kind + "\x00" + a.Name + "\x00" + a.Source
+			if previous, exists := seen[key]; exists && (!sameSignature(previous.Signature, a.Signature) || previous.ContentHash != a.ContentHash) {
+				return cs, failed, fmt.Errorf("sync_pull: conflicting signatures for %s/%s", escapeControl(a.Kind), escapeControl(a.Name))
+			}
+			seen[key] = a
+		}
 		if target.Name == "" {
 			cs.BarePlaceholders = append(cs.BarePlaceholders, res.placeholders...)
 			cs.BarePathRegistry = res.pathRegistry
@@ -888,6 +1014,10 @@ func pullCandidatesPartial(cfg *clientconfig.Config, health *client.Health, kbNa
 			}
 			if res.relations != nil {
 				cs.Relations[target.Name] = *res.relations
+			}
+			if res.chain != nil {
+				cs.Chains[target.Name] = *res.chain
+				cs.Projected[target.Name] = res.projected
 			}
 			if res.relationsUnavailable {
 				if cs.RelationsUnavailable == nil {
@@ -925,6 +1055,12 @@ type pullResult struct {
 	placeholders []string
 	pathRegistry *contract.PathRegistry
 	relations    *contract.Relations
+	// chain is the KB's ancestry when the response carried `inheritance`;
+	// projected the artifacts its projected entries handed down.
+	chain     *provisioning.Chain
+	projected []contract.Artifact
+	// inheritanceUnavailable: the server could not read the chain.
+	inheritanceUnavailable bool
 	// relationsUnavailable: the server could not read the relations.
 	relationsUnavailable bool
 	issues               []string
@@ -948,59 +1084,125 @@ func pullTarget(c *client.MCPClient, target kbTarget) pullResult {
 	arts := make([]contract.Artifact, 0, len(pm.Artifacts))
 	issues := slices.Clone(pm.Issues)
 	for _, pa := range pm.Artifacts {
-		files := make([]contract.ArtifactFile, len(pa.Files))
-		for i, pf := range pa.Files {
-			data, err := base64.StdEncoding.DecodeString(pf.ContentB64)
-			if err != nil {
-				return pullResult{err: fmt.Errorf("sync_pull: decode file %s/%s/%s: %w", escapeControl(pa.Kind), escapeControl(pa.Name), escapeControl(pf.Path), err)}
-			}
-			files[i] = contract.ArtifactFile{Path: pf.Path, Content: data, Executable: pf.Executable}
-		}
-		if hasControlRune(pa.Kind) || hasControlRune(pa.Source) || hasControlRune(pa.Version) {
-			return pullResult{err: fmt.Errorf("sync_pull: invalid metadata for artifact %q: control characters are refused", pa.Name)}
-		}
 		// A server cannot speak for a client-side source: "plugin:<name>" is
 		// built here from an approved tree and never arrives over the wire
 		// (WP7). Only the bundle and the pulled KB's own artifacts do.
 		if pa.Source != "bundle" && !(target.Name == "" && strings.HasPrefix(pa.Source, "kb:")) && pa.Source != "kb:"+target.Name {
 			return pullResult{err: fmt.Errorf("sync_pull: %s/%s has source %q, which is neither the bundle nor the KB %q", escapeControl(pa.Kind), escapeControl(pa.Name), pa.Source, target.Name)}
 		}
-		if !provisioning.ValidArtifactName(pa.Name) {
-			return pullResult{err: fmt.Errorf("sync_pull: invalid artifact name %q for %s", pa.Name, pa.Kind)}
-		}
-		// A file path the client refuses costs this artifact only, for the two
-		// kinds whose Apply checks every path (copyArtifactFiles): it stays in
-		// the manifest so that Apply refuses it (nothing is written, an
-		// installed copy keeps its lock entry) and the rest of the KB syncs.
-		// Any other kind takes its bytes without looking at a path, so it
-		// would install: its refusal stays fatal for the pull.
-		if badPath, err := provisioning.RefusedFilePath(files); err != nil {
-			if pa.Kind != "skill" && pa.Kind != "hook" {
-				return pullResult{err: fmt.Errorf("sync_pull: %s/%s: %w", escapeControl(pa.Kind), escapeControl(pa.Name), err)}
-			}
-			reason, remedy := refusedFileReason(badPath, err)
-			issues = append(issues, fmt.Sprintf("%s/%s not installed: %s; %s", escapeControl(pa.Kind), escapeControl(pa.Name), reason, remedy))
-		}
-		if got := provisioning.ContentHashFiles(files); got != pa.ContentHash {
-			return pullResult{err: fmt.Errorf("sync_pull: content hash mismatch for %s/%s", escapeControl(pa.Kind), escapeControl(pa.Name))}
-		}
-		art := contract.Artifact{
-			Kind: pa.Kind, Name: pa.Name, Source: pa.Source, Version: pa.Version,
-			ContentHash: pa.ContentHash, BuiltIn: pa.BuiltIn, Signature: pa.Signature, Files: files,
-		}
-		if art.Kind == "agent" && len(files) == 1 {
-			// Derived here rather than sent (D283): a restriction the target
-			// client cannot express is a client-side fact.
-			art.Restriction = contract.ParseAgentRestriction(files[0].Content)
-			art.Clients = contract.AgentClientsOf(files[0].Content)
+		art, err := decodePulledArtifact(pa, &issues)
+		if err != nil {
+			return pullResult{err: err}
 		}
 		arts = append(arts, art)
+	}
+	chain, projected, ierr := decodeInheritance(pm.Inheritance, target, &issues)
+	if ierr != nil {
+		return pullResult{err: ierr}
 	}
 	fb := ""
 	if pm.Feedback != nil {
 		fb = pm.Feedback.Destination
 	}
-	return pullResult{artifacts: arts, placeholders: pm.Placeholders, pathRegistry: pm.PathRegistry, relations: pm.Relations, relationsUnavailable: pm.RelationsUnavailable, issues: issues, feedback: fb}
+	return pullResult{artifacts: arts, placeholders: pm.Placeholders, pathRegistry: pm.PathRegistry, relations: pm.Relations, relationsUnavailable: pm.RelationsUnavailable, chain: chain, projected: projected, inheritanceUnavailable: pm.InheritanceUnavailable, issues: issues, feedback: fb}
+}
+
+// decodePulledArtifact decodes and hash-checks one artifact of a sync_pull
+// response, whatever carried it (the response or a projected chain entry). The
+// caller has already checked the source it is allowed to claim. A file path the
+// client refuses becomes a line of issues, as before.
+func decodePulledArtifact(pa pulledArtifactJSON, issues *[]string) (contract.Artifact, error) {
+	files := make([]contract.ArtifactFile, len(pa.Files))
+	for i, pf := range pa.Files {
+		data, err := base64.StdEncoding.DecodeString(pf.ContentB64)
+		if err != nil {
+			return contract.Artifact{}, fmt.Errorf("sync_pull: decode file %s/%s/%s: %w", escapeControl(pa.Kind), escapeControl(pa.Name), escapeControl(pf.Path), err)
+		}
+		files[i] = contract.ArtifactFile{Path: pf.Path, Content: data, Executable: pf.Executable}
+	}
+	if hasControlRune(pa.Kind) || hasControlRune(pa.Source) || hasControlRune(pa.Version) {
+		return contract.Artifact{}, fmt.Errorf("sync_pull: invalid metadata for artifact %q: control characters are refused", pa.Name)
+	}
+	if !provisioning.ValidArtifactName(pa.Name) {
+		return contract.Artifact{}, fmt.Errorf("sync_pull: invalid artifact name %q for %s", pa.Name, pa.Kind)
+	}
+	// A file path the client refuses costs this artifact only, for the two
+	// kinds whose Apply checks every path (copyArtifactFiles): it stays in
+	// the manifest so that Apply refuses it (nothing is written, an
+	// installed copy keeps its lock entry) and the rest of the KB syncs.
+	// Any other kind takes its bytes without looking at a path, so it
+	// would install: its refusal stays fatal for the pull.
+	if badPath, err := provisioning.RefusedFilePath(files); err != nil {
+		if pa.Kind != "skill" && pa.Kind != "hook" {
+			return contract.Artifact{}, fmt.Errorf("sync_pull: %s/%s: %w", escapeControl(pa.Kind), escapeControl(pa.Name), err)
+		}
+		reason, remedy := refusedFileReason(badPath, err)
+		*issues = append(*issues, fmt.Sprintf("%s/%s not installed: %s; %s", escapeControl(pa.Kind), escapeControl(pa.Name), reason, remedy))
+	}
+	if got := provisioning.ContentHashFiles(files); got != pa.ContentHash {
+		return contract.Artifact{}, fmt.Errorf("sync_pull: content hash mismatch for %s/%s", escapeControl(pa.Kind), escapeControl(pa.Name))
+	}
+	art := contract.Artifact{
+		Kind: pa.Kind, Name: pa.Name, Source: pa.Source, Version: pa.Version,
+		ContentHash: pa.ContentHash, BuiltIn: pa.BuiltIn, Signature: pa.Signature, Files: files,
+	}
+	if art.Kind == "agent" && len(files) == 1 {
+		// Derived here rather than sent (D283): a restriction the target
+		// client cannot express is a client-side fact.
+		art.Restriction = contract.ParseAgentRestriction(files[0].Content)
+		art.Clients = contract.AgentClientsOf(files[0].Content)
+	}
+	return art, nil
+}
+
+// maxChainEntries bounds the ancestors one response may name: the server's
+// walk stops at 64 KBs, so more is not an honest answer.
+const maxChainEntries = 64
+
+var chainNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// decodeInheritance turns the `inheritance` field of a named KB's response into
+// its chain and the artifacts its projected entries hand down. What the server
+// sends is untrusted: an entry's artifacts are accepted only inside a projected
+// entry, with source kb:<entry name> and kind skill or instructions, each
+// validated and hash-checked like the response's own; anything else fails the
+// pull. nil means no field (an older server or the unnamed endpoint).
+func decodeInheritance(in *pulledInheritanceJSON, target kbTarget, issues *[]string) (*provisioning.Chain, []contract.Artifact, error) {
+	if in == nil || target.Name == "" {
+		return nil, nil, nil
+	}
+	if len(in.Ancestors) > maxChainEntries {
+		return nil, nil, fmt.Errorf("sync_pull: inheritance names %d ancestors, more than %d", len(in.Ancestors), maxChainEntries)
+	}
+	chain := provisioning.Chain{Self: target.Name, Parents: make(map[string][]string, len(in.Ancestors))}
+	for _, e := range in.Ancestors {
+		if !chainNameRe.MatchString(e.Name) {
+			return nil, nil, fmt.Errorf("sync_pull: inheritance names an ancestor %q that is not a KB name", escapeControl(e.Name))
+		}
+		chain.Parents[e.Name] = []string{}
+	}
+	var projected []contract.Artifact
+	for _, e := range in.Ancestors {
+		for _, p := range e.Parents {
+			if _, ok := chain.Parents[p]; ok && p != e.Name {
+				chain.Parents[e.Name] = append(chain.Parents[e.Name], p)
+			}
+		}
+		if len(e.Artifacts) > 0 && e.Mode != "projected" {
+			return nil, nil, fmt.Errorf("sync_pull: inheritance entry %q carries artifacts but is not projected", escapeControl(e.Name))
+		}
+		for _, pa := range e.Artifacts {
+			if pa.Source != "kb:"+e.Name || (pa.Kind != "skill" && pa.Kind != "instructions") {
+				return nil, nil, fmt.Errorf("sync_pull: %s/%s of inheritance entry %q has source %q: a projected artifact is a skill or instructions of its own ancestor", escapeControl(pa.Kind), escapeControl(pa.Name), escapeControl(e.Name), pa.Source)
+			}
+			art, err := decodePulledArtifact(pa, issues)
+			if err != nil {
+				return nil, nil, err
+			}
+			projected = append(projected, art)
+		}
+	}
+	return &chain, projected, nil
 }
 
 // collisionsForProvider narrows DetectCollisions to the ones a single provider
@@ -1008,7 +1210,9 @@ func pullTarget(c *client.MCPClient, target kbTarget) pullResult {
 // or more of the KBs bound to *it* claim the name. Two colliding KBs bound to
 // two different providers are not a conflict, and reporting them as one would
 // train an operator to ignore the warning.
-func collisionsForProvider(candidates []contract.Artifact, boundKBs []string) []provisioning.Collision {
+func collisionsForProvider(candidates []contract.Artifact, boundKBs []string, prec provisioning.Precedence) []provisioning.Collision {
+	// A KB that depends on another wins its names: that is no collision.
+	candidates, _ = provisioning.ResolveInheritance(candidates, prec)
 	bound := make(map[string]bool, len(boundKBs))
 	for _, kb := range boundKBs {
 		bound["kb:"+kb] = true
