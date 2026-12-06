@@ -1283,6 +1283,10 @@ type portabilityOptions struct {
 	// lock entries are carried forward and their region of the instructions
 	// block is kept (provisioning.ApplyOptions.HeldKBs).
 	HeldKBs map[string]bool
+	// HeldFolders are the KBs the server could not mount whatever the
+	// providers follow: a folder projection keeps the ones it carries
+	// (syncProjection.heldCarried), since its list never follows the server.
+	HeldFolders []string
 	// HeldTransversal are, per provider in workspace scope, the transversal KBs
 	// this run holds: the hold applies to the provider's bundle-only projection
 	// whether or not the provider follows the server (Config.HeldTransversalKBs).
@@ -1437,9 +1441,13 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 		lockForApply, held := splitHeldPlugins(previous, portability.HeldPlugins)
 		// The same for a KB the server could not mount: its files, its lock
 		// entries and its region of the block stay as they are.
-		heldKBsHere := portability.HeldKBs
-		if !portability.HeldFor[p.Provider] || p.Scope != contract.ScopeGlobal {
-			heldKBsHere = nil
+		// A folder projection keeps the held KBs it carries; the global one
+		// keeps them only for a provider that follows the server.
+		var heldKBsHere map[string]bool
+		if p.Scope != contract.ScopeGlobal {
+			heldKBsHere = stringSet(p.heldCarried(portability.HeldFolders))
+		} else if portability.HeldFor[p.Provider] {
+			heldKBsHere = portability.HeldKBs
 		}
 		if p.BundleOnly {
 			// Its only KB-sourced entries are the transversal KBs' instructions:

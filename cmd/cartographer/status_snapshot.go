@@ -996,6 +996,9 @@ func workspaceProviderDiff(cfg *clientconfig.Config, ps []syncProjection, manife
 		var heldHere []string
 		if sp.BundleOnly {
 			heldHere = cfg.HeldTransversalKBs(sp.Provider)
+		} else if sp.Scope != contract.ScopeGlobal {
+			// A folder keeps the held KBs it carries, as sync does.
+			heldHere = sp.heldCarried(cfg.HeldKBs)
 		}
 		diffLock = statusLock(diffLock, cfg, pm, stringSet(heldHere))
 		ro := statusResolveOptions(cfg, sp.Provider, manifests[projectionKey(sp)])

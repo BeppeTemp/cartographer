@@ -96,6 +96,25 @@ type syncProjection struct {
 	// (Config.TradeKBs): their artifacts reach this folder projection at the
 	// lowest rank. Empty for a projection that is not a folder's.
 	TradeKBs []string
+	// DeclaredTradeKBs are the trade KBs the person declared, held ones
+	// included (Config.DeclaredTradeKBs): a held trade KB is not in TradeKBs
+	// (nothing is pulled for it) but its files in the folder stay (heldCarried).
+	DeclaredTradeKBs []string
+}
+
+// heldCarried are the KBs of held that this projection carries: its own KBs,
+// the ones it holds by lineage and the trade KBs of its provider. A folder
+// projection keeps those as they are while the server cannot mount them, as
+// the global one does; sync and status both ask it, so they agree.
+func (p syncProjection) heldCarried(held []string) []string {
+	var out []string
+	lineage := p.lineageKBs()
+	for _, kb := range held {
+		if slices.Contains(p.KBs, kb) || slices.Contains(lineage, kb) || slices.Contains(p.DeclaredTradeKBs, kb) {
+			out = append(out, kb)
+		}
+	}
+	return out
 }
 
 // ownKBs is the KB list a printed `workspace bind` command names: OwnKBs when
@@ -221,6 +240,8 @@ func projectionsFor(cfg *clientconfig.Config, provider, clientBaseDir string) ([
 
 			LineageHints: workspaceLineageHints(provider, w),
 			TradeKBs:     cfg.TradeKBs(provider),
+
+			DeclaredTradeKBs: cfg.DeclaredTradeKBs(provider),
 		}
 		if unreadable != "" {
 			// Nothing in it can be read: no git, no worktree listing. Its
@@ -1319,6 +1340,7 @@ func buildProjectionManifests(st syncStreams, cfg *clientconfig.Config, projecti
 	var union []string
 	anyDefault := false
 	requiredBy := map[string][]string{}
+	namedOutsideFolders := map[string]bool{}
 	for _, p := range projections {
 		// A bundle-only projection pulls nothing of its own but the transversal
 		// KBs it carries the instructions of, which may be bound nowhere: they
@@ -1334,8 +1356,18 @@ func buildProjectionManifests(st syncStreams, cfg *clientconfig.Config, projecti
 				union = append(union, kb)
 			}
 			requiredBy[kb] = append(requiredBy[kb], p.Label())
+			if p.Scope != contract.ScopeProject {
+				namedOutsideFolders[kb] = true
+			}
 		}
 	}
+	// A KB only workspace lists name, which the server lists in skipped_kbs, is
+	// held, not lost: it is not pulled and not a stale selection (the folder
+	// keeps its files, heldCarried). An explicit provider list naming it still
+	// reaches the stale-selection check of pullCandidatesPartial (#2583).
+	union = slices.DeleteFunc(union, func(kb string) bool {
+		return slices.Contains(cfg.HeldKBs, kb) && !namedOutsideFolders[kb]
+	})
 	sort.Strings(union)
 
 	reported := map[string]bool{}
