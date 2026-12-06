@@ -53,6 +53,7 @@ func GuideKB(ctx context.Context, k *kb.KB, name string) (g contract.GuideKB, ok
 	if rejectArtifactSymlinks(k.Root, "instructions.md") == nil {
 		g.Curated, g.SkipPreamble = contract.KBCuratedInstructions(k.Root)
 	}
+	g.Inherited = inheritedGuides(ctx, k)
 	return g, true
 }
 
@@ -107,6 +108,11 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 	}
 	var kbs []contract.GuideKB
 	var names []string
+	if routed {
+		// The set the connection serves, as a routed call carries it: an
+		// ancestor outside it is named, never pointed to.
+		ctx = withRoutedSet(ctx, s.connKBs)
+	}
 	for _, e := range entries {
 		if g, ok := GuideKB(ctx, e.k, e.name); ok {
 			kbs = append(kbs, g)
@@ -160,6 +166,33 @@ func (s *Server) handshakeInstructions(ctx context.Context) string {
 			return sentence
 		}
 		return out + "\n\n" + sentence
+	}
+	return out
+}
+
+// inheritedGuides are the ancestors of k as the caller receives them: a readable
+// one is named, a projected one brings its curated rules. A chain that cannot be
+// read yields none: nothing here fails a handshake, and an ancestor the caller
+// cannot read and that does not project is not in the chain, so the guide is
+// byte-identical to its absence.
+func inheritedGuides(ctx context.Context, k *kb.KB) []contract.InheritedGuide {
+	chain, err := chainFor(ctx, k)
+	if err != nil {
+		return nil
+	}
+	var out []contract.InheritedGuide
+	served := routedSetFrom(ctx)
+	for _, e := range chain.Ancestors {
+		g := contract.InheritedGuide{Name: e.Name, Served: containsString(served, e.Name)}
+		if e.Mode == kb.ModeProjected {
+			ak, ok := k.Mounts().Lookup(e.Name)
+			if !ok || rejectArtifactSymlinks(ak.Root, "instructions.md") != nil {
+				continue
+			}
+			body, d := contract.KBInstructionsFile(ak.Root)
+			g.Projected, g.Curated, g.Locked = true, body, d.Locked
+		}
+		out = append(out, g)
 	}
 	return out
 }
