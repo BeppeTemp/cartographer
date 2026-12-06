@@ -77,6 +77,8 @@ var confidentialityReaders = []confidentialityReader{
 // confidentialityWorld is one served KB.
 type confidentialityWorld struct {
 	h            http.Handler
+	srv          *Server // the KB's tool registry, for a tool row
+	perm         auth.Permission
 	k            *kb.KB
 	hiddenCommit int // commits that exist only because of the hidden pages
 }
@@ -192,10 +194,11 @@ func buildConfidentialityWorld(t *testing.T, reader confidentialityReader, withH
 		deps.SQLIndex = ix
 	}
 	multi := NewMultiKBServer("test")
-	multi.MountKB("docs", func(s *Server) { RegisterKBTools(s, k, deps) })
+	var srv *Server
+	multi.MountKB("docs", func(s *Server) { srv = s; RegisterKBTools(s, k, deps) })
 	multi.EnableWeb(nil)
 	ts := auth.NewScopedTokenStore([]auth.ScopedToken{{Token: worldToken, Policy: auth.Policy{Permissions: []auth.Permission{reader.perm}}}})
-	return confidentialityWorld{h: ts.Middleware(multi.Handler()), k: k, hiddenCommit: hiddenCommit}
+	return confidentialityWorld{h: ts.Middleware(multi.Handler()), srv: srv, perm: reader.perm, k: k, hiddenCommit: hiddenCommit}
 }
 
 // viewAnswer is status plus body of one request, normalised.
@@ -256,7 +259,7 @@ func splitHits(body string) (string, map[string]string, bool) {
 		return "", nil, false
 	}
 	hits := map[string]string{}
-	for _, key := range []string{"results", "related"} {
+	for _, key := range []string{"results", "related", "seeds", "candidates"} {
 		list, _ := doc[key].([]any)
 		for _, h := range list {
 			obj, _ := h.(map[string]any)
@@ -272,6 +275,39 @@ func splitHits(body string) (string, map[string]string, bool) {
 func toString(v any) string {
 	s, _ := v.(string)
 	return s
+}
+
+// callTool runs a read tool as the world's reader and returns the first text
+// content (the JSON the agent gets), normalised; the status is 200, or 422 for
+// an error result.
+func (w confidentialityWorld) callTool(t *testing.T, name, args string) (int, string) {
+	t.Helper()
+	ctx := restrictedContext(auth.Policy{Permissions: []auth.Permission{w.perm}})
+	res := w.srv.callTool(ctx, name, json.RawMessage(args))
+	text := ""
+	if len(res.Content) > 0 {
+		text = res.Content[0].Text
+	}
+	code := http.StatusOK
+	if res.IsError {
+		code = http.StatusUnprocessableEntity
+	}
+	return code, normaliseGolden(text, w.k.Root)
+}
+
+// revOf is the newest commit that touched the page, or forty zeros in a world
+// that does not hold it: a request for it must answer alike in both.
+func (w confidentialityWorld) revOf(t *testing.T, id string) string {
+	t.Helper()
+	rel, err := filepath.Rel(w.k.Root, filepath.Join(w.k.DataRoot(), filepath.FromSlash(id)+".md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := exec.Command("git", "-C", w.k.Root, "log", "-1", "--format=%H", "--", filepath.ToSlash(rel)).Output()
+	if rev := strings.TrimSpace(string(out)); rev != "" {
+		return rev
+	}
+	return strings.Repeat("0", 40)
 }
 
 // derivedViewRow is one view with the request that reaches the hidden page.
@@ -423,6 +459,10 @@ func TestDerivedViews_ClassifiedLaterNamesExist(t *testing.T) {
 		all[n] = true
 	}
 	for n, slug := range classifiedLater {
+		// "tool:param" names a parameter of a tool that a later change covers.
+		if tool, _, ok := strings.Cut(n, ":"); ok && all[tool] {
+			continue
+		}
 		if !all[n] {
 			t.Errorf("classifiedLater %q names no route or read-only tool", n)
 		}
