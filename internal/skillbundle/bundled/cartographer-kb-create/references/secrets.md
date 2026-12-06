@@ -147,8 +147,8 @@ secret_set(path: "secrets/keycloak.sops.yaml", key: "/work_client/DEV/client_sec
 ```
 
 It runs `sops set --value-stdin`, verifies the result is still encrypted, and
-commits through the normal KB write flow. Requires `rw` scope over HTTP and the
-KB's age key in the server's credentials directory.
+commits through the normal KB write flow. Requires an unscoped `rw` rule without
+`secrets: none` (see above) and the KB's age key in the server's credentials directory.
 
 ## 4. JSON Pointer rules
 
