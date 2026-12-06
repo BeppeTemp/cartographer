@@ -871,6 +871,9 @@
           "id": {
             "type": "string"
           },
+          "kb": {
+            "type": "string"
+          },
           "partial": {
             "type": "boolean"
           },
