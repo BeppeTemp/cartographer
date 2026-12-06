@@ -46,20 +46,8 @@ var derivedRouteExempt = map[string]string{
 	"/kbs/{kb}/events": "stream: pinned by TestAPIEvents_NarrowedCursorAdvances",
 }
 
-// The routes of the other changes of the chain.
+// The tools of the other changes of the chain.
 func init() {
-	for _, p := range []string{
-		"/kbs", "/kb-map", "/whoami", "/settings", "/extensions", "/branding", "/branding/logo-light",
-		"/branding/logo-dark", "/releases", "/feedback/candidates", "/feedback/candidates/draft",
-		"/kbs/{kb}/work", "/kbs/{kb}/sources", "/kbs/{kb}/services", "/kbs/{kb}/conflicts",
-		"/kbs/{kb}/feeds", "/kbs/{kb}/journal", "/kbs/{kb}/status", "/kbs/{kb}/revision",
-		"/kbs/{kb}/dashboards", "/kbs/{kb}/dashboards/{name}", "/kbs/{kb}/maintenance/review",
-		"/kbs/{kb}/maintenance/summary", "/kbs/{kb}/components", "/kbs/{kb}/surveyor-history",
-		"/kbs/{kb}/artifacts", "/kbs/{kb}/artifact", "/kbs/{kb}/placeholders", "/kbs/{kb}/secrets",
-		"/kbs/{kb}/audit",
-	} {
-		classifiedLater[p] = "derived-view-http-rest"
-	}
 	for _, n := range []string{"search", "graph_context", "link_suggest", "graph_neighbors", "graph_path",
 		"concept_read", "concept_list", "concept_history", "changes_since", "map_list", "index_get",
 		"atlas_overview", "log_tail", "asset_read", "asset_list"} {
