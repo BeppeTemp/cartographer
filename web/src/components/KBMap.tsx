@@ -17,6 +17,7 @@ interface Props {
   onUnavailable?(): void;
 }
 
+// "relations" covers the dependencies and the contained KBs: one flag says either failed.
 function unavailableText(reason?: string): string {
   if (reason === "no_origin_head") return "the remote has not been fetched yet, sync first";
   return "the relations could not be read";
@@ -94,17 +95,27 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
   const byName = new Map(map.nodes.map((n) => [n.name, n]));
   // Children of each KB: the KBs that depend on it. A KB with several parents is
   // drawn under the first one and names the others.
+  // Which edges make the tree: when the server reports any `contains`, the containment
+  // tree (a parent contains its children) and the dependencies become chips over it;
+  // otherwise the dependency tree (a KB is the parent of the KBs that depend on it).
+  // An older server omits `contains`: that is none.
+  const grouped = (map.contains ?? []).length > 0;
+  const treeEdges = grouped
+    ? (map.contains ?? []).map((r) => ({ parent: r.from, child: r.to }))
+    : map.relations.map((r) => ({ parent: r.to, child: r.from }));
   const parentsOf = new Map<string, string[]>();
-  for (const r of map.relations) parentsOf.set(r.from, [...(parentsOf.get(r.from) ?? []), r.to]);
+  for (const e of treeEdges) parentsOf.set(e.child, [...(parentsOf.get(e.child) ?? []), e.parent]);
+  const needs = new Map<string, string[]>();
+  for (const r of map.relations) needs.set(r.from, [...(needs.get(r.from) ?? []), r.to].sort());
   const childrenOf = new Map<string, string[]>();
   for (const [child, parents] of parentsOf) {
     const first = [...parents].sort()[0] ?? "";
     childrenOf.set(first, [...(childrenOf.get(first) ?? []), child].sort());
   }
-  // A root is a KB that others depend on and that depends on none, even when each of
-  // its dependents is drawn under another parent.
+  // A root is a KB with children and no parent, even when each of its children is
+  // drawn under another parent.
   const dependentsOf = new Map<string, string[]>();
-  for (const r of map.relations) dependentsOf.set(r.to, [...(dependentsOf.get(r.to) ?? []), r.from]);
+  for (const e of treeEdges) dependentsOf.set(e.parent, [...(dependentsOf.get(e.parent) ?? []), e.child]);
   const roots = map.nodes
     .filter((n) => !parentsOf.has(n.name) && dependentsOf.has(n.name))
     .map((n) => n.name)
@@ -173,8 +184,17 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
             )}
           </span>
         )}
-        {elsewhere.length > 0 && <span className="kbmap__meta">{`needed by ${elsewhere.join(", ")}`}</span>}
-        {others.length > 0 && <span className="kbmap__meta">{`also depends on ${others.join(", ")}`}</span>}
+        {elsewhere.length > 0 && (
+          <span className="kbmap__meta">{`${grouped ? "also contains" : "needed by"} ${elsewhere.join(", ")}`}</span>
+        )}
+        {others.length > 0 && <span className="kbmap__meta">{`${grouped ? "also in" : "also depends on"} ${others.join(", ")}`}</span>}
+        {grouped && (needs.get(name) ?? []).length > 0 && (
+          <span className="kbmap__links">
+            {(needs.get(name) ?? []).map((d) => (
+              <span key={d} className="kbmap__chip">{`needs ${d}`}</span>
+            ))}
+          </span>
+        )}
         {out.length > 0 && (
           <span className="kbmap__links">
             {out.map((l) => (

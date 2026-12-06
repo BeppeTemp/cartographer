@@ -183,6 +183,71 @@ describe("KBMap", () => {
   });
 });
 
+// AC-kb-contains-13, AC-kb-contains-14, AC-kb-contains-15
+describe("KBMap with contained KBs", () => {
+  const node = (name: string) => ({ name, ready: true, layer: 0 });
+
+  it("draws the containment tree with each dependency as a chip over it", async () => {
+    open("?kb=core-kb&panel=kbmap");
+    stub({
+      nodes: [node("parent-kb"), node("kb-a"), node("kb-b")],
+      relations: [{ from: "kb-b", to: "kb-a" }],
+      contains: [
+        { from: "parent-kb", to: "kb-a" },
+        { from: "parent-kb", to: "kb-b" },
+      ],
+      links: [],
+      truncated: false,
+    });
+    render(<App />);
+    const tree = await screen.findByRole("list", { name: "Hierarchy of parent-kb" });
+    expect(within(tree).getAllByRole("button")).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: /^kb-b/ })).toHaveLength(1);
+    // The dependency is a chip on the card that needs it, and there is no dependency tree.
+    expect(within(tree).getByRole("button", { name: /^kb-b/ })).toHaveTextContent("needs kb-a");
+    expect(within(tree).getByRole("button", { name: /^kb-a/ })).not.toHaveTextContent("needs");
+    expect(screen.queryByRole("list", { name: "Hierarchy of kb-a" })).toBeNull();
+    expect(screen.queryByRole("region", { name: /^Standalone/ })).toBeNull();
+  });
+
+  it("draws a KB under two parents once, under the first, naming the other, and a cycle as standalone", async () => {
+    open("?kb=core-kb&panel=kbmap");
+    stub({
+      nodes: [node("a-parent"), node("b-parent"), node("child"), node("loop-x"), node("loop-y"), node("lone")],
+      relations: [],
+      contains: [
+        { from: "b-parent", to: "child" },
+        { from: "a-parent", to: "child" },
+        { from: "loop-x", to: "loop-y" },
+        { from: "loop-y", to: "loop-x" },
+      ],
+      links: [],
+      truncated: false,
+    });
+    render(<App />);
+    const first = await screen.findByRole("list", { name: "Hierarchy of a-parent" });
+    expect(within(first).getByRole("button", { name: /^child/ })).toHaveTextContent("also in b-parent");
+    expect(screen.getAllByRole("button", { name: /^child/ })).toHaveLength(1);
+    // The other parent is a root and names the child drawn elsewhere.
+    const other = screen.getByRole("list", { name: "Hierarchy of b-parent" });
+    expect(within(other).getByRole("button", { name: /^b-parent/ })).toHaveTextContent("also contains child");
+    const standalone = screen.getByRole("region", { name: /^Standalone/ });
+    for (const name of ["loop-x", "loop-y", "lone"]) {
+      expect(within(standalone).getByRole("button", { name: new RegExp(`^${name}`) })).toBeInTheDocument();
+    }
+  });
+
+  it("draws the dependency tree as before when contains is empty or absent", async () => {
+    open("?kb=core-kb&panel=kbmap");
+    stub({ ...map, contains: [] });
+    render(<App />);
+    const tree = await screen.findByRole("list", { name: "Hierarchy of core-kb" });
+    expect(within(tree).getByRole("button", { name: /^kb-a/ })).toBeInTheDocument();
+    expect(within(tree).getByRole("button", { name: /^kb-a/ })).not.toHaveTextContent("needs");
+    expect(within(tree).getByRole("button", { name: /^core-kb/ })).not.toHaveTextContent("also contains");
+  });
+});
+
 // AC-atlas-kb-map-10
 describe("the KB map entry and its URL", () => {
   it("round-trips panel=kbmap and keeps kb", () => {

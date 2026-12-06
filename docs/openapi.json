@@ -366,6 +366,35 @@
         ],
         "type": "object"
       },
+      "ContainsView": {
+        "additionalProperties": false,
+        "properties": {
+          "declared": {
+            "items": {
+              "$ref": "#/components/schemas/Relation"
+            },
+            "type": "array"
+          },
+          "resolved": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unresolved": {
+            "items": {
+              "$ref": "#/components/schemas/RelationUnresolved"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "declared",
+          "resolved",
+          "unresolved"
+        ],
+        "type": "object"
+      },
       "CrossEdge": {
         "additionalProperties": false,
         "properties": {
@@ -522,6 +551,12 @@
       "KBMap": {
         "additionalProperties": false,
         "properties": {
+          "contains": {
+            "items": {
+              "$ref": "#/components/schemas/KBMapContains"
+            },
+            "type": "array"
+          },
           "links": {
             "items": {
               "$ref": "#/components/schemas/KBMapLink"
@@ -545,10 +580,27 @@
           }
         },
         "required": [
+          "contains",
           "links",
           "nodes",
           "relations",
           "truncated"
+        ],
+        "type": "object"
+      },
+      "KBMapContains": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
         ],
         "type": "object"
       },
@@ -634,6 +686,9 @@
           },
           "concepts_total": {
             "type": "integer"
+          },
+          "contains": {
+            "$ref": "#/components/schemas/ContainsView"
           },
           "name": {
             "type": "string"

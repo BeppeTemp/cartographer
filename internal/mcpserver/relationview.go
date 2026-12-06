@@ -28,6 +28,32 @@ func relationViewFor(ctx context.Context, k *kb.KB) (kb.RelationView, error) {
 	}, k)
 }
 
+// containsViewFor is relationViewFor for `contains`: the KBs k groups, with the
+// same Readable predicate, so a contained KB the caller may not read answers
+// exactly like one that is not mounted. An error is returned, never an empty
+// view.
+func containsViewFor(ctx context.Context, k *kb.KB) (kb.ContainsView, error) {
+	return kb.ResolveContains(kb.RelationEnv{
+		Mounts:   k.Mounts(),
+		Readable: func(n string) bool { return kbRosterVisible(ctx, n) },
+	}, k)
+}
+
+// relationViewsFor is both views of k for a display surface (the /kbs rows, the
+// KB map): a failure of either is one error, so a failed read is never shown
+// as "no relations" nor as "contains nothing".
+func relationViewsFor(ctx context.Context, k *kb.KB) (kb.RelationView, kb.ContainsView, error) {
+	rv, err := relationViewFor(ctx, k)
+	if err != nil {
+		return kb.RelationView{}, kb.ContainsView{}, err
+	}
+	cv, err := containsViewFor(ctx, k)
+	if err != nil {
+		return kb.RelationView{}, kb.ContainsView{}, err
+	}
+	return rv, cv, nil
+}
+
 // Reasons a relations read failed, as the Atlas routes say them next to
 // relations_unavailable. Fixed words: the cause itself stays in the server log.
 const (
