@@ -108,3 +108,4 @@ modifies files a user did not ask about.
 The repository's own `.claude/skills` and `.claude/agents` are real directories (D2323). Because of D148 this package will refuse to materialize
 into them, which is the correct outcome: those are repo-scoped skills, versioned
 here, and not something a KB sync should own.
+- **The order of the KB regions is decided once, in `OrderSections`** (called by `applyInstructionsGroup` and `MergeInstructionsParts`): a KB's region follows its ancestors', whatever `KBOrder` or the sharer's own order says. A new place that builds or merges a block calls it, never a sort of its own; a directive line a lineage settled is removed after `VerifiedManifest` (`WithoutDirectiveLines`), never before it.

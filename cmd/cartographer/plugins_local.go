@@ -266,7 +266,7 @@ func mergeAcrossPlugins(arts []contract.Artifact, prec provisioning.Precedence, 
 			report(c)
 		}
 	}
-	return provisioning.MergeArtifactsStrict(kept)
+	return provisioning.MergeArtifactsPrecedence(kept, prec)
 }
 
 // splitHeldPlugins separates the lock entries of the held plugins from the

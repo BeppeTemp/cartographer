@@ -127,6 +127,40 @@ const // preambleNoneComment is what a brief section of a KB that opted out of t
 // the client can tell without the curated text (D1182).
 PreambleNoneComment = "<!-- cartographer: preamble: none -->"
 
+// RulesLockedComment is what the brief section of a KB whose rules are locked
+// (`rules: locked`) keeps as one of its first lines, so the client can tell
+// without the curated text: a descendant may not override one of its keyed
+// directives.
+const RulesLockedComment = "<!-- cartographer: rules: locked -->"
+
+// InstructionsLocked reports whether a KB's generated instructions carry the
+// lock marker in their generated head: after an optional region begin marker
+// (a wrapped section starts with one), only the opt-out comment may come
+// before it, so the curated text, which follows the routing sentence, cannot
+// forge it. The generated artifact and the wrapped section it ends up in agree.
+func InstructionsLocked(content string) bool {
+	lines := strings.Split(content, "\n")
+	if len(lines) > 0 && strings.HasPrefix(strings.TrimSpace(lines[0]), "<!-- cartographer:kb:") && strings.HasSuffix(strings.TrimSpace(lines[0]), ":begin -->") {
+		lines = lines[1:]
+	}
+	for _, l := range lines {
+		switch strings.TrimSpace(l) {
+		case RulesLockedComment:
+			return true
+		case PreambleNoneComment:
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// lockedScopeSentence is scopeSentence for a locked KB: its directives also hold
+// over every KB that depends on it, which cannot change a keyed one.
+func lockedScopeSentence(kbName string) string {
+	return fmt.Sprintf(ScopeSentencePrefix+"%q KB's own and govern work in its perimeter, and they hold over every KB that depends on it: none of its keyed directives can be overridden; where they conflict with another KB's directives or with a repository's own instruction file, the more specific source wins.\n\n", kbName)
+}
+
 // scopeSentence precedes a KB's curated body (D182 WP1): the body is one KB's
 // own prose, not a session-wide law, and it is what lets a model apply the
 // ordinary "more specific source wins" rule when two KBs' curated directives

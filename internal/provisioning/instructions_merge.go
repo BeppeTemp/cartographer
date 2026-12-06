@@ -26,6 +26,9 @@ type InstructionsParts struct {
 	// by git): the merge keeps the most restrictive sharer's choice.
 	WithheldKBs []string
 	Restricted  bool
+	// Ancestors is the manifest's Ancestors (kb-inheritance): OrderSections
+	// puts a KB's region after its ancestors' in the merged block too.
+	Ancestors map[string][]string
 }
 
 // Render is the block body: sections, shared section, import first, paths, then
@@ -75,6 +78,16 @@ func MergeInstructionsParts(all []InstructionsParts) InstructionsParts {
 	}
 	for _, p := range all {
 		out.Import = out.Import || p.Import
+		for kb, as := range p.Ancestors {
+			if out.Ancestors == nil {
+				out.Ancestors = map[string][]string{}
+			}
+			for _, a := range as {
+				if !containsString(out.Ancestors[kb], a) {
+					out.Ancestors[kb] = append(out.Ancestors[kb], a)
+				}
+			}
+		}
 		if out.Shared == "" {
 			out.Shared = p.Shared
 		}
@@ -88,6 +101,7 @@ func MergeInstructionsParts(all []InstructionsParts) InstructionsParts {
 			}
 		}
 	}
+	out.Sections = OrderSections(out.Sections, out.Ancestors)
 	keep := all
 	if out.Restricted {
 		keep = nil
