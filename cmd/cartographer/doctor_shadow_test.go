@@ -152,3 +152,25 @@ func TestPrintDoctorReport_EscapesPath(t *testing.T) {
 		t.Fatalf("output = %q", out)
 	}
 }
+
+// Lineage is per binding in workspace scope: the same KB held by lineage in one
+// workspace and bound by hand in another shadows a tracked file only in the
+// second (the unmarked skill is not installed in the first).
+func TestCheckWorkspaceShadowsLineagePerWorkspace(t *testing.T) {
+	byLineage := shadowRepo(t, []string{".claude/skills/review-mr/SKILL.md"}, nil)
+	byHand := shadowRepo(t, []string{".claude/skills/review-mr/SKILL.md"}, nil)
+	cfg, cs := shadowFixture(map[string][]string{"claude": {byLineage, byHand}}, kbArt("skill", "review-mr"))
+	if err := cfg.SetWorkspaceScope("claude", clientconfig.ScopeWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	for i, w := range cfg.Workspaces["claude"] {
+		if w.Path == byLineage {
+			w.Lineage = map[string][]string{"kb-a": {"kb-root"}}
+			cfg.Workspaces["claude"][i] = w
+		}
+	}
+	got := checkWorkspaceShadows(cfg, []string{"claude"}, cs)
+	if len(got) != 1 || !strings.HasPrefix(got[0].Path, byHand) {
+		t.Fatalf("only the workspace that binds kb-a by hand shadows: %+v", got)
+	}
+}

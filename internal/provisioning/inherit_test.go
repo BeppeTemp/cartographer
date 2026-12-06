@@ -2,6 +2,7 @@ package provisioning
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
@@ -83,5 +84,32 @@ func TestResolveInheritance(t *testing.T) {
 	}
 	if kept, _ := ResolveInheritance(mixed, nil); len(kept) != 4 {
 		t.Fatalf("no chain keeps everything: %d", len(kept))
+	}
+}
+
+func TestNearestFirstSpendsTheBudgetNearestFirst(t *testing.T) {
+	t.Parallel()
+	// zz-near is the direct dependency, aa-far a dependency of it: the near one
+	// comes first although it sorts last by name.
+	prec := Precedence{{Self: "bound", Parents: map[string][]string{"zz-near": {}, "aa-far": {"zz-near"}}}}
+	if got := NearestFirst([]string{"aa-far", "zz-near"}, prec); !reflect.DeepEqual(got, []string{"zz-near", "aa-far"}) {
+		t.Fatalf("order %v", got)
+	}
+	var arts []contract.Artifact
+	for _, kb := range []string{"zz-near", "aa-far"} {
+		for n := 0; n < 30; n++ {
+			arts = append(arts, contract.Artifact{Kind: "skill", Name: kb + "-" + string(rune('a'+n%26)) + string(rune('a'+n/26)), Source: "kb:" + kb})
+		}
+		files := []contract.ArtifactFile{{Path: "instructions.md", Content: []byte("route\n\nSkills: x.\n")}}
+		arts = append(arts, contract.Artifact{Kind: "instructions", Name: kb, Source: "kb:" + kb, Files: files, ContentHash: contract.HashArtifactFiles(files)})
+	}
+	out := WithInheritedSkillNames(contract.Manifest{Artifacts: arts}, NearestFirst([]string{"aa-far", "zz-near"}, prec), 40)
+	for _, a := range out.Artifacts {
+		if a.Kind == "instructions" && a.Name == "zz-near" && !strings.Contains(string(a.Files[0].Content), "Skills: zz-near-") || a.Kind == "instructions" && a.Name == "zz-near" && strings.Contains(string(a.Files[0].Content), "more (kb_guide)") {
+			t.Fatalf("the nearest KB keeps all its 30 names: %q", a.Files[0].Content)
+		}
+		if a.Kind == "instructions" && a.Name == "aa-far" && !strings.Contains(string(a.Files[0].Content), "+20 more (kb_guide)") {
+			t.Fatalf("the far one runs out: %q", a.Files[0].Content)
+		}
 	}
 }

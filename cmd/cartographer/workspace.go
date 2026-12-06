@@ -258,6 +258,91 @@ func projectionsFor(cfg *clientconfig.Config, provider, clientBaseDir string) ([
 // actually confuse an agent. Two KBs owning a same-named skill in two different
 // workspaces is legal; the same two bound to one workspace is not.
 func (cs candidateSet) forProjection(cfg *clientconfig.Config, p syncProjection) []contract.Artifact {
+	return dropUnmarkedInherited(cs.forProjectionAll(cfg, p), p.lineageKBs())
+}
+
+// dropUnmarkedInherited keeps, of the skills of a KB the projection holds only
+// by lineage, the ones marked `inherit: true`: a KB bound by hand is never
+// inherited and brings everything. Sync, status, approve, doctor and client bind
+// all judge what this returns.
+func dropUnmarkedInherited(arts []contract.Artifact, inherited []string) []contract.Artifact {
+	if len(inherited) == 0 {
+		return arts
+	}
+	out := make([]contract.Artifact, 0, len(arts))
+	for _, a := range arts {
+		if kb, ok := strings.CutPrefix(a.Source, "kb:"); ok && a.Kind == "skill" && slices.Contains(inherited, kb) {
+			if marked, err := contract.InheritOf(a, nil, nil); err != nil || !marked {
+				continue
+			}
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// unreadableMarks names the skills of an inherited KB dropped because their
+// mark could not be read (an artifact pulled without its files): dropping is the
+// safe side, and the run says so.
+func unreadableMarks(arts []contract.Artifact, inherited []string) []string {
+	var out []string
+	for _, a := range arts {
+		if kb, ok := strings.CutPrefix(a.Source, "kb:"); ok && a.Kind == "skill" && slices.Contains(inherited, kb) {
+			if _, err := contract.InheritOf(a, nil, nil); err != nil {
+				out = append(out, fmt.Sprintf("skill %s of %s not installed: its inherit mark could not be read (%v)", a.Name, kb, err))
+			}
+		}
+	}
+	return out
+}
+
+// inheritedKBs are the KBs provider holds only by lineage, for the checks that
+// judge a provider rather than one projection. In workspace scope lineage is
+// per binding (workspaceLineageHints), so a KB is inherited only if it is in
+// every binding that carries it: bound by hand in one workspace, it keeps all
+// its skills there, and a check that cannot tell the places apart takes the
+// side that does not hide a collision. Outside it, the provider's own lineage.
+func inheritedKBs(cfg *clientconfig.Config, provider string) []string {
+	if cfg.WorkspaceScope(provider) == clientconfig.ScopeWorkspace {
+		if ws := cfg.WorkspaceBindings(provider); len(ws) > 0 {
+			var out []string
+			for _, w := range ws {
+				for _, k := range w.KBs {
+					if _, ok := w.Lineage[k]; ok && !slices.Contains(out, k) {
+						out = append(out, k)
+					}
+				}
+			}
+			return slices.DeleteFunc(out, func(k string) bool {
+				for _, w := range ws {
+					if _, ok := w.Lineage[k]; !ok && slices.Contains(w.KBs, k) {
+						return true
+					}
+				}
+				return false
+			})
+		}
+	}
+	own, explicit := cfg.BoundOwnKBs(provider)
+	if !explicit {
+		return nil
+	}
+	bound, _ := cfg.BoundKBs(provider)
+	return slices.DeleteFunc(slices.Clone(bound), func(k string) bool { return slices.Contains(own, k) })
+}
+
+// inheritedKBsOf is the KBs of one workspace binding held only by lineage.
+func inheritedKBsOf(w clientconfig.WorkspaceBinding) []string {
+	var out []string
+	for _, k := range w.KBs {
+		if _, ok := w.Lineage[k]; ok {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func (cs candidateSet) forProjectionAll(cfg *clientconfig.Config, p syncProjection) []contract.Artifact {
 	if p.BundleOnly {
 		out := make([]contract.Artifact, 0, len(cs.Bare))
 		for _, a := range cs.all() {
@@ -1312,6 +1397,7 @@ func buildProjectionManifests(st syncStreams, cfg *clientconfig.Config, projecti
 			verified.Artifacts = withoutInstructionsOf(verified.Artifacts, p.lineageKBs())
 		}
 		verified = withoutCLISkill(p.Provider, withoutOptedOutSkillsLines(cfg, p, verified))
+		verified = provisioning.WithInheritedSkillNames(verified, provisioning.NearestFirst(p.lineageKBs(), cs.precedence()), provisioning.InheritedSkillNamesMax)
 		verified.Ancestors = instructionAncestors(verified, p.KBs, cs.precedence())
 		// Set after verification, which copies only the signed catalogue.
 		verified.Placeholders = cs.placeholdersForProjection(cfg, p)
@@ -1320,6 +1406,9 @@ func buildProjectionManifests(st syncStreams, cfg *clientconfig.Config, projecti
 		verified.KBIssues, verified.ReadKBs = cs.issuesForProjection(cfg, p)
 		// A shadowed artifact is named wherever the run's issues are: sync and
 		// status both read KBIssues.
+		for _, text := range unreadableMarks(cs.forProjectionAll(cfg, p), p.lineageKBs()) {
+			verified.KBIssues = append(verified.KBIssues, contract.KBIssue{Text: text})
+		}
 		for _, sh := range shadowedHere {
 			verified.KBIssues = append(verified.KBIssues, contract.KBIssue{Text: describeShadowed(sh)})
 		}

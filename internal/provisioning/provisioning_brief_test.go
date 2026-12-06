@@ -373,6 +373,50 @@ func TestBlock_Budget(t *testing.T) {
 	budget("brief section", len(section), 357, 512)
 }
 
+// AC-kb-inheritance-19: five levels of 40 skills share one cap of
+// InheritedSkillNamesMax names in a block.
+func TestBlock_BudgetDepth(t *testing.T) {
+	var arts []contract.Artifact
+	var levels []string
+	for l := 0; l < 5; l++ {
+		kb := fmt.Sprintf("kb-%d", l)
+		levels = append(levels, kb)
+		var names []string
+		for n := 0; n < 40; n++ {
+			name := fmt.Sprintf("s%d-%02d", l, n)
+			names = append(names, name)
+			arts = append(arts, contract.Artifact{Kind: "skill", Name: name, Source: "kb:" + kb})
+		}
+		text := "The " + kb + " KB.\n\nSkills: " + strings.Join(names, ", ") + ".\n"
+		files := []contract.ArtifactFile{{Path: "instructions.md", Content: []byte(text)}}
+		arts = append(arts, contract.Artifact{Kind: "instructions", Name: kb, Source: "kb:" + kb, Files: files, ContentHash: contract.HashArtifactFiles(files)})
+	}
+	out := provisioning.WithInheritedSkillNames(contract.Manifest{Artifacts: arts}, levels, provisioning.InheritedSkillNamesMax)
+	listed := 0
+	for _, a := range out.Artifacts {
+		if a.Kind != "instructions" {
+			continue
+		}
+		for _, line := range strings.Split(string(a.Files[0].Content), "\n") {
+			if rest, ok := strings.CutPrefix(line, "Skills: "); ok {
+				names := strings.SplitN(rest, "+", 2)[0]
+				if strings.Trim(names, ", ") != "" {
+					listed += strings.Count(strings.TrimRight(strings.TrimSpace(names), ", ."), ",") + 1
+				}
+			}
+		}
+		if a.ContentHash != contract.HashArtifactFiles(a.Files) {
+			t.Fatal("the content is rehashed")
+		}
+	}
+	if listed != provisioning.InheritedSkillNamesMax {
+		t.Fatalf("%d names listed across five levels, want the cap %d", listed, provisioning.InheritedSkillNamesMax)
+	}
+	if !strings.Contains(string(out.Artifacts[len(out.Artifacts)-1].Files[0].Content), "+40 more (kb_guide)") {
+		t.Fatalf("the last level counts what it left out: %q", out.Artifacts[len(out.Artifacts)-1].Files[0].Content)
+	}
+}
+
 // #1502: a server-built manifest expands nothing, so the shared operational section was never
 // folded into the recorded hash there: a release that edits it left the block
 // old until an instructions or agent artifact changed.
