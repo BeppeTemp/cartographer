@@ -52,7 +52,10 @@ const (
 )
 
 type searchHit struct {
-	ID      string  `json:"id"`
+	ID string `json:"id"`
+	// KB names the KB that holds the hit: set only by a lineage search, whose
+	// hits come from several KBs; a search of one KB leaves it empty.
+	KB      string  `json:"kb,omitempty"`
 	Score   float64 `json:"score"`
 	Title   string  `json:"title,omitempty"`
 	Snippet string  `json:"snippet,omitempty"`
@@ -278,6 +281,9 @@ type kbSearchOpts struct {
 	Scope        string
 	Limit        int
 	SkipArchived bool
+	// NoGlossary leaves the KB's glossary out of the pass: no variant is run
+	// and none is reported.
+	NoGlossary bool
 }
 
 // kbSearchResult is one KB's pass: its hits, annotated from that KB, the
@@ -303,7 +309,7 @@ func searchKB(ctx requestContext, st *kbSearchState, pass *searchPass, query str
 	if !WholeVisible(ctx, k, false) {
 		ctx = withVisibilityMemo(ctx, k)
 	}
-	hits, mode, expandedTo := expandedKeywordHitsPass(ctx, k, st.rec, st.deps, pass, query, o.Scope, o.Limit, o.SkipArchived)
+	hits, mode, expandedTo := expandedKeywordHitsPassG(ctx, k, st.rec, st.deps, pass, query, o.Scope, o.Limit, o.SkipArchived, o.NoGlossary)
 	if err := ctx.Err(); err != nil {
 		return kbSearchResult{}, err
 	}
@@ -560,6 +566,13 @@ func (p *searchPass) archivedSet(k *kb.KB) map[okf.ConceptID]struct{} {
 // expandedKeywordHitsPass is expandedKeywordHits on a request's shared pass:
 // it reconciles once, then runs every variant through keywordHitsPass.
 func expandedKeywordHitsPass(ctx requestContext, k *kb.KB, rec *searchReconciler, deps Deps, pass *searchPass, query, scope string, limit int, skipArchived bool) ([]searchHit, string, []string) {
+	return expandedKeywordHitsPassG(ctx, k, rec, deps, pass, query, scope, limit, skipArchived, false)
+}
+
+// expandedKeywordHitsPassG is expandedKeywordHitsPass that can leave the KB's
+// glossary out: a lineage search does not expand with the glossary of an
+// ancestor the caller reads only in part.
+func expandedKeywordHitsPassG(ctx requestContext, k *kb.KB, rec *searchReconciler, deps Deps, pass *searchPass, query, scope string, limit int, skipArchived, noGlossary bool) ([]searchHit, string, []string) {
 	pass.reconcile(rec)
 	// The one entry point of the keyword searches the server runs for a text
 	// it did not receive as a tool argument (a stored title): a query above the
@@ -573,7 +586,9 @@ func expandedKeywordHitsPass(ctx requestContext, k *kb.KB, rec *searchReconciler
 		query = bounded
 	}
 	var variants []string
-	if st, err := k.ReadGlossary(); err == nil {
+	if noGlossary {
+		// no variants
+	} else if st, err := k.ReadGlossary(); err == nil {
 		variants = st.Glossary.Variants(search.Fold(query), glossaryMaxVariants)
 	}
 	if len(variants) <= 1 {
