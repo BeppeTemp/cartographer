@@ -391,6 +391,9 @@ func (s *Server) StartAutoRepair(ctx context.Context) {
 	// nobody wrote fixable, and a fix waiting a day is a queue the Atlas would
 	// have to show. A run with nothing to fix commits nothing.
 	delay := autoRepairStartupDelay
+	if s.repairLimit != nil {
+		delay += autoRepairStartOffset(kbName(k))
+	}
 	// Edits that bypass MCP (an editor, a push) arrive through a pull: when it
 	// moves HEAD, the repair runs soon instead of at the next tick (D355).
 	// SyncIn calls OnSyncIn only after a pull that changed HEAD.
@@ -463,7 +466,7 @@ func (s *Server) autoRepairLoop(ctx context.Context, interval, delay time.Durati
 			timer.Reset(recheck)
 			continue
 		}
-		s.runAutoRepairQuota(ctx)
+		s.runAutoRepairLimited(ctx)
 		lastRun = time.Now()
 		if scheduled {
 			timer.Reset(interval)

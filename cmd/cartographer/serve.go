@@ -930,6 +930,7 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 					// A live Surveyor that repairs this KB owns it: the timer
 					// skips its runs meanwhile (D1892).
 					s.SetRepairDelegation(multi.RepairDelegation(name, s))
+					s.SetRepairLimiter(multi.RepairLimiter())
 					s.StartAutoRepair(repairCtx)
 				}
 			})

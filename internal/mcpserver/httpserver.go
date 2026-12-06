@@ -295,6 +295,10 @@ type MultiKBServer struct {
 	// capsCache holds the capabilities of /health and the Atlas list: derived
 	// from the KB at read time, not at mount (#2150), at most every 15 s.
 	capsCache capabilitiesCache
+	// repairLimit is the limit of the background repairs of every mounted KB
+	// (RepairLimiter).
+	repairLimit     repairLimiter
+	repairLimitOnce sync.Once
 	// routed is the optional single endpoint advertising the union of the
 	// mounted KBs' tools once, with the KB as a tool argument (D187). Nil —
 	// the default — means only the per-KB endpoints are served. See
