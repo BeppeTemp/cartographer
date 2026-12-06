@@ -56,6 +56,7 @@ type kbEntry struct {
 	Access      string   `yaml:"access,omitempty"`
 	Artifacts   *bool    `yaml:"artifacts,omitempty"`
 	Transversal bool     `yaml:"transversal,omitempty"`
+	Trade       bool     `yaml:"trade,omitempty"`
 	Identity    *string  `yaml:"identity,omitempty"`
 	SigningKeys []string `yaml:"signing_keys,omitempty"`
 }
@@ -104,7 +105,7 @@ func (c *Config) groups() (defaultsGroup, map[string]providerEntry, map[string]k
 	}
 	kbs := map[string]kbEntry{}
 	for kb, o := range c.KBOptions {
-		kbs[kb] = kbEntry{Access: o.Access, Artifacts: o.Artifacts, Transversal: o.Transversal}
+		kbs[kb] = kbEntry{Access: o.Access, Artifacts: o.Artifacts, Transversal: o.Transversal, Trade: o.Trade}
 	}
 	for kb, v := range c.Identities {
 		e := kbs[kb]
@@ -189,7 +190,7 @@ func (c *Config) applyGroups(y *yamlConfig, path string) error {
 	}
 	for _, kb := range sortedNames(y.KnowledgeBases) {
 		e := y.KnowledgeBases[kb]
-		if e.Access != "" || e.Artifacts != nil || e.Transversal {
+		if e.Access != "" || e.Artifacts != nil || e.Transversal || e.Trade {
 			o := c.KBOptions[kb]
 			if e.Access != "" {
 				o.Access = e.Access
@@ -199,6 +200,9 @@ func (c *Config) applyGroups(y *yamlConfig, path string) error {
 			}
 			if e.Transversal {
 				o.Transversal = true
+			}
+			if e.Trade {
+				o.Trade = true
 			}
 			if c.KBOptions == nil {
 				c.KBOptions = map[string]KBOption{}

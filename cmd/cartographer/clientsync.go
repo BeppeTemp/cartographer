@@ -738,8 +738,8 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 	var out contract.Manifest
 	seen := map[string]bool{}
 	first := true
-	add := func(arts []contract.Artifact, inherited []string) error {
-		merged, err := mergeAcrossPlugins(arts, cs.precedence(), nil, nil)
+	add := func(arts []contract.Artifact, inherited []string, prec provisioning.Precedence) error {
+		merged, err := mergeAcrossPlugins(arts, prec, nil, nil)
 		if err != nil {
 			return err
 		}
@@ -772,7 +772,7 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 			reached[k] = true
 		}
 		judged++
-		if err := add(cs.forProjection(cfg, p), p.lineageKBs()); err != nil {
+		if err := add(cs.forProjection(cfg, p), p.lineageKBs(), cs.precedenceFor(p)); err != nil {
 			if label := p.Label(); label != "" {
 				err = fmt.Errorf("%s: %w%s", label, err, lineageCollisionHint(p, err))
 			}
@@ -786,7 +786,7 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 		// A provider that failed to resolve its projections (allProjectionsPartial)
 		// lands here too: its KBs are merged alone, with no collision check
 		// among them; sync reports that provider.
-		if err := add(dropKBArtifacts(cfg, cs.forKBs([]string{k})), nil); err != nil {
+		if err := add(dropKBArtifacts(cfg, cs.forKBs([]string{k})), nil, cs.precedence()); err != nil {
 			return contract.Manifest{}, err
 		}
 	}
