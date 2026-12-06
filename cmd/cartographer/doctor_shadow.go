@@ -41,7 +41,13 @@ func checkWorkspaceShadows(cfg *clientconfig.Config, providers []string, cands c
 			if err != nil || len(tracked) == 0 {
 				continue
 			}
-			for _, a := range arts {
+			// Lineage is per binding in workspace scope: the unmarked skills of a KB
+			// this folder holds only by lineage are not installed here.
+			inherited := inheritedKBs(cfg, provider)
+			if cfg.WorkspaceScope(provider) == clientconfig.ScopeWorkspace {
+				inherited = inheritedKBsOf(w)
+			}
+			for _, a := range dropUnmarkedInherited(arts, inherited) {
 				// In workspace scope the folder gets only the KBs bound to it.
 				if cfg.WorkspaceScope(provider) == clientconfig.ScopeWorkspace && !slices.Contains(w.KBs, strings.TrimPrefix(a.Source, "kb:")) {
 					continue

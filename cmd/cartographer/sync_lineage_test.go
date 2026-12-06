@@ -45,6 +45,9 @@ type lineageServer struct {
 	directives bool
 	// noDirectiveKB: this KB declares no directive though directives is set.
 	noDirectiveKB string
+	// twoSkills: every KB's pull also carries a skill "marked-<kb>" with
+	// `inherit: true` and one "plain-<kb>" without.
+	twoSkills bool
 	// lockedKB: this KB's instructions open with the rules: locked marker.
 	lockedKB string
 	// skillText: per KB, text its skill's SKILL.md carries.
@@ -102,6 +105,44 @@ func newLineageServer(t *testing.T, mounted ...string) *lineageServer {
 				m["artifacts"] = []any{map[string]any{"kind": "skill", "name": skill, "source": "kb:" + kb,
 					"content_hash": provisioning.ContentHashFiles(files),
 					"files":        []map[string]any{{"path": "SKILL.md", "content_b64": base64.StdEncoding.EncodeToString(files[0].Content)}}}}
+			}
+			// The skill of a KB held by lineage is installed only when marked
+			// `inherit: true`: the server's own skill is marked, so the tests of the
+			// lineage binding keep seeing it. twoSkills adds the unmarked one.
+			if round, err := json.Marshal(m); err == nil {
+				_ = json.Unmarshal(round, &m) // the typed slices above become []any
+			}
+			if arts, ok := m["artifacts"].([]any); ok {
+				for i, raw := range arts {
+					a, _ := raw.(map[string]any)
+					if a == nil || a["kind"] != "skill" {
+						continue
+					}
+					fs, _ := a["files"].([]any)
+					if len(fs) == 0 {
+						continue
+					}
+					f, _ := fs[0].(map[string]any)
+					body, _ := base64.StdEncoding.DecodeString(f["content_b64"].(string))
+					if strings.HasPrefix(string(body), "---") {
+						continue
+					}
+					name, _ := a["name"].(string)
+					body = append([]byte("---\nname: "+name+"\ndescription: d\ninherit: true\n---\n"), body...)
+					f["content_b64"] = base64.StdEncoding.EncodeToString(body)
+					a["content_hash"] = provisioning.ContentHashFiles([]contract.ArtifactFile{{Path: "SKILL.md", Content: body}})
+					arts[i] = a
+				}
+			}
+			if s.twoSkills && kb != "" {
+				arts, _ := m["artifacts"].([]any)
+				for _, sk := range []struct{ name, fm string }{{"marked-" + kb, "inherit: true\n"}, {"plain-" + kb, ""}} {
+					files := []contract.ArtifactFile{{Path: "SKILL.md", Content: []byte("---\nname: " + sk.name + "\ndescription: d\n" + sk.fm + "---\nbody\n")}}
+					arts = append(arts, map[string]any{"kind": "skill", "name": sk.name, "source": "kb:" + kb,
+						"content_hash": provisioning.ContentHashFiles(files),
+						"files":        []map[string]any{{"path": "SKILL.md", "content_b64": base64.StdEncoding.EncodeToString(files[0].Content)}}})
+				}
+				m["artifacts"] = arts
 			}
 			if is := s.issues[kb]; is != nil {
 				m["issues"] = is

@@ -436,3 +436,58 @@ func TestWithheldWinnerKeepsLoserDirective(t *testing.T) {
 		t.Fatalf("a value its winner withheld from the file must stay:\n%s", got)
 	}
 }
+
+// AC-kb-inheritance-18: a KB held by lineage brings its marked skills only; held
+// by hand it brings all of them.
+func TestInheritedSkillsOnlyIfMarked(t *testing.T) {
+	srv := newLineageServer(t, "kb-b", "kb-a")
+	srv.set(func(s *lineageServer) {
+		s.twoSkills, s.instructions, s.skillsLine = true, true, true
+		s.relations["kb-b"] = closureOf("kb-a")
+		s.relations["kb-a"] = closureOf()
+		s.inheritance["kb-b"] = chainField(chainEntry("kb-a", "full"))
+		s.inheritance["kb-a"] = chainField()
+	})
+	e := newLineageEnv(t, srv, claudeBound("kb-b"))
+	if stderr, err := e.sync(t, syncOptions{}); err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	if e.skillFile(t, "marked-kb-a") == "" || e.skillFile(t, "plain-kb-a") != "" {
+		t.Fatal("a lineage KB brings its marked skill only")
+	}
+	if e.skillFile(t, "plain-kb-b") == "" {
+		t.Fatal("the hand-bound KB brings all its skills")
+	}
+	got := e.instructions(t)
+	// The lineage test server's own skill is marked, so it stays beside marked-kb-a.
+	if !strings.Contains(got, "Skills: marked-kb-a, skill-kb-a.\n") || strings.Contains(got, "plain-kb-a") {
+		t.Fatalf("the inherited region lists the marked name only:\n%s", got)
+	}
+
+	// Bound by hand, both are installed.
+	e.cfg.Clients = claudeBound("kb-b", "kb-a")
+	if err := clientconfig.Save(e.dir, e.cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sync(t, syncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if e.skillFile(t, "plain-kb-a") == "" {
+		t.Fatal("a KB bound by hand is not inherited")
+	}
+}
+
+// An inherited skill whose mark cannot be read is dropped and named; an unmarked
+// one is dropped by the shared helper every check uses.
+func TestInheritedUnreadableMarkIsNamed(t *testing.T) {
+	broken := contract.Artifact{Kind: "skill", Name: "x", Source: "kb:kb-a"}
+	if got := unreadableMarks([]contract.Artifact{broken}, []string{"kb-a"}); len(got) != 1 || !strings.Contains(got[0], "skill x of kb-a") {
+		t.Fatalf("unreadable marks: %v", got)
+	}
+	if got := unreadableMarks([]contract.Artifact{broken}, nil); len(got) != 0 {
+		t.Fatalf("a hand-bound KB reports nothing: %v", got)
+	}
+	if kept := dropUnmarkedInherited([]contract.Artifact{broken}, []string{"kb-a"}); len(kept) != 0 {
+		t.Fatalf("an unreadable mark is dropped: %v", kept)
+	}
+}

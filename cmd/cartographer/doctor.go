@@ -1197,7 +1197,7 @@ func kbCollisionFindings(dir string, cfg *clientconfig.Config, providers []strin
 	var out []doctorFinding
 	for _, p := range providers {
 		bound, _ := cfg.BoundKBs(p)
-		for _, c := range collisionsForProvider(dropKBArtifacts(cfg, candidates.forKBs(bound)), bound, candidates.precedence()) {
+		for _, c := range collisionsForProvider(dropUnmarkedInherited(dropKBArtifacts(cfg, candidates.forKBs(bound)), inheritedKBs(cfg, p)), bound, candidates.precedence()) {
 			out = append(out, doctorFinding{
 				Check: "kb-collisions", Severity: doctorError, Path: configPath,
 				Message: fmt.Sprintf("%s: %s/%s is claimed by %s — sync refuses to run", p, escapeControl(c.Kind), escapeControl(c.Name), escapeControl(strings.Join(c.Sources, ", "))),

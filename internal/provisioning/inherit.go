@@ -1,6 +1,7 @@
 package provisioning
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -347,5 +348,113 @@ func OrderSections(secs []InstructionsSection, ancestors map[string][]string) []
 	for _, s := range secs {
 		place(s)
 	}
+	return out
+}
+
+// InheritedSkillNamesMax caps the skill names the regions of the KBs a block
+// holds by inheritance share, in all (decision 7 of kb-inheritance): without it
+// five levels of 40 names would put 200 in one block, which is paid on every
+// model call. Raised only by a measure.
+const InheritedSkillNamesMax = 40
+
+// WithInheritedSkillNames rewrites the `Skills:` line of the instructions of
+// the inherited KBs (in the order given) to the names of the skills the
+// manifest holds for each, sharing max names between them; what does not fit is
+// counted as "+N more (kb_guide)" on the region that ran out, and a region with
+// no skill loses the line. Like WithoutSkillsLine it runs AFTER VerifiedManifest
+// and rehashes the content: the signature covers the original hash and Apply
+// trusts the Signed flag.
+func WithInheritedSkillNames(m contract.Manifest, inherited []string, max int) contract.Manifest {
+	if len(inherited) == 0 {
+		return m
+	}
+	names := map[string][]string{}
+	for _, a := range m.Artifacts {
+		if kb, ok := strings.CutPrefix(a.Source, "kb:"); ok && a.Kind == "skill" {
+			names[kb] = append(names[kb], a.Name)
+		}
+	}
+	// The names come from the artifacts the client holds, never from the line the
+	// server wrote (its own "+N more" counted skills this client may have dropped
+	// as unmarked), so the overflow below is the only count the line carries.
+	arts := append([]contract.Artifact(nil), m.Artifacts...)
+	left := max
+	for _, kb := range inherited {
+		list := names[kb]
+		sort.Strings(list)
+		take := list
+		more := 0
+		if len(take) > left {
+			more = len(take) - left
+			take = take[:left]
+		}
+		left -= len(take)
+		line := ""
+		if len(take) > 0 || more > 0 {
+			line = "Skills: " + strings.Join(take, ", ")
+			if more > 0 {
+				if len(take) > 0 {
+					line += ", "
+				}
+				line += fmt.Sprintf("+%d more (kb_guide)", more)
+			}
+			line += ".\n"
+		}
+		for i, a := range arts {
+			if a.Kind == "instructions" && a.Source == "kb:"+kb {
+				arts[i] = withSkillsLine(a, line)
+			}
+		}
+	}
+	m.Artifacts = arts
+	return m
+}
+
+// withSkillsLine replaces the `Skills:` line of a generated instructions
+// artifact (the paragraph after the first blank line, as WithoutSkillsLine
+// finds it) with line, or removes it when line is empty.
+func withSkillsLine(a contract.Artifact, line string) contract.Artifact {
+	if len(a.Files) != 1 {
+		return a
+	}
+	text := string(a.Files[0].Content)
+	head, rest, ok := strings.Cut(text, "\n\n")
+	if !ok || !strings.HasPrefix(rest, "Skills: ") {
+		return a
+	}
+	_, tail, ok := strings.Cut(rest, "\n")
+	if !ok {
+		return a
+	}
+	out := head + "\n\n" + line + tail
+	if line == "" {
+		out = head + "\n\n" + tail
+	}
+	f := a.Files[0]
+	f.Content = []byte(out)
+	a.Files = []contract.ArtifactFile{f}
+	a.ContentHash = contract.HashArtifactFiles(a.Files)
+	return a
+}
+
+// NearestFirst orders KBs the way a shared budget is spent: a KB before every
+// ancestor of it among names, then by name. The nearest KB of a lineage has the
+// fewest KBs of it above it (prec.Dominates), whatever its name sorts like.
+func NearestFirst(names []string, prec Precedence) []string {
+	rank := make(map[string]int, len(names))
+	for _, x := range names {
+		for _, y := range names {
+			if x != y && prec.Dominates(y, x) {
+				rank[x]++
+			}
+		}
+	}
+	out := append([]string(nil), names...)
+	sort.SliceStable(out, func(i, j int) bool {
+		if rank[out[i]] != rank[out[j]] {
+			return rank[out[i]] < rank[out[j]]
+		}
+		return out[i] < out[j]
+	})
 	return out
 }

@@ -48,7 +48,9 @@ make_kb() {
     local dir="$1" name="$2"
     kb_make "$dir"
     mkdir -p "${dir}/skills/skill-${name}"
-    printf -- '---\nname: skill-%s\ndescription: A skill of %s.\n---\n# %s\n' "$name" "$name" "$name" > "${dir}/skills/skill-${name}/SKILL.md"
+    # inherit: true marks the skill a KB hands down to what depends on it (kb-inheritance
+    # decision 15): a lineage KB brings its marked skills only, and this scenario asserts one.
+    printf -- '---\nname: skill-%s\ndescription: A skill of %s.\ninherit: true\n---\n# %s\n' "$name" "$name" "$name" > "${dir}/skills/skill-${name}/SKILL.md"
 }
 make_kb "$CLIENT_KB" client-kb
 make_kb "$CORE_KB" core-kb
