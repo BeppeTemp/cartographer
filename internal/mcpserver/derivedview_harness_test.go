@@ -111,10 +111,10 @@ func worldGroups() []worldGroup {
 			"visible/gamma.md": note("Gamma", "Third zeppelin page, unlinked.\n"),
 		}},
 		{hiddenFrom: "map-narrowed", message: "hidden map", maps: []string{"hidden"}, files: map[string]string{
-			"hidden/secret.md": runbook("Secret", "Zeppelin plans. Links [alpha](../visible/alpha.md), [beta](../visible/beta.md) and [missing](missing.md).\n"),
+			"hidden/secret.md": runbook("Secret", "Zeppelin plans.\n\n- [ ] ship the zeppelin\n\nLinks [alpha](../visible/alpha.md), [beta](../visible/beta.md) and [missing](missing.md).\n"),
 		}},
 		{hiddenFrom: "type-narrowed", message: "hidden type", files: map[string]string{
-			"visible/classified.md": "---\ntype: Classified\ntitle: Classified\n---\nZeppelin dossier. Links [alpha](alpha.md).\n",
+			"visible/classified.md": "---\ntype: Classified\ntitle: Classified\n---\nZeppelin dossier.\n\n- [ ] ship the dossier\n\nLinks [alpha](alpha.md).\n",
 		}},
 		{message: "edit alpha", files: map[string]string{
 			"visible/alpha.md": runbook("Alpha", "Zeppelin hangar, revised. Links [beta](beta.md) and [gone](nope.md).\n"),
@@ -279,6 +279,9 @@ type derivedViewRow struct {
 	name    string // the route pattern or the tool name
 	request string // "{kb}" is docs, "{hidden}" the id the reader cannot read
 	compare compareKind
+	// refused: the route is for a reader of the whole KB (or an admin), so a
+	// partial reader must get a refusal (not 200), the same in both worlds.
+	refused bool
 }
 
 func (r derivedViewRow) path(reader confidentialityReader) string {
@@ -376,7 +379,15 @@ func readToolNames(t *testing.T) []string {
 
 func TestDerivedViews_EveryRouteIsCovered(t *testing.T) {
 	t.Parallel()
-	for _, p := range coverageProblems(routePatterns(), rowNames(derivedRouteRows), derivedRouteExempt, laterOf(routePatterns())) {
+	exempt := map[string]string{}
+	for k, v := range derivedRouteExempt {
+		exempt[k] = v
+	}
+	for k, v := range derivedRestExempt {
+		exempt[k] = v
+	}
+	rows := append(rowNames(derivedRouteRows), rowNames(derivedRestRows)...)
+	for _, p := range coverageProblems(routePatterns(), rows, exempt, laterOf(routePatterns())) {
 		t.Error(p)
 	}
 }
