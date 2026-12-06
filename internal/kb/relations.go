@@ -169,6 +169,7 @@ func (k *KB) ContainsAt(ref string) ([]Relation, error) {
 type relationsRead struct {
 	rels, contained []Relation
 	findings        []string
+	descent         Descent // `descent`, Full when settings.yaml says nothing
 }
 
 // relationsReadAt reads depends_on and contains in one git read; the findings
@@ -182,11 +183,11 @@ func (k *KB) relationsReadAt(ref string) (relationsRead, error) {
 		return relationsRead{}, fmt.Errorf("could not read %s on %s: git did not answer (details in the server log)", SettingsFile, ref)
 	}
 	if !exists {
-		return relationsRead{}, nil
+		return relationsRead{descent: DescentFull}, nil
 	}
 	s, bad, perr := ParseSettings([]byte(text))
 	if perr != nil {
-		return relationsRead{}, nil
+		return relationsRead{descent: DescentFull}, nil
 	}
 	var findings []string
 	for _, m := range bad {
@@ -194,7 +195,7 @@ func (k *KB) relationsReadAt(ref string) (relationsRead, error) {
 			findings = append(findings, f)
 		}
 	}
-	return relationsRead{rels: s.Relations(), contained: s.Contained(), findings: findings}, nil
+	return relationsRead{rels: s.Relations(), contained: s.Contained(), findings: findings, descent: s.Descent()}, nil
 }
 
 // isRelationsFinding reports whether a settings finding is about depends_on or
@@ -328,6 +329,7 @@ func (r relationsRead) copy() relationsRead {
 		rels:      append([]Relation(nil), r.rels...),
 		contained: append([]Relation(nil), r.contained...),
 		findings:  append([]string(nil), r.findings...),
+		descent:   r.descent,
 	}
 }
 

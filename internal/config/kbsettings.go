@@ -136,6 +136,9 @@ func setKBField(dst *KBSpec, part KBSpec, key string) bool {
 	case "remote_path_prefixes":
 		// Nothing to copy: the lint reads it from the working copy's
 		// settings.yaml (KB.ReadSettings), it is not a server policy.
+	case "descent":
+		// Nothing to copy: like depends_on, its effective value is the one
+		// committed on the remote's default branch, read on demand by KB.Descent.
 	default:
 		return false
 	}

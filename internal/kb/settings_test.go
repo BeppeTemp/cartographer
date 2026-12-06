@@ -416,3 +416,32 @@ func TestRemotePathPrefixesNotAListIsLeftOut(t *testing.T) {
 		t.Errorf("has=%v bad=%v, want the key left out with one finding", s.Has("remote_path_prefixes"), bad)
 	}
 }
+
+// AC-kb-inheritance-1
+func TestDescentSetting(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		yml  string
+		want Descent
+		bad  bool
+	}{
+		{"descent: full\n", DescentFull, false},
+		{"descent: projected\n", DescentProjected, false},
+		{"usage_stale_days: 10\n", DescentFull, false},
+		{"descent: always\n", DescentFull, true},
+		{"descent: Projected\n", DescentFull, true},
+		{"descent:\n", DescentFull, true},
+		{"descent: [projected]\n", DescentFull, true},
+	} {
+		s, bad := keysOf(t, tc.yml)
+		if got := s.Descent(); got != tc.want {
+			t.Errorf("%q: descent %q, want %q", tc.yml, got, tc.want)
+		}
+		if tc.bad && (len(bad) != 1 || bad[0].Key != "descent" || s.Has("descent")) {
+			t.Errorf("%q: want one descent finding and the key left out, got %v (has=%v)", tc.yml, bad, s.Has("descent"))
+		}
+		if !tc.bad && len(bad) != 0 {
+			t.Errorf("%q: unexpected findings %v", tc.yml, bad)
+		}
+	}
+}

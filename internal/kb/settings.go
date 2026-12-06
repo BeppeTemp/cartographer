@@ -33,6 +33,7 @@ const (
 	kindSlug                         // artifact_prefix: a lowercase slug, at most MaxArtifactPrefix characters
 	kindRelations                    // depends_on, contains: a list of {name, remote}, checked item by item
 	kindPathList                     // remote_path_prefixes: a list of absolute paths, checked item by item
+	kindDescent                      // descent: full or projected
 )
 
 // MaxArtifactPrefix is the longest artifact_prefix: a skill name is at most 64
@@ -71,6 +72,10 @@ var settingsKeys = map[string]settingSpec{
 	// remote_path_prefixes are the path prefixes of the remote hosts the KB
 	// documents: the machine_path lint check does not flag a path under one.
 	RemotePathPrefixesKey: {kind: kindPathList},
+	// descent is the KB's consent to project its rules and marked skills to the
+	// readers of its descendants who cannot read it. Like depends_on it is read
+	// from the remote's default branch only (KB.Descent); absent means full.
+	descentKey: {kind: kindDescent},
 }
 
 // RemotePathPrefixesKey is the settings.yaml key listing the path prefixes of
@@ -216,6 +221,7 @@ type Settings struct {
 	relations []Relation // the well-formed items of depends_on
 	contained []Relation // the well-formed items of contains
 	prefixes  []string   // the well-formed items of remote_path_prefixes
+	descent   Descent    // the descent, "" when absent or left out
 }
 
 // RemotePathPrefixes returns the well-formed items of remote_path_prefixes,
@@ -315,6 +321,17 @@ func ParseSettings(data []byte) (Settings, []SettingsMalformed, error) {
 			} else {
 				out.relations = rels
 			}
+			out.keys = append(out.keys, key)
+			out.mapping.Content = append(out.mapping.Content, k, v)
+			continue
+		}
+		if spec.kind == kindDescent {
+			d, reason := parseDescent(v)
+			if reason != "" {
+				bad = append(bad, SettingsMalformed{Key: key, Reason: reason})
+				continue
+			}
+			out.descent = d
 			out.keys = append(out.keys, key)
 			out.mapping.Content = append(out.mapping.Content, k, v)
 			continue

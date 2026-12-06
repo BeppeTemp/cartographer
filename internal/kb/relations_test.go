@@ -362,3 +362,41 @@ func TestSettingsFindingsKeepTheWorkingCopyWhileTheReadFails(t *testing.T) {
 		t.Fatalf("SettingsFindings = %q, want %q", got, wc)
 	}
 }
+
+// AC-kb-inheritance-2
+func TestDescentDefaultBranchOnly(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, bare := remoteWithDefault(t)
+	commitRawSettings(t, bare, "main", relSettings)
+	commitRawSettings(t, bare, "work", "descent: projected\n")
+	if _, err := k.SyncIn(); err != nil {
+		t.Fatalf("SyncIn: %v", err)
+	}
+	// An uncommitted working copy value changes nothing either.
+	if err := os.WriteFile(filepath.Join(k.Root, SettingsFile), []byte("descent: projected\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := k.Descent(); err != nil || d != DescentFull {
+		t.Fatalf("Descent with projected on a working branch = %q, %v; want full", d, err)
+	}
+	if d, err := k.DescentAt("refs/remotes/origin/work"); err != nil || d != DescentProjected {
+		t.Fatalf("DescentAt(origin/work) = %q, %v; want projected", d, err)
+	}
+	// Once it reaches the default branch it counts, next to the relations.
+	commitRawSettings(t, bare, "main", relSettings+"descent: projected\n")
+	if _, err := k.SyncIn(); err != nil {
+		t.Fatalf("SyncIn: %v", err)
+	}
+	forgetMemo(k)
+	if d, err := k.Descent(); err != nil || d != DescentProjected {
+		t.Fatalf("Descent on the default branch = %q, %v; want projected", d, err)
+	}
+	if rels, err := k.Relations(); err != nil || len(rels) != 1 {
+		t.Fatalf("Relations next to descent = %v, %v", rels, err)
+	}
+}
+
+func forgetMemo(k *KB) { k.forgetRelationsValidation() }

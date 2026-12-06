@@ -82,3 +82,5 @@
 {"q": "how does a KB declare the other KBs it depends on, and what is the remote guard?", "want": ["internals-contributing/kb-relations"]}
 {"q": "should an application call /api/v1 or /api/ui/v1?", "want": ["using-cartographer/api/the-prefix-api-v1-never-api-ui-v1"]}
 {"q": "what may a release change in a stable route and what never?", "want": ["using-cartographer/api/what-each-tier-promises"]}
+{"q": "descent takes one of two values, full and projected: the consent of the ancestor", "want": ["internals-contributing/kb-inheritance", "internals-contributing/kb-inheritance/descent"]}
+{"q": "descent is read only from the settings.yaml committed on the default branch of the remote", "want": ["internals-contributing/kb-inheritance", "internals-contributing/kb-inheritance/descent"]}
