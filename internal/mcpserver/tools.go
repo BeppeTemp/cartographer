@@ -18,6 +18,10 @@ type Deps struct {
 	SQLIndex       *sqlindex.Index    // nil → in-memory index
 	BundleFS       fs.FS              // nil → no bundled skills
 	ArtifactSigner ed25519.PrivateKey // nil → KB artifacts remain unsigned
+	// SignerFor returns the artifact key of another mounted KB, by mount name: a
+	// projected ancestor's artifacts are signed by the ancestor, never by the KB
+	// that is pulled. Nil or a nil key: the projection stays unsigned.
+	SignerFor func(name string) ed25519.PrivateKey
 	// RoutedMount says this server's KBs are reachable through the single
 	// routed endpoint (D187). It reaches the generated instructions block, the
 	// part the model actually reads, so the imprinting names the bare tools and
@@ -209,8 +213,8 @@ func RegisterKBTools(s *Server, k *kb.KB, deps Deps) {
 	if deps.BundleFS != nil {
 		register(toolSkillListWithBundle(k, deps.BundleFS))
 		register(gitWrap(k, toolSkillInstall(k, deps.BundleFS)))
-		register(toolSyncCheck(k, deps.BundleFS, deps.RoutedMount, deps.ArtifactSigner))
-		register(toolSyncPull(k, deps.BundleFS, deps.RoutedMount, deps.ArtifactSigner, s.feedbackDestination))
+		register(toolSyncCheck(k, deps.BundleFS, deps.RoutedMount, deps.ArtifactSigner, deps.SignerFor))
+		register(toolSyncPull(k, deps.BundleFS, deps.RoutedMount, deps.ArtifactSigner, deps.SignerFor, s.feedbackDestination))
 	} else {
 		register(toolSkillList(k))
 	}

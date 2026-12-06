@@ -89,6 +89,15 @@ type BuildOptions struct {
 	// (include_cli_skill), which every current client does (it filters the skill
 	// per provider, cliskill.go).
 	IncludeCLISkill bool
+	// Projected builds the projection of an ancestor KB for the readers of a
+	// descendant who cannot read it (kb-inheritance): its instructions in the
+	// brief rendering (generateProjectedInstructions, naming Descendant) and
+	// its skills marked `inherit: true`, nothing else. No issue is returned:
+	// one could name an unmarked skill, an agent or a hook the caller must not
+	// learn of. Callers pass one KB in kbRoots, whose name is the ancestor's.
+	Projected bool
+	// Descendant is the KB whose reader receives the projection.
+	Descendant string
 }
 
 // CLISkillName is the bundled skill that teaches `cartographer call`.
@@ -472,6 +481,9 @@ func BuildManifest(bundleFS fs.FS, kbRoots map[string]string, opts BuildOptions)
 				}
 				continue
 			}
+			if opts.Projected && !skillMarkedInherit(filepath.Join(kbRoot, s.DirPath, "SKILL.md")) {
+				continue // a projection carries the marked skills only
+			}
 			skillNames = append(skillNames, s.Name)
 			skillDir := filepath.Join(kbRoot, s.DirPath)
 			skillInclude := tracked.Under(s.DirPath)
@@ -667,6 +679,9 @@ func BuildManifest(bundleFS fs.FS, kbRoots map[string]string, opts BuildOptions)
 		// doesn't need to read anything from the KB for this kind (see its
 		// "len(a.Files) > 0" check at the top of the function).
 		instrContent := []byte(generateKBInstructions(kbName, kbRoot, opts.RoutedMount, skillNames))
+		if opts.Projected {
+			instrContent = []byte(generateProjectedInstructions(kbName, opts.Descendant, kbRoot, skillNames))
+		}
 		artifacts = append(artifacts, Artifact{
 			Kind:        "instructions",
 			Name:        kbName,
@@ -676,6 +691,17 @@ func BuildManifest(bundleFS fs.FS, kbRoots map[string]string, opts BuildOptions)
 		})
 	}
 
+	if opts.Projected {
+		// What a projection never carries (never an agent, hook or MCP
+		// descriptor) is dropped before signing, with every issue.
+		kept := artifacts[:0]
+		for _, a := range artifacts {
+			if a.Kind == "skill" || a.Kind == "instructions" {
+				kept = append(kept, a)
+			}
+		}
+		artifacts, issues = kept, nil
+	}
 	for i := range artifacts {
 		a := &artifacts[i]
 		if !strings.HasPrefix(a.Source, "kb:") {
@@ -745,6 +771,29 @@ func generateKBInstructions(kbName, kbRoot string, routed bool, skills []string)
 		sb.WriteString("\n")
 	}
 
+	return sb.String()
+}
+
+// generateProjectedInstructions is the brief rendering of the instructions of
+// an ancestor kbName whose reader of descendant cannot read it (kb-inheritance):
+// a sentence naming both, the marked skills and, only with `block: full`, the
+// curated rules (D1182). It names no archive and no page, and its operational
+// bullets are the descendant's own (written once per block by the client).
+func generateProjectedInstructions(kbName, descendant, kbRoot string, skills []string) string {
+	var sb strings.Builder
+	curated, d := KBInstructionsFile(kbRoot)
+	if d.SkipPreamble {
+		sb.WriteString(PreambleNoneComment + "\n")
+	}
+	fmt.Fprintf(&sb, "The %q KB is an ancestor of the %q KB: its rules and the skills it marks as inheritable reach you through %q (kb_guide).", kbName, descendant, descendant)
+	sb.WriteString("\n")
+	sb.WriteString(skillsSentence(skills))
+	if d.Full && curated != "" {
+		sb.WriteString("\n")
+		sb.WriteString(scopeSentence(kbName))
+		sb.WriteString(curated)
+		sb.WriteString("\n")
+	}
 	return sb.String()
 }
 

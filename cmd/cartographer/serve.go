@@ -902,6 +902,11 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		for i, k := range kbs {
 			byName[names[i]] = k
 		}
+		signerByName := make(map[string]ed25519.PrivateKey, len(kbs))
+		for i := range kbs {
+			signerByName[names[i]] = artifactSigners[i]
+		}
+		signerFor := func(n string) ed25519.PrivateKey { return signerByName[n] }
 		kbByName := func(n string) (*kb.KB, bool) { k, ok := byName[n]; return k, ok } // concept_transfer (D760)
 		wireMounts(kbs, byName, names, settingsCfg)                                    // cross-KB lookups (D772 aliases), before any KB serves
 		for i, k := range kbs {
@@ -912,7 +917,7 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 					s.SetDisplayName("cartographer:" + name)
 				}
 				sqlIdx := sqlIdxs[filepath.Clean(k.Root)]
-				mcpserver.RegisterKBTools(s, k, mcpserver.Deps{SQLIndex: sqlIdx, BundleFS: skillbundle.FS, ArtifactSigner: artifactSigners[i], RoutedMount: true, KBByName: kbByName, CallKB: multi.CallKB, Presets: serverPresets})
+				mcpserver.RegisterKBTools(s, k, mcpserver.Deps{SQLIndex: sqlIdx, BundleFS: skillbundle.FS, ArtifactSigner: artifactSigners[i], SignerFor: signerFor, RoutedMount: true, KBByName: kbByName, CallKB: multi.CallKB, Presets: serverPresets})
 				s.SetToolsProfile(toolsProfile)
 				s.SetAuditLog(auditLog)
 				s.SetHooks(serverHooks)
