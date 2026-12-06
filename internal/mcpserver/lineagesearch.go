@@ -17,6 +17,9 @@ type lineagePlan struct {
 	// OutOfScope are ancestors the caller reads but the connection is not
 	// bound to: never searched, named so the agent learns why.
 	OutOfScope []string
+	// Descendants are the names of Searched that are reached down the
+	// `contains` tree (a subtree search).
+	Descendants []string
 	// Truncated is true when the cap left an ancestor out.
 	Truncated bool
 	// Unavailable is true when the lineage could not be read: Searched is

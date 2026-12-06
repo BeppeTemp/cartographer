@@ -14,6 +14,9 @@ type reachKB struct {
 	Depth int
 	// Up is true for an ancestor (a lineage), false for a descendant.
 	Up bool
+	// Down is true when the KB is also a descendant: a KB on both sides is
+	// kept once, at the smaller distance, and still counts as a descendant.
+	Down bool
 }
 
 // reachCandidates are the KBs one direction reaches for one caller, before any
@@ -48,7 +51,7 @@ func reachScope(ctx requestContext, k *kb.KB, names []string, depth func(i int) 
 		if !ok || searchStateFor(t) == nil {
 			continue // not mounted here, or never registered: absent
 		}
-		c.KBs = append(c.KBs, reachKB{Name: n, Depth: depth(i), Up: up})
+		c.KBs = append(c.KBs, reachKB{Name: n, Depth: depth(i), Up: up, Down: !up})
 	}
 	return c
 }
@@ -123,6 +126,9 @@ func planFrom(self string, kbs []reachKB, outOfScope []string, unavailable bool)
 			break
 		}
 		plan.Searched = append(plan.Searched, r.Name)
+		if r.Down {
+			plan.Descendants = append(plan.Descendants, r.Name)
+		}
 	}
 	return plan
 }
@@ -167,10 +173,14 @@ func reachFor(ctx requestContext, k *kb.KB, up, down bool) (lineagePlan, error) 
 	})
 	seen := map[string]bool{reachSelf(k): true}
 	merged := all[:0:0]
+	at := map[string]int{}
 	for _, r := range all {
 		if !seen[r.Name] {
 			seen[r.Name] = true
+			at[r.Name] = len(merged)
 			merged = append(merged, r)
+		} else if i, ok := at[r.Name]; ok && r.Down {
+			merged[i].Down = true // also a descendant: listed in `subtree`
 		}
 	}
 	oos := map[string]bool{}

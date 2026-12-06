@@ -97,7 +97,8 @@ func TestEntryInstructions_Budget(t *testing.T) {
 // value plus at most 10 %, raised only with a decision.
 func TestEntryTools_SchemaSizeCap(t *testing.T) {
 	t.Parallel()
-	caps := map[string]int{"atlas_overview": 70, "search": 270, "concept_read": 526, "graph_context": 163}
+	// search: 270 grew to 290 with the typed `subtree` argument (D-new-subtree-search).
+	caps := map[string]int{"atlas_overview": 70, "search": 290, "concept_read": 526, "graph_context": 163}
 	handler := newRoutedTestHandler(t, "kb-a")
 	var resp struct {
 		Result struct {

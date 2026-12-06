@@ -20,6 +20,12 @@ import (
 // entries of the two maps (parent -> children names).
 func newTreeFixture(t *testing.T, names []string, contains, deps map[string][]string) *relFixture {
 	t.Helper()
+	return newTreeFixtureWith(t, func() Deps { return Deps{BundleFS: fstest.MapFS{}} }, names, contains, deps)
+}
+
+// newTreeFixtureWith is newTreeFixture with the Deps of each KB (a backend).
+func newTreeFixtureWith(t testing.TB, mk func() Deps, names []string, contains, deps map[string][]string) *relFixture {
+	t.Helper()
 	f := &relFixture{byName: map[string]*kb.KB{}, srv: map[string]*Server{}}
 	for _, n := range names {
 		k := kbtest.New(t)
@@ -55,7 +61,7 @@ func newTreeFixture(t *testing.T, names []string, contains, deps map[string][]st
 		f.byName[n].SetMounts(m)
 		// Registering the tools is what gives a KB its search state.
 		s := New("test")
-		RegisterKBTools(s, f.byName[n], Deps{BundleFS: fstest.MapFS{}})
+		RegisterKBTools(s, f.byName[n], mk())
 		f.srv[n] = s
 	}
 	return f
@@ -105,6 +111,7 @@ func TestSubtreeForTable(t *testing.T) {
 			if want.OutOfScope == nil {
 				want.OutOfScope = []string{}
 			}
+			p.Descendants = nil // checked by TestSearchSubtreeMergeOrder
 			if !reflect.DeepEqual(p, want) {
 				t.Fatalf("plan = %+v, want %+v", p, want)
 			}

@@ -11,7 +11,7 @@
         "idempotentHint": false,
         "readOnlyHint": true
       },
-      "description": "Keyword search over concepts; returns IDs, best first (all terms preferred, then OR fallback). A hit with read: \"whole\" is read whole. Glossary aliases match too (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true also searches the KBs this one depends on.",
+      "description": "Keyword search over concepts; returns IDs, best first (all terms preferred, then OR fallback). A hit with read: \"whole\" is read whole. Glossary aliases match too (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true also searches the KBs this one depends on; subtree: true the KBs it groups.",
       "inputSchema": {
         "properties": {
           "include_archived": {
@@ -34,6 +34,9 @@
           },
           "scope": {
             "type": "string"
+          },
+          "subtree": {
+            "type": "boolean"
           }
         },
         "required": [
