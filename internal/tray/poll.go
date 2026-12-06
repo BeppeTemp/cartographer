@@ -20,7 +20,8 @@ const (
 	// MinInterval is the smallest interval `--interval` accepts.
 	MinInterval = time.Second
 	// probeTimeout tolerates a busy server: /health of a server in the middle
-	// of a background sync_pull answers in 1-2 s (#2236).
+	// of a background sync_pull answers in 1-2 s (#2236). It bounds the
+	// anonymous probe; the authenticated call takes the client's own timeout.
 	probeTimeout = 5 * time.Second
 	// StoppedAfter is how many consecutive failed probes (a timeout, a reset)
 	// turn a Running tray into Stopped: one slow or lost answer shows no

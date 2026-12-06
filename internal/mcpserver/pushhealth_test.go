@@ -1,6 +1,8 @@
 package mcpserver
 
 import (
+	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,7 +50,11 @@ func TestHealth_CarriesPushStateScopedToTheCaller(t *testing.T) {
 		{Token: tokMapRule, Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Maps: []string{"manutenzione"}}}}},
 	})
 	h := store.Middleware(multi.Handler())
-	multi.pushHealth.ttl = time.Nanosecond // this test watches the state change
+	// The refresher is not running: each reading below is one synchronous pass.
+	health := func(h http.Handler, tok string) (string, map[string]any) {
+		multi.refreshPushHealth(context.Background())
+		return healthAs(t, h, tok)
+	}
 
 	pushOf := func(body map[string]any, name string) map[string]any {
 		for _, e := range body["kbs"].([]any) {
@@ -63,14 +69,14 @@ func TestHealth_CarriesPushStateScopedToTheCaller(t *testing.T) {
 	}
 
 	// Committed and not yet pushed, young: quiet.
-	if _, body := healthAs(t, h, tokAdmin); pushOf(body, "kb-a") != nil {
+	if _, body := health(h, tokAdmin); pushOf(body, "kb-a") != nil {
 		t.Errorf("a fresh unpushed commit is reported: %v", pushOf(body, "kb-a"))
 	}
 
 	if err := ka.SyncOut(); err == nil {
 		t.Fatal("the refusing remote accepted the push")
 	}
-	_, admin := healthAs(t, h, tokAdmin)
+	_, admin := health(h, tokAdmin)
 	p := pushOf(admin, "kb-a")
 	if p == nil || p["push_state"] != "failed" || p["unpushed_commits"] != float64(1) || p["remedy"] == "" {
 		t.Fatalf("kb-a push = %v, want failed, 1 unpushed, a remedy", p)
@@ -80,7 +86,7 @@ func TestHealth_CarriesPushStateScopedToTheCaller(t *testing.T) {
 	}
 
 	// A principal that reads work-kb only learns nothing about kb-a.
-	raw, other := healthAs(t, h, tokNone)
+	raw, other := health(h, tokNone)
 	if pushOf(other, "work-kb") != nil {
 		t.Error("work-kb has no push state to show")
 	}
@@ -91,19 +97,19 @@ func TestHealth_CarriesPushStateScopedToTheCaller(t *testing.T) {
 		t.Errorf("/health leaks another KB's push state: %s", raw)
 	}
 	// An anonymous probe sees no KB at all.
-	if raw, _ := healthAs(t, h, ""); containsAny(raw, "push_state", "kb-a") {
+	if raw, _ := health(h, ""); containsAny(raw, "push_state", "kb-a") {
 		t.Errorf("anonymous /health carries push state: %s", raw)
 	}
 	// A token narrowed to a map reads kb-a on /health but not its replication
 	// (sync_status needs the whole KB).
-	rawSel, sel := healthAs(t, h, tokMapRule)
+	rawSel, sel := health(h, tokMapRule)
 	if got := healthKBNames(t, sel); len(got) != 1 || got[0] != "kb-a" {
 		t.Fatalf("selector token kbs = %v, want [kb-a]", got)
 	}
 	if pushOf(sel, "kb-a") != nil || strings.Contains(rawSel, "push") {
 		t.Errorf("a selector-restricted token sees the push state: %s", rawSel)
 	}
-	_, ro := healthAs(t, h, tokRO)
+	_, ro := health(h, tokRO)
 	if pushOf(ro, "kb-a") == nil {
 		t.Error("a token that reads kb-a does not get its push state")
 	}
@@ -118,23 +124,95 @@ func containsAny(s string, subs ...string) bool {
 	return false
 }
 
-// Polling /health must not multiply git calls: a reading is reused for the TTL.
-func TestPushHealthCache_ReusesAReadingWithinTheTTL(t *testing.T) {
+// /health never reaches git (D-new-health-never-forks): it reports what the
+// refresher stored, a KB not filled yet has no push state, and a KB mounted
+// after a pass is served without a reading.
+func TestPushHealth_HealthRunsNoGit(t *testing.T) {
+	t.Parallel()
+	k, bare := setupGitKBWithRemote(t)
+	k.SetDefaultIdentity("Ada Example", "ada@example.test")
+	if err := k.SyncOut(); err != nil {
+		t.Fatalf("seed SyncOut: %v", err)
+	}
+	hook := "#!/bin/sh\necho 'remote: push declined by policy' >&2\nexit 1\n"
+	if err := os.MkdirAll(filepath.Join(bare, "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bare, "hooks", "pre-receive"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.WriteFileAtomic("data/a.md", []byte("a\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.CommitOpAs("write a", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.SyncOut(); err == nil {
+		t.Fatal("the refusing remote accepted the push")
+	}
+	multi := NewMultiKBServer("test")
+	multi.MountKB("kb-a", func(s *Server) { RegisterKBTools(s, k, Deps{}) })
+	store := auth.NewScopedTokenStore([]auth.ScopedToken{{Token: tokAdmin, Policy: auth.Policy{Admin: true}}})
+	h := store.Middleware(multi.Handler())
+	hasPush := func() bool {
+		_, body := healthAs(t, h, tokAdmin)
+		for _, e := range body["kbs"].([]any) {
+			if _, ok := e.(map[string]any)["push"]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; i < 3; i++ {
+		if hasPush() {
+			t.Fatal("push reported before the first fill")
+		}
+	}
+	if multi.pushHealth.reads != 0 {
+		t.Fatalf("/health reached git %d times", multi.pushHealth.reads)
+	}
+	multi.refreshPushHealth(context.Background())
+	if multi.pushHealth.reads != 1 {
+		t.Fatalf("one pass over one KB = %d readings, want 1", multi.pushHealth.reads)
+	}
+	if !hasPush() {
+		t.Fatal("push absent after a refresher pass")
+	}
+	k2 := setupTestKB(t)
+	multi.MountKB("kb-b", func(s *Server) { RegisterKBTools(s, k2, Deps{}) })
+	hasPush()
+	if multi.pushHealth.reads != 1 {
+		t.Fatalf("a KB mounted after the pass was read on the request: %d", multi.pushHealth.reads)
+	}
+}
+
+// The refresher fills the cache at once, again after each period, and stops
+// with its context (the -race run proves no reading outlives the test).
+func TestPushHealth_RefresherRunsAndStopsWithItsContext(t *testing.T) {
 	t.Parallel()
 	k := setupTestKB(t)
-	var c pushHealthCache
-	now := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)
-	c.get("kb-a", k, now)
-	c.get("kb-a", k, now.Add(pushHealthTTL-time.Second))
-	if c.reads != 1 {
-		t.Errorf("reads within the TTL = %d, want 1", c.reads)
+	multi := NewMultiKBServer("test")
+	multi.MountKB("kb-a", func(s *Server) { RegisterKBTools(s, k, Deps{}) })
+	multi.pushHealth.ttl = 5 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	multi.StartPushHealthRefresher(ctx)
+	reads := func() int {
+		multi.pushHealth.mu.Lock()
+		defer multi.pushHealth.mu.Unlock()
+		return multi.pushHealth.reads
 	}
-	c.get("kb-b", k, now)
-	if c.reads != 2 {
-		t.Errorf("a second KB shares the first one's reading: reads = %d, want 2", c.reads)
+	deadline := time.Now().Add(5 * time.Second)
+	for reads() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
 	}
-	c.get("kb-a", k, now.Add(pushHealthTTL))
-	if c.reads != 3 {
-		t.Errorf("reads after the TTL = %d, want 3", c.reads)
+	if reads() < 2 {
+		t.Fatalf("the refresher did not run twice: %d", reads())
+	}
+	cancel()
+	time.Sleep(50 * time.Millisecond) // a pass in flight ends
+	n := reads()
+	time.Sleep(60 * time.Millisecond)
+	if reads() != n {
+		t.Fatalf("the refresher kept reading after its context ended")
 	}
 }

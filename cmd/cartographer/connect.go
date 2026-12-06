@@ -110,7 +110,8 @@ func resolveKBSelection(selection, mounted []string, listed bool) ([]string, err
 	return out, nil
 }
 
-// probeTimeout bounds probeServer's reachability check (D64): short enough
+// probeTimeout bounds probeServer's anonymous reachability probe (D64; the
+// authenticated /health call that follows takes the client's own timeout): short enough
 // that a down server fails fast in the interactive form/CLI, well under the
 // client package's normal 30s HTTP timeout used for the real sync_pull calls.
 const probeTimeout = 5 * time.Second

@@ -974,7 +974,8 @@ func VerifyServerContext(ctx context.Context, serverURL string, allowInsecure bo
 // normally ends in /mcp; only that terminal path segment is stripped, leaving
 // deployments whose endpoint is rooted elsewhere intact. Like Ping, timeout
 // applies only to this call and does not mutate the client shared by later
-// sync_pull requests.
+// sync_pull requests. The authenticated second request uses the client's own
+// HTTP timeout instead.
 //
 // TRAP: /health is public, so the first request never carries the token: a
 // process that merely listens on the configured port must not receive it. Only
@@ -993,6 +994,7 @@ func (c *MCPClient) Health(timeout time.Duration) (*Health, error) {
 	u.Path += "/health"
 
 	hc := *HTTPClient(c.HTTP, c.AllowInsecureHTTP)
+	normal := hc.Timeout
 	hc.Timeout = timeout
 	h, final, err := c.healthOnce(context.Background(), &hc, u, "")
 	if err != nil {
@@ -1007,6 +1009,13 @@ func (c *MCPClient) Health(timeout time.Duration) (*Health, error) {
 		return h, nil
 	}
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	// The timeout bounds the cheap anonymous liveness probe only: the
+	// authenticated answer lists the KBs the token reads, so it gets the
+	// client's normal timeout (#2572, the maintainer's design); a client with
+	// no timeout of its own keeps the caller's budget as the bound.
+	if normal > 0 {
+		hc.Timeout = normal
+	}
 	h, _, err = c.healthOnce(context.Background(), &hc, final, c.Token)
 	if err != nil {
 		return nil, err

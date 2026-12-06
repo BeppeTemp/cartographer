@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/audit"
 	"github.com/BeppeTemp/cartographer/internal/auth"
@@ -290,7 +289,8 @@ type MultiKBServer struct {
 	kbs     []KBInfo
 	skipped *SkippedKBs // KBs the start could not mount (#1963); nil when none
 	version string
-	// pushHealth memoises each KB's push state for /health (pushhealth.go).
+	// pushHealth holds each KB's push state for /health, filled in the
+	// background (pushhealth.go).
 	pushHealth pushHealthCache
 	// capsCache holds the capabilities of /health and the Atlas list: derived
 	// from the KB at read time, not at mount (#2150), at most every 15 s.
@@ -569,7 +569,7 @@ func (m *MultiKBServer) Handler() http.Handler {
 						if srv, ok := m.servers[info.Name]; ok {
 							info.Capabilities = m.capsCache.get(info.Name, srv.kbRef, m.capsCache.current())
 							if pushHealthVisible(r.Context(), info.Name) {
-								info.Push = m.pushHealth.get(info.Name, srv.kbRef, time.Now())
+								info.Push = m.pushHealth.peek(info.Name) // never git here (D2595)
 							}
 						}
 						visible = append(visible, info)
