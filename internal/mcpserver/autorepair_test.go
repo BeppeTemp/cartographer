@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -164,5 +165,101 @@ func TestCapabilitiesNoLongerListTheDoctorKeys(t *testing.T) {
 	raw, _ := json.Marshal(caps)
 	if strings.Contains(string(raw), "settings.yaml auto_repair") || strings.Contains(string(raw), "doctor_") {
 		t.Errorf("capabilities still name a removed key: %s", raw)
+	}
+}
+
+// The background repairs of the process share one limiter (#2573): with one
+// slot, the second run starts only after the first ends, a pull-triggered run
+// waits like the startup one, and a run whose context ends while it waits
+// releases nothing it did not take.
+func TestRepairLimiterBoundsRuns(t *testing.T) {
+	t.Parallel()
+	lim := make(repairLimiter, 1)
+	if !lim.acquire(context.Background()) {
+		t.Fatal("a free slot was refused")
+	}
+	got := make(chan bool)
+	go func() { got <- lim.acquire(context.Background()) }()
+	select {
+	case <-got:
+		t.Fatal("the second run took a slot while the first held it")
+	case <-time.After(50 * time.Millisecond):
+	}
+	lim.release()
+	if !<-got {
+		t.Fatal("the waiting run did not get the freed slot")
+	}
+	// A cancelled waiter gives up and leaves the slot of the holder alone.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if lim.acquire(ctx) {
+		t.Fatal("a cancelled run took a slot")
+	}
+	if len(lim) != 1 {
+		t.Fatalf("slots held = %d, want the one of the holder", len(lim))
+	}
+	lim.release()
+	var none repairLimiter
+	if !none.acquire(context.Background()) {
+		t.Fatal("no limiter must mean no limit")
+	}
+	none.release()
+}
+
+func TestAutoRepairLoopsShareTheLimiter(t *testing.T) {
+	t.Parallel()
+	k2, s2 := autoRepairKB(t)
+	lim := make(repairLimiter, 1)
+	lim <- struct{}{} // a run of another KB holds the only slot
+	s2.SetRepairLimiter(lim)
+	s2.autoRepairTrigger = make(chan struct{}, 1)
+	s2.autoRepairPullGap = time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	// The scheduled run is an hour away: only the pull can start one.
+	go func() { s2.autoRepairLoop(ctx, time.Hour, time.Hour); close(done) }()
+	s2.triggerAutoRepair()
+	time.Sleep(150 * time.Millisecond)
+	if _, ok := lastAutoRepairRun(k2); ok {
+		t.Fatal("a pull-triggered run started without a slot")
+	}
+	<-lim // the other run ends
+	deadline := time.Now().Add(gitxtest.Deadline(10 * time.Second))
+	for {
+		if _, ok := lastAutoRepairRun(k2); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the pull-triggered run never started after the slot freed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if len(lim) != 0 {
+		t.Fatalf("a slot stayed held after the loop ended: %d", len(lim))
+	}
+}
+
+func TestAutoRepairStartOffset(t *testing.T) {
+	t.Parallel()
+	a, b := autoRepairStartOffset("kb-a"), autoRepairStartOffset("kb-b")
+	if a == b {
+		t.Fatalf("two names got the same offset %v", a)
+	}
+	var maxOff time.Duration
+	for i := 0; i < 50; i++ {
+		maxOff = max(maxOff, autoRepairStartOffset(fmt.Sprintf("kb-%d", i)))
+	}
+	if maxOff < time.Minute {
+		t.Fatalf("50 names are spread over %v only, want more than a minute", maxOff)
+	}
+	for _, d := range []time.Duration{a, b, autoRepairStartOffset("")} {
+		if d < 0 || d >= autoRepairStartWindow {
+			t.Fatalf("offset %v outside the window", d)
+		}
+	}
+	if autoRepairStartOffset("kb-a") != a {
+		t.Fatal("the offset is not stable")
 	}
 }

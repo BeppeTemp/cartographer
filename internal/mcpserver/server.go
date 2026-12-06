@@ -112,6 +112,9 @@ type Server struct {
 	autoRepairCursor string
 	// autoRepairQuota overrides autoRepairLimit when positive (tests).
 	autoRepairQuota int
+	// repairLimit bounds the background repair runs of the process
+	// (SetRepairLimiter); nil means no limit.
+	repairLimit repairLimiter
 	// repairDelegation answers which live surveyors own this KB's repair; the
 	// timer skips its run while it is non-empty (SetRepairDelegation).
 	repairDelegation func() []string
