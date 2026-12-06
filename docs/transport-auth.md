@@ -604,6 +604,8 @@ holds a mutable alias of another principal's permissions.
 A token with no scopes and no roles keeps full access, and `admin` bypasses the
 resolver.
 
+Every read route and read tool is also checked against the same KB without the pages the reader cannot read, by a test that fails on an unclassified one (D2598).
+
 ## Identity and audit boundaries
 
 Bearer tokens authorize requests. SSH keys and git tokens are files of the

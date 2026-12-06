@@ -7,7 +7,8 @@ package mcpserver
 // This file holds the two-world harness and the completeness guard; the rows
 // that apply them are in derivedview_http_content_test.go.
 //
-// The two worlds. A world is a KB served over HTTP to one reader. World A
+// The two worlds. A world is a KB served to one reader (HTTP rows go through
+// the token middleware, tool rows call the registry with the reader's policy). World A
 // holds the pages that reader cannot read, world B is the same KB without
 // them: same bytes in every other file and same visible commits. Visible pages
 // carry no link to a hidden one: in B that link would be a broken link the
@@ -37,8 +38,8 @@ package mcpserver
 //
 // A row that fails is a defect of the view, possibly a security one: it is
 // never exempted and never committed red. A new route or read-only tool is a
-// row, an exemption with a reason, or (until the last change of the chain)
-// an entry of classifiedLater.
+// row, an exemption with a reason, or an entry of classifiedLater, which holds
+// only what waits for a change outside this test, each with its reason.
 
 import (
 	"encoding/json"
@@ -51,6 +52,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
@@ -65,13 +67,17 @@ type confidentialityReader struct {
 	name   string
 	perm   auth.Permission
 	hidden string // id of the page hidden from this reader
+	// hiddenSvc is the id a service_get row asks for: the hidden Service page
+	// of the map-narrowed reader's hidden map; for the type-narrowed reader
+	// the one hidden page again (a Service is visible to it).
+	hiddenSvc string
 }
 
 var confidentialityReaders = []confidentialityReader{
-	{name: "map-narrowed", hidden: "hidden/secret",
+	{name: "map-narrowed", hidden: "hidden/secret", hiddenSvc: "hidden/svc",
 		perm: auth.Permission{KB: "docs", Maps: []string{"visible"}}},
-	{name: "type-narrowed", hidden: "visible/classified",
-		perm: auth.Permission{KB: "docs", Types: []string{"Runbook", "Note"}}},
+	{name: "type-narrowed", hidden: "visible/classified", hiddenSvc: "visible/classified",
+		perm: auth.Permission{KB: "docs", Types: []string{"Runbook", "Note", "Source", "Service"}}},
 }
 
 // confidentialityWorld is one served KB.
@@ -97,35 +103,44 @@ type worldGroup struct {
 	message    string
 	files      map[string]string
 	maps       []string
+	rootFiles  map[string]string // files outside data/, such as dashboards/
 }
 
 func worldGroups() []worldGroup {
-	runbook := func(title, body string) string {
-		return "---\ntype: Runbook\ntitle: " + title + "\n---\n" + body
+	page := func(typ, title, extra, body string) string {
+		return "---\ntype: " + typ + "\ntitle: " + title + "\n" + extra + "---\n" + body
 	}
-	note := func(title, body string) string {
-		return "---\ntype: Note\ntitle: " + title + "\n---\n" + body
-	}
+	// Open work, a source, a Service and a dashboard are what the work,
+	// source, service and dashboard views list; the hidden pages carry their
+	// own, and cite the visible source (a count the view must not raise).
+	const open = "status: open\n"
+	const cites = "provenance: [visible/src]\n"
 	return []worldGroup{
 		{message: "visible pages", maps: []string{"visible"}, files: map[string]string{
-			"visible/alpha.md": runbook("Alpha", "Zeppelin hangar. Links [beta](beta.md) and [gone](nope.md).\n"),
-			"visible/beta.md":  note("Beta", "Second zeppelin page. Back to [alpha](alpha.md).\n"),
-			"visible/gamma.md": note("Gamma", "Third zeppelin page, unlinked.\n"),
+			"visible/alpha.md": page("Runbook", "Alpha", open, "Zeppelin hangar. Links [beta](beta.md) and [gone](nope.md).\n\n- [ ] ship alpha\n"),
+			"visible/beta.md":  page("Note", "Beta", "", "Second zeppelin page. Back to [alpha](alpha.md).\n"),
+			"visible/gamma.md": page("Note", "Gamma", "", "Third zeppelin page, unlinked.\n"),
+			"visible/src.md":   page("Source", "Visible source", "ingest_status: pending\nsource_kind: document\n", "A source about the zeppelin.\n"),
+			"visible/svc.md":   page("Service", "Visible service", "", "A zeppelin service.\n"),
+		}, rootFiles: map[string]string{
+			"dashboards/main.yaml": "title: Board\nwidgets:\n  - id: open\n    type: list\n    title: Open\n",
 		}},
 		{hiddenFrom: "map-narrowed", message: "hidden map", maps: []string{"hidden"}, files: map[string]string{
-			"hidden/secret.md": runbook("Secret", "Zeppelin plans.\n\n- [ ] ship the zeppelin\n\nLinks [alpha](../visible/alpha.md), [beta](../visible/beta.md) and [missing](missing.md).\n"),
+			"hidden/secret.md": page("Runbook", "Secret", open+cites, "Zeppelin plans.\n\n- [ ] ship the zeppelin\n\nLinks [alpha](../visible/alpha.md), [beta](../visible/beta.md) and [missing](missing.md).\n"),
+			"hidden/src.md":    page("Source", "Hidden source", "ingest_status: pending\nsource_kind: document\n", "A hidden zeppelin source.\n"),
+			"hidden/svc.md":    page("Service", "Hidden service", "", "A hidden zeppelin service.\n"),
 		}},
 		{hiddenFrom: "type-narrowed", message: "hidden type", files: map[string]string{
-			"visible/classified.md": "---\ntype: Classified\ntitle: Classified\n---\nZeppelin dossier.\n\n- [ ] ship the dossier\n\nLinks [alpha](alpha.md).\n",
+			"visible/classified.md": page("Classified", "Classified", open+cites, "Zeppelin dossier.\n\n- [ ] ship the dossier\n\nLinks [alpha](alpha.md).\n"),
 		}},
 		{message: "edit alpha", files: map[string]string{
-			"visible/alpha.md": runbook("Alpha", "Zeppelin hangar, revised. Links [beta](beta.md) and [gone](nope.md).\n"),
+			"visible/alpha.md": page("Runbook", "Alpha", open, "Zeppelin hangar, revised. Links [beta](beta.md) and [gone](nope.md).\n\n- [ ] ship alpha\n"),
 		}},
 		{hiddenFrom: "map-narrowed", message: "edit hidden", files: map[string]string{
-			"hidden/secret.md": runbook("Secret", "Zeppelin plans, revised. Links [alpha](../visible/alpha.md), [beta](../visible/beta.md) and [missing](missing.md).\n"),
+			"hidden/secret.md": page("Runbook", "Secret", open+cites, "Zeppelin plans, revised.\n\n- [ ] ship the zeppelin\n\nLinks [alpha](../visible/alpha.md), [beta](../visible/beta.md) and [missing](missing.md).\n"),
 		}},
 		{hiddenFrom: "type-narrowed", message: "edit hidden type", files: map[string]string{
-			"visible/classified.md": "---\ntype: Classified\ntitle: Classified\n---\nZeppelin dossier, revised. Links [alpha](alpha.md).\n",
+			"visible/classified.md": page("Classified", "Classified", open+cites, "Zeppelin dossier, revised.\n\n- [ ] ship the dossier\n\nLinks [alpha](alpha.md).\n"),
 		}},
 	}
 }
@@ -160,6 +175,15 @@ func buildConfidentialityWorld(t *testing.T, reader confidentialityReader, withH
 				t.Fatal(err)
 			}
 		}
+		for rel, content := range g.rootFiles {
+			full := filepath.Join(k.Root, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
 		for rel, content := range g.files {
 			full := filepath.Join(k.DataRoot(), filepath.FromSlash(rel))
 			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -181,7 +205,8 @@ func buildConfidentialityWorld(t *testing.T, reader confidentialityReader, withH
 			hiddenCommit++
 		}
 	}
-	deps := Deps{}
+	// The bundle registers skill_list, sync_check and sync_pull.
+	deps := Deps{BundleFS: fstest.MapFS{}}
 	if sql {
 		ix, err := sqlindex.Open(filepath.Join(t.TempDir(), "search.db"))
 		if err != nil {
@@ -318,6 +343,10 @@ type derivedViewRow struct {
 	// refused: the route is for a reader of the whole KB (or an admin), so a
 	// partial reader must get a refusal (not 200), the same in both worlds.
 	refused bool
+	// reads: a text the answer of the world WITHOUT the hidden pages must
+	// carry (its visible counterpart), so a row that compares two empty answers
+	// fails (TestDerivedViews_NoRowIsVacuous).
+	reads string
 }
 
 func (r derivedViewRow) path(reader confidentialityReader) string {
@@ -328,7 +357,11 @@ func (r derivedViewRow) path(reader confidentialityReader) string {
 // classifiedLater lists a route or tool whose row a later change of the chain
 // adds, with the slug of that change. The last change deletes it. A name that
 // is also a row, an exemption or no route and no tool fails the guard.
-var classifiedLater = map[string]string{}
+var classifiedLater = map[string]laterEntry{}
+
+// laterEntry says what a classifiedLater name waits for: the slug of a change
+// outside the test's chain, and why the row cannot exist yet.
+type laterEntry struct{ slug, reason string }
 
 // coverageProblems checks names (routes or tools) against the rows, the
 // exemptions and classifiedLater.
@@ -431,7 +464,7 @@ func TestDerivedViews_EveryRouteIsCovered(t *testing.T) {
 func TestDerivedViews_EveryReadToolIsCovered(t *testing.T) {
 	t.Parallel()
 	names := readToolNames(t)
-	for _, p := range coverageProblems(names, rowNames(derivedToolRows), derivedToolExempt, laterOf(names)) {
+	for _, p := range coverageProblems(names, append(rowNames(derivedToolRows), rowNames(derivedToolRestRows)...), derivedToolExempt, laterOf(names)) {
 		t.Error(p)
 	}
 }
@@ -442,8 +475,8 @@ func TestDerivedViews_EveryReadToolIsCovered(t *testing.T) {
 func laterOf(names []string) map[string]string {
 	out := map[string]string{}
 	for _, n := range names {
-		if s, ok := classifiedLater[n]; ok {
-			out[n] = s
+		if e, ok := classifiedLater[n]; ok {
+			out[n] = e.slug
 		}
 	}
 	return out
@@ -458,16 +491,20 @@ func TestDerivedViews_ClassifiedLaterNamesExist(t *testing.T) {
 	for _, n := range readToolNames(t) {
 		all[n] = true
 	}
-	for n, slug := range classifiedLater {
+	for n, e := range classifiedLater {
+		slug := e.slug
+		if strings.TrimSpace(e.reason) == "" {
+			t.Errorf("classifiedLater %q has no reason", n)
+		}
+		if strings.TrimSpace(slug) == "" {
+			t.Errorf("classifiedLater %q has no slug", n)
+		}
 		// "tool:param" names a parameter of a tool that a later change covers.
 		if tool, _, ok := strings.Cut(n, ":"); ok && all[tool] {
 			continue
 		}
 		if !all[n] {
 			t.Errorf("classifiedLater %q names no route or read-only tool", n)
-		}
-		if strings.TrimSpace(slug) == "" {
-			t.Errorf("classifiedLater %q has no slug", n)
 		}
 	}
 }

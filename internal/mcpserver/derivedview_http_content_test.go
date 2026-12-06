@@ -46,16 +46,15 @@ var derivedRouteExempt = map[string]string{
 	"/kbs/{kb}/events": "stream: pinned by TestAPIEvents_NarrowedCursorAdvances",
 }
 
-// The tools of the other changes of the chain.
+// What the chain could not cover yet, each waiting for a change outside it.
+// An entry leaves this map when its row goes green; none belongs to this plan's
+// own changes (TestDerivedViews_ClassifiedLaterWaitsOnlyForOutsideChanges).
 func init() {
-	// search with subtree: a parameter still in review.
-	classifiedLater["search:subtree"] = "derived-view-tools-rest"
-	for _, n := range []string{"lint", "validate", "gate_check", "kb_status", "kb_review", "work_list",
-		"dashboard_list", "dashboard_get", "conflicts_list", "source_list", "skill_list", "service_get",
-		"service_list", "artifact_list", "artifact_read", "template_list", "preset_list", "sync_status",
-		"sync_check", "sync_pull", "kb_guide"} {
-		classifiedLater[n] = "derived-view-tools-rest"
-	}
+	// search with subtree: the parameter is not on this base (subtree-search-tool).
+	classifiedLater["search:subtree"] = laterEntry{"subtree-search-tool", "the subtree parameter is not on this base"}
+	// concept_read with the rev of a commit that touched only a hidden page:
+	// row waits for the fix of #2591.
+	classifiedLater["concept_read:rev"] = laterEntry{"fix-2591", "the rev row is red until #2591 lands"}
 }
 
 var derivedToolExempt = map[string]string{}

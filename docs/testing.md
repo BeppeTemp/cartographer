@@ -22,6 +22,8 @@ is non-deterministic, costly and dependent on external providers.
 parsing, KB invariants, tools, authorization, git behavior, provisioning and
 client configuration.
 
+The derived-view confidentiality test (`derivedview_*_test.go` in `internal/mcpserver`) sends the same request, as a map-narrowed and as a type-narrowed reader, to a KB that holds pages the reader cannot read and to the same KB without them, and the status and bytes must be equal (after `normaliseGolden`; fixture commits carry fixed dates). Search-like answers are byte-identical on the in-memory index; on FTS5 only the set of hits and every other field must match, not their order. A guard fails on any route of `apiRoutes` or read-only tool that is neither a row, an exemption with a reason, nor an entry of `classifiedLater` (a follow-up outside the test's chain): classify a new one by adding a row in the file of its area, or an exemption with a one-line reason. A failing row is a defect of the view, never exempted.
+
 `make vet` runs `go vet ./...` four times, natively, with `GOOS=windows`, with `GOOS=darwin` and with `GOOS=linux GOARCH=arm GOARM=7` (the 32-bit `int` of the release; `internal/repodocs/vet_targets_test.go` fails when a target of `.goreleaser.yaml` has no leg, so the gate builds every release target; the `test-windows` and `test-macos` jobs do not run on a PR, only on `main`, so a file or test that does not compile there would otherwise reach `main`; the darwin leg is what compiles the purego menu-bar UI on the Linux gate, with cgo off), and `make fmt-check` fails on anything not
 gofmt-clean. `make race` runs, under the race detector, the tests whose name
 contains `Race` or `Concurrent`: a data race seldom fails an assertion, so a test

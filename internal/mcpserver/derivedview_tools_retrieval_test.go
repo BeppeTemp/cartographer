@@ -34,17 +34,19 @@ var derivedToolRows = []derivedViewRow{
 	{name: "changes_since", request: `{"since":"30d"}`},
 	{name: "changes_since", request: `{"since":"30d","limit":1}`},
 	{name: "map_list", request: `{}`},
-	{name: "index_get", request: `{}`},
+	// index_get and log_tail are whole-KB tools: policy.go:159 refuses a partial reader.
+	{name: "index_get", request: `{}`, refused: true},
 	{name: "atlas_overview", request: `{}`},
 	{name: "atlas_overview", request: `{"structure":true}`},
-	{name: "log_tail", request: `{}`},
+	{name: "log_tail", request: `{}`, refused: true},
 	{name: "asset_read", request: `{"concept_id":"{hidden}","path":"pic.png"}`},
 	{name: "asset_list", request: `{"concept_id":"visible/alpha"}`},
 	{name: "asset_list", request: `{"concept_id":"{hidden}"}`},
 }
 
 func toolArgs(row derivedViewRow, reader confidentialityReader, rev string) string {
-	a := strings.ReplaceAll(row.request, "{hidden}", reader.hidden)
+	a := strings.ReplaceAll(row.request, "{hiddensvc}", reader.hiddenSvc)
+	a = strings.ReplaceAll(a, "{hidden}", reader.hidden)
 	return strings.ReplaceAll(a, "{hiddenrev}", rev)
 }
 
