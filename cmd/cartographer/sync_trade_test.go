@@ -61,6 +61,10 @@ func TestTradeHeldKB(t *testing.T) {
 		t.Fatal(err)
 	}
 	region := e.instructions(t)
+	heldBefore := lockSources(t, e.dir)["kb:kb-t"]
+	if heldBefore == 0 || repoSkillText(repo, "plain-kb-t") == "" {
+		t.Fatalf("setup: the trade KB reaches the folder and the lock (%d entries)", heldBefore)
+	}
 	if !strings.Contains(region, "section of kb-t") {
 		t.Fatalf("setup: the trade KB's instructions reach the user-level block:\n%s", region)
 	}
@@ -77,11 +81,24 @@ func TestTradeHeldKB(t *testing.T) {
 	if got := repoSkillText(repo, "x"); !strings.Contains(got, "updated while kb-t is held") {
 		t.Errorf("an update of another KB was stopped by the held one:\n%s", got)
 	}
-	// The folder's copy of the trade KB's skills is not asserted: a held KB is held
-	// in the global projection only (clientsync.go, heldKBsHere), and a folder
-	// projection prunes what a KB it is bound to no longer carries, trade or not.
+	// The folder keeps the trade KB's skills and lock entries while it is held
+	// (#2583), and what it is bound to nowhere else is not pruned.
+	if repoSkillText(repo, "marked-kb-t") == "" || repoSkillText(repo, "plain-kb-t") == "" {
+		t.Error("a held trade KB's skills were pruned from the folder")
+	}
+	if lockSources(t, e.dir)["kb:kb-t"] < heldBefore {
+		t.Errorf("a held trade KB lost lock entries: %d, was %d", lockSources(t, e.dir)["kb:kb-t"], heldBefore)
+	}
 	if got := e.instructions(t); got != region {
 		t.Errorf("the held region changed:\n%s", got)
+	}
+	// Served again, the KB reconciles as before and the folder still has it.
+	e.srv.set(func(s *lineageServer) { s.mounted, s.skipped = []string{"client-kb", "core-kb", "kb-t"}, nil })
+	if _, _, err := e.syncOut(t, syncOptions{}); err != nil {
+		t.Fatalf("the sync after the KB came back: %v", err)
+	}
+	if repoSkillText(repo, "plain-kb-t") == "" || lockSources(t, e.dir)["kb:kb-t"] < heldBefore {
+		t.Error("the trade KB's skills did not survive its return")
 	}
 }
 
