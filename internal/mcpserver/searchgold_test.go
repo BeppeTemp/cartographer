@@ -51,6 +51,10 @@ var goldFloors = map[string]goldFloor{
 	"search/sqlite/alias":          {Recall: 0.98, MRR: 0.97},
 	"search/sqlite/fold":           {Recall: 0.98, MRR: 0.97},
 	"search/sqlite/partial":        {Recall: 0.98, MRR: 0.97},
+	"search/memory/ancestor":       {Recall: 0.98, MRR: 0.97},
+	"search/memory/subtree":        {Recall: 0.98, MRR: 0.97},
+	"search/sqlite/ancestor":       {Recall: 0.98, MRR: 0.97},
+	"search/sqlite/subtree":        {Recall: 0.98, MRR: 0.97},
 }
 
 // goldRank scores one ranking against the wanted ids within the first k: the
@@ -183,8 +187,6 @@ func goldK(tool string) int {
 // AC-search-gold-ci-5: the floors are goldFloors; the test needs no flag.
 func TestSearchGold(t *testing.T) {
 	files, cases := goldCorpus()
-	report := os.Getenv("SEARCHGOLD_REPORT") == "1"
-
 	memSrv, k := graphToolKBWithKB(t, files)
 	ix, err := sqlindex.Open(filepath.Join(t.TempDir(), "search.db"))
 	if err != nil {
@@ -225,6 +227,14 @@ func TestSearchGold(t *testing.T) {
 		}
 	}
 
+	goldJudge(t, measured, failing)
+}
+
+// goldJudge prints the measured table in report mode, else holds each key to
+// its floor in goldFloors.
+func goldJudge(t *testing.T, measured map[string]goldFloor, failing map[string][]goldResult) {
+	t.Helper()
+	report := os.Getenv("SEARCHGOLD_REPORT") == "1"
 	keys := make([]string, 0, len(measured))
 	for key := range measured {
 		keys = append(keys, key)
