@@ -1567,3 +1567,33 @@ func TestReviewDuplicateSkipsQualifiedSatellite(t *testing.T) {
 		t.Fatalf("duplicate items = %v, want %v", got, want)
 	}
 }
+
+// TestRepeatedFact_DatedListItemExempt (#2565): a list item that opens with an
+// ISO date is the page's own history line; the same words without the date, a
+// table row and a mid-line date still count.
+func TestRepeatedFact_DatedListItemExempt(t *testing.T) {
+	t.Parallel()
+	k := tempKB(t)
+	writeFile(t, k.DataRoot(), "m/_map.md", "---\ntype: Map\ntitle: M\n---\n")
+	put := func(line string) {
+		for i := 0; i < 3; i++ {
+			writeFile(t, k.DataRoot(), fmt.Sprintf("m/t%d.md", i), fmt.Sprintf("---\ntype: Task\ntitle: T%d\nstatus: open\n---\n# T\n\n## History\n\n%s\n", i, line))
+		}
+	}
+	const tail = "tag removed ([[decisions/d-1-example]])"
+	for _, line := range []string{"- 2026-12-03: " + tail, "1. 2026-12-03: " + tail, "*   2026-12-03 " + tail} {
+		put(line)
+		if got := itemsOf(review(t, k), ReviewRepeatedFact); len(got) != 0 {
+			t.Fatalf("%q: a dated list item is not a repeated fact: %+v", line, got)
+		}
+		if got, _ := AddedRepeatedFacts(k, "m/t0", "", line, 20, allLookup(t, k, nil)); len(got) != 0 {
+			t.Fatalf("%q: no write-time finding either: %+v", line, got)
+		}
+	}
+	for _, line := range []string{"- " + tail + " on every page", "| 2026-12-03 | " + tail + " |", "- see 2026-12-03: " + tail} {
+		put(line)
+		if got := itemsOf(review(t, k), ReviewRepeatedFact); len(got) != 1 {
+			t.Fatalf("%q: still a repeated fact: %+v", line, got)
+		}
+	}
+}

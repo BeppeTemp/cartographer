@@ -23,6 +23,10 @@ var inlineLinkRe = regexp.MustCompile(`(!?)\[([^\[\]]*)\]\(([^()\s]+)(?:\s+"[^"]
 // scanned at once.
 var listItemRe = regexp.MustCompile(`(?m)^\s*(?:[-*+]|\d+[.)])\s`)
 
+// datedItemRe matches a list item that opens with an ISO date, on a
+// whitespace-normalised line.
+var datedItemRe = regexp.MustCompile(`^(?:[-*+]|\d+[.)])\s+\d{4}-\d{2}-\d{2}(?:\D|$)`)
+
 // linkOcc is one inline link of a paragraph: its byte span in the body, label
 // and href.
 type linkOcc struct {
