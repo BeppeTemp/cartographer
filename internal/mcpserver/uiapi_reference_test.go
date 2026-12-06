@@ -58,6 +58,7 @@ func referenceUIHandler(t *testing.T) http.Handler {
 	commitFixtures(t, k.Root)
 	ts := auth.NewScopedTokenStore([]auth.ScopedToken{
 		{Token: "whole", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "docs"}, {KB: "work-kb"}}}},
+		{Principal: "twice", Token: "dup", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "docs"}, {KB: "docs", Write: true}, {KB: "docs"}, {KB: "docs", Maps: []string{"m"}}, {KB: "docs", Write: true}}}},
 		{Principal: "boss", Token: "admin", Policy: auth.Policy{Admin: true}},
 		{Principal: "reader", Token: "narrow", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "docs", Maps: []string{"visible"}}}}},
 	})
@@ -348,6 +349,19 @@ func TestUIAPI_Whoami(t *testing.T) {
 	}
 	if who := decodeUI(t, getUI(t, h, UIAPIPrefix+"/whoami", "admin")); who["admin"] != true {
 		t.Fatalf("admin whoami = %v", who)
+	}
+}
+
+func TestUIAPI_WhoamiListsAnIdenticalRuleOnce(t *testing.T) {
+	t.Parallel()
+	h := referenceUIHandler(t)
+	rules := decodeUI(t, getUI(t, h, UIAPIPrefix+"/whoami", "dup"))["permissions"].([]interface{})
+	if len(rules) != 3 {
+		t.Fatalf("rows = %v, want 3 distinct", rules)
+	}
+	// First-seen order: plain, write, maps.
+	if rules[0].(map[string]interface{})["write"] != false || rules[1].(map[string]interface{})["write"] != true || rules[2].(map[string]interface{})["maps"] == nil {
+		t.Fatalf("order = %v", rules)
 	}
 }
 

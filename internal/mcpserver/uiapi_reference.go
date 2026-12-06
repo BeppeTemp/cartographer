@@ -904,6 +904,7 @@ type uiWhoamiBody struct {
 func (m *MultiKBServer) uiWhoami(w http.ResponseWriter, r *http.Request) {
 	p := auth.PrincipalFromContext(r.Context())
 	rules := []uiRuleRow{}
+	seen := map[string]bool{}
 	for _, rule := range p.Policy.Permissions {
 		if _, mounted := m.servers[rule.KB]; !mounted {
 			continue
@@ -912,6 +913,13 @@ func (m *MultiKBServer) uiWhoami(w http.ResponseWriter, r *http.Request) {
 		if rule.ReadOnlyArtifacts {
 			row.Artifacts = "r"
 		}
+		// Two rules that grant the same thing are one row; rows that differ
+		// stay apart (rules are ORed, selectors ANDed inside one).
+		key, _ := json.Marshal(row)
+		if seen[string(key)] {
+			continue
+		}
+		seen[string(key)] = true
 		rules = append(rules, row)
 	}
 	writeUIJSON(w, http.StatusOK, uiWhoamiBody{Admin: p.Policy.Admin, ID: p.ID, Permissions: rules})
