@@ -50,7 +50,7 @@ func flushPendingPush(k *kb.KB, toolName string) {
 // toolSyncCheck returns the current revision of the provisioning manifest (bundle + KB).
 // Read-only: writes nothing, safe on a remote server too.
 // The client may pass its own lockfile revision; the response includes in_sync=true/false.
-func toolSyncCheck(k *kb.KB, bundleFS fs.FS, routedMount bool, signer ed25519.PrivateKey) Tool {
+func toolSyncCheck(k *kb.KB, bundleFS fs.FS, routedMount bool, signer ed25519.PrivateKey, signerFor func(string) ed25519.PrivateKey) Tool {
 	return Tool{
 		Name:     "sync_check",
 		ReadOnly: true,
@@ -84,7 +84,10 @@ func toolSyncCheck(k *kb.KB, bundleFS fs.FS, routedMount bool, signer ed25519.Pr
 				return errorResult(fmt.Sprintf("sync_check: build manifest: %v", err)), nil
 			}
 
-			inSync := params.AppliedRevision == "" || params.AppliedRevision == m.Revision
+			// The revision covers what the KB's projected ancestors hand down (one helper
+			// with sync_pull), so a change of a projected skill moves both alike.
+			revision := revisionFor(ctx, k, m, kbName, routedMount, signerFor)
+			inSync := params.AppliedRevision == "" || params.AppliedRevision == revision
 
 			type artifactJSON struct {
 				Kind    string `json:"kind"`
@@ -114,7 +117,7 @@ func toolSyncCheck(k *kb.KB, bundleFS fs.FS, routedMount bool, signer ed25519.Pr
 			}
 
 			result := map[string]interface{}{
-				"revision":       m.Revision,
+				"revision":       revision,
 				"in_sync":        inSync,
 				"artifacts":      arts,
 				"open_conflicts": openConflicts,
@@ -152,7 +155,7 @@ type pulledArtifactJSON struct {
 // artifact's file contents embedded (base64). Meant for a remote HTTP client
 // that does not share the filesystem with the server: the client materializes
 // locally without reading bundle/KB directly. Read-only, no arguments required.
-func toolSyncPull(k *kb.KB, bundleFS fs.FS, routedMount bool, signer ed25519.PrivateKey, fb func() feedback.Destination) Tool {
+func toolSyncPull(k *kb.KB, bundleFS fs.FS, routedMount bool, signer ed25519.PrivateKey, signerFor func(string) ed25519.PrivateKey, fb func() feedback.Destination) Tool {
 	return Tool{
 		Name:     "sync_pull",
 		ReadOnly: true,
@@ -180,25 +183,33 @@ func toolSyncPull(k *kb.KB, bundleFS fs.FS, routedMount bool, signer ed25519.Pri
 				return errorResult(fmt.Sprintf("sync_pull: build manifest: %v", err)), nil
 			}
 
+			chain, projs, ierr := pulledInheritance(ctx, k, kbName, routedMount, signerFor)
+			if ierr != nil {
+				fmt.Fprintf(os.Stderr, "cartographer: warn: sync_pull %s: inheritance unavailable: %v\n", kbName, ierr)
+			}
+
 			arts := make([]pulledArtifactJSON, 0, len(m.Artifacts))
 			var artifactKeys []string
 			var excluded []string
 			var embedded int
-			for _, a := range m.Artifacts {
-				files, err := contract.ReadArtifactFilesCapped(a, bundleFS, kbRoots)
+			// embed reads one artifact's files into the response; own says the artifact is
+			// this KB's, whose placeholder keys are listed (the bundle is Cartographer's
+			// and an ancestor's keys are not this KB's).
+			embed := func(a contract.Artifact, roots map[string]string, own bool) (pulledArtifactJSON, bool, error) {
+				files, err := contract.ReadArtifactFilesCapped(a, bundleFS, roots)
 				if errors.Is(err, contract.ErrNotRegular) {
 					excluded = append(excluded, fmt.Sprintf("%s %q excluded from sync_pull: not a regular file", a.Kind, a.Name))
-					continue
+					return pulledArtifactJSON{}, false, nil
 				}
 				if err != nil {
-					return errorResult(fmt.Sprintf("sync_pull: read files of %s/%s: %v", a.Kind, a.Name, relPathErr(err, k.Root))), nil
+					return pulledArtifactJSON{}, false, fmt.Errorf("sync_pull: read files of %s/%s: %v", a.Kind, a.Name, relPathErr(err, k.Root))
 				}
 				// An artifact with a file over the cap is left out whole, not
 				// shipped without that file: a client must never materialize
 				// half a skill. The response as a whole is bounded too.
 				if why := pullExclusion(files, embedded); why != "" {
 					excluded = append(excluded, fmt.Sprintf("%s %q excluded from sync_pull: %s", a.Kind, a.Name, why))
-					continue
+					return pulledArtifactJSON{}, false, nil
 				}
 				for _, f := range files {
 					embedded += len(f.Content)
@@ -206,13 +217,11 @@ func toolSyncPull(k *kb.KB, bundleFS fs.FS, routedMount bool, signer ed25519.Pri
 				fj := make([]pulledFileJSON, len(files))
 				for i, f := range files {
 					fj[i] = pulledFileJSON{Path: f.Path, ContentB64: base64.StdEncoding.EncodeToString(f.Content), Executable: f.Executable}
-					// This KB's own artifacts only: the bundle is
-					// Cartographer's, and its keys are not this KB's.
-					if a.Source == "kb:"+kbName {
+					if own {
 						artifactKeys = append(artifactKeys, okf.Placeholders(string(f.Content))...)
 					}
 				}
-				arts = append(arts, pulledArtifactJSON{
+				return pulledArtifactJSON{
 					Kind:        a.Kind,
 					Name:        a.Name,
 					Source:      a.Source,
@@ -222,11 +231,46 @@ func toolSyncPull(k *kb.KB, bundleFS fs.FS, routedMount bool, signer ed25519.Pri
 					BuiltIn:     a.BuiltIn,
 					Signature:   a.Signature,
 					Files:       fj,
-				})
+				}, true, nil
+			}
+			for _, a := range m.Artifacts {
+				pa, ok, err := embed(a, kbRoots, a.Source == "kb:"+kbName)
+				if err != nil {
+					return errorResult(err.Error()), nil
+				}
+				if ok {
+					arts = append(arts, pa)
+				}
+			}
+			var inheritance map[string]interface{}
+			if ierr == nil {
+				ancestors := make([]map[string]interface{}, 0, len(chain.Ancestors))
+				for _, e := range chain.Ancestors {
+					entry := map[string]interface{}{"name": e.Name, "mode": string(e.Mode), "parents": e.Parents}
+					if p, ok := projs[e.Name]; ok {
+						pas := make([]pulledArtifactJSON, 0, len(p.manifest.Artifacts))
+						for _, a := range p.manifest.Artifacts {
+							pa, ok, err := embed(a, map[string]string{e.Name: p.root}, false)
+							if err != nil {
+								return errorResult(err.Error()), nil
+							}
+							if ok {
+								pas = append(pas, pa)
+							}
+						}
+						entry["artifacts"] = pas
+					}
+					ancestors = append(ancestors, entry)
+				}
+				inheritance = map[string]interface{}{"ancestors": ancestors}
 			}
 
+			revision := m.Revision
+			if ierr == nil {
+				revision = contract.RevisionWith(m, projectedArtifacts(chain, projs))
+			}
 			result := map[string]interface{}{
-				"revision":  m.Revision,
+				"revision":  revision,
 				"artifacts": arts,
 			}
 			placeholders, err := pulledPlaceholders(ctx, k, artifactKeys)
@@ -256,6 +300,17 @@ func toolSyncPull(k *kb.KB, bundleFS fs.FS, routedMount bool, signer ed25519.Pri
 				relationIssues = append(relationIssues, relationsUnavailableIssue)
 			} else {
 				result["relations"] = relations
+			}
+			// Always present, empty when the KB has no ancestor, like relations: an absent
+			// field means an older server. A failed read is never an empty chain: the
+			// field is replaced by inheritance_unavailable and one fixed line in issues,
+			// and the client keeps the state of that KB's projections. Outside every
+			// signature; the projected artifacts are the ancestor's, signed by it.
+			if ierr != nil {
+				result["inheritance_unavailable"] = true
+				relationIssues = append(relationIssues, inheritanceUnavailableIssue)
+			} else {
+				result["inheritance"] = inheritance
 			}
 			if issues := append(append(append(append([]string(nil), m.Issues...), registryIssues...), excluded...), relationIssues...); len(issues) > 0 {
 				result["issues"] = issues
