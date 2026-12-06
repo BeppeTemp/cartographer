@@ -48,11 +48,8 @@ var derivedRouteExempt = map[string]string{
 
 // The tools of the other changes of the chain.
 func init() {
-	for _, n := range []string{"search", "graph_context", "link_suggest", "graph_neighbors", "graph_path",
-		"concept_read", "concept_list", "concept_history", "changes_since", "map_list", "index_get",
-		"atlas_overview", "log_tail", "asset_read", "asset_list"} {
-		classifiedLater[n] = "derived-view-tools-retrieval"
-	}
+	// search with subtree: a parameter still in review.
+	classifiedLater["search:subtree"] = "derived-view-tools-rest"
 	for _, n := range []string{"lint", "validate", "gate_check", "kb_status", "kb_review", "work_list",
 		"dashboard_list", "dashboard_get", "conflicts_list", "source_list", "skill_list", "service_get",
 		"service_list", "artifact_list", "artifact_read", "template_list", "preset_list", "sync_status",
@@ -61,11 +58,7 @@ func init() {
 	}
 }
 
-// No tool row in this change.
-var (
-	derivedToolRows   []derivedViewRow
-	derivedToolExempt = map[string]string{}
-)
+var derivedToolExempt = map[string]string{}
 
 // AC-derived-view-confidentiality-4: a map-narrowed and a type-narrowed reader
 // get status and bytes identical to the same request on the KB without the
