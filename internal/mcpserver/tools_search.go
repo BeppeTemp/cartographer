@@ -181,31 +181,27 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 	if !WholeVisible(ctx, k, false) {
 		ctx = withVisibilityMemo(ctx, k)
 	}
+	st := &kbSearchState{k: k, rec: rec, deps: deps, misses: misses, reads: reads}
 	pass := &searchPass{} // one reconcile, one ranking view, one archived set for the whole request
-	hits, mode, expandedTo := expandedKeywordHitsPass(ctx, k, rec, deps, pass, params.Query, params.Scope, limit, skipArchived)
+	res, err := searchKB(ctx, st, pass, params.Query, kbSearchOpts{Scope: params.Scope, Limit: limit, SkipArchived: skipArchived})
+	if err != nil {
+		return ToolResult{}, err
+	}
 	// Archived fallback (D322): when nothing live matches and the caller did
 	// not say include_archived, search again with archived concepts in, so
 	// "the KB knows nothing" is never concluded from pages that are only
 	// archived. An explicit false disables it (verification searches).
 	archivedFallback := false
-	if len(hits) == 0 && params.IncludeArchived == nil {
-		if ah, _, ex := expandedKeywordHitsPass(ctx, k, rec, deps, pass, params.Query, params.Scope, limit, false); len(ah) > 0 {
-			hits, expandedTo, archivedFallback = ah, ex, true
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return ToolResult{}, err
-	}
-	sections := newSectionResolver(ctx, k, rec, deps, mode, params.Query, expandedTo)
-	for i := range hits {
-		if err := ctx.Err(); err != nil {
+	if len(res.Hits) == 0 && params.IncludeArchived == nil {
+		ares, err := searchKB(ctx, st, pass, params.Query, kbSearchOpts{Scope: params.Scope, Limit: limit})
+		if err != nil {
 			return ToolResult{}, err
 		}
-		f := k.ConceptFacets(okf.ConceptID(hits[i].ID))
-		hits[i].Archived = f.Status == kb.StatusArchived
-		hits[i].Bytes = f.Bytes
-		sections.annotate(&hits[i], f.Type)
+		if len(ares.Hits) > 0 {
+			res, archivedFallback = ares, true
+		}
 	}
+	hits, mode, expandedTo := res.Hits, res.Mode, res.ExpandedTo
 	// A scope no visible concept starts with is a wrong argument, not an empty
 	// answer (D779): refused before the miss log, which would record a gap the
 	// KB does not have.
@@ -275,6 +271,53 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 		result["note"] = strings.Join(notes, " ")
 	}
 	return jsonResult(result), nil
+}
+
+// kbSearchOpts is what one pass of searchKB is asked.
+type kbSearchOpts struct {
+	Scope        string
+	Limit        int
+	SkipArchived bool
+}
+
+// kbSearchResult is one KB's pass: its hits, annotated from that KB, the
+// ranking mode and the glossary variants that matched.
+type kbSearchResult struct {
+	Hits       []searchHit
+	Mode       string
+	ExpandedTo []string
+}
+
+// searchKB runs the keyword search of one KB for the caller of ctx and
+// annotates each hit from that same KB (bytes, archived, read). It has no
+// side effect: no miss, no surfaced stamp, no refresh, so a handler of
+// another KB can call it with that KB's state.
+//
+// The visibility memo holds one KB per context (visibility_memo.go): a pass
+// over a KB other than the one the call named installs its own on a derived
+// context, or it would shadow the named KB's, and every caller of the named
+// KB keeps the context it had. pass is shared by the passes of one KB within
+// one request (reconcile, ranking view, archived set), never across KBs.
+func searchKB(ctx requestContext, st *kbSearchState, pass *searchPass, query string, o kbSearchOpts) (kbSearchResult, error) {
+	k := st.k
+	if !WholeVisible(ctx, k, false) {
+		ctx = withVisibilityMemo(ctx, k)
+	}
+	hits, mode, expandedTo := expandedKeywordHitsPass(ctx, k, st.rec, st.deps, pass, query, o.Scope, o.Limit, o.SkipArchived)
+	if err := ctx.Err(); err != nil {
+		return kbSearchResult{}, err
+	}
+	sections := newSectionResolver(ctx, k, st.rec, st.deps, mode, query, expandedTo)
+	for i := range hits {
+		if err := ctx.Err(); err != nil {
+			return kbSearchResult{}, err
+		}
+		f := k.ConceptFacets(okf.ConceptID(hits[i].ID))
+		hits[i].Archived = f.Status == kb.StatusArchived
+		hits[i].Bytes = f.Bytes
+		sections.annotate(&hits[i], f.Type)
+	}
+	return kbSearchResult{Hits: hits, Mode: mode, ExpandedTo: expandedTo}, nil
 }
 
 // queryTooShort reports whether no term of query reaches the index's

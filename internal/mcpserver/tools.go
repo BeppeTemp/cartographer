@@ -93,6 +93,7 @@ func RegisterKBTools(s *Server, k *kb.KB, deps Deps) {
 	misses := newSearchMissLog(k)
 	reads := newReadAccessLog(k)
 	s.reads = reads
+	setSearchState(&kbSearchState{k: k, rec: rec, deps: deps, misses: misses, reads: reads})
 	// The miss re-check (D319) must come after newSearchReconciler, which it
 	// closes over, and must use the in-memory index only: FTS5 may be absent
 	// or failing, and the live index is always there. No auth filter — this is
