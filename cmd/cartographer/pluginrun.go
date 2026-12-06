@@ -133,7 +133,7 @@ func cliKB(cfg *clientconfig.Config) star.KBCaller {
 		return unreachableKB{err}
 	}
 	if cfg.ServerRoutedPath == "" {
-		return unreachableKB{errors.New("the server has no routed endpoint recorded; run `cartographer sync`")}
+		return unreachableKB{clientconfig.NoRoutedEndpointError(cfg)}
 	}
 	endpoint, err := client.RoutedEndpoint(cfg.ServerURL, cfg.ServerRoutedPath)
 	if err != nil {

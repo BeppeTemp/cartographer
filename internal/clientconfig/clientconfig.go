@@ -1520,3 +1520,14 @@ func encodeTargets(m map[string]string) string {
 	}
 	return string(b)
 }
+
+// NoRoutedEndpointError is what `call`, the plugin runner and `mcp exec` answer
+// when cfg records no routed endpoint. It names what records it: `connect`
+// (`sync` returns before the topology refresh when no agent is connected, so
+// advising it there sends the user in a circle).
+func NoRoutedEndpointError(cfg *Config) error {
+	if len(cfg.Agents) == 0 {
+		return errors.New("no routed endpoint is recorded for this client and no agent is connected: run `cartographer connect <provider>` against a server with the routed endpoint (it records the endpoint; `cartographer sync` only refreshes it for a connected client)")
+	}
+	return errors.New("the server has no routed endpoint recorded: run `cartographer sync`; if it still fails, the server does not offer one (it needs a version with the routed endpoint)")
+}

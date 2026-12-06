@@ -651,7 +651,7 @@ func (b *Bridge) endpoint(scope Scope) (string, error) {
 		return "", fmt.Errorf("parse server URL %q: %w", b.Cfg.ServerURL, err)
 	}
 	if b.Cfg.ServerRoutedPath == "" {
-		return "", errors.New("the server has no routed endpoint recorded; run `cartographer sync`")
+		return "", clientconfig.NoRoutedEndpointError(b.Cfg)
 	}
 	u.Path = b.Cfg.ServerRoutedPath
 	// scope.Query() stays scope-only (an empty set never produces a kbs= query);

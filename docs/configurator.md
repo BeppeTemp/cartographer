@@ -434,7 +434,7 @@ configuration, the scope and the author rule of the bridge. What it needs is a c
 runs `connect` once with a token of its own (§Headless hosts, CI and agent containers); the provider
 named there is the one every `call` names, and `connect` also writes that provider's files, which a job
 that runs no agent ignores. A hand-written `.cartographer.yaml` is not enough: the bridge reads the
-server's routed endpoint from the state `connect` records, and fails without it. The KB is the `kb`
+server's routed endpoint from the state `connect` records, and fails without it (`sync` does not record the endpoint for a client with no agent connected). The KB is the `kb`
 argument of each line, as on any routed connection, and a write is authored as the client's identity for the
 KB (`knowledge_bases.<kb>.identity`) or the git user of the folder; without either, as the KB's
 `git.identities`, else the token's `id`. Two shapes:

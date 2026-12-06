@@ -99,7 +99,7 @@ func productionMCPExecDeps() (mcpexec.Deps, error) {
 		return nil, err
 	}
 	if cfg.ServerRoutedPath == "" {
-		return nil, errors.New("the server has no routed endpoint recorded; run `cartographer sync`")
+		return nil, clientconfig.NoRoutedEndpointError(cfg)
 	}
 	endpoint, err := client.RoutedEndpoint(cfg.ServerURL, cfg.ServerRoutedPath)
 	if err != nil {
