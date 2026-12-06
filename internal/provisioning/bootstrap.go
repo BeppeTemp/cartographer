@@ -120,11 +120,11 @@ func ensureSyntheticHook(baseDir string, provider configurator.Provider, lock Lo
 			return Lock{}, fmt.Errorf("provisioning: mkdir %s: %w", fullDestDir, err)
 		}
 		hookJSONPath := filepath.Join(fullDestDir, "hook.json")
-		if err := writeFileNoFollow(hookJSONPath, h.hookJSON(), 0o644); err != nil {
+		if err := writeFileAtomicNoFollow(baseDir, hookJSONPath, h.hookJSON(), 0o644); err != nil {
 			return Lock{}, fmt.Errorf("provisioning: write %s: %w", hookJSONPath, err)
 		}
 		scriptPath := filepath.Join(fullDestDir, h.scriptName)
-		if err := writeFileNoFollow(scriptPath, []byte(h.scriptContent), 0o755); err != nil {
+		if err := writeFileAtomicNoFollow(baseDir, scriptPath, []byte(h.scriptContent), 0o755); err != nil {
 			return Lock{}, fmt.Errorf("provisioning: write %s: %w", scriptPath, err)
 		}
 		// WriteFile applies the mode only on creation: a pre-existing
@@ -136,9 +136,14 @@ func ensureSyntheticHook(baseDir string, provider configurator.Provider, lock Lo
 		// toggles the read-only attribute and returns nil: keeping the call
 		// would be a line that claims to grant something it cannot, and the
 		// error it could return would be about a permission that does not exist.
+		// The atomic writer keeps an existing file's mode and writes nothing
+		// when the bytes are the same, so chmod only when the mode is wrong:
+		// an untouched file keeps its mtime (a client's watcher stays asleep).
 		if execbit.Supported {
-			if err := os.Chmod(scriptPath, 0o755); err != nil {
-				return Lock{}, fmt.Errorf("provisioning: chmod %s: %w", scriptPath, err)
+			if info, err := os.Stat(scriptPath); err != nil || info.Mode().Perm() != 0o755 {
+				if err := os.Chmod(scriptPath, 0o755); err != nil {
+					return Lock{}, fmt.Errorf("provisioning: chmod %s: %w", scriptPath, err)
+				}
 			}
 		}
 		relPaths = []string{

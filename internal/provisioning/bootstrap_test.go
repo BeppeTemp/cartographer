@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/execbit"
@@ -803,5 +804,86 @@ func TestBootstrapScriptRetriesWithoutTheGateOnAnOlderBinary(t *testing.T) {
 	other := run(t, "case \"$*\" in sync*) echo 'server down' >&2; exit 2;; esac\n")
 	if want := "sync --client claude --if-older-than 10m\nupdate notice\n"; other != want {
 		t.Errorf("another failure must not retry: calls = %q, want %q", other, want)
+	}
+}
+
+// TestSyntheticHooks_SecondRunLeavesTheFilesUntouched: sync and connect run
+// ensureSyntheticHook every time, and a rewrite of identical bytes only moves the
+// mtime, which wakes a client's file watcher at every run. A changed content or a
+// wrong mode is still repaired.
+func TestSyntheticHooks_SecondRunLeavesTheFilesUntouched(t *testing.T) {
+	hooks := []struct {
+		name, hookName, script string
+		ensure                 func(baseDir string, lock provisioning.Lock) (provisioning.Lock, error)
+	}{
+		{"bootstrap", contract.BootstrapHookName, provisioning.BootstrapScriptNameForTest,
+			func(b string, l provisioning.Lock) (provisioning.Lock, error) {
+				return provisioning.EnsureBootstrapHook(b, configurator.ProviderClaudeCode, l, false)
+			}},
+		{"write-findings", contract.WriteFindingsHookName, provisioning.WriteFindingsScriptNameForTest,
+			func(b string, l provisioning.Lock) (provisioning.Lock, error) {
+				return provisioning.EnsureWriteFindingsHook(b, configurator.ProviderClaudeCode, l, true, false)
+			}},
+	}
+	past := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	for _, h := range hooks {
+		t.Run(h.name, func(t *testing.T) {
+			baseDir := t.TempDir()
+			dir := filepath.Join(baseDir, ".claude", "hooks", h.hookName)
+			jsonPath := filepath.Join(dir, "hook.json")
+			scriptPath := filepath.Join(dir, h.script)
+			lock, err := h.ensure(baseDir, provisioning.Lock{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			settingsPath := filepath.Join(baseDir, ".claude", "settings.json")
+			tracked := []string{jsonPath, scriptPath, settingsPath}
+			for _, p := range tracked {
+				if err := os.Chtimes(p, past, past); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := h.ensure(baseDir, lock); err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range tracked {
+				info, err := os.Stat(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !info.ModTime().Equal(past) {
+					t.Errorf("%s was rewritten: mtime %v, want %v", filepath.Base(p), info.ModTime(), past)
+				}
+			}
+
+			// A changed content is rewritten.
+			if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\n# old\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.ensure(baseDir, lock); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := os.ReadFile(scriptPath)
+			if strings.Contains(string(got), "# old") {
+				t.Errorf("a changed script was not rewritten:\n%s", got)
+			}
+
+			// A script left 0600 by an older version is made executable again.
+			if execbit.Supported {
+				if err := os.Chmod(scriptPath, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := h.ensure(baseDir, lock); err != nil {
+					t.Fatal(err)
+				}
+				info, err := os.Stat(scriptPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Mode().Perm() != 0o755 {
+					t.Errorf("script mode %v, want 0755", info.Mode().Perm())
+				}
+			}
+		})
 	}
 }
