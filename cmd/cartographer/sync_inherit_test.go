@@ -299,3 +299,140 @@ func TestProjectedFollowsCarrierOptOut(t *testing.T) {
 		t.Fatal("an opted-out carrier must not install what it carries")
 	}
 }
+
+func lineageInstructionsEnv(t *testing.T, parent string, mutate func(*lineageServer)) *lineageEnv {
+	t.Helper()
+	srv := newLineageServer(t, "kb-b", parent)
+	srv.set(func(s *lineageServer) {
+		s.instructions, s.directives = true, true
+		s.relations["kb-b"] = closureOf(parent)
+		s.relations[parent] = closureOf()
+		s.inheritance["kb-b"] = chainField(chainEntry(parent, "full"))
+		s.inheritance[parent] = chainField()
+		if mutate != nil {
+			mutate(s)
+		}
+	})
+	return newLineageEnv(t, srv, claudeBound("kb-b"))
+}
+
+// AC-kb-inheritance-15: the nearer directive stays, the ancestor's region comes
+// first, the shared section says so once, and a second sync writes nothing.
+func TestInheritedRegionOrder(t *testing.T) {
+	e := lineageInstructionsEnv(t, "kb-a", nil)
+	stderr, err := e.sync(t, syncOptions{})
+	if err != nil {
+		t.Fatalf("a descendant's directive must not collide with its ancestor's: %v\n%s", err, stderr)
+	}
+	got := e.instructions(t)
+	if !strings.Contains(got, "directive:language:kb-b") || strings.Contains(got, "directive:language:kb-a") {
+		t.Fatalf("only the nearer directive stays:\n%s", got)
+	}
+	a, b := strings.Index(got, "section of kb-a"), strings.Index(got, "section of kb-b")
+	if a < 0 || b < 0 || a > b {
+		t.Fatalf("the ancestor's region comes before the descendant's (%d, %d):\n%s", a, b, got)
+	}
+	if n := strings.Count(got, "a KB's region follows the regions of the KBs it depends on"); n != 1 {
+		t.Fatalf("the shared sentence must appear once, found %d:\n%s", n, got)
+	}
+	if _, err := e.sync(t, syncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if again := e.instructions(t); again != got {
+		t.Fatalf("a second sync rewrote the block:\n%s", again)
+	}
+}
+
+// AC-kb-inheritance-24: a git-tracked instructions file gets no inherited
+// region, locked or not, yet a locked key a descendant contradicts still
+// refuses the merge.
+func TestLockedRuleTrackedDestination(t *testing.T) {
+	e, repo := trackedLineageEnv(t, "CLAUDE.md")
+	e.srv.set(func(s *lineageServer) {
+		s.directives, s.lockedKB = true, "core-kb"
+		s.relations["client-kb"] = closureOf("core-kb")
+		s.inheritance["client-kb"] = chainField(chainEntry("core-kb", "full"))
+		s.inheritance["core-kb"] = chainField()
+	})
+	_, stderr, err := e.syncOut(t, syncOptions{})
+	if err == nil || !strings.Contains(err.Error()+stderr, "locked") {
+		t.Fatalf("a locked key a descendant contradicts must refuse the merge, even into a tracked file: %v\n%s", err, stderr)
+	}
+	// With the same value for the key, the sync goes through and the file holds no
+	// region of the inherited KB, locked or not.
+	e.srv.set(func(s *lineageServer) { s.directives = false })
+	if _, _, err := e.syncOut(t, syncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFileT(t, filepath.Join(repo, "CLAUDE.md")); strings.Contains(got, "core-kb") {
+		t.Fatalf("the tracked file names the inherited KB:\n%s", got)
+	}
+}
+
+// AC-kb-inheritance-29: a held ancestor's region stays in place while precedence
+// drops its shadowed skill. The ancestor sorts after its descendant, so only the
+// lineage keeps it first.
+func TestInheritedRegionHeldKB(t *testing.T) {
+	e := lineageInstructionsEnv(t, "kb-z", func(s *lineageServer) { s.skillName = "x" })
+	if _, err := e.sync(t, syncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	region := func(md string) string {
+		i := strings.Index(md, "<!-- cartographer:kb:kb-z:begin -->")
+		j := strings.Index(md, "<!-- cartographer:kb:kb-z:end -->")
+		if i < 0 || j < i {
+			t.Fatalf("no region of kb-z:\n%s", md)
+		}
+		return md[i : j+len("<!-- cartographer:kb:kb-z:end -->")]
+	}
+	want := region(e.instructions(t))
+	e.srv.set(func(s *lineageServer) {
+		s.mounted, s.skipped = []string{"kb-b"}, []string{"kb-z"}
+		r := closureOf()
+		r.Unresolved = []contract.RelationUnresolved{{Name: "kb-z", Reason: "not_mounted"}}
+		s.relations["kb-b"] = r
+	})
+	e.sync(t, syncOptions{}) // reported as held: the error is the report
+	got := e.instructions(t)
+	if region(got) != want {
+		t.Fatalf("the held region changed:\n%s", got)
+	}
+	if strings.Index(got, "kb:kb-z:begin") > strings.Index(got, "kb:kb-b:begin") {
+		t.Fatalf("the held region moved after its descendant's:\n%s", got)
+	}
+}
+
+// A locked KB's directive line is kept where the locked KB's region is withheld:
+// the winner's region is not in the tracked file, so the value it beat must stay.
+func TestWithheldWinnerKeepsLoserDirective(t *testing.T) {
+	e, repo := trackedLineageEnv(t, "CLAUDE.md")
+	e.srv.set(func(s *lineageServer) {
+		s.mounted = append(s.mounted, "base-kb")
+		// client-kb declares no directive: it is the nearest KB, so a directive of
+		// its own would win over core-kb's and base-kb's alike, and nothing would
+		// be left to keep. The test is about base-kb's value, beaten by the
+		// withheld core-kb only.
+		s.directives, s.noDirectiveKB = true, "client-kb"
+		s.relations["client-kb"] = closureOf("core-kb", "base-kb")
+		s.relations["core-kb"] = closureOf("base-kb")
+		s.relations["base-kb"] = closureOf()
+		s.inheritance["client-kb"] = chainField(chainEntry("core-kb", "full"), chainEntry("base-kb", "full", "core-kb"))
+		s.inheritance["core-kb"] = chainField(chainEntry("base-kb", "full"))
+		s.inheritance["base-kb"] = chainField()
+	})
+	e.cfg.KnownKBs = append(e.cfg.KnownKBs, "base-kb")
+	e.cfg.Workspaces = map[string][]clientconfig.WorkspaceBinding{"claude": {{Path: repo, KBs: []string{"client-kb", "base-kb"}}}}
+	if err := clientconfig.Save(e.dir, e.cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.syncOut(t, syncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	got := readFileT(t, filepath.Join(repo, "CLAUDE.md"))
+	if strings.Contains(got, "core-kb") {
+		t.Fatalf("the withheld KB is named:\n%s", got)
+	}
+	if !strings.Contains(got, "directive:language:base-kb") {
+		t.Fatalf("a value its winner withheld from the file must stay:\n%s", got)
+	}
+}

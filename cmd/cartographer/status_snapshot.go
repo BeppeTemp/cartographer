@@ -952,6 +952,7 @@ func statusResolveOptions(cfg *clientconfig.Config, provider string, m contract.
 		// What Apply judges an approval with, so status holds back what sync holds.
 		ApprovedMCP:   cfg.ApprovedMCPHashes(),
 		ActivePlugins: manifestPlugins(m),
+		Ancestors:     m.Ancestors,
 	}
 }
 

@@ -1284,7 +1284,10 @@ func buildProjectionManifests(st syncStreams, cfg *clientconfig.Config, projecti
 			// its artifacts are expanded with them and its pull issues are
 			// the operator's to see; the block's "Local paths" table is
 			// emptied by WithholdLocalPaths.
-			arts = withoutInstructionsOf(arts, p.lineageKBs())
+			// A locked KB's instructions stay in the merge: a keyed directive a
+			// descendant contradicts is still refused; they leave the manifest
+			// after it, below.
+			arts = withoutInstructionsOf(arts, unlockedKBs(arts, p.lineageKBs()))
 			pi.KBs = slices.DeleteFunc(slices.Clone(p.KBs), func(k string) bool { return slices.Contains(p.lineageKBs(), k) })
 		}
 		var shadowedHere []provisioning.Shadowed
@@ -1296,7 +1299,20 @@ func buildProjectionManifests(st syncStreams, cfg *clientconfig.Config, projecti
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("%s: %w", p.Label(), err)
 		}
+		drops := merged.DirectiveDrops
+		if lineageInstructionsWithheld(p) {
+			// A line is removed only where the winner's value stays: a withheld
+			// KB's region is not in the file, so the value it beat must remain.
+			drops = slices.DeleteFunc(slices.Clone(drops), func(d contract.DirectiveDrop) bool {
+				return slices.Contains(p.lineageKBs(), strings.TrimPrefix(d.By, "kb:"))
+			})
+		}
+		verified = provisioning.WithoutDirectiveLines(verified, drops)
+		if lineageInstructionsWithheld(p) {
+			verified.Artifacts = withoutInstructionsOf(verified.Artifacts, p.lineageKBs())
+		}
 		verified = withoutCLISkill(p.Provider, withoutOptedOutSkillsLines(cfg, p, verified))
+		verified.Ancestors = instructionAncestors(verified, p.KBs, cs.precedence())
 		// Set after verification, which copies only the signed catalogue.
 		verified.Placeholders = cs.placeholdersForProjection(cfg, p)
 		verified.PathRegistries = cs.pathRegistriesForProjection(cfg, p)
@@ -2051,4 +2067,36 @@ func codexUntrustedDetail(w clientconfig.WorkspaceBinding, cfgPath string) strin
 		msg += fmt.Sprintf("`%s --trust` records it, or ", bindCommand("codex", w.Path, w))
 	}
 	return msg + fmt.Sprintf("add %s to %s, or accept the prompt in a codex session in this directory", line, cfgPath)
+}
+
+// instructionAncestors is the Ancestors of a projection's manifest: for each KB
+// with an instructions region, the other such KBs it depends on.
+func instructionAncestors(m contract.Manifest, bound []string, prec provisioning.Precedence) map[string][]string {
+	// The projection's KBs count too: a KB the server held has no artifact this
+	// run, yet its region on disk keeps its place before its descendants'.
+	names := slices.Clone(bound)
+	for _, a := range m.Artifacts {
+		if a.Kind == "instructions" && strings.HasPrefix(a.Source, "kb:") && !slices.Contains(names, a.Name) {
+			names = append(names, a.Name)
+		}
+	}
+	return provisioning.AncestorsAmong(names, prec)
+}
+
+// unlockedKBs are the KBs of names whose instructions are not locked (rules:
+// locked): the ones a tracked file's block can leave out before the merge.
+func unlockedKBs(arts []contract.Artifact, names []string) []string {
+	var out []string
+	for _, n := range names {
+		locked := false
+		for _, a := range arts {
+			if a.Kind == "instructions" && a.Source == "kb:"+n && len(a.Files) > 0 && contract.InstructionsLocked(string(a.Files[0].Content)) {
+				locked = true
+			}
+		}
+		if !locked {
+			out = append(out, n)
+		}
+	}
+	return out
 }

@@ -361,6 +361,11 @@ type ApplyOptions struct {
 	// default meaning "every known KB") keeps the alphabetical fallback.
 	KBOrder []string
 
+	// Ancestors is Manifest.Ancestors read off the projection's manifest before
+	// the filter, which does not carry it: a KB's region follows its ancestors'
+	// whatever KBOrder says (OrderSections).
+	Ancestors map[string][]string
+
 	// HeldKBs are the KBs the server was told to serve and could not mount now:
 	// their region of the instructions block is carried from the block on disk
 	// (heldKBSections) and never rebuilt, and the client carries their lock
@@ -897,9 +902,22 @@ func directiveFenceOpenMarker(trimmed string) string {
 // adjudicate the way there is between two KBs (DetectDirectiveCollisions).
 func extractDirectives(content string) map[string]string {
 	var out map[string]string
+	walkDirectives(content, func(_ int, key, value string) {
+		if out == nil {
+			out = make(map[string]string)
+		}
+		out[key] = value
+	})
+	return out
+}
+
+// walkDirectives calls fn for every directive declaration of content, with the
+// index of its line: the one scan extractDirectives and removeDirectiveLines
+// share, so what is read as a directive and what is removed as one never differ.
+func walkDirectives(content string, fn func(line int, key, value string)) {
 	inFence := false
 	fenceMarker := ""
-	for _, l := range strings.Split(content, "\n") {
+	for i, l := range strings.Split(content, "\n") {
 		trimmed := strings.TrimSpace(l)
 		if inFence {
 			if strings.HasPrefix(trimmed, fenceMarker) {
@@ -920,12 +938,8 @@ func extractDirectives(content string) map[string]string {
 		if key == "" || value == "" {
 			continue
 		}
-		if out == nil {
-			out = make(map[string]string)
-		}
-		out[key] = value
+		fn(i, key, value)
 	}
-	return out
 }
 
 // Collision is one kind+name claimed by two or more KBs (D171). Sources are the
@@ -1056,6 +1070,9 @@ func DetectDirectiveCollisions(artifacts []contract.Artifact) []DirectiveCollisi
 type CollisionError struct {
 	Collisions []Collision
 	Directives []DirectiveCollision
+	// Locked are keyed directives of a KB whose rules are locked that a KB
+	// depending on it declares with another value (kb-inheritance).
+	Locked []LockedViolation
 }
 
 func (e *CollisionError) Error() string {
@@ -1077,6 +1094,13 @@ func (e *CollisionError) Error() string {
 			fmt.Fprintf(&sb, "  %s: %s\n", d.Key, strings.Join(parts, ", "))
 		}
 		sb.WriteString("change the directive's value to agree in all but one of those KBs, or stop binding them to the same client\n")
+	}
+	if len(e.Locked) > 0 {
+		sb.WriteString("a directive of a KB whose rules are locked is declared with another value by a KB that depends on it:\n")
+		for _, l := range e.Locked {
+			fmt.Fprintf(&sb, "  %s: %q is locked by %s and declared %q by %s\n", l.Key, l.LockedValue, l.LockedBy, l.OtherValue, l.Other)
+		}
+		sb.WriteString("remove the directive from the descendant or give it the locked value\n")
 	}
 	return strings.TrimRight(sb.String(), "\n")
 }
@@ -2645,6 +2669,7 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 		rank[name] = i
 	}
 	sort.Slice(current, func(i, j int) bool { return kbBefore(rank, current[i].Name, current[j].Name) })
+	current = orderArtifacts(current, opts.Ancestors)
 
 	// Expanded content and hash computed here, once per authorized artifact,
 	// regardless of triggered: newManaged (below) must stay consistent with the
@@ -2725,7 +2750,7 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 			sections = append(sections, heldSectionBody(heldSecs[name]))
 		}
 		if sharedSectionWanted(sections) {
-			sharedSection = SharedOperationalSection(opts.FeedbackMode)
+			sharedSection = SharedOperationalSection(opts.FeedbackMode) + inheritedRegionBullet(opts.Ancestors, signed, heldSecs)
 		}
 	}
 	if opts.ExpandPlaceholders && have {
@@ -2771,7 +2796,7 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 			secs = append(secs, InstructionsSection{name, heldSecs[name]})
 		}
 		sort.SliceStable(secs, func(i, j int) bool { return kbBefore(rank, secs[i].Name, secs[j].Name) })
-		parts = &InstructionsParts{Provider: opts.Provider, Sections: secs, Import: wantImport, Paths: pathsSection, Env: envSection, CLI: cliSentence,
+		parts = &InstructionsParts{Provider: opts.Provider, Sections: OrderSections(secs, opts.Ancestors), Ancestors: opts.Ancestors, Import: wantImport, Paths: pathsSection, Env: envSection, CLI: cliSentence,
 			WithheldKBs: opts.WithholdKBs, Restricted: opts.WithholdLocalPaths || len(opts.WithholdKBs) > 0}
 		if sharedSection != "" {
 			parts.Shared = strings.TrimRight(sharedSection, "\n")
@@ -4821,7 +4846,7 @@ func instructionsResolutionDrift(m contract.Manifest, opts ApplyOptions, tracker
 	}
 	var shared string
 	if sharedSectionWanted(sections) {
-		shared = SharedOperationalSection(opts.FeedbackMode)
+		shared = SharedOperationalSection(opts.FeedbackMode) + inheritedRegionBullet(opts.Ancestors, signed, heldSecs)
 	}
 	// The cli sentence is in the hash Apply records, so it is in this one (#1846).
 	cliPart := cliHashPartOf(cliSentenceFor(opts.Provider))
@@ -5013,3 +5038,55 @@ type ResolutionHold struct {
 	Artifact contract.Artifact
 	Changes  []string
 }
+
+// orderArtifacts applies OrderSections' rule to instructions artifacts (Name is
+// the KB name for this kind), so the hash order the lock records and the block's
+// order agree.
+func orderArtifacts(arts []contract.Artifact, ancestors map[string][]string) []contract.Artifact {
+	if len(ancestors) == 0 {
+		return arts
+	}
+	secs := make([]InstructionsSection, len(arts))
+	by := map[string]contract.Artifact{}
+	for i, a := range arts {
+		secs[i] = InstructionsSection{Name: a.Name}
+		if len(a.Files) > 0 {
+			secs[i].Text = string(a.Files[0].Content)
+		}
+		by[a.Name] = a
+	}
+	secs = OrderSections(secs, ancestors)
+	out := make([]contract.Artifact, len(secs))
+	for i, s := range secs {
+		out[i] = by[s.Name]
+	}
+	return out
+}
+
+// inheritedRegionBullet is the one sentence the shared operational section gains
+// when the block holds the region of a KB beside the region of one it depends
+// on (kb-inheritance): the rules of the second yield to the first's, except the
+// ones the second locked. Every sharer of a file computes the same text, so the
+// merge keeps the first non-empty Shared.
+func inheritedRegionBullet(ancestors map[string][]string, signed []contract.Artifact, held map[string]string) string {
+	present := map[string]bool{}
+	for _, a := range signed {
+		present[a.Name] = true
+	}
+	for name := range held {
+		present[name] = true
+	}
+	for kb, as := range ancestors {
+		if !present[kb] {
+			continue
+		}
+		for _, a := range as {
+			if present[a] {
+				return inheritedRegionSentence
+			}
+		}
+	}
+	return ""
+}
+
+const inheritedRegionSentence = "- a KB's region follows the regions of the KBs it depends on: where their rules conflict, the later one wins, except a rule its ancestor marked as locked.\n"

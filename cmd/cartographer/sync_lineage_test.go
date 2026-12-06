@@ -43,6 +43,10 @@ type lineageServer struct {
 	// directives: every KB's instructions also declare a directive whose value
 	// is the KB's name, so two KBs collide on it.
 	directives bool
+	// noDirectiveKB: this KB declares no directive though directives is set.
+	noDirectiveKB string
+	// lockedKB: this KB's instructions open with the rules: locked marker.
+	lockedKB string
 	// skillText: per KB, text its skill's SKILL.md carries.
 	skillText map[string]string
 	// issues: per KB, what its pull says it left out.
@@ -107,7 +111,10 @@ func newLineageServer(t *testing.T, mounted ...string) *lineageServer {
 				if s.skillsLine {
 					body = []byte("# section of " + kb + "\n\nSkills: skill-" + kb + "\n")
 				}
-				if s.directives {
+				if kb == s.lockedKB {
+					body = append([]byte("<!-- cartographer: rules: locked -->\n"), body...)
+				}
+				if s.directives && kb != s.noDirectiveKB {
 					body = append(body, []byte("<!-- cartographer:directive:language:"+kb+" -->\n")...)
 				}
 				files := []contract.ArtifactFile{{Path: "instructions.md", Content: body}}

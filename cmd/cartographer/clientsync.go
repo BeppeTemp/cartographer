@@ -1423,6 +1423,7 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 			PathRegistries: manifest.PathRegistries,
 			FeedbackMode:   manifest.FeedbackMode,
 			KBOrder:        projectionKBOrder(p, kbOrder),
+			Ancestors:      manifest.Ancestors,
 			// The plugins that contribute to this manifest, built from
 			// approved trees at this run (manifestPlugins).
 			ActivePlugins: manifestPlugins(manifest),

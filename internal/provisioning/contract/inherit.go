@@ -98,3 +98,10 @@ func RevisionWith(m Manifest, projected []Artifact) string {
 	})
 	return ComputeRevision(all)
 }
+
+// DirectiveDrop is one directive line removed from a KB's instructions because
+// a KB that depends on it declares the same key with another value: Source is
+// the KB that yields ("kb:<name>"), By the one that wins.
+type DirectiveDrop struct {
+	Key, Source, By string
+}

@@ -159,6 +159,15 @@ type Manifest struct {
 	// when the run as a whole reads more than one (#1799).
 	KBIssues []KBIssue `json:"-"`
 	ReadKBs  []string  `json:"-"`
+	// DirectiveDrops is client-side only: the directive lines a nearer KB's
+	// declaration of the same key replaced (kb-inheritance). The merge records
+	// them and the client removes the lines after VerifiedManifest, which would
+	// refuse the rewritten content.
+	DirectiveDrops []DirectiveDrop `json:"-"`
+	// Ancestors is client-side only: for each KB of this projection's
+	// instructions, the other KBs of it that it depends on. The block orders a
+	// region after its ancestors' (kb-inheritance).
+	Ancestors map[string][]string `json:"-"`
 	// Skipped is client-side only: the reasons VerifiedManifest dropped
 	// artifacts from this manifest (a "bundle" artifact that does not match the
 	// bundle embedded in this client). Apply reports them as warnings.
@@ -753,6 +762,9 @@ func generateKBInstructions(kbName, kbRoot string, routed bool, skills []string)
 	if d.SkipPreamble {
 		sb.WriteString(PreambleNoneComment + "\n")
 	}
+	if d.Locked {
+		sb.WriteString(RulesLockedComment + "\n")
+	}
 	sb.WriteString(routingSentence(kbName, routed))
 	sb.WriteString(archivesSentence(KBArchiveNames(kbRoot), false))
 	sb.WriteString(skillsSentence(skills))
@@ -764,9 +776,9 @@ func generateKBInstructions(kbName, kbRoot string, routed bool, skills []string)
 	// them. applyInstructionsGroup appends the sentence per provider instead,
 	// the same way the D75 WP4 paths table is appended client-side.
 
-	if d.Full && curated != "" {
+	if (d.Full || d.Locked) && curated != "" {
 		sb.WriteString("\n")
-		sb.WriteString(scopeSentence(kbName))
+		sb.WriteString(scopeFor(kbName, d))
 		sb.WriteString(curated)
 		sb.WriteString("\n")
 	}
@@ -785,19 +797,33 @@ func generateProjectedInstructions(kbName, descendant, kbRoot string, skills []s
 	if d.SkipPreamble {
 		sb.WriteString(PreambleNoneComment + "\n")
 	}
+	if d.Locked {
+		sb.WriteString(RulesLockedComment + "\n")
+	}
 	fmt.Fprintf(&sb, "The %q KB is an ancestor of the %q KB: its rules and the skills it marks as inheritable reach you through %q (kb_guide).", kbName, descendant, descendant)
 	sb.WriteString("\n")
 	sb.WriteString(skillsSentence(skills))
-	if d.Full && curated != "" {
+	if (d.Full || d.Locked) && curated != "" {
 		sb.WriteString("\n")
-		sb.WriteString(scopeSentence(kbName))
+		sb.WriteString(scopeFor(kbName, d))
 		sb.WriteString(curated)
 		sb.WriteString("\n")
 	}
 	return sb.String()
 }
 
+// scopeFor is the scope sentence of a KB's curated body: the locked wording
+// for a KB whose rules are locked.
+func scopeFor(kbName string, d InstructionsDirectives) string {
+	if d.Locked {
+		return lockedScopeSentence(kbName)
+	}
+	return scopeSentence(kbName)
+}
+
 var preambleNoneRe = regexp.MustCompile(`(?i)^<!--\s*cartographer:\s*preamble:\s*none\s*-->\s*$`)
+
+var rulesLockedRe = regexp.MustCompile(`(?i)^<!--\s*cartographer:\s*rules:\s*locked\s*-->\s*$`)
 
 var blockFullRe = regexp.MustCompile(`(?i)^<!--\s*cartographer:\s*block:\s*full\s*-->\s*$`)
 
@@ -839,6 +865,10 @@ type InstructionsDirectives struct {
 	// Full is `block: full`: the curated body stays in the managed block
 	// instead of being served by kb_guide.
 	Full bool
+	// Locked is `rules: locked`: the curated body stays in the block, first, and
+	// none of its keyed directives (D183) can be overridden by a KB that depends
+	// on this one.
+	Locked bool
 }
 
 // KBInstructionsFile is KBCuratedInstructions plus every directive of the
@@ -870,6 +900,8 @@ run:
 			d.SkipPreamble = true
 		case blockFullRe.MatchString(t):
 			d.Full = true
+		case rulesLockedRe.MatchString(t):
+			d.Locked = true
 		default:
 			break run
 		}

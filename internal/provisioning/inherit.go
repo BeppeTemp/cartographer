@@ -137,3 +137,215 @@ func containsString(list []string, s string) bool {
 	}
 	return false
 }
+
+// LockedViolation is a keyed directive of a locked KB that a KB depending on it
+// declares with another value.
+type LockedViolation struct {
+	Key                   string
+	LockedBy, LockedValue string
+	Other, OtherValue     string
+}
+
+// directiveSources returns, per directive key, the value each KB source of
+// kind instructions declares, and which of those sources are locked.
+func directiveSources(artifacts []contract.Artifact) (map[string]map[string]string, map[string]bool) {
+	by := map[string]map[string]string{}
+	locked := map[string]bool{}
+	for _, a := range artifacts {
+		if a.Kind != "instructions" || !strings.HasPrefix(a.Source, "kb:") || len(a.Files) == 0 {
+			continue
+		}
+		content := string(a.Files[0].Content)
+		if contract.InstructionsLocked(content) {
+			locked[a.Source] = true
+		}
+		for key, value := range extractDirectives(content) {
+			if by[key] == nil {
+				by[key] = map[string]string{}
+			}
+			by[key][a.Source] = value
+		}
+	}
+	return by, locked
+}
+
+// MergeArtifactsPrecedence is MergeArtifactsStrict for a run that knows the
+// lineage (MergeArtifactsStrict stays as D171 and D183 wrote it): a directive
+// key that two KBs declare with different values is settled when one KB depends
+// on the other, and the nearer value stays; the loser's line is recorded in the
+// manifest's DirectiveDrops for the client to remove after verification. Unless
+// the loser is locked: a keyed directive of a locked KB that a descendant
+// contradicts is an error naming both KBs, as is a pair no lineage settles. The
+// structural collision (kind+name) is judged as before, so a caller runs
+// ResolveInheritance first.
+func MergeArtifactsPrecedence(artifacts []contract.Artifact, prec Precedence) (contract.Manifest, error) {
+	collisions := DetectCollisions(artifacts)
+	by, locked := directiveSources(artifacts)
+	keys := make([]string, 0, len(by))
+	for k := range by {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var drops []contract.DirectiveDrop
+	var violations []LockedViolation
+	var directives []DirectiveCollision
+	kbName := func(source string) string { return strings.TrimPrefix(source, "kb:") }
+	for _, key := range keys {
+		bySrc := by[key]
+		sources := make([]string, 0, len(bySrc))
+		values := map[string]bool{}
+		for src, v := range bySrc {
+			sources = append(sources, src)
+			values[v] = true
+		}
+		if len(values) < 2 {
+			continue
+		}
+		sort.Strings(sources)
+		yielded := map[string]bool{}
+		for _, y := range sources {
+			for _, x := range sources {
+				if x == y || bySrc[x] == bySrc[y] || !prec.Dominates(kbName(x), kbName(y)) {
+					continue
+				}
+				if locked[y] {
+					violations = append(violations, LockedViolation{Key: key, LockedBy: y, LockedValue: bySrc[y], Other: x, OtherValue: bySrc[x]})
+					yielded[y] = true
+					continue
+				}
+				// One drop per (loser, winner): the client keeps the line only
+				// when every winner's region is withheld from the file.
+				drops = append(drops, contract.DirectiveDrop{Key: key, Source: y, By: x})
+				yielded[y] = true
+			}
+		}
+		var left []DirectiveValue
+		remaining := map[string]bool{}
+		for _, src := range sources {
+			if !yielded[src] {
+				left = append(left, DirectiveValue{Value: bySrc[src], Source: src})
+				remaining[bySrc[src]] = true
+			}
+		}
+		if len(remaining) > 1 {
+			directives = append(directives, DirectiveCollision{Key: key, Values: left})
+		}
+	}
+	if len(collisions) > 0 || len(directives) > 0 || len(violations) > 0 {
+		return contract.Manifest{}, &CollisionError{Collisions: collisions, Directives: directives, Locked: violations}
+	}
+	m := contract.MergeArtifacts(artifacts)
+	m.DirectiveDrops = drops
+	return m, nil
+}
+
+// WithoutDirectiveLines removes from the instructions of m the directive lines
+// the merge dropped, and rehashes them. It runs AFTER VerifiedManifest, like
+// WithoutSkillsLine: the signature covers the original hash and Apply trusts the
+// Signed flag, so the rewrite keeps what verification left.
+func WithoutDirectiveLines(m contract.Manifest, drops []contract.DirectiveDrop) contract.Manifest {
+	if len(drops) == 0 {
+		return m
+	}
+	keysBy := map[string]map[string]bool{}
+	for _, d := range drops {
+		if keysBy[d.Source] == nil {
+			keysBy[d.Source] = map[string]bool{}
+		}
+		keysBy[d.Source][d.Key] = true
+	}
+	arts := append([]contract.Artifact(nil), m.Artifacts...)
+	for i, a := range arts {
+		keys := keysBy[a.Source]
+		if a.Kind != "instructions" || len(keys) == 0 || len(a.Files) != 1 {
+			continue
+		}
+		content := string(a.Files[0].Content)
+		lines := strings.Split(content, "\n")
+		drop := map[int]bool{}
+		walkDirectives(content, func(line int, key, _ string) {
+			if keys[key] {
+				drop[line] = true
+			}
+		})
+		if len(drop) == 0 {
+			continue
+		}
+		kept := make([]string, 0, len(lines))
+		for n, l := range lines {
+			if !drop[n] {
+				kept = append(kept, l)
+			}
+		}
+		f := a.Files[0]
+		f.Content = []byte(strings.Join(kept, "\n"))
+		a.Files = []contract.ArtifactFile{f}
+		a.ContentHash = contract.HashArtifactFiles(a.Files)
+		arts[i] = a
+	}
+	m.Artifacts = arts
+	return m
+}
+
+// AncestorsAmong is, for each of names, the others among names it depends on.
+func AncestorsAmong(names []string, prec Precedence) map[string][]string {
+	var out map[string][]string
+	for _, x := range names {
+		for _, y := range names {
+			if x != y && prec.Dominates(x, y) {
+				if out == nil {
+					out = map[string][]string{}
+				}
+				out[x] = append(out[x], y)
+			}
+		}
+	}
+	return out
+}
+
+// OrderSections is the one rule for the order of the KB regions of a block,
+// applied wherever one is built or several are merged: the order given (binding
+// order, else alphabetical), except that the regions of locked KBs come first
+// (they hold over everything below them, unrelated KBs included) and that a
+// KB's region always comes after its ancestors', which it overrides: the later,
+// nearer text reads as the more specific. A region is locked when its text
+// carries the lock marker, which a held KB's region on disk does too.
+func OrderSections(secs []InstructionsSection, ancestors map[string][]string) []InstructionsSection {
+	locked := false
+	for _, s := range secs {
+		locked = locked || contract.InstructionsLocked(s.Text)
+	}
+	if len(ancestors) == 0 && !locked {
+		return secs
+	}
+	present := map[string]bool{}
+	byName := map[string]InstructionsSection{}
+	for _, s := range secs {
+		present[s.Name] = true
+		byName[s.Name] = s
+	}
+	out := make([]InstructionsSection, 0, len(secs))
+	placed := map[string]bool{}
+	var place func(s InstructionsSection)
+	place = func(s InstructionsSection) {
+		if placed[s.Name] {
+			return
+		}
+		placed[s.Name] = true
+		for _, a := range ancestors[s.Name] {
+			if present[a] {
+				place(byName[a])
+			}
+		}
+		out = append(out, s)
+	}
+	for _, s := range secs {
+		if contract.InstructionsLocked(s.Text) {
+			place(s)
+		}
+	}
+	for _, s := range secs {
+		place(s)
+	}
+	return out
+}
