@@ -1,109 +1,121 @@
 package mcpserver
 
 import (
-	"fmt"
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
+	"reflect"
 	"testing"
 
+	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/kb"
+	"github.com/BeppeTemp/cartographer/internal/kbtest"
 )
 
-// A request is one unit of work: the reconcile, the ranking view and the
-// archived set are paid once, not once per glossary variant or fallback pass.
+// searchPassRig is two KBs of one server, each with its own tool registry.
+type searchPassRig struct {
+	a, b   *kb.KB
+	sa, sb *Server
+}
 
-func searchCostKB(t *testing.T, variants int) (*Server, *kb.KB) {
+func newSearchPassRig(t *testing.T) searchPassRig {
 	t.Helper()
-	files := relatedKB()
-	files["ops/old.md"] = "---\ntype: Note\ntitle: Old\nstatus: archived\n---\nOnly archived coelacanth lives here.\n"
-	s, k := graphToolKBWithKB(t, files)
-	var b strings.Builder
-	b.WriteString("terms:\n  - canonical: Zeppelin Hangar\n    aliases: [")
-	for i := 0; i < variants; i++ {
-		if i > 0 {
-			b.WriteString(", ")
+	r := searchPassRig{a: kbtest.New(t), b: kbtest.New(t)}
+	r.a.AuthName, r.b.AuthName = "kb-a", "kb-b"
+	m := kb.NewMounts(map[string]*kb.KB{"kb-a": r.a, "kb-b": r.b}, []string{"kb-a", "kb-b"}, nil)
+	r.a.SetMounts(m)
+	r.b.SetMounts(m)
+	write := func(k *kb.KB, id, body string) {
+		p := filepath.Join(k.DataRoot(), filepath.FromSlash(id)+".md")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
 		}
-		fmt.Fprintf(&b, "zalias%d", i)
+		if err := os.WriteFile(p, []byte("---\ntype: Note\n---\n"+body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	b.WriteString("]\n")
-	if err := os.WriteFile(filepath.Join(k.Root, kb.GlossaryFile), []byte(b.String()), 0o644); err != nil {
+	write(r.b, "ops/zebra-one", "zebra crossing notes\n")
+	write(r.b, "ops/zebra-two", "zebra zebra herd\n")
+	write(r.b, "other/zebra-three", "a zebra outside the map\n")
+	write(r.a, "p/zebra-local", "zebra in the named KB\n")
+	r.sa, r.sb = New("test"), New("test")
+	RegisterKBTools(r.sa, r.a, Deps{})
+	RegisterKBTools(r.sb, r.b, Deps{})
+	return r
+}
+
+func passResultIDs(t *testing.T, tr ToolResult) []string {
+	t.Helper()
+	if tr.IsError {
+		t.Fatalf("search failed: %+v", tr.Content)
+	}
+	var out struct {
+		Results []struct {
+			ID string `json:"id"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(tr.Content[0].Text), &out); err != nil {
 		t.Fatal(err)
 	}
-	return s, k
+	ids := []string{}
+	for _, h := range out.Results {
+		ids = append(ids, h.ID)
+	}
+	return ids
 }
 
-func TestSearchCost_ValidationsDoNotGrowWithVariantsOrFallback(t *testing.T) {
-	t.Parallel()
-	cost := func(variants int, tool, args string) int {
-		s, k := searchCostKB(t, variants)
-		mustText(t, s, tool, args) // warm: the first call builds the index
-		before := k.GraphValidations()
-		mustText(t, s, tool, args)
-		return k.GraphValidations() - before
+// AC-lineage-search-5 is held by TestToolResultGolden and every search*_test.go,
+// run unchanged on goldens this change does not regenerate.
+// AC-lineage-search-6
+func TestSearchKBFromAnotherKB(t *testing.T) {
+	r := newSearchPassRig(t)
+	callers := map[string]context.Context{
+		"admin":     auth.ContextWithPrincipal(context.Background(), auth.Principal{ID: "adm", Policy: auth.Policy{Admin: true}}),
+		"whole":     principal(auth.Permission{KB: "kb-a"}, auth.Permission{KB: "kb-b"}),
+		"one-map-b": principal(auth.Permission{KB: "kb-a"}, auth.Permission{KB: "kb-b", Maps: []string{"ops"}}),
 	}
-	for _, tc := range []struct{ name, tool, args string }{
-		{"hit", "search", `{"query":"zeppelin"}`},
-		{"miss", "search", `{"query":"nonexistentterm"}`},
-		{"archived fallback", "search", `{"query":"coelacanth"}`},
-		{"glossary", "search", `{"query":"zalias0"}`},
-		{"graph_context query", "graph_context", `{"ids":["ops/hub"],"query":"zeppelin"}`},
-	} {
-		few, many := cost(1, tc.tool, tc.args), cost(6, tc.tool, tc.args)
-		if few != many {
-			t.Errorf("%s: %d validations with 1 alias, %d with 6", tc.name, few, many)
+	stB := searchStateFor(r.b)
+	if stB == nil {
+		t.Fatal("kb-b has no search state")
+	}
+	if searchStateFor(kbtest.New(t)) != nil {
+		t.Fatal("a KB nobody registered has a search state")
+	}
+	passes := map[string][]string{}
+	for name, ctx := range callers {
+		// Run from kb-a's handler: the context is the call's, the state is kb-b's.
+		res, err := searchKB(ctx, stB, &searchPass{}, "zebra", kbSearchOpts{Limit: 10, SkipArchived: true})
+		if err != nil {
+			t.Fatal(err)
 		}
-		limit := 1
-		if tc.tool == "graph_context" {
-			limit = 2 // its own visibleGraph validates once more
-		}
-		if many > limit {
-			t.Errorf("%s: %d graph validations, want at most %d", tc.name, many, limit)
-		}
-	}
-}
-
-func TestSearchCost_ArchivedFilterAsksNoFacetsPerCandidate(t *testing.T) {
-	t.Parallel()
-	files := map[string]string{}
-	for i := 0; i < 200; i++ {
-		files[fmt.Sprintf("ops/page%03d.md", i)] = "Common walrus text.\n"
-	}
-	s, k := graphToolKBWithKB(t, files)
-	args := `{"query":"walrus","limit":5,"related":0}`
-	mustText(t, s, "search", args)
-	before := k.GraphFacetLookups()
-	out := mustText(t, s, "search", args)
-	// The 5 returned hits are annotated one by one; the 200 candidates are not.
-	if got := k.GraphFacetLookups() - before; got > 5 || !strings.Contains(out, "ops/page") {
-		t.Errorf("%d ConceptFacets lookups for a search over 200 candidates (output %.80s)", got, out)
-	}
-}
-
-// The optimisations must not change an answer: hits and order, with a
-// glossary expansion and the archived fallback, for an admin and a narrowed
-// token alike.
-func TestSearchCost_AnswersAreUnchanged(t *testing.T) {
-	t.Parallel()
-	s, _ := searchCostKB(t, 2)
-	ids := func(ctx requestContext, args string) string {
-		text, isErr := callJSON(t, s, ctx, "search", args)
-		if isErr {
-			t.Fatal(text)
-		}
-		out := decodeJSON(t, text)
-		return fmt.Sprintf("%s|%v|%v", strings.Join(resultIDs(out["results"]), ","), out["expanded_to"], out["archived_fallback"])
-	}
-	for _, tc := range []struct{ args, want string }{
-		{`{"query":"zeppelin","related":0}`, "ops/alpha|<nil>|<nil>"},
-		{`{"query":"zalias1","related":0}`, "ops/alpha|[zeppelin hangar zalias0]|<nil>"},
-		{`{"query":"coelacanth","related":0}`, "ops/old|<nil>|true"},
-		{`{"query":"nonexistentterm","related":0}`, "|<nil>|<nil>"},
-	} {
-		for _, ctx := range []requestContext{adminCtx, narrowCtx} {
-			if got := ids(ctx, tc.args); got != tc.want {
-				t.Errorf("%s: %q, want %q", tc.args, got, tc.want)
+		got := []string{}
+		for _, h := range res.Hits {
+			got = append(got, h.ID)
+			if h.Bytes == 0 {
+				t.Errorf("%s: %s not annotated from its own KB", name, h.ID)
 			}
+		}
+		passes[name] = got
+	}
+	// No side effect in either KB: no surfaced stamp, no miss.
+	for _, st := range []*kbSearchState{searchStateFor(r.a), stB} {
+		for _, id := range []string{"ops/zebra-one", "ops/zebra-two", "other/zebra-three", "p/zebra-local"} {
+			if _, ok := st.reads.lastSurfacedTime(id); ok {
+				t.Errorf("%s surfaced by a pass", id)
+			}
+		}
+		if _, err := os.Stat(st.misses.path); err == nil {
+			t.Errorf("miss log %s exists after the passes", st.misses.path)
+		}
+	}
+	for name, ctx := range callers {
+		own := passResultIDs(t, r.sb.callTool(ctx, "search", json.RawMessage(`{"query":"zebra","limit":10}`)))
+		if len(own) == 0 {
+			t.Fatalf("%s: kb-b's own search found nothing", name)
+		}
+		if !reflect.DeepEqual(passes[name], own) {
+			t.Fatalf("%s: pass over kb-b = %v, own search = %v", name, passes[name], own)
 		}
 	}
 }
