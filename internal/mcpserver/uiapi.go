@@ -146,8 +146,13 @@ type uiKBRow struct {
 	// who reads the KB whole (settings.yaml is a whole-KB file) and only when
 	// the KB declares any.
 	Relations *kb.RelationView `json:"relations,omitempty"`
-	// RelationsUnavailable replaces Relations when reading them failed: the
-	// list still loads, it is a display.
+	// Contains is the view of the KBs this KB groups (settings.yaml contains),
+	// present under the same conditions as Relations and only when the KB
+	// declares any.
+	Contains *kb.ContainsView `json:"contains,omitempty"`
+	// RelationsUnavailable replaces Relations and Contains when reading either
+	// failed: the list still loads, it is a display. It covers the KB's
+	// relations in both senses, the dependencies and the contained KBs.
 	RelationsUnavailable bool `json:"relations_unavailable,omitempty"`
 	// RelationsUnavailableReason says why, whenever RelationsUnavailable is
 	// set: no_origin_head (the remote's default branch is not known yet: sync
@@ -199,11 +204,16 @@ func (m *MultiKBServer) uiListKBs(w http.ResponseWriter, r *http.Request) {
 			// Only a ready KB: an error is not memoized, so a KB that cannot
 			// read its relations would repeat its git calls on every poll.
 			if WholeVisible(ctx, srv.kbRef, false) {
-				if v, err := relationViewFor(ctx, srv.kbRef); err != nil {
+				if v, cv, err := relationViewsFor(ctx, srv.kbRef); err != nil {
 					row.RelationsUnavailable = true
 					row.RelationsUnavailableReason = relationsReasonFor(err)
-				} else if len(v.Declared) > 0 {
-					row.Relations = &v
+				} else {
+					if len(v.Declared) > 0 {
+						row.Relations = &v
+					}
+					if len(cv.Declared) > 0 {
+						row.Contains = &cv
+					}
 				}
 			}
 			if n, ok := uiVisibleTotal(ctx, srv.kbRef); ok {

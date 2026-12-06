@@ -52,6 +52,8 @@ export interface KBMapLink {
 export interface KBMap {
   nodes: KBMapNode[];
   relations: KBMapRelation[];
+  /** `from` contains `to`: a grouping, not a need. Absent on a server that predates it. */
+  contains?: KBMapRelation[];
   links: KBMapLink[];
   /** The link budget ran out: the counts are a lower bound. */
   truncated: boolean;

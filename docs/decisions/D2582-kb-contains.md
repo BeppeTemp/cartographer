@@ -15,4 +15,6 @@ topic: control-plane
 
 **Consequences.** `contains` must never enter a binding path: sync_pull, `ResolveRelations` and the contract stay `depends_on` only. The two readers (`KB.Relations`, `KB.Contains`) share one memoized git read.
 
+**Read side.** The `contains` of a KB is resolved per caller with the rules of a dependency and shown where the relations are shown for display: the `/kbs` rows (`contains`) and `GET /kb-map` (`contains` pairs, from the parent to the contained KB). An unreadable or unmounted contained KB answers the same, and a failed read is the existing `relations_unavailable` flag, never "contains nothing". A cycle is the lint finding `kb_contains_cycle`, never an error. The Atlas KB map switches as a whole: when the server reports any `contains` pair it draws the containment tree for every KB, with the dependencies as chips over it; with none it draws the dependency tree as before.
+
 **Open.** Two decision records of the same day disagree on what the key is for: one says the organisational hierarchy is declared by the parent with `contains`, the other that it belongs to a future KB registry and `contains` serves a personal grouping. This decision takes neither side: the key only groups, and nothing here pre-empts a registry. The tension stays open by the maintainer's decision.

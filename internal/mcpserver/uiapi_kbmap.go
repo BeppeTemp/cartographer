@@ -92,6 +92,13 @@ type uiKBMapRelation struct {
 	To   string `json:"to"`
 }
 
+// uiKBMapContains says From (a parent) contains To (a contained KB): a grouping,
+// not a dependency, and it plays no part in Layer.
+type uiKBMapContains struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
 // uiKBMapLink counts the cross-KB links of From that resolve to To for the
 // caller: only links whose both ends it can read.
 type uiKBMapLink struct {
@@ -104,7 +111,10 @@ type uiKBMapLink struct {
 type uiKBMap struct {
 	Nodes     []uiKBMapNode     `json:"nodes"`
 	Relations []uiKBMapRelation `json:"relations"`
-	Links     []uiKBMapLink     `json:"links"`
+	// Contains are the resolved `contains` pairs between the nodes, from the
+	// nodes the caller reads whole; never null.
+	Contains []uiKBMapContains `json:"contains"`
+	Links    []uiKBMapLink     `json:"links"`
 	// Truncated is true when the per-request link budget ran out: the counts
 	// are then a lower bound.
 	Truncated bool `json:"truncated"`
@@ -118,7 +128,7 @@ type uiKBMap struct {
 func (m *MultiKBServer) uiKBMap(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	visible := m.visibleKBs(ctx)
-	body := uiKBMap{Nodes: []uiKBMapNode{}, Relations: []uiKBMapRelation{}, Links: []uiKBMapLink{}}
+	body := uiKBMap{Nodes: []uiKBMapNode{}, Relations: []uiKBMapRelation{}, Contains: []uiKBMapContains{}, Links: []uiKBMapLink{}}
 	isNode := map[string]bool{}
 	byName := map[string]*kb.KB{}
 	for _, v := range visible {
@@ -127,6 +137,7 @@ func (m *MultiKBServer) uiKBMap(w http.ResponseWriter, r *http.Request) {
 	}
 
 	deps := map[string][]string{}
+	groups := map[string][]string{}
 	for _, v := range visible {
 		name, k := v.Info.Name, v.Srv.kbRef
 		node := uiKBMapNode{Name: name, Ready: v.Info.Status == "normal"}
@@ -134,13 +145,18 @@ func (m *MultiKBServer) uiKBMap(w http.ResponseWriter, r *http.Request) {
 			// A partial reader gets no relation edge and no flag: the KB looks
 			// like one that declares none (settings.yaml is a whole-KB file).
 			if WholeVisible(ctx, k, false) {
-				if rv, err := relationViewFor(ctx, k); err != nil {
+				if rv, cv, err := relationViewsFor(ctx, k); err != nil {
 					node.RelationsUnavailable = true
 					node.RelationsUnavailableReason = relationsReasonFor(err)
 				} else {
 					for _, to := range rv.Resolved {
 						if isNode[to] && to != name {
 							deps[name] = append(deps[name], to)
+						}
+					}
+					for _, to := range cv.Resolved {
+						if isNode[to] && to != name {
+							groups[name] = append(groups[name], to)
 						}
 					}
 				}
@@ -159,6 +175,16 @@ func (m *MultiKBServer) uiKBMap(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(body.Relations, func(i, j int) bool {
 		a, b := body.Relations[i], body.Relations[j]
+		return a.From < b.From || (a.From == b.From && a.To < b.To)
+	})
+	for from, tos := range groups {
+		sort.Strings(tos)
+		for _, to := range tos {
+			body.Contains = append(body.Contains, uiKBMapContains{From: from, To: to})
+		}
+	}
+	sort.Slice(body.Contains, func(i, j int) bool {
+		a, b := body.Contains[i], body.Contains[j]
 		return a.From < b.From || (a.From == b.From && a.To < b.To)
 	})
 	layers := map[string]int{}
