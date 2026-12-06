@@ -28,7 +28,8 @@ var searchInputSchema = json.RawMessage(`{
 		"limit": {"type": "integer"},
 		"record_miss": {"type": "boolean"},
 		"include_archived": {"type": "boolean"},
-		"related": {"type": "integer"}
+		"related": {"type": "integer"},
+		"lineage": {"type": "boolean"}
 	}
 }`)
 
@@ -120,7 +121,7 @@ func toolSearch(k *kb.KB, rec *searchReconciler, misses *searchMissLog, reads *r
 	if deps.SQLIndex != nil {
 		description = "Keyword search over concepts (SQLite FTS5, substring matching); returns IDs, best first."
 	}
-	description += " A hit with read: \"whole\" is read whole. Glossary aliases match too (expanded_to). scope is a map name or id prefix, never a KB name."
+	description += " A hit with read: \"whole\" is read whole. Glossary aliases match too (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true also searches the KBs this one depends on."
 
 	return Tool{
 		Name:        "search",
@@ -153,6 +154,9 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 		// Related sizes the related block (D781): absent is the default, 0
 		// turns it off.
 		Related *int `json:"related"`
+		// Lineage also searches the ancestors of the KB, merged in one answer;
+		// absent or false is the search of this KB alone.
+		Lineage bool `json:"lineage"`
 		// Mode and UseSemantic are declared only to reject them: semantic and
 		// hybrid search are gone (D135), and a stale caller must fail loudly
 		// instead of silently receiving keyword results it did not ask for.
@@ -172,6 +176,11 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 		return errorResult(err.Error()), nil
 	}
 
+	// A scope is an id prefix of one KB: it has no meaning across several.
+	if params.Lineage && params.Scope != "" {
+		return errorResult("'scope' cannot be combined with 'lineage': a scope is an id prefix of one KB"), nil
+	}
+
 	limit := params.Limit
 	if limit <= 0 {
 		limit = searchDefaultLimit
@@ -184,27 +193,44 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 	if !WholeVisible(ctx, k, false) {
 		ctx = withVisibilityMemo(ctx, k)
 	}
-	st := &kbSearchState{k: k, rec: rec, deps: deps, misses: misses, reads: reads}
-	pass := &searchPass{} // one reconcile, one ranking view, one archived set for the whole request
-	res, err := searchKB(ctx, st, pass, params.Query, kbSearchOpts{Scope: params.Scope, Limit: limit, SkipArchived: skipArchived})
-	if err != nil {
-		return ToolResult{}, err
-	}
-	// Archived fallback (D322): when nothing live matches and the caller did
-	// not say include_archived, search again with archived concepts in, so
-	// "the KB knows nothing" is never concluded from pages that are only
-	// archived. An explicit false disables it (verification searches).
+	var lin *lineageAnswer
+	var hits []searchHit
+	var mode string
+	var expandedTo []string
 	archivedFallback := false
-	if len(res.Hits) == 0 && params.IncludeArchived == nil {
-		ares, err := searchKB(ctx, st, pass, params.Query, kbSearchOpts{Scope: params.Scope, Limit: limit})
+	if params.Lineage {
+		plan, err := lineageFor(ctx, k)
 		if err != nil {
 			return ToolResult{}, err
 		}
-		if len(ares.Hits) > 0 {
-			res, archivedFallback = ares, true
+		ans, err := searchLineage(ctx, k, plan, searchQuery{Query: params.Query, Limit: limit, IncludeArchived: params.IncludeArchived})
+		if err != nil {
+			return ToolResult{}, err
 		}
+		lin = &ans
+		hits, mode, expandedTo, archivedFallback = ans.Hits, ans.Mode, ans.ExpandedTo, ans.ArchivedFallback
+	} else {
+		st := &kbSearchState{k: k, rec: rec, deps: deps, misses: misses, reads: reads}
+		pass := &searchPass{} // one reconcile, one ranking view, one archived set for the whole request
+		res, err := searchKB(ctx, st, pass, params.Query, kbSearchOpts{Scope: params.Scope, Limit: limit, SkipArchived: skipArchived})
+		if err != nil {
+			return ToolResult{}, err
+		}
+		// Archived fallback (D322): when nothing live matches and the caller did
+		// not say include_archived, search again with archived concepts in, so
+		// "the KB knows nothing" is never concluded from pages that are only
+		// archived. An explicit false disables it (verification searches).
+		if len(res.Hits) == 0 && params.IncludeArchived == nil {
+			ares, err := searchKB(ctx, st, pass, params.Query, kbSearchOpts{Scope: params.Scope, Limit: limit})
+			if err != nil {
+				return ToolResult{}, err
+			}
+			if len(ares.Hits) > 0 {
+				res, archivedFallback = ares, true
+			}
+		}
+		hits, mode, expandedTo = res.Hits, res.Mode, res.ExpandedTo
 	}
-	hits, mode, expandedTo := res.Hits, res.Mode, res.ExpandedTo
 	// A scope no visible concept starts with is a wrong argument, not an empty
 	// answer (D779): refused before the miss log, which would record a gap the
 	// KB does not have.
@@ -223,12 +249,15 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 	// excluded by include_archived: false) found no gap of the KB, and the
 	// re-check, which has neither filter, could not reproduce it.
 	wholeKB := params.Scope == "" && (params.IncludeArchived == nil || *params.IncludeArchived)
-	if len(hits) == 0 && wholeKB && (params.RecordMiss == nil || *params.RecordMiss) && WholeVisible(ctx, k, false) {
+	if len(hits) == 0 && wholeKB && (params.RecordMiss == nil || *params.RecordMiss) && WholeVisible(ctx, k, false) && (lin == nil || lineageAllWhole(ctx, k, lin.Lineage.Searched)) {
 		misses.record(params.Query)
 	}
 	// A hit is surfaced, not read (D778): most hits are never opened, so only
 	// concept_read stamps a read.
-	if len(hits) > 0 {
+	// A lineage search stamps, in each KB, only the hits the merge kept (D778).
+	if lin != nil {
+		stampLineageSurfaced(k, reads, lin)
+	} else if len(hits) > 0 {
 		ids := make([]string, len(hits))
 		for i, h := range hits {
 			ids[i] = h.ID
@@ -244,18 +273,29 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 		"count":   len(hits),
 		"results": reportedHits(ctx, k, hits),
 	}
+	if lin != nil {
+		result["results"] = lineageReportedHits(ctx, k, lin.Lineage.Searched, hits)
+	}
 	if len(expandedTo) > 0 {
 		result["expanded_to"] = expandedTo
 	}
 	if err := ctx.Err(); err != nil {
 		return ToolResult{}, err
 	}
+	seeds := hits
+	if lin != nil {
+		seeds = lin.RelatedSeeds // the named KB's graph only
+	}
 	if !archivedFallback {
-		if block := relatedBlock(ctx, k, hits, relatedLimit(params.Related)); len(block) > 0 {
+		if block := relatedBlock(ctx, k, seeds, relatedLimit(params.Related)); len(block) > 0 {
 			result["related"] = block
 		}
 	}
 	var notes []string
+	if lin != nil {
+		result["lineage"] = lin.Lineage
+		notes = append(notes, lin.Notes...)
+	}
 	if archivedFallback {
 		result["archived_fallback"] = true
 		notes = append(notes, "no live concept matches; these are archived entries")
@@ -273,7 +313,84 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 	if len(notes) > 0 {
 		result["note"] = strings.Join(notes, " ")
 	}
-	return jsonResult(result), nil
+	res := jsonResult(result)
+	if lin != nil {
+		// One audit record for the call, naming the ancestors it read.
+		if names := joinAuditList(lin.Lineage.Searched[min(1, len(lin.Lineage.Searched)):]); names != "" {
+			res.AuditResources = map[string]string{"lineage": names}
+		}
+	}
+	return res, nil
+}
+
+// stampLineageSurfaced stamps as surfaced, in each KB, the ids of its hits the
+// merge kept, and starts the background refresh of an ancestor whose sync is
+// due, as readSyncWrap does for the KB a read lands on. The named KB's own
+// refresh is the wrapper's.
+func stampLineageSurfaced(k *kb.KB, namedReads *readAccessLog, lin *lineageAnswer) {
+	m := k.Mounts()
+	for i, name := range lin.Lineage.Searched {
+		if i == 0 {
+			namedReads.recordSurfaced(lin.Kept[name]...)
+			continue
+		}
+		t, ok := m.Lookup(name)
+		if !ok {
+			continue
+		}
+		if st := searchStateFor(t); st != nil && namedReads != nil {
+			// A nil log (the UI path) records nothing, for ancestors too.
+			st.reads.recordSurfaced(lin.Kept[name]...)
+		}
+		if t.SyncInDue() && !t.ReadFetchBackingOff() {
+			startReadRefresh(t, "search")
+		}
+	}
+}
+
+// lineageAllWhole reports whether the caller reads every searched KB whole: an
+// empty lineage answer over a KB read in part may mean "hidden", not a gap, so
+// it records no miss (D247).
+func lineageAllWhole(ctx requestContext, k *kb.KB, searched []string) bool {
+	m := k.Mounts()
+	for i, name := range searched {
+		t := k
+		if i > 0 {
+			var ok bool
+			if t, ok = m.Lookup(name); !ok || !WholeVisible(ctx, t, false) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// lineageReportedHits is reportedHits for a merged list: a hit from a KB the
+// caller reads only in part carries no score, whichever KB of the lineage it
+// comes from (the score is KB-local and the series rule hides it for a
+// partial reader).
+func lineageReportedHits(ctx requestContext, k *kb.KB, searched []string, hits []searchHit) interface{} {
+	whole := map[string]bool{}
+	m := k.Mounts()
+	for i, name := range searched {
+		t := k
+		if i > 0 {
+			var ok bool
+			if t, ok = m.Lookup(name); !ok {
+				continue
+			}
+		}
+		whole[name] = WholeVisible(ctx, t, false)
+	}
+	out := make([]interface{}, len(hits))
+	for i, h := range hits {
+		if whole[h.KB] {
+			out[i] = h
+		} else {
+			out[i] = unscoredHit{searchHit: h}
+		}
+	}
+	return out
 }
 
 // kbSearchOpts is what one pass of searchKB is asked.

@@ -23,7 +23,7 @@ type reviewOut struct {
 	} `json:"items"`
 }
 
-func writeKBFile(t *testing.T, k *kb.KB, rel, content string) {
+func writeKBFile(t testing.TB, k *kb.KB, rel, content string) {
 	t.Helper()
 	abs := filepath.Join(k.DataRoot(), rel)
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {

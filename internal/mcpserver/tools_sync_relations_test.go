@@ -17,7 +17,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
-func relGit(t *testing.T, k *kb.KB, args ...string) {
+func relGit(t testing.TB, k *kb.KB, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", k.Root, "-c", "user.name=user", "-c", "user.email=user@example.com"}, args...)...)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -35,6 +35,18 @@ type relFixture struct {
 // fresh names the KBs whose remote default branch is not known yet (before
 // their first sync).
 func newRelFixture(t *testing.T, names []string, deps map[string][][2]string, fresh ...string) *relFixture {
+	t.Helper()
+	return newRelFixtureWith(t, func(*testing.T) Deps { return Deps{BundleFS: fstest.MapFS{}} }, names, deps, fresh...)
+}
+
+// newRelFixtureWith is newRelFixture with the Deps of each KB's server made by mk.
+func newRelFixtureWith(t *testing.T, mk func(*testing.T) Deps, names []string, deps map[string][][2]string, fresh ...string) *relFixture {
+	t.Helper()
+	return newRelFixtureTB(t, func() Deps { return mk(t) }, names, deps, fresh...)
+}
+
+// newRelFixtureTB is newRelFixtureWith for a test or a benchmark.
+func newRelFixtureTB(t testing.TB, mk func() Deps, names []string, deps map[string][][2]string, fresh ...string) *relFixture {
 	t.Helper()
 	f := &relFixture{byName: map[string]*kb.KB{}, srv: map[string]*Server{}}
 	for _, n := range names {
@@ -70,7 +82,7 @@ func newRelFixture(t *testing.T, names []string, deps map[string][][2]string, fr
 	for _, n := range names {
 		f.byName[n].SetMounts(m)
 		s := New("test")
-		RegisterKBTools(s, f.byName[n], Deps{BundleFS: fstest.MapFS{}})
+		RegisterKBTools(s, f.byName[n], mk())
 		f.srv[n] = s
 	}
 	return f

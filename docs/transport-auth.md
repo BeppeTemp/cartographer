@@ -589,6 +589,12 @@ Two properties are load-bearing:
   concepts inside it, and the counts shown are counts of visible concepts. A
   role narrowed to a map and a type therefore sees that map, holding only its
   concepts of that type (D228).
+- **A KB's glossary is shared with any reader of part of the KB**, as its
+  instructions are: the variants a `search` of the named KB reports in
+  `expanded_to` come from `glossary.yaml` and are shown to a caller narrowed to
+  a map or a type. A lineage search (`lineage: true`) does not extend this to
+  an ancestor: the glossary of an ancestor the caller does not read whole is
+  neither used nor reported.
 
 Writes are re-authorized under the git lock immediately before mutating, so a
 concept whose type changes between dispatch and commit cannot be written on the

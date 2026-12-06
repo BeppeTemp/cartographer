@@ -1,5 +1,6 @@
 ---
 topic: control-plane
+amended_by: D2587
 ---
 
 # D247 — Search misses reveal knowledge gaps

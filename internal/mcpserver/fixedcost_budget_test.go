@@ -100,13 +100,17 @@ var fixedCostToolsListBudget = map[string]map[int]int{
 	// 31430 bytes, byte for byte the unprefixed single mount the old budget
 	// measured (one KB carries no `kb` property, D288), so its 31 KiB stays;
 	// 9 KBs 36609.
-	"agent": {1: 32 * 1024, 9: 40000},
+	// 33000 since D-new-lineage-search: search gains the `lineage` argument
+	// and one clause of description (83 bytes over the 32 KiB it replaces).
+	"agent": {1: 33000, 9: 40000},
 	// Measured on v0.27.0 (#1206): 1 KB 13065 bytes, 9 KBs 15895.
 	"access=read": {1: 14300, 9: 17400},
 	// Measured on v0.27.0 (#1206): 1 KB 5027 bytes, 9 KBs 6001. The 1-KB cell
 	// keeps the read-min budget of TestRoutedReadMin_Golden (D1184, 5100 on the wire, measured
 	// 4871); testdata/tools_list_read_min.json still pins the content.
-	"access=read-min": {1: 5100, 9: 6600},
+	// 1-KB cell 5250 since D-new-lineage-search (the `lineage` argument of
+	// search, 5159 bytes).
+	"access=read-min": {1: 5250, 9: 6600},
 }
 
 // fixedCostToolsListGrowthBudget bounds the tools/list growth from 1 to 9 KBs
