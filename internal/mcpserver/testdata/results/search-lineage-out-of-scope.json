@@ -1,0 +1,43 @@
+{
+  "count": 3,
+  "lineage": {
+    "searched": [
+      "kb-c",
+      "kb-b"
+    ],
+    "out_of_scope": [
+      {
+        "kb": "kb-a",
+        "hint": "kb \"kb-a\" is mounted on this server but is not part of this connection. The connection's KB set is fixed when the integration connects: whoever runs the integration adds the KB to its URL (?kbs=), then the integration reconnects or re-synchronizes its tool list — an open session keeps the tool list it started with."
+      }
+    ]
+  },
+  "mode": "keyword",
+  "note": "some terms matched only partially",
+  "or_fallback": true,
+  "query": "quokka wombat",
+  "results": [
+    {
+      "id": "ops/c-one",
+      "kb": "kb-c",
+      "score": 0.2857142857142857,
+      "snippet": "quokka wombat notes",
+      "bytes": 39
+    },
+    {
+      "id": "ops/b-one",
+      "kb": "kb-b",
+      "score": 0.2857142857142857,
+      "snippet": "quokka wombat beta",
+      "bytes": 38
+    },
+    {
+      "id": "ops/c-two",
+      "kb": "kb-c",
+      "score": 0.14285714285714285,
+      "snippet": "quokka only here",
+      "partial": true,
+      "bytes": 36
+    }
+  ]
+}

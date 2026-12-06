@@ -1,0 +1,54 @@
+{
+  "count": 5,
+  "lineage": {
+    "searched": [
+      "kb-c",
+      "kb-b",
+      "kb-a"
+    ],
+    "out_of_scope": []
+  },
+  "mode": "keyword",
+  "note": "some terms matched only partially",
+  "or_fallback": true,
+  "query": "quokka wombat",
+  "results": [
+    {
+      "id": "ops/c-one",
+      "kb": "kb-c",
+      "score": 0.2857142857142857,
+      "snippet": "quokka wombat notes",
+      "bytes": 39
+    },
+    {
+      "id": "ops/b-one",
+      "kb": "kb-b",
+      "score": 0.2857142857142857,
+      "snippet": "quokka wombat beta",
+      "bytes": 38
+    },
+    {
+      "id": "ops/a-one",
+      "kb": "kb-a",
+      "score": 0.2857142857142857,
+      "snippet": "quokka wombat marsupial",
+      "bytes": 43
+    },
+    {
+      "id": "ops/c-two",
+      "kb": "kb-c",
+      "score": 0.14285714285714285,
+      "snippet": "quokka only here",
+      "partial": true,
+      "bytes": 36
+    },
+    {
+      "id": "ops/a-two",
+      "kb": "kb-a",
+      "score": 0.2857142857142857,
+      "snippet": "marsupial quokka quokka",
+      "partial": true,
+      "bytes": 43
+    }
+  ]
+}
