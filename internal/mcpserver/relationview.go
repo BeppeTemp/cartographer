@@ -52,6 +52,8 @@ func relationsReasonFor(err error) string {
 const relationsUnavailableIssue = "relations unavailable: the KB's dependencies could not be read (details in the server log)"
 
 // pulledRelations is sync_pull's `relations` field: the view in its wire shape.
+// It is depends_on only: the client binds from it, and `contains` is a grouping
+// that must never enter the binding path (TestSyncPullRelationsIgnoreContains).
 func pulledRelations(ctx context.Context, k *kb.KB) (contract.Relations, error) {
 	v, err := relationViewFor(ctx, k)
 	if err != nil {
@@ -81,15 +83,27 @@ const relationStampUnavailable = "rel-unavailable"
 // relationNames are the KBs the relations of k make a cached whole-KB body
 // depend on: every KB the admin-eye resolution looked at, plus the current
 // name of each declared target (mounted or not). Sorted, without duplicates.
+//
+// The cycle finding of `contains` (kb_contains_cycle, OtherKBs the path) is in
+// the same cached body, so the KBs its walk looked at are in the set too
+// (kb.ContainsReach): a caller who cannot read one of them must not be served
+// the body of one who can.
 func relationNames(k *kb.KB) ([]string, error) {
 	v, err := kb.ResolveRelations(kb.RelationEnv{Mounts: k.Mounts()}, k)
 	if err != nil {
 		return nil, err
 	}
-	if len(v.Declared) == 0 {
+	_, reach, err := kb.ContainsReach(kb.RelationEnv{Mounts: k.Mounts()}, k)
+	if err != nil {
+		return nil, err
+	}
+	if len(v.Declared) == 0 && len(reach) == 0 {
 		return nil, nil
 	}
 	set := map[string]bool{}
+	for _, n := range reach {
+		set[n] = true
+	}
 	for _, n := range v.Visited() {
 		set[n] = true
 	}
@@ -119,13 +133,35 @@ func relationStamp(k *kb.KB) string {
 	if err != nil {
 		return relationStampUnavailable
 	}
-	if len(v.Declared) == 0 {
+	cycles, reach, err := kb.ContainsReach(kb.RelationEnv{Mounts: k.Mounts()}, k)
+	if err != nil {
+		return relationStampUnavailable
+	}
+	if len(v.Declared) == 0 && len(reach) == 0 {
 		return ""
 	}
+	type cycle struct {
+		Name, Reason string
+		Via          []string
+	}
+	var cyc []cycle
+	for _, c := range cycles {
+		cyc = append(cyc, cycle{c.Name, c.Reason, c.Via})
+	}
+	// A KB that declares no `contains` has none of the second part, so its stamp
+	// is the one it had before `contains` existed.
+	var contains any
+	if len(reach) > 0 {
+		contains = struct {
+			Cycles  []cycle
+			Reached []string
+		}{cyc, reach}
+	}
 	b, err := json.Marshal(struct {
-		View    kb.RelationView
-		Visited []string
-	}{v, v.Visited()})
+		View     kb.RelationView
+		Visited  []string
+		Contains any `json:",omitempty"`
+	}{v, v.Visited(), contains})
 	if err != nil {
 		return relationStampUnavailable
 	}
@@ -149,6 +185,12 @@ func appendRelationFindings(ctx context.Context, k *kb.KB, findings []lint.Findi
 		return findings
 	}
 	rel, err := lint.RelationFindings(k)
+	if err == nil {
+		var cyc []lint.Finding
+		if cyc, err = lint.ContainsFindings(k); err == nil {
+			rel = append(rel, cyc...)
+		}
+	}
 	if err != nil {
 		if errors.Is(err, kb.ErrRelationsRefUnknown) {
 			// A KB just created with a remote, before its first sync: nothing is

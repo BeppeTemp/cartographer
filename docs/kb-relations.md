@@ -41,3 +41,27 @@ empty; a cycle that does not pass through the KB marks none of its edges. A KB t
 read is never entered and answers exactly like one that is not mounted (`not_mounted`), so its own
 relations never reach the closure. A git failure reading any entered KB's `settings.yaml`, or its
 origin, is an error and no view, never a reason.
+
+## Contained KBs: `contains`
+
+`contains` in the KB's own `settings.yaml` is the parent-declared counterpart: the KBs this KB
+groups, as `{name, remote}` items with the shape, the validation, the remote guard and the findings
+(`contains[<i>]`) of `depends_on`, read from the remote's default branch only (`KB.Contains`, the
+same memoized read as `KB.Relations`). It is a grouping and nothing else: a contained KB is never
+fetched, bound or added to a routed set because of it, and nothing descends along it
+(inheritance, kinds, glossary, lineage and the closure above follow `depends_on` only); sync_pull's
+`relations` and the provisioning contract do not carry it. A KB contained by two parents is
+allowed, and a child cannot refuse being contained.
+
+`kb.ResolveContains` gives a caller the direct children, by the rules of an edge above:
+`declared` and `unresolved` as written, `resolved` by current mount name (sorted, a target reached by
+two declared names once). The reasons are `not_mounted`, `remote_mismatch`, `no_remote` and
+`self`; there is no closure, no `cycle` and no `too_deep`. A KB the caller cannot read answers
+exactly like one that is not mounted, and its own settings are never read. A git failure reading
+the parent's `settings.yaml` or a target's origin is an error and no view, never "contains
+nothing".
+
+A `contains` entry that names the KB itself, or whose chain of contained KBs leads back to it, is
+the lint finding `kb_contains_cycle` (listed in `docs/data-plane.md` with the other checks no write can avoid), appended and shown like the relation findings:
+never at write, never in the history, and only to a caller who reads every KB on the path. It
+stops nothing; a contained KB that is not mounted is no finding.
