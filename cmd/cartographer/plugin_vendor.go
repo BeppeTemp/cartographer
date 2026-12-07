@@ -66,7 +66,7 @@ func pluginVendor(args []string) int {
 		for _, pr := range probs {
 			fmt.Fprintln(os.Stderr, escapeControl(pr))
 		}
-		return pluginFail(1, "%s is not a valid plugin; nothing was stored", pos[0])
+		return pluginFail(1, "%s is not a valid plugin; nothing was stored", escapeControl(pos[0]))
 	}
 	sides := p.Sides
 	if only != "" {

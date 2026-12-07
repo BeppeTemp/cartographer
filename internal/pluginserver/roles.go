@@ -1,13 +1,13 @@
 package pluginserver
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"path"
 	"sort"
 	"strings"
 
+	"github.com/BeppeTemp/cartographer/internal/branding"
 	"github.com/BeppeTemp/cartographer/internal/config"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
@@ -19,15 +19,8 @@ func init() {
 	core.Register(core.Point{Dir: "presets", Side: core.SideServer, Load: loadPresets, Preview: previewPreset})
 }
 
-// decode reads strict YAML: an unknown key is a problem.
-func decode(data []byte, into any) error {
-	d := yaml.NewDecoder(bytes.NewReader(data))
-	d.KnownFields(true)
-	if err := d.Decode(into); err != nil && err != io.EOF {
-		return err
-	}
-	return nil
-}
+// decode reads strict YAML: an unknown key, an alias or a second document is a problem.
+func decode(data []byte, into any) error { return branding.DecodeStrictYAML(data, into) }
 
 type roleFile struct {
 	Description string `yaml:"description"`

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -413,5 +414,23 @@ func TestReportPluginsMirrorsPluginList(t *testing.T) {
 	}
 	if empty := reportPlugins(&clientconfig.Config{}); empty == nil || len(empty) != 0 {
 		t.Errorf("no plugin must be an empty list, not absent: %#v", empty)
+	}
+}
+
+// An error a remote shaped (git stderr, a tree's file names) is printed escaped
+// by every plugin subcommand, vendor and validate included; the fixed text of a
+// message, usage lines included, keeps its newlines, and so does a multi-line
+// error (git stderr): each line is escaped, the line breaks stay real.
+func TestPluginFailEscapesErrors(t *testing.T) {
+	var code int
+	out := withStderr(t, func() {
+		code = pluginFail(1, "%v", errors.New("remote: \x1b[2Jfake\nError: forged"))
+	})
+	if code != 1 || strings.ContainsAny(out, "\x1b\r") || strings.Count(out, "\n") != 2 || !strings.Contains(out, "Error: remote: \\x1b[2Jfake\n  | Error: forged\n") || strings.Contains(out, "\nError: forged") {
+		t.Errorf("error text not escaped: %q", out)
+	}
+	out = withStderr(t, func() { pluginFail(2, "%s", "usage:\n  one\n  two") })
+	if strings.Count(out, "\n") != 3 {
+		t.Errorf("a plain string was escaped: %q", out)
 	}
 }

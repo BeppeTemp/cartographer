@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/BeppeTemp/cartographer/internal/branding"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"gopkg.in/yaml.v3"
@@ -95,18 +96,17 @@ func decode(data []byte, into any) []string {
 	if len(data) > MaxFileBytes {
 		return []string{fmt.Sprintf("%d bytes, over the %d cap", len(data), MaxFileBytes)}
 	}
-	scan := yaml.NewDecoder(bytes.NewReader(data))
-	var root yaml.Node
-	if err := scan.Decode(&root); err != nil {
-		if errors.Is(err, io.EOF) {
-			return []string{"the file is empty"}
-		}
+	shape, err := branding.ScanYAML(data)
+	if err != nil {
 		return []string{err.Error()}
 	}
-	if hasAlias(&root) {
+	if shape.Empty {
+		return []string{"the file is empty"}
+	}
+	if shape.Alias {
 		return []string{"YAML aliases are not allowed"}
 	}
-	if err := scan.Decode(&yaml.Node{}); !errors.Is(err, io.EOF) {
+	if shape.Multi {
 		return []string{"more than one YAML document"}
 	}
 	d := yaml.NewDecoder(bytes.NewReader(data))
@@ -171,18 +171,6 @@ func pathsByLine(n *yaml.Node, prefix string, out map[int]string) {
 			}
 		}
 	}
-}
-
-func hasAlias(n *yaml.Node) bool {
-	if n.Kind == yaml.AliasNode {
-		return true
-	}
-	for _, c := range n.Content {
-		if hasAlias(c) {
-			return true
-		}
-	}
-	return false
 }
 
 // line reports why s is not one printable line of 1..limit characters.
