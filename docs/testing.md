@@ -882,8 +882,7 @@ toolchain (D227). What they hold:
 - Markdown from a concept body renders inert — a raw `<script>` and an
   `onerror` attribute must not survive, and a link target that cannot be decoded renders as plain
   text, while a render error inside a body shows a notice in place of that content and leaves the
-  shell mounted (`ContentBoundary`), and a render error in a routed panel shows the error with a
-  "Close panel" action that clears `panel=` from the URL (`PanelBoundary`);
+  shell mounted (`ContentBoundary`; a routed panel's error gets a "Close panel" action, `PanelBoundary`);
 - the bearer token reaches neither `localStorage` nor a URL;
 - the live refresh bumps only when the KB revision changes, stops for good on a
   `404` (a narrowed principal has no revision) and never polls while disabled
@@ -1129,7 +1128,7 @@ What it holds, beyond the component tests:
 - the flows — local mode with no prompt; the bearer prompt, and "remember for
   this tab" surviving a reload but not a new tab; KB switching; Map drill-in;
   type/status filters; the command
-  palette; URL state with Back/Forward and deep links (on a narrow screen a concept in the URL on load opens the inspector sheet); a `kb=` the server does not offer falls back to the first KB with a dismissible notice that names the fallback, never the KB asked for; backlink chips;
+  palette; URL state with Back/Forward and deep links (on a narrow screen a concept in the URL on load opens the inspector sheet); a `kb=` the server does not offer falls back to the first KB with a dismissible notice that names the fallback, never the KB asked for; the Settings tab is in the URL (`stab=`) and its tablist is a roving one (arrow keys, Home, End, `aria-controls`); the search hint reads ⌘K on a Mac and Ctrl K elsewhere; backlink chips;
   Health findings revealing their concept or saying there is no node;
   Health's findings scoped by its Map chips (`hmap`), the rail's Maps opening the Atlas, and the node filters stepping aside;
   Health loading its upkeep schedule and questions (D323, D338); the Artifacts

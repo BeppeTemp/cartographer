@@ -177,15 +177,17 @@ func normaliseClientReport(rep *clientReport) {
 		if json.Unmarshal(p["workspaces"], &ws) != nil {
 			continue
 		}
+		fixed := false
 		for _, w := range ws {
 			if v, ok := w["kbs"]; ok && string(v) == "null" {
 				w["kbs"] = json.RawMessage("[]")
-				changed = true
+				fixed = true
 			}
 		}
-		if changed {
+		if fixed {
 			if b, err := json.Marshal(ws); err == nil {
 				p["workspaces"] = b
+				changed = true
 			}
 		}
 	}
