@@ -49,7 +49,7 @@ export function PageHeader({
   return (
     <header className="page__head">
       <div className="page__heading">
-        <p className="page__eyebrow">
+        <div className="page__eyebrow">
           {eyebrow}
           {help && (
             <details className="page__help">
@@ -59,7 +59,7 @@ export function PageHeader({
               <div className="page__help-body">{help}</div>
             </details>
           )}
-        </p>
+        </div>
         {title && <h1 className="page__title">{title}</h1>}
         {subtitle && <p className="page__subtitle">{subtitle}</p>}
       </div>
