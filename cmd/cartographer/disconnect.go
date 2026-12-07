@@ -158,9 +158,11 @@ type disconnectResult struct {
 // told apart from a symlink (the fix is not the same). tail is what follows the
 // symlink advice ("then run disconnect again"), notRebuilt adds ", not rebuilt".
 func (r disconnectResult) keptConnectedMessage(tail string, notRebuilt bool) string {
-	var links, files []string
+	var links, files, changed []string
 	for _, pr := range r.Providers {
 		switch {
+		case refChanged(pr.UnusableConfig):
+			changed = append(changed, pr.Provider+" ("+refPath(pr.UnusableConfig)+")")
 		case pr.UnusableConfig != "":
 			files = append(files, pr.Provider+" ("+pr.UnusableConfig+")")
 		case len(pr.Refused) > 0:
@@ -177,6 +179,9 @@ func (r disconnectResult) keptConnectedMessage(tail string, notRebuilt bool) str
 	}
 	if len(files) > 0 {
 		lines = append(lines, fmt.Sprintf("Error: kept connected because a config file is not valid JSON or TOML%s: %s (fix it, or move it aside; it is never deleted for you; then run %s again)", nr, strings.Join(files, ", "), tail))
+	}
+	if len(changed) > 0 {
+		lines = append(lines, fmt.Sprintf("Error: kept connected because a config file was changed by another process while it was being updated%s: %s (run %s again)", nr, strings.Join(changed, ", "), tail))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -261,7 +266,7 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 			// One provider's symlinked config does not stop the others.
 			pr.Refused = refusalWarnings(err)
 			if path := configurator.UnusableConfigPath(err); path != "" && !errors.Is(err, provisioning.ErrSymlinkDestination) {
-				pr.UnusableConfig = path
+				pr.UnusableConfig = configRef(err, path)
 			}
 			res.Providers = append(res.Providers, pr)
 			continue

@@ -148,3 +148,34 @@ func TestWriteFileAtomicNoFollow_RemovesStaleTempsOnly(t *testing.T) {
 		}
 	}
 }
+
+// A file that changed after the caller read it is not overwritten (#2639).
+func TestWriteFileAtomicNoFollowIfUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "c.json")
+	if err := os.WriteFile(path, []byte("read"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteFileAtomicNoFollowIfUnchanged(dir, path, []byte("merged"), 0o644, []byte("read"), true); err != nil {
+		t.Fatalf("unchanged file: %v", err)
+	}
+	old := syncFile
+	defer func() { syncFile = old }()
+	syncFile = func(f *os.File) error {
+		return os.WriteFile(path, []byte("client"), 0o644)
+	}
+	_, err := WriteFileAtomicNoFollowIfUnchanged(dir, path, []byte("merged2"), 0o644, []byte("merged"), true)
+	if !errors.Is(err, ErrChangedUnderneath) {
+		t.Fatalf("err = %v", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "client" {
+		t.Errorf("content = %q, want the client's", got)
+	}
+	if len(strayTemps(t, dir)) != 0 {
+		t.Errorf("stray temp: %v", strayTemps(t, dir))
+	}
+	_, err = WriteFileAtomicNoFollowIfUnchanged(dir, path, []byte("x"), 0o644, nil, false)
+	if !errors.Is(err, ErrChangedUnderneath) {
+		t.Fatalf("created-over err = %v", err)
+	}
+}

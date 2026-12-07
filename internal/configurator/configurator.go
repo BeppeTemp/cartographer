@@ -3,6 +3,7 @@
 package configurator
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/blocktext"
 	"github.com/BeppeTemp/cartographer/internal/client"
@@ -419,38 +421,39 @@ func Apply(results []*EmitResult, baseDir string, dryRun bool) ([]string, error)
 			continue
 		}
 
-		content := r.Content
-		created := false
-		// Non-destructive merge for JSON files: merge our entry into existing content.
-		// Non-JSON files (e.g. SKILL.md) are always overwritten.
-		if filepath.Ext(fullPath) == ".json" {
-			if existing, err := os.ReadFile(fullPath); err == nil {
-				merged, mergeErr := mergeJSON(existing, r.Content, r.Provider, r.MCPServerPath, r.MCPShapeUnknown)
-				if errors.Is(mergeErr, ErrMCPSectionUnusable) {
-					return written, fmt.Errorf("%s: %w", fullPath, mergeErr)
-				}
-				if mergeErr != nil {
-					return written, unusableJSON(fullPath, mergeErr)
-				}
-				content = merged
-				var cur map[string]any
-				if json.Unmarshal(stripBOM(existing), &cur) == nil {
-					names := ServerNamesIn(cur, r.Provider)
-					if err := ReconcileCreated(absoluteBaseDir, r.FilePath, func(o string) bool { return names[o] }); err != nil {
-						return written, fmt.Errorf("record %s: %w", fullPath, err)
-					}
-				}
-			} else if os.IsNotExist(err) {
-				created = true
-			} else {
-				// EACCES, EIO, a lock held by an antivirus: replacing the file with
-				// our sole entry would cut $HOME/.claude.json down to nothing
-				// (#1502). Not read means not merged means not written.
-				return written, fmt.Errorf("read %s: %w", fullPath, err)
+		var (
+			wrote   bool
+			created bool
+			err     error
+		)
+		// A client saves its own state into the file we merge into (#2639): when
+		// it changes between our read and the rename the write is not made, the
+		// merge is redone once from the new bytes, and a second change is a
+		// refusal rather than a lost write.
+		for attempt := 0; ; attempt++ {
+			var content, existing []byte
+			var existed bool
+			content, existing, existed, created, err = mergeForWrite(r, fullPath, absoluteBaseDir, attempt > 0)
+			if err != nil && !errors.Is(err, safewrite.ErrChangedUnderneath) {
+				return written, err
 			}
+			// err set here: the file was torn or changed at the read, handled
+			// like a change at the rename.
+			switch {
+			case err != nil:
+			case filepath.Ext(fullPath) != ".json":
+				wrote, err = safewrite.WriteFileAtomicNoFollowChanged(absoluteBaseDir, fullPath, content, 0o644)
+			default:
+				wrote, err = safewrite.WriteFileAtomicNoFollowIfUnchanged(absoluteBaseDir, fullPath, content, 0o644, existing, existed)
+			}
+			if errors.Is(err, safewrite.ErrChangedUnderneath) {
+				if attempt == 0 {
+					continue
+				}
+				return written, newChangedConfig(fullPath)
+			}
+			break
 		}
-
-		wrote, err := safewrite.WriteFileAtomicNoFollowChanged(absoluteBaseDir, fullPath, content, 0o644)
 		if err != nil {
 			return written, fmt.Errorf("write %s: %w", fullPath, err)
 		}
@@ -470,6 +473,64 @@ func Apply(results []*EmitResult, baseDir string, dryRun bool) ([]string, error)
 		migrateLegacyOpenCode(r, absoluteBaseDir, false)
 	}
 	return written, errors.Join(refused...)
+}
+
+// tornRead reports whether path stops holding bad within a few milliseconds:
+// the length of a client's in-place truncate-then-write.
+func tornRead(path string, bad []byte) bool {
+	for range 3 {
+		time.Sleep(5 * time.Millisecond)
+		if cur, err := os.ReadFile(path); err != nil || !bytes.Equal(cur, bad) {
+			return true
+		}
+	}
+	return false
+}
+
+// afterMergeRead is a test seam: it runs between the read of a client config and
+// its write, where a client's own save lands (#2639).
+var afterMergeRead = func() {}
+
+// mergeForWrite returns what Apply writes to fullPath: for a JSON file r.Content
+// merged non-destructively into the file as it is now (existing, existed), else
+// r.Content as it is (a SKILL.md is always overwritten).
+func mergeForWrite(r *EmitResult, fullPath, absoluteBaseDir string, retry bool) (content, existing []byte, existed, created bool, err error) {
+	content = r.Content
+	if filepath.Ext(fullPath) != ".json" {
+		return content, nil, false, false, nil
+	}
+	existing, rerr := os.ReadFile(fullPath)
+	afterMergeRead()
+	if os.IsNotExist(rerr) {
+		return content, nil, false, true, nil
+	}
+	if rerr != nil {
+		// EACCES, EIO, a lock held by an antivirus: replacing the file with
+		// our sole entry would cut $HOME/.claude.json down to nothing
+		// (#1502). Not read means not merged means not written.
+		return nil, nil, false, false, fmt.Errorf("read %s: %w", fullPath, rerr)
+	}
+	merged, mergeErr := mergeJSON(existing, r.Content, r.Provider, r.MCPServerPath, r.MCPShapeUnknown)
+	if errors.Is(mergeErr, ErrMCPSectionUnusable) {
+		return nil, nil, false, false, fmt.Errorf("%s: %w", fullPath, mergeErr)
+	}
+	if mergeErr != nil {
+		// A client that rewrites its file in place leaves it empty or half
+		// written for a moment: a file that parses differently a moment later,
+		// or that was valid at the first read, was changed, not invalid (#2639).
+		if tornRead(fullPath, existing) || retry {
+			return nil, nil, false, false, fmt.Errorf("%w: %s", safewrite.ErrChangedUnderneath, fullPath)
+		}
+		return nil, nil, false, false, unusableJSON(fullPath, mergeErr)
+	}
+	var cur map[string]any
+	if json.Unmarshal(stripBOM(existing), &cur) == nil {
+		names := ServerNamesIn(cur, r.Provider)
+		if err := ReconcileCreated(absoluteBaseDir, r.FilePath, func(o string) bool { return names[o] }); err != nil {
+			return nil, nil, false, false, fmt.Errorf("record %s: %w", fullPath, err)
+		}
+	}
+	return merged, existing, true, false, nil
 }
 
 // noteOpenCodeJSONC adds a warning when r is about to create OpenCode's
@@ -615,7 +676,19 @@ func removeEntry(cfg *ServerConfig, provider Provider, baseDir string, dryRun bo
 }
 
 // removeEntryAt is removeEntry on the file at relPath (relative to baseDir).
+// The edit is redone once from the new bytes when the client saved the file
+// in between (#2639), and refused when it happens twice.
 func removeEntryAt(cfg *ServerConfig, provider Provider, baseDir, relPath string, dryRun bool) (removed bool, err error) {
+	for range 2 {
+		removed, err = removeEntryOnce(cfg, provider, baseDir, relPath, dryRun)
+		if !errors.Is(err, safewrite.ErrChangedUnderneath) {
+			return removed, err
+		}
+	}
+	return false, newChangedConfig(filepath.Join(baseDir, relPath))
+}
+
+func removeEntryOnce(cfg *ServerConfig, provider Provider, baseDir, relPath string, dryRun bool) (removed bool, err error) {
 	r := &EmitResult{Provider: provider, FilePath: relPath}
 	fullPath := filepath.Join(baseDir, r.FilePath)
 
@@ -658,10 +731,14 @@ func removeEntryAt(cfg *ServerConfig, provider Provider, baseDir, relPath string
 		return false, fmt.Errorf("read %s: %w", fullPath, err)
 	}
 
+	afterMergeRead()
 	// Ordered: the file is shared state (.claude.json) or a user's config, and
 	// removing our entry must not reorder, reindent or re-escape the rest (#1502).
 	root, layout, err := jsonorder.Parse(data)
 	if err != nil {
+		if tornRead(fullPath, data) {
+			return false, fmt.Errorf("%w: %s", safewrite.ErrChangedUnderneath, fullPath)
+		}
 		return false, unusableJSON(fullPath, err)
 	}
 
@@ -729,7 +806,7 @@ func removeEntryAt(cfg *ServerConfig, provider Provider, baseDir, relPath string
 	if err != nil {
 		return false, err
 	}
-	if err := safewrite.WriteFileAtomicNoFollow(baseDir, fullPath, out, 0o644); err != nil {
+	if _, err := safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, fullPath, out, 0o644, data, true); err != nil {
 		return false, fmt.Errorf("write %s: %w", fullPath, err)
 	}
 	if err := DropOwner(baseDir, r.FilePath, cfg.Name); err != nil {
@@ -1304,13 +1381,32 @@ var ErrUnusableConfig = errors.New("client config file unusable")
 // a caller can name it without parsing the message.
 type UnusableConfigError struct {
 	Path string
-	msg  string
+	// Changed marks a valid file refused because another process kept changing
+	// it while it was being updated (#2639), not one that is unusable.
+	Changed bool
+	msg     string
 }
 
 func (e *UnusableConfigError) Error() string { return ErrUnusableConfig.Error() + ": " + e.msg }
 
 // Is makes errors.Is(err, ErrUnusableConfig) true.
-func (e *UnusableConfigError) Is(target error) bool { return target == ErrUnusableConfig }
+// A changed file matches ErrConfigChanged too.
+func (e *UnusableConfigError) Is(target error) bool {
+	return target == ErrUnusableConfig || (e.Changed && target == ErrConfigChanged)
+}
+
+// ErrConfigChanged is the refusal of a client config file that changed under
+// two merges in a row (#2639): the file is valid and untouched, a new run
+// succeeds. It is an ErrUnusableConfig too, so it stays a per-provider refusal
+// with exit 3, but a caller words it apart (ConfigChanged).
+var ErrConfigChanged = errors.New("client config file changed while it was being updated")
+
+// ConfigChanged reports whether err is that refusal.
+func ConfigChanged(err error) bool { return errors.Is(err, ErrConfigChanged) }
+
+func newChangedConfig(path string) error {
+	return &UnusableConfigError{Path: path, Changed: true, msg: fmt.Sprintf("%s was changed by another process while it was being updated, twice; nothing was written: run the command again", path)}
+}
 
 func newUnusableConfig(path, msg string) error { return &UnusableConfigError{Path: path, msg: msg} }
 
