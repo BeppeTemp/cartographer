@@ -1046,6 +1046,12 @@ func scanLF(data []byte, atEOF bool) (int, []byte, error) {
 	return 0, nil, nil
 }
 
+// maxEntryLine is the longest line the reader accepts. Writers bound every
+// recorded value, but a log written by an earlier version may hold a line as
+// long as a request body; a line is never skipped, because verification
+// recomputes the chain over every entry and a gap would read as corruption.
+const maxEntryLine = 64 * 1024 * 1024
+
 func readEntriesMode(path string, canonical bool) ([]Entry, error) {
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
@@ -1058,7 +1064,7 @@ func readEntriesMode(path string, canonical bool) ([]Entry, error) {
 
 	s := bufio.NewScanner(f)
 	s.Split(scanLF)
-	s.Buffer(make([]byte, 64*1024), 2*1024*1024)
+	s.Buffer(make([]byte, 64*1024), maxEntryLine)
 	var out []Entry
 	for line := 1; s.Scan(); line++ {
 		if len(strings.TrimSpace(s.Text())) == 0 {
