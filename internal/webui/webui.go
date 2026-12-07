@@ -85,6 +85,29 @@ func ReadProvenance() (Provenance, error) {
 	return p, nil
 }
 
+// CheckProvenance reports whether the manifest in bundleDir names the sources in sourceDir:
+// the check TestBundleMatchesSource runs on the embedded bundle, here on the bundle files of
+// a tree, for `make ready` (scripts/ready.sh) to refuse a stale bundle before it is queued.
+func CheckProvenance(sourceDir, bundleDir string) error {
+	raw, err := os.ReadFile(filepath.Join(bundleDir, ProvenanceFile))
+	if err != nil {
+		return fmt.Errorf("webui: the bundle carries no provenance: %w", err)
+	}
+	var p Provenance
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return fmt.Errorf("webui: parsing %s: %w", ProvenanceFile, err)
+	}
+	hash, files, err := SourceHash(sourceDir)
+	if err != nil {
+		return err
+	}
+	if hash != p.SourceHash {
+		return fmt.Errorf("webui: the bundle is stale: %s hashes to %.12s (%d files) but the bundle was built from %.12s (%d files)",
+			sourceDir, hash, files, p.SourceHash, p.Files)
+	}
+	return nil
+}
+
 // skipDir names the directories SourceHash never descends into: npm's install
 // tree, the build output (hashing the bundle into its own provenance would be
 // circular), editor droppings and agent state an agent session writes into its

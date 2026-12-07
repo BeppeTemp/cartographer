@@ -3,6 +3,7 @@ package docskb
 import (
 	"bufio"
 	"encoding/json"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -33,8 +34,15 @@ func loadQuestions(t *testing.T) []question {
 		t.Fatal(err)
 	}
 	defer f.Close()
+	return parseQuestions(t, f)
+}
+
+// parseQuestions reads one JSON object per line, in any order: the file merges by union
+// (.gitattributes), which keeps the lines of both sides in an order nobody chose.
+func parseQuestions(t *testing.T, r io.Reader) []question {
+	t.Helper()
 	var qs []question
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(r)
 	for n := 1; sc.Scan(); n++ {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
@@ -299,4 +307,44 @@ func keywords(q string) string {
 		}
 	}
 	return strings.Join(out, " ")
+}
+
+// questions.jsonl merges by union (.gitattributes): two branches that each add a line keep both
+// without a conflict. That is only right while the eval does not depend on the order of the
+// lines and no question is asked twice (a union of the same line added twice would keep it
+// twice).
+func TestQuestionsMergeByUnion(t *testing.T) {
+	attrs, err := os.ReadFile("../../.gitattributes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(attrs), "\ninternal/docskb/testdata/questions.jsonl merge=union\n") {
+		t.Error(".gitattributes must declare `internal/docskb/testdata/questions.jsonl merge=union`")
+	}
+	raw, err := os.ReadFile("testdata/questions.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	reversed := make([]string, len(lines))
+	for i, l := range lines {
+		reversed[len(lines)-1-i] = l
+	}
+	got := parseQuestions(t, strings.NewReader(strings.Join(reversed, "\n")))
+	want := loadQuestions(t)
+	if len(got) != len(want) {
+		t.Fatalf("a reversed file loads %d questions, the file %d", len(got), len(want))
+	}
+	seen := map[string]bool{}
+	for _, q := range want {
+		if seen[q.Q] {
+			t.Errorf("questions.jsonl asks %q twice", q.Q)
+		}
+		seen[q.Q] = true
+	}
+	for _, q := range got {
+		if !seen[q.Q] {
+			t.Errorf("a reversed file loads %q, which the file does not hold", q.Q)
+		}
+	}
 }

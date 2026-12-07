@@ -16,8 +16,16 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "--check" {
+		// Writes nothing: scripts/ready.sh refuses a change whose bundle is not the one its web/ builds.
+		if err := webui.CheckProvenance(os.Args[2], os.Args[3]); err != nil {
+			fmt.Fprintf(os.Stderr, "%v: run `make web` and commit internal/webui/dist\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: webui-provenance <web-source-dir> <bundle-dir>")
+		fmt.Fprintln(os.Stderr, "usage: webui-provenance [--check] <web-source-dir> <bundle-dir>")
 		os.Exit(2)
 	}
 	source, bundle := os.Args[1], os.Args[2]

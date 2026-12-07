@@ -293,6 +293,9 @@ nothing about the DCO.
     `USAGE="pass, <n> entries"` (or `USAGE="waived: <reason>"`) is required when the triage prints `Usage-test: required`
     (a change to the CLI, a client, provisioning, an installer or a bundled skill): it records that the change was tried on
     its built binary (`docs/testing.md` §Usage test), `make ready` refuses without it, and the lander rejects a queued change that lacks it.
+  - **Refusals and chains.** `make ready` also refuses a change whose `web/` sources do not hash to `internal/webui/dist/provenance.json` (run `make web`) and a slug the open train PR carries (queue it once the train landed).
+    `make ready-chain FIRST=<slug> LAST=<slug> REVIEW="<tier>, <n> rounds"` queues the stacked worktrees of a chain in one command: it rebases each onto `main` (the first) or its predecessor, then runs `make ready` for each in order with `AFTER=` and `MSG=<worktree>/../<slug>.msg`; a chain already queued is rebuilt with `make requeue`.
+    `internal/docskb/testdata/questions.jsonl` merges by union (`.gitattributes`), so two branches that each add a question do not conflict.
   - **A chain is one unit.** Changes linked by `AFTER=` (a plan's chain) are one unit, a change
     with no link a unit of its own: a unit lands whole, in one train, or not at all, and its verdict is
     the pre-check of its tip, the change no other follows. A held member,
