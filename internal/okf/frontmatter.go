@@ -5,6 +5,7 @@ package okf
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +36,16 @@ type entry struct {
 	// page byte-identical.
 	block      string
 	blockValue string
+	// quoted marks a scalar written in quotes in the source (D2653):
+	// Serialize writes it quoted again while value is still quotedValue, so
+	// "1.0", "true" and "00123" keep their string type for other YAML readers.
+	quoted      bool
+	quotedValue string
+	// listRaw is the verbatim run of a block list that holds comment or blank
+	// lines between its items; Serialize writes it back while value is still
+	// listValue, so the comments survive an unrelated write.
+	listRaw   string
+	listValue []string
 	// parsed marks an entry read from a file: Validate does not hold its key to
 	// CheckKey, so a page that already carries a key such as "a#b" stays
 	// writable (imported pages, D162); only keys a caller sets are checked.
@@ -106,6 +117,8 @@ func ParseFrontmatter(raw string) (*Frontmatter, error) {
 
 		var value interface{}
 		var comment, blockText, blockValue string
+		var quotedSrc bool
+		var listRaw string
 		if !strings.HasPrefix(valueRaw, "[") {
 			valueRaw, comment = splitInlineComment(valueRaw)
 		}
@@ -125,7 +138,21 @@ func ParseFrontmatter(raw string) (*Frontmatter, error) {
 					break
 				}
 			}
-			if len(blockItems) > 0 {
+			if end := nestedBlockEnd(lines, i+1); len(blockItems) > 0 && end > i+1 && end != j {
+				// The indented run holds more than consecutive "- item" lines.
+				if items, ok := commentedList(lines[i+1 : end]); ok {
+					// Only comments or blank lines between scalar items: still a
+					// list, with every item; its lines are kept for a verbatim
+					// rewrite while the value is unchanged.
+					value = items
+					listRaw = strings.Join(lines[i+1:end], "\n")
+				} else {
+					// An item that is itself a map, or a continuation line:
+					// not a list of scalars, the whole run stays verbatim.
+					value = Block(strings.Join(lines[i+1:end], "\n"))
+				}
+				i = end
+			} else if len(blockItems) > 0 {
 				value = blockItems
 				i = j
 			} else if end := nestedBlockEnd(lines, i+1); end > i+1 {
@@ -144,6 +171,12 @@ func ParseFrontmatter(raw string) (*Frontmatter, error) {
 			blockText = strings.Join(append([]string{valueRaw}, blockLines...), "\n")
 			i = end
 
+		case isOpenQuote(valueRaw) && quotedCloses(lines, i, colonIdx+1):
+			var consumed int
+			value, comment, consumed = collectQuotedScalar(lines[i:], colonIdx+1)
+			quotedSrc = true
+			i += consumed
+
 		case strings.HasPrefix(valueRaw, "["):
 			// Flow list, on one line or several (D162): the multi-line form is
 			// valid YAML and is what any editor produces for a long list, but the
@@ -154,15 +187,28 @@ func ParseFrontmatter(raw string) (*Frontmatter, error) {
 			if !closed {
 				return nil, fmt.Errorf("frontmatter: unclosed flow list at key %q (line %d)", key, i+1)
 			}
-			value = parseFlowList(inner)
-			if t := strings.TrimSpace(tail); strings.HasPrefix(t, "#") {
-				comment = " " + t
+			if t := strings.TrimSpace(tail); t != "" && !strings.HasPrefix(t, "#") {
+				// Text after the "]" ("[WIP] Fix sync"): not a flow list but a
+				// plain scalar, kept whole.
+				joined := strings.TrimSpace(lines[i][colonIdx+1:])
+				for _, l := range lines[i+1 : i+consumed] {
+					joined += " " + strings.TrimSpace(l)
+				}
+				var sc string
+				sc, comment = splitInlineComment(joined)
+				value = unquoteScalar(sc)
+			} else {
+				value = parseFlowList(inner)
+				if strings.HasPrefix(t, "#") {
+					comment = " " + t
+				}
 			}
 			i += consumed
 
 		default:
 			// scalar
 			value = unquoteScalar(valueRaw)
+			quotedSrc = len(valueRaw) >= 2 && (valueRaw[0] == '"' || valueRaw[0] == '\'') && quotedEnd(valueRaw) == len(valueRaw)-1
 			i++
 		}
 
@@ -171,6 +217,12 @@ func ParseFrontmatter(raw string) (*Frontmatter, error) {
 			comment = " " + comment
 		}
 		e := entry{kind: entryKeyKind, key: key, value: value, comment: comment, block: blockText, blockValue: blockValue, parsed: true}
+		if lv, ok := value.([]string); ok && listRaw != "" {
+			e.listRaw, e.listValue = listRaw, lv
+		}
+		if sv, ok := value.(string); ok && quotedSrc {
+			e.quoted, e.quotedValue = true, sv
+		}
 		if idx, exists := fm.index[key]; exists {
 			e.kind = entryKeyKind
 			fm.entries[idx] = e
@@ -221,6 +273,123 @@ func splitInlineComment(v string) (value, comment string) {
 		}
 	}
 	return v, ""
+}
+
+// commentedList reads an indented run as a list of scalars when every line is
+// a "- item", a comment or blank. An item that reads as a mapping entry
+// ("- url: x") makes it no list.
+func commentedList(run []string) ([]string, bool) {
+	var items []string
+	for _, l := range run {
+		t := strings.TrimSpace(l)
+		switch {
+		case t == "" || strings.HasPrefix(t, "#"):
+		case strings.HasPrefix(t, "- "):
+			it := strings.TrimSpace(t[2:])
+			if it != "" && it[0] != '"' && it[0] != '\'' && (strings.Contains(it, ": ") || strings.HasSuffix(it, ":")) {
+				return nil, false
+			}
+			items = append(items, unquoteScalar(it))
+		default:
+			return nil, false
+		}
+	}
+	return items, len(items) > 0
+}
+
+// isOpenQuote reports whether v opens a quoted scalar it does not close.
+func isOpenQuote(v string) bool {
+	return v != "" && (v[0] == '"' || v[0] == '\'') && quotedEnd(v) < 0
+}
+
+// quotedEnd returns the index of the quote closing the quoted scalar that
+// starts v, or -1. A double-quoted scalar skips backslash escapes, a
+// single-quoted one a doubled quote.
+func quotedEnd(v string) int {
+	if v == "" {
+		return -1
+	}
+	q := v[0]
+	for i := 1; i < len(v); i++ {
+		switch {
+		case q == '"' && v[i] == '\\':
+			i++
+		case v[i] == q:
+			if q == '\'' && i+1 < len(v) && v[i+1] == '\'' {
+				i++
+				continue
+			}
+			return i
+		}
+	}
+	return -1
+}
+
+// quotedCloses reports whether the quoted scalar opened on lines[i] (after
+// byte offset start) closes on a later line: an unterminated one keeps the
+// old one-line reading instead of swallowing the rest of the block.
+func quotedCloses(lines []string, i, start int) bool {
+	acc := strings.TrimSpace(lines[i][start:])
+	for _, l := range lines[i+1:] {
+		// A column-0 line that reads as "key: value" is the next key: the
+		// quote was never closed, and swallowing it would lose that key.
+		if l != "" && l[0] != ' ' && l[0] != '\t' && strings.Contains(l, ":") {
+			return false
+		}
+		acc += "\n" + l
+		if quotedEnd(acc) >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// collectQuotedScalar reads a quoted scalar that spans lines, folding the way
+// YAML does: a line break becomes one space, a blank line one newline, and the
+// whitespace around a break is dropped. It returns the decoded value, the
+// trailing comment and the number of lines consumed.
+func collectQuotedScalar(lines []string, start int) (value, comment string, consumed int) {
+	acc := strings.TrimSpace(lines[0][start:])
+	consumed = 1
+	for quotedEnd(acc) < 0 && consumed < len(lines) {
+		acc += "\n" + lines[consumed]
+		consumed++
+	}
+	end := quotedEnd(acc)
+	text, rest := acc[:end+1], strings.TrimSpace(acc[end+1:])
+	if strings.HasPrefix(rest, "#") {
+		comment = " " + rest
+	}
+	q := text[0]
+	parts := strings.Split(text, "\n")
+	var sb strings.Builder
+	blanks := 0
+	for n, p := range parts {
+		if n > 0 {
+			p = strings.TrimLeft(p, " \t")
+		}
+		if n < len(parts)-1 {
+			p = strings.TrimRight(p, " \t")
+		}
+		if n > 0 && p == "" {
+			blanks++
+			continue
+		}
+		if n > 0 {
+			if blanks == 0 {
+				sb.WriteByte(' ')
+			}
+			for ; blanks > 0; blanks-- {
+				if q == '"' {
+					sb.WriteString(`\n`)
+				} else {
+					sb.WriteByte('\n')
+				}
+			}
+		}
+		sb.WriteString(p)
+	}
+	return unquoteScalar(sb.String()), comment, consumed
 }
 
 // isBlockScalarHeader reports whether v is a YAML block scalar header: "|" or
@@ -503,6 +672,11 @@ func (fm *Frontmatter) Serialize() string {
 				continue
 			}
 			line := mustSerializeEntry(e.key, e.value)
+			if v, ok := e.value.([]string); ok && e.listRaw != "" && reflect.DeepEqual(v, e.listValue) {
+				line = e.key + ":" + e.comment + "\n" + e.listRaw + "\n"
+			} else if v, ok := e.value.(string); ok && e.quoted && v == e.quotedValue {
+				line = e.key + ": " + strconv.Quote(v) + "\n"
+			}
 			if e.comment != "" {
 				if nl := strings.IndexByte(line, '\n'); nl >= 0 {
 					line = line[:nl] + e.comment + line[nl:]

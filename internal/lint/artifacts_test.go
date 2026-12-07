@@ -799,3 +799,26 @@ func TestLint_SecretRefsMalformed(t *testing.T) {
 		}
 	}
 }
+
+// A secret_refs list with a comment between items is still a list: its
+// malformed entry is reported, not "a single value".
+func TestLint_SecretRefsCommentedList(t *testing.T) {
+	t.Parallel()
+	k := tempKB(t)
+	writeFile(t, k.Root, "data/ops/refs.md", "---\ntype: Service\ntitle: R\nsecret_refs:\n  - A=secrets/x.sops.yaml#/a\n  # why\n  - NOEQUALS\n---\n# R\n")
+	findings, err := Run(k, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := findingsOf(findings, "secret_ref_broken")
+	malformed := false
+	for _, f := range got {
+		malformed = malformed || strings.Contains(f.Message, "NOEQUALS")
+		if strings.Contains(f.Message, "single value") {
+			t.Fatalf("a commented list was read as a single value: %v", f)
+		}
+	}
+	if !malformed {
+		t.Fatalf("the malformed entry after the comment is not reported: %v", got)
+	}
+}

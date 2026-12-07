@@ -94,7 +94,7 @@ func TestInlineComments(t *testing.T) {
 	}
 	fm.Set("n", "other")
 	out := fm.Serialize()
-	for _, want := range []string{"status: active # set by doctor\n", "title: foo # c\n", "tags: [a, b] # list\n", "q: \"a # b\"\n"} {
+	for _, want := range []string{"status: active # set by doctor\n", "title: \"foo\" # c\n", "tags: [a, b] # list\n", "q: \"a # b\"\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("comment lost, want %q in:\n%s", want, out)
 		}

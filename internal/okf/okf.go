@@ -136,6 +136,14 @@ func SplitFrontmatter(content string) (frontmatterRaw string, body string, hasFr
 
 	// Find the closing delimiter after the first "---" line.
 	rest := content[4:] // skip "---\n"
+	// An empty block: the closing delimiter is the very next line, so the
+	// "\n---\n" search below (which needs a line before it) cannot see it.
+	if rest == "---" {
+		return "", "", true
+	}
+	if strings.HasPrefix(rest, "---\n") {
+		return "", rest[4:], true
+	}
 	idx := strings.Index(rest, "\n---\n")
 	if idx == -1 {
 		// Check if it ends with "\n---" without a trailing newline.

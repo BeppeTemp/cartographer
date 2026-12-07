@@ -1,6 +1,7 @@
 ---
 topic: data-plane
 amends: D309
+amended_by: D2653
 ---
 
 # D1558 — The frontmatter subset: validated keys, block scalars, inline comments
