@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -167,5 +168,94 @@ func TestServeHTTPBindFailureBeforeBootstrap(t *testing.T) {
 	case <-booted:
 		t.Error("the bootstrap ran although the port was taken")
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// serve returns only after its bootstrap has: a caller that removes the data
+// directory the bootstrap clones into (a test's TempDir) must not race it (#2646).
+func TestServeHTTPWaitsForBootstrapOnShutdown(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var bootReturned atomic.Bool
+	boot := func(phase func(string)) kbBootstrap {
+		close(entered)
+		<-release
+		bootReturned.Store(true)
+		return kbBootstrap{}
+	}
+	done := make(chan struct{})
+	var returnedAfterBoot atomic.Bool
+	go func() {
+		serveHTTP(addr, boot, config.AuthConfig{Mode: "off"}, nil, false, nil, nil, nil, config.TLSConfig{})
+		returnedAfterBoot.Store(bootReturned.Load())
+		close(done)
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	select {
+	case <-entered:
+	case <-time.After(gitxtest.Deadline(5 * time.Second)):
+		t.Fatal("the bootstrap never started")
+	}
+	// Give serveHTTP time to install its signal handler before the signal.
+	time.Sleep(200 * time.Millisecond)
+	_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	time.Sleep(300 * time.Millisecond)
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(gitxtest.Deadline(15 * time.Second)):
+		t.Fatal("serveHTTP did not return after SIGTERM")
+	}
+	if !returnedAfterBoot.Load() {
+		t.Error("serveHTTP returned before its bootstrap did")
+	}
+}
+
+// A bootstrap that outlives the shutdown budget does not hold serve up: it
+// returns after shutdownBackgroundTimeout, whatever the bootstrap does (#2646).
+func TestServeHTTPShutdownBudgetBoundsTheBootstrapWait(t *testing.T) {
+	old := shutdownBackgroundTimeout
+	shutdownBackgroundTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { shutdownBackgroundTimeout = old })
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	boot := func(phase func(string)) kbBootstrap {
+		close(entered)
+		<-release
+		return kbBootstrap{}
+	}
+	t.Cleanup(func() { close(release) })
+	done := make(chan struct{})
+	go func() {
+		serveHTTP(addr, boot, config.AuthConfig{Mode: "off"}, nil, false, nil, nil, nil, config.TLSConfig{})
+		close(done)
+	}()
+	<-entered
+	time.Sleep(200 * time.Millisecond)
+	_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	select {
+	case <-done:
+	case <-time.After(gitxtest.Deadline(5 * time.Second)):
+		t.Fatal("serveHTTP stayed blocked on a bootstrap that never ends")
 	}
 }

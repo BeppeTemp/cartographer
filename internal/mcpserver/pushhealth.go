@@ -93,7 +93,11 @@ func (m *MultiKBServer) refreshPushHealth(ctx context.Context) {
 // then one period after each pass ends, until ctx ends. Call it after the KBs
 // are mounted; /health shows no push state before the first pass stores it.
 func (m *MultiKBServer) StartPushHealthRefresher(ctx context.Context) {
-	m.startPushHealthRefresher(ctx)
+	if ctx.Err() != nil || !m.addBackground() {
+		return
+	}
+	done := m.startPushHealthRefresher(ctx)
+	go func() { <-done; m.background.Done() }()
 }
 
 // startPushHealthRefresher is StartPushHealthRefresher returning a channel

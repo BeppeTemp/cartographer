@@ -286,9 +286,16 @@ type KBCapability struct {
 // MultiKBServer wraps multiple KB instances served by a single HTTP server.
 type MultiKBServer struct {
 	servers map[string]*Server // one MCP server per KB
-	kbs     []KBInfo
-	skipped *SkippedKBs // KBs the start could not mount (#1963); nil when none
-	version string
+	// background counts the goroutines serve must see end before it returns
+	// (WarmUI, the push-health refresher): WaitBackground.
+	background sync.WaitGroup
+	// bgMu guards bgClosed: set by WaitBackground, after which no background
+	// work starts, so no Add races the Wait.
+	bgMu     sync.Mutex
+	bgClosed bool
+	kbs      []KBInfo
+	skipped  *SkippedKBs // KBs the start could not mount (#1963); nil when none
+	version  string
 	// pushHealth holds each KB's push state for /health, filled in the
 	// background (pushhealth.go).
 	pushHealth pushHealthCache
