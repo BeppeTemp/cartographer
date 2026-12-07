@@ -392,6 +392,9 @@ func TestStatus_WorkspaceScopedProviderInSyncAfterCleanSync(t *testing.T) {
 	}
 
 	// A workspace artifact the sync has not materialized yet is real drift.
+	if err := os.RemoveAll(filepath.Join(canon, ".claude/skills/runbooks")); err != nil {
+		t.Fatal(err)
+	}
 	lf.Workspaces[canon] = provisioning.WorkspaceLocks{Providers: map[string]provisioning.Lock{"claude": {BaseDir: canon, ProjectScope: true}}}
 	if err := provisioning.WriteLockFile(lockFilePath(home), lf); err != nil {
 		t.Fatal(err)

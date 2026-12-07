@@ -350,6 +350,15 @@ func authorizedFor(cfg *clientconfig.Config, provider configurator.Provider, src
 	return func(a contract.Artifact) bool { return provisioning.ArtifactAuthorized(a, opts) }
 }
 
+// foreignCheckOptions are the options of the ownership check status makes for
+// one projection: what sync passes Apply for the same decision.
+func foreignCheckOptions(cfg *clientconfig.Config, provider configurator.Provider, scope contract.Scope, baseDir string, lock provisioning.Lock, coOwned map[string]bool) provisioning.ApplyOptions {
+	return provisioning.ApplyOptions{
+		Provider: provider, BaseDir: baseDir, Scope: scope, Lock: lock, CoOwnedPaths: coOwned,
+		MCPTokenEnv: tokenEnvName(cfg), MCPReservedNames: []string{cfg.ServerName},
+	}
+}
+
 func snapshotRefused(arts []contract.Artifact) []statusRefused {
 	var out []statusRefused
 	seen := map[string]bool{}
@@ -819,6 +828,7 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 			ro.BaseDir, ro.HeldKBs = provisioning.LockBaseDir(lockFile.ForProvider(p.Name), dir), heldWithInstructions(lockFile.ForProvider(p.Name), heldHere)
 			d = provisioning.ComputeDiffResolved(pm, diffLock, ro)
 			d = provisioning.SetAsideRefused(d, pm.Revision == diffLock.AppliedRevision, authorizedFor(cfg, configurator.Provider(p.Name), manifests[p.Name], pm))
+			d = provisioning.SetAsideForeign(d, pm.Revision == diffLock.AppliedRevision, authorizedFor(cfg, configurator.Provider(p.Name), manifests[p.Name], pm), foreignCheckOptions(cfg, configurator.Provider(p.Name), contract.ScopeGlobal, provisioning.LockBaseDir(lockFile.ForProvider(p.Name), dir), diffLock, nil))
 			if r := unitemizedDrift("", pm, diffLock, d); r != "" {
 				reasons = append(reasons, r)
 			}
@@ -880,6 +890,9 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 		}
 		p.PendingPrune = pendingPrunes(lockFile, p.Name, provProjections[p.Name], dir, cfg.HeldDerivedPaths())
 		p.Refused = snapshotRefused(d.Refused)
+		for _, h := range d.Foreign {
+			p.Refused = append(p.Refused, statusRefused{Kind: h.Artifact.Kind, Name: h.Artifact.Name, Source: h.Artifact.Source, Reason: h.Reason, Remedy: h.Remedy})
+		}
 		src := resolutionSource(manifests, p.Name, provProjections[p.Name])
 		held := heldArtifacts(pm, src, d, cfg, configurator.Provider(p.Name))
 		if d.InSync && len(p.Diverged) == 0 && len(held) == 0 && len(p.PendingPrune) == 0 && len(reasons) == 0 {
@@ -1013,7 +1026,9 @@ func workspaceProviderDiff(cfg *clientconfig.Config, ps []syncProjection, manife
 		}
 		d := provisioning.ComputeDiffResolved(pm, diffLock, ro)
 		d = provisioning.SetAsideRefused(d, pm.Revision == diffLock.AppliedRevision, authorizedFor(cfg, provider, manifests[projectionKey(sp)], pm))
+		d = provisioning.SetAsideForeign(d, pm.Revision == diffLock.AppliedRevision, authorizedFor(cfg, provider, manifests[projectionKey(sp)], pm), foreignCheckOptions(cfg, provider, sp.Scope, sp.BaseDir, diffLock, lockFile.CoOwnedPaths(sp.Key())))
 		merged.Refused = append(merged.Refused, d.Refused...)
+		merged.Foreign = append(merged.Foreign, d.Foreign...)
 		merged.Added = append(merged.Added, d.Added...)
 		merged.Updated = append(merged.Updated, d.Updated...)
 		merged.Removed = append(merged.Removed, d.Removed...)

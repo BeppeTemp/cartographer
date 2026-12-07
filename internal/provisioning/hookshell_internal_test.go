@@ -142,7 +142,8 @@ func TestPreD267WindowsBootstrapEntryIsReportedAndRewritten(t *testing.T) {
 		t.Fatalf("fresh install: findings = %+v, want none", findings)
 	}
 
-	const old = `C:\Users\user\.claude\hooks\cartographer-bootstrap\bootstrap.cmd`
+	// An older install wrote the backslash form of this projection's own directory.
+	old := strings.ReplaceAll(filepath.ToSlash(baseDir), "/", `\`) + `\.claude\hooks\cartographer-bootstrap\bootstrap.cmd`
 	const foreign = `C:\tools\my-own-hook.cmd`
 	writeSettings(t, baseDir, map[string]interface{}{
 		"model": "keep-me",

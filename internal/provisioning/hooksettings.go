@@ -77,12 +77,12 @@ func registerHookSettings(baseDir, settingsRel, hookName, fullDestDir string) (s
 		raw, _ := json.Marshal(settings)
 		if err := configurator.ReconcileCreated(baseDir, rel, func(o string) bool {
 			var probe map[string]interface{}
-			return json.Unmarshal(raw, &probe) == nil && stripHookEntries(probe, hookOwnershipMarker(o))
+			return json.Unmarshal(raw, &probe) == nil && stripHookEntriesIn(probe, hookOwnershipMarker(o), baseDir)
 		}); err != nil {
 			return "", false, err
 		}
 	}
-	upsertHookEntry(settings, hookOwnershipMarker(hookName), spec.Event, spec.Matcher, command)
+	upsertHookEntry(settings, hookOwnershipMarker(hookName), baseDir, spec.Event, spec.Matcher, command)
 	err = saveOrderedJSONObject(baseDir, settingsPath, settings, layout)
 	if err == nil && relErr == nil {
 		err = configurator.NoteOwner(baseDir, rel, hookName, createdFile)
@@ -134,7 +134,7 @@ func removeHookEntries(baseDir, hookName string, rels ...string) error {
 		if err != nil {
 			return err
 		}
-		if !stripHookEntries(settings, hookOwnershipMarker(hookName)) {
+		if !stripHookEntriesIn(settings, hookOwnershipMarker(hookName), baseDir) {
 			if err := configurator.DropOwner(baseDir, rel, hookName); err != nil {
 				return err
 			}
@@ -350,13 +350,66 @@ func commandOwnedBy(command, marker string) bool {
 	return strings.Contains(command, marker)
 }
 
+// commandOwnedIn is commandOwnedBy that also asks where the marker's path is:
+// a command whose path to the marker is absolute names the hook directory of
+// some projection, and it is this one's only when it starts at baseDir; a
+// leading `$HOME`, `${HOME}` or `~` counts for the home directory it expands to
+// and any other variable for nothing. A command with no path before the marker
+// (the trailing `# cartographer-hook:` comment) is this projection's by
+// construction, and baseDir "" asks for no check. A user's own hook that happens to share the
+// hook's name in another directory is therefore never touched.
+func commandOwnedIn(command, marker, baseDir string) bool {
+	if hookHostWindows {
+		command = strings.ReplaceAll(command, `\`, "/")
+	}
+	if baseDir == "" {
+		return strings.Contains(command, marker)
+	}
+	base := strings.TrimRight(filepath.ToSlash(baseDir), "/")
+	for from := 0; ; {
+		i := strings.Index(command[from:], marker)
+		if i < 0 {
+			return false
+		}
+		i += from
+		start := i
+		for start > 0 && !strings.ContainsRune(" \t\r\n'\"`", rune(command[start-1])) {
+			start--
+		}
+		prefix := strings.TrimRight(command[start:i], "/")
+		switch {
+		case prefix == "":
+			return true
+		case hookHostWindows && strings.EqualFold(expandHomePrefix(prefix), base), expandHomePrefix(prefix) == base:
+			return true
+		}
+		from = i + len(marker)
+	}
+}
+
+// expandHomePrefix expands a leading `~`, `$HOME` or `${HOME}` of a command's
+// path to the user's home directory, in slash form; any other prefix is returned
+// as written, so it never equals a base directory.
+func expandHomePrefix(prefix string) string {
+	for _, h := range []string{"${HOME}", "$HOME", "~"} {
+		if rest, ok := strings.CutPrefix(prefix, h); ok && (rest == "" || rest[0] == '/') {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return prefix
+			}
+			return strings.TrimRight(filepath.ToSlash(home), "/") + rest
+		}
+	}
+	return prefix
+}
+
 // upsertHookEntry inserts an entry (matcher + command, type "command") into
 // settings["hooks"][event], after first stripping any existing entry whose command
 // carries marker — idempotent: re-applying the same hook N times yields exactly one
 // entry. Shared by Claude Code's settings.json and Codex's hooks.json, which use
 // the same shape; each passes its own provider's ownership marker.
-func upsertHookEntry(settings map[string]interface{}, marker, event, matcher, command string) {
-	stripHookEntries(settings, marker)
+func upsertHookEntry(settings map[string]interface{}, marker, baseDir, event, matcher, command string) {
+	stripHookEntriesIn(settings, marker, baseDir)
 
 	hooksMap, _ := settings["hooks"].(map[string]interface{})
 	if hooksMap == nil {
@@ -386,6 +439,12 @@ func upsertHookEntry(settings map[string]interface{}, marker, event, matcher, co
 // ours — user-added hooks, hooks owned by a differently-named Cartographer hook,
 // entries with an unexpected shape — is left untouched verbatim.
 func stripHookEntries(settings map[string]interface{}, marker string) bool {
+	return stripHookEntriesIn(settings, marker, "")
+}
+
+// stripHookEntriesIn is stripHookEntries limited to the entries commandOwnedIn
+// says belong to the projection at baseDir ("" for every one).
+func stripHookEntriesIn(settings map[string]interface{}, marker, baseDir string) bool {
 	hooksMap, ok := settings["hooks"].(map[string]interface{})
 	if !ok {
 		return false
@@ -419,7 +478,7 @@ func stripHookEntries(settings map[string]interface{}, marker string) bool {
 					continue
 				}
 				cmd, _ := entry["command"].(string)
-				if commandOwnedBy(cmd, marker) {
+				if commandOwnedIn(cmd, marker, baseDir) {
 					changed = true
 					continue
 				}
@@ -599,7 +658,7 @@ func registerCodexHook(baseDir, hookName, fullDestDir string) (string, bool, err
 	if err != nil {
 		return "", false, err
 	}
-	upsertHookEntry(settings, marker, codexHookEvent(spec.Event), spec.Matcher, command)
+	upsertHookEntry(settings, marker, baseDir, codexHookEvent(spec.Event), spec.Matcher, command)
 	if err := saveOrderedJSONObject(baseDir, path, settings, layout); err != nil {
 		return "", false, err
 	}
@@ -647,7 +706,7 @@ func removeCodexHook(baseDir, hookName string) error {
 	if err != nil {
 		return err
 	}
-	if !stripHookEntries(settings, codexHookOwnershipMarker(hookName)) {
+	if !stripHookEntriesIn(settings, codexHookOwnershipMarker(hookName), baseDir) {
 		return nil
 	}
 	// hooks.json holds hooks and nothing else: once the last entry is gone an

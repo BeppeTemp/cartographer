@@ -16,6 +16,7 @@ package provisioning
 // every host.
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -211,4 +212,74 @@ func hookQuoteForTest(bin string) string {
 		return `"` + bin + `"`
 	}
 	return "'" + bin + "'"
+}
+
+// A hook entry is stripped only when its command lives under this projection's
+// own hook directory: a user's script of the same name in another repository
+// stays, for Claude's settings.json and Codex's hooks.json alike.
+func TestStripHookEntriesIn_OnlyThisProjectionsDirectory(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "home")
+	mk := func(marker string, cmds ...string) map[string]interface{} {
+		var entries []interface{}
+		for _, c := range cmds {
+			entries = append(entries, map[string]interface{}{"type": "command", "command": c})
+		}
+		return map[string]interface{}{"hooks": map[string]interface{}{"PreToolUse": []interface{}{map[string]interface{}{"hooks": entries}}}}
+	}
+	count := func(settings map[string]interface{}) int {
+		n := 0
+		for _, g := range settings["hooks"].(map[string]interface{}) {
+			for _, grp := range g.([]interface{}) {
+				n += len(grp.(map[string]interface{})["hooks"].([]interface{}))
+			}
+		}
+		return n
+	}
+	for _, marker := range []string{hookOwnershipMarker("lint"), codexHookOwnershipMarker("lint")} {
+		ours := filepath.ToSlash(filepath.Join(base, marker, "run.sh"))
+		theirs := "/work/repo/" + marker + "run.sh"
+		relative := "./" + marker + "run.sh"
+		inline := "jq . # cartographer-hook: " + marker
+		// A project-scope projection: the user's $HOME/<marker> hook is another
+		// directory than this baseDir's, and stays.
+		home := "$HOME/" + marker + "run.sh"
+		settings := mk(marker, ours, theirs, relative, inline, home)
+		if !stripHookEntriesIn(settings, marker, base) {
+			t.Fatalf("%s: nothing stripped", marker)
+		}
+		hooks := settings["hooks"].(map[string]interface{})["PreToolUse"].([]interface{})[0].(map[string]interface{})["hooks"].([]interface{})
+		var left []string
+		for _, h := range hooks {
+			left = append(left, h.(map[string]interface{})["command"].(string))
+		}
+		if len(left) != 3 || left[0] != theirs || left[1] != relative || left[2] != home {
+			t.Errorf("%s: left %v, want only the entries of other directories", marker, left)
+		}
+		// upsert replaces our entry and keeps theirs.
+		settings = mk(marker, ours, theirs)
+		upsertHookEntry(settings, marker, base, "PreToolUse", "", ours)
+		if n := count(settings); n != 2 {
+			t.Errorf("%s: after upsert %d entries, want theirs + ours", marker, n)
+		}
+	}
+}
+
+// A leading $HOME or ~ is this projection's only when it is its base directory.
+func TestCommandOwnedIn_HomeVariableMustExpandToTheBase(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
+	m := hookOwnershipMarker("lint")
+	for _, c := range []string{"$HOME/" + m + "x.sh", "${HOME}/" + m + "x.sh", "~/" + m + "x.sh", "'$HOME/" + m + "x.sh'"} {
+		if !commandOwnedIn(c, m, home) {
+			t.Errorf("%q is the global projection's own hook and was not recognised", c)
+		}
+		if commandOwnedIn(c, m, filepath.Join(home, "project")) {
+			t.Errorf("%q belongs to the home directory, not to a project below it", c)
+		}
+	}
+	if commandOwnedIn("$OTHER/"+m+"x.sh", m, home) {
+		t.Error("an unknown variable counted as this projection's directory")
+	}
 }
