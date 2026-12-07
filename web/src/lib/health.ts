@@ -137,6 +137,7 @@ const LABELS: Record<string, string> = {
   unknown_type: "Pages with a type the KB does not declare",
   broken_link: "Broken links",
   broken_cross_kb_link: "Broken cross-KB links",
+  kb_text_cross_ref: "References to another KB written as text",
   broken_relation: "Fields pointing to a missing page",
   orphan: "Pages nothing links to",
   junk_file: "Junk files",
@@ -287,6 +288,7 @@ const HELP: Record<string, string> = {
   // Links
   broken_link: "A link to a page that does not exist.",
   broken_cross_kb_link: "A link to a page that does not exist in the other KB, or that names this KB itself.",
+  kb_text_cross_ref: "A reference to a page of another KB written as plain text, which can be a link the graph sees.",
   duplicate_link: "The same link listed twice in one list.",
   reciprocal_link_item: 'A "see also" entry the graph already shows as a back-link: one more thing to keep in sync.',
   bare_link_list: "A list of links with no word on why each one matters.",

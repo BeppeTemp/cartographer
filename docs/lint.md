@@ -174,6 +174,7 @@ projections of it. This catalogue is generated from it (a test fails when it dri
 | `legacy_path` | concept | yes | `replace_prefix` | yes | yes |
 | `broken_link` | graph | yes | `rebase_link`, `rewrite_wiki_link` | - | yes |
 | `broken_cross_kb_link` | graph | yes | - | - | yes |
+| `kb_text_cross_ref` | graph | - | - | - | - |
 | `duplicate_link` | graph | yes | `drop_link_item`, `rewrite_link_item` | yes | yes |
 | `reciprocal_link_item` | graph | yes | `drop_link_item` | - | yes |
 | `bare_link_list` | graph | yes | - | - | yes |
@@ -242,6 +243,8 @@ projections of it. This catalogue is generated from it (a test fails when it dri
 | `observation` | kb | - | - | - | - |
 <!-- lint:catalogue:end -->
 
+**Text references** (`kb_text_cross_ref`): a hand-written `<name>:<id>` whose name is a mounted KB (or alias) other than this one and whose page exists there can be the link `[[kb:<name>/<id>]]`. The whole-KB lint reports it once per distinct token, (a finding with no fix yet); a missing page, an unmounted name, a reference in code, in a link or inside a longer token or URL is no finding. It is never evaluated by a write, never refused, never run by the unattended repairs, and shown only to a caller who reads the target KB whole (`docs/cross-kb-links.md`).
+
 ### Which checks a write could have avoided (D907)
 
 Every other check is avoidable at write, and the write gate refuses a write that introduces one (D907). The registry field is `AvoidableAtWrite`; these are the checks it is false for, grouped by why no write can avoid them:
@@ -263,7 +266,7 @@ Every other check is avoidable at write, and the write gate refuses a write that
 | Appears with time, not with a write | `artifact_unused` | a skill or agent is flagged by the usage reports and the clock (D1043); adding one must never be refused for not having been used yet |
 | Refused by the write path before lint | `missing_frontmatter`, `unparseable_frontmatter`, `missing_type`, `concept_too_deep` | the write is refused before it is linted, so the refusal is already the gate; `lint` reports a page that reached disk another way |
 | Whole graph, map or KB, not evaluated by the write path | `unused_placeholder` | a `paths.yaml` key no page or artifact cites: it depends on every page |
-| Depends on other KBs and on the server's mounts | `kb_relation_unresolved`, `kb_relation_cycle`, `kb_contains_cycle` | a `depends_on` entry of `settings.yaml` that no mounted KB matches (not mounted, another remote, no remote, the KB itself, a chain too long) or that depends back on this KB: nothing a write does resolves it, so neither blocks a write or enters `kb_repair`. They are appended to the whole-KB result of `lint`, `kb_status` and the Atlas after the cached run, never to `gate_check`, `commit_gate`, the doctor nudge or the lint history. A caller sees one only if it reads whole the KB and every KB it names (`Finding.OtherKBs`); the three unmatched reasons share one text. `kb_contains_cycle` is the same for a `contains` entry that names this KB or leads back to it through contained KBs (a contained KB that is not mounted is no finding), shown the same way |
+| Depends on other KBs and on the server's mounts | `kb_relation_unresolved`, `kb_relation_cycle`, `kb_contains_cycle`, `kb_text_cross_ref` | a `depends_on` entry of `settings.yaml` that no mounted KB matches (not mounted, another remote, no remote, the KB itself, a chain too long) or that depends back on this KB: nothing a write does resolves it, so neither blocks a write or enters `kb_repair`. They are appended to the whole-KB result of `lint`, `kb_status` and the Atlas after the cached run, never to `gate_check`, `commit_gate`, the doctor nudge or the lint history. A caller sees one only if it reads whole the KB and every KB it names (`Finding.OtherKBs`); the three unmatched reasons share one text. `kb_contains_cycle` is the same for a `contains` entry that names this KB or leads back to it through contained KBs (a contained KB that is not mounted is no finding), shown the same way. `kb_text_cross_ref` is on demand and graph-level: its target page lives in another KB, so no write of this KB can know it; shown the same way, it carries no fix yet |
 | Not a lint finding | the review kinds (`lint.ReviewKinds`): `duplicate_candidate`, `zombie_work`, `promotion_candidate`, `glossary_gap`, `lint_judgement`, `repeated_fact`, `read_hotspot`, `scattered_work`, `status_reclassify`, `harvest_candidate`, `lesson_unpromoted`, `index_unclassified`, `template_proposal`, `map_naming`, `observation` | a `kb_review` item of the doctor's list, not gated: each closes when the pages it names are in the state it asks for (§Review keys) |
 
 ## Observations (D947)

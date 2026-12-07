@@ -192,7 +192,9 @@ func crossFingerprint(ctx context.Context, k *kb.KB) string {
 
 // crossStamp is the part of the lint-cache key that other KBs move: whether
 // each page this KB links across exists there (broken_cross_kb_link), and the
-// links other KBs hold toward this one (orphan). Without cross links both are
+// links other KBs hold toward this one (orphan), and the same for each text
+// reference ("<name>:<id>", kb_text_cross_ref): it is a cross state of the
+// cached lint (D2604; AC-3). Without cross links both are
 // empty and so is the stamp: a KB that uses none keeps its key. An unreadable
 // KB is left out (its link is no finding), except in the inbound digest, whose
 // "unknown:" value changes again when the KB recovers.
@@ -208,6 +210,19 @@ func crossStamp(k *kb.KB) string {
 		for i, t := range k.CrossTargets(uniq) {
 			if t.Mounted && t.Err == nil {
 				out = append(out, fmt.Sprintf("%s\x00%s\x00%t", k.Mounts().Canonical(uniq[i].KB), uniq[i].ID, t.Exists))
+			}
+		}
+	}
+	if refs, err := k.TextRefs(); err == nil {
+		var as []kb.CrossLink
+		for _, rs := range refs {
+			for _, r := range rs {
+				as = append(as, kb.CrossLink{KB: r.KB, ID: r.ID})
+			}
+		}
+		for i, t := range k.CrossTargets(as) {
+			if t.Mounted && t.Err == nil {
+				out = append(out, fmt.Sprintf("%s\x00%s\x00%t", k.Mounts().Canonical(as[i].KB), as[i].ID, t.Exists))
 			}
 		}
 	}
