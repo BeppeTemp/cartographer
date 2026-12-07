@@ -144,6 +144,9 @@ export function Inspector({
             // naming one before that points at nothing (axe aria-valid-attr-value).
             aria-controls={panelsRendered ? `panel-${name}` : undefined}
             className="inspector__tab"
+            // A concept that did not load has no content, links, metadata or
+            // history to show.
+            disabled={!loading && !!error}
             onClick={() => setTab(name)}
           >
             {name === "content" ? "Content" : name === "links" ? "Links" : name === "meta" ? "Metadata" : "History"}

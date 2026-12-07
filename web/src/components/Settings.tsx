@@ -1489,7 +1489,7 @@ function Who({ who }: { who: Whoami }) {
       {who.admin
         ? ", administrator"
         : who.permissions.length === 0
-          ? ", with no KB on this Meridian"
+          ? ", with no KB on this server"
           : `: ${who.permissions.map((rule) => `in ${rule.kb} you ${describeRule(rule)}`).join("; ")}`}
     </span>
   );

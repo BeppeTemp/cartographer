@@ -151,8 +151,8 @@ export function describe(error: unknown): { title: string; detail: string } {
   if (error instanceof ApiError) {
     if (error.isOffline) {
       return {
-        title: "Meridian unreachable",
-        detail: "Cartographer did not answer. Check that Meridian is still running, then retry.",
+        title: "Server unreachable",
+        detail: "The Cartographer server did not answer. Check that it is still running, then retry.",
       };
     }
     if (error.isNotFound) {
@@ -166,8 +166,8 @@ export function describe(error: unknown): { title: string; detail: string } {
     }
     if (error.status >= 500) {
       return {
-        title: "Meridian error",
-        detail: "Cartographer failed to answer this request. The details are in the Meridian log.",
+        title: "Server error",
+        detail: "The Cartographer server failed to answer this request. The details are in its log.",
       };
     }
     return { title: "Request rejected", detail: error.message };
