@@ -297,8 +297,9 @@ func (g *doctorGuard) seal(m map[string]json.RawMessage) (json.RawMessage, strin
 func linkTargets(tools ToolCaller, pages []string) []string {
 	var out []string
 	for _, page := range pages {
-		res, err := tools.CallTool("graph_neighbors", map[string]any{"id": page, "direction": "out"})
+		res, err := tools.CallTool("graph_neighbors", map[string]any{"id": page, "direction": "out", "limit": 1000})
 		var g struct {
+			Truncated bool `json:"truncated"`
 			Neighbors []struct {
 				ID      string `json:"id"`
 				Missing bool   `json:"missing"`
@@ -310,6 +311,10 @@ func linkTargets(tools ToolCaller, pages []string) []string {
 		if client.DecodeResult(res.Text, &g) != nil {
 			NoteContract(tools, "graph_neighbors")
 			continue
+		}
+		if g.Truncated {
+			// Fail closed stays: a link past the cap is no target, so a patch to it is refused.
+			log.Printf("surveyor: doctor: %s links more than 1000 pages: the links past the cap are not fenced in", page)
 		}
 		for _, n := range g.Neighbors {
 			if !n.Missing {

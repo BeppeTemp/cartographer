@@ -18,19 +18,20 @@ import (
 // doctorKB is a scripted KB: kb_status answers from st, kb_review from items, and
 // log_append and concept_patch record what reached the server.
 type doctorKB struct {
-	st      doctorStatus
-	items   []doctorItem
-	log     string // the log_tail answer
-	entries []map[string]any
-	patches []map[string]any
-	calls   []string
-	failing bool // every write answers a refusal
-	repairs []map[string]any
-	maps    []map[string]any // map_update and index_patch arguments
-	pages   map[string]string
-	perPage int // kb_review items per page, 0 for one page
-	links   map[string][]string
-	writes  string // a link each concept_patch adds to the graph, as a server would
+	st       doctorStatus
+	items    []doctorItem
+	log      string // the log_tail answer
+	entries  []map[string]any
+	patches  []map[string]any
+	calls    []string
+	failing  bool // every write answers a refusal
+	repairs  []map[string]any
+	maps     []map[string]any // map_update and index_patch arguments
+	pages    map[string]string
+	perPage  int // kb_review items per page, 0 for one page
+	links    map[string][]string
+	nbrLimit any    // the limit the last graph_neighbors call carried
+	writes   string // a link each concept_patch adds to the graph, as a server would
 }
 
 func (k *doctorKB) ListTools() ([]client.ToolInfo, error) {
@@ -74,6 +75,7 @@ func (k *doctorKB) CallTool(name string, args any) (client.ToolOutput, error) {
 			return client.ToolOutput{Text: text}, nil
 		}
 	case "graph_neighbors":
+		k.nbrLimit = m["limit"]
 		var out []map[string]any
 		for _, id := range k.links[fmt.Sprint(m["id"])] {
 			out = append(out, map[string]any{"id": id})
@@ -727,5 +729,17 @@ func TestBudgetEntryCarriesNoMarker(t *testing.T) {
 	e := b.entry("kb-a", "error", "stopped: kb-kb-doctor-doctor")
 	if strings.Contains(e, doctorMarker) {
 		t.Errorf("entry %q", e)
+	}
+}
+
+// The link read that fences a patch asks for the largest neighbor list, so a page with
+// more than the server's default keeps its fence (#2645).
+func TestLinkTargetsAsksForTheMaximumNeighborLimit(t *testing.T) {
+	k := &doctorKB{links: map[string][]string{"j/entry": {"live/page"}}}
+	if got := linkTargets(k, []string{"j/entry"}); len(got) != 1 || got[0] != "live/page" {
+		t.Fatalf("targets %v", got)
+	}
+	if k.nbrLimit != float64(1000) {
+		t.Fatalf("limit %v, want 1000", k.nbrLimit)
 	}
 }
