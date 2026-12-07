@@ -97,6 +97,9 @@ see, or an internal route), `405` `method_not_allowed`, `429` `too_many_streams`
 - `api_contract_test.go` checks the table and the document against each other in both directions,
   and that the live body of every stable route fits its schema.
 - A stable route must declare a typed response (`apitypes_test.go` fails on one without it).
+- `TestAPIContract_StableFieldsArePinned` pins the field keys and JSON types of every stable route in
+  `internal/mcpserver/testdata/api_stable_fields.txt`, derived from the same schemas: a field removed, renamed
+  or retyped fails it, and a new field fails until `-update` appends it (it never removes or changes a line).
 
 ## Changes to the stable routes
 
