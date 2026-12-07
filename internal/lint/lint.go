@@ -1060,6 +1060,7 @@ func textRefFindings(k *kb.KB, relPath, body string, emit func(Finding)) {
 			Path:     relPath,
 			Message:  fmt.Sprintf("text reference to %s:%s can be a link", name, live[i].ID),
 			OtherKBs: []string{name},
+			Fix:      &Fix{Kind: FixLinkTextRef, Field: live[i].Text, To: "[[kb:" + name + "/" + string(live[i].ID) + "]]"},
 		}))
 	}
 }

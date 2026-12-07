@@ -213,6 +213,14 @@ func TestFixableChecksCoverEveryEmittedFix(t *testing.T) {
 	seedBodyFixes(t, k)
 	seedLegacyFixes(t, k)
 	seedInvalidPages(t, k) // D356
+	// kb_text_cross_ref: a text reference to a page of a mounted sibling KB.
+	sib := kbtest.New(t)
+	sib.AuthName, k.AuthName = "kb-b", "kb-a"
+	mounts := kb.NewMounts(map[string]*kb.KB{"kb-a": k, "kb-b": sib}, []string{"kb-a", "kb-b"}, nil)
+	k.SetMounts(mounts)
+	sib.SetMounts(mounts)
+	putThroughServer(t, sib, "ops/x", "x\n")
+	putThroughServer(t, k, "ops/textref", "See kb-b:ops/x.\n")
 	sf := newFM()
 	sf.Set("type", "Note")
 	sf.Set("title", "S")

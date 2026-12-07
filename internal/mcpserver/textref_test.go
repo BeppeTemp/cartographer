@@ -131,14 +131,3 @@ func TestTextReferenceNeverRefusesAWrite(t *testing.T) {
 		t.Errorf("a write was refused for a text reference: %s", got)
 	}
 }
-
-// No repair rewrites a text reference yet: kb_repair refuses the check, so a
-// writer of kb-a learns nothing of kb-b through a repair plan.
-func TestKBRepairRefusesTextCrossRef(t *testing.T) {
-	t.Parallel()
-	a := textRefWorld(t, "present", true)
-	res, err := toolKBRepair(a).Handler(crossCallers()["a-only"], json.RawMessage(`{"check":"kb_text_cross_ref"}`))
-	if err != nil || !res.IsError {
-		t.Fatalf("kb_repair accepted the check: %v %+v", err, res)
-	}
-}
