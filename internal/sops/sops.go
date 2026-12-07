@@ -88,6 +88,24 @@ func inputTypeFor(relativePath string) (string, error) {
 	return "", newError(nil, nil, "%s: only .yaml, .yml and .json secret files are supported", relativePath)
 }
 
+// readCapped reads a secret file, refusing one larger than
+// maxDeclaredFileSize.
+func readCapped(path, relativePath string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, newError(nil, err, "cannot read %s", relativePath)
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxDeclaredFileSize+1))
+	if err != nil {
+		return nil, newError(nil, err, "cannot read %s", relativePath)
+	}
+	if len(raw) > maxDeclaredFileSize {
+		return nil, newError(nil, nil, "%s is too large to be a secret file", relativePath)
+	}
+	return raw, nil
+}
+
 // readAgeOnly reads relativePath once and refuses a file that names a master key
 // other than age. It returns the bytes it checked and the sops input type: sops
 // must be given those bytes, not the path, or a concurrent change of the file
@@ -96,17 +114,8 @@ func readAgeOnly(kbRoot, relativePath string) (raw []byte, inputType string, err
 	if inputType, err = inputTypeFor(relativePath); err != nil {
 		return nil, "", err
 	}
-	f, err := os.Open(filepath.Join(kbRoot, relativePath))
-	if err != nil {
-		return nil, "", newError(nil, err, "cannot read %s", relativePath)
-	}
-	defer f.Close()
-	raw, err = io.ReadAll(io.LimitReader(f, maxDeclaredFileSize+1))
-	if err != nil {
-		return nil, "", newError(nil, err, "cannot read %s", relativePath)
-	}
-	if len(raw) > maxDeclaredFileSize {
-		return nil, "", newError(nil, nil, "%s is too large to be a secret file", relativePath)
+	if raw, err = readCapped(filepath.Join(kbRoot, relativePath), relativePath); err != nil {
+		return nil, "", err
 	}
 	root, err := yamlDocument(raw)
 	if err != nil {
@@ -292,9 +301,9 @@ func Set(kbRoot, relativePath, pointer, value string, env ...string) error {
 		return err
 	}
 	original := filepath.Join(kbRoot, relativePath)
-	raw, err := os.ReadFile(original)
+	raw, err := readCapped(original, relativePath)
 	if err != nil {
-		return newError(nil, err, "cannot read %s", relativePath)
+		return err
 	}
 	originalNode, err := yamlDocument(raw)
 	if err != nil {

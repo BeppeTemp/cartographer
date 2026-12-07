@@ -1,8 +1,10 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -781,5 +783,36 @@ func TestAuthDoesNotCompareCredentialsWithEquality(t *testing.T) {
 	i := strings.Index(s, "func (ts *TokenStore) lookupEntry(")
 	if i < 0 || !strings.Contains(s[i:i+800], "subtle.ConstantTimeCompare") {
 		t.Fatal("lookupEntry must compare digests with crypto/subtle")
+	}
+}
+
+// A token renewed by a reload that expires again is reported again: the
+// once-per-token log is keyed by the expiry, not only by the id.
+func TestExpiredTokenIsLoggedAgainAfterRenewal(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	mk := func(exp time.Time) []ScopedToken {
+		return []ScopedToken{{Token: "tok-renew", Policy: Policy{Admin: true}, ExpiresAt: exp}}
+	}
+	ts := NewScopedTokenStore(mk(now.Add(-time.Hour)))
+	ts.now = func() time.Time { return now }
+	ts.lookup("tok-renew")
+	ts.lookup("tok-renew")
+	if n := strings.Count(buf.String(), "expired"); n != 1 {
+		t.Fatalf("first expiry logged %d times, want 1", n)
+	}
+	if err := ts.ReplaceAll(mk(now.Add(time.Hour)), nil); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(2 * time.Hour)
+	ts.now = func() time.Time { return later }
+	if err := ts.ReplaceAll(mk(now.Add(time.Hour)), nil); err != nil {
+		t.Fatal(err)
+	}
+	ts.lookup("tok-renew")
+	if n := strings.Count(buf.String(), "expired"); n != 2 {
+		t.Fatalf("renewed token's expiry logged %d times in all, want 2", n)
 	}
 }
