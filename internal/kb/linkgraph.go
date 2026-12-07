@@ -3,6 +3,7 @@ package kb
 import (
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/BeppeTemp/cartographer/internal/graphalgo"
 	"github.com/BeppeTemp/cartographer/internal/okf"
@@ -44,15 +45,37 @@ type LinkGraph struct {
 	Index  map[okf.ConceptID]int
 	Facets []NodeFacets
 	Graph  *graphalgo.Graph
-	// EdgeWeights is parallel to Graph.Out: EdgeWeights[u][k] weighs the edge
-	// u → Graph.Out[u][k] (D317). An edge written by a line that at least
-	// boilerplateThreshold of the projected concepts carry — a template's
-	// boilerplate — weighs 1/N; every other edge weighs 1.
-	EdgeWeights [][]float64
+	// weights is EdgeWeights, computed on its first call: only the community
+	// detection of the Atlas reads it, and a search's related block or a
+	// graph tool would pay for it on every call otherwise.
+	weights     [][]float64
+	weightsOnce sync.Once
+	view        *graphView
 	// Links is the unprojected graph of the same view — every concept, links
 	// to missing targets and self-links kept — so a caller needing both reads
 	// the files once.
 	Links Links
+}
+
+// EdgeWeights is parallel to Graph.Out: EdgeWeights()[u][k] weighs the edge
+// u → Graph.Out[u][k] (D317). An edge written by a line that at least
+// boilerplateThreshold of the projected concepts carry — a template's
+// boilerplate — weighs 1/N; every other edge weighs 1.
+func (lg *LinkGraph) EdgeWeights() [][]float64 {
+	lg.weightsOnce.Do(func() {
+		view, ids, g := lg.view, lg.IDs, lg.Graph
+		// Counted over the projected concepts only: a count that included hidden
+		// ones would disclose them through the communities (D226).
+		counts := linkLineCounts(ids, func(id okf.ConceptID) map[okf.ConceptID][]string { return view.linkLines[id] })
+		lg.weights = make([][]float64, len(ids))
+		for i, id := range ids {
+			lg.weights[i] = make([]float64, len(g.Out[i]))
+			for k, j := range g.Out[i] {
+				lg.weights[i][k] = linkEdgeWeight(view.linkLines[id][ids[j]], counts)
+			}
+		}
+	})
+	return lg.weights
 }
 
 // LinkGraph projects the current cached view (D241) onto the concepts include
@@ -93,8 +116,19 @@ func (kb *KB) LinkGraphOfLastView(include func(id string) bool) (*LinkGraph, boo
 	return linkGraphOf(view, include), true
 }
 
-// linkGraphOf is LinkGraph over a view the caller already holds.
+// linkGraphOf is LinkGraph over a view the caller already holds. The view is
+// immutable, so the projection of the whole of it (include nil, what every
+// admin and whole-KB caller asks for) is built once per view and shared:
+// callers only read a LinkGraph.
 func linkGraphOf(view *graphView, include func(id string) bool) *LinkGraph {
+	if include != nil {
+		return projectLinkGraph(view, include)
+	}
+	view.wholeOnce.Do(func() { view.whole = projectLinkGraph(view, nil) })
+	return view.whole
+}
+
+func projectLinkGraph(view *graphView, include func(id string) bool) *LinkGraph {
 	ids := make([]okf.ConceptID, 0, len(view.exists))
 	for id := range view.exists {
 		if include == nil || include(string(id)) {
@@ -106,6 +140,7 @@ func linkGraphOf(view *graphView, include func(id string) bool) *LinkGraph {
 		IDs:    ids,
 		Index:  make(map[okf.ConceptID]int, len(ids)),
 		Facets: make([]NodeFacets, len(ids)),
+		view:   view,
 		Links:  Links{Out: view.adj.out, In: view.adj.in, Exists: view.exists, Bytes: view.bytes},
 	}
 	for i, id := range ids {
@@ -129,16 +164,6 @@ func linkGraphOf(view *graphView, include func(id string) bool) *LinkGraph {
 		sort.Ints(g.In[i])
 	}
 	lg.Graph = g
-	// Counted over the projected concepts only: a count that included hidden
-	// ones would disclose them through the communities (D226).
-	counts := linkLineCounts(ids, func(id okf.ConceptID) map[okf.ConceptID][]string { return view.linkLines[id] })
-	lg.EdgeWeights = make([][]float64, len(ids))
-	for i, id := range ids {
-		lg.EdgeWeights[i] = make([]float64, len(g.Out[i]))
-		for k, j := range g.Out[i] {
-			lg.EdgeWeights[i][k] = linkEdgeWeight(view.linkLines[id][ids[j]], counts)
-		}
-	}
 	return lg
 }
 

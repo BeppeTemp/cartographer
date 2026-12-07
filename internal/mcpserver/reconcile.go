@@ -198,8 +198,16 @@ func (r *searchReconciler) reconcileLocked(applySQL bool) (stats ReconcileStats,
 	if sigErr != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: search index: asset signatures: %v\n", sigErr)
 	}
+	// The persisted hashes are read on the first concept that needs one: a
+	// search with nothing changed on disk reads none of them.
 	var persisted map[string]string
-	if r.sql != nil && applySQL && (len(changes) > 0 || sigErr == nil) {
+	persistedLoaded := false
+	loadPersisted := func() {
+		persistedLoaded = true
+		if r.sql == nil || !applySQL || (len(changes) == 0 && sigErr != nil) {
+			return
+		}
+		var err error
 		if persisted, err = r.sql.AllHashes(); err != nil {
 			fmt.Fprintf(os.Stderr, "cartographer: search index: read SQLite hashes: %v\n", err)
 			persisted = nil
@@ -230,6 +238,9 @@ func (r *searchReconciler) reconcileLocked(applySQL bool) (stats ReconcileStats,
 			return
 		}
 		hash := assetContentHash(contentHash, sig)
+		if !persistedLoaded {
+			loadPersisted()
+		}
 		// A racy signature proves nothing: the same stats may front new bytes,
 		// so the persisted hash cannot vouch for the row.
 		if h, ok := persisted[string(id)]; ok && h == hash && !strings.HasSuffix(sig, "~") {

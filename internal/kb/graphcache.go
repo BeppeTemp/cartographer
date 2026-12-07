@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/okf"
@@ -284,6 +285,9 @@ type graphView struct {
 	crossByTarget map[string]map[okf.ConceptID][]okf.ConceptID
 	// textRefs is each id's text references, merged like cross.
 	textRefs map[okf.ConceptID][]TextRef
+	// whole memoises the projection of the whole view (linkGraphOf, include nil).
+	whole     *LinkGraph
+	wholeOnce sync.Once
 }
 
 type graphCache struct {
