@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -428,5 +429,52 @@ func TestStatusResolvesKBDeclaredPathDefault(t *testing.T) {
 	got := snapshotArtifactsBound(held, cfg, approvalCheckOptions(cfg, configurator.ProviderClaudeCode, src, pm))
 	if len(got) != 1 || len(got[0].ResolutionChanges) != 1 || !strings.Contains(got[0].ResolutionChanges[0], d1+" -> "+d2) {
 		t.Fatalf("moved default: %+v, want path:tool %s -> %s", got, d1, d2)
+	}
+}
+
+// The approval line names the real command of each artifact waiting for one,
+// not the template with its three placeholders.
+func TestApproveCommands_NameTheRealCommand(t *testing.T) {
+	p := providerStatus{
+		Added: []statusArtifact{
+			{Kind: "hook", Name: "greet", Source: "kb:kb-a"},
+			{Kind: "skill", Name: "ok", Source: "kb:kb-a", Signed: true},
+			{Kind: "mcp", Name: "tools", Source: "kb:kb-b"},
+		},
+		Updated: []statusArtifact{
+			{Kind: "hook", Name: "greet", Source: "kb:kb-a"},
+			{Kind: "agent", Name: "x", Source: "plugin:demo"},
+			{Kind: "hook", Name: "held", Source: "kb:kb-c", Trust: "approval_stale", Approve: "cartographer approve hook held --kb kb-c"},
+		},
+	}
+	want := []string{
+		"cartographer approve hook greet --kb kb-a",
+		"cartographer approve mcp tools --kb kb-b",
+		"cartographer plugin approve demo",
+		"cartographer approve hook held --kb kb-c",
+	}
+	if got := approveCommands(p); !slices.Equal(got, want) {
+		t.Errorf("approveCommands = %q, want %q", got, want)
+	}
+}
+
+// A name comes from a KB: one a shell would read is never put in a command to
+// paste. The artifact is described instead.
+func TestApproveCommands_AShellNameGetsNoCommand(t *testing.T) {
+	p := providerStatus{Added: []statusArtifact{
+		{Kind: "hook", Name: "x; touch pwned", Source: "kb:kb-a"},
+		{Kind: "hook", Name: "$(id)", Source: "kb:kb-a"},
+		{Kind: "hook", Name: "ok", Source: "kb:kb-a;x"},
+		{Kind: "hook", Name: "a b", Source: "kb:kb-a", Approve: "cartographer approve hook a b --kb kb-a"},
+		{Kind: "agent", Name: "p", Source: "plugin:de mo"},
+	}}
+	got := approveCommands(p)
+	if len(got) != 5 {
+		t.Fatalf("approveCommands = %q, want one description each", got)
+	}
+	for _, line := range got {
+		if strings.HasPrefix(line, "cartographer ") || !strings.Contains(line, "no command is printed") {
+			t.Errorf("line %q must describe the artifact, not give a command", line)
+		}
 	}
 }

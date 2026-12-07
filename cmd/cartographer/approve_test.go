@@ -367,3 +367,18 @@ func TestCmdApprove_MCPReapprovalShowsAMovedSecretTarget(t *testing.T) {
 		t.Errorf("a moved target must be reported:\n%s", out)
 	}
 }
+
+// A client config that does not load is described as status and sync describe
+// it (move it aside, never delete it), not by the raw parser error alone.
+func TestCmdApprove_ABrokenClientConfigIsDescribed(t *testing.T) {
+	dir := t.TempDir()
+	setHome(t, dir)
+	if err := os.WriteFile(clientconfig.Path(dir), []byte("providers: [unclosed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var code int
+	errOut := withStderr(t, func() { code = cmdApprove([]string{"hook", "greet", "--kb", "kb-a"}) })
+	if code != 2 || !strings.Contains(errOut, "cannot be read") || !strings.Contains(errOut, "move") {
+		t.Errorf("code=%d stderr=%q, want the described config error", code, errOut)
+	}
+}

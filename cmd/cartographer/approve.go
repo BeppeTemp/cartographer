@@ -90,7 +90,7 @@ func cmdApprove(args []string) int {
 	}
 	cfg, err := clientconfig.Load(dir)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
+		fmt.Fprintln(os.Stderr, "Error:", describeClientConfigError(dir, err))
 		return 2
 	}
 	if revoke {
@@ -456,7 +456,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 	}
 	cfg, err := clientconfig.Load(dir)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
+		fmt.Fprintln(os.Stderr, "Error:", describeClientConfigError(dir, err))
 		return 2, false
 	}
 	m, err := approveManifest(cfg, kbName)

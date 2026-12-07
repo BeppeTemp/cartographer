@@ -123,8 +123,8 @@ func cmdServiceSyncTimer(args []string) int {
 		if code := noExtraArgs(fs, rest); code != 0 {
 			return code
 		}
-		if *interval <= 0 {
-			fmt.Fprintln(os.Stderr, "Error: --interval must be positive")
+		if err := service.CheckSyncInterval(*interval); err != nil {
+			fmt.Fprintln(os.Stderr, "Error: --interval:", strings.TrimPrefix(err.Error(), "service: "))
 			return exitStatusError
 		}
 		if err := syncTimerInstallFn(*interval); err != nil {
