@@ -171,26 +171,34 @@ func (k *KB) pushWorkerLoop() {
 // doAsyncPush performs the actual SyncOut call under k.WithGitLock (the same
 // lock gitWrap holds for SyncIn/handler/CommitOp, guaranteeing serialization
 // with writes without any new lock on the git path). Errors are non-fatal:
-// a *gitx.RebaseConflictError is routed to k.OnPushConflict if set (mcpserver
+// a *gitx.RebaseConflictError is routed to k.OnPushConflict if set, still under
+// the lock (the handler writes conflicts.json and the degraded markers) (mcpserver
 // wires this to the same conflict-registry/degraded handling used for
 // synchronous pushes — see tools.go); any other error, and a conflict with no
 // OnPushConflict set, is just logged to stderr.
 func (k *KB) doAsyncPush() {
 	var syncErr error
+	var handled bool
 	_ = k.WithGitLock(func() error { //nolint:errcheck // inner func always returns nil
 		syncErr = k.SyncOut()
+		// The conflict handler read-modify-writes conflicts.json and marks the
+		// pages degraded in the tree: the same work the inline push and the
+		// read refresh do under the lock. Run after the lock was released, it
+		// raced a write's patch, was swept into that write's commit or erased
+		// by its discard.
+		var rce *gitx.RebaseConflictError
+		if errors.As(syncErr, &rce) && k.OnPushConflict != nil {
+			k.OnPushConflict(rce)
+			handled = true
+		}
 		return nil
 	})
-	if syncErr == nil {
+	if syncErr == nil || handled {
 		return
 	}
 
 	var rce *gitx.RebaseConflictError
 	if errors.As(syncErr, &rce) {
-		if k.OnPushConflict != nil {
-			k.OnPushConflict(rce)
-			return
-		}
 		fmt.Fprintf(os.Stderr, "cartographer: git conflict during async push: %v\n", syncErr)
 		return
 	}
