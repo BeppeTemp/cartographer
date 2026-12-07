@@ -6347,3 +6347,35 @@ func TestNoToolNameContainsTheConnectorSeparator(t *testing.T) {
 		}
 	}
 }
+
+func TestServer_ConceptList_LimitIsClamped(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	dir := filepath.Join(k.DataRoot(), "bulk")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxConceptListLimit+5; i++ {
+		body := fmt.Sprintf("---\ntype: Entity\ntitle: N%d\n---\nx\n", i)
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("n%04d.md", i)), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := New("0.3.0-m3")
+	RegisterKBTools(s, k, Deps{})
+	resps := runMCPSequence(t, s, []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"concept_list","arguments":{"limit":1000000}}}`,
+	})
+	tr := decodeToolResult(t, resps[1])
+	var lr struct {
+		Count     int  `json:"count"`
+		Truncated bool `json:"truncated"`
+	}
+	if err := json.Unmarshal([]byte(tr.Content[0].Text), &lr); err != nil {
+		t.Fatal(err)
+	}
+	if lr.Count != maxConceptListLimit || !lr.Truncated {
+		t.Fatalf("count=%d truncated=%v, want %d truncated", lr.Count, lr.Truncated, maxConceptListLimit)
+	}
+}
