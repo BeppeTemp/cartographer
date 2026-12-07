@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -18,10 +19,12 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/configurator"
+	"github.com/BeppeTemp/cartographer/internal/jsonorder"
 	"github.com/BeppeTemp/cartographer/internal/mcpprobe"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
+	"github.com/BeppeTemp/cartographer/internal/safewrite"
 	"github.com/BeppeTemp/cartographer/internal/service"
 )
 
@@ -882,6 +885,7 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 		p.KBCounts = countBySource(lock)
 		p.Diverged = snapshotDiverged(append(provisioning.VerifyManaged(lock, configurator.Provider(p.Name), provisioning.LockBaseDir(lock, dir)), wsDiverged...))
 		p.Diverged = append(p.Diverged, snapshotStaleBridge(cfg, p.Name, dir, routedPath)...)
+		p.Diverged = append(p.Diverged, snapshotMissingMCP(cfg, p.Name, dir, routedPath, withRetainedKBs(s.KBs, cfg.HeldKBs))...)
 		for _, sp := range provProjections[p.Name] {
 			p.PromptFileIssues = append(p.PromptFileIssues, provisioning.AgentPromptFileIssues(manifests[projectionKey(sp)], provisioning.ApplyOptions{
 				Provider: configurator.Provider(sp.Provider), BaseDir: sp.BaseDir, Scope: sp.Scope,
@@ -1081,6 +1085,66 @@ func snapshotStaleBridge(cfg *clientconfig.Config, provider, dir, routedPath str
 		out = append(out, statusArtifact{Kind: "mcp", Name: st.Name, Path: st.Path, Trust: provisioning.DriftModified, Detail: detail})
 	}
 	return out
+}
+
+// snapshotMissingMCP reports the provider's Cartographer MCP entry when a file
+// sync writes it to no longer holds it (removed by hand, or a write the client
+// raced away): the entry is not in the lockfile, so VerifyManaged cannot see
+// it. Only the routed endpoint's single entry named after the server is judged:
+// per-KB entries (no routed endpoint) and a provider bound to no mounted KB,
+// which sync leaves without an entry, are not. A file that is not JSON or is
+// behind a symlink is skipped, as sync would refuse it (D148). Read-only.
+func snapshotMissingMCP(cfg *clientconfig.Config, provider, dir, routedPath string, mounted []string) []statusArtifact {
+	d, ok := configurator.Lookup(configurator.Provider(provider))
+	if !ok || routedPath == "" || skipsMCPEntry(provider) || (d.MCPConfigPath == "" && d.MCPConfigGlob == "") {
+		return nil
+	}
+	if bound, explicit := cfg.BoundKBs(provider); explicit && !cfg.UsesBridge(provider, routedPath) &&
+		(len(bound) == 0 || (len(mounted) > 0 && len(routedBinding(mounted, bound)) == 0)) {
+		return nil
+	}
+	claudeDirs, _ := claudeConfigDirs(dir, cfg)
+	var out []statusArtifact
+	for _, base := range providerBaseDirs(provider, dir, claudeDirs) {
+		for _, fp := range d.MCPFiles(base) {
+			if safewrite.CheckPath(base, fp) != nil {
+				continue
+			}
+			data, err := os.ReadFile(fp)
+			if err != nil && !os.IsNotExist(err) {
+				continue
+			}
+			if err == nil && mcpEntryPresent(d, data, cfg.ServerName) {
+				continue
+			}
+			if err == nil && d.MCPFormat != configurator.FormatTOMLBlock && !json.Valid(data) {
+				continue
+			}
+			why := "the MCP entry is not in this file"
+			if err != nil {
+				why = "the file does not exist"
+			}
+			out = append(out, statusArtifact{Kind: "mcp", Name: cfg.ServerName, Path: fp, Trust: provisioning.DriftMissing,
+				Detail: why + ": run `cartographer sync` to write it"})
+		}
+	}
+	return out
+}
+
+// mcpEntryPresent reports whether a provider's config file declares the server
+// entry name, in either format; unparsable content counts as absent.
+func mcpEntryPresent(d configurator.Descriptor, data []byte, name string) bool {
+	if d.MCPFormat == configurator.FormatTOMLBlock {
+		_, found := configurator.CodexMCPTable(string(data), name)
+		return found
+	}
+	body, _ := jsonorder.StripBOM(data)
+	var root map[string]any
+	if json.Unmarshal(body, &root) != nil {
+		return false
+	}
+	_, found := configurator.MCPServerEntry(root, d.Provider, name)
+	return found
 }
 
 // snapshotDiverged renders the healable on-disk findings (D139). "unknown"

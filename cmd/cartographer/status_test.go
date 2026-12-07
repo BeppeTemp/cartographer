@@ -841,6 +841,188 @@ func TestStatus_StaleBridgeEntryIsDrift(t *testing.T) {
 	}
 }
 
+// The MCP entry removed from the client's config is drift though the manifest
+// and the lockfile agree (#2664): status names it, in text and JSON, and
+// writes nothing.
+func TestStatus_MissingMCPEntryIsDrift(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	cfg := &clientconfig.Config{ServerName: "cartographer", ServerURL: "https://cartographer.example/mcp", ServerRoutedPath: "/mcp/routed", ServerMountMode: "routed", Agents: []string{"claude"}}
+	if err := clientconfig.Save(home, cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	served := contract.Manifest{Revision: "rev1"}
+	lock := provisioning.Lock{Provider: "claude", AppliedRevision: provisioning.FilterForProvider(served, configurator.ProviderClaudeCode).Revision}
+	if err := provisioning.WriteLockFile(lockFilePath(home), provisioning.LockFile{Providers: map[string]provisioning.Lock{"claude": lock}}); err != nil {
+		t.Fatalf("write lockfile: %v", err)
+	}
+	oldVersion, oldHealth, oldManifest, oldService := version, statusHealthFn, statusManifestsFn, statusServiceFn
+	version = "v1.0.0"
+	statusHealthFn = func(*clientconfig.Config) (*client.Health, error) {
+		return &client.Health{Version: "v1.0.0", MountMode: "routed", RoutedPath: "/mcp/routed"}, nil
+	}
+	statusManifestsFn = func(_ *clientconfig.Config, ps []syncProjection) (map[string]contract.Manifest, map[string]contract.Relations, error) {
+		return uniformManifests(served, projectionProviders(ps)), nil, nil
+	}
+	statusServiceFn = func() (service.Status, error) { return service.Status{}, nil }
+	t.Cleanup(func() {
+		version, statusHealthFn, statusManifestsFn, statusServiceFn = oldVersion, oldHealth, oldManifest, oldService
+	})
+
+	path := filepath.Join(home, ".claude.json")
+	present := `{"mcpServers":{"cartographer":{"type":"http","url":"https://cartographer.example/mcp/routed"}}}`
+	if err := os.WriteFile(path, []byte(present), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code := -1
+	if out := withStdout(t, func() { code = cmdStatus(nil) }); code != 0 {
+		t.Fatalf("cmdStatus with the entry present = %d, want 0: %s", code, out)
+	}
+
+	gone := `{"mcpServers":{"other":{"type":"http","url":"https://other.example/mcp"}}}`
+	if err := os.WriteFile(path, []byte(gone), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := withStdout(t, func() { code = cmdStatus(nil) })
+	if code != 1 {
+		t.Errorf("cmdStatus with the entry missing = %d, want 1", code)
+	}
+	for _, want := range []string{"diverged on disk (missing): mcp/cartographer", "cartographer sync"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output = %q, want %q", out, want)
+		}
+	}
+	js := withStdout(t, func() { code = cmdStatus([]string{"--output", "json"}) })
+	if code != 1 || !strings.Contains(js, `"state":"drift"`) || !strings.Contains(js, `"kind":"mcp","name":"cartographer"`) || !strings.Contains(js, `"trust":"missing"`) {
+		t.Errorf("json (code %d) = %s", code, js)
+	}
+	if got, _ := os.ReadFile(path); string(got) != gone {
+		t.Errorf("status rewrote the client config: %s", got)
+	}
+}
+
+// missingMCPStatus runs status for one provider with its client config file
+// holding body (a nil body leaves the file absent) and returns the exit code,
+// the text and the JSON. mutate edits the client config; routed is the
+// server's routed path ("" is a per-KB server); kbs the mounted KBs.
+func strPtr(s string) *string { return &s }
+
+func missingMCPStatus(t *testing.T, provider, file string, body *string, routed string, kbs []string, mutate func(*clientconfig.Config, string)) (int, string, string) {
+	t.Helper()
+	home := t.TempDir()
+	setHome(t, home)
+	cfg := &clientconfig.Config{ServerName: "cartographer", ServerURL: "https://cartographer.example/mcp", ServerRoutedPath: routed, Agents: []string{provider}}
+	if routed != "" {
+		cfg.ServerMountMode = "routed"
+	}
+	if mutate != nil {
+		mutate(cfg, home)
+	}
+	if err := clientconfig.Save(home, cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	served := contract.Manifest{Revision: "rev1"}
+	lock := provisioning.Lock{Provider: provider, AppliedRevision: provisioning.FilterForProvider(served, configurator.Provider(provider)).Revision}
+	if err := provisioning.WriteLockFile(lockFilePath(home), provisioning.LockFile{Providers: map[string]provisioning.Lock{provider: lock}}); err != nil {
+		t.Fatalf("write lockfile: %v", err)
+	}
+	stubBridgeCommand(t)
+	if body != nil {
+		path := filepath.Join(home, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(*body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldVersion, oldHealth, oldManifest, oldService := version, statusHealthFn, statusManifestsFn, statusServiceFn
+	version = "v1.0.0"
+	statusHealthFn = func(*clientconfig.Config) (*client.Health, error) {
+		h := &client.Health{Version: "v1.0.0"}
+		if routed != "" {
+			h.MountMode, h.RoutedPath = "routed", routed
+		}
+		if kbs != nil {
+			list := []client.HealthKB{}
+			for _, k := range kbs {
+				list = append(list, client.HealthKB{Name: k})
+			}
+			h.KBs = &list
+		}
+		return h, nil
+	}
+	statusManifestsFn = func(_ *clientconfig.Config, ps []syncProjection) (map[string]contract.Manifest, map[string]contract.Relations, error) {
+		return uniformManifests(served, projectionProviders(ps)), nil, nil
+	}
+	statusServiceFn = func() (service.Status, error) { return service.Status{}, nil }
+	t.Cleanup(func() {
+		version, statusHealthFn, statusManifestsFn, statusServiceFn = oldVersion, oldHealth, oldManifest, oldService
+	})
+	var code int
+	text := withStdout(t, func() { code = cmdStatus(nil) })
+	js := withStdout(t, func() { cmdStatus([]string{"--output", "json"}) })
+	return code, text, js
+}
+
+// Each exemption of snapshotMissingMCP leaves the client in sync (#2664), and
+// the Codex TOML entry is judged like the JSON one.
+func TestStatus_MissingMCPEntryExemptions(t *testing.T) {
+	const noEntry = `{"mcpServers":{"other":{"type":"http","url":"https://other.example/mcp"}}}`
+	const bridgeEntry = `{"mcpServers":{"cartographer":{"type":"stdio","command":"/usr/local/bin/cartographer","args":["mcp","--provider","claude"]}}}`
+	jsonc := "// a comment\n" + noEntry
+	tomlWith := "[mcp_servers.cartographer]\nurl = \"https://cartographer.example/mcp/routed\"\n"
+	tomlWithout := "[mcp_servers.other]\nurl = \"https://other.example/mcp\"\n"
+	cases := []struct {
+		name, provider, file string
+		body                 *string
+		routed               string
+		kbs                  []string
+		mutate               func(*clientconfig.Config, string)
+		missing              bool
+	}{
+		{"routed entry absent", "claude", ".claude.json", strPtr(noEntry), "/mcp/routed", nil, nil, true},
+		{"config file absent", "claude", ".claude.json", nil, "/mcp/routed", nil, nil, true},
+		{"per-KB server", "claude", ".claude.json", strPtr(noEntry), "", []string{"kb-a", "kb-b"}, nil, false},
+		{"bound to no mounted KB", "claude", ".claude.json", strPtr(noEntry), "/mcp/routed", []string{"kb-a"}, func(c *clientconfig.Config, _ string) { _ = c.Bind("claude", "gone-kb") }, false},
+		{"bound to a mounted KB", "claude", ".claude.json", strPtr(noEntry), "/mcp/routed", []string{"kb-a"}, func(c *clientconfig.Config, _ string) { _ = c.Bind("claude", "kb-a") }, true},
+		{"bridge provider keeps its entry", "claude", ".claude.json", strPtr(noEntry), "/mcp/routed", []string{"kb-a"}, func(c *clientconfig.Config, _ string) { _ = c.BindWorkspace("claude", t.TempDir(), []string{"kb-a"}) }, true},
+		{"bridge entry present", "claude", ".claude.json", strPtr(bridgeEntry), "/mcp/routed", []string{"kb-a"}, func(c *clientconfig.Config, _ string) { _ = c.BindWorkspace("claude", t.TempDir(), []string{"kb-a"}) }, false},
+		{"unparsable file", "claude", ".claude.json", strPtr("{not json"), "/mcp/routed", nil, nil, false},
+		{"JSONC file", "claude", ".claude.json", strPtr(jsonc), "/mcp/routed", nil, nil, false},
+		{"codex table present", "codex", ".codex/config.toml", strPtr(tomlWith), "/mcp/routed", nil, nil, false},
+		{"codex table absent", "codex", ".codex/config.toml", strPtr(tomlWithout), "/mcp/routed", nil, nil, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, text, js := missingMCPStatus(t, tc.provider, tc.file, tc.body, tc.routed, tc.kbs, tc.mutate)
+			if got := strings.Contains(text, "(missing): mcp/cartographer") && strings.Contains(js, `"trust":"missing"`); got != tc.missing {
+				t.Errorf("missing = %v, want %v\n%s\n%s", got, tc.missing, text, js)
+			}
+		})
+	}
+}
+
+func TestStatus_MissingMCPEntrySymlinkedFileIsSkipped(t *testing.T) {
+	body := `{"mcpServers":{}}`
+	_, text, _ := missingMCPStatus(t, "claude", "target.json", &body, "/mcp/routed", nil, func(_ *clientconfig.Config, home string) {
+		// the link is made before the file exists, then the target is written by the helper
+		if err := os.Symlink(filepath.Join(home, "target.json"), filepath.Join(home, ".claude.json")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	})
+	if strings.Contains(text, "(missing)") {
+		t.Errorf("a symlinked config was judged: %s", text)
+	}
+}
+
+func TestStatus_MissingMCPEntryAbsentFileSaysSo(t *testing.T) {
+	_, text, _ := missingMCPStatus(t, "claude", ".claude.json", nil, "/mcp/routed", nil, nil)
+	if !strings.Contains(text, "the file does not exist") {
+		t.Errorf("output = %s", text)
+	}
+}
+
 // /health answers but the manifest pull then fails: the table said nothing at
 // all and the JSON called it "could not reach". Each cause now has its own
 // code, the message names the failure and the exit code stays 2.

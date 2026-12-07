@@ -726,6 +726,11 @@ not the `cartographer` that `sync` would find on `PATH` now (the binary was move
 `connect`, as after trying a release candidate from `$HOME/.local/bin`): `status` exits `1` and `sync`
 or `upgrade-repair` rewrites it. An entry that is not the bridge (an HTTP entry, or one written by hand
 under the same name with other arguments) is not judged.
+A client config that no longer holds the server's entry (removed by hand, or a write the client raced
+away) is listed as `diverged on disk (missing): mcp/<server>` (JSON `diverged[]`, `kind` `mcp`, `trust`
+`missing`, `detail` naming `cartographer sync`): `status` exits `1`, writes nothing, and `sync` writes the
+entry again. Only the routed endpoint's single entry is judged: per-KB entries, and a provider bound to
+no mounted KB (which has none), are not.
 
 ### `cartographer sync`
 
