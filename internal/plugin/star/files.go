@@ -41,6 +41,12 @@ type filesState struct {
 	cc       *starcore.CallCtx
 	host     Host
 	readOnly bool
+
+	// stateCache holds stateDirs per (home, homeReal): a glob denies every file
+	// it visits, and rebuilding the list each time made a "**" glob over a
+	// large tree hit the tool timeout. builds counts the rebuilds for the test.
+	stateCache map[[2]string][][]string
+	builds     int
 }
 
 func filesModule() *starlarkstruct.Module {
@@ -186,6 +192,20 @@ func deniedComponent(seg string) bool {
 // a cache lives (the server config, the update cache and the plugin store) and
 // the cron backend's state directory, below home, lowercased.
 func (s *filesState) stateDirs(home, homeReal string) [][]string {
+	key := [2]string{home, homeReal}
+	if d, ok := s.stateCache[key]; ok {
+		return d
+	}
+	d := s.buildStateDirs(home, homeReal)
+	if s.stateCache == nil {
+		s.stateCache = map[[2]string][][]string{}
+	}
+	s.stateCache[key] = d
+	return d
+}
+
+func (s *filesState) buildStateDirs(home, homeReal string) [][]string {
+	s.builds++
 	bases := []string{filepath.Join(home, ".config")}
 	if s.host.ConfigDir != "" {
 		bases = append(bases, s.host.ConfigDir)

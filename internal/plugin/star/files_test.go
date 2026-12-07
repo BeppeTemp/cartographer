@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
+	"github.com/BeppeTemp/cartographer/internal/plugin/starcore"
 )
 
 // fileEnv is a temporary home with its config and cache directories.
@@ -403,5 +404,29 @@ func TestFilesDenyTheCronStateDir(t *testing.T) {
 	callErr(t, mustErr(e.run(t, `files.write("{home}/state/cartographer/new", "x")`)), Denied)
 	if _, err := os.Lstat(filepath.Join(e.home, "state", "cartographer", "new")); err == nil {
 		t.Error("written into the cron state dir")
+	}
+}
+
+// A glob denies every file it visits: the state directories are built once per
+// (home, homeReal), not once per visit (a "**" glob over a large tree timed out).
+func TestFilesDenyBuildsStateDirsOnce(t *testing.T) {
+	home := t.TempDir()
+	s := &filesState{
+		cc:   &starcore.CallCtx{LookupEnv: func(string) (string, bool) { return "", false }},
+		host: Host{Home: home, ConfigDir: filepath.Join(home, "cfg"), CacheDir: filepath.Join(home, "cache")},
+	}
+	for i := 0; i < 200; i++ {
+		if why := s.deny(home, home, []string{"docs", fmt.Sprintf("f%d.txt", i)}); why != "" {
+			t.Fatalf("a plain file is denied: %s", why)
+		}
+	}
+	if s.builds != 1 {
+		t.Errorf("state directories built %d times, want 1", s.builds)
+	}
+	if why := s.deny(home, home, []string{"cfg", "cartographer", "x"}); why == "" {
+		t.Error("the cached list no longer denies the config directory")
+	}
+	if s.builds != 1 {
+		t.Errorf("built %d times after a denial, want 1", s.builds)
 	}
 }

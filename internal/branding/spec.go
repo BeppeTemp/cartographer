@@ -3,7 +3,6 @@ package branding
 import (
 	"bytes"
 	"fmt"
-	"io"
 	"regexp"
 	"sort"
 	"strings"
@@ -138,39 +137,8 @@ func Parse(files map[string]InFile) (*Spec, []string) {
 	return s, nil
 }
 
-// decode reads strict YAML: one document, no alias, no unknown key. Aliases are
-// refused before the strict decode, as the manifest does.
-func decode(data []byte, into any) error {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	var root, second yaml.Node
-	if err := dec.Decode(&root); err != nil && err != io.EOF {
-		return err
-	}
-	if err := dec.Decode(&second); err != io.EOF {
-		return fmt.Errorf("a second YAML document is not allowed")
-	}
-	if hasAlias(&root) {
-		return fmt.Errorf("YAML aliases are not allowed")
-	}
-	strict := yaml.NewDecoder(bytes.NewReader(data))
-	strict.KnownFields(true)
-	if err := strict.Decode(into); err != nil && err != io.EOF {
-		return err
-	}
-	return nil
-}
-
-func hasAlias(n *yaml.Node) bool {
-	if n.Kind == yaml.AliasNode {
-		return true
-	}
-	for _, c := range n.Content {
-		if hasAlias(c) {
-			return true
-		}
-	}
-	return false
-}
+// decode reads strict YAML: one document, no alias, no unknown key.
+func decode(data []byte, into any) error { return DecodeStrictYAML(data, into) }
 
 func companyProblem(s string) string {
 	switch {

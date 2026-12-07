@@ -97,7 +97,20 @@ func cmdPlugin(args []string) int {
 	return pluginFail(2, "%s", pluginUsage)
 }
 
+// pluginFail prints "Error: ..." on stderr and returns code.
+//
+// An error argument may carry a remote's text (git stderr, a tree's file names):
+// it is printed through escapeText (each line escaped, real line breaks kept so
+// a multi-line git stderr stays readable), so no call site has to remember to.
 func pluginFail(code int, format string, a ...any) int {
+	a = slices.Clone(a)
+	for i, v := range a {
+		if err, ok := v.(error); ok {
+			// A continuation line is indented, so no line of a remote's text
+			// starts at column 0 where it could pass for Cartographer's own.
+			a[i] = strings.ReplaceAll(escapeText(err.Error()), "\n", "\n  | ")
+		}
+	}
 	fmt.Fprintf(os.Stderr, "Error: "+format+"\n", a...)
 	return code
 }

@@ -54,7 +54,7 @@ func pluginTest(args []string) int {
 		return pluginFail(2, "--recipe and --connector each pick the one target to test: give one of them, or neither to test every recipe and connector")
 	}
 	if fi, err := os.Stat(pos[0]); err != nil || !fi.IsDir() {
-		return pluginFail(2, "%s is not a folder", pos[0])
+		return pluginFail(2, "%s is not a folder", escapeControl(pos[0]))
 	}
 	src, err := plugin.ParseSource(pos[0])
 	if err != nil {
@@ -70,7 +70,7 @@ func pluginTest(args []string) int {
 		for _, pr := range probs {
 			fmt.Fprintln(os.Stderr, escapeControl(pr))
 		}
-		return pluginFail(2, "%s is not a valid plugin: run `cartographer plugin validate` first", pos[0])
+		return pluginFail(2, "%s is not a valid plugin: run `cartographer plugin validate` first", escapeControl(pos[0]))
 	}
 	results, err := testTargets(&p, src.Path, only, onlyConn)
 	if err != nil {
