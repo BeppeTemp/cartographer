@@ -90,6 +90,7 @@ import {
   readViewState,
   replaceView,
   viewStateToSearch,
+  type PageFilters,
   type ViewState,
 } from "./lib/viewstate";
 import {
@@ -352,7 +353,7 @@ export function App() {
     if (kbs.length === 0) return;
     if (view.kb && kbs.some((kb) => kb.name === view.kb)) return;
     if (view.kb) setKbFallback(kbs[0]!.name);
-    const next = { ...view, kb: kbs[0]!.name, scope: null, concept: null, hmap: null, dashboard: null, unfold: [] };
+    const next = { ...view, kb: kbs[0]!.name, scope: null, concept: null, hmap: null, dashboard: null, unfold: [], filters: {} };
     setView(next);
     replaceView(next);
   }, [kbs, view]);
@@ -392,7 +393,7 @@ export function App() {
   /** The page a concept was opened from, and its scroll: the inspector's ×
    *  returns there (see closeInspector). Cleared when the inspector closes; a stale entry
    *  (another KB, another concept) is ignored there, never applied. */
-  const openedFrom = useRef<{ panel: string; scroll: number; id: string; kb: string | null; dashboard: string | null } | null>(null);
+  const openedFrom = useRef<{ panel: string; scroll: number; id: string; kb: string | null; dashboard: string | null; filters: PageFilters } | null>(null);
   /** The concept the reader came back from: the page reopens its diff. */
   const [returnTo, setReturnTo] = useState<string | null>(null);
   const openFromPage = useCallback(
@@ -402,6 +403,7 @@ export function App() {
         kb: viewRef.current.kb,
         // The Work page's selected dashboard: opening a concept leaves the page, and × must come back to it.
         dashboard: panel === "work" ? viewRef.current.dashboard : null,
+        filters: viewRef.current.filters,
       };
       setReturnTo(null);
       navigateRef.current({ panel: "atlas", concept: conceptId });
@@ -416,8 +418,26 @@ export function App() {
       if (merged.kb !== current.kb) merged.unfold = [];
       // A dashboard name belongs to one KB, and to the Work page.
       if (merged.kb !== current.kb || merged.panel !== "work") merged.dashboard = null;
+      // A page's filters belong to it and to its KB; a caller returning to a page
+      // passes them back (closeInspector).
+      if (!("filters" in next) && (merged.kb !== current.kb || merged.panel !== current.panel)) merged.filters = {};
       pushView(merged);
       return merged;
+    });
+  }, []);
+  // One page filter changes (null takes it out): the URL entry is rewritten, not
+  // added, so Back leaves the page and a concept opened from it comes back to it
+  // as it was. Two changes in a row (a Clear) each read the one before.
+  const setFilters = useCallback((patch: Record<string, string | null>) => {
+    setView((current) => {
+      const filters = { ...current.filters };
+      for (const [key, value] of Object.entries(patch)) {
+        if (value) filters[key] = value;
+        else delete filters[key];
+      }
+      const next = { ...current, filters };
+      replaceView(next);
+      return next;
     });
   }, []);
   const navigateRef = useRef(navigate);
@@ -1011,7 +1031,7 @@ export function App() {
     if (from && view.panel === "atlas" && view.concept === from.id && view.kb === from.kb) {
       setSheet(null);
       setReturnTo(from.id);
-      navigate({ panel: from.panel as ViewState["panel"], concept: null, dashboard: from.panel === "work" ? from.dashboard : null });
+      navigate({ panel: from.panel as ViewState["panel"], concept: null, dashboard: from.panel === "work" ? from.dashboard : null, filters: from.filters });
       const restore = (tries: number) =>
         window.requestAnimationFrame(() => {
           // The page scrolls inside its own section, not the main element.
@@ -1262,7 +1282,7 @@ export function App() {
               onLoaded={(map) => setKBMapProbe({ map, at: Date.now() })}
               onUnavailable={() => setKBMapAvailable(false)}
               onOpenKB={(name) =>
-                navigate({ kb: name, panel: "atlas", scope: null, concept: null, artifact: null, hmap: null, unfold: [] })
+                navigate({ kb: name, panel: "atlas", scope: null, concept: null, artifact: null, hmap: null, unfold: [], filters: {} })
               }
             />
           ) : view.panel === "activity" && activeKB ? (
@@ -1273,6 +1293,8 @@ export function App() {
               components={components}
               snapshot={snapshot}
               reopen={returnTo}
+              filters={view.filters}
+              onFilters={setFilters}
               onOpen={openFromPage("activity")}
             />
           ) : view.panel === "work" && activeKB ? (
@@ -1283,6 +1305,8 @@ export function App() {
               collections={overview?.collections}
               dashboard={view.dashboard}
               onDashboard={(dashboard) => navigate({ dashboard })}
+              filters={view.filters}
+              onFilters={setFilters}
               onOpen={openFromPage("work")}
             />
           ) : view.panel === "health" ? (
@@ -1300,6 +1324,8 @@ export function App() {
               allFindings={lintAll?.findings ?? null}
               collections={overview?.collections}
               hmap={view.hmap}
+              filters={view.filters}
+              onFilters={setFilters}
               onMap={(hmap) => navigate({ hmap })}
               loading={lintLoading}
               error={lintError}

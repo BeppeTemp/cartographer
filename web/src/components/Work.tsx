@@ -24,6 +24,7 @@ import { DashboardView } from "./DashboardView";
 import { ErrorState } from "./States";
 import { ReportCandidatesBadge } from "./Candidates";
 import type { ComponentRow } from "../api/types";
+import { usePageFilter, type PageFilterProps } from "../lib/pagefilters";
 import { Icon } from "./Icon";
 import {
   BoldCount,
@@ -116,8 +117,10 @@ export function Work({
   live = 0,
   dashboard = null,
   onDashboard,
+  filters,
+  onFilters,
   onOpen,
-}: {
+}: PageFilterProps & {
   kb: string;
   /** The dashboard chosen from the selector (`?dashboard=`); null is the Work board. */
   dashboard?: string | null;
@@ -132,9 +135,14 @@ export function Work({
   const [extra, setExtra] = useState<Extra>(NO_EXTRA);
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
-  const [map, setMap] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
-  const [staleOnly, setStaleOnly] = useState(false);
+  // The page's filters live in the URL (`PAGE_FILTER_KEYS`): a concept opened from
+  // the board and closed again brings the same list back.
+  const pf = { filters, onFilters };
+  const [map, setMap] = usePageFilter("wmap", pf);
+  const [status, setStatus] = usePageFilter("wstatus", pf);
+  const [stale1, setStale1] = usePageFilter("wstale", pf);
+  const staleOnly = stale1 === "1";
+  const setStaleOnly = (on: boolean) => setStale1(on ? "1" : null);
   // Held with the KB they were read for: under another KB the list is empty
   // on the very first render, never the previous KB's names.
   const [dashList, setDashList] = useState<{ kb: string; list: DashboardListEntry[] }>({ kb, list: [] });
@@ -221,11 +229,12 @@ export function Work({
   // A filter whose chip left the data (another KB, a live refresh) is not a
   // filter any more: nothing would be left to unpress.
   useEffect(() => {
-    if (map !== null && !maps.some(([m]) => m === map)) setMap(null);
-  }, [map, maps]);
+    // Not before the board is read: a filter from the URL waits for its chips.
+    if (data !== null && map !== null && !maps.some(([m]) => m === map)) setMap(null);
+  }, [data, map, maps, setMap]);
   useEffect(() => {
-    if (status !== null && !statuses.some(([s]) => s === status)) setStatus(null);
-  }, [status, statuses]);
+    if (data !== null && status !== null && !statuses.some(([s]) => s === status)) setStatus(null);
+  }, [data, status, statuses, setStatus]);
   const stale = all.filter((e) => e.stale).length;
   const misses = extra.entries.filter((e) => e.pseudo?.kind === "miss").length;
   const decisions = extra.entries.length - misses;

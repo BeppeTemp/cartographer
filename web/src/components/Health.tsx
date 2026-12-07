@@ -23,6 +23,7 @@ import {
 } from "../lib/health";
 import { Bone, BoldCount, Page, PageHeader, PageSection, Quiet, TitleBone, HealthSkeleton } from "./Page";
 import { collectionVar } from "../lib/palette";
+import { usePageFilter, type PageFilterProps } from "../lib/pagefilters";
 import { Icon } from "./Icon";
 import { ErrorState } from "./States";
 import { MaintainedBy, useMaintenanceSummary } from "./Surveyors";
@@ -60,6 +61,8 @@ export function Health({
   collections = [],
   hmap = null,
   onMap,
+  filters,
+  onFilters,
   loading,
   error,
   onReveal,
@@ -90,9 +93,12 @@ export function Health({
   error: unknown;
   onReveal(concept: string | null, message: string): void;
   onRetry(): void;
-}) {
+} & PageFilterProps) {
   // The issues list is the page; what the checks look for opens in its place from a link below it (D365).
-  const [showChecks, setShowChecks] = useState(false);
+  // In the URL (`hview=checks`), so a concept opened from the page and closed again finds the same view.
+  const [hview, setHview] = usePageFilter("hview", { filters, onFilters });
+  const showChecks = hview === "checks";
+  const setShowChecks = (on: boolean) => setHview(on ? "checks" : null);
   // Another KB may have no catalogue: the view it had no longer exists.
   const view = showChecks && checks ? "checks" : "agenda";
   // Switching views removes the link that was pressed: focus goes to the new view's heading, not to the body.
