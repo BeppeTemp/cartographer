@@ -75,6 +75,23 @@ func gitWrap(k *kb.KB, t Tool) Tool {
 				res = refused
 				return nil
 			}
+			// A KB with open conflicts refuses the write whatever the sync
+			// freshness window says: inside it SyncIn is skipped and finds
+			// nothing, and the commit's "git add -A" would sweep the degraded
+			// markers of the conflicted pages into the caller's commit, losing
+			// their original status. The registry is the truth, not SyncIn.
+			if msg := openConflictsRefusal(ctx, k); msg != "" {
+				res = errorResult(msg)
+				return nil
+			}
+			// Unmerged paths in the clone (an autostash re-apply that could not
+			// be undone, gitx.ErrUnmergedLeft) are no registered conflict, and
+			// a sync that failed to fetch never looks: the commit's "git add -A"
+			// would commit their markers.
+			if msg := unmergedRefusal(ctx, k); msg != "" {
+				res = errorResult(msg)
+				return nil
+			}
 			// SyncIn may have changed maps, journals, or concept frontmatter.
 			// Recheck only after that refreshed state is installed, immediately
 			// before the handler can mutate content.
@@ -677,6 +694,59 @@ func handleConflictError(k *kb.KB, rce *gitx.RebaseConflictError) (int, []string
 func expandedID(file string) string {
 	id, _ := kb.GitPathToExpandedConceptID(file)
 	return id
+}
+
+// unmergedRefusal is the answer of a write to a clone that holds unmerged
+// paths, "" when it holds none (or the index cannot be read: the same failure
+// then surfaces in the commit). Paths the caller cannot see are counted, not
+// named. It hands out no git command: the operator resolves them in the clone.
+func unmergedRefusal(ctx requestContext, k *kb.KB) string {
+	files, err := gitx.UnmergedFiles(k.Root)
+	if err != nil || len(files) == 0 {
+		return ""
+	}
+	hidden := 0
+	var shown []string
+	guard := newHistoryGuard(ctx, k)
+	for _, f := range files {
+		if guard == nil || guard.pathVisible("HEAD", f, "M") {
+			shown = append(shown, f)
+		} else {
+			hidden++
+		}
+	}
+	msg := "nothing was written: the clone has unmerged paths with conflict markers left by an interrupted sync"
+	if len(shown) > 0 {
+		msg += " (" + strings.Join(shown, ", ") + ")"
+	}
+	if hidden > 0 {
+		msg += fmt.Sprintf(" and %d file(s) outside what this caller can see", hidden)
+	}
+	return msg + "; the operator resolves them in the clone (an uncommitted edit may be kept in a git stash entry), then retry"
+}
+
+// openConflictsRefusal is the answer of a write to a KB whose conflict registry
+// is not empty, "" when it is. Only git_conflict_resolve, which does not go
+// through gitWrap, may write then. An unreadable registry refuses nothing here:
+// the same failure surfaces where the registry is read for the write itself.
+func openConflictsRefusal(ctx requestContext, k *kb.KB) string {
+	cs, err := k.ListConflicts()
+	if err != nil || len(cs) == 0 {
+		return ""
+	}
+	n := 0
+	var reserved, other []string
+	for _, c := range cs {
+		switch c.Kind {
+		case kb.ConflictKindReserved:
+			reserved = append(reserved, c.Path)
+		case kb.ConflictKindArtifact:
+			other = append(other, c.Path)
+		default:
+			n++
+		}
+	}
+	return callerConflictMessage(ctx, k, n, reserved, other)
 }
 
 // conflictMessage is the error a write returns when its SyncIn hit a rebase

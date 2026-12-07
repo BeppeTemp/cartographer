@@ -679,7 +679,7 @@ func (k *KB) SyncOut() error {
 		}
 
 		if rebaseErr := k.pullRebase(remote, branch); rebaseErr != nil {
-			if errors.Is(rebaseErr, gitx.ErrRebaseConflict) {
+			if syncOutRebaseFatal(rebaseErr) {
 				k.setGitStatus("failed", rebaseErr, attempt)
 				return rebaseErr
 			}
@@ -700,6 +700,13 @@ func (k *KB) SyncOut() error {
 	err := fmt.Errorf("SyncOut: push failed after %d attempts", maxAttempts)
 	k.setGitStatus("failed", err, maxAttempts)
 	return err
+}
+
+// syncOutRebaseFatal reports whether a failed rebase ends SyncOut's retry loop
+// at once: a conflict, or a clone left with unmerged paths
+// (gitx.ErrUnmergedLeft), which no retry settles and a retry could worsen.
+func syncOutRebaseFatal(err error) bool {
+	return errors.Is(err, gitx.ErrRebaseConflict) || errors.Is(err, gitx.ErrUnmergedLeft)
 }
 
 // pushLocal is one push attempt that never creates a branch on the remote

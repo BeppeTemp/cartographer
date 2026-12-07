@@ -124,7 +124,9 @@ func TestKBRepairAutoRefusesAnOpenConflict(t *testing.T) {
 	}
 	before := commitCount(t, k)
 	res := callTool(t, s, "kb_repair", `{"check":"auto","dry_run":false}`)
-	if !res.IsError || !strings.Contains(res.Content[0].Text, "1 open git conflict(s)") {
+	// gitWrap refuses any write to a KB with open conflicts before the handler
+	// (and its own autoRepairBlocked text) runs.
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "conflicts_list") {
 		t.Fatalf("res = %+v", res)
 	}
 	if commitCount(t, k) != before {
