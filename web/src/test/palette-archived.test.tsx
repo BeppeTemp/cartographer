@@ -125,3 +125,25 @@ describe("the command palette while the server answers", () => {
     expect(screen.queryByText(/No concept matches/)).not.toBeInTheDocument();
   });
 });
+
+describe("the command palette when a search fails", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("drops the previous query's hits", async () => {
+    const fetchMock = stubApi();
+    const route = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (!url.includes("/search?")) return route(url);
+      if (url.includes("q=quokka%20")) return json({ error: { code: "internal", message: "boom" } }, 500);
+      return json({ query: "quokka", count: 1, results: [{ id: "notes/quokka-live", title: "Quokka live", score: 2 }] });
+    });
+    const user = userEvent.setup();
+    render(<CommandPalette open kb="kb-a" nodes={[]} onClose={vi.fn()} onSelect={vi.fn()} />);
+    const input = screen.getByRole("textbox", { name: /search concepts/i });
+    await user.type(input, "quokka");
+    await screen.findByRole("option", { name: /Quokka live/ });
+    await user.type(input, " ");
+    await vi.waitFor(() => expect(screen.queryByRole("option", { name: /Quokka live/ })).not.toBeInTheDocument());
+    expect(screen.queryByText(/Searching/)).not.toBeInTheDocument();
+  });
+});

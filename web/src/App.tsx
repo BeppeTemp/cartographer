@@ -1601,7 +1601,7 @@ export function App() {
       <CommandPalette
         open={paletteOpen}
         kb={activeKB}
-        nodes={snapshot?.nodes ?? NO_NODES}
+        nodes={snapshot && snapshotKey.startsWith(`${activeKB}\u0000`) ? snapshot.nodes : NO_NODES}
         onClose={() => setPaletteOpen(false)}
         onSelect={openFromPalette}
       />

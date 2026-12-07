@@ -111,8 +111,11 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
         })
         .catch(() => {
           // An aborted request is superseded by the next one; a failed one
-          // leaves the title matches alone.
-          if (!controller.signal.aborted) setSearching(false);
+          // answers nothing for this query, so the previous query's hits go.
+          if (controller.signal.aborted) return;
+          setTextHits([]);
+          setArchivedFallback(false);
+          setSearching(false);
         });
     }, TEXT_DEBOUNCE_MS);
     return () => {
