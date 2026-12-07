@@ -48,7 +48,7 @@ test or a decision record: none of them is a preference.
   locks and both commits, through the shared `twoKBMove` (`twokbmove.go`); a tool that needs
   that has to say why in its decision. `git_conflict_resolve` is the third: it takes the KB
   lock itself and finalizes merge, commit and push of the conflicts it settles
-  (`kb.FinalizeConflicts`), because the sync that `gitWrap` runs first would hit the same
+  (`kb.FinalizeConflicts`, and `kb.FinalizeConflictsKeeping` which also reports the uncommitted paths it left in the tree), because the sync that `gitWrap` runs first would hit the same
   conflict again. A client of `twoKBMove` must supply
   `TargetFiles`: `git add -A` skips a file an ignore rule matches without an error, and the
   skeleton checks the target commit's listing against it before the source is touched (#845).
