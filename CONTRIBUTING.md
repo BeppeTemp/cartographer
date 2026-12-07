@@ -170,6 +170,8 @@ worktrees landed before the trailer existed are removed by hand. A lander runs t
 refuse only the worktree a lander run with `LAND_SELF=1` runs its scripts from (`scripts/lander-guard.sh`): removing it
 deletes the scripts under the lander, whose next gate would fail; wait for it to exit (`make land-status`).
 
+A change is checked for the rules a hosted check would only find 16 minutes later before it is reported: `make guards [MSG=<message file>]` (`scripts/guards.sh`, routed as `make check` is: `CHECK_MAKE`, exit 75 and `CHECK_LOCAL_FALLBACK`) runs `go vet` and the guard tests listed in `scripts/guards.tsv` (repodocs size caps, the documentation KB's eval coverage, the committed OpenAPI copy, the entry-tool schema cap, the unavoidable-checks table, quiet git, the source-site classification) for the packages the branch affects, the bundle provenance check when `web/` changed, and `scripts/commit-lint.sh` on the message file. The branch-mode triage (`scripts/pr-triage.sh`, what `make ready` runs) prints `BLOCK` for a message that fails the same lint. `make guards MSG=<message file>` is the last step of the implementer mandates (`cartographer-implement-plan` §2, `cartographer-fix-implementer`).
+
 ## Adding a lint check
 
 A check is declared once, in `internal/lint/registry.go` (D354); every table (who may accept it, whether `kb_repair` can fix it, whether the unattended repairs run it,

@@ -1,4 +1,4 @@
-.PHONY: help build test race vet fmt fmt-check run run-http smoke smoke-http docker docker-smoke docker-surveyor docker-surveyor-smoke clean e2e e2e-nightly e2e-upgrade usage-test demo-image demo-smoke demo-worker-test demo-tf-check helm-check test-install test-linux worktree-add worktree-rm worktree-clean dev gate decisions-index changelog-areas decisions-new codemap runs-where settings-example openapi web web-test web-perf web-check e2e-web hero vulncheck lint-workflows signoff signoff-platform web-gate check check-run check-hosted ready ready-chain land land-status requeue status unlanded issues issue test-rerun
+.PHONY: help build test race vet fmt fmt-check run run-http smoke smoke-http docker docker-smoke docker-surveyor docker-surveyor-smoke clean e2e e2e-nightly e2e-upgrade usage-test demo-image demo-smoke demo-worker-test demo-tf-check helm-check test-install test-linux worktree-add worktree-rm worktree-clean dev gate decisions-index changelog-areas decisions-new codemap runs-where settings-example openapi web web-test web-perf web-check e2e-web hero vulncheck lint-workflows signoff signoff-platform web-gate check check-run check-hosted guards guards-run ready ready-chain land land-status requeue status unlanded issues issue test-rerun
 VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo dev)
 
 # gofmt takes paths, and `gofmt -l .` walks every hidden directory — including
@@ -292,6 +292,25 @@ check: ## Fast tier: fmt-check, vet and the tests of the packages this branch af
 	if [ "$$rc" = 75 ] && [ "$(CHECK_LOCAL_FALLBACK)" = 0 ]; then echo "check: the build host is unavailable and CHECK_LOCAL_FALLBACK=0: not running here" >&2; exit 75; \
 	elif [ "$$rc" = 75 ]; then echo "check: the build host is unavailable, running here"; $(MAKE) check-run CHECK_PKGS="$$pkgs" $(if $(E2E),CHECK_E2E=1); \
 	else exit $$rc; fi
+
+# The cheap deterministic repo guards (scripts/guards.tsv, scripts/guards.sh), run before a change is
+# reported: go vet and the listed guard tests of the affected packages, the bundle provenance when web/
+# changed, and commit-lint of MSG=<message file>. Routed as `make check` is (CHECK_MAKE, exit 75).
+guards: ## Cheap repo guards for the packages this branch affects (MSG=<message file> also lints the commit message; CHECK_MAKE runs them elsewhere)
+	@[ -z "$(MSG)" ] || scripts/commit-lint.sh "$(MSG)" || exit 1; \
+	changed=$$(scripts/affected-pkgs.sh --changed) || { echo "guards: cannot compute the changed paths (see above)" >&2; exit 1; }; \
+	pkgs=$$(printf '%s\n' "$$changed" | scripts/affected-pkgs.sh) || { echo "guards: cannot compute the affected packages" >&2; exit 1; }; \
+	pkgs=$$(printf '%s' "$$pkgs" | tr '\n' ' '); \
+	web=; printf '%s\n' "$$changed" | grep -q '^web/' && web=1; \
+	echo "guards: $${pkgs:-no Go package affected}$${web:+, web/ changed}"; \
+	[ -n "$$pkgs$$web" ] || { echo "guards: OK"; exit 0; }; \
+	rc=0; $(CHECK_MAKE) guards-run GUARD_PKGS="$$pkgs" GUARD_WEB="$$web" || rc=$$?; \
+	if [ "$$rc" = 75 ] && [ "$(CHECK_LOCAL_FALLBACK)" = 0 ]; then echo "guards: the build host is unavailable and CHECK_LOCAL_FALLBACK=0: not running here" >&2; exit 75; \
+	elif [ "$$rc" = 75 ]; then echo "guards: the build host is unavailable, running here"; $(MAKE) guards-run GUARD_PKGS="$$pkgs" GUARD_WEB="$$web"; \
+	else exit $$rc; fi
+
+guards-run:
+	@GUARD_WEB="$(GUARD_WEB)" ./scripts/guards.sh $(if $(strip $(GUARD_PKGS)),$(GUARD_PKGS),--no-packages)
 
 check-run: fmt-check vet
 	$(QUARANTINE_NOTE)

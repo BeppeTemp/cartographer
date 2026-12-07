@@ -1,0 +1,9 @@
+# The cheap deterministic guards `make guards` runs (scripts/guards.sh): the tests that read the
+# repository itself and fail a hosted check for a rule no review would find. One row per package:
+#   <package>	<test names, comma-separated, exact>
+# A row runs when its package is among the ones the change affects (scripts/affected-pkgs.sh).
+# TestGuardsListNamesExistingTests fails when a listed test does not exist.
+./internal/repodocs	TestDocSizeCaps,TestUnavoidableChecksSayWhy,TestGitTestPackagesQuietGit
+./internal/docskb	TestEvalCoverage
+./internal/mcpserver	TestOpenAPI_CommittedCopyIsCurrent,TestEntryTools_SchemaSizeCap
+./internal/provisioning	TestSourceSitesAreClassified
