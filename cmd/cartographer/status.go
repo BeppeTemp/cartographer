@@ -2,11 +2,11 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -62,11 +62,7 @@ func cmdStatus(args []string) int {
 	}
 	cfg, err := clientconfig.Load(dir)
 	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintf(os.Stderr, "Error: the client config cannot be read (fix it, or move %s aside and run `cartographer connect` again; it is never deleted for you): %v\n", clientconfig.Path(dir), err)
-			return 2
-		}
-		fmt.Fprintf(os.Stderr, "Error: no client config found in %s (run `cartographer connect` first): %v\n", dir, err)
+		fmt.Fprintln(os.Stderr, "Error:", describeClientConfigError(dir, err))
 		return 2
 	}
 	handleUnsupportedProviders(os.Stderr, dir, cfg, false)
@@ -233,13 +229,9 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 				fmt.Printf("    %s\n", d.Detail)
 			}
 		}
-		approvalPending := false
 		for _, a := range p.Added {
 			trust := statusArtifactTrust(a)
 			fmt.Printf("  + %s/%s [%s] trust=%s\n", escapeControl(a.Kind), escapeControl(a.Name), escapeControl(a.Source), trust)
-			if trust == "needs_approval" || trust == "approval_stale" {
-				approvalPending = true
-			}
 			if a.HeldReason != "" {
 				fmt.Printf("    held for approval: %s\n", escapeControl(a.HeldReason))
 			}
@@ -254,9 +246,6 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 		for _, a := range p.Updated {
 			trust := statusArtifactTrust(a)
 			fmt.Printf("  ~ %s/%s [%s] trust=%s\n", escapeControl(a.Kind), escapeControl(a.Name), escapeControl(a.Source), trust)
-			if trust == "needs_approval" || trust == "approval_stale" {
-				approvalPending = true
-			}
 			if a.HeldReason != "" {
 				fmt.Printf("    held for approval: %s\n", escapeControl(a.HeldReason))
 			}
@@ -271,8 +260,8 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 		for _, a := range p.Removed {
 			fmt.Printf("  - %s/%s (%s)\n", escapeControl(a.Kind), escapeControl(a.Name), escapeControl(a.Path))
 		}
-		if approvalPending {
-			fmt.Println("  approval required: cartographer approve <kind> <name> --kb <kb>")
+		for _, cmd := range approveCommands(p) {
+			fmt.Println("  approval required:", cmd)
 		}
 	}
 
@@ -549,4 +538,58 @@ func printKBFollowLines(p providerStatus) {
 		date, _, _ := strings.Cut(c.At, "T")
 		fmt.Printf("  last change %s: %s\n", escapeControl(date), strings.Join(parts, ", "))
 	}
+}
+
+// shellSafeWord is what a kind, a name, a plugin or a KB must match for the
+// command built from it to be printed ready to paste: a name comes from a KB,
+// and one holding `;` or `$(` would run in the operator's shell.
+var shellSafeWord = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// approveCommand is the command that approves a, with the real kind, name and
+// KB (a plugin's artifact has its own command): the line used to print the
+// template, which an operator had to fill from the lines above. "" when a part
+// of it is not a plain word: the caller then describes the artifact only.
+func approveCommand(a statusArtifact) string {
+	var cmd string
+	var words []string // every value that goes into the command
+	switch plugin := provisioning.PluginName(a.Source); {
+	case a.Approve != "":
+		cmd = a.Approve
+		words = append(strings.Fields(cmd), a.Kind, a.Name)
+	case plugin != "":
+		cmd = "cartographer plugin approve " + plugin
+		words = []string{plugin}
+	default:
+		cmd = "cartographer approve " + a.Kind + " " + a.Name
+		words = []string{a.Kind, a.Name}
+		if kb, ok := strings.CutPrefix(a.Source, "kb:"); ok && kb != "" {
+			cmd += " --kb " + kb
+			words = append(words, kb)
+		}
+	}
+	for _, w := range words {
+		if !shellSafeWord.MatchString(w) {
+			return ""
+		}
+	}
+	return cmd
+}
+
+// approveCommands lists, once each and in order, the commands that approve the
+// artifacts of p that wait for an approval.
+func approveCommands(p providerStatus) []string {
+	var out []string
+	for _, list := range [][]statusArtifact{p.Added, p.Updated} {
+		for _, a := range list {
+			if t := statusArtifactTrust(a); t != "needs_approval" && t != "approval_stale" {
+				continue
+			}
+			if cmd := approveCommand(a); cmd != "" {
+				out = appendUnique(out, cmd)
+			} else {
+				out = appendUnique(out, fmt.Sprintf("%s/%s [%s] (its name has characters a shell would read: no command is printed; see `cartographer approve --help`)", escapeControl(a.Kind), escapeControl(a.Name), escapeControl(a.Source)))
+			}
+		}
+	}
+	return out
 }

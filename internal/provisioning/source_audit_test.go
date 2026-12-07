@@ -30,6 +30,7 @@ var sourceSites = map[string]struct {
 	"cmd/cartographer/mcpprobe.go":                   {3, "probes an approved KB descriptor: a plugin artifact has no approval entry and is not a target"},
 	"cmd/cartographer/mcpreach.go":                   {1, "names the KB of a descriptor the client did not receive; a plugin's has none"},
 	"cmd/cartographer/plugins_local.go":              {4, "builds the plugin artifacts from approved trees; words a collision that names the bundle, a KB or a plugin; splitHeldKBs holds the lock entries of a KB the server could not mount, by its kb: source, so a plugin entry is never held by it"},
+	"cmd/cartographer/status.go":                     {1, "approveCommand: a plugin: source (without a held artifact's own command) gives `cartographer plugin approve <plugin>`; only a kb: source adds --kb, any other source gets no --kb"},
 	"cmd/cartographer/status_snapshot.go":            {4, "heldWithInstructions names the held KBs with a kb: instructions entry, a plugin has none; trust is `plugin`, never needs_approval; kbAgentIssuePrefix: only a KB's agent has a sync_pull issue to match, a bundle or plugin agent yields none"},
 	"cmd/cartographer/sync_follow.go":                {1, "names the artifacts of an added KB that wait for approval: a plugin artifact has no per-KB approval and is not listed"},
 	"cmd/cartographer/usagesync.go":                  {1, "groups usage per KB and ignores other sources"},

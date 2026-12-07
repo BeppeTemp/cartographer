@@ -238,7 +238,7 @@ func (m *Manager) prepareConfig(opts InstallOptions) (warnings []string, configP
 	if err != nil {
 		return nil, "", "", fmt.Errorf("service: resolve config path: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
+	if err := mkdirSafe(filepath.Dir(configPath)); err != nil {
 		return nil, "", "", fmt.Errorf("service: create config dir: %w", err)
 	}
 
@@ -252,7 +252,7 @@ func (m *Manager) prepareConfig(opts InstallOptions) (warnings []string, configP
 		}
 	} else if os.IsNotExist(err) {
 		yamlData := DefaultServerYAML(opts.DataDir, opts.HTTPAddr)
-		if err := os.WriteFile(configPath, []byte(yamlData), 0o644); err != nil {
+		if err := writeSafe(configPath, []byte(yamlData)); err != nil {
 			return nil, "", "", fmt.Errorf("service: write config: %w", err)
 		}
 	} else {

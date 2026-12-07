@@ -310,11 +310,27 @@ type SyncTimerStatus struct {
 	Also string
 }
 
+// MinSyncInterval is the shortest period a sync timer accepts: Task Scheduler's
+// repetition floor is one minute, and the unit files and the plist hold whole
+// seconds, so a shorter one would render as 0.
+const MinSyncInterval = time.Minute
+
+// CheckSyncInterval refuses an interval below MinSyncInterval.
+func CheckSyncInterval(interval time.Duration) error {
+	if interval < MinSyncInterval {
+		return fmt.Errorf("service: the sync interval must be at least %s (got %s)", MinSyncInterval, interval)
+	}
+	return nil
+}
+
 // InstallSyncTimer writes the platform unit(s) and registers them. Idempotent:
 // re-running it overwrites the definition and re-registers.
 func (m *Manager) InstallSyncTimer(interval time.Duration) error {
 	if interval <= 0 {
 		interval = DefaultSyncInterval
+	}
+	if err := CheckSyncInterval(interval); err != nil {
+		return err
 	}
 	binPath, err := osExecutable()
 	if err != nil {
@@ -328,17 +344,17 @@ func (m *Manager) InstallSyncTimer(interval time.Duration) error {
 		if err != nil {
 			return fmt.Errorf("service: resolve sync log path: %w", err)
 		}
-		if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+		if err := mkdirSafe(filepath.Dir(logPath)); err != nil {
 			return fmt.Errorf("service: create log dir: %w", err)
 		}
 		plistPath, err := SyncLaunchdPlistPath()
 		if err != nil {
 			return fmt.Errorf("service: resolve sync plist path: %w", err)
 		}
-		if err := os.MkdirAll(filepath.Dir(plistPath), 0o755); err != nil {
+		if err := mkdirSafe(filepath.Dir(plistPath)); err != nil {
 			return fmt.Errorf("service: create LaunchAgents dir: %w", err)
 		}
-		if err := os.WriteFile(plistPath, []byte(RenderSyncLaunchdPlist(binPath, logPath, interval)), 0o644); err != nil {
+		if err := writeSafe(plistPath, []byte(RenderSyncLaunchdPlist(binPath, logPath, interval))); err != nil {
 			return fmt.Errorf("service: write sync plist: %w", err)
 		}
 		uid := os.Getuid()
@@ -366,13 +382,13 @@ func (m *Manager) InstallSyncTimer(interval time.Duration) error {
 		if err != nil {
 			return fmt.Errorf("service: resolve sync timer path: %w", err)
 		}
-		if err := os.MkdirAll(filepath.Dir(timerPath), 0o755); err != nil {
+		if err := mkdirSafe(filepath.Dir(timerPath)); err != nil {
 			return fmt.Errorf("service: create systemd user dir: %w", err)
 		}
-		if err := os.WriteFile(servicePath, []byte(RenderSyncSystemdService(binPath)), 0o644); err != nil {
+		if err := writeSafe(servicePath, []byte(RenderSyncSystemdService(binPath))); err != nil {
 			return fmt.Errorf("service: write sync unit: %w", err)
 		}
-		if err := os.WriteFile(timerPath, []byte(RenderSyncSystemdTimer(interval)), 0o644); err != nil {
+		if err := writeSafe(timerPath, []byte(RenderSyncSystemdTimer(interval))); err != nil {
 			// Leave no half-installed state behind.
 			os.Remove(servicePath)
 			return fmt.Errorf("service: write sync timer: %w", err)

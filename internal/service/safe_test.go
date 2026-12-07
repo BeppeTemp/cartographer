@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A definition is written into the user's home, so a symlink planted at the
@@ -65,5 +66,34 @@ func TestInstallLinux_RefusesASymlinkedParent(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(realDir); len(ents) != 0 {
 		t.Fatalf("the unit was written through the linked directory: %v", ents)
+	}
+}
+
+func TestInstallSyncTimerDarwin_RefusesASymlinkedPlist(t *testing.T) {
+	withTestHome(t, "darwin")
+	m, _ := newTestManager()
+	plist, _ := SyncLaunchdPlistPath()
+	victim := victimFile(t)
+	symlinkOrSkip(t, victim, plist)
+	err := m.InstallSyncTimer(time.Hour)
+	if err == nil || !strings.Contains(err.Error(), strconv.Quote(plist)) {
+		t.Fatalf("InstallSyncTimer error = %v, want one naming %s", err, plist)
+	}
+	assertKept(t, victim)
+}
+
+// An interval under a minute renders as 0 seconds in a unit or a plist and is
+// below Task Scheduler's floor: it is refused, writing nothing.
+func TestInstallSyncTimer_RefusesAnIntervalUnderAMinute(t *testing.T) {
+	withTestHome(t, "darwin")
+	m, _ := newTestManager()
+	for _, d := range []time.Duration{500 * time.Millisecond, 30 * time.Second, time.Minute - 1} {
+		err := m.InstallSyncTimer(d)
+		if err == nil || !strings.Contains(err.Error(), "at least 1m0s") {
+			t.Errorf("InstallSyncTimer(%v) = %v, want a refusal naming the minimum", d, err)
+		}
+	}
+	if plist, _ := SyncLaunchdPlistPath(); fileExists(plist) {
+		t.Error("a refused interval wrote the plist")
 	}
 }

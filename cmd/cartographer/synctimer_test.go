@@ -38,6 +38,24 @@ func TestCmdServiceSyncTimer_Dispatch(t *testing.T) {
 		}
 	})
 
+	t.Run("install refuses an interval under a minute", func(t *testing.T) {
+		called := false
+		syncTimerInstallFn = func(time.Duration) error { called = true; return nil }
+		for _, iv := range []string{"500ms", "30s"} {
+			errOut := withStderr(t, func() {
+				if code := cmdService([]string{"sync-timer", "install", "--interval", iv}); code != exitStatusError {
+					t.Errorf("--interval %s: exit = %d, want %d", iv, code, exitStatusError)
+				}
+			})
+			if !strings.Contains(errOut, "at least 1m0s") {
+				t.Errorf("--interval %s: stderr = %q, want the minimum named", iv, errOut)
+			}
+		}
+		if called {
+			t.Error("a refused interval reached the installer")
+		}
+	})
+
 	t.Run("install defaults to 30m", func(t *testing.T) {
 		var got time.Duration
 		syncTimerInstallFn = func(interval time.Duration) error { got = interval; return nil }
