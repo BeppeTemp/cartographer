@@ -111,6 +111,20 @@ describe("the cluster view", () => {
     expect(sceneStub.calls.colours.at(-1)).toHaveLength(lastData().positions.size);
   });
 
+  it("recedes a cluster none of whose members pass the Type and Status filters", async () => {
+    const two = [
+      { id: "c:infra/a", label: "Alpha", collection: "infra", size: 30, slot: 1, internal_edges: 9, matching: 4 },
+      { id: "c:infra/b", label: "Beta", collection: "infra", size: 30, slot: 1, internal_edges: 9, matching: 0 },
+      { id: "c:infra/c", label: "Gamma", collection: "infra", size: 30, slot: 1, internal_edges: 9 },
+    ];
+    render(<GraphView {...props(members, { clusterView: view({ clusters: two, edges: [] }) })} />);
+    await waitFor(() => expect(sceneStub.calls.colours.length).toBeGreaterThan(0));
+    const [matching, none, unfiltered] = sceneStub.calls.colours.at(-1)!.slice(-3);
+    // Same Map, same colour: only the one with no match is faded.
+    expect(matching).toBe(unfiltered);
+    expect(none).not.toBe(matching);
+  });
+
   it("unfolds a cluster on click, never selects it", async () => {
     const onSelect = vi.fn();
     const v = view();

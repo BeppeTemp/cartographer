@@ -527,6 +527,23 @@ export function App() {
   const conceptNow = useRef(view.concept);
   conceptNow.current = view.concept;
   const [focusNonce, setFocusNonce] = useState(0);
+  // The Type and Status filters describe one KB's concepts: another KB starts
+  // unfiltered (a Type it lacks would hide every node with its chip gone). Reset
+  // while rendering, not in an effect: the graph request below reads them in
+  // this same commit and must not send the previous KB's chips.
+  const [filterKB, setFilterKB] = useState(activeKB);
+  if (filterKB !== activeKB) {
+    setFilterKB(activeKB);
+    setTypeFilter(new Set());
+    setStatusFilter(new Set());
+  }
+  // A grouped KB filters on the server (the drawn nodes are a few of its
+  // concepts): the chips ride the clusters request and are part of its key.
+  const filterTypes = useMemo(() => [...typeFilter].sort(), [typeFilter]);
+  const filterStatuses = useMemo(() => [...statusFilter].sort(), [statusFilter]);
+  const filterKey = JSON.stringify([filterTypes, filterStatuses]);
+  const filtersNow = useRef({ types: filterTypes, statuses: filterStatuses });
+  filtersNow.current = { types: filterTypes, statuses: filterStatuses };
   useEffect(() => {
     if (!activeKB || phase !== "ready") return;
     const controller = new AbortController();
@@ -534,7 +551,7 @@ export function App() {
     // layouts of one KB, so switching morphs between them); the cached view
     // also the unfold set.
     const key = `${activeKB}\u0000${view.scope ?? ""}\u0000${clustered ? "clusters" : "nodes"}`;
-    const cacheKey = clustered ? `${key}\u0000clusters\u0000${unfoldSet}` : key;
+    const cacheKey = clustered ? `${key}\u0000clusters\u0000${unfoldSet}\u0000${filterKey}` : key;
     const sideKey = `${activeKB}\u0000${artifactsAllowed}\u0000${reloadKey}\u0000${live}`;
     const sideKnown = sideFetched.current === sideKey && overviewKB.current === activeKB;
     const cached = viewCache.current.get(cacheKey);
@@ -618,7 +635,13 @@ export function App() {
     const graphP = clustered
       ? fetchGraphClusters(
           activeKB,
-          { scope: view.scope, unfold: unfoldNow.current, focus: conceptNow.current },
+          {
+            scope: view.scope,
+            unfold: unfoldNow.current,
+            focus: conceptNow.current,
+            types: filtersNow.current.types,
+            statuses: filtersNow.current.statuses,
+          },
           controller.signal,
         ).then((g) => {
           clusterThreshold.current = g.threshold;
@@ -678,7 +701,7 @@ export function App() {
         showOverview();
       });
     return () => controller.abort();
-  }, [activeKB, view.scope, artifactsAllowed, phase, handleFailure, reloadKey, live, clustered, unfoldSet, focusNonce]);
+  }, [activeKB, view.scope, artifactsAllowed, phase, handleFailure, reloadKey, live, clustered, unfoldSet, filterKey, focusNonce]);
   useEffect(() => {
     if (phase !== "ready" || !activeKB) return;
     const controller = new AbortController();
@@ -865,13 +888,6 @@ export function App() {
     }
     return map;
   }, [lint]);
-
-  // The Type and Status filters describe one KB's concepts: another KB starts
-  // unfiltered (a Type it lacks would hide every node with its chip gone).
-  useEffect(() => {
-    setTypeFilter(new Set());
-    setStatusFilter(new Set());
-  }, [activeKB]);
 
   const hiddenIds = useMemo(() => {
     const hidden = new Set<string>();
@@ -1429,9 +1445,14 @@ export function App() {
                   {/* A small floating card over the canvas: the legend on the
                       whole KB, never beside an open concept; a Map's contract
                       has its own strip instead. */}
-                  {snapshot.nodes.length > 0 && visibleNodes.length === 0 && (
+                  {(clusterGraph?.mode === "clusters"
+                    ? // Grouped: the drawn nodes are a few of the KB's concepts, so
+                      // the server says whether any concept matches at all.
+                      clusterGraph.matching === 0 && clusterGraph.total_nodes > 0
+                    : snapshot.nodes.length > 0 && visibleNodes.length === 0) && (
                     <div className="graph-filter-notice" role="status">
-                      {snapshot.nodes.length} concepts hidden by filters.{" "}
+                      {clusterGraph?.mode === "clusters" ? clusterGraph.total_nodes : snapshot.nodes.length} concepts hidden
+                      by filters.{" "}
                       <button
                         type="button"
                         className="rail__clear"

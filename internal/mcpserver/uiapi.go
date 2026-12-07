@@ -389,6 +389,13 @@ func uiGraphScope(w http.ResponseWriter, r *http.Request) (string, bool) {
 // fit the element budget, so only a malformed client reaches it.
 const uiMaxUnfolds = 50
 
+// uiMaxFilterValues and uiMaxFilterValueLen bound the type and status filters
+// of the clusters route: a KB has a handful of each.
+const (
+	uiMaxFilterValues   = 50
+	uiMaxFilterValueLen = 100
+)
+
 // uiGraphClusters serves the link graph projected onto its communities. The
 // ranking and the community member lists come from the memo kept per graph
 // generation and visible set (snapshotrank.go); unfold, focus and scope are
@@ -415,11 +422,25 @@ func uiGraphClusters(w http.ResponseWriter, r *http.Request, k *kb.KB) {
 			"unfold lists at most "+strconv.Itoa(uiMaxUnfolds)+" cluster ids", "unfold")
 		return
 	}
+	for _, param := range []string{"type", "status"} {
+		vals := r.URL.Query()[param]
+		over := len(vals) > uiMaxFilterValues
+		for _, v := range vals {
+			over = over || len(v) > uiMaxFilterValueLen
+		}
+		if over {
+			writeUIError(w, http.StatusBadRequest, uiCodeInvalidRequest,
+				param+" lists at most "+strconv.Itoa(uiMaxFilterValues)+" values of at most "+strconv.Itoa(uiMaxFilterValueLen)+" bytes", param)
+			return
+		}
+	}
 	g, err := k.GraphClusters(kb.GraphClusterOptions{
-		Scope:   scope,
-		Unfold:  unfold,
-		Focus:   r.URL.Query().Get("focus"),
-		Include: func(id string) bool { return Visible(ctx, k, id) },
+		Scope:    scope,
+		Unfold:   unfold,
+		Focus:    r.URL.Query().Get("focus"),
+		Types:    r.URL.Query()["type"],
+		Statuses: r.URL.Query()["status"],
+		Include:  func(id string) bool { return Visible(ctx, k, id) },
 	})
 	if err != nil {
 		writeUIInternal(w, "graph: clusters", err)

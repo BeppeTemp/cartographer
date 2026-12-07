@@ -123,6 +123,45 @@ describe("the clustered graph's data layer", () => {
     expect(params(clusterCalls(m)[0]!).get("scope")).toBe("infra");
   });
 
+  it("filters a grouped KB on the server and counts the notice against the KB total", async () => {
+    const user = userEvent.setup();
+    const drawn = graph.nodes.filter((n) => n.type === "Service");
+    const m = stubApi({ "/overview": () => json(large), "/graph/clusters": () => json(clusters({ nodes: drawn })) });
+    const base = m.getMockImplementation()!;
+    m.mockImplementation(async (url: string) => {
+      if (!url.includes("/graph/clusters")) return base(url);
+      const types = params(url).getAll("type");
+      if (types.length === 0) return json(clusters({ nodes: drawn }));
+      const matching = types.includes("Note") && types.length === 1 ? 5 : 0;
+      return json(
+        clusters({
+          nodes: drawn,
+          matching,
+          clusters: clusters().clusters.map((c) => ({ ...c, matching })),
+        }),
+      );
+    });
+    render(<App />);
+    await waitFor(() => expect(clusterCalls(m).length).toBeGreaterThan(0));
+    expect(params(clusterCalls(m)[0]!).getAll("type")).toEqual([]);
+
+    await user.click(await screen.findByRole("button", { name: /expand navigation/i }));
+    // A Type no drawn node has, but folded members do: asked of the server, no notice.
+    await user.click(await screen.findByRole("button", { name: /^Note/ }));
+    await waitFor(() => expect(params(clusterCalls(m).at(-1)!).getAll("type")).toEqual(["Note"]));
+    await act(async () => {});
+    expect(screen.queryByText(/hidden by filters/)).toBeNull();
+
+    // Nothing matches anywhere: the notice counts the KB, not the drawn concepts.
+    await user.click(screen.getByRole("button", { name: /^Note/ }));
+    await user.click(await screen.findByRole("button", { name: /^Service(?!s)/ }));
+    const notice = await screen.findByText(/hidden by filters/);
+    expect(notice.textContent).toContain("30000 concepts hidden by filters");
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(params(clusterCalls(m).at(-1)!).getAll("type")).toEqual([]));
+    expect(screen.queryByText(/hidden by filters/)).toBeNull();
+  });
+
   it("keeps the unfold set across a live refresh and drops what the server could not unfold", async () => {
     // An older link may carry a list: only its last stays, and the server drops it if it cannot unfold it.
     window.history.replaceState(null, "", "/ui/?kb=kb-a&unfold=c%3Ainfra%2Fa%2Cc%3Agone");

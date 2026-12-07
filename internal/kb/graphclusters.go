@@ -2,6 +2,7 @@ package kb
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -58,6 +59,9 @@ type GraphCluster struct {
 	InternalEdges int `json:"internal_edges"`
 	// Communities counts the communities of the tail cluster.
 	Communities int `json:"communities,omitempty"`
+	// Matching counts the in-scope members that pass the request's type and
+	// status filters; nil when the request carries none.
+	Matching *int `json:"matching,omitempty"`
 }
 
 // ClusterEdge is one undirected edge between two elements, each a concept id
@@ -100,6 +104,10 @@ type ClusterGraph struct {
 	TotalNodes     int                 `json:"total_nodes"`
 	TotalEdges     int                 `json:"total_edges"`
 	Truncated      bool                `json:"truncated,omitempty"`
+	// Matching counts the in-scope concepts of the whole KB, folded or not,
+	// that pass the request's type and status filters; nil when it carries
+	// none or the graph is flat (the client filters the nodes it holds).
+	Matching *int `json:"matching,omitempty"`
 }
 
 // GraphClusterOptions selects a cluster view.
@@ -115,6 +123,11 @@ type GraphClusterOptions struct {
 	Focus string
 	// Include is the visibility predicate, as in GraphSnapshotOptions.
 	Include func(id string) bool
+	// Types and Statuses are the Atlas's chip filters (any of the values of
+	// one list, both lists together): clusters answer with how many of their
+	// members match, so a folded concept is not lost to a filter that only
+	// sees the drawn nodes.
+	Types, Statuses []string
 
 	// renderBudget replaces ClusterRenderBudget (tests: a budget of one folds
 	// every community, as a very large KB would).
@@ -170,6 +183,30 @@ func (kb *KB) GraphClusters(opts GraphClusterOptions) (ClusterGraph, error) {
 	byID := make(map[string]*clusterGroup, len(groups))
 	for _, g := range groups {
 		byID[g.ID] = g
+	}
+
+	if len(opts.Types) > 0 || len(opts.Statuses) > 0 {
+		match := func(i int) bool {
+			m := vg.metas[vg.ids[i]]
+			return (len(opts.Types) == 0 || slices.Contains(opts.Types, m.typ)) &&
+				(len(opts.Statuses) == 0 || slices.Contains(opts.Statuses, m.status))
+		}
+		total := 0
+		for i := range vg.ids {
+			if inScope(i) && match(i) {
+				total++
+			}
+		}
+		out.Matching = &total
+		for _, g := range groups {
+			n := 0
+			for _, u := range g.members {
+				if match(u) {
+					n++
+				}
+			}
+			g.Matching = &n
+		}
 	}
 
 	clusterOf := make([]int, len(vg.ids)) // group index, or -1 when open (or out of scope)

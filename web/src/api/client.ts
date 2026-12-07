@@ -244,6 +244,9 @@ export interface ClusterRequest {
   scope: string | null;
   unfold: string[];
   focus: string | null;
+  /** The rail's Type and Status chips: the server counts the matches among every member. */
+  types?: string[];
+  statuses?: string[];
 }
 
 export function fetchGraphClusters(kb: string, req: ClusterRequest, signal?: AbortSignal): Promise<ClusterGraph> {
@@ -251,6 +254,8 @@ export function fetchGraphClusters(kb: string, req: ClusterRequest, signal?: Abo
   if (req.scope) params.set("scope", req.scope);
   if (req.unfold.length > 0) params.set("unfold", req.unfold.join(","));
   if (req.focus) params.set("focus", req.focus);
+  for (const t of req.types ?? []) params.append("type", t);
+  for (const s of req.statuses ?? []) params.append("status", s);
   const query = params.toString();
   return get<ClusterGraph>(`/kbs/${encodeURIComponent(kb)}/graph/clusters${query ? `?${query}` : ""}`, signal);
 }

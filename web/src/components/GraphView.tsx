@@ -806,7 +806,9 @@ function View({
     // A cluster wears its community's colour, as its members do in the flat view.
     for (const c of clusterList) {
       const base = slots[clusterSlot(c)]!;
-      colours.push(!focal || near.has(c.id) ? base : fade(base, RECEDED, canvas));
+      // No member passes the Type and Status filters: the cluster recedes, as a
+      // filtered concept is not drawn (the server counts every member).
+      colours.push(c.matching === 0 || (focal && !near.has(c.id)) ? fade(base, RECEDED, canvas) : base);
     }
     // Diamonds wear the signal colour: an artifact is not in any community
     // or Map, and a colour of its own says so.
@@ -1041,7 +1043,7 @@ function View({
             {clusterList.map((c) => (
               <li key={c.id}>
                 <button type="button" onClick={() => clusterView.onUnfold(c.id)}>
-                  {`cluster ${c.label}, ${plural(c.size, "concept")}`}
+                  {`cluster ${c.label}, ${plural(c.size, "concept")}${c.matching === undefined ? "" : `, ${c.matching} match the filters`}`}
                 </button>
               </li>
             ))}

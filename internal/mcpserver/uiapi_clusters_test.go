@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -147,6 +148,11 @@ func TestUIAPI_GraphClustersParameters(t *testing.T) {
 		"?unfold=,,":         http.StatusOK,
 		"?scope=a/b":         http.StatusBadRequest,
 		"?focus=nope":        http.StatusOK,
+		"?" + strings.Repeat("type=a&", 51) + "x=1": http.StatusBadRequest,
+		"?" + strings.Repeat("type=a&", 50):         http.StatusOK,
+		"?" + strings.Repeat("status=a&", 51):       http.StatusBadRequest,
+		"?type=" + strings.Repeat("a", 101):         http.StatusBadRequest,
+		"?type=" + strings.Repeat("a", 100):         http.StatusOK,
 	} {
 		rr := getUI(t, handler, UIAPIPrefix+"/kbs/docs/graph/clusters"+query, "")
 		if rr.Code != want {
@@ -185,5 +191,83 @@ func TestUIAPI_GraphClustersBudgetAtScale(t *testing.T) {
 		if g.TotalNodes < 20000 || len(g.Clusters)+len(g.Nodes) > kb.MaxClusterElements || len(g.Edges) > kb.MaxClusterEdges {
 			t.Errorf("%q: %d total, %d clusters, %d nodes, %d edges", q, g.TotalNodes, len(g.Clusters), len(g.Nodes), len(g.Edges))
 		}
+	}
+}
+
+// The Type and Status chips filter a clustered KB over every member, not the
+// drawn nodes: a cluster answers with how many of its members match, and the
+// response with how many concepts of the whole KB do.
+func TestUIAPI_GraphClustersCountsMatchingMembers(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	writeRings(t, k, "alpha", 110, 20, nil)
+	// Three members of one ring become Decisions, one of them accepted.
+	for i, status := range []string{"accepted", "draft", "draft"} {
+		id := fmt.Sprintf("alpha/g0007-n%02d", i)
+		body := fmt.Sprintf("---\ntype: Decision\nstatus: %s\ntitle: d\n---\n[[alpha/g0007-n%02d]]\n", status, i+1)
+		if err := os.WriteFile(filepath.Join(k.DataRoot(), id+".md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	multi := NewMultiKBServer("test")
+	multi.MountKB("docs", func(s *Server) { RegisterKBTools(s, k, Deps{}) })
+	multi.EnableWeb(nil)
+	handler := auth.NewTokenStore(nil).Middleware(multi.Handler())
+
+	plain, _ := getClusters(t, handler, "", "")
+	if plain.Matching != nil || plain.Clusters[0].Matching != nil {
+		t.Errorf("no filter, yet a matching count: %v %v", plain.Matching, plain.Clusters[0].Matching)
+	}
+	for _, c := range []struct {
+		query string
+		types []string
+		want  int
+	}{
+		{"?type=Decision", []string{"Decision"}, 3},
+		{"?type=Decision&status=accepted", []string{"Decision"}, 1},
+		{"?type=Decision&type=Note", []string{"Decision", "Note"}, -1},
+		{"?type=Decision&status=nope", nil, 0},
+		{"?type=Nothing", nil, 0},
+	} {
+		g, _ := getClusters(t, handler, c.query, "")
+		if g.Matching == nil {
+			t.Errorf("%s: no matching count", c.query)
+			continue
+		}
+		sum := 0
+		for _, cl := range g.Clusters {
+			if cl.Matching == nil {
+				t.Fatalf("%s: cluster %s has no count", c.query, cl.ID)
+			}
+			sum += *cl.Matching
+		}
+		for _, n := range g.Nodes {
+			if slices.Contains(c.types, n.Type) && (!strings.Contains(c.query, "accepted") || n.Status == "accepted") {
+				sum++
+			}
+		}
+		if *g.Matching != sum || (c.want >= 0 && *g.Matching != c.want) {
+			t.Errorf("%s: matching %d, clusters and open nodes hold %d, want %d", c.query, *g.Matching, sum, c.want)
+		}
+	}
+}
+
+// type=a&type=b and type=b&type=a (and a repeat) are one filter: one entry.
+func TestUIAPI_GraphClustersFilterOrderSharesAnEntry(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	multi := NewMultiKBServer("test")
+	multi.MountKB("docs", func(s *Server) { RegisterKBTools(s, k, Deps{}) })
+	multi.EnableWeb(nil)
+	handler := auth.NewTokenStore(nil).Middleware(multi.Handler())
+	getClusters(t, handler, "?type=a&type=b", "")
+	before := uiBodyComputes(k)
+	getClusters(t, handler, "?type=b&type=a&type=b", "")
+	if n := uiBodyComputes(k) - before; n != 0 {
+		t.Errorf("the reordered filter computed %d bodies, want 0", n)
+	}
+	getClusters(t, handler, "?type=a", "")
+	if n := uiBodyComputes(k) - before; n != 1 {
+		t.Errorf("another filter computed %d bodies, want 1", n)
 	}
 }
