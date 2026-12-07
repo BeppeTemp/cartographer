@@ -208,3 +208,38 @@ func TestFrontmatterQuotedFlagNegative(t *testing.T) {
 		t.Error("a whole single-quoted scalar is not marked quoted")
 	}
 }
+
+func TestFrontmatterCommentedListShapes(t *testing.T) {
+	cases := []struct {
+		name, raw string
+		want      []string
+	}{
+		{"opens with comment", "types:\n  # strict\n  - note\n  - decision\nn: x", []string{"note", "decision"}},
+		{"column-0 comment between", "types:\n- a\n# c\n- b\nn: x", []string{"a", "b"}},
+		{"column-0 comment first", "types:\n# c\n- a\n- b\nn: x", []string{"a", "b"}},
+		{"column-0 blank between", "types:\n- a\n\n- b\nn: x", []string{"a", "b"}},
+		{"trailing comment is not the list's", "types:\n- a\n# c\n- b\n# end\nn: x", []string{"a", "b"}},
+	}
+	for _, c := range cases {
+		fm := mustParse(t, c.raw)
+		v, _ := fm.Get("types")
+		if got, ok := v.([]string); !ok || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %#v, want %v", c.name, v, c.want)
+		}
+		if out := fm.Serialize(); out != c.raw {
+			t.Errorf("%s: not byte-exact: %q", c.name, out)
+		}
+		if n, ok := fm.Get("n"); !ok || n != "x" {
+			t.Errorf("%s: next key lost: %#v", c.name, n)
+		}
+	}
+}
+
+func TestFrontmatterListEditedInPlaceIsNotLost(t *testing.T) {
+	fm := mustParse(t, "tags:\n  # c\n  - a\n  - b")
+	v, _ := fm.Get("tags")
+	v.([]string)[0] = "z"
+	if out := fm.Serialize(); out != "tags: [z, b]" {
+		t.Fatalf("in-place edit lost: %q", out)
+	}
+}

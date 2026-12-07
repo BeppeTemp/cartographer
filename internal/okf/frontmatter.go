@@ -138,7 +138,15 @@ func ParseFrontmatter(raw string) (*Frontmatter, error) {
 					break
 				}
 			}
-			if end := nestedBlockEnd(lines, i+1); len(blockItems) > 0 && end > i+1 && end != j {
+			if end := listRunEnd(lines, i+1); end > j && end > i+1 && listRunOK(lines[i+1:end]) {
+				// A run that opens with a comment, or holds a comment between
+				// column-0 items, is still a list: every item is read and the
+				// lines are kept for a verbatim rewrite while it is unchanged.
+				items, _ := commentedList(lines[i+1 : end])
+				value = items
+				listRaw = strings.Join(lines[i+1:end], "\n")
+				i = end
+			} else if end := nestedBlockEnd(lines, i+1); len(blockItems) > 0 && end > i+1 && end != j {
 				// The indented run holds more than consecutive "- item" lines.
 				if items, ok := commentedList(lines[i+1 : end]); ok {
 					// Only comments or blank lines between scalar items: still a
@@ -218,7 +226,8 @@ func ParseFrontmatter(raw string) (*Frontmatter, error) {
 		}
 		e := entry{kind: entryKeyKind, key: key, value: value, comment: comment, block: blockText, blockValue: blockValue, parsed: true}
 		if lv, ok := value.([]string); ok && listRaw != "" {
-			e.listRaw, e.listValue = listRaw, lv
+			// A copy: an edit in place of the slice Get returned must differ from it.
+			e.listRaw, e.listValue = listRaw, append([]string(nil), lv...)
 		}
 		if sv, ok := value.(string); ok && quotedSrc {
 			e.quoted, e.quotedValue = true, sv
@@ -295,6 +304,33 @@ func commentedList(run []string) ([]string, bool) {
 		}
 	}
 	return items, len(items) > 0
+}
+
+// listRunEnd returns the end of the run of lines under an empty-valued key
+// that can hold a block list: indented lines, "- item" lines at column 0 and
+// the blank or comment lines between them. Trailing blanks and comments are
+// left out, as they belong to what follows.
+func listRunEnd(lines []string, start int) int {
+	end := start
+	for j := start; j < len(lines); j++ {
+		l := lines[j]
+		t := strings.TrimSpace(l)
+		switch {
+		case t == "" || (l[0] == '#'):
+		case l[0] == ' ' || l[0] == '\t' || strings.HasPrefix(l, "- "):
+			end = j + 1
+		default:
+			return end
+		}
+	}
+	return end
+}
+
+// listRunOK reports whether run is a list of scalars with at least one comment
+// or blank line (a plain run is read by the consecutive-items path).
+func listRunOK(run []string) bool {
+	_, ok := commentedList(run)
+	return ok
 }
 
 // isOpenQuote reports whether v opens a quoted scalar it does not close.
