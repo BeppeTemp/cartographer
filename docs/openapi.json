@@ -1976,6 +1976,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "A type to keep, repeatable: clusters answer with how many members match",
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A status to keep, repeatable: clusters answer with how many members match",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

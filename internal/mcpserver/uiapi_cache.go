@@ -46,7 +46,7 @@ const uiBodyCacheBytes = 48 << 20
 // entry.
 var uiCachedParams = map[string][]string{
 	"graph":     {"scope", "limit"},
-	"clusters":  {"scope", "unfold", "focus"},
+	"clusters":  {"scope", "unfold", "focus", "type", "status"},
 	"overview":  nil,
 	"artifacts": nil,
 }
@@ -247,6 +247,14 @@ func canonicalQuery(q url.Values, allowed []string) (string, bool) {
 	for name, vals := range q {
 		if !slices.Contains(allowed, name) {
 			return "", false
+		}
+		if name == "type" || name == "status" {
+			// A filter is a set: order and repeats are one entry. A list past the
+			// handler's cap is answered (400) without a key of its own.
+			if len(vals) > uiMaxFilterValues {
+				return "", false
+			}
+			vals = slices.Compact(slices.Sorted(slices.Values(vals)))
 		}
 		kept[name] = vals
 	}

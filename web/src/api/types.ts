@@ -238,6 +238,8 @@ export interface GraphCluster {
   internal_edges: number;
   /** The tail only: how many communities it holds. */
   communities?: number;
+  /** How many members pass the request's Type and Status filters; absent without a filter. */
+  matching?: number;
 }
 
 /** An undirected edge between two elements, each a concept id or a cluster id. */
@@ -276,6 +278,8 @@ export interface ClusterGraph {
   total_nodes: number;
   total_edges: number;
   truncated?: boolean;
+  /** The concepts of the whole KB (folded or not) that pass the request's filters; absent without one. */
+  matching?: number;
 }
 
 export interface OutlineEntry {
