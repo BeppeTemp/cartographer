@@ -111,6 +111,9 @@ func gateCount(f lint.Finding) int {
 // A finding on a page the caller cannot see is neither judged nor named: a
 // caller scoped to some maps is not blocked by, and learns nothing of, what
 // its write does to the rest (the same rule the read tools follow).
+// What it judges is the KB the caller can read: a page it cannot read is, for
+// every check, an absent one (lint.ScopedCheckVisible), so a link to it is
+// refused as a link to a missing page and a refusal never tells the two apart.
 func judgeWrite(k *kb.KB, toolName string, view *callerView) *ToolResult {
 	// Everything the gate stages or stashes goes into a quarantine object
 	// directory that is deleted on return: a refused write leaves no object in
@@ -170,7 +173,7 @@ func judgeWrite(k *kb.KB, toolName string, view *callerView) *ToolResult {
 	pairUnmatchedMoves(changes, renamedFrom, func(o, n string) bool { return samePage(k, o, n) })
 	// Only what the caller may be told of decides whether the baseline is paid:
 	// a finding it cannot see must not change the latency of the call.
-	post := slices.DeleteFunc(avoidableFindings(writeLintFindings(k, written, gone)), func(f lint.Finding) bool { return !view.sees(f) })
+	post := slices.DeleteFunc(avoidableFindings(writeLintFindings(k, written, gone, view)), func(f lint.Finding) bool { return !view.sees(f) })
 	if toolName == "source_register" {
 		// A registration that worked before the gate must still work: the
 		// shape of a Source is bound when one template says so, and a journal
@@ -195,7 +198,7 @@ func judgeWrite(k *kb.KB, toolName string, view *callerView) *ToolResult {
 		fmt.Fprintf(os.Stderr, "cartographer: write_gate skipped (%s): %v\n", toolName, err)
 		return nil
 	}
-	base := avoidableFindings(writeLintFindings(k, baseIDs, nil))
+	base := avoidableFindings(writeLintFindings(k, baseIDs, nil, view))
 	if err := gateStashPop(k.Root, q.Env...); err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: write_gate: restoring the write failed (%s): %v\n", toolName, err)
 		_ = gitx.StashDrop(k.Root, q.Env...)

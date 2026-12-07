@@ -107,7 +107,7 @@ func TestAPIMount_NarrowedTokenAndAuth(t *testing.T) {
 		t.Errorf("hidden concept: %d, want 404", rr.Code)
 	}
 	graph := getUI(t, h, APIPrefix+"/kbs/docs/graph", "narrow")
-	if graph.Code != http.StatusOK || strings.Contains(graph.Body.String(), "hidden/secret") {
+	if graph.Code != http.StatusOK || strings.Contains(graph.Body.String(), `"id":"hidden/secret"`) {
 		t.Errorf("graph leaks hidden concept: %d %s", graph.Code, graph.Body.String())
 	}
 	if rr := getUI(t, h, APIPrefix+"/kbs/docs/search?q=secret", "narrow"); strings.Contains(rr.Body.String(), `"id":"hidden/secret"`) {

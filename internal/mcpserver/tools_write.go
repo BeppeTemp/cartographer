@@ -2090,7 +2090,7 @@ func applyConceptMoves(k *kb.KB, moves []conceptMoveEntry, rewriteLinks bool, op
 		}
 
 		if msg := targetOccupied(k, m.TargetID, targetLoc); msg != "" {
-			return nil, errRes(errorResult(msg))
+			return nil, errRes(errorResult(unseenOccupant(opts.View, m.TargetID, msg)))
 		}
 
 		fm, err := okf.ParseFrontmatter(data.FrontmatterRaw)
@@ -2353,6 +2353,21 @@ func targetOccupied(k *kb.KB, targetID string, loc kb.ConceptLocation) string {
 		return fmt.Sprintf("concept_move: check target directory %q: %v", targetID, err)
 	}
 	return ""
+}
+
+// unseenOccupant words the refusal of a move onto an occupied slot for the
+// caller of view: a slot whose occupant the caller cannot read is refused as a
+// target outside what the token grants, which names no page and says nothing of
+// what is there. A nil view (a whole-KB caller) gets msg.
+func unseenOccupant(view *callerView, targetID, msg string) string {
+	if view == nil || view.whole || view.visible == nil {
+		return msg
+	}
+	// A directory is no page of the caller's: what it holds is not its to know.
+	if view.visible(targetID) && !strings.HasPrefix(msg, "conflict: target directory") {
+		return msg
+	}
+	return deny(denyOutsideScope).Error()
 }
 
 // moveTypeViolation refuses a move that re-homes a concept into a strict map

@@ -142,7 +142,7 @@ func TestHTTPGuard_RWScope_AllowsWriteAndRead(t *testing.T) {
 func TestHTTPGuard_NoScopeToken_FullAccess(t *testing.T) {
 	t.Parallel()
 	ts := auth.NewScopedTokenStore([]auth.ScopedToken{
-		{Token: "admin-tok"}, // nil scopes = full access
+		{Token: "admin-tok", Policy: auth.Policy{Admin: true}}, // full access is declared (D179)
 	})
 	handler := newScopedTestHandler(t, ts)
 
@@ -162,9 +162,11 @@ func TestHTTPGuard_CrossKB_Forbidden(t *testing.T) {
 	handler := newScopedTestHandler(t, ts)
 
 	// Token only has access to kbx; a request against kby must be forbidden
-	// even for a read-only tool.
+	// even for a read-only tool: it answers as a KB that is not mounted.
 	rr := doMCP(handler, "kby", "x-tok", writeToolCallBody("atlas_overview"))
-	assertMCPForbidden(t, rr)
+	if rr.Code != http.StatusNotFound || !strings.Contains(rr.Body.String(), "unknown kb") {
+		t.Fatalf("KB outside the token: %d %q", rr.Code, rr.Body.String())
+	}
 }
 
 func TestHTTPGuard_NonToolsCallMethod(t *testing.T) {
@@ -180,9 +182,11 @@ func TestHTTPGuard_NonToolsCallMethod(t *testing.T) {
 		t.Fatalf("tools/list on kbx with r scope: status = %d, want 200; body=%s", rr.Code, rr.Body.String())
 	}
 
-	// Same method against a KB the token has no access to at all: forbidden.
+	// Same method against a KB the token has no access to at all: as unmounted.
 	rr = doMCP(handler, "kby", "r-tok", toolsListBody)
-	assertMCPForbidden(t, rr)
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("KB outside the token: %d %q", rr.Code, rr.Body.String())
+	}
 }
 
 // TestHTTPDispatchReadsBodyOnce verifies dispatch receives the original body

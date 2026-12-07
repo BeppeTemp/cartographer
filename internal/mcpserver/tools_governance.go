@@ -551,7 +551,7 @@ func toolGateCheck(k *kb.KB) Tool {
 			// 2. Lint
 			var lintFindings []lint.Finding
 			if scopedToIDs {
-				lintFindings = writeLintFindings(k, params.ChangedIDs, nil)
+				lintFindings = writeLintFindings(k, params.ChangedIDs, nil, nil)
 			} else {
 				var err error
 				lintFindings, err = lintRunFn(k, params.Scope, params.ScopeNeighbors)

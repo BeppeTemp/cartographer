@@ -247,7 +247,7 @@ func TestArtifactMove_Policy(t *testing.T) {
 		"scoped target":     {[]auth.Permission{{KB: "kb-a", Write: true}, {KB: "kb-b", Maps: []string{"notes"}, Write: true}}, "needs_whole_kb"},
 		"scoped source":     {[]auth.Permission{{KB: "kb-a", Maps: []string{"notes"}, Write: true}, {KB: "kb-b", Write: true}}, "needs_whole_kb"},
 		"read-only source":  {[]auth.Permission{{KB: "kb-a"}, {KB: "kb-b", Write: true}}, "read_only_token"},
-		"target not in set": {[]auth.Permission{{KB: "kb-a", Write: true}}, "no_kb_access"},
+		"target not in set": {[]auth.Permission{{KB: "kb-a", Write: true}}, "unknown target_kb"},
 	} {
 		res := f.srvA.callTool(restrictedContext(auth.Policy{Permissions: tc.perms}), "artifact_move", args)
 		if !res.IsError || !strings.Contains(xferText(res), tc.want) {

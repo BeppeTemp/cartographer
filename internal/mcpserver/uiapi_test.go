@@ -292,7 +292,7 @@ func TestUIAPI_NarrowedTokenSeesNoHiddenConceptAnywhere(t *testing.T) {
 	handler := restrictedUIHandler(t)
 	const hidden = "hidden/secret"
 
-	// Not as a node, not as an edge endpoint, not as a broken target.
+	// Not as a node, not as an edge endpoint.
 	graph := decodeUI(t, getUI(t, handler, UIAPIPrefix+"/kbs/docs/graph", "narrow"))
 	for _, raw := range graph["nodes"].([]interface{}) {
 		if raw.(map[string]interface{})["id"] == hidden {
@@ -305,11 +305,9 @@ func TestUIAPI_NarrowedTokenSeesNoHiddenConceptAnywhere(t *testing.T) {
 			t.Fatalf("hidden concept returned as an edge endpoint: %v", e)
 		}
 	}
-	for _, raw := range graph["broken"].([]interface{}) {
-		if raw.(map[string]interface{})["target"] == hidden {
-			t.Fatal("hidden concept disclosed as a broken target")
-		}
-	}
+	// A link to it from a visible page is a broken link, as to a missing page
+	// (TestDerivedViews_*): it is the visible page's own text, and tells the
+	// reader nothing about whether the target exists.
 
 	// Not in a neighbour list.
 	concept := decodeUI(t, getUI(t, handler, UIAPIPrefix+"/kbs/docs/concept?id=visible/alpha", "narrow"))
@@ -534,7 +532,7 @@ func TestUIAPI_LintHidesWholeGraphChecksFromANarrowedToken(t *testing.T) {
 		t.Fatalf("a whole-KB reader should see the retired link: %s", whole)
 	}
 	narrow := getUI(t, handler, UIAPIPrefix+"/kbs/docs/lint", "narrow").Body.String()
-	if strings.Contains(narrow, "hidden/") || strings.Contains(narrow, "link_to_retired") {
+	if strings.Contains(narrow, "hidden/x") || strings.Contains(narrow, "link_to_retired") {
 		t.Fatalf("a narrowed reader learns about hidden concepts: %s", narrow)
 	}
 }

@@ -860,8 +860,9 @@ func isCartographerPath(path string) bool {
 // answer for the caller: every visibility, redaction and perimeter rule lives
 // here, so a second reader of the same commits (the event stream) cannot
 // bypass them. since is echoed in the result; head is the commit the window ends
-// at; limit is already clamped; fromRev words the empty-window note for a window that starts at a revision; links adds the link changes (D250).
-func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChanges, since time.Time, head string, limit int, links, fromRev bool) (changesSinceResult, error) {
+// at; limit is already clamped; from is the revision the window starts after ("" for a window by time), and words the empty-window note; links adds the link changes (D250).
+func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChanges, since time.Time, head string, limit int, links bool, from string) (changesSinceResult, error) {
+	fromRev := from != ""
 	conceptByID := map[string]*changesSinceConcept{}
 	byDay := map[string]changesDay{}
 	authorSeen := map[string]map[string]bool{}
@@ -883,6 +884,10 @@ func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 	visibleConcept := visiblePredicate(ctx, k)
 	guard := newHistoryGuard(ctx, k)
 	otherChanges := 0
+	// The commits the caller can observe: those that changed a page it may read.
+	// For a caller of a partial scope they alone decide the head and the empty
+	// note, so a commit that touched only what it cannot read leaves no trace.
+	observable, observableHead, lastObservable := 0, "", ""
 	for _, commit := range commits {
 		for _, file := range commit.Files {
 			if isCartographerPath(file.Path) {
@@ -915,6 +920,13 @@ func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 			// commit wrote it may have lain outside the perimeter.
 			if !guard.pathVisible(commit.SHA, file.Path, file.Status) {
 				continue
+			}
+			if lastObservable != commit.SHA {
+				lastObservable = commit.SHA
+				observable++
+				if observableHead == "" {
+					observableHead = commit.SHA
+				}
 			}
 			opText, reasonText, redacted := guard.redact(commit.SHA, commit.Subject, commit.Reason)
 			if !redacted {
@@ -1020,9 +1032,25 @@ func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 			}
 		}
 	}
-	if len(commits) == 0 && fromRev {
+	// A caller that reads the whole KB observes every commit. One that reads
+	// part of it observes those that changed a page it reads, and its head is
+	// the newest of them (the caller's own from when the window holds none), so the answer is the one the same history gives without the rest.
+	seenCommits := len(commits)
+	if !WholeVisible(ctx, k, false) {
+		seenCommits, result.Head = observable, observableHead
+		if result.Head == "" {
+			// Nothing the caller reads changed: the head it continues from is
+			// its own cursor, never empty (an empty one fed back as from is a
+			// window by time).
+			result.Head = from
+			if result.Head == "" {
+				result.Head = newestObservableHead(ctx, k)
+			}
+		}
+	}
+	if seenCommits == 0 && fromRev {
 		result.Note = "no commits after the given revision"
-	} else if len(commits) == 0 {
+	} else if seenCommits == 0 {
 		result.Note = fmt.Sprintf("no commits since %s", result.Since)
 	}
 	if links {
@@ -1116,7 +1144,7 @@ func toolChangesSince(k *kb.KB) Tool {
 				limit = maxChangesSinceLimit
 			}
 
-			result, err := buildChangesSince(ctx, k, commits, since, head, limit, params.Links, params.From != "")
+			result, err := buildChangesSince(ctx, k, commits, since, head, limit, params.Links, params.From)
 			if err != nil {
 				return errorResult(err.Error()), nil
 			}
@@ -1706,4 +1734,31 @@ func movedLabel(dir, kbName string) string {
 		return ""
 	}
 	return dir + " " + kbName
+}
+
+// observableLookback bounds how far back newestObservableHead looks.
+const observableLookback = 30 * 24 * time.Hour
+
+// newestObservableHead is the newest commit of the last observableLookback that
+// changed a page the caller reads, or "" when there is none. It is what a
+// partial caller is told is the head of a history it has no cursor in, in place
+// of the KB's own.
+func newestObservableHead(ctx requestContext, k *kb.KB) string {
+	commits, _, err := gitx.LogNameStatusAt(k.Root, time.Now().Add(-observableLookback))
+	if err != nil {
+		return ""
+	}
+	visible := visiblePredicate(ctx, k)
+	guard := newHistoryGuard(ctx, k)
+	for _, c := range commits {
+		for _, f := range c.Files {
+			if isCartographerPath(f.Path) {
+				continue
+			}
+			if id, ok := conceptIDFromGitPath(f.Path); ok && visible(id) && guard.pathVisible(c.SHA, f.Path, f.Status) {
+				return c.SHA
+			}
+		}
+	}
+	return ""
 }

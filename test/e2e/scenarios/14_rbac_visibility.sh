@@ -6,7 +6,7 @@
 #   1. A token scoped to a single KB does not see the other KB's concepts in
 #      collection tools (search / concept_list / atlas_overview).
 #   2. A concept outside a token's perimeter is indistinguishable from a
-#      nonexistent one: same generic "not found" text, no title/id leak.
+#      nonexistent one: the answer of a KB that is not mounted, no title/id leak.
 #   3. A write outside a token's perimeter is rejected and leaves the target
 #      concept unchanged.
 #   4. A no-scope (admin/legacy) token keeps full visibility on every KB —
@@ -105,20 +105,20 @@ assert_mcp_ok "a-tok: atlas_overview on kbA"  "$(mcp_call "$BASE" "$KB_A_NAME" "
 
 echo ""
 echo "--- 1bis. Scoped token: no visibility on the other KB (collection tools) ---"
-assert_mcp_error_text "a-tok: search on kbB (out of perimeter)"          "$(mcp_call "$BASE" "$KB_B_NAME" "$A_TOKEN" "$(search_body Hello)")" "forbidden"
-assert_mcp_error_text "a-tok: concept_list on kbB (out of perimeter)"    "$(mcp_call "$BASE" "$KB_B_NAME" "$A_TOKEN" "$CONCEPT_LIST_BODY")" "forbidden"
-assert_mcp_error_text "a-tok: atlas_overview on kbB (out of perimeter)"  "$(mcp_call "$BASE" "$KB_B_NAME" "$A_TOKEN" "$ATLAS_OVERVIEW_BODY")" "forbidden"
+assert_mcp_contains "a-tok: search on kbB (out of perimeter)"          "$(mcp_call "$BASE" "$KB_B_NAME" "$A_TOKEN" "$(search_body Hello)")" "unknown kb"
+assert_mcp_contains "a-tok: concept_list on kbB (out of perimeter)"    "$(mcp_call "$BASE" "$KB_B_NAME" "$A_TOKEN" "$CONCEPT_LIST_BODY")" "unknown kb"
+assert_mcp_contains "a-tok: atlas_overview on kbB (out of perimeter)"  "$(mcp_call "$BASE" "$KB_B_NAME" "$A_TOKEN" "$ATLAS_OVERVIEW_BODY")" "unknown kb"
 
 echo ""
 echo "--- 2. Non-disclosure: a forbidden concept looks nonexistent ---"
 RESP="$(mcp_call "$BASE" "$KB_B_NAME" "$A_TOKEN" "$(concept_read_body notes/hello-b)")"
-assert_mcp_error_text "a-tok: concept_read notes/hello-b on kbB is generic not-found" "$RESP" "not found"
+assert_mcp_contains "a-tok: concept_read notes/hello-b on kbB is answered as an unmounted KB" "$RESP" "unknown kb"
 assert_mcp_not_discloses "a-tok: denied read does not leak the concept's title" "$RESP" "Hello B"
 
 echo ""
 echo "--- 3. Write outside the perimeter is rejected and leaves the target unchanged ---"
-assert_mcp_error_text "a-tok: concept_write notes/hello-b on kbB is denied" \
-    "$(mcp_call "$BASE" "$KB_B_NAME" "$A_TOKEN" "$(concept_write_body notes/hello-b "Hacked")")" "not found"
+assert_mcp_contains "a-tok: concept_write notes/hello-b on kbB is denied" \
+    "$(mcp_call "$BASE" "$KB_B_NAME" "$A_TOKEN" "$(concept_write_body notes/hello-b "Hacked")")" "unknown kb"
 RESP="$(mcp_call "$BASE" "$KB_B_NAME" "$ADMIN_TOKEN" "$(concept_read_body notes/hello-b)")"
 assert_mcp_ok "admin: notes/hello-b on kbB still readable after the denied write" "$RESP"
 if grep -qF -- "Hello B" <<<"$RESP" && ! grep -qF -- "Hacked" <<<"$RESP"; then

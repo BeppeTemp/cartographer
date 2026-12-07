@@ -69,11 +69,10 @@ type GraphEdge struct {
 	Target okf.ConceptID `json:"target"`
 }
 
-// BrokenTarget is a link whose target is not a concept in this KB. It is
-// deliberately not a node: promoting it would invent a concept that does not
-// exist and let a graph grow phantom hubs. A target that *does* exist but is
-// invisible to the caller is neither an edge nor a broken target — it is
-// dropped silently, since reporting it would disclose its id.
+// BrokenTarget is a link whose target is not a concept this caller can see. It
+// is deliberately not a node: promoting it would invent a concept that does not
+// exist and let a graph grow phantom hubs. A target that exists but is invisible
+// to the caller is broken like a missing one: for the caller it is absent.
 type BrokenTarget struct {
 	Source okf.ConceptID `json:"source"`
 	Target okf.ConceptID `json:"target"`
@@ -162,10 +161,6 @@ func (kb *KB) buildVisibleGraph(visible func(id string) bool) (*visibleGraph, er
 		visible = func(string) bool { return true }
 	}
 
-	// exists holds every concept id in the KB, visible or not: it is what
-	// tells a genuinely broken link from a link to a concept this caller may
-	// not see. Only the first is reportable.
-	exists := map[okf.ConceptID]struct{}{}
 	metas := map[okf.ConceptID]*conceptMeta{}
 	ids := []okf.ConceptID{}
 
@@ -177,7 +172,6 @@ func (kb *KB) buildVisibleGraph(visible func(id string) bool) (*visibleGraph, er
 	// emitting one id wins, as it did when this was a walk.
 	for _, e := range view.entries {
 		id := e.id
-		exists[id] = struct{}{}
 		if !visible(string(id)) {
 			continue
 		}
@@ -223,11 +217,7 @@ func (kb *KB) buildVisibleGraph(visible func(id string) bool) (*visibleGraph, er
 				outDegree[id]++
 				inDegree[target]++
 			default:
-				if _, hidden := exists[target]; hidden {
-					// Exists but invisible to this caller: not an edge, and
-					// not reportable as broken either.
-					continue
-				}
+				// A target the caller cannot see is as absent as a missing one.
 				broken = append(broken, BrokenTarget{Source: id, Target: target})
 			}
 		}

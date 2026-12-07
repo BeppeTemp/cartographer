@@ -25,11 +25,13 @@ import (
 //
 // TRAP (filtered cursor): the watcher's wake-up carries no data, and each
 // connection computes its own payload. A commit that touches nothing the
-// principal may see produces no event, but the cursor still advances past it,
-// so the next visible event has a `from` that is not the previous event's id and
-// its payload holds only visible concepts. A narrowed token therefore never
-// learns that a hidden collection moved. TestAPIEvents_NarrowedCursorAdvances
-// pins it.
+// principal may see produces no event, and the connection's own cursor (the
+// KB's real head) still advances past it. The cursor never leaves the server
+// for a principal that does not read the whole KB: every id, `head` and `from`
+// it is sent is the newest commit that changed a page it reads, and `from` is
+// the id of the last frame it was sent, so a narrowed token never learns that a
+// hidden collection moved or what a hidden commit is called.
+// TestAPIEvents_NarrowedCursorAdvances and the derived-view rows pin it.
 
 // Stream limits; vars so tests shorten them.
 var (
@@ -352,6 +354,10 @@ type apiStream struct {
 	r      *http.Request
 	sse    *sseWriter
 	cursor string
+	// lastSent is the id of the last frame sent (what the client holds as its
+	// cursor): the `from` of the next frame of a principal that does not read
+	// the whole KB, whose own cursor is never shown.
+	lastSent string
 	// ctx carries the principal now in force; recheck refreshes it.
 	ctx     context.Context
 	recheck auth.Recheck
@@ -379,12 +385,16 @@ func (c *apiStream) run(wake <-chan struct{}) {
 		if err != nil {
 			head = "" // an unborn KB: the first commit is announced as a reset
 		}
-		if c.sse.frame(head, "hello", apiStreamHello{Head: head, KB: c.name}) != nil {
+		shown := c.shown(head)
+		if c.sse.frame(shown, "hello", apiStreamHello{Head: shown, KB: c.name}) != nil {
 			return
 		}
-		c.cursor = head
-	} else if !c.step() {
-		return
+		c.lastSent, c.cursor = shown, head
+	} else {
+		c.lastSent = c.cursor
+		if !c.step() {
+			return
+		}
 	}
 
 	heartbeat := time.NewTicker(apiStreamHeartbeat)
@@ -466,15 +476,22 @@ func (c *apiStream) step() bool {
 	if err != nil {
 		return true
 	}
-	res, err := buildChangesSince(c.ctx, c.k, commits, since, head, apiStreamBatch, false, true)
+	res, err := buildChangesSince(c.ctx, c.k, commits, since, head, apiStreamBatch, false, c.cursor)
 	if err != nil {
 		return true
 	}
 	from := c.cursor
+	if c.partial() {
+		from = c.lastSent
+	}
 	c.cursor = head
 	if len(res.Concepts) == 0 {
 		return true // nothing this principal may see: the cursor moved, silently
 	}
+	// The frame names the newest commit the principal can observe (the whole
+	// head for one that reads the whole KB).
+	head = res.Head
+	c.lastSent = head
 	return c.sse.frame(head, "changes", apiStreamChanges{From: from, Head: head, Changes: res}) == nil
 }
 
@@ -485,5 +502,20 @@ func (c *apiStream) reset(reason string) bool {
 		return true
 	}
 	c.cursor = head
-	return c.sse.frame(head, "reset", apiStreamReset{Head: head, Reason: reason}) == nil
+	shown := c.shown(head)
+	c.lastSent = shown
+	return c.sse.frame(shown, "reset", apiStreamReset{Head: shown, Reason: reason}) == nil
+}
+
+// partial says whether the principal reads less than the whole KB.
+func (c *apiStream) partial() bool { return !WholeVisible(c.ctx, c.k, false) }
+
+// shown is the head the principal is told for the KB's real head: the real one
+// for a principal that reads the whole KB, else the newest commit that changed
+// a page it reads (possibly none).
+func (c *apiStream) shown(head string) string {
+	if !c.partial() {
+		return head
+	}
+	return newestObservableHead(c.ctx, c.k)
 }

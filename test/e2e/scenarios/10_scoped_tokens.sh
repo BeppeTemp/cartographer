@@ -89,9 +89,9 @@ assert_mcp_error_text "r-token: write on kbA (denied)" "$(mcp_call "$BASE" "$KB_
 assert_mcp_ok "rw-token: read on kbA"  "$(mcp_call "$BASE" "$KB_A_NAME" "$RW_TOKEN" "$READ_BODY")"
 assert_mcp_ok "rw-token: write on kbA" "$(mcp_call "$BASE" "$KB_A_NAME" "$RW_TOKEN" "$(write_body rwtok)")"
 
-# 4. Cross-KB: scope only on kbA → kbB denied.
-assert_mcp_error_text "rw-token: read on kbB (cross-KB, denied)" "$(mcp_call "$BASE" "$KB_B_NAME" "$RW_TOKEN" "$READ_BODY")" "forbidden"
-assert_mcp_error_text "r-token: read on kbB (cross-KB, denied)"  "$(mcp_call "$BASE" "$KB_B_NAME" "$R_TOKEN"  "$READ_BODY")" "forbidden"
+# 4. Cross-KB: scope only on kbA → kbB answers as a KB that is not mounted.
+assert_mcp_contains "rw-token: read on kbB (cross-KB, denied)" "$(mcp_call "$BASE" "$KB_B_NAME" "$RW_TOKEN" "$READ_BODY")" "unknown kb"
+assert_mcp_contains "r-token: read on kbB (cross-KB, denied)"  "$(mcp_call "$BASE" "$KB_B_NAME" "$R_TOKEN"  "$READ_BODY")" "unknown kb"
 
 # --- Report ---
 echo ""

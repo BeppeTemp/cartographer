@@ -40,6 +40,16 @@ const scopedNeighbourCap = 200
 // concepts' own files and at most scopedNeighbourCap neighbours per direction.
 // Nil when there is nothing to report.
 func ScopedCheck(k *kb.KB, ids []okf.ConceptID) []Finding {
+	return ScopedCheckVisible(k, ids, nil)
+}
+
+// ScopedCheckVisible is ScopedCheck for a caller who may read only the concepts
+// visible accepts (nil: all). Every finding is the one the same check gives on a
+// KB in which the other concepts do not exist: a link to one is a broken link,
+// one that links the written page is no inbound link, one that cites it is no
+// citation, and nothing is read from it. The live census of an orphan's
+// "only concept" exemption stays the whole KB's (D1099).
+func ScopedCheckVisible(k *kb.KB, ids []okf.ConceptID, visible func(okf.ConceptID) bool) []Finding {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -47,7 +57,15 @@ func ScopedCheck(k *kb.KB, ids []okf.ConceptID) []Finding {
 	if err != nil {
 		return nil
 	}
+	census := lg
 	links := lg.Links
+	if visible != nil {
+		lg, err = k.LinkGraph(func(id string) bool { return visible(okf.ConceptID(id)) })
+		if err != nil {
+			return nil
+		}
+		links = visibleLinks(lg.Links, visible)
+	}
 	archives, err := k.ListArchives()
 	if err != nil {
 		return nil
@@ -57,6 +75,16 @@ func ScopedCheck(k *kb.KB, ids []okf.ConceptID) []Finding {
 		archiveSet[a] = true
 	}
 	st := newStructure(k, lg, archives, nil)
+	if visible != nil {
+		resolves := st.resolves
+		st.resolves = func(id string) bool {
+			base := okf.ConceptID(strings.TrimSuffix(id, "/index"))
+			if _, whole := census.Links.Exists[base]; whole && !visible(base) {
+				return false
+			}
+			return resolves(id)
+		}
+	}
 
 	inputs := append([]okf.ConceptID(nil), ids...)
 	sort.Slice(inputs, func(i, j int) bool { return inputs[i] < inputs[j] })
@@ -71,6 +99,13 @@ func ScopedCheck(k *kb.KB, ids []okf.ConceptID) []Finding {
 		if _, ok := links.Exists[target]; ok {
 			return true
 		}
+		if visible != nil {
+			// A concept outside the caller's view, or an alias of one
+			// ("<id>/index"), is as absent as a missing one.
+			if _, whole := census.Links.Exists[okf.ConceptID(strings.TrimSuffix(string(target), "/index"))]; whole {
+				return false
+			}
+		}
 		return conceptReadable(k, target)
 	}
 
@@ -81,7 +116,12 @@ func ScopedCheck(k *kb.KB, ids []okf.ConceptID) []Finding {
 	provCited := func(t okf.ConceptID) bool {
 		if citedSet == nil {
 			all := map[okf.ConceptID]string{}
-			if err := k.WalkConcepts(func(cid okf.ConceptID, content string) error { all[cid] = content; return nil }); err != nil {
+			if err := k.WalkConcepts(func(cid okf.ConceptID, content string) error {
+				if visible == nil || visible(cid) {
+					all[cid] = content
+				}
+				return nil
+			}); err != nil {
 				// Unknown citations: never call a page orphan on partial data.
 				citedErr = true
 			}
@@ -92,7 +132,7 @@ func ScopedCheck(k *kb.KB, ids []okf.ConceptID) []Finding {
 
 	// The live census (D1099) counts the whole graph, but only an orphan
 	// candidate asks for it: an ordinary write pays nothing.
-	var census *liveCensus
+	var liveCount *liveCensus
 
 	var findings []Finding
 	emitFor := func(okf.ConceptID) func(Finding) {
@@ -105,6 +145,10 @@ func ScopedCheck(k *kb.KB, ids []okf.ConceptID) []Finding {
 	readTargetBody := func(target okf.ConceptID) (string, string) {
 		b, ok := bodies[target]
 		if !ok {
+			if visible != nil && !visible(target) {
+				bodies[target] = ""
+				return "", ""
+			}
 			if data, err := k.ReadConcept(target); err == nil {
 				b = data.Body
 			}
@@ -137,6 +181,9 @@ func ScopedCheck(k *kb.KB, ids []okf.ConceptID) []Finding {
 
 	written := map[string]bool{} // top-level folders of the pages written
 	for _, id := range inputs {
+		if visible != nil && !visible(id) {
+			continue // a page the caller cannot read has no finding it may be told of
+		}
 		node, inGraph := lg.Index[id]
 		if _, ok := links.Exists[id]; !ok || !inGraph {
 			// Gone (moved away or deleted): what remains are the pages that
@@ -180,10 +227,10 @@ func ScopedCheck(k *kb.KB, ids []okf.ConceptID) []Finding {
 			emit(f)
 		}
 		if f, ok := orphanFinding(id, relPath, retired(lg.Facets[node].Status), kb.IsSourceType(lg.Facets[node].Type), links.In, links.Out, archiveSet, present, provCited, func() bool {
-			if census == nil {
-				census = newLiveCensus(lg)
+			if liveCount == nil {
+				liveCount = newLiveCensus(census)
 			}
-			return census.only(id, archiveSet)
+			return liveCount.only(id, archiveSet)
 		}, func() []string { return crossEdgeIn(k, id) }, func() []string { return crossEdgeOut(k, data.Body) }); ok {
 			emit(f)
 		}
@@ -319,11 +366,93 @@ func goneIndexLink(k *kb.KB, id okf.ConceptID, contractOf func(string) (kb.MapCo
 	return Finding{}, false
 }
 
+// visibleLinks is l as a reader of the concepts visible accepts sees it: only
+// they exist and only their links count, so a link to any other concept dangles
+// as one to an absent target does, and a hidden page is no linker.
+func visibleLinks(l kb.Links, visible func(okf.ConceptID) bool) kb.Links {
+	out := kb.Links{
+		Out:    make(map[okf.ConceptID]map[okf.ConceptID]struct{}, len(l.Out)),
+		In:     make(map[okf.ConceptID]map[okf.ConceptID]struct{}, len(l.In)),
+		Exists: make(map[okf.ConceptID]struct{}, len(l.Exists)),
+		Bytes:  l.Bytes,
+	}
+	for id := range l.Exists {
+		if visible(id) {
+			out.Exists[id] = struct{}{}
+		}
+	}
+	for src, targets := range l.Out {
+		if _, ok := out.Exists[src]; ok {
+			out.Out[src] = targets
+		}
+	}
+	for target, srcs := range l.In {
+		kept := map[okf.ConceptID]struct{}{}
+		for src := range srcs {
+			if _, ok := out.Exists[src]; ok {
+				kept[src] = struct{}{}
+			}
+		}
+		if len(kept) > 0 {
+			out.In[target] = kept
+		}
+	}
+	return out
+}
+
 func sortedIDs(set map[okf.ConceptID]struct{}) []okf.ConceptID {
 	out := make([]okf.ConceptID, 0, len(set))
 	for id := range set {
 		out = append(out, id)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// BrokenLinkTo is the broken_link finding of the page at relPath whose body
+// links target: the one lint reports for a target that is not there. A reader
+// who may not read target is told this for it, so a page it cannot read is
+// indistinguishable from an absent one.
+func BrokenLinkTo(relPath string, target okf.ConceptID) Finding {
+	return newFinding("broken_link", Finding{
+		Path:    relPath,
+		Message: "broken link to " + okf.IDToPath(target),
+	})
+}
+
+// SourceUncitedVisible is source_uncited for the given concepts as a reader of
+// the concepts visible accepts sees it: only they can cite a Source, so a
+// citation by a page the reader cannot read is no citation.
+func SourceUncitedVisible(k *kb.KB, ids []okf.ConceptID, visible func(okf.ConceptID) bool) []Finding {
+	all := map[okf.ConceptID]string{}
+	if err := k.WalkConcepts(func(cid okf.ConceptID, content string) error {
+		if visible == nil || visible(cid) {
+			all[cid] = content
+		}
+		return nil
+	}); err != nil {
+		return nil
+	}
+	cited := kb.SourceCitations(all)
+	var out []Finding
+	for _, id := range sortedIDList(ids) {
+		content, ok := all[id]
+		if !ok {
+			continue
+		}
+		rel, found := k.ConceptRelPath(id)
+		if !found {
+			rel = okf.IDToPath(id)
+		}
+		if f, ok := uncitedSourceFinding(rel, id, content, cited); ok {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func sortedIDList(ids []okf.ConceptID) []okf.ConceptID {
+	out := append([]okf.ConceptID(nil), ids...)
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out
 }

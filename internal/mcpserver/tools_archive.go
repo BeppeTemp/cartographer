@@ -104,6 +104,7 @@ func toolConceptArchive(k *kb.KB) Tool {
 				return errorResult(fmt.Sprintf("concept_archive: resolve target %q: %v", target, relPathErr(err, k.Root))), nil
 			}
 			if msg := targetOccupied(k, target, targetLoc); msg != "" {
+				msg = unseenOccupant(newCallerView(ctx, k), target, msg)
 				if strings.HasPrefix(msg, "conflict:") {
 					msg += " (to rename instead, use concept_move)"
 				}

@@ -747,8 +747,14 @@ func (m *MultiKBServer) Handler() http.Handler {
 
 			// Single-KB mode: if only one KB is mounted, use it as default.
 			if kbName == "" && len(m.servers) == 1 {
-				for _, srv := range m.servers {
+				for name, srv := range m.servers {
 					srv := srv
+					// A token with no grant on the only KB is told what a server
+					// of several KBs tells a request that names none.
+					if p := auth.PrincipalFromContext(r.Context()); p.ID != "" && !kbRosterVisible(r.Context(), name) {
+						http.Error(w, "kb parameter required", http.StatusBadRequest)
+						return
+					}
 					srv.handleMCP(w, r)
 					return
 				}
@@ -829,6 +835,10 @@ func (m *MultiKBServer) Handler() http.Handler {
 // here.
 func (m *MultiKBServer) serveKB(w http.ResponseWriter, r *http.Request, kbName string) {
 	srv, ok := m.servers[kbName]
+	// A KB the token holds no grant on answers as one that is not mounted.
+	if p := auth.PrincipalFromContext(r.Context()); ok && p.ID != "" && !kbRosterVisible(r.Context(), kbName) {
+		ok = false
+	}
 	if !ok {
 		if text := m.notMountedText(r.Context(), kbName); text != "" {
 			http.Error(w, text, http.StatusNotFound)

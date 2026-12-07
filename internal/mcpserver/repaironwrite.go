@@ -49,7 +49,7 @@ func repairOnWriteChecks() []string {
 // hashes maps a repaired concept to its new content hash. Neighbours that
 // ScopedCheck reports are never rewritten.
 func repairWritten(k *kb.KB, written, gone []string, view *callerView) (findings []findingOut, repaired []repairedOut, hashes map[string]string) {
-	found := writeLintFindings(k, written, gone)
+	found := writeLintFindings(k, written, gone, view)
 	checks := repairOnWriteChecks()
 	if len(checks) == 0 || len(found) == 0 {
 		return findingsOrNil(view.filter(found)), nil, nil
@@ -112,7 +112,7 @@ func repairWritten(k *kb.KB, written, gone []string, view *callerView) (findings
 		repaired = append(repaired, repairedOut{Check: c, Count: n, Fields: fields[c]})
 	}
 	sort.Slice(repaired, func(i, j int) bool { return repaired[i].Check < repaired[j].Check })
-	after := writeLintFindings(k, written, gone)
+	after := writeLintFindings(k, written, gone, view)
 	// A rename onto "status" carries the old field's value over unchanged: when
 	// it is outside the status vocabulary, that is a finding, not silence.
 	for _, id := range statusRenamed {
