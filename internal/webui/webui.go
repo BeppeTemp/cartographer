@@ -19,6 +19,7 @@
 package webui
 
 import (
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -34,6 +35,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/procattr"
@@ -105,9 +107,11 @@ func skipDir(name string) bool {
 // hashing it would make `make web` record a provenance CI cannot reproduce.
 // Outside one (a source tarball, a temp copy) the tree is walked.
 func SourceHash(root string) (string, int, error) {
-	paths, ok := trackedFiles(root)
+	paths, ok, err := trackedFiles(root)
+	if err != nil {
+		return "", 0, err
+	}
 	if !ok {
-		var err error
 		if paths, err = walkFiles(root); err != nil {
 			return "", 0, err
 		}
@@ -131,19 +135,33 @@ func SourceHash(root string) (string, int, error) {
 	return hex.EncodeToString(digest.Sum(nil)), len(paths), nil
 }
 
+// lsFilesTimeout bounds the `git ls-files` call: a git that hangs (it did, for
+// 27 minutes, under the lander) must fail the build, not hold it.
+var lsFilesTimeout = 30 * time.Second
+
 // trackedFiles lists the files git tracks under root, relative to it, minus
 // the directories skipDir names. ok is false when root is not inside a git
-// work tree, git is missing, or it tracks nothing there.
-func trackedFiles(root string) ([]string, bool) {
-	cmd := procattr.Hide(exec.Command("git", "-C", root, "ls-files", "-z", "--", "."))
+// work tree, git is missing, or it tracks nothing there. err is non-nil when
+// git ran past lsFilesTimeout: never the walkFiles fallback, which hashes a
+// different set of files than the tracked one.
+func trackedFiles(root string) (paths []string, ok bool, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), lsFilesTimeout)
+	defer cancel()
+	// -c core.fsmonitor=false and GIT_OPTIONAL_LOCKS=0: a listing needs neither a
+	// filesystem monitor daemon nor the index lock a refresh would take.
+	cmd := procattr.Hide(exec.CommandContext(ctx, "git", "-C", root, "-c", "core.fsmonitor=false", "ls-files", "-z", "--", "."))
 	// gitx.Env drops GIT_DIR and the other repository pins: root alone names the
 	// repository, as in every other git call of the client.
-	cmd.Env = gitx.Env()
-	out, err := cmd.Output()
-	if err != nil || len(out) == 0 {
-		return nil, false
+	cmd.Env = append(gitx.Env(), "GIT_OPTIONAL_LOCKS=0")
+	// A killed git whose child keeps the pipe open must not hold Output past the deadline.
+	cmd.WaitDelay = 2 * time.Second
+	out, runErr := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, false, fmt.Errorf("git ls-files in %s: no answer in %s: %w", root, lsFilesTimeout, ctx.Err())
 	}
-	var paths []string
+	if runErr != nil || len(out) == 0 {
+		return nil, false, nil
+	}
 	for _, name := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
 		rel := name // relative to root: git runs there
 		skip := false
@@ -159,7 +177,7 @@ func trackedFiles(root string) ([]string, bool) {
 			paths = append(paths, rel)
 		}
 	}
-	return paths, len(paths) > 0
+	return paths, len(paths) > 0, nil
 }
 
 func walkFiles(root string) ([]string, error) {

@@ -39,8 +39,8 @@ func TestTrackedFilesIgnoreAHostileGitEnvironment(t *testing.T) {
 	t.Setenv("GIT_WORK_TREE", other)
 	t.Setenv("GIT_INDEX_FILE", filepath.Join(other, ".git", "index"))
 
-	paths, ok := trackedFiles(root)
-	if !ok || len(paths) != 2 {
+	paths, ok, err := trackedFiles(root)
+	if err != nil || !ok || len(paths) != 2 {
 		t.Fatalf("trackedFiles = %v, %v; want the 2 files root's own repository tracks", paths, ok)
 	}
 }
