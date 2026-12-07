@@ -42,8 +42,8 @@ rationale; invariants to preserve, in bold.
 ## WP1 — <title>
 
 One WP section per work package: one-line goal; the anchors to touch; exact semantics
-and error cases; tests to add; acceptance criteria. `make check` green at the end of
-each WP.
+and error cases; tests to add; acceptance criteria. The targeted tests of the WP's
+packages green at the end of each WP.
 
 - AC-<plan id>-<n> test: <one checkable sentence>
 - AC-<plan id>-<n> manual: <one checkable sentence>
@@ -127,7 +127,7 @@ plans gets one writer per plan.
 0. Only a plan file the maintainer gave in the session is implemented, whoever the caller is.
 
 1. Read the file, and resolve every anchor of the change to `file:line`.
-2. Execute the WPs in order, `make check` after each.
+2. Execute the WPs in order, the targeted tests of the WP's packages after each.
 3. Update the docs per the lines of the Closing's docs delta that name the change (a line without a slug belongs to the plan's last change) and, if it names one, write the pending
    decision file (`make decisions-new SLUG=<slug> TOPIC=<topic>`; never regenerate
    `docs/decisions.md`: the release PR regenerates the index, D328); a change that finishes

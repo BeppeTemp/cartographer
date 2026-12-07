@@ -685,7 +685,7 @@ reads the plan: what a script checks travels in the message. Its trailer block (
 paragraph, after a blank line) has one line per acceptance criterion of the change's WPs,
 `AC: <criterion id> <kind> <the sentence>` at column 0, and the test that proves a `test`
 criterion carries its id in a comment on or right above it. The implementer executes
-the work packages in order (`make check` green after each; the train's gate is the full
+the work packages in order (the targeted tests of the packages it touches after each; the train's gate is the full
 one), updates the docs per the lines of the plan's docs delta that name its change, which the
 contract reviewer checks line by line, and, when the Closing names one,
 adds the decision file as pending, `docs/decisions/D-new-<slug>.md`, numbered when it lands
@@ -727,7 +727,7 @@ cause or the options are not known yet, `cartographer-investigator` finds them f
 drafts that comment; the maintainer decides and posts it. The same
 agent takes a review round on a branch whose implementer is gone, with the verified
 findings as its mandate. Everything else — tests that fail without the fix, docs in
-the same change, `make check`, the review tier of `cartographer-review-pr`, `make ready` —
+the same change, the targeted tests of the packages it touches, the review tier of `cartographer-review-pr`, `make ready` —
 is the same as for a plan. The `cartographer-fix-issues` skill works through the idle bugs
 of `make issues` this way, one `fix-<n>` worktree each.
 
