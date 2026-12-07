@@ -54,6 +54,102 @@ func relationViewsFor(ctx context.Context, k *kb.KB) (kb.RelationView, kb.Contai
 	return rv, cv, nil
 }
 
+// dependentsFor lists, sorted and never nil, the mounted KBs that depend on k as
+// the caller sees it: only a KB the caller reads whole is inspected (its
+// settings.yaml is a whole-KB file, so a partial reader learns nothing from it),
+// and one that is unreadable or unmounted leaves no trace. A KB that cannot be
+// inspected is an error, never a skip: a failed read is not "no dependents".
+func dependentsFor(ctx context.Context, k *kb.KB) ([]string, error) {
+	out := []string{}
+	m := k.Mounts()
+	if m == nil {
+		return out, nil
+	}
+	self := k.MountName()
+	for _, n := range m.Names() {
+		if n == self {
+			continue
+		}
+		other, ok := m.Lookup(n)
+		if !ok || !WholeVisible(ctx, other, false) {
+			continue
+		}
+		v, err := relationViewFor(ctx, other)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range v.Resolved {
+			if r == self {
+				out = append(out, n)
+				break
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// statusDependsOn is the `depends_on` member of kb_status's `relations`.
+type statusDependsOn struct {
+	Resolved   []string                `json:"resolved"`
+	Unresolved []kb.RelationUnresolved `json:"unresolved"`
+}
+
+// statusRelations is the `relations` field of kb_status. It is computed per
+// request for the caller and must never enter a cached body (the lint stamp,
+// the conformance cache): what it names depends on the caller's rights on
+// other KBs (AC-kb-relations-agents-3).
+type statusRelations struct {
+	DependsOn  statusDependsOn `json:"depends_on"`
+	Dependents []string        `json:"dependents"`
+}
+
+// relationsStatusFor builds kb_status's `relations` for a caller who reads k
+// whole. The bool is false for a KB with no declared relation and no
+// dependent: the handler then emits nothing. An error is returned, never an
+// empty value.
+func relationsStatusFor(ctx context.Context, k *kb.KB) (statusRelations, bool, error) {
+	v, err := relationViewFor(ctx, k)
+	if err != nil {
+		return statusRelations{}, false, err
+	}
+	deps, err := dependentsFor(ctx, k)
+	if err != nil {
+		return statusRelations{}, false, err
+	}
+	out := statusRelations{
+		DependsOn: statusDependsOn{
+			Resolved:   append([]string{}, v.Resolved...),
+			Unresolved: append([]kb.RelationUnresolved{}, v.Unresolved...),
+		},
+		Dependents: deps,
+	}
+	return out, len(v.Declared) > 0 || len(deps) > 0, nil
+}
+
+// anyDeclaresRelations says whether one of ks declares a `depends_on`: the flag
+// of GuideOptions.Relations, shared by initialize and kb_guide so they agree. An
+// error counts as false (a handshake never fails for this); the cause is logged.
+//
+// Only a KB the caller reads whole counts: its settings.yaml is a whole-KB file,
+// so a partial reader's flag must not depend on it.
+func anyDeclaresRelations(ctx context.Context, ks []*kb.KB) bool {
+	for _, k := range ks {
+		if !WholeVisible(ctx, k, false) {
+			continue
+		}
+		rels, err := k.Relations()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "cartographer: warn: guide: relations of %s not read: %v\n", kbName(k), err)
+			continue
+		}
+		if len(rels) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // Reasons a relations read failed, as the Atlas routes say them next to
 // relations_unavailable. Fixed words: the cause itself stays in the server log.
 const (

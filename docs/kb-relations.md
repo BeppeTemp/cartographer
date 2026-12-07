@@ -42,6 +42,18 @@ read is never entered and answers exactly like one that is not mounted (`not_mou
 relations never reach the closure. A git failure reading any entered KB's `settings.yaml`, or its
 origin, is an error and no view, never a reason.
 
+## Seen by an agent
+
+`kb_status` carries `relations` for a caller who reads the KB whole: `depends_on` (`resolved`, and
+`unresolved` with its reason, the same list the `/kbs` rows give) and `dependents`. Dependents have no
+server-side edge to read, so they are found by a scan: each other mounted KB the caller reads whole is
+resolved with `relationViewFor`, and its name is listed when its `resolved` holds this KB. A KB the
+caller does not read whole is never inspected, so it answers like an unmounted one; a read failure of
+any inspected KB is `relations_unavailable` with a reason, never "no relations". A KB with no declared
+`depends_on` and no dependent has no `relations` key. The field is built per request. The operating
+guide (`initialize`, `kb_guide`) adds one fixed line pointing at it when a served KB declares a
+`depends_on`.
+
 ## Contained KBs: `contains`
 
 `contains` in the KB's own `settings.yaml` is the parent-declared counterpart: the KBs this KB

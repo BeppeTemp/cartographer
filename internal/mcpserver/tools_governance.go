@@ -1004,6 +1004,16 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 			if findings := k.SettingsFindings(); len(findings) > 0 {
 				result["settings_findings"] = findings
 			}
+			// The KBs this one depends on and those that depend on it, for a caller
+			// who reads it whole. Built per call, outside every cache above.
+			if WholeVisible(ctx, k, false) {
+				if rel, any, rerr := relationsStatusFor(ctx, k); rerr != nil {
+					result["relations_unavailable"] = true
+					result["relations_unavailable_reason"] = relationsReasonFor(rerr)
+				} else if any {
+					result["relations"] = rel
+				}
+			}
 			if len(gaps) > 0 {
 				// Newest first by frontmatter timestamp, then ID descending.
 				sort.Slice(gaps, func(i, j int) bool {
