@@ -485,3 +485,47 @@ func TestHTTPPagesOverCapAndSitemapIndex(t *testing.T) {
 		t.Fatalf("sitemap index: %v", err)
 	}
 }
+
+// A page with no validator takes its revision from the text: a nonce or a
+// timestamp in the markup is not a change, a word of the text is.
+func TestHTTPPagesRevisionOfAPageWithoutValidatorIgnoresMarkup(t *testing.T) {
+	page := func(nonce, body string) map[string]Page {
+		return map[string]Page{"https://docs.example.com/sitemap.xml": {Body: []byte(`<urlset><url><loc>https://docs.example.com/p.html</loc></url></urlset>`)}, "https://docs.example.com/p.html": {Body: []byte(`<html><head><script nonce="` + nonce + `">var t=` + nonce + `</script></head><body data-n="` + nonce + `"><p>` + body + `</p></body></html>`)}}
+	}
+	rev := func(nonce, body string) string {
+		var calls []string
+		h := pagesRecipe(t, Options{FetchHosts: []string{"docs.example.com"}, Get: pageSite(page(nonce, body), &calls)})
+		l, err := h.List(context.Background(), Request{Locator: "https://docs.example.com/sitemap.xml"})
+		if err != nil || len(l.Entries) != 1 {
+			t.Fatalf("%+v %v", l, err)
+		}
+		return l.Entries[0].Revision
+	}
+	if a, b := rev("n1", "same text"), rev("n2", "same text"); a != b {
+		t.Errorf("a nonce changed the revision: %s %s", a, b)
+	}
+	if a, b := rev("n1", "same text"), rev("n1", "other text"); a == b {
+		t.Errorf("a changed text kept the revision %s", a)
+	}
+}
+
+// A page whose text is empty (a script shell) is hashed by its bytes: two such
+// pages that differ must not share one revision (#2633).
+func TestHTTPPagesRevisionOfAPageWithNoTextFallsBackToItsBytes(t *testing.T) {
+	rev := func(script string) string {
+		pages := map[string]Page{
+			"https://docs.example.com/sitemap.xml": {Body: []byte(`<urlset><url><loc>https://docs.example.com/p.html</loc></url></urlset>`)},
+			"https://docs.example.com/p.html":      {Body: []byte(`<html><body><script>` + script + `</script></body></html>`)},
+		}
+		var calls []string
+		h := pagesRecipe(t, Options{FetchHosts: []string{"docs.example.com"}, Get: pageSite(pages, &calls)})
+		l, err := h.List(context.Background(), Request{Locator: "https://docs.example.com/sitemap.xml"})
+		if err != nil || len(l.Entries) != 1 {
+			t.Fatalf("%+v %v", l, err)
+		}
+		return l.Entries[0].Revision
+	}
+	if a, b := rev("render('a')"), rev("render('b')"); a == b {
+		t.Errorf("two different shells share the revision %s", a)
+	}
+}

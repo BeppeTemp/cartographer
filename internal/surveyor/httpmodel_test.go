@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -151,5 +152,92 @@ func TestTransport_CallerClientWithoutTimeoutGetsTheDefault(t *testing.T) {
 	short, _ := newTransport("http://127.0.0.1:1", "k", "m", []Option{WithHTTPClient(&http.Client{Timeout: time.Second})})
 	if short.hc.Timeout != time.Second {
 		t.Errorf("a caller's own timeout was replaced: %v", short.hc.Timeout)
+	}
+}
+
+func TestTransport_ServerErrorsAndTimeoutsAreUnavailable(t *testing.T) {
+	for _, status := range []int{500, 502, 529} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
+		_, err := newTestTransport(t, srv.URL).post(context.Background(), "/x", nil, []byte("{}"))
+		srv.Close()
+		if !errors.Is(err, ErrModelUnavailable) {
+			t.Errorf("status %d: %v is not ErrModelUnavailable", status, err)
+		}
+	}
+	for _, status := range []int{400, 404, 429} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
+		_, err := newTestTransport(t, srv.URL).post(context.Background(), "/x", nil, []byte("{}"))
+		srv.Close()
+		if errors.Is(err, ErrModelUnavailable) {
+			t.Errorf("status %d: a refused request is not an outage: %v", status, err)
+		}
+	}
+	// A refused connection is a transport failure.
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	url := srv.URL
+	srv.Close()
+	if _, err := newTestTransport(t, url).post(context.Background(), "/x", nil, []byte("{}")); !errors.Is(err, ErrModelUnavailable) {
+		t.Errorf("transport failure: %v", err)
+	}
+}
+
+// A client-side timeout may still be billed by the provider: each timed-out
+// attempt is charged an estimate, and a refused request is charged nothing.
+func TestComplete_TimedOutAttemptsAreCharged(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	m, err := NewOpenAI(srv.URL, "", "m", WithHTTPClient(&http.Client{Timeout: 30 * time.Millisecond}), WithRetryDelay(time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := m.Complete(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: strings.Repeat("x", 4000)}}})
+	if err == nil || !errors.Is(err, ErrModelUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+	if resp.Usage.InputTokens < 3*1000 || !resp.Usage.Estimated {
+		t.Errorf("usage = %+v, want an estimate for each of %d timed-out attempts", resp.Usage, maxAttempts)
+	}
+
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(400) }))
+	defer bad.Close()
+	m, _ = NewOpenAI(bad.URL, "", "m", WithRetryDelay(time.Millisecond))
+	if resp, err = m.Complete(context.Background(), Request{}); err == nil || resp.Usage != (Usage{}) {
+		t.Errorf("a refused request was charged: %+v %v", resp.Usage, err)
+	}
+}
+
+// A call that answers after a timed-out attempt still pays for that attempt (#2633).
+func TestComplete_TimedOutAttemptBeforeAnAnswerIsCharged(t *testing.T) {
+	var n int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&n, 1) == 1 {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2}}`))
+	}))
+	defer srv.Close()
+	defer close(release)
+	m, err := NewOpenAI(srv.URL, "", "m", WithHTTPClient(&http.Client{Timeout: 100 * time.Millisecond}), WithRetryDelay(time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := m.Complete(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: strings.Repeat("x", 4000)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Usage.InputTokens < 1000+10 || !resp.Usage.Estimated {
+		t.Errorf("usage = %+v, want the timed-out attempt added", resp.Usage)
 	}
 }

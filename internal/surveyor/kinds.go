@@ -247,6 +247,9 @@ type Result struct {
 	// below its floor), so nothing it could take is left to this run: the run
 	// ends stopped=budget, not done (D2389).
 	Budget bool
+	// Answered: the model answered at least one call of the task. Tokens alone
+	// do not say it: a timed-out attempt is charged an estimate.
+	Answered bool
 
 	CacheReadTokens int // the part of Tokens read from the provider's cache
 	Steps           int
@@ -257,6 +260,7 @@ type Result struct {
 
 // measure copies the loop's figures into the result.
 func (r *Result) measure(out Outcome) {
+	r.Answered = r.Answered || out.Answered
 	r.Tokens += out.Usage.Total()
 	r.CacheReadTokens += out.Usage.CacheReadTokens
 	r.Steps += out.Steps

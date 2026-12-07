@@ -79,14 +79,16 @@ func (c *fakeClock) set(t time.Time) { c.mu.Lock(); c.t = t; c.mu.Unlock() }
 // noopKind is the test-only kind: it runs the items it is scripted with, each
 // costing cost tokens. Production code registers no kind in this change.
 type noopKind struct {
-	mu     sync.Mutex
-	items  []string // keys not yet done
-	cost   int
-	runErr error
-	nextFn func() (*WorkItem, error) // overrides items when set
-	perKB  map[string][]string       // items by KB, when set
-	ran    []string
-	onRun  func(ctx context.Context, rt Runtime) error
+	mu    sync.Mutex
+	items []string // keys not yet done
+	cost  int
+	// unanswered: the run spent tokens (a timed-out attempt) but no call was answered.
+	unanswered bool
+	runErr     error
+	nextFn     func() (*WorkItem, error) // overrides items when set
+	perKB      map[string][]string       // items by KB, when set
+	ran        []string
+	onRun      func(ctx context.Context, rt Runtime) error
 }
 
 func (k *noopKind) Next(_ context.Context, kb string, _ ToolCaller) (*WorkItem, error) {
@@ -119,10 +121,10 @@ func (k *noopKind) Run(ctx context.Context, it *WorkItem, rt Runtime) (Result, e
 	k.mu.Unlock()
 	if k.onRun != nil {
 		if err := k.onRun(ctx, rt); err != nil {
-			return Result{Tokens: k.cost}, err
+			return Result{Tokens: k.cost, Answered: !k.unanswered}, err
 		}
 	}
-	return Result{Tokens: k.cost, Units: 1, Commits: 1, Summary: "did " + it.Key}, k.runErr
+	return Result{Tokens: k.cost, Answered: !k.unanswered, Units: 1, Commits: 1, Summary: "did " + it.Key}, k.runErr
 }
 
 type runnerFixture struct {
@@ -654,5 +656,63 @@ func TestRunnerWithoutRunCallersRunsAsBefore(t *testing.T) {
 	f.r.Run(context.Background(), true)
 	if len(rb.runs) != 1 || rb.runs[0].ID == "" || rb.runs[0].Outcome != "ok" {
 		t.Fatalf("runs = %+v", rb.runs)
+	}
+}
+
+// An unavailable model (outage, timeouts) switches its profile off for the run
+// and for a backoff that doubles, instead of claiming and releasing units at
+// every tick; a call that answers clears it.
+func TestRunnerModelUnavailableBacksTheProfileOff(t *testing.T) {
+	k := &noopKind{cost: 5, runErr: fmt.Errorf("%w: 529", ErrModelUnavailable)}
+	n := 0
+	k.nextFn = func() (*WorkItem, error) { n++; return &WorkItem{Key: fmt.Sprint("u", n)}, nil }
+	f := newFixture(t, []string{"local"}, []*noopKind{k}, nil)
+	run := func() int {
+		before := len(k.ran)
+		f.r.Run(context.Background(), true)
+		return len(k.ran) - before
+	}
+	if got := run(); got != 1 {
+		t.Fatalf("first run tried %d units, want 1 (the profile is off for the rest of the run)", got)
+	}
+	f.clock.set(f.clock.Now().Add(time.Minute))
+	if got := run(); got != 0 {
+		t.Errorf("a tick inside the backoff tried %d units", got)
+	}
+	f.clock.set(f.clock.Now().Add(modelBackoffMin))
+	if got := run(); got != 1 {
+		t.Fatalf("after the backoff: %d units, want 1", got)
+	}
+	// It failed again: the backoff doubled, so the same wait is not enough.
+	f.clock.set(f.clock.Now().Add(modelBackoffMin + time.Second))
+	if got := run(); got != 0 {
+		t.Errorf("the second backoff did not double: %d units", got)
+	}
+	// The model answers again: the backoff is cleared.
+	f.clock.set(f.clock.Now().Add(2 * modelBackoffMin))
+	k.runErr = nil
+	if got := run(); got == 0 {
+		t.Fatal("after the doubled backoff nothing ran")
+	}
+	if _, down := f.r.down["local"]; down {
+		t.Error("a task that answered left the backoff set")
+	}
+}
+
+// Tokens are not an answer: a timed-out attempt is charged an estimate, so a run
+// that spent tokens without one answered call leaves the backoff set (#2633).
+func TestRunnerBackoffSurvivesARunThatSpentTokensWithoutAnAnswer(t *testing.T) {
+	k := &noopKind{cost: 5, unanswered: true}
+	k.nextFn = func() (*WorkItem, error) { return &WorkItem{Key: "u"}, nil }
+	f := newFixture(t, []string{"local"}, []*noopKind{k}, nil)
+	f.r.down = map[string]modelDown{"local": {until: f.clock.Now().Add(-time.Second), failures: 2}}
+	f.r.Run(context.Background(), true)
+	if _, down := f.r.down["local"]; !down {
+		t.Fatal("a run with no answered call cleared the backoff")
+	}
+	k.unanswered = false
+	f.r.Run(context.Background(), true)
+	if _, down := f.r.down["local"]; down {
+		t.Error("an answered run left the backoff set")
 	}
 }

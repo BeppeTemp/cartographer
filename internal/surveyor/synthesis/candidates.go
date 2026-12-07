@@ -36,6 +36,9 @@ type Config struct {
 	MaxNew        int
 	ContextTokens int
 	Reserve       float64
+	// LogPath is the log path of the run's examined-keys entries (LogPath(perimeter));
+	// empty reads the root log unscoped.
+	LogPath string
 }
 
 // WithDefaults fills the zero values.
@@ -81,8 +84,20 @@ func (c Candidate) Key() string { return c.ID }
 // ExaminedPrefix starts the line of a run record that lists the keys examined.
 const ExaminedPrefix = "synthesis examined: "
 
-// ExaminedLine is the line the run's closing entry carries.
+// ExaminedLine is the line of an examined-keys entry: written whole as an entry
+// of its own, because the closing entry cuts its summary at 300 runes and this
+// list comes last in it.
 func ExaminedLine(keys []string) string { return ExaminedPrefix + strings.Join(keys, ",") }
+
+// ExaminedTail is how many entries of the examined log one run reads: one entry
+// per run that examined something, over the logWindow, so it is generous.
+const ExaminedTail = 500
+
+// LogPath is the log path of a perimeter's examined-keys entries. The budget's
+// own path ("surveyor/<name>") never matches it: log_tail filters on the
+// bracketed prefix, so these entries are neither read as run records nor counted
+// as unreadable ones.
+func LogPath(perimeter string) string { return "surveyor/" + perimeter + "/synthesis" }
 
 type world struct {
 	tools     ToolCaller
@@ -215,13 +230,33 @@ func (w *world) load(cfg *Config, now time.Time) error {
 		}
 		cfg.Map = path.Dir(newestID)
 	}
-	// The last 7 days of run records: keys already examined are skipped.
-	out, err := w.tools.CallTool("log_tail", map[string]any{"n": 50})
-	if err != nil {
-		return fmt.Errorf("log_tail: %w", err)
+	// The last 7 days of examined-keys entries: keys already examined are skipped.
+	tail := map[string]any{"n": ExaminedTail}
+	if cfg.LogPath != "" {
+		tail["path"] = cfg.LogPath
 	}
-	for _, k := range ExaminedKeys(out.Text, now) {
-		w.examined[k] = true
+	reads := []map[string]any{tail}
+	if cfg.LogPath != "" {
+		// Runs before the entries of their own listed the keys in the closing
+		// entry of the root log: read once more, so an upgrade does not examine
+		// again what the last week already did.
+		reads = append(reads, map[string]any{"n": 50})
+	}
+	for i, args := range reads {
+		out, err := w.tools.CallTool("log_tail", args)
+		if err != nil {
+			return fmt.Errorf("log_tail: %w", err)
+		}
+		if out.IsError {
+			return fmt.Errorf("log_tail: %s", out.Text)
+		}
+		owner := ""
+		if i > 0 { // the root log: entries of every perimeter, keep this one's and the unnamed
+			owner = strings.TrimSuffix(strings.TrimPrefix(cfg.LogPath, "surveyor/"), "/synthesis")
+		}
+		for _, k := range examinedKeys(out.Text, now, owner) {
+			w.examined[k] = true
+		}
 	}
 	return nil
 }
@@ -231,7 +266,13 @@ var entryHead = regexp.MustCompile(`(?m)^## (\d{4}-\d{2}-\d{2})`)
 // ExaminedKeys reads the candidate keys listed by the run records of the last
 // logWindow in a log_tail text. A malformed line is ignored: the cost is a
 // candidate examined again.
-func ExaminedKeys(logText string, now time.Time) []string {
+func ExaminedKeys(logText string, now time.Time) []string { return examinedKeys(logText, now, "") }
+
+var entryOwner = regexp.MustCompile(`\[surveyor/([^/\]]+)`)
+
+// examinedKeys is ExaminedKeys; a non-empty owner drops the entries that name
+// another perimeter in a "[surveyor/<name>" prefix.
+func examinedKeys(logText string, now time.Time, owner string) []string {
 	var keys []string
 	heads := entryHead.FindAllStringSubmatchIndex(logText, -1)
 	for i, h := range heads {
@@ -243,7 +284,11 @@ func ExaminedKeys(logText string, now time.Time) []string {
 		if i+1 < len(heads) {
 			end = heads[i+1][0]
 		}
-		for _, line := range strings.Split(logText[h[1]:end], "\n") {
+		body := logText[h[1]:end]
+		if m := entryOwner.FindStringSubmatch(body); owner != "" && m != nil && m[1] != owner {
+			continue
+		}
+		for _, line := range strings.Split(body, "\n") {
 			if _, rest, ok := strings.Cut(line, ExaminedPrefix); ok {
 				for _, k := range strings.Split(rest, ",") {
 					if k = strings.TrimSpace(k); k != "" && !strings.ContainsAny(k, " ;") {

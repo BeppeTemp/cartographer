@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"mime"
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -118,22 +116,9 @@ func (f *fetcher) client() *http.Client {
 	}
 }
 
-var (
-	reDropBlocks = regexp.MustCompile(`(?is)<(script|style|head)\b.*?</(script|style|head)>`)
-	reTags       = regexp.MustCompile(`(?s)<[^>]*>`)
-)
-
-// htmlText strips tags with the standard library only.
-func htmlText(s string) string {
-	s = reTags.ReplaceAllString(reDropBlocks.ReplaceAllString(s, " "), "\n")
-	var lines []string
-	for _, l := range strings.Split(html.UnescapeString(s), "\n") {
-		if l = strings.Join(strings.Fields(l), " "); l != "" {
-			lines = append(lines, l)
-		}
-	}
-	return strings.Join(lines, "\n")
-}
+// htmlText strips tags with the standard library only (recipe.HTMLText: the
+// http-pages recipe hashes the same text).
+func htmlText(s string) string { return recipe.HTMLText(s) }
 
 func textual(mt string) bool {
 	return strings.HasPrefix(mt, "text/") || mt == "application/json" || mt == "application/xml" ||

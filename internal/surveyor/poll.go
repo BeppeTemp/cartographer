@@ -937,6 +937,7 @@ func (r *pollRun) model(ctx context.Context, rec recipe.Recipe, e recipe.Entry, 
 	if err != nil {
 		return poll.Answer{}, false, "", err
 	}
+	r.res.Answered = true // the runner clears the profile's backoff on it
 	ans, perr := poll.ParseAnswer(resp.Text, maps)
 	if perr != nil {
 		return poll.Answer{}, false, perr.Error(), nil

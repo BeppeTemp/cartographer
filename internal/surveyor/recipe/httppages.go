@@ -132,7 +132,15 @@ func (h *httpPages) List(ctx context.Context, req Request) (Listing, error) {
 			rev = p.LastModified
 		}
 		if rev == "" {
-			sum := sha256.Sum256(p.Body)
+			// The text, not the raw bytes: a nonce or a timestamp in the markup
+			// would make a new unit of an unchanged page at every interval.
+			// A page with no text (a script shell, a binary, an image) falls back to
+			// its bytes: its text would be empty and the same for every such page.
+			basis := []byte(HTMLText(strings.ToValidUTF8(string(p.Body), "\uFFFD")))
+			if len(basis) == 0 {
+				basis = p.Body
+			}
+			sum := sha256.Sum256(basis)
 			rev = "sha256:" + hex.EncodeToString(sum[:8])
 		}
 		u, _ := url.Parse(raw)
