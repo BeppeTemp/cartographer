@@ -528,3 +528,49 @@ func TestBeaterRefusedSettingsLogNamesTheServerMessage(t *testing.T) {
 	}
 	t.Fatalf("no refusal line with the server message: %v", logs)
 }
+
+func TestBeaterRunsPostCapsAlarmsAtSixteen(t *testing.T) {
+	now := time.Now()
+	api := &stubAPI{answer: &client.HeartbeatAnswer{}}
+	b := newBeater(api, &now)
+	b.Beat(context.Background(), State{Run: StateIdle})
+	for i := 0; i < 20; i++ {
+		r := finishedRun(i, componentproto.OutcomeFailed)
+		r.KB = fmt.Sprintf("kb-%02d", i)
+		r.Alarm = componentproto.AlarmFeedFailing
+		b.Finished(r)
+	}
+	b.send()
+	al := api.runPosts[0]["alarms"].([]any)
+	if len(al) != 16 || al[0].(map[string]any)["kb"] != "kb-00" || al[15].(map[string]any)["kb"] != "kb-15" {
+		t.Fatalf("alarms = %d, want the first 16 sorted", len(al))
+	}
+}
+
+func TestBeaterAlarmChangedDuringThePostStaysDirty(t *testing.T) {
+	now := time.Now()
+	api := &stubAPI{answer: &client.HeartbeatAnswer{}}
+	b := newBeater(api, &now)
+	b.Beat(context.Background(), State{Run: StateIdle})
+	bad := finishedRun(1, componentproto.OutcomeFailed)
+	bad.Alarm = componentproto.AlarmFeedFailing
+	b.Finished(bad)
+	api.onRuns = func() { // a run ends while the post is in flight; the stub holds no Beater lock
+		api.onRuns = nil
+		b.Finished(finishedRun(2, componentproto.OutcomeOK))
+	}
+	b.send()
+	b.mu.Lock()
+	dirty := b.alarmsDirty
+	b.mu.Unlock()
+	if !dirty {
+		t.Fatal("the post cleared a change made while it was in flight")
+	}
+	b.send()
+	if len(api.runPosts) != 2 {
+		t.Fatalf("posts = %d, want a second one carrying the cleared alarm", len(api.runPosts))
+	}
+	if al := api.runPosts[1]["alarms"].([]any); len(al) != 0 {
+		t.Fatalf("alarms = %v", al)
+	}
+}

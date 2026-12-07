@@ -105,6 +105,7 @@ type Beater struct {
 	// has not seen the current set.
 	alarms      map[alarmKey]time.Time
 	alarmsDirty bool
+	alarmsGen   int // bumped with alarmsDirty: a post clears the flag only if no change happened meanwhile
 	lastRunAt   time.Time
 }
 
@@ -133,6 +134,7 @@ func (b *Beater) Finished(r Run) {
 			if k.kb == r.KB && k.task == r.Task {
 				delete(b.alarms, k)
 				b.alarmsDirty = true
+				b.alarmsGen++
 			}
 		}
 		return
@@ -142,6 +144,7 @@ func (b *Beater) Finished(r Run) {
 		if _, open := b.alarms[k]; !open {
 			b.alarms[k] = r.Started
 			b.alarmsDirty = true
+			b.alarmsGen++
 		}
 	}
 }
@@ -438,6 +441,9 @@ func (b *Beater) postSettings() {
 	b.mu.Unlock()
 }
 
+// maxAlarmsPerPost mirrors the server's cap on alarms in one runs post.
+const maxAlarmsPerPost = 16
+
 // postRuns sends the runs the server has not acknowledged (all of the history
 // when the answer says runs_wanted) and the open alarms when they changed. A
 // failed post keeps everything for the next beat; the runs route never makes
@@ -473,7 +479,10 @@ func (b *Beater) postRuns(a *client.HeartbeatAnswer) {
 		x, y := body.Alarms[i], body.Alarms[j]
 		return x.Code+x.KB+x.Source < y.Code+y.KB+y.Source
 	})
-	dirty := b.alarmsDirty
+	if len(body.Alarms) > maxAlarmsPerPost {
+		body.Alarms = body.Alarms[:maxAlarmsPerPost] // the server refuses more with a 400
+	}
+	dirty, gen := b.alarmsDirty, b.alarmsGen
 	b.mu.Unlock()
 	if _, err := b.API.ReportRuns(body, beatCallTimeout); err != nil {
 		var re *client.RemoteError
@@ -505,7 +514,7 @@ func (b *Beater) postRuns(a *client.HeartbeatAnswer) {
 			b.runs[i].sent = true
 		}
 	}
-	if dirty {
+	if dirty && b.alarmsGen == gen {
 		b.alarmsDirty = false
 	}
 	b.mu.Unlock()

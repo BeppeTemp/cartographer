@@ -261,13 +261,13 @@ func (s *Set) connect(ctx context.Context, cfg Config, c *conn) error {
 		return fmt.Errorf("connector %s: %w", cfg.Name, err)
 	}
 	c.cancel = cancel
-	sctx, cancel := context.WithTimeout(ctx, cfg.CallTimeout)
-	defer cancel()
+	sctx, cancelTimeout := context.WithTimeout(ctx, cfg.CallTimeout)
+	defer cancelTimeout()
 	cl := mcp.NewClient(&mcp.Implementation{Name: "cartographer-surveyor", Version: "1"}, nil)
 	sess, err := cl.Connect(sctx, tr, nil)
 	if err != nil {
 		if cancel != nil {
-			cancel()
+			cancel() // the child's cancel, not the timeout's
 		}
 		return fmt.Errorf("connector %s: cannot start: %w", cfg.Name, err)
 	}
@@ -275,7 +275,7 @@ func (s *Set) connect(ctx context.Context, cfg Config, c *conn) error {
 	if err != nil {
 		_ = sess.Close()
 		if cancel != nil {
-			cancel()
+			cancel() // the child's cancel, not the timeout's
 		}
 		return fmt.Errorf("connector %s: listing tools: %w", cfg.Name, err)
 	}

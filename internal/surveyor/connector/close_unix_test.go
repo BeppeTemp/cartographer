@@ -66,3 +66,33 @@ func gone(pid int) bool {
 	}
 	return false
 }
+
+// A connector that starts but never answers the handshake: the failure path
+// cancels the child's own context, so its group is gone before Set.Close.
+func TestFailedHandshakeKillsTheChild(t *testing.T) {
+	pidFile := t.TempDir() + "/pid"
+	cfg := Config{Name: "wiki", Transport: TransportStdio, Command: "/bin/sh",
+		Args:  []string{"-c", `echo $$ > "$PIDFILE"; exec sleep 300`},
+		Env:   map[string]string{"PIDFILE": "PIDFILE_VAR"},
+		Tools: []string{"read"}, CallTimeout: 500 * time.Millisecond, MaxResultBytes: 100}
+	t.Setenv("PIDFILE_VAR", pidFile)
+	ctx := context.Background()
+	s := Open(ctx, []Config{cfg}, nil)
+	defer s.Close()
+	if _, err := s.Tools(ctx, "wiki"); err == nil {
+		t.Fatal("a silent child completed the handshake")
+	}
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+	for i := 0; i < 50; i++ {
+		if gone(pid) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	_ = exec.Command("kill", "-9", strconv.Itoa(pid)).Run()
+	t.Fatalf("child group member %d outlived the failed handshake", pid)
+}
