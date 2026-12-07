@@ -22,6 +22,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/lint"
+	"github.com/BeppeTemp/cartographer/internal/okf"
 )
 
 // artifactMoveMaxUnits bounds one call, like transferMaxMoves: both KBs' git
@@ -134,7 +135,7 @@ func toolArtifactMove(src *kb.KB, deps Deps) Tool {
 		if set := routedSetFrom(ctx); set != nil && !containsString(set, p.TargetKB) {
 			return errorResult(fmt.Sprintf("kb %q is not bound to this connection (allowed: %s)", p.TargetKB, strings.Join(set, ", "))), nil
 		}
-		if err := authorizeArtifactMoveTarget(ctx, p.TargetKB); err != nil {
+		if err := authorizeArtifactMoveTarget(ctx, src, p.TargetKB, p.Paths); err != nil {
 			return errorResult(err.Error()), nil
 		}
 
@@ -146,7 +147,7 @@ func toolArtifactMove(src *kb.KB, deps Deps) Tool {
 // authorizeArtifactMoveTarget is the target half of the policy: the move adds to
 // the target what artifact_write would, so it needs the whole-KB write grant
 // there, as authorizeTool demands on the source.
-func authorizeArtifactMoveTarget(ctx context.Context, dstName string) error {
+func authorizeArtifactMoveTarget(ctx context.Context, src *kb.KB, dstName string, paths []string) error {
 	p := auth.PrincipalFromContext(ctx)
 	if p.ID != "" && p.Policy.Admin {
 		return nil
@@ -163,6 +164,31 @@ func authorizeArtifactMoveTarget(ctx context.Context, dstName string) error {
 	if !p.Policy.AllowsArtifactWrite(dstName) {
 		return deny(denyArtifactsRO)
 	}
+	// A template travels verbatim: a target that withholds secrets takes none
+	// whose frontmatter names secret_refs or secrets_source. Fail closed on a
+	// read error.
+	if p.Policy.WithholdsSecrets(dstName) && src != nil {
+		for _, raw := range paths {
+			// Decide with the parse the planner uses, so a spelling it cleans
+			// (skills/../templates/x.md, .//templates/x.md) is judged as the
+			// template it moves. A path it refuses moves nothing.
+			u, perr := parseArtifactUnit(raw)
+			if perr != nil || u.info.Kind != "template" {
+				continue
+			}
+			abs, err := src.ResolveRootPath(u.rel)
+			var data []byte
+			if err == nil {
+				data, err = os.ReadFile(abs)
+			}
+			if err != nil {
+				return deny(denySecretsRestr)
+			}
+			if fmRaw, _, ok := okf.SplitFrontmatter(string(data)); ok && (strings.Contains(fmRaw, "secret_refs") || strings.Contains(fmRaw, "secrets_source")) {
+				return deny(denySecretsRestr)
+			}
+		}
+	}
 	return nil
 }
 
@@ -174,7 +200,7 @@ func runArtifactMove(ctx context.Context, args json.RawMessage, src *kb.KB, srcN
 	m := &twoKBMove{
 		Tool: "artifact_move", Things: "artifacts",
 		Src: src, Dst: dst, SrcName: srcName, DstName: dstName, Args: args,
-		AuthorizeTarget: func(ctx context.Context) error { return authorizeArtifactMoveTarget(ctx, dstName) },
+		AuthorizeTarget: func(ctx context.Context) error { return authorizeArtifactMoveTarget(ctx, src, dstName, p.Paths) },
 		Plan: func() *ToolResult {
 			var errRes *ToolResult
 			plan, errRes = planArtifactMove(src, dst, p.Paths)
