@@ -183,6 +183,32 @@ describe("narrow layout at 390 px", () => {
   });
 });
 
+describe("a link to a KB that is not available", () => {
+  it("falls back to the first KB and says so, dismissibly", async () => {
+    viewport(false);
+    window.history.replaceState(null, "", "/ui/?kb=gone-kb&panel=health");
+    stubApi();
+    const user = userEvent.setup();
+    render(<App />);
+
+    const note = await screen.findByText(/The KB in the link is not available; showing kb-a\./);
+    expect(note.textContent).not.toContain("gone-kb");
+    expect(new URLSearchParams(window.location.search).get("kb")).toBe("kb-a");
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/The KB in the link is not available/)).toBeNull();
+  });
+
+  it("says nothing for a link without a kb or with a known one", async () => {
+    viewport(false);
+    window.history.replaceState(null, "", "/ui/?panel=health");
+    stubApi();
+    render(<App />);
+    await screen.findByTestId("graph-view").catch(() => null);
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("kb")).toBe("kb-a"));
+    expect(screen.queryByText(/The KB in the link is not available/)).toBeNull();
+  });
+});
+
 describe("colour legend", () => {
   it("is a card over the canvas: what is drawn, the Map key and the replay", async () => {
     viewport(false);

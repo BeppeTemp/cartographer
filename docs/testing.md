@@ -1129,7 +1129,7 @@ What it holds, beyond the component tests:
 - the flows — local mode with no prompt; the bearer prompt, and "remember for
   this tab" surviving a reload but not a new tab; KB switching; Map drill-in;
   type/status filters; the command
-  palette; URL state with Back/Forward and deep links (on a narrow screen a concept in the URL on load opens the inspector sheet); backlink chips;
+  palette; URL state with Back/Forward and deep links (on a narrow screen a concept in the URL on load opens the inspector sheet); a `kb=` the server does not offer falls back to the first KB with a dismissible notice that names the fallback, never the KB asked for; backlink chips;
   Health findings revealing their concept or saying there is no node;
   Health's findings scoped by its Map chips (`hmap`), the rail's Maps opening the Atlas, and the node filters stepping aside;
   Health loading its upkeep schedule and questions (D323, D338); the Artifacts
