@@ -34,22 +34,21 @@ const (
 	// command can be given.
 	ReleasesURL = "https://github.com/BeppeTemp/cartographer/releases"
 
-	// checkPerPage is how many releases the check reads: the answer is the
-	// first that is not a draft and has a version tag (ValidTag), and a token
-	// with write access lists drafts first, so one entry is not enough.
-	checkPerPage = 10
-
 	// TTL is how long a cached answer is trusted without asking GitHub.
 	TTL = 24 * time.Hour
-	// Timeout bounds each request a check makes: the release list, and
-	// when a newer release exists the channel check (D1351), one request
-	// for the cask, two for the container image. The worst case is
-	// therefore 3 x Timeout.
+	// Timeout bounds the whole lookup: every page of the release list and,
+	// when a newer release exists, the channel check (D1351), one request
+	// for the cask, two for the container image. One deadline, not one per
+	// request, so a session start never waits longer than Timeout.
 	Timeout = 3 * time.Second
 	// PendingTTL is how long a release found not installable yet is not
 	// asked about again (D1351): the notice runs at every session start and
 	// unauthenticated GitHub allows 60 requests an hour.
 	PendingTTL = time.Hour
+	// FailureTTL is how long a failed lookup (offline, rate-limited, a bad
+	// answer) is not retried by the session-start check: without it every
+	// start would pay Timeout again. `update check` always asks.
+	FailureTTL = time.Hour
 
 	// EnvDisable turns every check off when set to 1 (or true).
 	EnvDisable = "CARTOGRAPHER_NO_UPDATE_CHECK"
@@ -157,6 +156,55 @@ type cacheEntry struct {
 	ETag      string    `json:"etag,omitempty"`
 }
 
+// ErrRecentFailure is returned when the last lookup failed less than
+// FailureTTL ago and the network was not asked again.
+var ErrRecentFailure = errors.New("the last release lookup failed recently")
+
+// failureEntry is the marker `<cache>.failed`, like `.pending`.
+type failureEntry struct {
+	At    time.Time `json:"at"`
+	Error string    `json:"error,omitempty"`
+}
+
+func readFailure(path string) (failureEntry, bool) {
+	if path == "" {
+		return failureEntry{}, false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return failureEntry{}, false
+	}
+	var f failureEntry
+	if json.Unmarshal(data, &f) != nil || f.At.IsZero() {
+		return failureEntry{}, false
+	}
+	return f, true
+}
+
+func writeFailure(path string, f failureEntry) {
+	if path == "" {
+		return
+	}
+	data, err := json.Marshal(f)
+	if err != nil || os.MkdirAll(filepath.Dir(path), 0o755) != nil {
+		return
+	}
+	f2, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return
+	}
+	tmp := f2.Name()
+	_, werr := f2.Write(data)
+	if cerr := f2.Close(); werr != nil || cerr != nil {
+		os.Remove(tmp)
+		return
+	}
+	os.Chmod(tmp, 0o644)
+	if os.Rename(tmp, path) != nil {
+		os.Remove(tmp)
+	}
+}
+
 // ErrDisabled is returned when the check is turned off, so a caller that
 // prints (`update check`) can say why nothing was checked.
 var ErrDisabled = errors.New("update check disabled")
@@ -213,8 +261,12 @@ func Check(ctx context.Context, current string, opts Options) (Result, error) {
 	cached, haveCache := readCache(cachePath)
 
 	fresh := haveCache && !cached.CheckedAt.After(now()) && now().Sub(cached.CheckedAt) < TTL
+	forced := opts.Force
 	if fresh && opts.ForceRefreshOnVersion != "" && cached.Latest == opts.ForceRefreshOnVersion {
 		fresh = false
+		// The post-upgrade refresh must really ask, like Force: a marker
+		// left by an earlier failure would otherwise answer for it.
+		forced = true
 	}
 	if opts.CacheOnly || (fresh && !opts.Force) {
 		if !haveCache {
@@ -229,7 +281,7 @@ func Check(ctx context.Context, current string, opts Options) (Result, error) {
 	if cachePath != "" {
 		pendPath = cachePath + ".pending"
 	}
-	if !opts.Force {
+	if !forced {
 		if p, ok := readPending(pendPath, opts.Channel); ok && now().Sub(p.At) >= 0 && now().Sub(p.At) < PendingTTL {
 			out := res
 			if haveCache {
@@ -240,12 +292,33 @@ func Check(ctx context.Context, current string, opts Options) (Result, error) {
 		}
 	}
 
+	failPath := ""
+	if cachePath != "" {
+		failPath = cachePath + ".failed"
+	}
+	if !forced {
+		if f, ok := readFailure(failPath); ok && now().Sub(f.At) >= 0 && now().Sub(f.At) < FailureTTL {
+			out := res
+			if haveCache {
+				out = fill(res, cached)
+			}
+			return out, fmt.Errorf("%w: %s", ErrRecentFailure, f.Error)
+		}
+	}
+
 	entry, err := fetch(ctx, current, cached, haveCache, opts, getenv, now)
 	if err != nil {
 		var ni *notInstallableError
 		if errors.As(err, &ni) {
 			writePending(pendPath, pendingEntry{Tag: ni.Tag, Channel: opts.Channel, At: now().UTC()})
 			res.Pending = ni.Tag
+			// The lookup itself worked: a stale failure marker goes.
+			if failPath != "" {
+				os.Remove(failPath)
+			}
+		} else if ctx.Err() == nil {
+			// A cancelled caller is not a failed lookup: no marker.
+			writeFailure(failPath, failureEntry{At: now().UTC(), Error: err.Error()})
 		}
 		if haveCache {
 			out := fill(res, cached)
@@ -256,6 +329,9 @@ func Check(ctx context.Context, current string, opts Options) (Result, error) {
 	}
 	if pendPath != "" {
 		os.Remove(pendPath)
+	}
+	if failPath != "" {
+		os.Remove(failPath)
 	}
 	writeCache(cachePath, entry)
 	return fill(res, entry), nil
@@ -268,8 +344,49 @@ func fill(res Result, e cacheEntry) Result {
 	return res
 }
 
-// fetch performs the one request. A 304 keeps the cached tag and refreshes
-// only its timestamp.
+// fetchPage reads one page of the release list. A 304 (only the first page
+// carries If-None-Match) stands for the whole list.
+func fetchPage(ctx context.Context, hc *http.Client, base string, page int, current string, etag string, getenv func(string) string) (releases []checkRelease, newETag string, notModified bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/releases?per_page=%d&page=%d", base, ReleasesPerPage, page), nil)
+	if err != nil {
+		return nil, "", false, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "cartographer/"+current)
+	if page == 1 && etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	if tok := getenv("GITHUB_TOKEN"); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, "", false, err
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotModified && etag != "":
+		return nil, "", true, nil
+	case resp.StatusCode != http.StatusOK:
+		return nil, "", false, fmt.Errorf("release list: HTTP %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, MaxResponseBytes)).Decode(&releases); err != nil {
+		return nil, "", false, fmt.Errorf("release list: %w", err)
+	}
+	return releases, resp.Header.Get("ETag"), false, nil
+}
+
+// checkRelease is the part of a release the check reads.
+type checkRelease struct {
+	TagName string         `json:"tag_name"`
+	Draft   bool           `json:"draft"`
+	Assets  []releaseAsset `json:"assets"`
+}
+
+// fetch reads the release list the way Releases does (per_page=100, pages
+// while one is full, up to ReleasesMaxPages) and stops at the first public
+// release with a stable version tag. A 304 on the first page keeps the cached
+// tag and refreshes only its timestamp.
 func fetch(ctx context.Context, current string, cached cacheEntry, haveCache bool, opts Options, getenv func(string) string, now func() time.Time) (cacheEntry, error) {
 	base := opts.APIURL
 	if base == "" {
@@ -278,51 +395,39 @@ func fetch(ctx context.Context, current string, cached cacheEntry, haveCache boo
 	if base == "" {
 		base = DefaultAPIURL
 	}
-	parent := ctx
+	base = strings.TrimRight(base, "/")
+	// One deadline for every page and the channel check.
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/releases?per_page=%d", strings.TrimRight(base, "/"), checkPerPage), nil)
-	if err != nil {
-		return cacheEntry{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "cartographer/"+current)
-	if haveCache && cached.ETag != "" && cached.Latest != "" {
-		req.Header.Set("If-None-Match", cached.ETag)
-	}
-	if tok := getenv("GITHUB_TOKEN"); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
 	hc := opts.HTTPClient
 	if hc == nil {
 		hc = &http.Client{Timeout: Timeout}
 	}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return cacheEntry{}, err
+	etag := ""
+	if haveCache && cached.ETag != "" && cached.Latest != "" {
+		etag = cached.ETag
 	}
-	defer resp.Body.Close()
-
-	switch {
-	case resp.StatusCode == http.StatusNotModified && haveCache && cached.Latest != "":
-		cached.CheckedAt = now().UTC()
-		return cached, nil
-	case resp.StatusCode != http.StatusOK:
-		return cacheEntry{}, fmt.Errorf("release list: HTTP %d", resp.StatusCode)
-	}
-	var releases []struct {
-		TagName string         `json:"tag_name"`
-		Draft   bool           `json:"draft"`
-		Assets  []releaseAsset `json:"assets"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, MaxResponseBytes)).Decode(&releases); err != nil {
-		return cacheEntry{}, fmt.Errorf("release list: %w", err)
-	}
-	// The newest release that is public and carries a stable version tag, the
-	// rule Releases applies to the history: a draft, a stray tag or a release
-	// candidate at the head of the list must not blind the check.
-	for _, r := range releases {
-		if tag := strings.TrimSpace(r.TagName); !r.Draft && stableTag(tag) {
+	firstETag := ""
+	for page := 1; page <= ReleasesMaxPages; page++ {
+		releases, pageETag, notModified, err := fetchPage(ctx, hc, base, page, current, etag, getenv)
+		if err != nil {
+			return cacheEntry{}, err
+		}
+		if notModified {
+			cached.CheckedAt = now().UTC()
+			return cached, nil
+		}
+		if page == 1 {
+			firstETag = pageETag
+		}
+		// The newest release that is public and carries a stable version tag,
+		// the rule Releases applies to the history: a draft, a stray tag or a
+		// release candidate at the head of the list must not blind the check.
+		for _, r := range releases {
+			tag := strings.TrimSpace(r.TagName)
+			if r.Draft || !stableTag(tag) {
+				continue
+			}
 			// D1350: a release the channel cannot install yet is not
 			// announced and nothing is cached, so the next run asks
 			// again. Only a newer release costs the extra check.
@@ -333,9 +438,7 @@ func fetch(ctx context.Context, current string, cached cacheEntry, haveCache boo
 				if opts.GOARCH == "" {
 					opts.GOARCH = runtime.GOARCH
 				}
-				rctx, rcancel := context.WithTimeout(parent, Timeout)
-				ok, err := installable(rctx, tag, r.Assets, opts, getenv, hc, "cartographer/"+current)
-				rcancel()
+				ok, err := installable(ctx, tag, r.Assets, opts, getenv, hc, "cartographer/"+current)
 				if err != nil {
 					return cacheEntry{}, &notInstallableError{Tag: tag, Cause: err}
 				}
@@ -343,7 +446,10 @@ func fetch(ctx context.Context, current string, cached cacheEntry, haveCache boo
 					return cacheEntry{}, &notInstallableError{Tag: tag}
 				}
 			}
-			return cacheEntry{CheckedAt: now().UTC(), Latest: tag, ETag: resp.Header.Get("ETag")}, nil
+			return cacheEntry{CheckedAt: now().UTC(), Latest: tag, ETag: firstETag}, nil
+		}
+		if len(releases) < ReleasesPerPage {
+			break
 		}
 	}
 	return cacheEntry{}, errors.New("release list: no release with a version tag")
