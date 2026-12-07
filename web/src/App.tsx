@@ -942,6 +942,17 @@ export function App() {
     [navigate],
   );
 
+  // A concept already in the URL when the shell is ready (a deep link, a
+  // reload) opens the inspector sheet on a narrow screen, as a click on it
+  // would: without it the reader sees only the graph. Once per load, so
+  // closing the sheet does not bring it back.
+  const deepLinkChecked = useRef(false);
+  useEffect(() => {
+    if (phase !== "ready" || deepLinkChecked.current) return;
+    deepLinkChecked.current = true;
+    if (narrow && view.panel === "atlas" && view.concept) setSheet("inspector");
+  }, [phase, narrow, view.panel, view.concept]);
+
   const selectConcept = useCallback(
     (id: string | null) => {
       // A stub node of the graph stands for a page of another KB.

@@ -605,7 +605,30 @@
   }
 
   .topbar__end {
-    gap: var(--space-2);
+    flex: none;
+    gap: var(--space-1);
+  }
+
+  /* At 390px the KB picker is the one thing that gives: the entry to the KB
+     map and the end controls keep their size, on one line, so the bar never
+     outgrows the viewport. */
+  .topbar__brand,
+  .topbar__kbmap {
+    flex: none;
+  }
+
+  .topbar__kbmap {
+    padding-inline: var(--space-2);
+    white-space: nowrap;
+  }
+
+  .topbar__kb {
+    flex: 1 1 0;
+    max-width: 140px;
+  }
+
+  .sync__button {
+    padding-inline: var(--space-1);
   }
 }
 
