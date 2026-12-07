@@ -324,20 +324,29 @@ func TestAPIEvents_Caps(t *testing.T) {
 		t.Fatalf("global cap: %d", g.resp.StatusCode)
 	}
 
-	// The slot is freed when the client leaves.
+	// The slot is freed when the client leaves. Wait on the release itself, the
+	// hub's count, not on probe connections: how soon the server notices a
+	// disconnect depends on the platform (a busy Windows runner takes seconds),
+	// so the deadline only fails a slot that is never released.
 	first.cancel()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
-		again := f.open(t, "wide", "", "")
-		if again.resp.StatusCode == http.StatusOK {
-			again.next(t, "hello")
+		f.multi.streams.mu.Lock()
+		left := f.multi.streams.total
+		f.multi.streams.mu.Unlock()
+		if left == 1 { // only the second token's stream remains
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the slot was not released after disconnect")
+			t.Fatalf("the slot was not released after disconnect: %d streams still open", left)
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
+	again := f.open(t, "wide", "", "")
+	if again.resp.StatusCode != http.StatusOK {
+		t.Fatalf("after the release the token's slot is still refused: %d", again.resp.StatusCode)
+	}
+	again.next(t, "hello")
 }
 
 // Admission is atomic: N concurrent requests over a cap of 3 admit exactly 3.
