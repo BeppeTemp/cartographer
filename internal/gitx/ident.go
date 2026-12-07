@@ -59,6 +59,11 @@ func ParseIdent(raw string) (name, email, problem string) {
 // on the path of a write, and git reading its config takes milliseconds.
 const workTreeIdentTimeout = 2 * time.Second
 
+// workTreeIdentCallTimeout bounds each git command of WorkTreeIdent, not the
+// whole function: two fresh execs under a loaded gate share no budget, or the
+// second one expires and the identity vanishes (#2647). A variable for a test.
+var workTreeIdentCallTimeout = workTreeIdentTimeout
+
 // globalIdentCallTimeout bounds each git command GlobalIdent runs, not the
 // whole function: the includeIf files add one command each, and one budget for
 // all of them would expire on a slow host and turn a harmless setup into the
@@ -77,9 +82,9 @@ func WorkTreeIdent(dir string) string {
 	if dir == "" {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), workTreeIdentTimeout)
-	defer cancel()
 	git := func(args ...string) (string, bool) {
+		ctx, cancel := context.WithTimeout(context.Background(), workTreeIdentCallTimeout)
+		defer cancel()
 		cmd := procattr.Hide(exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "user.useConfigOnly=true"}, args...)...))
 		cmd.Env = identEnv()
 		out, err := cmd.Output()
