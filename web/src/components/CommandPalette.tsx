@@ -10,6 +10,8 @@ interface Props {
   /** The KB the full-text search runs against; null skips it. */
   kb?: string | null;
   nodes: GraphNode[];
+  /** Ids the Type and Status filters keep out of the graph: still found, marked. */
+  filteredOut?: ReadonlySet<string>;
   onClose(): void;
   onSelect(id: string): void;
 }
@@ -28,6 +30,8 @@ interface Row {
   snippet?: string;
   /** The page is archived (D322): marked, since a default search hides these. */
   archived?: boolean;
+  /** A filter hides the page from the graph. */
+  filtered?: boolean;
 }
 
 /** Snippets are raw Markdown excerpts: heading marks and emphasis are noise
@@ -47,7 +51,7 @@ function cleanSnippet(s: string): string {
  * reader's queries as knowledge gaps) adds the concepts whose *text* matches,
  * each with the excerpt that matched.
  */
-export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Props) {
+export function CommandPalette({ open, kb = null, nodes, filteredOut, onClose, onSelect }: Props) {
   const [textHits, setTextHits] = useState<SearchHit[]>([]);
   // Archived pages stay out of a search unless asked for, as for an agent
   // (D820); the choice lasts for this opening only.
@@ -152,6 +156,7 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
       showId: !!node.title,
       collection: node.collection ?? "",
       archived: node.status === "archived",
+      filtered: filteredOut?.has(node.id) === true,
     }));
     const seen = new Set(rows.map((r) => r.id));
     for (const hit of textHits) {
@@ -173,7 +178,7 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
       });
     }
     return rows.slice(0, MAX_RESULTS);
-  }, [titleMatches, textHits]);
+  }, [titleMatches, textHits, filteredOut]);
 
   useEffect(() => setCursor(0), [query]);
 
@@ -256,6 +261,7 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
                 key={row.id}
                 id={`palette-option-${index}`}
                 data-concept-id={row.id}
+                data-filtered={row.filtered ? "true" : undefined}
                 role="option"
                 aria-selected={index === cursor}
                 className="palette__result"
@@ -276,6 +282,7 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
                   {row.snippet && <span className="palette__snippet">{row.snippet}</span>}
                 </span>
                 {row.archived && <span className="pill palette__badge">Archived</span>}
+                {row.filtered && <span className="pill palette__badge">Filtered out</span>}
                 <span className="palette__hint">{row.collection}</span>
               </li>
             ))

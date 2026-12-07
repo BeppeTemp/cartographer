@@ -148,3 +148,22 @@ describe("the command palette when a search fails", () => {
     expect(screen.queryByText(/Searching/)).not.toBeInTheDocument();
   });
 });
+
+describe("the command palette and the Type and Status filters", () => {
+  it("lists a filtered-out page, marked", () => {
+    const node = (id: string) => ({ id, title: id, type: "Note", status: "active", in_degree: 0, out_degree: 0 }) as GraphNode;
+    render(
+      <CommandPalette
+        open
+        nodes={[node("a/one"), node("a/two")]}
+        filteredOut={new Set(["a/two"])}
+        onClose={vi.fn()}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("option", { name: /a\/one/ })).not.toHaveAttribute("data-filtered");
+    const hidden = screen.getByRole("option", { name: /a\/two/ });
+    expect(hidden).toHaveAttribute("data-filtered", "true");
+    expect(within(hidden).getByText("Filtered out")).toBeInTheDocument();
+  });
+});
