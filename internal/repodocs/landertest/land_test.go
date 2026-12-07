@@ -224,6 +224,7 @@ case "$1 $2" in
     if [ -n "${FAKE_GH_TRAINS_LISTS:-}" ] && [ "$n" -ge "$FAKE_GH_TRAINS_LISTS" ]; then echo '[]'
     elif [ -e "$FAKE_STATE.pr" ] && [ "$(cat "$FAKE_STATE.pr")" != OPEN ]; then echo '[]'; else echo "${FAKE_GH_TRAINS:-[]}"; fi | out ;;
   "pr create")
+    [ -z "${FAKE_PR_CREATE_FAILS:-}" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
     head=; prev=; for a in "$@"; do [ "$prev" = --head ] && head=$a; prev=$a; done
     echo "$head" > "$FAKE_STATE.head"; echo OPEN > "$FAKE_STATE.pr"
     # Another PR merges between the train PR's creation and its merge (FAKE_MOVE_ON_CREATE).
@@ -3358,10 +3359,13 @@ func TestLanderInfraLineMatchesTheHostedRunnersLine(t *testing.T) {
 	}
 	re := regexp.MustCompile(string(m[1]))
 	for line, want := range map[string]bool{
-		"signoff: the hosted runners failed (exit 0) before the gate finished: nothing pushed, nothing posted":      true,
-		"signoff: the build host failed (exit 255) before the gate finished: nothing pushed, nothing posted":        true,
-		"x signoff: the hosted runners failed (exit 0) before the gate finished: nothing pushed, nothing posted":    false,
-		"signoff: the hosted runners failed (exit 0) before the gate finished: nothing pushed, nothing posted tail": false,
+		"signoff: the dispatch of ci.yml on feat/x failed (exit 1) before the gate finished: nothing pushed, nothing posted":           true,
+		"signoff: the listing of the ci.yml runs of feat/x failed (exit 124) before the gate finished: nothing pushed, nothing posted": true,
+		"signoff: the dispatch of ci.yml on a b failed (exit 1) before the gate finished: nothing pushed, nothing posted":              false,
+		"signoff: the hosted runners failed (exit 0) before the gate finished: nothing pushed, nothing posted":                         true,
+		"signoff: the build host failed (exit 255) before the gate finished: nothing pushed, nothing posted":                           true,
+		"x signoff: the hosted runners failed (exit 0) before the gate finished: nothing pushed, nothing posted":                       false,
+		"signoff: the hosted runners failed (exit 0) before the gate finished: nothing pushed, nothing posted tail":                    false,
 	} {
 		if re.MatchString(line) != want {
 			t.Errorf("infra_line on %q = %v, want %v", line, !want, want)

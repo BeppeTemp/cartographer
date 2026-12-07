@@ -35,6 +35,10 @@
 #                 and cancelled jobs are rerun (`gh run rerun --failed`) and the verdict is the new
 #                 attempt's, the legs that were green kept; a run of another sha, or a rerun GitHub
 #                 refuses, dispatches a whole new run as without it.
+#   SIGNOFF_BEFORE_FILE  hosted, set by the lander: `<branch> <sha> <newest run id before the dispatch>`, written
+#                 only when a dispatch failed on transport or was killed (it may have created a run
+#                 unseen) and removed in every other outcome; the next gate of that branch and sha
+#                 adopts a run newer than the id instead of dispatching a second one.
 #   SIGNOFF_ADOPT  hosted, set by the lander for a train a lander that stopped left on origin: nothing is
 #                 dispatched, the newest ci.yml run of this branch and sha is the gate (followed while
 #                 it runs, its verdict read as a dispatched run's is); no such run is a refusal.
@@ -61,7 +65,8 @@
 #
 # Exits: 0 signed off; 1 refused or red (a `failed (exit N): nothing pushed` line);
 # 69 (EX_UNAVAILABLE) the wrapper failed in the middle of the gate, or no hosted runner was
-# acquired for a job of the hosted run (`the hosted runners failed (exit 0) ...`), no test failed. The code
+# acquired for a job of the hosted run (`the hosted runners failed (exit 0) ...`), or the dispatch of
+# ci.yml (or the listing of its runs) failed on transport or was cut by the gh timeout, no test failed. The code
 # is the signal scripts/land.sh reads: the log carries the change's own test output, so a
 # line in it proves nothing. It is not 75 (EX_TEMPFAIL), which only SIGNOFF_MAKE and
 # SIGNOFF_WINDOWS use, to say "the machine is unavailable, run the gate in CI": here the
@@ -118,6 +123,11 @@ HOSTED_JOBS="gate test-windows web demo-edge docker helm test-macos test-linux-n
 
 die() { echo "signoff: $*" >&2; exit 1; }
 
+# Every gh call is bounded (LAND_GH_TIMEOUT), as the lander's are.
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/bounded.sh"
+gh() { bounded gh "$@"; }
+
 # gh_net <gh arguments>: a gh call tried again, up to LAND_INFRA_TRIES times LAND_INFRA_WAIT apart,
 # only when it failed on a transport error: gh could not connect, or GitHub answered 5xx. Any other
 # failure (a 4xx, a refusal) is an answer and is returned at once. For reads and for the status POST
@@ -143,7 +153,6 @@ gh_net() {
 # signoff.sh --hosted-jobs: the jobs a hosted gate waits for (the lander logs their count).
 if [ "${1:-}" = --hosted-jobs ]; then echo "$HOSTED_JOBS"; exit 0; fi
 
-here=$(cd "$(dirname "$0")" && pwd)
 cd "$(git rev-parse --show-toplevel)"
 
 
@@ -260,7 +269,7 @@ hosted() { # $1 = why the gate runs in CI, $2 = `fallback` when the build host w
   echo "signoff: $1: ci.yml runs the gate, every job of: $HOSTED_JOBS" >&2
   still_head
   push
-  local t0 id= v= i existing before run fb= jobs att
+  local t0 id= v= i existing before run fb= jobs att lrc saved sb ss sbf derr drc dtxt
   [ "${2:-}" != fallback ] || fb=" fallback=host-unavailable"
   read -r -a jobs <<<"$HOSTED_JOBS"
   t0=$(date +%s)
@@ -272,6 +281,8 @@ hosted() { # $1 = why the gate runs in CI, $2 = `fallback` when the build host w
     gh_net run list -R "$slug" --workflow ci.yml --branch "$branch" --event workflow_dispatch --commit "$sha" \
       --json databaseId --jq '.[].databaseId'
   }
+  # A listing killed by bounded (124) is a dead connection, not a refusal: exit 69.
+  list_die() { [ "$1" != 124 ] || host_die "the listing of the ci.yml runs of $branch" "$1"; die "cannot list the ci.yml runs of $branch: nothing posted"; }
   # The second path (SIGNOFF_RERUN): the same run, its failed jobs again. A run id keeps across
   # attempts, so the run to follow is that one once its attempt number has grown: until then its
   # jobs are the red attempt's.
@@ -279,7 +290,8 @@ hosted() { # $1 = why the gate runs in CI, $2 = `fallback` when the build host w
     # The third path (SIGNOFF_ADOPT): a run of this very sha exists, dispatched by a lander that
     # stopped before it read the verdict or posted the status. The sha is the tree and its base, so
     # that run is this gate: it is followed and judged below as a dispatched one, never dispatched again.
-    existing=$(list_runs 2>/dev/null) || die "cannot list the ci.yml runs of $branch: nothing posted"
+    lrc=0; existing=$(list_runs 2>/dev/null) || lrc=$?
+    [ "$lrc" = 0 ] || list_die "$lrc"
     id=$(printf '%s\n' "$existing" | sort -n | tail -n 1)
     [ -n "$id" ] || die "no ci.yml run of $sha on $branch to adopt: nothing posted"
     echo "signoff: ci.yml run $id already ran this tree: its verdict is the gate, nothing dispatched" >&2
@@ -300,11 +312,48 @@ hosted() { # $1 = why the gate runs in CI, $2 = `fallback` when the build host w
   else
   # Captured first: a failed list must stop here, not read as "no run yet" (which would
   # reopen the stale-run case).
-  existing=$(list_runs 2>/dev/null) || die "cannot list the ci.yml runs of $branch: nothing posted"
-  before=$(printf '%s\n' "$existing" | sort -n | tail -n 1)
-  before=${before:-0}
-  gh workflow run ci.yml -R "$slug" --ref "$branch" >/dev/null || die "cannot dispatch ci.yml on $branch: nothing posted"
+  # SIGNOFF_BEFORE_FILE (set by the lander, which gates the same tree again after a 69): `<branch> <sha>
+  # <before>` written at the first dispatch, so a retry compares with the newest run that existed
+  # before it. A dispatch that failed on transport may have created its run all the same: the retry
+  # adopts a run newer than that, and dispatches again only when there is none.
+  saved=; sb= ss= sbf=
+  if [ -n "${SIGNOFF_BEFORE_FILE:-}" ] && [ -r "$SIGNOFF_BEFORE_FILE" ]; then
+    read -r sb ss sbf <"$SIGNOFF_BEFORE_FILE" || true
+    if [ "$sb $ss" = "$branch $sha" ] && [[ "$sbf" =~ ^[0-9]+$ ]]; then saved=1; before=$sbf; fi
+  fi
+  if [ -z "$saved" ]; then
+    lrc=0; existing=$(list_runs 2>/dev/null) || lrc=$?
+    [ "$lrc" = 0 ] || list_die "$lrc"
+    before=$(printf '%s\n' "$existing" | sort -n | tail -n 1)
+    before=${before:-0}
+  else
+    lrc=0; existing=$(list_runs 2>/dev/null) || lrc=$?
+    [ "$lrc" = 0 ] || list_die "$lrc"
+    id=$(printf '%s\n' "$existing" | sort -n | awk -v b="$before" '$1 > b { print; exit }')
+    [ -z "$id" ] || echo "signoff: ci.yml run $id was created by the dispatch of the gate before: adopted, nothing dispatched again" >&2
+  fi
+  # The file lives only between a dispatch that may have created a run unseen and the next gate:
+  # every other outcome (run adopted, dispatch ok, refused) removes it, so no later gate of the
+  # same branch and sha adopts an old run. A failed write or remove is ignored (best effort).
+  bf_clear() { [ -z "${SIGNOFF_BEFORE_FILE:-}" ] || rm -f "$SIGNOFF_BEFORE_FILE" 2>/dev/null || true; }
+  [ -z "$id" ] || bf_clear
+  if [ -z "$id" ]; then
+  # A dispatch that failed on transport (a TLS timeout) or was killed by bounded (124) is not a
+  # refusal: exit 69, which the lander gates again, and the retry adopts the run the dispatch
+  # created after all (above). Any other failure is an answer. Never retried in place.
+  derr=$(mktemp "${TMPDIR:-/tmp}/signoff-dispatch.XXXXXX")
+  drc=0; gh workflow run ci.yml -R "$slug" --ref "$branch" >/dev/null 2>"$derr" || drc=$?
+  dtxt=$(cat "$derr"); rm -f "$derr" # removed at once: every exit below is a die
+  [ -z "$dtxt" ] || printf '%s\n' "$dtxt" >&2
+  if [ "$drc" != 0 ] && { [ "$drc" = 124 ] || printf '%s\n' "$dtxt" | grep -iE "$transport_re" >/dev/null; }; then
+    [ -z "${SIGNOFF_BEFORE_FILE:-}" ] || printf '%s %s %s\n' "$branch" "$sha" "$before" >"$SIGNOFF_BEFORE_FILE" 2>/dev/null || true
+    host_die "the dispatch of ci.yml on $branch" "$drc"
+  fi
+  bf_clear
+  [ "$drc" = 0 ] || die "cannot dispatch ci.yml on $branch: nothing posted"
+  fi
   for i in $(seq 1 "${SIGNOFF_DISPATCH_TRIES:-30}"); do
+    [ -z "$id" ] || break
     id=$(list_runs 2>/dev/null | sort -n | awk -v b="$before" '$1 > b { print; exit }' || true)
     [ -z "$id" ] || break
     sleep "${SIGNOFF_POLL:-10}"

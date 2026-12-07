@@ -157,6 +157,38 @@ exec "$(dirname "$0")/gh-fake" "$@"
 	}
 }
 
+// A train PR that cannot be opened (a transport error on `gh pr create`) stops the lander with a
+// line that says what stays on origin, as any other stop does (#2628); the call is not left to
+// `set -e` to kill silently under a command substitution.
+func TestLanderNamesAFailedTrainPRCreate(t *testing.T) {
+	e := newLandEnv(t)
+	e.queue("x", "fix(kb): x\n", "2026-01-01T10:00:00Z", map[string]string{"x.txt": "x\n"})
+	out, ok := e.land("FAKE_PR_CREATE_FAILS=1")
+	if ok || !strings.Contains(out, "cannot open the train PR for train/") || !strings.Contains(out, "the next lander resumes it") {
+		t.Errorf("the failed PR creation is named (ok=%v)\n%s", ok, out)
+	}
+}
+
+// The forced push of the green prefix after a bisection (#2628): a refusal stops the lander with a
+// line that says the gated train stays on origin, instead of a silent set -e. The signoff has already
+// pushed that very commit, so the lander's own push (the only plain --force one) is failed by a git shim.
+func TestLanderNamesAFailedGreenPrefixPush(t *testing.T) {
+	e := newLandEnv(t)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not found")
+	}
+	e.write(filepath.Join(e.bin, "git"), "#!/bin/sh\nfor a in \"$@\"; do\n  case \"$a\" in push) p=1 ;; --force) f=1 ;; *:refs/heads/train/*) t=1 ;; esac\ndone\n"+
+		"if [ -n \"$p\" ] && [ -n \"$f\" ] && [ -n \"$t\" ]; then echo 'fatal: the remote hung up' >&2; exit 1; fi\nexec '"+realGit+"' \"$@\"\n")
+	e.queue("a", "fix(kb): a\n", "2026-01-01T10:00:00Z", map[string]string{"a2.txt": "a\n"})
+	e.queue("b", "fix(kb): b\n", "2026-01-01T11:00:00Z", map[string]string{"CONFIRMED": "x\n"})
+	e.queue("c", "fix(kb): c\n", "2026-01-01T12:00:00Z", map[string]string{"c.txt": "c\n"})
+	out, ok := e.land()
+	if ok || !strings.Contains(out, "cannot push the green prefix of train/") || !strings.Contains(out, "the next lander resumes it") {
+		t.Errorf("the refused push is named (ok=%v)\n%s", ok, out)
+	}
+}
+
 // status.json follows the lander: the train, its branch, the hosted run and the phase while it
 // merges; at the end the phase is stopped with why, the units that could not land with their
 // reason, and the last rejection.
