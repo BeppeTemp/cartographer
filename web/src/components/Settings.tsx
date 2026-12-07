@@ -580,7 +580,7 @@ function ClientPanel({
     );
   }
   const groups = CLIENT_GROUPS.map(([group]) => ({ group, rows: [] as SettingEntry[] }));
-  for (const e of client.entries.filter((e) => !PER_KB.includes(e.key) && matches(e, query))) {
+  for (const e of (client.entries ?? []).filter((e) => !PER_KB.includes(e.key) && matches(e, query))) {
     groups[CLIENT_GROUPS.findIndex(([, match]) => match(e.key))]!.rows.push(e);
   }
   return (
@@ -598,7 +598,7 @@ function ClientPanel({
             .map(({ group, rows }) => (
               <Rows key={group.title} group={group} entries={rows} label={`Compass ${group.title} settings`} />
             ))}
-          <ClientKBs kbs={kbs} client={client} entries={client.entries} activeKB={activeKB} query={query} />
+          <ClientKBs kbs={kbs} client={client} entries={client.entries ?? []} activeKB={activeKB} query={query} />
           {nothingMatches(groups, kbs, query) && <NoMatch query={query} />}
         </>
       )}
@@ -768,7 +768,7 @@ function ClientKBs({
     const add = (agent: string, place: string) => (where[agent] ??= []).push(place);
     for (const p of providers.filter((p) => agents.includes(p.name))) {
       if (p.scope === "workspace") {
-        for (const w of p.workspaces ?? []) if (w.kbs.includes(kb)) add(p.name, w.path);
+        for (const w of p.workspaces ?? []) if ((w.kbs ?? []).includes(kb)) add(p.name, w.path);
       } else add(p.name, "everywhere");
     }
     if (!providers.length) {

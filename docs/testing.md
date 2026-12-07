@@ -882,7 +882,8 @@ toolchain (D227). What they hold:
 - Markdown from a concept body renders inert — a raw `<script>` and an
   `onerror` attribute must not survive, and a link target that cannot be decoded renders as plain
   text, while a render error inside a body shows a notice in place of that content and leaves the
-  shell mounted (`ContentBoundary`);
+  shell mounted (`ContentBoundary`), and a render error in a routed panel shows the error with a
+  "Close panel" action that clears `panel=` from the URL (`PanelBoundary`);
 - the bearer token reaches neither `localStorage` nor a URL;
 - the live refresh bumps only when the KB revision changes, stops for good on a
   `404` (a narrowed principal has no revision) and never polls while disabled

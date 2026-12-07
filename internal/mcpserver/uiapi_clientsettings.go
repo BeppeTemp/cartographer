@@ -107,6 +107,7 @@ func (m *MultiKBServer) handleClientSettings(w http.ResponseWriter, r *http.Requ
 	}
 	rep.ReceivedAt = time.Now().UTC()
 	rep.Entries, rep.YAML = scrubClientReport(rep.Entries, rep.YAML)
+	normaliseClientReport(&rep)
 	m.clientReports.put(auth.PrincipalFromContext(r.Context()).ID, rep)
 	writeUIJSON(w, http.StatusOK, map[string]bool{"received": true})
 }
@@ -156,4 +157,41 @@ func scrubClientReport(entries []config.Entry, yamlText string) ([]config.Entry,
 		return entries, string(out)
 	}
 	return entries, string(masked)
+}
+
+// normaliseClientReport turns the null lists a client may send (a report
+// without entries, a folder bound to no KB) into empty ones, so the Atlas
+// reads arrays. The providers stay raw JSON: only the kbs of a workspace is
+// touched, every other member is kept as sent.
+func normaliseClientReport(rep *clientReport) {
+	if rep.Entries == nil {
+		rep.Entries = []config.Entry{}
+	}
+	var providers []map[string]json.RawMessage
+	if json.Unmarshal(rep.Providers, &providers) != nil {
+		return
+	}
+	changed := false
+	for _, p := range providers {
+		var ws []map[string]json.RawMessage
+		if json.Unmarshal(p["workspaces"], &ws) != nil {
+			continue
+		}
+		for _, w := range ws {
+			if v, ok := w["kbs"]; ok && string(v) == "null" {
+				w["kbs"] = json.RawMessage("[]")
+				changed = true
+			}
+		}
+		if changed {
+			if b, err := json.Marshal(ws); err == nil {
+				p["workspaces"] = b
+			}
+		}
+	}
+	if changed {
+		if b, err := json.Marshal(providers); err == nil {
+			rep.Providers = b
+		}
+	}
 }

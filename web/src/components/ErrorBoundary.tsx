@@ -83,3 +83,42 @@ export class ContentBoundary extends Component<
     );
   }
 }
+
+/**
+ * A boundary around the routed panel: a render error in one panel (Settings,
+ * Health...) replaces that panel with the error and a way out, and leaves the
+ * shell mounted. The URL carries `panel=`, so a crash of the whole tree would
+ * repeat on every reload; `onClose` clears it. `resetKey` (KB and panel) clears
+ * the failure when the reader moves elsewhere.
+ */
+export class PanelBoundary extends Component<
+  { children: ReactNode; resetKey: string; onClose: () => void },
+  { error: Error | null; key: string }
+> {
+  state: { error: Error | null; key: string } = { error: null, key: this.props.resetKey };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  static getDerivedStateFromProps(props: { resetKey: string }, state: { error: Error | null; key: string }) {
+    return props.resetKey === state.key ? null : { error: null, key: props.resetKey };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Atlas UI could not render this panel:", error, info.componentStack);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="page" role="alert">
+        <h2>This panel could not be displayed</h2>
+        <pre>{this.state.error.message}</pre>
+        <button type="button" className="button" onClick={this.props.onClose}>
+          Close panel
+        </button>
+      </div>
+    );
+  }
+}
