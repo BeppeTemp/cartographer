@@ -11,6 +11,7 @@ import {
   fetchKBs,
   fetchKBMap,
   fetchArtifacts,
+  fetchConceptFindings,
   fetchLint,
   fetchMaps,
   fetchOverview,
@@ -69,6 +70,7 @@ import { Health } from "./components/Health";
 import { Icon } from "./components/Icon";
 import { PanelBoundary } from "./components/ErrorBoundary";
 import { EmptyState, ErrorState, GraphSeed, ShellSkeleton } from "./components/States";
+import { SyncStatusContext, useSyncStatus } from "./lib/syncstatus";
 import { TopBar } from "./components/TopBar";
 import {
   applyTheme,
@@ -158,9 +160,11 @@ export function App() {
   const [conceptError, setConceptError] = useState<unknown>(null);
   const [conceptLoading, setConceptLoading] = useState(false);
 
-  const [lintAll, setLintAll] = useState<LintReport | null>(null);
+  // Held with the KB it was read for: another KB's report is never shown.
+  const [lintHeld, setLintHeld] = useState<{ kb: string; report: LintReport } | null>(null);
   const [lintError, setLintError] = useState<unknown>(null);
   const [lintLoading, setLintLoading] = useState(false);
+  const [conceptFindings, setConceptFindings] = useState<{ kb: string; concept: string; findings: LintReport["findings"] } | null>(null);
   const [artifacts, setArtifacts] = useState<ArtifactList | null>(null);
   const [artifactsError, setArtifactsError] = useState<unknown>(null);
   const [artifactsLoading, setArtifactsLoading] = useState(false);
@@ -449,6 +453,7 @@ export function App() {
   // cannot let a stale response overwrite a newer one. ---
 
   const activeKB = view.kb;
+  const lintAll = lintHeld && lintHeld.kb === activeKB ? lintHeld.report : null;
   // Bumps when the KB changes under the open page (D337): every data effect
   // below lists it, so the views refetch in place without a reload.
   const live = useLiveRevision(activeKB, phase === "ready");
@@ -456,6 +461,12 @@ export function App() {
   // maintains from them, Work lists the live ones, the rail marks a silent one.
   // A caller that cannot see the whole KB gets a 404, which is an empty list.
   const components = useComponents(activeKB, live, phase === "ready");
+  // The one /status read: the top bar's badge and the Work board share it (#2621).
+  const syncStatus = useSyncStatus(phase === "ready" ? activeKB : null, true, live);
+  const syncStatusValue = useMemo(
+    () => ({ kb: activeKB, status: syncStatus.status, hidden: syncStatus.hidden }),
+    [activeKB, syncStatus.status, syncStatus.hidden],
+  );
   // The plugins' approved views and apps (D1938): the rail group and the ext panel.
   const { extensions, loaded: extensionsLoaded } = useExtensions(live, phase === "ready");
 
@@ -809,15 +820,25 @@ export function App() {
     return () => controller.abort();
   }, [activeKB, phase, handleFailure, reloadKey]);
 
+  // Another KB: nothing of the previous one's findings may stay (declared
+  // before the reads below, so a read for the new KB lands after this reset).
   useEffect(() => {
-    if (!activeKB || phase !== "ready") return;
+    setLintHeld(null);
+    setLintError(null);
+    setConceptFindings(null);
+  }, [activeKB]);
+
+  // The whole report is Health's alone: a live tick on any other panel must not
+  // read it again (#2621). Health groups the findings itself (a finding is a
+  // problem, D947), and its Map chips filter this report in the page.
+  const onHealth = view.panel === "health";
+  useEffect(() => {
+    if (!activeKB || phase !== "ready" || !onHealth) return;
     const controller = new AbortController();
     setLintLoading(true);
-    // The whole KB, every finding (a finding is a problem, D947): Health groups
-    // them itself, and its Map chips filter this report in the page.
     fetchLint(activeKB, controller.signal)
       .then((data) => {
-        setLintAll(data);
+        setLintHeld({ kb: activeKB, report: data });
         setLintError(null);
       })
       .catch((err) => {
@@ -828,7 +849,25 @@ export function App() {
         if (!controller.signal.aborted) setLintLoading(false);
       });
     return () => controller.abort();
-  }, [activeKB, phase, handleFailure, reloadKey, live]);
+  }, [activeKB, phase, handleFailure, reloadKey, live, onHealth]);
+
+  // The inspector's findings: the open concept's alone, asked of the server.
+  useEffect(() => {
+    if (!activeKB || phase !== "ready" || !view.concept) {
+      setConceptFindings(null);
+      return;
+    }
+    const kb = activeKB;
+    const concept = view.concept;
+    const controller = new AbortController();
+    fetchConceptFindings(kb, concept, controller.signal)
+      .then((findings) => setConceptFindings({ kb, concept, findings }))
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        handleFailure(err);
+      });
+    return () => controller.abort();
+  }, [activeKB, phase, handleFailure, reloadKey, live, view.concept]);
 
   // Artifacts are whole-KB resources (D238), loaded with the graph above: a
   // principal that cannot see the whole KB gets no panel, and a link to one
@@ -898,16 +937,11 @@ export function App() {
 
   const lint = useMemo(() => filterReportByMap(lintAll, view.hmap), [lintAll, view.hmap]);
 
-  const findingsByConcept = useMemo(() => {
-    const map = new Map<string, LintReport["findings"]>();
-    for (const finding of lint?.findings ?? []) {
-      if (!finding.concept) continue;
-      const list = map.get(finding.concept) ?? [];
-      list.push(finding);
-      map.set(finding.concept, list);
-    }
-    return map;
-  }, [lint]);
+  // Held with the KB and concept they were read for: another one's list is never shown.
+  const inspectorFindings =
+    conceptFindings && conceptFindings.kb === activeKB && conceptFindings.concept === view.concept
+      ? conceptFindings.findings
+      : [];
 
   const hiddenIds = useMemo(() => {
     const hidden = new Set<string>();
@@ -1202,7 +1236,7 @@ export function App() {
       concept={concept}
       error={conceptError}
       loading={conceptLoading}
-      findings={view.concept ? (findingsByConcept.get(view.concept) ?? []) : []}
+      findings={inspectorFindings}
       titleOf={(id) => nodeTitles.get(id)}
       onOpenArtifact={(kind, name) =>
         navigate({ panel: artifactPanel(kind), artifact: kind === "instructions" ? null : `${kind}/${name}` })
@@ -1225,6 +1259,7 @@ export function App() {
     .join(" ");
 
   return (
+    <SyncStatusContext.Provider value={syncStatusValue}>
     <div className="shell">
       <a className="skip-link" href="#main">
         Skip to content
@@ -1554,6 +1589,7 @@ export function App() {
         onSelect={openFromPalette}
       />
     </div>
+    </SyncStatusContext.Provider>
   );
 }
 

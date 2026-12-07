@@ -4,7 +4,6 @@ import {
   fetchDashboards,
   fetchMaintenanceReview,
   fetchPendingSources,
-  fetchStatus,
   fetchWork,
   optional,
 } from "../api/client";
@@ -24,6 +23,7 @@ import { DashboardView } from "./DashboardView";
 import { ErrorState } from "./States";
 import { ReportCandidatesBadge } from "./Candidates";
 import type { ComponentRow } from "../api/types";
+import { useKBStatus } from "../lib/syncstatus";
 import { usePageFilter, type PageFilterProps } from "../lib/pagefilters";
 import { Icon } from "./Icon";
 import {
@@ -132,7 +132,13 @@ export function Work({
   onOpen(conceptId: string): void;
 }) {
   const [data, setData] = useState<WorkResponse | null>(null);
-  const [extra, setExtra] = useState<Extra>(NO_EXTRA);
+  const [review, setReview] = useState<ReviewItem[]>([]);
+  // The status is the page's one shared read (#2621), not a fetch of this board's own.
+  const { status: kbStatus } = useKBStatus(kb, live);
+  const extra = useMemo<Extra>(
+    () => (data ? extraWork(kbStatus?.search_misses ?? [], review) : NO_EXTRA),
+    [data, kbStatus, review],
+  );
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
   // The page's filters live in the URL (`PAGE_FILTER_KEYS`): a concept opened from
@@ -164,7 +170,7 @@ export function Work({
   // until the fresh answer replaces it.
   useEffect(() => {
     setData(null);
-    setExtra(NO_EXTRA);
+    setReview([]);
     setError(null);
   }, [kb]);
 
@@ -180,13 +186,12 @@ export function Work({
     Promise.all([
       fetchWork(kb, controller.signal),
       optional(fetchPendingSources(kb, controller.signal)),
-      optional(fetchStatus(kb, controller.signal)),
       optional(fetchMaintenanceReview(kb, controller.signal)),
     ])
-      .then(([res, pending, status, review]) => {
+      .then(([res, pending, reviewed]) => {
         if (controller.signal.aborted) return;
         setData(withPendingSources(res, pending?.sources ?? []));
-        setExtra(extraWork(status?.search_misses ?? [], review?.items ?? []));
+        setReview(reviewed?.items ?? []);
         setError(null);
       })
       .catch((err: unknown) => {

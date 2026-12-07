@@ -49,6 +49,7 @@ var uiCachedParams = map[string][]string{
 	"clusters":  {"scope", "unfold", "focus", "type", "status"},
 	"overview":  nil,
 	"artifacts": nil,
+	"lint":      {"scope", "limit", "cursor"},
 }
 
 const uiWholeFingerprint = "whole"
@@ -341,6 +342,21 @@ func uiGraphCached(w http.ResponseWriter, r *http.Request, k *kb.KB) {
 
 func uiGraphClustersCached(w http.ResponseWriter, r *http.Request, k *kb.KB) {
 	serveUICached(w, r, k, "clusters", false, uiGraphStamp, func(w http.ResponseWriter, r *http.Request) { uiGraphClusters(w, r, k) })
+}
+
+// uiLintCached serves /lint from the body cache, whole-KB callers only: the
+// findings are derived from the concepts and the files around them, which the
+// whole stamp covers, so a live tick that moved nothing gets a 304 instead of
+// the report (#2621).
+//
+// A request with `concept` is served uncached: the inspector's one-page answers
+// are many and small, and must not fill or evict the entries of the whole report.
+func uiLintCached(w http.ResponseWriter, r *http.Request, srv *Server) {
+	if r.URL.Query().Get("concept") != "" {
+		uiLint(w, r, srv)
+		return
+	}
+	serveUICached(w, r, srv.kbRef, "lint", true, uiWholeStamp, func(w http.ResponseWriter, r *http.Request) { uiLint(w, r, srv) })
 }
 
 func (m *MultiKBServer) uiOverviewCached(w http.ResponseWriter, r *http.Request, srv *Server) {

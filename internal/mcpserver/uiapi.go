@@ -599,6 +599,11 @@ func uiLint(w http.ResponseWriter, r *http.Request, srv *Server) {
 		writeUIInternal(w, "lint: run", err)
 		return
 	}
+	// One page's findings (the inspector asks for these, not for the whole KB):
+	// the counts below then describe that page's findings.
+	if concept := r.URL.Query().Get("concept"); concept != "" {
+		findings = slices.DeleteFunc(slices.Clone(findings), func(f lint.Finding) bool { return findingConcept(f) != concept })
+	}
 	// Every finding is a problem (D947): the response lists them in the
 	// registry's category order, with the totals by check, a page at a time.
 	byCheck := lint.CountsByCheck(findings)
