@@ -86,6 +86,9 @@ for (const viewport of [
       test(`the ${panel} page`, async ({ page }) => {
         await page.goto(`${ATLAS}&panel=${panel}`);
         await expect(page.locator(".page")).toBeVisible();
+        // The page shows a loading shape (aria-hidden, with focusable
+        // placeholders) until its data arrives: scan the content, not the shape.
+        await expect(page.locator(".loading-shape")).toHaveCount(0);
         expect(await seriousViolations(page)).toEqual([]);
       });
     }
