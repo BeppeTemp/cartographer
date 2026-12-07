@@ -86,7 +86,12 @@ func (kb *KB) CrossLinksWithin(maxAge time.Duration) (map[okf.ConceptID][]CrossL
 
 // CrossLinkedKBs lists the current mount names of the KBs the current view
 // links to: well-formed links with no server qualifier whose name (or alias)
-// is mounted, this KB's own name excluded. Sorted, without duplicates.
+// is mounted, this KB's own name excluded, and the KBs a text reference names
+// (TextRef, same rule on the name). Sorted, without duplicates.
+//
+// Trap: a text reference is a cross state of the cached whole-KB bodies
+// (crossFingerprint reads this list) and of the cached lint (crossStamp):
+// kb_text_cross_ref is shown only to a caller who reads the named KB whole.
 func (kb *KB) CrossLinkedKBs() ([]string, error) {
 	return kb.CrossLinkedKBsWithin(0)
 }
@@ -94,6 +99,13 @@ func (kb *KB) CrossLinkedKBs() ([]string, error) {
 // CrossLinkedKBsWithin is CrossLinkedKBs for a poller: a view some reader
 // validated less than maxAge ago is trusted, as GraphGenerationWithin does.
 func (kb *KB) CrossLinkedKBsWithin(maxAge time.Duration) ([]string, error) {
+	return kb.crossLinkedKBs(maxAge, true)
+}
+
+// crossLinkedKBs is CrossLinkedKBsWithin; withText adds the KBs text
+// references name. CrossLinkedFromWithin passes false: a text reference is no
+// edge, so it makes no "linked from" of the KB it names.
+func (kb *KB) crossLinkedKBs(maxAge time.Duration, withText bool) ([]string, error) {
 	m := kb.Mounts()
 	if m == nil {
 		return nil, nil
@@ -112,6 +124,19 @@ func (kb *KB) CrossLinkedKBsWithin(maxAge time.Duration) ([]string, error) {
 				continue
 			}
 			if name := m.Canonical(l.KB); name != self {
+				set[name] = true
+			}
+		}
+	}
+	for _, rs := range v.textRefs {
+		if !withText {
+			break
+		}
+		for _, r := range rs {
+			if _, ok := m.Lookup(r.KB); !ok {
+				continue
+			}
+			if name := m.Canonical(r.KB); name != self {
 				set[name] = true
 			}
 		}
@@ -144,7 +169,7 @@ func (kb *KB) CrossLinkedFromWithin(maxAge time.Duration) []string {
 		if !ok || x == kb {
 			continue
 		}
-		linked, err := x.CrossLinkedKBsWithin(maxAge)
+		linked, err := x.crossLinkedKBs(maxAge, false)
 		if err != nil {
 			continue
 		}

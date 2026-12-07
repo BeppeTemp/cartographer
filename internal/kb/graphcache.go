@@ -250,6 +250,9 @@ type graphEntry struct {
 	// cross is ExtractCrossLinks' result: kept beside links, never in the
 	// in-KB adjacency (a cross edge must not reach PageRank or graph_context).
 	cross []CrossLink
+	// textRefs is ExtractTextRefs' result: a cross state of the cached lint and
+	// of the cached bodies, never an edge.
+	textRefs []TextRef
 }
 
 // trusted reports whether e may be reused for a file now signed sig.
@@ -279,6 +282,8 @@ type graphView struct {
 	// name as written, target id, source ids (crosslink_resolve.go).
 	cross         map[okf.ConceptID][]CrossLink
 	crossByTarget map[string]map[okf.ConceptID][]okf.ConceptID
+	// textRefs is each id's text references, merged like cross.
+	textRefs map[okf.ConceptID][]TextRef
 }
 
 type graphCache struct {
@@ -563,6 +568,7 @@ func parseGraphEntry(kb *KB, f conceptFile, content, hash string) *graphEntry {
 		hash:      hash,
 		facets:    facetsOf(content),
 		cross:     ExtractCrossLinks(body),
+		textRefs:  ExtractTextRefs(body),
 	}
 }
 
@@ -603,6 +609,7 @@ func buildGraphView(entries []*graphEntry, generation uint64) *graphView {
 
 		linkLines: make(map[okf.ConceptID]map[okf.ConceptID][]string, len(entries)),
 		cross:     make(map[okf.ConceptID][]CrossLink),
+		textRefs:  make(map[okf.ConceptID][]TextRef),
 	}
 	for _, e := range entries {
 		v.exists[e.id] = struct{}{}
@@ -640,6 +647,11 @@ func buildGraphView(entries []*graphEntry, generation uint64) *graphView {
 			v.cross[e.id] = e.cross
 		} else {
 			delete(v.cross, e.id)
+		}
+		if len(e.textRefs) > 0 {
+			v.textRefs[e.id] = e.textRefs
+		} else {
+			delete(v.textRefs, e.id)
 		}
 		v.bytes[e.id] = e.sig.size
 		if v.adj.out[e.id] == nil {

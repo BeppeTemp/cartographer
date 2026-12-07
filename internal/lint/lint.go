@@ -520,6 +520,10 @@ func runChecks(k *kb.KB, scope string, scopeNeighbors bool, opts Options) ([]Fin
 			emit(f)
 		}
 
+		// --- kb_text_cross_ref: whole-KB only, never in linkFindings (shared
+		// with ScopedCheck and the write path) ---
+		textRefFindings(k, relPath, body, emit)
+
 		// --- the page-level checks: one evaluator shared with CheckConcept (D354) ---
 		// services/ concepts are rooted outside data/ and therefore have no map
 		// descriptor to contract against.
@@ -1021,6 +1025,40 @@ func crossLinkFindings(k *kb.KB, relPath, body string, emit func(Finding)) {
 		emit(newFinding("broken_cross_kb_link", Finding{
 			Path:     relPath,
 			Message:  fmt.Sprintf("broken cross-KB link to %s:%s", name, live[i].ID),
+			OtherKBs: []string{name},
+		}))
+	}
+}
+
+// textRefFindings is kb_text_cross_ref for one body: a "<name>:<id>" token
+// whose name is a mounted KB (or an alias) other than this one and whose page
+// exists there can be a [[kb:<name>/<id>]] link. A missing page, an unmounted
+// name, this KB itself or a target whose graph cannot be read is no finding.
+// One finding per distinct token. It carries OtherKBs, so a caller who does not
+// read that KB whole is not shown it. Called by the whole-KB lint only: a write
+// never evaluates it.
+func textRefFindings(k *kb.KB, relPath, body string, emit func(Finding)) {
+	m, self := k.Mounts(), k.MountName()
+	if m == nil || !strings.Contains(body, ":") {
+		return
+	}
+	var live []kb.TextRef
+	var links []kb.CrossLink
+	for _, r := range kb.ExtractTextRefs(body) {
+		if _, ok := m.Lookup(r.KB); !ok || (self != "" && m.Canonical(r.KB) == self) {
+			continue
+		}
+		live = append(live, r)
+		links = append(links, kb.CrossLink{KB: r.KB, ID: r.ID})
+	}
+	for i, t := range k.CrossTargets(links) {
+		if !t.Mounted || t.Err != nil || !t.Exists {
+			continue
+		}
+		name := m.Canonical(live[i].KB)
+		emit(newFinding("kb_text_cross_ref", Finding{
+			Path:     relPath,
+			Message:  fmt.Sprintf("text reference to %s:%s can be a link", name, live[i].ID),
 			OtherKBs: []string{name},
 		}))
 	}
