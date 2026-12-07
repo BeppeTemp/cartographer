@@ -134,9 +134,9 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 	if o.t.key != "" {
 		headers["Authorization"] = "Bearer " + o.t.key
 	}
-	data, err := o.t.post(ctx, "/chat/completions", headers, body)
+	data, timedOut, err := o.t.postCounted(ctx, "/chat/completions", headers, body)
 	if err != nil {
-		return Response{}, err
+		return Response{Usage: timeoutUsage(err, len(body))}, err
 	}
 	var resp oaiResponse
 	if err := json.Unmarshal(data, &resp); err != nil {
@@ -171,6 +171,7 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 	if out.Usage.Total() == 0 {
 		out.Usage = Usage{InputTokens: estimateTokens(len(body)), OutputTokens: estimateTokens(len(data)), Estimated: true}
 	}
+	out.Usage = addTimeouts(out.Usage, timedOut, len(body))
 	return out, nil
 }
 

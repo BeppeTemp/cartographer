@@ -3,6 +3,7 @@ package surveyor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,6 +29,9 @@ type skb struct {
 	probes  []map[string]any
 	gloss   []map[string]any
 	counter int
+	appends []map[string]any // log_append arguments
+	tails   []map[string]any // log_tail arguments
+	failLog int              // log_append calls that fail before one succeeds
 }
 
 func newSKB() *skb {
@@ -71,7 +75,16 @@ func (k *skb) CallTool(name string, args any) (client.ToolOutput, error) {
 	case "map_list":
 		return jtext([]any{map[string]any{"name": "gaps"}}), nil
 	case "log_tail":
+		k.tails = append(k.tails, a)
 		return client.ToolOutput{Text: k.log}, nil
+	case "log_append":
+		k.appends = append(k.appends, a)
+		if k.failLog > 0 {
+			k.failLog--
+			return terr("log busy"), nil
+		}
+		k.log += "## 2031-02-02T10:00:00Z\n\n" + fmt.Sprint(a["entry"]) + "\n\n"
+		return jtext(map[string]any{"ok": true}), nil
 	case "kb_review":
 		if a["kind"] == "glossary_gap" {
 			return jtext(map[string]any{"items": k.gloss}), nil
@@ -169,7 +182,7 @@ func TestSynthesisWritesOneGapThenDedups(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(k.writes[0]["body"]), "[[c/1]]") {
 		t.Errorf("body lacks the evidence links: %v", k.writes[0]["body"])
 	}
-	if res.Units != 1 || res.Commits != 1 || res.Tokens == 0 || !strings.Contains(res.Summary, synthesis.ExaminedLine([]string{h.ID()})) || !strings.Contains(res.Summary, h.ID()) {
+	if res.Units != 1 || res.Commits != 1 || res.Tokens == 0 || !strings.Contains(res.Summary, h.ID()) || strings.Contains(res.Summary, synthesis.ExaminedPrefix) {
 		t.Fatalf("result = %+v", res)
 	}
 	for _, p := range k.probes {
@@ -186,7 +199,10 @@ func TestSynthesisWritesOneGapThenDedups(t *testing.T) {
 
 	// With the page gone, the key in the last run record still skips the candidate.
 	delete(k.pages, h.ID())
-	k.log = "## 2031-02-02 10:00\n- surveyor run — " + res.Summary + "\n"
+	// The keys are an entry of their own, whole, under the perimeter's path.
+	if len(k.appends) != 1 || k.appends[0]["entry"] != synthesis.ExaminedLine([]string{h.ID()}) {
+		t.Fatalf("examined entry = %v", k.appends)
+	}
 	if res := runSynth(t, newSynth(t), k, again, 500_000); res.Units != 0 || again.n != 0 || len(k.writes) != 1 {
 		t.Fatalf("after the log: %+v", res)
 	}
@@ -265,6 +281,7 @@ func TestSynthesisReserveIsAgainstTheDailyRemainder(t *testing.T) {
 		return Runtime{KB: "kb-a", Model: m, Profile: Profile{Name: "cloud", DailyTokens: 1_000_000}, Grant: grant, DailyLeft: left, Tools: k}
 	}
 	run := func(m Model, grant, left int) Result {
+		k.log = "" // each run is a fresh candidate: the examined keys of the last are not read back
 		in := newSynth(t)
 		it, _ := in.Next(context.Background(), "kb-a", k)
 		res, _ := in.Run(context.Background(), it, rt(m, grant, left))
@@ -327,5 +344,61 @@ func TestSynthesisNextIsQuietAndKindMustBeLast(t *testing.T) {
 	}
 	if !SynthesisKind().Last {
 		t.Fatal("synthesis must be declared Last")
+	}
+}
+
+// The examined keys are written as an entry of their own and read back with the
+// surveyor path and a large n: a long list is neither cut at 300 runes nor
+// pushed out of an unscoped tail of 50.
+func TestSynthesisExaminedKeysAreAnEntryOfTheirOwn(t *testing.T) {
+	k := newSKB()
+	in := newSynth(t)
+	in.Bind(&Config{Name: "docs"}, Profile{})
+	long := make([]string, 40)
+	for i := range long {
+		long[i] = fmt.Sprintf("gaps/a-rather-long-candidate-key-%02d", i)
+	}
+	summary := in.record(k, long, nil, 10)
+	if len(k.appends) != 1 || k.appends[0]["entry"] != synthesis.ExaminedLine(long) || k.appends[0]["path"] != synthesis.LogPath("docs") {
+		t.Fatalf("appends = %v", k.appends)
+	}
+	if strings.Contains(summary, long[0]) {
+		t.Errorf("the closing summary still carries the keys: %q", summary)
+	}
+	if _, err := in.Next(context.Background(), "kb-a", k); err != nil {
+		t.Fatal(err)
+	}
+	if len(k.tails) == 0 || k.tails[0]["path"] != synthesis.LogPath("docs") || k.tails[0]["n"].(float64) < 100 {
+		t.Errorf("log_tail args = %v", k.tails)
+	}
+}
+
+func TestSynthesisExaminedWriteIsRetriedOnce(t *testing.T) {
+	k := newSKB()
+	k.failLog = 1
+	in := newSynth(t)
+	in.record(k, []string{"a/b"}, nil, 1)
+	if len(k.appends) != 2 || !strings.Contains(k.log, "a/b") {
+		t.Errorf("appends %d, log %q", len(k.appends), k.log)
+	}
+}
+
+type outageModel struct{ err error }
+
+func (m outageModel) Complete(context.Context, Request) (Response, error) { return Response{}, m.err }
+
+// A candidate whose model call met an outage is not examined: the run stops with
+// the error (the runner backs the profile off) and the next run offers it again (#2633).
+func TestSynthesisUnavailableModelEndsTheRunAndExaminesNothing(t *testing.T) {
+	k := newSKB()
+	in := newSynth(t)
+	res, err := in.Run(context.Background(), &WorkItem{Key: "synthesis"}, Runtime{KB: "kb-a", Perimeter: "docs", Replica: "docs-aa",
+		Model:   outageModel{err: fmt.Errorf("%w: 529", ErrModelUnavailable)},
+		Profile: Profile{Name: "cloud", DailyTokens: 1_000_000}, Grant: 500_000, DailyLeft: 500_000, Tools: k})
+	if !errors.Is(err, ErrModelUnavailable) {
+		t.Fatalf("err = %v, want ErrModelUnavailable", err)
+	}
+	if res.Answered || len(k.appends) != 0 {
+		t.Errorf("result %+v, log entries %v: an unanswered candidate was recorded", res, k.appends)
 	}
 }

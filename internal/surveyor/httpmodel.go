@@ -19,6 +19,59 @@ import (
 // a caller can say "check the key variable" without parsing text.
 var ErrModelAuth = errors.New("surveyor: model API rejected the credential")
 
+// ErrModelUnavailable is matched (errors.Is) by the error of a model call that
+// failed for a reason of the provider or the network and not of the request: a
+// transport failure, a client-side timeout or a 5xx answer. The runner treats it
+// like ErrModelAuth for the run and backs the profile off for several ticks, so
+// an outage does not claim and release a unit per tick.
+var ErrModelUnavailable = errors.New("surveyor: model API unavailable")
+
+// modelError carries what the loop needs of a failed call without changing its
+// text: whether the provider was unavailable, and how many attempts timed out
+// on our side (the provider may still bill a request it was answering).
+type modelError struct {
+	err         error
+	unavailable bool
+	timedOut    int
+}
+
+func (e *modelError) Error() string { return e.err.Error() }
+func (e *modelError) Unwrap() error { return e.err }
+func (e *modelError) Is(target error) bool {
+	return e.unavailable && target == ErrModelUnavailable
+}
+
+// timedOutAttempts is how many attempts of the failed call hit the client timeout.
+func timedOutAttempts(err error) int {
+	var me *modelError
+	if errors.As(err, &me) {
+		return me.timedOut
+	}
+	return 0
+}
+
+// addTimeouts adds the estimate of the timed-out attempts of a call that
+// answered in the end to its usage.
+func addTimeouts(u Usage, timedOut, bodyLen int) Usage {
+	if timedOut == 0 {
+		return u
+	}
+	u.InputTokens += timedOut * estimateTokens(bodyLen)
+	u.Estimated = true
+	return u
+}
+
+// timeoutUsage is the estimate charged for the timed-out attempts of a failed
+// call: the request they sent, at bytes/4 per attempt (the answer is unknown).
+// Zero when no attempt timed out, so a refused request costs nothing.
+func timeoutUsage(err error, bodyLen int) Usage {
+	n := timedOutAttempts(err)
+	if n == 0 {
+		return Usage{}
+	}
+	return Usage{InputTokens: n * estimateTokens(bodyLen), Estimated: true}
+}
+
 const (
 	maxAttempts      = 3
 	maxRetryAfter    = 30 * time.Second
@@ -110,18 +163,47 @@ func (t *transport) scrub(s string) string {
 
 // post sends body to baseURL+path with retries and returns the 2xx body.
 func (t *transport) post(ctx context.Context, path string, headers map[string]string, body []byte) ([]byte, error) {
+	out, _, err := t.postCounted(ctx, path, headers, body)
+	return out, err
+}
+
+// postCounted is post that also says how many attempts timed out before the
+// call's end, an answer included: the provider may bill them (#2633).
+func (t *transport) postCounted(ctx context.Context, path string, headers map[string]string, body []byte) ([]byte, int, error) {
+	timedOut := 0
 	for attempt := 0; ; attempt++ {
 		out, retryAfter, retry, err := t.once(ctx, path, headers, body)
 		if err == nil {
-			return out, nil
+			return out, timedOut, nil
 		}
+		timedOut += timedOutAttempts(err)
 		if !retry || attempt == maxAttempts-1 {
-			return nil, err
+			return nil, timedOut, withTimeouts(err, timedOut)
 		}
 		if err := sleepCtx(ctx, t.retryWait(attempt, retryAfter)); err != nil {
-			return nil, err
+			return nil, timedOut, withTimeouts(err, timedOut)
 		}
 	}
+}
+
+// withTimeouts gives err the count of timed-out attempts of the whole call.
+func withTimeouts(err error, n int) error {
+	if n == 0 {
+		return err
+	}
+	var me *modelError
+	if errors.As(err, &me) {
+		c := *me
+		c.timedOut = n
+		return &c
+	}
+	return &modelError{err: err, timedOut: n}
+}
+
+// timedOutErr reports whether a transport error is a client-side timeout.
+func timedOutErr(err error) bool {
+	var te interface{ Timeout() bool }
+	return errors.As(err, &te) && te.Timeout()
 }
 
 // retryWait is the wait before the attempt after failure number n (0-based):
@@ -176,7 +258,7 @@ func (t *transport) once(ctx context.Context, path string, headers map[string]st
 		if ctx.Err() != nil {
 			return nil, "", false, ctx.Err()
 		}
-		return nil, "", true, fmt.Errorf("surveyor: model request failed: %s", t.scrub(err.Error()))
+		return nil, "", true, &modelError{err: fmt.Errorf("surveyor: model request failed: %s", t.scrub(err.Error())), unavailable: true, timedOut: b2i(timedOutErr(err))}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
@@ -184,7 +266,7 @@ func (t *transport) once(ctx context.Context, path string, headers map[string]st
 		if ctx.Err() != nil {
 			return nil, "", false, ctx.Err()
 		}
-		return nil, "", true, fmt.Errorf("surveyor: read model response: %s", t.scrub(err.Error()))
+		return nil, "", true, &modelError{err: fmt.Errorf("surveyor: read model response: %s", t.scrub(err.Error())), unavailable: true, timedOut: b2i(timedOutErr(err))}
 	}
 	if len(data) > maxResponseBytes {
 		return nil, "", false, fmt.Errorf("surveyor: model response over %d bytes", maxResponseBytes)
@@ -202,5 +284,16 @@ func (t *transport) once(ctx context.Context, path string, headers map[string]st
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return nil, "", false, fmt.Errorf("%w: %s", ErrModelAuth, msg)
 	}
-	return nil, resp.Header.Get("Retry-After"), retryable(resp.StatusCode), errors.New("surveyor: " + msg)
+	herr := errors.New("surveyor: " + msg)
+	if resp.StatusCode >= 500 {
+		herr = &modelError{err: herr, unavailable: true}
+	}
+	return nil, resp.Header.Get("Retry-After"), retryable(resp.StatusCode), herr
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

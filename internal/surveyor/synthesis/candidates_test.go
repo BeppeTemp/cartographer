@@ -235,3 +235,30 @@ func TestCandidates_AcceptTheSyncBlockAfterEveryResult(t *testing.T) {
 		t.Fatalf("with the block: %s\nwithout: %s", subjects(got), subjects(want))
 	}
 }
+
+// The root-log read of the old closing entries keeps this perimeter's keys and
+// the unnamed ones, not another perimeter's (#2633).
+func TestCandidates_LegacyRootLogKeepsOnlyThisPerimeter(t *testing.T) {
+	light := synthesis.ID("gaps", synthesis.KindMissingContext, []string{"c/1", "c/2"})
+	rep := synthesis.ID("gaps", synthesis.KindOpenQuestion, []string{"r/1", "r/2"})
+	f := world()
+	f.handler["log_tail"] = func(a map[string]any) client.ToolOutput {
+		if a["path"] != nil {
+			return client.ToolOutput{}
+		}
+		return client.ToolOutput{Text: "## 2026-10-28T10:00:00Z\n\n[surveyor/other] run x\n" + synthesis.ExaminedLine([]string{light}) +
+			"\n\n## 2026-10-28T11:00:00Z\n\n[surveyor/docs] run y\n" + synthesis.ExaminedLine([]string{rep}) + "\n"}
+	}
+	got, _, err := synthesis.Candidates(f, synthesis.Config{Map: "gaps", MaxCandidates: 10, LogPath: synthesis.LogPath("docs")}, rich, now)
+	must(t, err)
+	var sawLight bool
+	for _, c := range got {
+		if c.ID == rep {
+			t.Errorf("this perimeter's old key %s was not skipped", rep)
+		}
+		sawLight = sawLight || c.ID == light
+	}
+	if !sawLight {
+		t.Errorf("another perimeter's key %s was skipped", light)
+	}
+}

@@ -385,3 +385,18 @@ func TestRun_TruncatedTurnRetriesOnce(t *testing.T) {
 		t.Errorf("%+v %v", out, err)
 	}
 }
+
+type failingModel struct{ usage surveyor.Usage }
+
+func (m failingModel) Complete(context.Context, surveyor.Request) (surveyor.Response, error) {
+	return surveyor.Response{Usage: m.usage}, errors.New("timed out")
+}
+
+// A failed call that the provider may have billed is charged to the run.
+func TestRun_FailedCallUsageIsCharged(t *testing.T) {
+	a := surveyor.NewAgent(failingModel{surveyor.Usage{InputTokens: 700, Estimated: true}}, standardTools(), nil, surveyor.Limits{})
+	out, err := a.Run(context.Background(), surveyor.Task{System: "s", User: "p"})
+	if err == nil || out.Reason != surveyor.ReasonAborted || out.Usage.InputTokens != 700 || !out.Usage.Estimated {
+		t.Fatalf("%+v %v", out, err)
+	}
+}

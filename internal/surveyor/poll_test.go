@@ -1195,3 +1195,12 @@ func TestPollUnreadablePlanEndsThePollWithoutUnits(t *testing.T) {
 		t.Fatalf("units %v, model calls %d", e.k.units(), len(e.model.reqs))
 	}
 }
+
+// The poll task calls the model itself: its answer is the proof the profile is
+// up, so it clears the backoff (#2633).
+func TestPollAnswerMarksTheResultAnswered(t *testing.T) {
+	e := newPollEnv(t, Config{})
+	if res := e.mustPoll(); !res.Answered || res.Tokens == 0 {
+		t.Fatalf("result = %+v, want Answered", res)
+	}
+}

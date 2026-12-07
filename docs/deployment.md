@@ -810,9 +810,10 @@ only the daily budget above `synthesis_reserve` (a fraction of `daily_tokens`, k
 server's own signals give (undefined terms, repeated search misses, repeated facts, unlinked central pages), at most
 `synthesis_max_candidates`, one model call each, and writes at most `synthesis_max_new`. The instructions are embedded in
 the binary. The model sees a narrower allowlist than ingest and a Surveyor-side guard refuses every other call, so a
-write can only create the hypothesis at its computed id; every commit's reason is `synthesis: <id>`. The run record
-(the closing `log_append`) lists the candidates examined and the hypotheses written; the next run skips the ones listed
-in the last 7 days. Closing a hypothesis is a reader's work (`resolution_outcome: confirmed | rejected`).
+write can only create the hypothesis at its computed id; every commit's reason is `synthesis: <id>`. The closing run
+record lists the hypotheses written; the candidates examined are an entry of their own on the log path
+`surveyor/<perimeter>/synthesis` (`synthesis examined: <keys>`, never cut), which the next run reads back with that path
+and skips the ones listed in the last 7 days (plus the keys the older closing entries of the root log carry, read once more so an upgrade examines nothing again). A candidate is listed only when the model answered; an unavailable model ends the run and the candidate is offered again. Closing a hypothesis is a reader's work (`resolution_outcome: confirmed | rejected`).
 
 | Key (under `tasks[]`) | Default | Meaning |
 |---|---|---|
@@ -950,7 +951,7 @@ a list of URL prefixes (a trailing `*` is accepted; none = every link of the ind
 crawl. It reads only hosts in `fetch.allow_hosts` (deny by default), https unless `fetch.allow_insecure_http`,
 with the same fetch as the unit executor (1 MiB, redirects within the host, `fetch.allow_private`). More matching
 links than the poll's `max_entries` is `list_failed` and nothing is listed. The revision of a page is its `ETag`,
-else `Last-Modified`, else a content hash; every matching page is emitted each poll and the unit ID tells new
+else `Last-Modified`, else a hash of the page's text (tags, scripts and `<head>` stripped, so a nonce or a timestamp in the markup is not a change; a page with no text left, a script shell, a binary or an image, is hashed by its bytes). A page with no validator was hashed by its bytes before this rule: after the upgrade its revision changes once and it is ingested once more; every matching page is emitted each poll and the unit ID tells new
 from known; the cursor is a digest of the sorted `url|revision` list and an unchanged digest ends the poll.
 It never reports a removed page (a digest cannot say which went). A page with neither `ETag` nor `Last-Modified` whose body changes on every request (a timestamp, a counter) gets a new revision at every poll, hence a new unit at every poll: put such a page out of `feed_include`, or use an exec recipe that computes a stable revision.
 
@@ -996,7 +997,10 @@ prompt reaches 75% of it, when the budget would not pay for two more turns or wh
 stops before a prompt that would not fit. A tool result is capped at half of it, read as bytes: 16 000 at the default, down from 32 KiB. `max_output_tokens`
 (default 4096) bounds one answer: a turn it cuts is dropped and retried once, the second in a row stops the
 task. `timeout_seconds` (default 120) bounds one attempt of a model call, which is not streamed: a slow local
-model needs more. Each finished task logs one JSON line `{"metric":"surveyor_task",...}` with tokens, cache reads,
+model needs more. A model that is unavailable (a transport failure, a timeout or a 5xx answer after the retries) switches its
+profile off for the rest of the run and for 5 minutes, doubling at each failed run up to an hour, so an outage does not
+claim and release units at every tick; the first answer clears it. An attempt that timed out is charged an estimate of its
+request to the budget, since the provider may bill it. Each finished task logs one JSON line `{"metric":"surveyor_task",...}` with tokens, cache reads,
 steps, the largest prompt, tool calls and tool errors, and never a page's content. An unattended doctor does not
 get `map_create` or `map_update`: the shape of a map is the operator's.
 

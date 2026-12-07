@@ -151,12 +151,12 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (Response, error)
 	if err != nil {
 		return Response{}, fmt.Errorf("surveyor: encode model request: %w", err)
 	}
-	data, err := a.t.post(ctx, "/v1/messages", map[string]string{
+	data, timedOut, err := a.t.postCounted(ctx, "/v1/messages", map[string]string{
 		"x-api-key":         a.t.key,
 		"anthropic-version": "2023-06-01",
 	}, body)
 	if err != nil {
-		return Response{}, err
+		return Response{Usage: timeoutUsage(err, len(body))}, err
 	}
 	var resp anthResponse
 	if err := json.Unmarshal(data, &resp); err != nil {
@@ -197,5 +197,6 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (Response, error)
 		// A gateway that omits usage must not make the budget unlimited.
 		out.Usage = Usage{InputTokens: estimateTokens(len(body)), OutputTokens: estimateTokens(len(data)), Estimated: true}
 	}
+	out.Usage = addTimeouts(out.Usage, timedOut, len(body))
 	return out, nil
 }

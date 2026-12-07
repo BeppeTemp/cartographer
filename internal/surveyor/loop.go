@@ -97,6 +97,9 @@ type Outcome struct {
 	Final   string
 	Steps   int
 	Usage   Usage
+	// Answered: the model answered at least once (a failed call, a timed-out
+	// attempt charged by estimate included, is not an answer).
+	Answered bool
 	// MaxPromptTokens is the largest prompt of the run, the number to compare
 	// with the model's window.
 	MaxPromptTokens int
@@ -176,10 +179,16 @@ func (a *Agent) Run(ctx context.Context, task Task) (Outcome, error) {
 		}
 		resp, err := a.Model.Complete(ctx, Request{System: task.System, Messages: msgs, Tools: specs, MaxOutputTokens: lim.MaxOutputTokens})
 		if err != nil {
+			// A failed call may still have been billed (a timed-out attempt):
+			// the model client reports an estimate of it with the error.
+			out.Usage.InputTokens += resp.Usage.InputTokens
+			out.Usage.OutputTokens += resp.Usage.OutputTokens
+			out.Usage.Estimated = out.Usage.Estimated || resp.Usage.Estimated
 			out.Reason = ReasonAborted
 			return out, err
 		}
 		out.Steps++
+		out.Answered = true
 		out.Usage.InputTokens += resp.Usage.InputTokens
 		out.Usage.OutputTokens += resp.Usage.OutputTokens
 		out.Usage.CacheReadTokens += resp.Usage.CacheReadTokens

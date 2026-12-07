@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -96,6 +97,11 @@ func synthesisReserve(o map[string]any) (float64, error) {
 	return f, nil
 }
 
+// Bind gives the instance the perimeter's name: the log path of its examined keys.
+func (in *synthesisInstance) Bind(cfg *Config, _ Profile) {
+	in.cfg.LogPath = synthesis.LogPath(cfg.Name)
+}
+
 type synthesisInstance struct {
 	cfg    synthesis.Config
 	system string
@@ -148,14 +154,19 @@ func (in *synthesisInstance) Run(ctx context.Context, _ *WorkItem, rt Runtime) (
 		if ctx.Err() != nil || remaining < per || len(written) >= cfg.MaxNew {
 			break
 		}
-		examined = append(examined, c.Key())
 		g := &synthesis.Guard{Inner: rt.Tools, Target: c.ID, Reason: "synthesis: " + c.Key()}
 		agent := NewAgent(rt.Model, g, NewAllowlist(synthesis.Tools()...), rt.Limits(synthesisMaxSteps, min(remaining, synthesisCeiling*per)))
 		out, runErr := agent.Run(ctx, Task{System: in.system, User: in.prompt(rt.Tools, c, cfg, now)})
 		res.measure(out)
+		// Only a candidate the model answered is examined: one that met an outage
+		// or a refusal is offered again at the next run, not recorded as done.
+		if out.Answered {
+			examined = append(examined, c.Key())
+		}
 		if runErr != nil {
-			if errors.Is(runErr, ErrModelAuth) || ctx.Err() != nil {
-				res.Summary = in.record(examined, written, res.Tokens)
+			// An unavailable model ends the run: the runner backs the profile off.
+			if errors.Is(runErr, ErrModelAuth) || errors.Is(runErr, ErrModelUnavailable) || ctx.Err() != nil {
+				res.Summary = in.record(rt.Tools, examined, written, res.Tokens)
 				return res, runErr
 			}
 			lastErr = runErr
@@ -172,25 +183,48 @@ func (in *synthesisInstance) Run(ctx context.Context, _ *WorkItem, rt Runtime) (
 		// A refused call, a cut loop or a barren answer ends that candidate only.
 	}
 	res.Units = len(written)
-	res.Summary = in.record(examined, written, res.Tokens)
+	res.Summary = in.record(rt.Tools, examined, written, res.Tokens)
 	if modelErr >= synthesisMaxModelErrors && lastErr != nil {
 		return res, fmt.Errorf("synthesis: %d consecutive model errors: %w", modelErr, lastErr)
 	}
 	return res, nil
 }
 
-// record is the synthesis line of the run record: what was written, what it
-// cost, and last the candidate keys examined (the next run reads them back).
-func (in *synthesisInstance) record(examined, written []string, tokens int) string {
+// record is the synthesis line of the run record: what was written and what it
+// cost. The candidate keys examined (the next run reads them back) are an entry
+// of their own, through the surveyor's caller and not the model's allowlist:
+// the closing entry cuts its summary at 300 runes and read back unscoped, so a
+// list that came last in it was truncated or pushed out of the tail and the
+// same candidates were examined at every run. A failed write is retried once and
+// logged; a record lost means those candidates are examined again.
+func (in *synthesisInstance) record(tools ToolCaller, examined, written []string, tokens int) string {
 	w := "none"
 	if len(written) > 0 {
 		w = strings.Join(written, ",")
 	}
-	s := fmt.Sprintf("synthesis wrote %s; %d tokens", w, tokens)
 	if len(examined) > 0 {
-		s += "; " + synthesis.ExaminedLine(examined)
+		in.recordExamined(tools, examined)
 	}
-	return s
+	return fmt.Sprintf("synthesis wrote %s; %d tokens; %d examined", w, tokens, len(examined))
+}
+
+func (in *synthesisInstance) recordExamined(tools ToolCaller, examined []string) {
+	args := map[string]any{"path": in.cfg.LogPath, "entry": noMarker(oneLine(synthesis.ExaminedLine(examined)))}
+	if in.cfg.LogPath == "" {
+		delete(args, "path")
+	}
+	var last error
+	for try := 0; try < 2; try++ {
+		out, err := tools.CallTool("log_append", args)
+		if err == nil && !out.IsError {
+			return
+		}
+		if err == nil {
+			err = errors.New(oneLine(out.Text))
+		}
+		last = err
+	}
+	log.Printf("surveyor: synthesis: examined keys not written: %v", last)
 }
 
 // prompt places the candidate and its bounded context as quoted data.

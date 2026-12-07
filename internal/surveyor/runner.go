@@ -90,6 +90,23 @@ func (NoHeartbeat) Beat(context.Context, State) {}
 // how a read-only grant shows up.
 const maxConsecutiveErrors = 3
 
+// A model that is unavailable (ErrModelUnavailable) switches its profile off for
+// the run and for a backoff that doubles with each failed run: modelBackoffMin
+// the first time, never more than modelBackoffMax. It is in memory (a restart
+// tries once), and a task of the profile that the model answered clears it
+// (tokens do not: a timed-out attempt is charged an estimate).
+const (
+	modelBackoffMin = 5 * time.Minute
+	modelBackoffMax = time.Hour
+)
+
+// modelDown is a profile's backoff: it is off until `until`, and `failures`
+// consecutive failed runs have set it.
+type modelDown struct {
+	until    time.Time
+	failures int
+}
+
 // RunnerOptions are the parts of a Runner that tests and the command inject.
 type RunnerOptions struct {
 	// Callers returns the MCP caller scoped to a KB.
@@ -123,6 +140,24 @@ type Runner struct {
 	last      LastRun
 	runSeq    int
 	started   map[int]map[string]bool // entry -> kb -> its Start ran in this process
+	down      map[string]modelDown    // profile -> its backoff after an unavailable model
+}
+
+// modelBackoff switches the profile off until the backoff of its failures ends.
+func (r *Runner) modelBackoff(profile string) time.Duration {
+	if r.down == nil {
+		r.down = map[string]modelDown{}
+	}
+	d := r.down[profile]
+	d.failures++
+	wait := modelBackoffMin
+	for i := 1; i < d.failures && wait < modelBackoffMax; i++ {
+		wait *= 2
+	}
+	wait = min(wait, modelBackoffMax)
+	d.until = r.opt.Now().Add(wait)
+	r.down[profile] = d
+	return wait
 }
 
 // NewRunner builds the runner of a loaded config: one Instance per tasks entry.
@@ -318,6 +353,11 @@ func (r *Runner) work(ctx context.Context, due []string) int {
 	for i := range tried {
 		tried[i] = map[string]bool{}
 	}
+	for p, d := range r.down {
+		if r.opt.Now().Before(d.until) {
+			disabled[p] = true
+		}
+	}
 
 kbs:
 	for _, kb := range due {
@@ -411,6 +451,9 @@ kbs:
 			switch {
 			case err == nil:
 				consecutive = 0
+				if res.Answered {
+					delete(r.down, t.Profile) // the model answered: its backoff and failure count are over
+				}
 			case ctx.Err() != nil:
 				break kbs // abandoned on shutdown: its claim lapses by lease, nothing is rolled back
 			case fatalErr(err):
@@ -419,6 +462,13 @@ kbs:
 			case errors.Is(err, ErrModelAuth):
 				disabled[t.Profile] = true
 				r.opt.Logf("surveyor: profile %q: the model API rejected the credential; its tasks are off until the next run", t.Profile)
+			case errors.Is(err, ErrModelUnavailable):
+				// An outage would otherwise claim, fail and release up to three
+				// units per tick, two commits and a note each.
+				disabled[t.Profile] = true
+				errored = true
+				wait := r.modelBackoff(t.Profile)
+				r.opt.Logf("surveyor: profile %q: the model API is unavailable (%v); its tasks are off for %s", t.Profile, err, wait)
 			default:
 				consecutive++
 				errored = true
