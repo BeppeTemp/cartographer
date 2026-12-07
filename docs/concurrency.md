@@ -355,7 +355,11 @@ server records local/remote SHAs in
 `.cartographer/conflicts.json` and marks the working copy's concept
 `status: degraded`.
 
-The KB remains available for unrelated concepts. `conflicts_list` exposes the
+While the registry is not empty, `gitWrap` refuses every write after the sync step, whatever the `SyncIn` freshness window says (inside the window the sync is skipped and finds nothing, and the commit's `git add -A` would sweep the uncommitted `status: degraded` markers into the caller's commit, losing the original status); `git_conflict_resolve`, which does not go through `gitWrap`, is the exception.
+
+Unmerged paths in the clone (what `gitx.ErrUnmergedLeft` reports: an autostash re-apply that could not be undone) are no registered conflict, and a sync that failed to fetch never looks for them, so `gitWrap` also refuses a write while `gitx.UnmergedFiles` is non-empty, naming the paths (those the caller can see) and that the operator resolves them in the clone; `SyncOut` ends its retry loop at once on `ErrUnmergedLeft`, like on a conflict.
+
+Reads and `git_conflict_resolve` stay available. `conflicts_list` exposes the
 registry and `sync_check` reports `open_conflicts`.
 
 `git_conflict_resolve(concept_id, strategy, body?)` records one of:
