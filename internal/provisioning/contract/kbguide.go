@@ -254,6 +254,10 @@ type GuideOptions struct {
 	// decides it (initialize and kb_guide must agree), never len(kbs): kb_guide
 	// renders one KB of a connection that serves several.
 	CrossLinks bool
+	// Relations is true when a served KB declares a `depends_on`: the guide then
+	// says where to read the relations. Like CrossLinks, initialize and kb_guide
+	// must agree on it, so the caller decides it from the served KBs.
+	Relations bool
 }
 
 // ProcedureLine is one served procedure in the guide's list (#1316).
@@ -295,6 +299,9 @@ func RenderGuide(kbs []GuideKB, opts GuideOptions) string {
 		sb.WriteString(GuideOperational(opts.ReadOnly, opts.Procedures, opts.Feedback))
 		if opts.CrossLinks && !opts.ReadOnly {
 			sb.WriteString(crossLinkBullet)
+			if opts.Relations {
+				sb.WriteString(relationsBullet)
+			}
 		}
 	}
 	for _, k := range kbs {
@@ -353,6 +360,10 @@ func writeInherited(sb *strings.Builder, k GuideKB, routed bool) {
 // crossLinkBullet is the guide line on cross-KB links, rendered when the
 // connection serves two or more KBs.
 const crossLinkBullet = "- link a page of another mounted KB with `[[kb:<name>/<id>]]` (the mount name, then the id); it is a link only if that KB is readable and served on this connection, otherwise plain text; a link to this KB is written `[[<id>]]`\n"
+
+// relationsBullet is the guide line that points at kb_status `relations`. Fixed
+// text, no KB name (so it needs no per-caller filtering), at most 200 bytes.
+const relationsBullet = "- `kb_status` `relations` lists the KBs this one depends on and those that depend on it: the first candidates for a `[[kb:<name>/<id>]]` link\n"
 
 // procedureBullets renders the procedures list: a heading line, then one line
 // per procedure. Nothing when none is served (never a dangling reference).

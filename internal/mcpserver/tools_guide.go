@@ -112,6 +112,7 @@ func renderKBGuide(ctx requestContext, k *kb.KB, bundle fs.FS, feedbackMode feed
 			Routed:     len(routedSetFrom(ctx)) >= 2,
 			ReadOnly:   !writesAnyKB(ctx, []string{name}),
 			CrossLinks: readableServed(ctx) >= 2,
+			Relations:  anyDeclaresRelations(ctx, readableServedKBs(ctx, k)),
 			Procedures: procedureLines(bundle),
 			Feedback:   string(feedbackMode),
 		}))
@@ -153,6 +154,25 @@ func kbSkillLines(k *kb.KB) []string {
 	out := make([]string, len(rows))
 	for i, r := range rows {
 		out[i] = fmt.Sprintf("- `%s` — %s\n", r.dir, r.desc)
+	}
+	return out
+}
+
+// readableServedKBs are the KBs of the connection's routed set the caller may
+// read, k first: what initialize decides the relations line of the guide from.
+func readableServedKBs(ctx context.Context, k *kb.KB) []*kb.KB {
+	out := []*kb.KB{k}
+	m := k.Mounts()
+	if m == nil {
+		return out
+	}
+	for _, name := range routedSetFrom(ctx) {
+		if !auth.PrincipalFromContext(ctx).Policy.HasKBAccess(name, false) {
+			continue
+		}
+		if o, ok := m.Lookup(name); ok && o != k {
+			out = append(out, o)
+		}
 	}
 	return out
 }

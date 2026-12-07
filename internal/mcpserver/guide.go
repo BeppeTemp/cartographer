@@ -108,6 +108,7 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 	}
 	var kbs []contract.GuideKB
 	var names []string
+	var served []*kb.KB
 	if routed {
 		// The set the connection serves, as a routed call carries it: an
 		// ancestor outside it is named, never pointed to.
@@ -117,6 +118,7 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 		if g, ok := GuideKB(ctx, e.k, e.name); ok {
 			kbs = append(kbs, g)
 			names = append(names, e.name)
+			served = append(served, e.k)
 		}
 	}
 	if len(kbs) == 0 {
@@ -128,7 +130,7 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 	if !readOnly && !writesAnyKB(ctx, names) {
 		readOnly = true
 	}
-	return contract.RenderGuide(kbs, contract.GuideOptions{Routed: routed, ReadOnly: readOnly, CrossLinks: len(kbs) >= 2, Procedures: procedureLines(s.guideBundle), Feedback: string(s.feedbackDestination().Mode())})
+	return contract.RenderGuide(kbs, contract.GuideOptions{Routed: routed, ReadOnly: readOnly, CrossLinks: len(kbs) >= 2, Relations: anyDeclaresRelations(ctx, served), Procedures: procedureLines(s.guideBundle), Feedback: string(s.feedbackDestination().Mode())})
 }
 
 // entryInstructions is what a provisioned connection receives first
