@@ -385,6 +385,10 @@ func TestDescentDefaultBranchOnly(t *testing.T) {
 	if d, err := k.DescentAt("refs/remotes/origin/work"); err != nil || d != DescentProjected {
 		t.Fatalf("DescentAt(origin/work) = %q, %v; want projected", d, err)
 	}
+	// Put the working copy back before the remote changes the same file: a
+	// sync whose autostash re-apply conflicts is a conflict now, not a commit
+	// of the markers.
+	gitHere(t, k.Root, "checkout", "--", SettingsFile)
 	// Once it reaches the default branch it counts, next to the relations.
 	commitRawSettings(t, bare, "main", relSettings+"descent: projected\n")
 	if _, err := k.SyncIn(); err != nil {

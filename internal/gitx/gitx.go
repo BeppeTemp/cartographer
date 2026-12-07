@@ -1033,9 +1033,10 @@ func PullRebaseAutostash(dir, remote, branch string, env ...string) error {
 	// Capture local HEAD before the rebase so callers can record the pre-conflict state.
 	localSHA, _ := HeadSHA(dir)
 
+	stashBefore := stashTip(dir, env)
 	out, err := runGitEnv(dir, env, "pull", "--rebase", "--autostash", remote, branch)
 	if err == nil {
-		return nil
+		return settleAutostashReapply(dir, remote, branch, localSHA, stashBefore, env)
 	}
 	// A leftover index.lock is not a conflict, though git words it "error: could
 	// not detach HEAD": name the lock before the conflict markers are read.
@@ -1269,9 +1270,10 @@ func RebaseOntoAutostash(dir, remote, branch string, env ...string) error {
 	}
 	localSHA, _ := HeadSHA(dir)
 	target := remote + "/" + branch
+	stashBefore := stashTip(dir, env)
 	out, err := runGitEnv(dir, env, "rebase", "--autostash", target)
 	if err == nil {
-		return nil
+		return settleAutostashReapply(dir, remote, branch, localSHA, stashBefore, env)
 	}
 	if hint := indexLockHint(dir, out); hint != "" {
 		hint += abortRebaseIfStarted(dir)
@@ -1284,6 +1286,69 @@ func RebaseOntoAutostash(dir, remote, branch string, env ...string) error {
 		return &RebaseConflictError{Files: files, LocalSHA: localSHA, RemoteSHA: remoteSHA, Remote: RedactRemoteURL(remote), Branch: branch}
 	}
 	return remoteErrorf("git rebase --autostash %s: %w: %s", target, err, remoteOut(out))
+}
+
+// ErrUnmergedLeft marks an autostash re-apply that conflicted and could not be
+// undone: the clone still holds unmerged paths with conflict markers. It is not
+// a retryable conflict: nothing resolves it but a person in the clone.
+var ErrUnmergedLeft = errors.New("the clone has unmerged paths left by a conflicting autostash re-apply")
+
+// applyAutostash re-applies a kept autostash entry; a variable so a test can
+// make it fail.
+var applyAutostash = func(dir, stash string, env []string) (string, error) {
+	return runGitEnv(dir, env, "stash", "apply", "--index", stash)
+}
+
+// stashTip is the commit refs/stash points at, "" when there is no stash.
+func stashTip(dir string, env []string) string {
+	out, err := runGitEnv(dir, env, "rev-parse", "-q", "--verify", "refs/stash")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// settleAutostashReapply runs after a "rebase --autostash" or "pull --rebase
+// --autostash" that exited 0: git also exits 0 when the rebase succeeded but
+// re-applying the autostash conflicted, leaving the paths unmerged with markers
+// and keeping the stash entry, which a later "git add -A" would commit. It
+// returns nil when the tree is clean of unmerged paths. Otherwise it puts the
+// clone back as it was: the branch at localSHA, the conflicted index cleared,
+// the autostash (the entry refs/stash newly points at, stashBefore being what
+// it pointed at before) applied back, and returns the *RebaseConflictError. The
+// entry is dropped only after that apply succeeded. When the clone cannot be
+// put back it returns an error wrapping ErrUnmergedLeft that names the state,
+// and never drops the stash.
+func settleAutostashReapply(dir, remote, branch, localSHA, stashBefore string, env []string) error {
+	files, uerr := UnmergedFiles(dir)
+	if uerr != nil {
+		return fmt.Errorf("%w: cannot tell whether the autostash re-apply conflicted: %v", ErrUnmergedLeft, uerr)
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	remoteSHA, _ := HeadSHAAt(dir, remote+"/"+branch)
+	conflict := &RebaseConflictError{Files: files, LocalSHA: localSHA, RemoteSHA: remoteSHA, Remote: RedactRemoteURL(remote), Branch: branch}
+	left := func(why string, cause error) error {
+		return fmt.Errorf("%w (%s: %v); paths: %s", ErrUnmergedLeft, why, cause, strings.Join(files, ", "))
+	}
+	stash := stashTip(dir, env)
+	if stash == "" || stash == stashBefore {
+		return left("no autostash entry to restore", errors.New("refs/stash did not change"))
+	}
+	if localSHA == "" {
+		return left("the pre-rebase commit is unknown", errors.New("no HEAD recorded"))
+	}
+	if out, err := runGitEnv(dir, env, "reset", "--hard", localSHA); err != nil {
+		return left("git reset --hard "+localSHA+" failed; the edit is kept in stash "+stash, fmt.Errorf("%w: %s", err, out))
+	}
+	if out, err := applyAutostash(dir, stash, env); err != nil {
+		// A partial apply is worse than none: clear it, the entry is kept.
+		_, _ = runGitEnv(dir, env, "reset", "--hard", localSHA)
+		return fmt.Errorf("%w: the uncommitted edit is only in stash %s (git stash apply %s restores it); apply failed: %v: %s", ErrUnmergedLeft, stash, stash, err, out)
+	}
+	_, _ = runGitEnv(dir, env, "stash", "drop", "stash@{0}")
+	return conflict
 }
 
 // TreePaths returns the paths of every file in ref's tree, slash-separated
