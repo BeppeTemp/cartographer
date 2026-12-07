@@ -403,3 +403,17 @@ func TestContradictionStatus(t *testing.T) {
 		t.Errorf("the write path must report it: %+v", got)
 	}
 }
+
+// A tags list with a comment between items is kept as a block by the parser
+// (D-new-frontmatter-round-trip); the typed readers still see its items.
+func TestFacetSprawlSeesACommentedTagsList(t *testing.T) {
+	t.Parallel()
+	k := tempKB(t)
+	writeFile(t, k.DataRoot(), "m/_map.md", "---\ntype: Map\ntitle: M\n---\n")
+	for i := 0; i < 40; i++ {
+		writeFile(t, k.DataRoot(), fmt.Sprintf("m/c%d.md", i), fmt.Sprintf("---\ntype: Note\ntitle: C\ntags:\n  - common\n  # why\n  - t%d\n---\n# C\n", i))
+	}
+	if !hasCheck(observed(t, k), "m/_map.md", "facet_sprawl") {
+		t.Fatal("facet_sprawl not reported for commented tags lists")
+	}
+}
