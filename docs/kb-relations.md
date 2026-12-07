@@ -50,9 +50,9 @@ server-side edge to read, so they are found by a scan: each other mounted KB the
 resolved with `relationViewFor`, and its name is listed when its `resolved` holds this KB. A KB the
 caller does not read whole is never inspected, so it answers like an unmounted one; a read failure of
 any inspected KB is `relations_unavailable` with a reason, never "no relations". A KB with no declared
-`depends_on` and no dependent has no `relations` key. The field is built per request. The operating
+`depends_on`, no `contains`, no dependent and no container has no `relations` key. `contains` (the KBs this one groups, resolved like a dependency) and `contained_by` (the mounted KBs the caller reads whole whose resolved `contains` holds this KB, found by the same scan; a KB under two parents lists both) are in the same field; it lists a `contains` cycle as it is and judges nothing, and the grouping still changes no sync, binding, closure or inheritance. The field is built per request. The operating
 guide (`initialize`, `kb_guide`) adds one fixed line pointing at it when a served KB declares a
-`depends_on`.
+`depends_on` or a `contains`.
 
 ## Contained KBs: `contains`
 
