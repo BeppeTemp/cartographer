@@ -2739,6 +2739,94 @@ func StashPushEnv(dir string, env ...string) error {
 	return nil
 }
 
+// StashPushPaths stashes the uncommitted changes of paths only, the other
+// tracked changes staying in the tree, and returns the commit of the entry it
+// made, "" when git saved nothing (an untracked path has no change to save:
+// "git stash push" without -u exits 0 and creates no entry). The entry is told
+// by refs/stash moving, never assumed to be stash@{0} afterwards.
+func StashPushPaths(dir string, paths []string, env ...string) (string, error) {
+	before := stashTip(dir, env)
+	args := append([]string{"--literal-pathspecs"}, noEOL...)
+	args = append(args, "stash", "push", "--")
+	args = append(args, paths...)
+	out, err := runGitEnv(dir, env, args...)
+	if err != nil {
+		return "", fmt.Errorf("git stash push -- paths: %w: %s%s", err, out, indexLockHint(dir, out))
+	}
+	if after := stashTip(dir, env); after != before {
+		return after, nil
+	}
+	return "", nil
+}
+
+// stashIndex is the position of the entry whose commit is sha in the stash
+// list, -1 when it is not there.
+func stashIndex(dir, sha string, env []string) int {
+	out, err := runGitEnv(dir, env, "stash", "list", "--format=%H")
+	if err != nil {
+		return -1
+	}
+	for i, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if strings.TrimSpace(line) == sha {
+			return i
+		}
+	}
+	return -1
+}
+
+// StashDropSha drops the stash entry whose commit is sha, never another one.
+func StashDropSha(dir, sha string, env ...string) error {
+	i := stashIndex(dir, sha, env)
+	if i < 0 {
+		return fmt.Errorf("git stash drop: entry %s is not in the stash list", sha)
+	}
+	out, err := runGitEnv(dir, env, "stash", "drop", fmt.Sprintf("stash@{%d}", i))
+	if err != nil {
+		return fmt.Errorf("git stash drop: %w: %s", err, out)
+	}
+	return nil
+}
+
+// StashPopSha applies the stash entry whose commit is sha and drops it, never
+// another one; the entry is kept when the apply fails.
+func StashPopSha(dir, sha string, env ...string) error {
+	i := stashIndex(dir, sha, env)
+	if i < 0 {
+		return fmt.Errorf("git stash pop: entry %s is not in the stash list", sha)
+	}
+	out, err := runGitEnv(dir, env, append(noEOL, "stash", "pop", fmt.Sprintf("stash@{%d}", i))...)
+	if err != nil {
+		return fmt.Errorf("git stash pop: %w: %s%s", err, out, indexLockHint(dir, out))
+	}
+	return nil
+}
+
+// StagedPaths returns the paths whose index entry differs from HEAD.
+func StagedPaths(dir string) ([]string, error) {
+	out, errOut, err := runGitStdin(dir, "", "diff", "--cached", "--name-only", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("git diff --cached: %w: %s", err, errOut)
+	}
+	return splitNUL(out), nil
+}
+
+// DirtyTracked returns the tracked paths whose content differs from HEAD, in
+// the index or the tree: what a "git stash push" would take.
+func DirtyTracked(dir string) ([]string, error) {
+	out, errOut, err := runGitStdin(dir, "", "diff", "--name-only", "-z", "HEAD", "--")
+	if err != nil {
+		return nil, fmt.Errorf("git diff --name-only HEAD: %w: %s", err, errOut)
+	}
+	return splitNUL(out), nil
+}
+
+// CommitStaged commits what the index holds, staging nothing (Commit stages
+// the whole tree first): the merge a caller built path by path, with the other
+// changes of the tree left out.
+func CommitStaged(dir, message, authorName, authorEmail string, env ...string) error {
+	return commit(dir, message, authorName, authorEmail, env...)
+}
+
 // StashPop pops the last stash. Returns error if nothing to pop.
 func StashPop(dir string, env ...string) error {
 	out, err := runGitEnv(dir, env, append(noEOL, "stash", "pop")...)

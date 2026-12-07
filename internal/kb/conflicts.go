@@ -240,44 +240,94 @@ func (k *KB) resolvedContent(c Conflict) (string, error) {
 // PendingConflictCount). Returns the resolved concept IDs. On any git failure the merge is
 // aborted and the pre-merge working tree (including the degraded markers) is restored.
 func (k *KB) FinalizeConflicts() ([]string, error) {
-	conflicts, err := k.loadConflicts()
+	ids, _, err := k.FinalizeConflictsKeeping()
+	return ids, err
+}
+
+// FinalizeConflictsKeeping is FinalizeConflicts that also returns the tracked
+// paths with uncommitted changes of their own (a hand edit, the residue of a
+// failed write) that the resolution left in the tree: only the conflicted
+// pages' degraded markers are stashed and dropped, and the merge commit holds
+// only the resolution. When the merge would overwrite such a change, git
+// refuses it and the call fails with the markers restored.
+func (k *KB) FinalizeConflictsKeeping() (ids, kept []string, err error) {
+	conflicts, err2 := k.loadConflicts()
+	err = err2
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(conflicts) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	for _, c := range conflicts {
 		if c.ResolutionStrategy == "" {
-			return nil, fmt.Errorf("FinalizeConflicts: conflict on %q has no recorded resolution", c.ConceptID)
+			return nil, nil, fmt.Errorf("FinalizeConflicts: conflict on %q has no recorded resolution", c.ConceptID)
 		}
 	}
 	remoteSHA := conflicts[0].RemoteSHA
 	if remoteSHA == "" {
-		return nil, fmt.Errorf("FinalizeConflicts: missing remote SHA")
+		return nil, nil, fmt.Errorf("FinalizeConflicts: missing remote SHA")
 	}
 	if err := k.guardLeftovers(); err != nil {
-		return nil, fmt.Errorf("FinalizeConflicts: %w", err)
+		return nil, nil, fmt.Errorf("FinalizeConflicts: %w", err)
 	}
 
-	// Clean the working tree: the degraded markers are uncommitted and would block the
-	// merge. Stash them away (never popped on success — the resolution supersedes them).
-	stashed := false
-	if status, _ := gitx.Status(k.Root); strings.TrimSpace(status) != "" {
-		if err := gitx.StashPushEnv(k.Root, ServerGitEnv()...); err != nil {
-			return nil, fmt.Errorf("FinalizeConflicts: stash: %w", err)
+	// The degraded markers are uncommitted and would block the merge: stash
+	// them away, and only them (never popped on success — the resolution
+	// supersedes them). Any other change of the tree is not the registry's to
+	// discard: it stays where it is and is named to the caller.
+	isMarker := make(map[string]bool, len(conflicts))
+	for _, c := range conflicts {
+		isMarker[c.Path] = true
+	}
+	// markerPaths are the conflicted paths git tracks with a change: a degraded
+	// marker is a tracked edit. A pathspec git does not know (an untracked or
+	// never-added path) makes "git stash push" fail, and has no marker to save.
+	var markerPaths []string
+	if dirty, derr := gitx.DirtyTracked(k.Root); derr == nil {
+		for _, f := range dirty {
+			if isMarker[f] {
+				markerPaths = append(markerPaths, f)
+			} else {
+				kept = append(kept, f)
+			}
 		}
-		stashed = true
+	}
+	// A change already staged outside the markers would be folded into the
+	// merge commit (the commit takes the index as it is): refuse, naming it.
+	staged, serr := gitx.StagedPaths(k.Root)
+	if serr != nil {
+		return nil, nil, fmt.Errorf("FinalizeConflicts: cannot read the index: %w", serr)
+	}
+	var foreignStaged []string
+	for _, f := range staged {
+		if !isMarker[f] {
+			foreignStaged = append(foreignStaged, f)
+		}
+	}
+	if len(foreignStaged) > 0 {
+		return nil, nil, fmt.Errorf("FinalizeConflicts: staged change(s) outside the conflicted pages would join the resolution commit: %s; nothing was resolved, the operator unstages or commits them first", strings.Join(foreignStaged, ", "))
+	}
+	// stash is the entry made for the markers, "" when none was (a path with
+	// no tracked change saves nothing): only that entry is ever dropped or
+	// popped, never whatever is on top of the stash.
+	stash := ""
+	if len(markerPaths) > 0 {
+		sha, err := gitx.StashPushPaths(k.Root, markerPaths, ServerGitEnv()...)
+		if err != nil {
+			return nil, nil, fmt.Errorf("FinalizeConflicts: stash: %w", err)
+		}
+		stash = sha
 	}
 	restore := func() {
-		if stashed {
-			_ = gitx.StashPop(k.Root)
+		if stash != "" {
+			_ = gitx.StashPopSha(k.Root, stash)
 		}
 	}
 
 	if _, err := gitx.MergeNoCommitNoFFEnv(k.Root, remoteSHA, ServerGitEnv()...); err != nil {
 		restore()
-		return nil, fmt.Errorf("FinalizeConflicts: merge: %w", err)
+		return nil, nil, fmt.Errorf("FinalizeConflicts: merge: %w", err)
 	}
 
 	// Overwrite each conflicting file with its resolved content and stage it.
@@ -287,18 +337,18 @@ func (k *KB) FinalizeConflicts() ([]string, error) {
 		if cerr != nil {
 			_ = gitx.MergeAbort(k.Root)
 			restore()
-			return nil, cerr
+			return nil, nil, cerr
 		}
 		abs := filepath.Join(k.Root, filepath.FromSlash(c.Path))
 		if werr := writeFileAtomic(abs, []byte(content)); werr != nil {
 			_ = gitx.MergeAbort(k.Root)
 			restore()
-			return nil, fmt.Errorf("FinalizeConflicts: write %s: %w", c.Path, werr)
+			return nil, nil, fmt.Errorf("FinalizeConflicts: write %s: %w", c.Path, werr)
 		}
 		if aerr := gitx.AddPath(k.Root, c.Path); aerr != nil {
 			_ = gitx.MergeAbort(k.Root)
 			restore()
-			return nil, fmt.Errorf("FinalizeConflicts: add %s: %w", c.Path, aerr)
+			return nil, nil, fmt.Errorf("FinalizeConflicts: add %s: %w", c.Path, aerr)
 		}
 		resolvedPaths[c.Path] = true
 	}
@@ -330,25 +380,30 @@ func (k *KB) FinalizeConflicts() ([]string, error) {
 		if len(foreign) > 0 {
 			_ = gitx.MergeAbort(k.Root)
 			restore()
-			return nil, fmt.Errorf("FinalizeConflicts: %d unexpected conflicting file(s) not in registry: %s",
+			return nil, nil, fmt.Errorf("FinalizeConflicts: %d unexpected conflicting file(s) not in registry: %s",
 				len(foreign), strings.Join(foreign, ", "))
 		}
 	}
 
-	ids := make([]string, 0, len(conflicts))
+	ids = make([]string, 0, len(conflicts))
 	for _, c := range conflicts {
 		ids = append(ids, c.ConceptID)
 	}
 	msg := "resolve git conflict: " + strings.Join(ids, ", ")
-	if err := gitx.Commit(k.Root, msg, "", "", k.GitCommandEnv()...); err != nil && !errors.Is(err, gitx.ErrNothingToCommit) {
+	if err := gitx.CommitStaged(k.Root, msg, "", "", k.GitCommandEnv()...); err != nil && !errors.Is(err, gitx.ErrNothingToCommit) {
 		_ = gitx.MergeAbort(k.Root)
 		restore()
-		return nil, fmt.Errorf("FinalizeConflicts: commit: %w", err)
+		return nil, nil, fmt.Errorf("FinalizeConflicts: commit: %w", err)
 	}
 
+	if len(kept) > 0 {
+		fmt.Fprintf(os.Stderr, "cartographer: FinalizeConflicts: left uncommitted in the tree: %s\n", strings.Join(kept, ", "))
+	}
 	// Resolution committed: discard the stashed degraded markers.
-	if stashed {
-		_ = gitx.StashDrop(k.Root)
+	if stash != "" {
+		if derr := gitx.StashDropSha(k.Root, stash); derr != nil {
+			fmt.Fprintf(os.Stderr, "cartographer: FinalizeConflicts: stash entry %s of the degraded markers was not dropped: %v\n", stash, derr)
+		}
 	}
 
 	// Push the converged history (best-effort). A failure here leaves the resolution
@@ -361,7 +416,7 @@ func (k *KB) FinalizeConflicts() ([]string, error) {
 	for _, c := range conflicts {
 		_ = k.ClearConflict(c.ConceptID)
 	}
-	return ids, nil
+	return ids, kept, nil
 }
 
 // GitPathToConceptID converts a git-relative file path to a ConceptID.

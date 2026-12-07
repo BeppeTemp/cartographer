@@ -286,3 +286,123 @@ func TestFinalizeConflicts_CommitCarriesTheConfiguredIdentity(t *testing.T) {
 		})
 	}
 }
+
+// Resolving a conflict stashes and drops the degraded markers it wrote and
+// nothing else: a hand edit of another page, made while the conflict was open
+// (commitExternalChanges is skipped then), survives, is named, and is not part
+// of the resolution commit.
+func TestFinalizeConflicts_KeepsUnrelatedUncommittedEdits(t *testing.T) {
+	t.Parallel()
+	k, localSHA, remoteSHA, branch, _ := setupDivergedKB(t)
+	other := filepath.Join(k.Root, "data", "y.md")
+	if err := os.WriteFile(other, []byte("committed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tgit(t, k.Root, "add", "-A")
+	tgit(t, k.Root, "commit", "-m", "add y")
+	mustRegisterFoo(t, k, localSHA, remoteSHA, branch)
+	if err := os.WriteFile(other, []byte("hand edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.RecordResolution("foo", "theirs", ""); err != nil {
+		t.Fatalf("RecordResolution: %v", err)
+	}
+	ids, kept, err := k.FinalizeConflictsKeeping()
+	if err != nil {
+		t.Fatalf("FinalizeConflictsKeeping: %v", err)
+	}
+	if len(ids) != 1 || len(kept) != 1 || kept[0] != "data/y.md" {
+		t.Fatalf("ids = %v, kept = %v; want [foo] and [data/y.md]", ids, kept)
+	}
+	if got, _ := os.ReadFile(other); string(got) != "hand edit\n" {
+		t.Fatalf("the hand edit was lost: %q", got)
+	}
+	if got := tgit(t, k.Root, "show", "HEAD:data/y.md"); got != "committed" {
+		t.Fatalf("the hand edit went into the resolution commit: %q", got)
+	}
+	if got := tgit(t, k.Root, "stash", "list"); strings.TrimSpace(got) != "" {
+		t.Fatalf("a stash entry is left: %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(k.Root, "data", "foo.md")); strings.TrimSpace(string(got)) != "remote version" {
+		t.Fatalf("foo = %q, want the remote version", got)
+	}
+}
+
+// A change already staged outside the conflicted pages would be folded into
+// the resolution commit: the resolution refuses and names it, resolving nothing.
+func TestFinalizeConflicts_RefusesAStagedChangeOutsideTheMarkers(t *testing.T) {
+	t.Parallel()
+	k, localSHA, remoteSHA, branch, _ := setupDivergedKB(t)
+	mustRegisterFoo(t, k, localSHA, remoteSHA, branch)
+	other := filepath.Join(k.Root, "data", "y.md")
+	if err := os.WriteFile(other, []byte("staged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tgit(t, k.Root, "add", "data/y.md")
+	if err := k.RecordResolution("foo", "theirs", ""); err != nil {
+		t.Fatal(err)
+	}
+	head := tgit(t, k.Root, "rev-parse", "HEAD")
+	_, _, err := k.FinalizeConflictsKeeping()
+	if err == nil || !strings.Contains(err.Error(), "data/y.md") {
+		t.Fatalf("err = %v, want a refusal naming data/y.md", err)
+	}
+	if got := tgit(t, k.Root, "rev-parse", "HEAD"); got != head {
+		t.Fatal("a commit was made")
+	}
+	if cs, _ := k.ListConflicts(); len(cs) != 1 {
+		t.Fatalf("registry = %+v, want the conflict still open", cs)
+	}
+}
+
+// A conflicted path with no tracked change (untracked) saves nothing when
+// stashed: the entry on top of the stash is someone else's and is neither
+// dropped nor popped.
+func TestFinalizeConflicts_NeverDropsAForeignStashEntry(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	k, err := Init(root)
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	put := func(rel, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("data/l.md", "base\n")
+	tgit(t, root, "add", "-A")
+	tgit(t, root, "commit", "-m", "base")
+	branch := tgit(t, root, "rev-parse", "--abbrev-ref", "HEAD")
+	tgit(t, root, "checkout", "-b", "remoteline")
+	put("data/r.md", "remote\n")
+	tgit(t, root, "add", "-A")
+	tgit(t, root, "commit", "-m", "remote change")
+	remoteSHA := tgit(t, root, "rev-parse", "HEAD")
+	tgit(t, root, "checkout", branch)
+	localSHA := tgit(t, root, "rev-parse", "HEAD")
+
+	// Someone else's entry (the autostash a failed sync named, say).
+	put("data/l.md", "foreign stash\n")
+	tgit(t, root, "stash", "push")
+	foreign := tgit(t, root, "rev-parse", "refs/stash")
+
+	put("data/n.md", "untracked\n") // the conflicted path: no tracked change
+	if err := k.RegisterConflict(Conflict{ConceptID: "n", Path: "data/n.md", LocalSHA: localSHA, RemoteSHA: remoteSHA, Branch: branch, Files: []string{"data/n.md"}}); err != nil {
+		t.Fatal(err)
+	}
+	body := "---\ntype: Note\ntitle: N\n---\nresolved\n"
+	if err := k.RecordResolution("n", "edit", body); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.FinalizeConflicts(); err != nil {
+		t.Fatalf("FinalizeConflicts: %v", err)
+	}
+	if got := tgit(t, root, "rev-parse", "refs/stash"); got != foreign {
+		t.Fatalf("refs/stash = %s, want the foreign entry %s untouched", got, foreign)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "data/l.md")); strings.TrimSpace(string(got)) != "base" {
+		t.Fatalf("the foreign entry was applied: l.md = %q", got)
+	}
+}

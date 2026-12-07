@@ -561,6 +561,17 @@ func (k *KB) SyncOut() error {
 		k.setGitStatus("disabled", nil, 0)
 		return nil
 	}
+	// A clone left with unmerged paths (an autostash re-apply that could not be
+	// undone) is settled by a person: a push would only fail again, and the
+	// async worker would meet the same refusal at every write.
+	if files, err := gitx.UnmergedFiles(k.Root); err == nil && len(files) > 0 {
+		// The paths go to the server log, not into the status text (LastError
+		// reaches kb_status and the sync surfaces).
+		fmt.Fprintf(os.Stderr, "cartographer: SyncOut refused: unmerged paths in the clone: %s\n", strings.Join(files, ", "))
+		err := fmt.Errorf("SyncOut: %w (%d path(s))", gitx.ErrUnmergedLeft, len(files))
+		k.setGitStatus("failed", err, 0)
+		return err
+	}
 	remote, ok := k.hasRemote()
 	if !ok {
 		k.setGitStatus("no_remote", nil, 0)

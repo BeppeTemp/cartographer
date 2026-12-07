@@ -1400,15 +1400,34 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 							"resolve them to finalize.", p.ConceptID, p.Strategy, pending))
 					return nil
 				}
-				ids, ferr := k.FinalizeConflicts()
+				ids, kept, ferr := k.FinalizeConflictsKeeping()
 				if ferr != nil {
 					result = errorResult("git_conflict_resolve: finalize: " + ferr.Error())
 					return nil
 				}
 				_ = k.AppendLog("git_conflict_resolve: "+strings.Join(ids, ", "), time.Now())
-				result = textResult(fmt.Sprintf(
+				msg := fmt.Sprintf(
 					"Resolved and merged %d concept(s): %s. Registry cleared, degraded markers removed.",
-					len(ids), strings.Join(ids, ", ")))
+					len(ids), strings.Join(ids, ", "))
+				if len(kept) > 0 {
+					// Paths the caller cannot see are counted, not named.
+					guard := newHistoryGuard(ctx, k)
+					var shown []string
+					for _, f := range kept {
+						if guard == nil || guard.pathVisible("HEAD", f, "M") {
+							shown = append(shown, f)
+						}
+					}
+					msg += fmt.Sprintf(" %d other uncommitted change(s) were kept in the tree, not part of the resolution", len(kept))
+					if len(shown) > 0 {
+						msg += ": " + strings.Join(shown, ", ")
+					}
+					if hidden := len(kept) - len(shown); hidden > 0 {
+						msg += fmt.Sprintf(" (%d outside what this caller can see)", hidden)
+					}
+					msg += "."
+				}
+				result = textResult(msg)
 				return nil
 			})
 			return result, nil
