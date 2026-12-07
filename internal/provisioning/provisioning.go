@@ -218,6 +218,9 @@ type Diff struct {
 	// them as pending: a sync cannot install them (#2540). Empty from
 	// ComputeDiff.
 	Refused []contract.Artifact
+	// Foreign: artifacts Apply leaves out because what is in the way is the
+	// user's (SetAsideForeign), with the reason and the remedy.
+	Foreign []ForeignHold
 }
 
 // SetAsideRefused moves out of Added and Updated every skill or hook whose file
@@ -276,6 +279,12 @@ type ApplyOptions struct {
 	// the token variable of the client configuration.
 	MCPLauncher    string
 	MCPLauncherEnv []string
+	// MCPTokenEnv is the variable the client configuration reads the
+	// Cartographer token from: no descriptor may reference it (the launcher
+	// refuses it too). MCPReservedNames are the entry names Cartographer's own
+	// server owns in a client's config ("cartographer" is always reserved).
+	MCPTokenEnv      string
+	MCPReservedNames []string
 	// OpenCodeMajor is the installed OpenCode's major version, 0 when the caller
 	// did not read it (D2056). The MCP section a KB descriptor is written in
 	// depends on it: 2 and later read the native "mcp"."servers", 1.x the V1
@@ -506,6 +515,10 @@ type AppliedResult struct {
 	// retries and reports again, which is right for a condition only the
 	// operator can clear.
 	Refused []contract.Artifact
+	// Foreign: artifacts left out because of a ForeignError (see
+	// ErrForeignDestination). Not Refused: no symlink is involved, the sync is
+	// not left half-wired, and the lock keeps whatever it already records.
+	Foreign []contract.Artifact
 	// RefusedInvalid is the subset of Refused that was refused for its own
 	// content (a file path or an MCP/prompt-file spec the client refuses, an
 	// invalid name), not for its destination: no symlink is involved, and the
@@ -812,6 +825,15 @@ func ValidArtifactFilePath(p string) bool { return contract.ValidArtifactFilePat
 // ErrInvalidArtifactFile is the refusal for an artifact whose file paths are
 // not ValidArtifactFilePath or collide: that artifact is skipped, the sync goes on.
 var ErrInvalidArtifactFile = errors.New("invalid artifact file")
+
+// ErrForeignDestination matches a ForeignError: a skill, agent or hook whose
+// destination already exists and the lockfile does not record (it is the
+// user's, so it is neither overwritten nor later pruned), an MCP entry of the
+// client's own config the lock does not record, a name Cartographer keeps for
+// its own entry, or a descriptor that reads the token variable. It is not an
+// IsRefusal: the artifact is left out with a warning and listed in
+// AppliedResult.Foreign, which no exit code counts.
+var ErrForeignDestination = errors.New("destination not created by Cartographer")
 
 // CheckArtifactFilePaths refuses an artifact whose files carry a path that is
 // not ValidArtifactFilePath, or two files that name the same path
@@ -1817,6 +1839,19 @@ func Apply(m contract.Manifest, opts ApplyOptions) (AppliedResult, error) {
 		return true
 	}
 
+	// holdForeign leaves out an artifact whose destination, entry or name is
+	// not Cartographer's to write: a warning names it, the lock keeps what it
+	// already records, and nothing counts it as a wiring failure.
+	holdForeign := func(a contract.Artifact, err error) bool {
+		if !errors.Is(err, ErrForeignDestination) {
+			return false
+		}
+		result.Foreign = append(result.Foreign, a)
+		result.Warnings = append(result.Warnings, fmt.Sprintf("%s/%s not installed: %v", a.Kind, a.Name, err))
+		carryManaged(a)
+		return true
+	}
+
 	// Materialize the authorized artifacts.
 hookLoop:
 	for _, a := range toWrite {
@@ -1890,6 +1925,14 @@ hookLoop:
 			continue
 		}
 
+		// A destination that exists and the lock does not record is the user's:
+		// it is neither written over nor, later, pruned (a dry run says the same).
+		if err := ownershipHold(a, destRel, opts); err != nil {
+			if holdForeign(a, err) {
+				continue
+			}
+		}
+
 		var relPaths []string
 		// materializedHash is the hash of the bytes written to disk (D138);
 		// a.ContentHash stays the source hash ComputeDiff compares.
@@ -1945,6 +1988,11 @@ hookLoop:
 					env = nil
 				}
 				spec := configurator.ServerSpec{Type: kbSpec.Type, URL: kbSpec.URL, Command: kbSpec.Command, Args: kbSpec.Args, Headers: kbSpec.Headers, Env: env}
+				if err := checkMCPDescriptorNames(a, kbSpec, opts); err != nil {
+					if holdForeign(a, err) {
+						continue
+					}
+				}
 				d, known := configurator.Lookup(opts.Provider)
 				if needsLauncher(kbSpec, d, known) {
 					ls, ok := launcherSpec(a, kbSpec, opts)
@@ -1968,7 +2016,7 @@ hookLoop:
 							"mcp %q: %s has no headers for MCP servers, served through `cartographer mcp exec` (bridge)", a.Name, d.Provider))
 					}
 				}
-				rp, warnings, regErr := registerMCPServer(opts.BaseDir, a.Name, spec, opts.Provider, opts.Scope, opts.OpenCodeMajor)
+				rp, warnings, regErr := registerMCPServerOwned(opts.BaseDir, a.Name, spec, opts.Provider, opts.Scope, opts.OpenCodeMajor, mcpOwnedInLock(opts.Lock, a.Name))
 				if regErr != nil {
 					if errors.Is(regErr, configurator.ErrMCPNameUnrepresentable) || errors.Is(regErr, configurator.ErrMCPSectionUnusable) {
 						// The client cannot carry this name without ambiguity: skip the
@@ -1980,6 +2028,9 @@ hookLoop:
 						result.Warnings = append(result.Warnings, fmt.Sprintf("%v; skipped here", regErr))
 						result.Unsupported = append(result.Unsupported, a)
 						carryManaged(a)
+						continue
+					}
+					if holdForeign(a, regErr) {
 						continue
 					}
 					if refuseArtifact(a, regErr) {

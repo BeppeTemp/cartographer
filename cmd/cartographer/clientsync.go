@@ -1298,6 +1298,9 @@ type portabilityOptions struct {
 	// MCPTokenEnv is the token variable of the client configuration, passed on
 	// to a launcher entry (Codex filters the environment).
 	MCPTokenEnv string
+	// MCPReservedNames are the server name of Cartographer's own entry: it and
+	// every "<name>-<kb>" are out of reach of a KB descriptor.
+	MCPReservedNames []string
 	// PruneDenied, when set, collects the workspaces whose orphaned projection
 	// could not be removed for lack of permission (#2178).
 	PruneDenied *[]string
@@ -1416,6 +1419,8 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 			ApprovedMCP:        approvedMCP,
 			MCPLauncher:        mcpLauncher,
 			MCPLauncherEnv:     mcpLauncherEnv,
+			MCPTokenEnv:        portability.MCPTokenEnv,
+			MCPReservedNames:   portability.MCPReservedNames,
 			Lock:               previous,
 			CoOwnedPaths:       lockFile.CoOwnedPaths(p.Key()),
 			SkipLockWrite:      true,

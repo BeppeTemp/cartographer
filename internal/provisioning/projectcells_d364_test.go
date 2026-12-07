@@ -135,6 +135,7 @@ func TestApply_CoOwnedSkillSurvivesTheOtherProvidersPrune(t *testing.T) {
 	for _, p := range []configurator.Provider{configurator.ProviderCodex, configurator.ProviderAntigravity} {
 		res, err := provisioning.Apply(m, provisioning.ApplyOptions{ApprovedMCP: approveAll(m),
 			Provider: p, BaseDir: ws, Scope: contract.ScopeProject, Lock: provisioning.Lock{},
+			CoOwnedPaths: lf.CoOwnedPaths(provisioning.Projection{Provider: string(p), Workspace: ws}),
 		})
 		if err != nil {
 			t.Fatal(err)

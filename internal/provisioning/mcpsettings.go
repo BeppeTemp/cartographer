@@ -42,6 +42,15 @@ func mcpServerMarkers(name string) (begin, end string) {
 // into (see DestDir(kind:"mcp", ...)) — plus any non-fatal warnings from
 // EmitServer (e.g. a header codex cannot represent, D69 WP3).
 func registerMCPServer(baseDir, name string, spec configurator.ServerSpec, provider configurator.Provider, scope contract.Scope, openCodeMajor int) (relPath string, warnings []string, err error) {
+	return registerMCPServerOwned(baseDir, name, spec, provider, scope, openCodeMajor, true)
+}
+
+// registerMCPServerOwned is registerMCPServer for a caller that knows whether
+// the lockfile records name for this client. An entry of the client's config
+// under that name that the lock does not record is the user's: it is never
+// replaced, adopted or later pruned, and the call refuses with
+// ErrForeignDestination before anything is written.
+func registerMCPServerOwned(baseDir, name string, spec configurator.ServerSpec, provider configurator.Provider, scope contract.Scope, openCodeMajor int, owned bool) (relPath string, warnings []string, err error) {
 	r, err := configurator.EmitServer(name, spec, provider, configurator.ForOpenCodeMajor(openCodeMajor))
 	if err != nil {
 		return "", nil, err
@@ -57,6 +66,11 @@ func registerMCPServer(baseDir, name string, spec configurator.ServerSpec, provi
 	if filepath.Ext(r.FilePath) == ".toml" {
 		begin, end := mcpServerMarkers(name)
 		path := filepath.Join(baseDir, r.FilePath)
+		if !owned {
+			if err := foreignMCPEntryAt(baseDir, r.FilePath, name, provider); err != nil {
+				return "", nil, err
+			}
+		}
 		warnings := r.Warnings
 		// Codex's rewrite drops the comments above each [mcp_servers.*] table
 		// and moves the tables: a marker left alone goes, then the table is
@@ -97,6 +111,9 @@ func registerMCPServer(baseDir, name string, spec configurator.ServerSpec, provi
 	settings, layout, err := loadOrderedJSONObject(settingsPath)
 	if err != nil {
 		return "", nil, err
+	}
+	if !owned && configurator.ServerNamesIn(settings, provider)[name] {
+		return "", nil, foreignMCPEntry(name, r.FilePath)
 	}
 	if !createdFile {
 		// A ledger entry whose owners are gone from the file is stale: this
