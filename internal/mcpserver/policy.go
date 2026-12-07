@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -171,6 +172,12 @@ func authorizeTool(policy auth.Policy, k *kb.KB, name, tool string, args json.Ra
 		if secretTools[tool] && !policy.AllowsSecrets(name) {
 			return deny(denySecretsRestr)
 		}
+		// A template and a conflict-resolved file are whole bodies a later
+		// call copies into pages: a token with no secrets authority may not
+		// write secret_refs or secrets_source through them.
+		if policy.WithholdsSecrets(name) && writesSecretFieldBody(tool, args) {
+			return deny(denySecretsRestr)
+		}
 		return nil
 	}
 
@@ -213,6 +220,10 @@ func authorizeTool(policy auth.Policy, k *kb.KB, name, tool string, args json.Ra
 			// One text for a missing, unreadable or untyped template, so a
 			// scoped token cannot probe templates/.
 			return deny(denyTemplateUnusable)
+		}
+		// concept_new copies the template's frontmatter into the page.
+		if policy.WithholdsSecrets(name) && templateHoldsSecretFields(k, stringField(raw, "template")) {
+			return deny(denySecretsRestr)
 		}
 		if !allowedID(policy, k, name, id, true, proposedType) {
 			return deny(denyOutsideScope)
@@ -684,6 +695,67 @@ func sourcesHoldSecretFields(k *kb.KB, args json.RawMessage) bool {
 		}
 	}
 	return false
+}
+
+// writesSecretFieldBody reports whether the call writes a whole body that names
+// secret_refs or secrets_source: artifact_write of templates/*.md, or
+// git_conflict_resolve with strategy edit. Conservative like mentionsSecretField.
+func writesSecretFieldBody(tool string, args json.RawMessage) bool {
+	var a struct {
+		Path     string `json:"path"`
+		Content  string `json:"content"`
+		Encoding string `json:"encoding"`
+		Strategy string `json:"strategy"`
+		Body     string `json:"body"`
+	}
+	if json.Unmarshal(args, &a) != nil {
+		return false
+	}
+	var text string
+	switch tool {
+	case "artifact_write":
+		p := strings.TrimPrefix(strings.ReplaceAll(a.Path, "\\", "/"), "./")
+		if !strings.HasPrefix(strings.ToLower(p), "templates/") {
+			return false
+		}
+		text = a.Content
+		if a.Encoding == "base64" {
+			// artifact_write stores the decoded bytes: judge those. Undecodable
+			// content is refused by the tool itself; fail closed on it here.
+			data, err := base64.StdEncoding.DecodeString(a.Content)
+			if err != nil {
+				return true
+			}
+			text = string(data)
+		}
+	case "git_conflict_resolve":
+		if a.Strategy != "edit" {
+			return false
+		}
+		text = a.Body
+	default:
+		return false
+	}
+	return strings.Contains(text, "secret_refs") || strings.Contains(text, "secrets_source")
+}
+
+// templateHoldsSecretFields reports whether the template's frontmatter names
+// secret_refs or secrets_source. An unreadable template is templateType's to
+// refuse.
+func templateHoldsSecretFields(k *kb.KB, slug string) bool {
+	if slug == "" || strings.Contains(slug, "/") || strings.Contains(slug, "\\") {
+		return false
+	}
+	path, err := k.ResolveRootPath("templates/" + slug + ".md")
+	if err != nil {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	fmRaw, _, ok := okf.SplitFrontmatter(string(data))
+	return ok && (strings.Contains(fmRaw, "secret_refs") || strings.Contains(fmRaw, "secrets_source"))
 }
 
 // mentionsSecretField reports whether any key or string value of the decoded

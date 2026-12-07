@@ -56,10 +56,10 @@ func TestArtifactsReadOnlyRule(t *testing.T) {
 		return auth.ContextWithPrincipal(context.Background(), auth.Principal{ID: "w", Policy: p})
 	}
 	dst := auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true}, {KB: "other", Write: true, ReadOnlyArtifacts: true}}}
-	if err := authorizeArtifactMoveTarget(ctx(dst), "other"); err == nil || !strings.Contains(err.Error(), "artifacts_read_only") {
+	if err := authorizeArtifactMoveTarget(ctx(dst), nil, "other", nil); err == nil || !strings.Contains(err.Error(), "artifacts_read_only") {
 		t.Errorf("move target with artifacts: r: %v", err)
 	}
-	if err := authorizeArtifactMoveTarget(ctx(dst), "docs"); err != nil {
+	if err := authorizeArtifactMoveTarget(ctx(dst), nil, "docs", nil); err != nil {
 		t.Errorf("move target without the flag: %v", err)
 	}
 }

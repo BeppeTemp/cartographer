@@ -2,6 +2,8 @@ package mcpserver
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -66,6 +68,9 @@ func TestSecretsNoneTools(t *testing.T) {
 		{"concept_merge", `{"id":"a/b","satellite_id":"a/b","frontmatter":{"secrets_source":"x"}}`},
 		{"concept_merge", `{"id":"a/b","satellite_id":"a/b","secret_refs":{}}`},
 		{"concept_expand", `{"id":"a/b","secret_refs":{}}`},
+		{"artifact_write", `{"path":"templates/t.md","content":"---\ntype: Note\nsecret_refs:\n  K: secrets/x.sops.yaml#/a\n---\n"}`},
+		{"artifact_write", `{"path":"templates/t.md","encoding":"base64","content":"LS0tCnR5cGU6IE5vdGUKc2VjcmV0X3JlZnM6CiAgSzogc2VjcmV0cy94LnNvcHMueWFtbCMvYQotLS0K"}`},
+		{"git_conflict_resolve", `{"concept_id":"a/b.md","strategy":"edit","body":"---\ntype: Note\nsecrets_source: secrets/x.sops.yaml\n---\n"}`},
 	}
 	for _, c := range cases {
 		err := authorizeTool(none, k, "docs", c.tool, []byte(c.args))
@@ -110,5 +115,70 @@ func TestSecretsVisibleFollowsTheRule(t *testing.T) {
 		if got := SecretsVisible(ctx, k); got != tc.want {
 			t.Errorf("%s: SecretsVisible = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// concept_new copies the template's frontmatter: a template that holds secret
+// fields is unusable to a token with no secrets authority.
+func TestSecretsNoneConceptNewTemplateWithSecretFields(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	k.AuthName = "docs"
+	dir := filepath.Join(k.Root, "templates")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tpl := "---\ntype: Note\nsecret_refs:\n  K: secrets/x.sops.yaml#/a\n---\n# T\n"
+	if err := os.WriteFile(filepath.Join(dir, "sec.md"), []byte(tpl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args := []byte(`{"id":"a/b","template":"sec"}`)
+	none := auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true, NoSecrets: true}}}
+	plain := auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true}}}
+	if err := authorizeTool(none, k, "docs", "concept_new", args); err == nil || !strings.Contains(err.Error(), "secrets_restricted") {
+		t.Errorf("none: %v, want secrets_restricted", err)
+	}
+	if err := authorizeTool(plain, k, "docs", "concept_new", args); err != nil && strings.Contains(err.Error(), "secrets_restricted") {
+		t.Errorf("plain: %v", err)
+	}
+}
+
+// artifact_move carries templates verbatim: a target that withholds secrets
+// takes none whose frontmatter names the secret fields.
+func TestSecretsNoneArtifactMoveTemplateWithSecretFields(t *testing.T) {
+	t.Parallel()
+	src := setupTestKB(t)
+	dir := filepath.Join(src.Root, "templates")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"sec.md":   "---\ntype: Note\nsecret_refs:\n  K: secrets/x.sops.yaml#/a\n---\n# T\n",
+		"plain.md": "---\ntype: Note\n---\n# T\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := func(nosec bool) context.Context {
+		p := auth.Policy{Permissions: []auth.Permission{{KB: "dst", Write: true, NoSecrets: nosec}}}
+		return auth.ContextWithPrincipal(context.Background(), auth.Principal{ID: "w", Policy: p})
+	}
+	if err := authorizeArtifactMoveTarget(ctx(true), src, "dst", []string{"templates/sec.md"}); err == nil || !strings.Contains(err.Error(), "secrets_restricted") {
+		t.Errorf("secret template, secrets: none: %v", err)
+	}
+	for _, p := range []string{"skills/../templates/sec.md", "a/../templates/sec.md", ".//templates/sec.md", "./templates/sec.md", "templates//sec.md", "Templates/../templates/sec.md"} {
+		if err := authorizeArtifactMoveTarget(ctx(true), src, "dst", []string{p}); err == nil || !strings.Contains(err.Error(), "secrets_restricted") {
+			t.Errorf("secret template as %q, secrets: none: %v", p, err)
+		}
+	}
+	if err := authorizeArtifactMoveTarget(ctx(true), src, "dst", []string{"templates/missing.md"}); err == nil || !strings.Contains(err.Error(), "secrets_restricted") {
+		t.Errorf("unreadable template, secrets: none: %v", err)
+	}
+	if err := authorizeArtifactMoveTarget(ctx(true), src, "dst", []string{"templates/plain.md"}); err != nil {
+		t.Errorf("plain template, secrets: none: %v", err)
+	}
+	if err := authorizeArtifactMoveTarget(ctx(false), src, "dst", []string{"templates/sec.md"}); err != nil {
+		t.Errorf("secret template, plain token: %v", err)
 	}
 }
