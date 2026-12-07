@@ -39,6 +39,9 @@ const (
 	// FixRewriteWikiLink: Field = the ID a wiki-link names, To = the ID it
 	// becomes (index_link_form, D310). Alias and anchor stay as written.
 	FixRewriteWikiLink = "rewrite_wiki_link"
+	// FixLinkTextRef: Field = a text reference as written ("kb-a:ops/runbook"),
+	// To = the link it becomes ("[[kb:kb-a/ops/runbook]]"), kb_text_cross_ref.
+	FixLinkTextRef = "link_text_ref"
 	// FixListifyField: Field = a list-valued key stored as a string that
 	// looks like a list (stringified_list, D314). The repair parses the
 	// current value with ListItems and stores the items as a real list.

@@ -148,10 +148,10 @@ var registry = []CheckSpec{
 	{Name: "broken_link", Level: LevelGraph, OnWrite: true, FixKinds: []string{FixRebaseLink, FixRewriteWikiLink}, CrossConcept: true, Judgement: true, AvoidableAtWrite: true, Category: CategoryLinks},
 	{Name: "broken_cross_kb_link", Level: LevelGraph, OnWrite: true, AvoidableAtWrite: true, Category: CategoryLinks},
 	// kb_text_cross_ref is never OnWrite, AvoidableAtWrite or AutoRepairSafe: a
-	// write never evaluates it, never refuses because of it, and no repair
-	// rewrites a body for it yet: it has no FixKinds, so kb_repair refuses it
-	// (TestTextCrossRefIsNeverOnWrite).
-	{Name: "kb_text_cross_ref", Level: LevelGraph, Category: CategoryLinks},
+	// write never evaluates it, never refuses because of it, and only an
+	// explicit kb_repair rewrites a body, planned per caller
+	// (TestTextCrossRefIsNeverOnWrite, TestKBRepairTextCrossRefNeedsTheTargetKB).
+	{Name: "kb_text_cross_ref", Level: LevelGraph, FixKinds: []string{FixLinkTextRef}, Category: CategoryLinks},
 	{Name: "duplicate_link", Level: LevelGraph, OnWrite: true, FixKinds: []string{FixDropLinkItem, FixRewriteLinkItem}, AutoRepairSafe: true, AvoidableAtWrite: true, Category: CategoryLinks},
 	{Name: "reciprocal_link_item", Level: LevelGraph, OnWrite: true, FixKinds: []string{FixDropLinkItem}, CrossConcept: true, AvoidableAtWrite: true, Category: CategoryLinks},
 	{Name: "bare_link_list", Level: LevelGraph, OnWrite: true, Judgement: true, AvoidableAtWrite: true, Category: CategoryLinks},

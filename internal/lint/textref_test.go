@@ -38,8 +38,8 @@ func TestTextCrossRef(t *testing.T) {
 	if f.Message != "text reference to kb-b:ops/x can be a link" || !reflect.DeepEqual(f.OtherKBs, []string{"kb-b"}) {
 		t.Errorf("finding: %+v", f)
 	}
-	if f.Fix != nil {
-		t.Errorf("no repair rewrites it yet, so the finding carries no fix: %+v", f.Fix)
+	if f.Fix == nil || f.Fix.Kind != FixLinkTextRef || f.Fix.Field != "kb-b:ops/x" || f.Fix.To != "[[kb:kb-b/ops/x]]" {
+		t.Errorf("fix: %+v", f.Fix)
 	}
 	if fs := textRefFindingsOf(got, "q.md"); len(fs) != 0 {
 		t.Errorf("code and links are no text reference: %+v", fs)
@@ -69,7 +69,7 @@ func TestTextCrossRefAlias(t *testing.T) {
 		t.Fatal(err)
 	}
 	fs := textRefFindingsOf(got, "p.md")
-	if len(fs) != 1 || fs[0].Message != "text reference to core-kb:ops/x can be a link" || !reflect.DeepEqual(fs[0].OtherKBs, []string{"core-kb"}) {
+	if len(fs) != 1 || fs[0].Fix == nil || fs[0].Fix.To != "[[kb:core-kb/ops/x]]" || fs[0].Fix.Field != "old-core:ops/x" || !reflect.DeepEqual(fs[0].OtherKBs, []string{"core-kb"}) {
 		t.Errorf("an alias the relation declares resolves to the current name, one whose relation names another remote does not: %+v", fs)
 	}
 }

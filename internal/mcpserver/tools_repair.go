@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,15 +56,39 @@ type repairFindings struct {
 	done     bool
 	scope    string
 	findings []lint.Finding
+	// keep, when set, drops the findings the caller may not be told of: one that
+	// names another KB (kb_text_cross_ref) is planned only for a caller who reads
+	// that KB whole, so an unreadable KB gives no plan item (same rule as lint,
+	// crossFindingVisible). fresh never reuses a cached pass (an apply run).
+	keep  func(lint.Finding) bool
+	fresh bool
+}
+
+// callerRepairFindings is the repairFindings of one kb_repair call for the
+// caller of ctx: a dry run of several checks shares one lint pass, an apply
+// run re-lints for every check.
+func callerRepairFindings(ctx context.Context, k *kb.KB, shared bool) *repairFindings {
+	return &repairFindings{fresh: !shared, keep: func(f lint.Finding) bool {
+		return !crossNamed(f) || crossFindingVisible(ctx, k, f)
+	}}
 }
 
 func (c *repairFindings) get(k *kb.KB, scope string) ([]lint.Finding, error) {
-	if c != nil && c.done && c.scope == scope {
+	if c != nil && c.done && c.scope == scope && !c.fresh {
 		return c.findings, nil
 	}
 	f, err := repairLintRun(k, scope, false)
 	if err != nil {
 		return nil, err
+	}
+	if c != nil && c.keep != nil {
+		kept := make([]lint.Finding, 0, len(f))
+		for _, x := range f {
+			if c.keep(x) {
+				kept = append(kept, x)
+			}
+		}
+		f = kept
 	}
 	if c != nil {
 		c.done, c.scope, c.findings = true, scope, f
@@ -287,6 +312,15 @@ func applyFixes(k *kb.KB, id okf.ConceptID, fm *okf.Frontmatter, body *string, f
 			*body = rebaseHrefInBody(*body, fx.Field, fx.To)
 		case lint.FixRewriteWikiLink:
 			*body = rewriteWikiLinkInBody(*body, fx.Field, fx.To)
+		case lint.FixLinkTextRef:
+			// Applied only by an explicit kb_repair (never AutoRepairSafe). A target
+			// page that vanished since listing is no failure: the new link is then
+			// reported by broken_cross_kb_link afterwards.
+			if next := kb.RewriteTextRef(*body, fx.Field, fx.To); next != *body {
+				*body = next
+			} else {
+				changed--
+			}
 		case lint.FixSetValue:
 			fm.Set(fx.Field, fx.To)
 		case lint.FixListValue:
@@ -1460,17 +1494,14 @@ func parseRepairChecks(raw json.RawMessage) (checks []string, multi bool, err er
 // repairMany runs several checks in the server's order, planning each against
 // the tree the previous ones left (the caller holds the KB lock, gitWrap), and
 // answers with one response, one log entry and one commit subject.
-func repairMany(k *kb.KB, checks []string, scope string, dryRun bool, limit int) (ToolResult, error) {
+func repairMany(ctx context.Context, k *kb.KB, checks []string, scope string, dryRun bool, limit int) (ToolResult, error) {
 	var entries []map[string]interface{}
 	var lines, logLines []string
 	appliedTotal, plannedAll, changed := 0, 0, 0
 	// A dry run writes nothing, so every check sees the same tree: one lint
 	// pass serves them all. An apply run re-lints, each check planning against
 	// what the previous ones wrote.
-	var fc *repairFindings
-	if dryRun {
-		fc = &repairFindings{}
-	}
+	fc := callerRepairFindings(ctx, k, dryRun)
 	for _, c := range checks {
 		run, err := repairOneCheck(k, c, scope, dryRun, limit, repairMultiPlannedCap, fc)
 		if err != nil {
@@ -1651,9 +1682,9 @@ func toolKBRepair(k *kb.KB) Tool {
 			}
 			dryRun := params.DryRun == nil || *params.DryRun
 			if multi {
-				return repairMany(k, checks, params.Scope, dryRun, params.Limit)
+				return repairMany(ctx, k, checks, params.Scope, dryRun, params.Limit)
 			}
-			run, err := repairOneCheck(k, checks[0], params.Scope, dryRun, params.Limit, repairPlannedCap, nil)
+			run, err := repairOneCheck(k, checks[0], params.Scope, dryRun, params.Limit, repairPlannedCap, callerRepairFindings(ctx, k, false))
 			if err != nil {
 				return errorResult(fmt.Sprintf("kb_repair: %v", relPathErr(err, k.Root))), nil
 			}

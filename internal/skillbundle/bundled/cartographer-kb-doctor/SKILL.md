@@ -122,7 +122,7 @@ An alternative never weakens a rule: a delegated session never deletes a concept
 2. **Mechanical.** `conformance.repair` names the call: `kb_repair(check: "*")` plans every check in
    `conformance.repairable` in one dry run (at most 5 `planned` per check; `found_total` per check is
    the whole job). An apply of `"*"` also includes removals and the checks that drop links
-   (`invalid_field_value` removals, `reciprocal_link_item`, `broken_link`), so apply by list: first the
+   (`invalid_field_value` removals, `reciprocal_link_item`, `broken_link`, and `kb_text_cross_ref`, which rewrites a body), so apply by list: first the
    checks whose fix is safe to run unattended (`nonstandard_field`, `tool_param_field`,
    `duplicate_link`, `prose_value` and the like), as one `kb_repair` with
    `check: [...]` and `dry_run: false` (the server orders them), deterministic and never
@@ -138,6 +138,8 @@ An alternative never weakens a rule: a delegated session never deletes a concept
    again) or a fix that needs a person — two synonyms of one field holding different values: pick
    the value with the operator and write it with `concept_patch`; the concept's other fixes were
    already applied.
+   `kb_text_cross_ref` (a `kb-b:<id>` written as text that can be a link) is never in that safe list and
+   never runs unattended: apply it by itself, after a dry run, as `references/text-references.md` says.
    `reciprocal_link_item` is not drift: propose it once per KB as an opt-in, with its count and the
    trade-off (backlinks keep the edge navigable; a reader of the raw file loses the reverse link).
    A mutual pair whose only back-link is in the target's own links section is not flagged, and
