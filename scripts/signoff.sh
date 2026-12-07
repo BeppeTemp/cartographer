@@ -30,6 +30,8 @@
 #                 steps 4b and 7), which scripts/land.sh copies into the train PR.
 #                 `signoff.sh --hosted-jobs` prints HOSTED_JOBS and exits.
 #   SIGNOFF_HOSTED  non-empty: the same as SIGNOFF_GATE=hosted (older setups).
+#   SIGNOFF_PUSH_WAIT (5 s)  the pause before the second try of the push, doubled before the third; only a
+#                 network error is tried again.
 #   SIGNOFF_LOG_TRIES (5)  the reads of a failed hosted job's log, SIGNOFF_POLL apart, while it is empty.
 #   SIGNOFF_RERUN  hosted: the id of a ci.yml run of this sha whose red the lander gates again. Its failed
 #                 and cancelled jobs are rerun (`gh run rerun --failed`) and the verdict is the new
@@ -150,6 +152,9 @@ gh_net() {
   return "$rc"
 }
 
+# What a failed `git push` says when the network, not GitHub's answer, failed (the one retried by push()).
+git_transport_re='error connecting|Could not resolve|Failed to connect|Connection (timed out|reset|refused|closed)|Operation timed out|TLS|SSL|GnuTLS|RPC failed|remote end hung up|early EOF|unexpected disconnect|HTTP 5[0-9][0-9]|returned error: 5[0-9][0-9]|i/o timeout'
+
 # signoff.sh --hosted-jobs: the jobs a hosted gate waits for (the lander logs their count).
 if [ "${1:-}" = --hosted-jobs ]; then echo "$HOSTED_JOBS"; exit 0; fi
 
@@ -248,8 +253,20 @@ sha=$(git rev-parse HEAD)
 push() { # explicit remote and refspec: a worktree branch tracks upstream/main, and a
   # bare `git push` would follow push.default=upstream to main.
   # Quiet, its output only on failure: GitHub's "Create a pull request" hint is noise here.
-  local out
-  out=$(git push -q --force-with-lease -u origin "$branch:$branch" 2>&1) || die "the push failed: nothing posted: $out"
+  # A transport error is tried again, three times with a doubling pause (SIGNOFF_PUSH_WAIT, 5 s: the
+  # first). A refusal, or a stale lease, is an answer and fails at once.
+  local out n=1 wait=${SIGNOFF_PUSH_WAIT:-5}
+  while ! out=$(git push -q --force-with-lease -u origin "$branch:$branch" 2>&1); do
+    if [ "$n" -ge 3 ] || ! grep -qiE "$git_transport_re" <<<"$out"; then
+      # A first try that reached the remote and lost the reply leaves the lease stale: the remote holding
+      # this very sha after a retry is the push done.
+      if [ "$n" -gt 1 ] && [ "$(git ls-remote origin "refs/heads/$branch" 2>/dev/null | cut -f1)" = "$sha" ]; then break; fi
+      die "the push failed: nothing posted: $out"
+    fi
+    echo "signoff: the push hit a network error: trying again ($n/3 done, in ${wait} s)" >&2
+    sleep "$wait"
+    n=$((n + 1)) wait=$((wait * 2))
+  done
 }
 post() { # $1 = the status description
   if ! gh_net api -X POST "repos/$slug/statuses/$sha" -f state=success -f context=signoff \

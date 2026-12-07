@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # hosted-check.sh — `make check-run` on a GitHub-hosted runner (CHECK_MAKE=./scripts/hosted-check.sh).
 #
-#   hosted-check.sh check-run CHECK_PKGS="<list>" [CHECK_E2E=1]
+#   hosted-check.sh check-run CHECK_PKGS="<list>" [CHECK_E2E=1] [CHECK_TIMEOUT=<min>]
+#   hosted-check.sh check-run CHECK_USAGE=<script> [CHECK_TIMEOUT=<min>]
 #
 # What `make check` hands to CHECK_MAKE. The worktree state (uncommitted changes of tracked files
 # and staged new files; never untracked ones) becomes a temporary commit on top of HEAD, built with plumbing
@@ -21,6 +22,14 @@
 # as the train gate's `web (browser)` leg would (#2437). The legs are
 # read from the one poll of the run; a red check names the red leg(s) and prints each one's log
 # excerpt.
+#
+# CHECK_USAGE=<script> (make check-hosted USAGE=<script>) runs that one script alone, as a scenario
+# (`test/e2e/run.sh --script`, binary built by the job), instead of the three legs: no package is
+# computed, the script need not be tracked (an untracked file named there is pushed with the branch,
+# the one exception to "never untracked"), and the [PASS]/[FAIL] lines and `usage: exit <n>` are
+# printed whatever the verdict. CHECK_TIMEOUT=<minutes> raises the job's timeout-minutes (default 30,
+# at most 120), for a measurement; a run whose job was cancelled by that timeout is reported as
+# `timeout`, not `cancelled`.
 #
 # Exit: 0 green, 1 red or cancelled or timed out, 2 bad call, 75 GitHub cannot run it (gh missing
 # or unauthenticated, push or dispatch refused, run never appeared, network lost). Never 75 for a
@@ -45,9 +54,12 @@
 #                                 failed; the dispatch is never retried (a second run would duplicate it)
 #   HOSTED_CHECK_GH_WAIT=15       seconds between those tries
 #   HOSTED_CHECK_TAIL=150         lines of the failed log printed
+#   HOSTED_CHECK_PUSH_TRIES=3     tries of the push when it fails on a transport error (a refusal is
+#                                 not retried); HOSTED_CHECK_PUSH_WAIT=5 seconds before the second,
+#                                 doubling
 set -euo pipefail
 
-usage() { echo "usage: hosted-check.sh check-run [CHECK_PKGS=<packages>] [CHECK_E2E=1]" >&2; exit 2; }
+usage() { echo "usage: hosted-check.sh check-run [CHECK_PKGS=<packages>] [CHECK_E2E=1] [CHECK_USAGE=<script>] [CHECK_TIMEOUT=<minutes>]" >&2; exit 2; }
 note() { echo "hosted-check: $*" >&2; }
 unavailable() { note "$*"; exit 75; }
 
@@ -56,10 +68,13 @@ unavailable() { note "$*"; exit 75; }
 shift
 pkgs=
 e2e=false
+usage_script='' tmin=''
 for a in "$@"; do
   case "$a" in
     CHECK_PKGS=*) pkgs=${a#CHECK_PKGS=} ;;
     CHECK_E2E=1) e2e=true ;;
+    CHECK_USAGE=*) usage_script=${a#CHECK_USAGE=} ;;
+    CHECK_TIMEOUT=*) tmin=${a#CHECK_TIMEOUT=} ;;
     *) usage ;;
   esac
 done
@@ -73,6 +88,15 @@ check_list() {
   done
 }
 check_list "$pkgs"
+# A relative path of a shell script in the repository, whole-string match (no newline), no `..` and no
+# leading `-` (it reaches the workflow as an input and `bash`/`run.sh` as an argument).
+if [ -n "$usage_script" ]; then
+  [[ "$usage_script" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*\.sh$ ]] && [[ "/$usage_script/" != */../* ]] || { note "bad USAGE script path: $usage_script"; exit 2; }
+fi
+# Minutes: 1 to 120. The cap keeps a typo from holding a runner for a day.
+if [ -n "$tmin" ]; then
+  [[ "$tmin" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$tmin" -le 120 ] || { note "bad TIMEOUT: $tmin (minutes, 1 to 120)"; exit 2; }
+fi
 # The test seam: set (even empty) it replaces the computation of step 3. Its name is not one a
 # shell or a CI job would export by accident, and a run that uses it says so.
 winpkgs=${HOSTED_CHECK_TEST_WIN_PKGS-} win_given=${HOSTED_CHECK_TEST_WIN_PKGS+1}
@@ -120,13 +144,17 @@ trap 'exit 143' TERM HUP
 # stray secret and this branch is public, so none is ever pushed; the ones left out are listed.
 cp "$(git rev-parse --git-path index)" "$tmp" 2>/dev/null || GIT_INDEX_FILE=$tmp git read-tree HEAD
 GIT_INDEX_FILE=$tmp git add -u
-untracked=$(git ls-files --others --exclude-standard)
+if [ -n "$usage_script" ]; then
+  [ -f "$usage_script" ] && [ ! -L "$usage_script" ] || { note "USAGE script not found (or a symlink): $usage_script"; exit 2; }
+  GIT_INDEX_FILE=$tmp git add -- "$usage_script" || { note "cannot add $usage_script (ignored by git?)"; exit 2; }
+fi
+untracked=$(git ls-files --others --exclude-standard | grep -vxF -- "${usage_script:-/}" || true)
 if [ -n "$untracked" ]; then
   note "untracked files are NOT in the checked state (git add them to include them):"
   printf '  %s\n' "$untracked" | head -n 20 >&2
   # affected-pkgs.sh picks packages from the working tree, untracked files included: a new
   # package that is not pushed would be skipped and the check would come back green untested.
-  if printf '%s\n' "$untracked" | grep -qE '^(cmd|internal)/'; then
+  if [ -z "$usage_script" ] && printf '%s\n' "$untracked" | grep -qE '^(cmd|internal)/'; then
     note "untracked files under cmd/ or internal/: git add the new files first (a green check would not cover them)"
     exit 2
   fi
@@ -136,7 +164,11 @@ fi
 # paths `make check` selects its packages from. Two steps, each status checked: a pipe into the
 # list would hide a failure as an empty list, and a check that tests nothing must not pass.
 web=false
-if [ -z "$win_given" ]; then
+if [ -n "$usage_script" ]; then
+  # The script alone: no package, no Windows leg, no browser leg.
+  pkgs='' winpkgs='' e2e=false
+  note "usage: $usage_script runs alone (no package check)"
+elif [ -z "$win_given" ]; then
   changed=$("$here/affected-pkgs.sh" --changed) || { note "cannot compute the changed paths (see above): not running a check that would test nothing"; exit 1; }
   # The browser leg: the pre-check's rule (scripts/ready-check-plan.sh, `web`), kept equal by a test.
   if printf '%s\n' "$changed" | grep -qE '^(web|internal/webui)/'; then web=true; fi
@@ -160,7 +192,7 @@ fi
 branch=check/$slug-${sha:0:12}
 
 if [ -n "$dry" ]; then
-  note "dry run: would push $sha to $remote $branch and dispatch hosted-check.yml (pkgs='$pkgs' win_pkgs='$winpkgs' e2e=$e2e web=$web)"
+  note "dry run: would push $sha to $remote $branch and dispatch hosted-check.yml (pkgs='$pkgs' win_pkgs='$winpkgs' usage='$usage_script' timeout=${tmin:-30} e2e=$e2e web=$web)"
   exit 0
 fi
 
@@ -173,24 +205,33 @@ done < <(git ls-remote --heads "$remote" "refs/heads/check/$slug-*" 2>/dev/null 
 
 # 5. Push.
 pushed=1 # set before the push: a push that fails half-way is deleted too
-if ! out=$(git push -q --force "$remote" "$sha:refs/heads/$branch" 2>&1); then
-  pushed=0
-  unavailable "the push of $branch failed (write access needed): $out"
-fi
+# A transport error (TLS timeout, dropped connection, 5xx) is tried again, HOSTED_CHECK_PUSH_TRIES times
+# with a doubling pause; anything else (a refusal) is an answer. The force push is idempotent.
+push_re='error connecting|Could not resolve|Failed to connect|Connection (timed out|reset|refused|closed)|Operation timed out|TLS|SSL|GnuTLS|RPC failed|remote end hung up|early EOF|unexpected disconnect|HTTP 5[0-9][0-9]|returned error: 5[0-9][0-9]|i/o timeout'
+push_n=1 push_wait=${HOSTED_CHECK_PUSH_WAIT:-5}
+while ! out=$(git push -q --force "$remote" "$sha:refs/heads/$branch" 2>&1); do
+  if [ "$push_n" -ge "${HOSTED_CHECK_PUSH_TRIES:-3}" ] || ! grep -qiE "$push_re" <<<"$out"; then
+    pushed=0
+    unavailable "the push of $branch failed (write access needed): $out"
+  fi
+  note "the push of $branch hit a network error: trying again ($push_n/${HOSTED_CHECK_PUSH_TRIES:-3} done, in ${push_wait}s)"
+  sleep "$push_wait"
+  push_n=$((push_n + 1)) push_wait=$((push_wait * 2))
+done
 
 # gh_ro <gh args>: a read-only gh call retried HOSTED_CHECK_GH_TRIES times, HOSTED_CHECK_GH_WAIT
 # seconds apart, so a flaky network does not end the check. Exhausted core quota is not retried
 # (the poll waits for the reset itself). Prints the output of the first success.
 gh_ro() {
-  local tries=${HOSTED_CHECK_GH_TRIES:-4} i=1 out rl rem
+  local tries=${HOSTED_CHECK_GH_TRIES:-4} i=1 out rl rem wait=${HOSTED_CHECK_GH_WAIT:-15}
   while :; do
     if out=$(gh "$@" 2>/dev/null); then printf '%s\n' "$out"; return 0; fi
     [ "$i" -lt "$tries" ] || return 1
     rl=$(gh api rate_limit --jq '.resources.core.remaining' 2>/dev/null) || rl=
     read -r rem <<<"$rl"
     if [[ "$rem" =~ ^[0-9]+$ ]] && [ "$rem" -le "${HOSTED_CHECK_RATE_FLOOR:-0}" ]; then return 1; fi
-    sleep "${HOSTED_CHECK_GH_WAIT:-15}"
-    i=$((i + 1))
+    sleep "$wait"
+    i=$((i + 1)) wait=$((wait * 2))
   done
 }
 
@@ -208,7 +249,8 @@ before=${before:-0}
 # shellcheck disable=SC2086  # the packages are a word list on purpose
 nshard=$("$here/ready-check-plan.sh" --count $winpkgs) || nshard=6
 shards=[$(seq 0 $((nshard - 1)) | paste -sd, -)]
-gh workflow run hosted-check.yml -R "$repo" --ref "$branch" -f pkgs="$pkgs" -f win_pkgs="$winpkgs" -f e2e="$e2e" -f win_shards="$shards" -f web="$web" >/dev/null ||
+gh workflow run hosted-check.yml -R "$repo" --ref "$branch" -f pkgs="$pkgs" -f win_pkgs="$winpkgs" -f e2e="$e2e" -f win_shards="$shards" \
+  -f usage="$usage_script" -f timeout="${tmin:-30}" -f web="$web" >/dev/null ||
   unavailable "cannot dispatch hosted-check.yml on $branch (is it on the default branch?)"
 
 # 7. Find the run.
@@ -223,7 +265,8 @@ note "run $id on $branch"
 
 # 8. Wait. Back-off: the interval doubles up to poll_max, and the ceiling is elapsed time. The
 # elapsed time is the larger of the wall clock and the sum of the naps (a stubbed sleep in tests).
-timeout=${HOSTED_CHECK_TIMEOUT:-3600}
+# A raised job timeout lifts the default ceiling above it (plus the queue and the polls' slack).
+timeout=${HOSTED_CHECK_TIMEOUT:-$(( ${tmin:-30} * 60 + 600 > 3600 ? ${tmin:-30} * 60 + 600 : 3600 ))}
 last='' fails=0 concl='' jobs='' slept=0 interval=$poll start=$SECONDS
 nap() { sleep "$1"; slept=$((slept + $1)); }
 elapsed() { local e=$((SECONDS - start)); [ "$slept" -le "$e" ] || e=$slept; echo "$e"; }
@@ -273,9 +316,32 @@ if [ "$done_" = 0 ]; then
 fi
 
 # 9. Verdict.
+# The usage script's own lines, whatever the verdict: its [PASS]/[FAIL] results and the exit code the job
+# printed (the log of a green run is not fetched otherwise).
+# Best effort, also for a cancelled run (it never changes the verdict).
+if [ -n "$usage_script" ]; then
+  ulog=$(gh_ro run view "$id" -R "$repo" --log) || ulog=
+  [ -n "$ulog" ] || note "the log of run $id could not be read (gh run view --log failed)"
+  printf '%s\n' "$ulog" | awk -F'\t' '$1 == "usage" { print $3 }' | grep -E '\[(PASS|FAIL)\]|usage: exit [0-9]+' || true
+fi
 case "$concl" in
   success) echo "check: OK (hosted-check run $id)"; exit 0 ;;
-  cancelled) note "run $id was cancelled (a newer check of the same branch supersedes it, or it was cancelled by hand)"; exit 1 ;;
+  cancelled)
+    # A job cancelled by its timeout-minutes ran for that long; a cancel by hand or by a newer
+    # check of the branch ended it sooner. Each cancelled job is compared with its own limit:
+    # check and usage CHECK_TIMEOUT (30), browser 30, a Windows shard 60, the collector 5.
+    # shellcheck disable=SC2016 # $l and $r are jq variables
+    hit=$(gh_ro run view "$id" -R "$repo" --json jobs --jq '[.jobs[]? | select(.conclusion == "cancelled" and (.startedAt // "") != "" and (.completedAt // "") != "")
+      | ((if (.name | startswith("windows (")) then 60 elif .name == "windows" then 5 elif .name == "browser" then 30 else '"${tmin:-30}"' end) as $l
+        | (((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) / 60 | floor) as $r
+        | select($r >= $l - 1) | "\($r) \($l) \(.name)")] | first // ""') || hit=
+    if [ -n "$hit" ]; then
+      read -r ran lim jobname <<<"$hit"
+      note "run $id: timeout (job $jobname stopped at its limit after $ran min of $lim; CHECK_TIMEOUT / make TIMEOUT=<min> raises check and usage, at most 120)"
+    else
+      note "run $id was cancelled (a newer check of the same branch supersedes it, or it was cancelled by hand)"
+    fi
+    exit 1 ;;
   *)
     tail_n=${HOSTED_CHECK_TAIL:-150}
     log=$(gh_ro run view "$id" -R "$repo" --log-failed) || note "the failed log of run $id could not be read (gh run view --log-failed failed)"
@@ -285,7 +351,7 @@ case "$concl" in
     for leg in ${legs[@]+"${legs[@]}"}; do
       name=${leg%%=*} c=${leg#*=}
       case "$c" in success | skipped | '') continue ;; esac
-      case "$name" in check) label=Linux ;; windows) label=Windows ;; browser) label=Browser ;; *) label=$name ;; esac
+      case "$name" in check) label=Linux ;; usage) label=Usage ;; windows) label=Windows ;; browser) label=Browser ;; *) label=$name ;; esac
       red=${red:+$red, }$label
       excerpt=$(printf '%s\n' "$log" | awk -F'\t' -v j="$name" '$1 == j' | tail -n "$tail_n")
       note "--- $label leg ($name): $c"

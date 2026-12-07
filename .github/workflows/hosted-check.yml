@@ -15,6 +15,9 @@ name: hosted-check
 # A third, `browser`, runs when the change touches the frontend or its bundle (the `web` input,
 # scripts/hosted-check.sh): the browser suite without the @video test, the train gate's
 # `web (browser)` leg, which `make check-run` does not run (#2437).
+# A fourth, `usage`, replaces them all when the `usage` input names a script (`make check-hosted
+# USAGE=<script>`): it builds the binary and runs that one script as an e2e scenario, nothing else
+# (#2616). `timeout` raises the job limit of `check` and `usage` (default 30 minutes).
 on:
   workflow_dispatch:
     inputs:
@@ -38,6 +41,14 @@ on:
         description: 'Also run the browser suite (the change touches web/ or internal/webui/)'
         type: boolean
         default: false
+      usage:
+        description: 'A script of the repository to run alone as an e2e scenario (empty: the check legs)'
+        type: string
+        default: ''
+      timeout:
+        description: 'timeout-minutes of the check and usage jobs, 1 to 120 (scripts/hosted-check.sh validates it)'
+        type: string
+        default: '30'
 
 permissions:
   contents: read
@@ -50,9 +61,9 @@ jobs:
   check:
     name: check
     # A dispatch on main by mistake does nothing.
-    if: startsWith(github.ref, 'refs/heads/check/')
+    if: startsWith(github.ref, 'refs/heads/check/') && inputs.usage == ''
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ fromJSON(inputs.timeout || '30') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,6 +90,38 @@ jobs:
             if [[ $w == -* ]]; then bad; fi
           done
           make check-run CHECK_PKGS="$PKGS" ${E2E:+CHECK_E2E=1}
+
+  # One script alone (#2616): `make check-hosted USAGE=<script>`. The script is a scenario in the
+  # shape of test/e2e/scenarios: test/e2e/run.sh builds bin/cartographer and runs it, and the step
+  # prints its exit code on a line of its own for scripts/hosted-check.sh. No token beyond the
+  # read-only one the other jobs hold, no secret.
+  usage:
+    name: usage
+    if: startsWith(github.ref, 'refs/heads/check/') && inputs.usage != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(inputs.timeout || '30') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Configure git for tests
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@local
+          git config --global init.defaultBranch master
+      - name: usage script
+        env:
+          USAGE: ${{ inputs.usage }}
+        run: |
+          # Defence in depth: the script validates too. A relative .sh path of the checkout.
+          [[ $USAGE =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*\.sh$ && /$USAGE/ != */../* ]] || { echo "hosted-check: bad usage script" >&2; exit 2; }
+          rc=0
+          ./test/e2e/run.sh --script "$USAGE" || rc=$?
+          echo "usage: exit $rc"
+          exit "$rc"
 
   # The browser suite of the train gate's `web (browser)` leg (ci.yml), when the change touches the
   # frontend or its bundle: `make e2e-web` builds bin/cartographer and drives it serving its
