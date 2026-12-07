@@ -26,6 +26,13 @@ func TestSearchLargeConceptAnswersInBoundedTime(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// The bound scales with the runner: a search of a small concept, timed
+		// here, is the baseline (a hosted Windows runner measured 12.6s for a
+		// whole run that takes 0.3s on a quiet one, #2657). The failure this
+		// pins took minutes, so the floor stays far above a stalled runner.
+		start := time.Now()
+		searchText(t, s, "manutenzione")
+		bound := max(30*time.Second, 200*time.Since(start))
 		for _, q := range []string{"xxxx", "needle"} {
 			done := make(chan string, 1)
 			go func() { done <- searchText(t, s, q) }()
@@ -35,8 +42,8 @@ func TestSearchLargeConceptAnswersInBoundedTime(t *testing.T) {
 				if q == "needle" && !strings.Contains(out, "big-words") {
 					t.Fatalf("%q: %s", q, out)
 				}
-			case <-time.After(10 * time.Second):
-				t.Fatalf("search %q: no answer in 10s", q)
+			case <-time.After(bound):
+				t.Fatalf("search %q: no answer in %v", q, bound)
 			}
 		}
 	})
