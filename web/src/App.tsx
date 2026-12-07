@@ -66,6 +66,7 @@ import { Activity } from "./components/Activity";
 import { Work } from "./components/Work";
 import { NodeList } from "./components/NodeList";
 import { Health } from "./components/Health";
+import { PanelBoundary } from "./components/ErrorBoundary";
 import { EmptyState, ErrorState, GraphSeed, ShellSkeleton } from "./components/States";
 import { TopBar } from "./components/TopBar";
 import {
@@ -1197,6 +1198,7 @@ export function App() {
           <p className="sr-only" role="status" aria-live="polite">
             {notice}
           </p>
+          <PanelBoundary resetKey={`${view.kb}|${view.panel}`} onClose={() => navigate({ panel: "atlas", artifact: null, hmap: null, ext: null })}>
           {bootError ? (
             <ErrorState error={bootError} onRetry={() => setReloadKey((k) => k + 1)} />
           ) : kbs.length === 0 ? (
@@ -1419,6 +1421,7 @@ export function App() {
               )}
             </div>
           )}
+          </PanelBoundary>
         </main>
 
         {view.panel === "atlas" && !narrow && readingOpen && (

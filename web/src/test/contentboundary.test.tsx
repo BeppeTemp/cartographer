@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ContentBoundary } from "../components/ErrorBoundary";
+import { ContentBoundary, PanelBoundary } from "../components/ErrorBoundary";
 
 function Boom(): never {
   throw new Error("bad content");
@@ -28,5 +28,24 @@ describe("ContentBoundary", () => {
       </div>,
     );
     expect(screen.getByText("fine")).toBeTruthy();
+  });
+});
+
+describe("PanelBoundary", () => {
+  it("a throwing panel leaves the shell up and closes through its action", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const onClose = vi.fn();
+    render(
+      <div>
+        <p>shell</p>
+        <PanelBoundary resetKey="kb|settings" onClose={onClose}>
+          <Boom />
+        </PanelBoundary>
+      </div>,
+    );
+    expect(screen.getByText("shell")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("bad content");
+    screen.getByRole("button", { name: "Close panel" }).click();
+    expect(onClose).toHaveBeenCalled();
   });
 });

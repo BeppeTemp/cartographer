@@ -112,6 +112,41 @@ describe("the Settings panel", () => {
     expect(window.getSelection()?.toString()).toBe(server.textContent);
   });
 
+  it("opens Compass for a report with a folder bound to no KB (kbs null) and no entries", async () => {
+    stubApi({
+      "/settings": () =>
+        json({
+          ...SETTINGS,
+          clients: [
+            {
+              machine: "laptop",
+              version: "v-client",
+              server_url: "http://example.com/mcp",
+              received_at: "2026-10-16T10:00:00Z",
+              yaml: "",
+              providers: [
+                {
+                  name: "claude",
+                  scope: "workspace",
+                  isolation: "workspace",
+                  workspaces: [
+                    { path: "$HOME/none", kbs: null },
+                    { path: "$HOME/work", kbs: ["kb-a"] },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    const tabs = await screen.findByRole("tablist", { name: "Settings of" });
+    await user.click(within(tabs).getByRole("tab", { name: /^Compass/ }));
+    expect(screen.getByRole("heading", { name: "laptop" })).toBeInTheDocument();
+    expect(screen.queryByText("The Atlas UI stopped")).toBeNull();
+  });
+
   it("shows the viewer's own client as its sync reported it, or says it has not reported yet", async () => {
     stubApi({
       "/settings": () =>

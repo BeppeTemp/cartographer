@@ -263,7 +263,8 @@ func (c *Config) WorkspaceBindings(provider string) []WorkspaceBinding {
 	effective := c.effectiveWorkspaces(provider)
 	out := make([]WorkspaceBinding, 0, len(effective))
 	for _, w := range effective {
-		w.KBs = append([]string(nil), w.KBs...)
+		// Empty, never nil: an opt-out folder reports "kbs": [], not null.
+		w.KBs = append([]string{}, w.KBs...)
 		out = append(out, w)
 	}
 	return out

@@ -1,6 +1,7 @@
 package clientconfig
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -630,5 +631,28 @@ func TestOwnKBsExcludesLineage(t *testing.T) {
 	var out WorkspaceBinding
 	if err := yaml.Unmarshal(data, &out); err != nil || !out.NoLineage || !reflect.DeepEqual(out.Exclude, []string{"x"}) || out.Lineage != nil {
 		t.Errorf("round trip = %+v %v", out, err)
+	}
+}
+
+// A folder bound to no KB is reported as "kbs": [], never null: the Atlas
+// reads the list without a guard.
+func TestWorkspaceBindings_EmptyKBsReportAsAnEmptyList(t *testing.T) {
+	ws := t.TempDir()
+	withFakeRemote(t, nil)
+	cfg := &Config{}
+	if err := cfg.BindWorkspace("claude", ws, nil); err != nil {
+		t.Fatal(err)
+	}
+	bindings := cfg.WorkspaceBindings("claude")
+	if len(bindings) != 1 {
+		t.Fatalf("bindings = %+v", bindings)
+	}
+	b := bindings[0]
+	out, err := json.Marshal(ReportWorkspace{Path: b.Path, Remote: b.Remote, KBs: b.KBs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `"kbs":[]`) {
+		t.Errorf("report JSON = %s, want \"kbs\":[]", out)
 	}
 }

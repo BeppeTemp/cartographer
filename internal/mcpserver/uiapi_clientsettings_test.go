@@ -206,3 +206,32 @@ func TestClientSettingsNeverReturnASecretValue(t *testing.T) {
 		t.Errorf("an empty token is shown redacted: %q", y)
 	}
 }
+
+// A client that sends a folder bound to no KB as "kbs": null, or a report
+// without entries, is stored with empty lists: the Atlas reads arrays.
+func TestClientSettingsNormaliseNullListsOnIntake(t *testing.T) {
+	t.Parallel()
+	ts := auth.NewScopedTokenStore([]auth.ScopedToken{{Token: "tok-a", Principal: "user-a", Policy: auth.Policy{Admin: true}}})
+	handler := settingsHandler(t, config.Default(), ts, "docs")
+	postClientSettings(t, handler, "tok-a", map[string]any{
+		"machine": "laptop",
+		"providers": []any{map[string]any{
+			"name": "claude", "scope": "workspace",
+			"workspaces": []any{
+				map[string]any{"path": "$HOME/none", "kbs": nil},
+				map[string]any{"path": "$HOME/one", "kbs": []string{"kb-a"}},
+			},
+		}},
+	})
+	client, _ := onlyClient(t, handler, "tok-a")
+	if entries, ok := client["entries"].([]any); !ok || len(entries) != 0 {
+		t.Errorf("entries = %#v, want []", client["entries"])
+	}
+	ws := client["providers"].([]any)[0].(map[string]any)["workspaces"].([]any)
+	if got := ws[0].(map[string]any)["kbs"]; got == nil {
+		t.Errorf("kbs of the opt-out folder = null, want []")
+	}
+	if got := ws[1].(map[string]any)["kbs"].([]any); len(got) != 1 || got[0] != "kb-a" {
+		t.Errorf("kbs of the bound folder = %v", got)
+	}
+}
