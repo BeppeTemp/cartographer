@@ -30,8 +30,17 @@ func ApprovalReason(a contract.Artifact, files []contract.ArtifactFile) string {
 			return "ships an executable file"
 		}
 	}
+	for _, f := range files {
+		if a.Kind == "agent" && !FrontmatterDeclaresCommands(f.Content) && AgentDeclaresProviders(f.Content) {
+			return ProvidersReason
+		}
+	}
 	return "declares hooks or MCP servers"
 }
+
+// ProvidersReason is why an agent that declares no hook or MCP server still
+// waits for an approval.
+const ProvidersReason = "carries a providers: block, copied into the client's native file"
 
 // InstalledBeforeApprovals reports whether a pre-D1141 client already installed
 // a as the KB serves it now (D1166): a hook, skill or agent that needs approval,

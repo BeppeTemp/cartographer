@@ -412,7 +412,7 @@ func printApprovalFiles(w io.Writer, a contract.Artifact, files []contract.Artif
 		fmt.Fprintf(w, "  %s  %d bytes%s\n", escapeControl(f.Path), len(f.Content), mark)
 	}
 	for _, f := range files {
-		if !(all || f.Executable || (a.Kind == "hook" && f.Path == "hook.json") || provisioning.FrontmatterDeclaresCommands(f.Content)) {
+		if !(all || f.Executable || (a.Kind == "hook" && f.Path == "hook.json") || (a.Kind == "agent" && provisioning.AgentFrontmatterGated(f.Content)) || provisioning.FrontmatterDeclaresCommands(f.Content)) {
 			continue
 		}
 		lines := strings.Split(strings.TrimRight(string(f.Content), "\n"), "\n")

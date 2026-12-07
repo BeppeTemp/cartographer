@@ -1222,7 +1222,8 @@ func markNeedsNetwork(out []statusArtifact, artifacts []contract.Artifact) {
 }
 
 // heldAgentReason is why the approval gate holds an agent whose frontmatter it
-// cannot parse (FrontmatterDeclaresCommands fails closed), or "" for any other
+// cannot parse (FrontmatterDeclaresCommands fails closed) or that only carries
+// a providers: block, or "" for any other
 // artifact. It is derived from the files the client already pulled, so nothing
 // of it travels on the wire.
 func heldAgentReason(a contract.Artifact) string {
@@ -1232,6 +1233,9 @@ func heldAgentReason(a contract.Artifact) string {
 	for _, f := range a.Files {
 		if err := contract.ValidateFrontmatterYAML(f.Content); err != nil {
 			return fmt.Sprintf("its frontmatter is not valid YAML (%v), so the approval gate cannot tell what it declares", err)
+		}
+		if !provisioning.FrontmatterDeclaresCommands(f.Content) && provisioning.AgentDeclaresProviders(f.Content) {
+			return provisioning.ProvidersReason
 		}
 	}
 	return ""

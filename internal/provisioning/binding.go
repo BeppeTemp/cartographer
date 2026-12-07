@@ -44,10 +44,12 @@ func filesGated(a contract.Artifact, files []contract.ArtifactFile) bool {
 		if f.Executable {
 			return true
 		}
-		if (a.Kind == "skill" && strings.EqualFold(path.Clean(filepath.ToSlash(f.Path)), "SKILL.md")) || a.Kind == "agent" {
-			if FrontmatterDeclaresCommands(f.Content) {
-				return true
-			}
+		if a.Kind == "skill" && strings.EqualFold(path.Clean(filepath.ToSlash(f.Path)), "SKILL.md") && FrontmatterDeclaresCommands(f.Content) {
+			return true
+		}
+		// A skill's `providers` is never emitted; an agent's is, so it is gated.
+		if a.Kind == "agent" && AgentFrontmatterGated(f.Content) {
+			return true
 		}
 	}
 	return false

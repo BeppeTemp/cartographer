@@ -1734,7 +1734,7 @@ Every MCP descriptor a KB ships, **signed or not**, needs a separate, local appr
 receives the agent's data, a signature proves only which server a descriptor came from, and since D906 any
 `rw` token on the KB can write a descriptor Meridian then signs. A KB hook, any KB artifact that ships
 a file with the execute bit, and a skill or agent whose frontmatter declares `hooks` or MCP servers (also in a
-`providers:` block) need the same approval because they run on this machine (D1141), signed or not. Nothing else Compass installs
+`providers:` block, and any non-empty `providers:` value) need the same approval because they run on this machine (D1141), signed or not. Nothing else Compass installs
 waits for a decision (`sync` has no `trust` setting and no `--auto-trust`; the one explicit trust write is `workspace bind codex … --trust` for Codex project trust, D1074), and bundled artifacts never do.
 Inspect and record the current content with `cartographer approve <kind> <name> --kb <kb> --yes`
 (`kind` is `mcp`, `hook`, `skill` or `agent`; interactive terminals default to no confirmation; for a
