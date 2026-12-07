@@ -108,3 +108,25 @@ func TestParse_AHugeOrOddIndentFallsBackToTwoSpaces(t *testing.T) {
 		t.Errorf("a 16-space indent is kept: %q", got)
 	}
 }
+
+// A file saved by a Windows editor starts with a UTF-8 BOM: it parses, and the
+// BOM is written back.
+func TestParse_AUTF8BOMIsKeptNotRefused(t *testing.T) {
+	in := "\xEF\xBB\xBF{\n  \"a\": 1\n}\n"
+	got := roundTrip(t, in, func(m map[string]interface{}) { m["b"] = "x" })
+	if want := "\xEF\xBB\xBF{\n  \"a\": 1,\n  \"b\": \"x\"\n}\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestStripBOM(t *testing.T) {
+	if got, had := StripBOM([]byte("\xEF\xBB\xBF{}")); string(got) != "{}" || !had {
+		t.Errorf("got %q, %v", got, had)
+	}
+	if got, had := StripBOM([]byte("{}")); string(got) != "{}" || had {
+		t.Errorf("got %q, %v", got, had)
+	}
+	if got := string(WithBOM([]byte("{}"), true)); got != "\xEF\xBB\xBF{}" {
+		t.Errorf("got %q", got)
+	}
+}

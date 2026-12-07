@@ -1120,3 +1120,30 @@ func bindWorkspaceInConfig(t *testing.T, dir, provider, ws string) {
 		t.Fatal(err)
 	}
 }
+
+// A config file that is not JSON keeps its provider connected, and the closing
+// line says to fix it or move it aside: no symlink is involved, so no symlink
+// advice (and never "delete").
+func TestCmdDisconnect_AnUnparsableConfigIsNotToldAsASymlink(t *testing.T) {
+	dir := setupDisconnectFixture(t, "claude", "opencode")
+	setHome(t, dir)
+	broken := openCodeConfig(t, dir)
+	if err := os.WriteFile(broken, []byte(`{"mcp": {`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var code int
+	errOut := withStderr(t, func() { withStdout(t, func() { code = cmdDisconnect([]string{"opencode"}) }) })
+	if code != 1 {
+		t.Fatalf("disconnect = %d, want 1", code)
+	}
+	for _, want := range []string{"kept connected because a config file is not valid JSON or TOML", broken, "move it aside"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errOut)
+		}
+	}
+	for _, bad := range []string{"symlink", "allow_symlinks"} {
+		if strings.Contains(errOut, bad) {
+			t.Errorf("stderr mentions %q:\n%s", bad, errOut)
+		}
+	}
+}

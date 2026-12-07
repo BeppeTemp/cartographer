@@ -68,7 +68,7 @@ func TestBare_UnreadableConfigIsReportedNotFatal(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := runBareOut(t)
-	if !strings.Contains(out, "client config cannot be read (fix or remove") {
+	if !strings.Contains(out, "client config cannot be read (fix it, or move") {
 		t.Errorf("output = %q", out)
 	}
 	requireUsageLast(t, out)

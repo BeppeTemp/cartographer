@@ -259,7 +259,7 @@ func prepareRealign(dir string, data []byte) ([]byte, []settingschema.Change, er
 			if cfg.machineBroken != nil {
 				// Never drop the old keys while the file that should hold their
 				// values cannot be read: they are all that is left of them.
-				return data, nil, fmt.Errorf("the machine file is unreadable (%v): not moving the approvals, fix or remove it first", cfg.machineBroken)
+				return data, nil, fmt.Errorf("the machine file is unreadable (%v): not moving the approvals, fix it, or move it aside, first", cfg.machineBroken)
 			}
 			movedMachine, err := writeMachineChanged(dir, cfg)
 			if err != nil {

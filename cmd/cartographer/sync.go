@@ -224,10 +224,13 @@ func syncRefusedExit(w io.Writer, res syncResult) int {
 	links := map[string][]string{}
 	markers := map[string][]string{}
 	invalid := map[string][]string{}
+	unusable := map[string][]string{}
 	invalidParts := invalidKinds(res.Applied)
 	for p, parts := range res.Refused {
 		for _, part := range parts {
 			switch {
+			case part == partUnusableConfig:
+				unusable[p] = append(unusable[p], part)
 			case part == partMCPEntry && slices.Contains(res.CorruptMCP, p):
 				markers[p] = append(markers[p], part)
 			case slices.Contains(invalidParts[p], part):
@@ -239,6 +242,9 @@ func syncRefusedExit(w io.Writer, res syncResult) int {
 	}
 	if len(links) > 0 {
 		fmt.Fprintf(w, "Error: sync refused to write: %s (replace the link, or list it under providers.<client>.allow_symlinks)\n", notWired(slices.Sorted(maps.Keys(links)), links))
+	}
+	for _, p := range slices.Sorted(maps.Keys(unusable)) {
+		fmt.Fprintf(w, "Error: sync refused to write: %s (the config file %s is not valid JSON or TOML: fix it, or move it aside so that the next sync writes a new one; it is never deleted for you)\n", p, res.UnusableConfig[p])
 	}
 	if len(markers) > 0 {
 		fmt.Fprintf(w, "Error: sync refused to write: %s (fix the markers by hand: `cartographer doctor` lists the file)\n", notWired(slices.Sorted(maps.Keys(markers)), markers))
@@ -334,6 +340,9 @@ type syncResult struct {
 	// CorruptMCP are the providers whose MCP entry was refused for a corrupted
 	// marker block, not a symlink: the final line gives them another hint (#2422).
 	CorruptMCP []string
+	// UnusableConfig is, per provider, the config file refused as not valid JSON
+	// or TOML (never a link): the final line names it.
+	UnusableConfig map[string]string
 	// Unreadable are the bound workspaces this run skipped because their
 	// directory cannot be listed (#2135), sorted: every other projection was
 	// applied, and the sync exits 3.
@@ -587,6 +596,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	}
 
 	var refusedMCP, corruptMCP []string
+	var unusableMCP map[string]string
 	if healthErr == nil {
 		// removeMCPEntries is fed the UNION of every known KB, never a
 		// provider's filtered binding (D170): managedEntryNames derives the
@@ -611,7 +621,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		}
 		authorWarnings := setEntryAuthors(cfg, entriesByProvider, globalIdentFn)
 		var warnings []string
-		_, warnings, refusedMCP, corruptMCP, err = applyMCPEntriesRefusals(entriesByProvider, targets, dir, claudeDirs, cfg.Auth, cfg.TokenEnv(), opts.DryRun)
+		_, warnings, refusedMCP, corruptMCP, unusableMCP, err = applyMCPEntriesRefusals(entriesByProvider, targets, dir, claudeDirs, cfg.Auth, cfg.TokenEnv(), opts.DryRun)
 		if err != nil {
 			return syncResult{}, err
 		}
@@ -769,16 +779,16 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		}
 		firePluginEvent(cfg, eventSyncAfter, eventFields(eventSyncAfter, targets, lockedBefore, results, errs), errw)
 	}
-	refused := skippedParts(refusedMCP, nil, results)
+	refused := markUnusable(skippedParts(refusedMCP, nil, results), unusableMCP)
 	for p, parts := range refused {
 		if len(parts) == 0 {
 			delete(refused, p)
 		}
 	}
 	if len(pullFailures) > 0 || len(providerFailures) > 0 {
-		return syncResult{Revision: commonRevision(results, targets), Applied: results, Refused: refused, CorruptMCP: corruptMCP, Unreadable: unreadable, PruneDenied: slices.Sorted(slices.Values(pruneDenied)), WriteDenied: denialLines(writeDenied)}, partialSyncError{Failures: pullFailures, Skipped: skipped, Providers: providerFailures}
+		return syncResult{Revision: commonRevision(results, targets), Applied: results, Refused: refused, CorruptMCP: corruptMCP, UnusableConfig: unusableMCP, Unreadable: unreadable, PruneDenied: slices.Sorted(slices.Values(pruneDenied)), WriteDenied: denialLines(writeDenied)}, partialSyncError{Failures: pullFailures, Skipped: skipped, Providers: providerFailures}
 	}
-	return syncResult{Revision: commonRevision(results, targets), Applied: results, Refused: refused, CorruptMCP: corruptMCP, Unreadable: unreadable, PruneDenied: slices.Sorted(slices.Values(pruneDenied)), WriteDenied: denialLines(writeDenied)}, nil
+	return syncResult{Revision: commonRevision(results, targets), Applied: results, Refused: refused, CorruptMCP: corruptMCP, UnusableConfig: unusableMCP, Unreadable: unreadable, PruneDenied: slices.Sorted(slices.Values(pruneDenied)), WriteDenied: denialLines(writeDenied)}, nil
 }
 
 // partialSyncError reports a sync that went ahead without some KBs (#350):

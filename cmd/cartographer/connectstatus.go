@@ -28,14 +28,31 @@ var connectNotWired []string
 // setup's closing line gives the symlink hint only then.
 var connectLinkRefused bool
 
+// connectUnusableConfig is set when a provider's config file was refused as not
+// valid JSON or TOML: setup's closing line gives that fix, not the symlink one.
+var connectUnusableConfig bool
+
 // The parts of a provider's wiring that connect names when the guard refused
 // them. partMCPEntry is the one without which the agent cannot reach
 // Cartographer at all.
 const (
 	partMCPEntry      = "MCP entry"
 	partBootstrapHook = "bootstrap hook"
-	partFindingsHook  = "write-findings hook"
+	// partUnusableConfig stands in for partMCPEntry when the provider's config
+	// file is not valid JSON or TOML: it is no symlink, so it gets no symlink hint.
+	partUnusableConfig = "client config"
+	partFindingsHook   = "write-findings hook"
 )
+
+// markUnusable replaces, for the providers whose config file was refused as
+// unusable (applyMCPEntriesRefusals), the MCP entry part by partUnusableConfig.
+func markUnusable(skipped map[string][]string, unusable map[string]string) map[string][]string {
+	for p := range unusable {
+		skipped[p] = slices.DeleteFunc(skipped[p], func(s string) bool { return s == partMCPEntry })
+		skipped[p] = appendUnique(skipped[p], partUnusableConfig)
+	}
+	return skipped
+}
 
 // skippedParts returns, per provider, what this run refused to write (#1693):
 // the MCP entry, the hooks, and the kinds of artifact that came back in
@@ -125,6 +142,13 @@ func providerStatusLine(p string, skipped, invalid []string) (string, bool) {
 		refusedClause = fmt.Sprintf("%s: refused artifact, the KB holds one this client refuses: the warning above names it and the fix", strings.Join(invalid, ", "))
 	}
 	switch {
+	case slices.Contains(skipped, partUnusableConfig):
+		line := fmt.Sprintf("not connected: %s (its config file is not valid JSON or TOML: the warning above names it; fix it, or move it aside, then run sync)", p)
+		// Parts refused for a symlink in the same run are named too.
+		if other := slices.DeleteFunc(slices.Clone(link), func(s string) bool { return s == partUnusableConfig }); len(other) > 0 {
+			line += fmt.Sprintf("; %s skipped: destination is a symlink%s", strings.Join(other, ", "), symlinkHint(p))
+		}
+		return line, false
 	case slices.Contains(skipped, partMCPEntry):
 		line := fmt.Sprintf("not connected: %s (%s skipped: destination is a symlink)%s", p, strings.Join(link, ", "), symlinkHint(p))
 		if refusedClause != "" {
@@ -149,7 +173,9 @@ func printProviderStatuses(w io.Writer, providers []string, skipped map[string][
 	for _, p := range providers {
 		line, ok := providerStatusLine(p, skipped[p], invalid[p])
 		for _, part := range skipped[p] {
-			if !slices.Contains(invalid[p], part) {
+			if part == partUnusableConfig {
+				connectUnusableConfig = true
+			} else if !slices.Contains(invalid[p], part) {
 				connectLinkRefused = true
 			}
 		}

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func strayTemps(t *testing.T, dir string) []string {
@@ -115,5 +116,35 @@ func TestWriteFileAtomicNoFollow_RefusesALink(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(target); string(got) != "keep" {
 		t.Errorf("target changed: %q", got)
+	}
+}
+
+func TestWriteFileAtomicNoFollow_RemovesStaleTempsOnly(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	stale := filepath.Join(dir, ".settings.json.cartographer-tmp-111")
+	fresh := filepath.Join(dir, ".settings.json.cartographer-tmp-222")
+	other := filepath.Join(dir, ".other.json.cartographer-tmp-333")
+	old := time.Now().Add(-2 * time.Hour)
+	for _, p := range []string{stale, fresh, other} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{stale, other} {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := WriteFileAtomicNoFollow(dir, path, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("the hour-old temp of this file must go: %v", err)
+	}
+	for _, p := range []string{fresh, other} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s must stay (a write in progress, or another file's): %v", p, err)
+		}
 	}
 }

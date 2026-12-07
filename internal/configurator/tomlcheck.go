@@ -9,7 +9,7 @@ import (
 // header that does not close, a line that is neither a header, a `key = value`
 // pair nor a comment, a string or an array that never ends. It is the check
 // the JSON providers get from their parser (existing file is not valid JSON:
-// fix or delete it), for config.toml, which is edited as text and never parsed
+// fix it or move it aside), for config.toml, which is edited as text and never parsed
 // (D58) and which Cartographer therefore would otherwise append a block to
 // without noticing that Codex cannot read the file (#2195).
 //

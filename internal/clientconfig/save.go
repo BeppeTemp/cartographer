@@ -65,7 +65,7 @@ func buildDocument(existing []byte, y *yamlConfig, extra map[string]interface{},
 	if len(existing) > 0 {
 		if err := yaml.Unmarshal(existing, &doc); err != nil {
 			// Never replaced: the file holds pins, identities and approvals no
-			// default can rebuild (D1514). The operator fixes or removes it.
+			// default can rebuild (D1514). The operator fixes it or moves it aside.
 			return nil, fmt.Errorf("%w: the file does not parse, not replacing it: %v", ErrUnparsable, err)
 		}
 	}

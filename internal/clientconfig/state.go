@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/BeppeTemp/cartographer/internal/safewrite"
 )
 
 // StateFileName is the machine-written cache next to .cartographer.yaml (D747),
@@ -150,6 +152,7 @@ func writeAtomicMode(dir, name string, data []byte, newMode os.FileMode, private
 			mode = 0o600
 		}
 	}
+	safewrite.RemoveStaleTemps(filepath.Dir(path), name+".tmp-")
 	tmp, err := os.CreateTemp(filepath.Dir(path), name+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("clientconfig: create temp: %w", err)

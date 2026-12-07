@@ -347,7 +347,7 @@ func checkClientConfig(dir string, cfg *clientconfig.Config, loadErr error, only
 		return []doctorFinding{{
 			Check: "client-config", Severity: doctorError, Path: path,
 			Message: "the client configuration cannot be read: " + loadErr.Error(),
-			Fix:     "fix or remove " + path,
+			Fix:     "fix it, or move " + path + " aside (it is never deleted for you)",
 		}}
 	}
 	if loadErr != nil {

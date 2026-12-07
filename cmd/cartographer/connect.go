@@ -993,7 +993,7 @@ func loadConfigForWrite(dir string) (*clientconfig.Config, error) {
 	if errors.As(err, &cae) {
 		return nil, fmt.Errorf("%s, nothing was changed (the client config %s was not touched): %w", caFileProblem(cae), clientconfig.Path(dir), err)
 	}
-	return nil, fmt.Errorf("the client config cannot be read, nothing was changed (fix or remove %s): %w", clientconfig.Path(dir), err)
+	return nil, fmt.Errorf("the client config cannot be read, nothing was changed (fix it, or move %s aside; it is never deleted for you): %w", clientconfig.Path(dir), err)
 }
 
 // caFileProblem words an unusable CA file: which file, where the path was set,
@@ -1504,7 +1504,7 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 		return connectResult{}, partial(err)
 	}
 	authorWarnings := setEntryAuthors(existing, entriesByProvider, globalIdentFn)
-	configsWritten, configWarnings, refusedMCP, _, err := applyMCPEntriesRefusals(entriesByProvider, opts.Providers, opts.Dir, claudeDirs, opts.Auth, opts.tokenEnvName(), opts.DryRun)
+	configsWritten, configWarnings, refusedMCP, _, unusableMCP, err := applyMCPEntriesRefusals(entriesByProvider, opts.Providers, opts.Dir, claudeDirs, opts.Auth, opts.tokenEnvName(), opts.DryRun)
 	if err != nil {
 		return connectResult{}, partial(err)
 	}
@@ -1593,7 +1593,7 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 		// What the server left out of its catalogue (#1775), once per run.
 		res.Warnings = appendUnique(res.Warnings, manifestIssues(manifests)...)
 	}
-	res.Skipped = skippedParts(refusedMCP, hookRefused, res.Applied)
+	res.Skipped = markUnusable(skippedParts(refusedMCP, hookRefused, res.Applied), unusableMCP)
 
 	// 3. Persist .cartographer.yaml (again: it was saved before the first write).
 	if err := persist(false); err != nil {

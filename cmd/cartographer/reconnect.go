@@ -71,8 +71,8 @@ func cmdReconnect(args []string) int {
 		code = printConnectResult(dir, res.ConnectOptions.Providers, res.ConnectOptions, *res.Connected)
 	}
 	if res.Disconnected != nil {
-		if kept := res.Disconnected.keptConnected(); len(kept) > 0 {
-			fmt.Fprintf(os.Stderr, "Error: kept connected because a destination is a symlink, not rebuilt: %s (replace the link with a regular file or directory, or list it under providers.<provider>.allow_symlinks with cartographer client symlinks <provider> --add <link>, then run reconnect again)\n", strings.Join(kept, ", "))
+		if len(res.Disconnected.keptConnected()) > 0 {
+			fmt.Fprintln(os.Stderr, res.Disconnected.keptConnectedMessage("reconnect", true))
 			return 1
 		}
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/execbit"
+	"github.com/BeppeTemp/cartographer/internal/jsonorder"
 	"github.com/BeppeTemp/cartographer/internal/safewrite"
 )
 
@@ -93,7 +94,8 @@ func bridgeCommandOnDisk(d configurator.Descriptor, data []byte, name, provider 
 		}
 	} else {
 		var existing map[string]any
-		if json.Unmarshal(data, &existing) != nil {
+		body, _ := jsonorder.StripBOM(data)
+		if json.Unmarshal(body, &existing) != nil {
 			return "", false
 		}
 		entry, _ := configurator.MCPServerEntry(existing, d.Provider, name)

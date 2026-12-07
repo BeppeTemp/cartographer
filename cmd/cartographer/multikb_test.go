@@ -1445,3 +1445,40 @@ func TestOpenCodeMajorFor_ProbesOnlyForOpenCodeShape(t *testing.T) {
 		t.Fatalf("opencode: got %d with %d probe calls, want 2 and one", got, calls)
 	}
 }
+
+// One client config that is not JSON refuses its provider alone: the others are
+// still written, sync exits 3, and the advice never says to delete the file.
+func TestCmdSync_AnUnparsableProviderConfigDoesNotStopTheOtherProviders(t *testing.T) {
+	srv := multiKBServer(t, `{"status":"ok","kbs":[{"name":"alpha"}]}`)
+	defer srv.Close()
+	dir := t.TempDir()
+	setHome(t, dir)
+	cfg := &clientconfig.Config{ServerURL: srv.URL + "/mcp", ServerName: "wiki", Token: "${TOKEN}", Agents: []string{"opencode", "claude"}, KnownKBs: []string{"alpha"}}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	const broken = `{"mcp": {`
+	if err := os.WriteFile(openCodeConfig(t, dir), []byte(broken), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var code int
+	errOut := withStderr(t, func() { withStdout(t, func() { code = cmdSync(nil) }) })
+	if code != exitPartiallyConnected {
+		t.Fatalf("sync = %d, want 3 and the other providers still written", code)
+	}
+	for _, want := range []string{"sync refused to write: opencode", openCodeConfig(t, dir), "move it aside"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errOut)
+		}
+	}
+	if strings.Contains(errOut, "allow_symlinks") {
+		t.Errorf("an unparsable file got the symlink hint:\n%s", errOut)
+	}
+	if b, _ := os.ReadFile(openCodeConfig(t, dir)); string(b) != broken {
+		t.Errorf("the broken file changed: %s", b)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".claude.json"))
+	if err != nil || !strings.Contains(string(data), srv.URL) {
+		t.Fatalf("claude entries = %s, err=%v", data, err)
+	}
+}

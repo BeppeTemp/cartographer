@@ -91,7 +91,7 @@ func TestApplyCodex_InvalidTOMLIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = configurator.Apply([]*configurator.EmitResult{r}, dir, false)
-	if err == nil || !strings.Contains(err.Error(), "not valid TOML") || !strings.Contains(err.Error(), "fix or delete it") {
+	if err == nil || !strings.Contains(err.Error(), "not valid TOML") || !strings.Contains(err.Error(), "move it aside") {
 		t.Fatalf("want a not-valid-TOML refusal, got %v", err)
 	}
 	if got, _ := os.ReadFile(path); string(got) != body {
