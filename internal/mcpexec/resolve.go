@@ -414,7 +414,7 @@ func (r *resolver) expand(ctx context.Context, v string) (string, error) {
 
 func environValue(env []string, name string) (string, bool) {
 	for i := len(env) - 1; i >= 0; i-- {
-		if k, v, ok := strings.Cut(env[i], "="); ok && k == name {
+		if k, v, ok := strings.Cut(env[i], "="); ok && sameEnvKey(k, name) {
 			return v, true
 		}
 	}

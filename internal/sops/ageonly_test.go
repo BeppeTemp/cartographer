@@ -152,3 +152,17 @@ func TestDecryptGivesSopsTheCheckedBytes(t *testing.T) {
 		t.Errorf("argv = %s", b)
 	}
 }
+
+// Set reads the file with the same cap as Decrypt: an oversized file is refused
+// before sops runs.
+func TestSetRefusesAnOversizedFile(t *testing.T) {
+	root := writeSecret(t, "k: ENC[x]\n# "+strings.Repeat("x", maxDeclaredFileSize)+"\n")
+	log := recordingSOPS(t, "k: v\n", "k: ENC[y]\nsops: {}\n", 0)
+	err := Set(root, "secrets/a.sops.yaml", "/k", "v")
+	if err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("Set err = %v, want a too-large refusal", err)
+	}
+	if _, statErr := os.Stat(log); statErr == nil {
+		t.Fatal("sops was invoked")
+	}
+}

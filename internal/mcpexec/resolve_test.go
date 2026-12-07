@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -315,5 +316,18 @@ func TestLaunchPiecesAreTheBareSubstitutions(t *testing.T) {
 	got := strings.Join(l.Pieces(), ",")
 	if !strings.Contains(got, planted) || !strings.Contains(got, "hv") || strings.Contains(got, "Bearer") {
 		t.Errorf("Pieces = %q, want the bare secret and the bare variable value", got)
+	}
+}
+
+// environValue matches names the way the OS does, as sameEnvKey does: `${Path}`
+// finds PATH on Windows, and stays exact elsewhere.
+func TestEnvironValueFollowsTheOSCaseRule(t *testing.T) {
+	env := []string{"PATH=/bin"}
+	_, ok := environValue(env, "Path")
+	if want := runtime.GOOS == "windows"; ok != want {
+		t.Fatalf("environValue(Path) found = %v, want %v on %s", ok, want, runtime.GOOS)
+	}
+	if v, ok := environValue(env, "PATH"); !ok || v != "/bin" {
+		t.Fatalf("environValue(PATH) = %q, %v", v, ok)
 	}
 }

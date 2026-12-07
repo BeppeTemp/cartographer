@@ -558,7 +558,7 @@ func toolSecretsInit(k *kb.KB) Tool {
 		if err := json.Unmarshal(args, &p); err != nil {
 			return errorResult("invalid params: " + err.Error()), nil
 		}
-		if pr := auth.PrincipalFromContext(ctx); pr.ID != "" && !pr.Policy.Admin {
+		if pr := auth.PrincipalFromContext(ctx); !pr.Policy.Admin {
 			return errorResult("secrets_init: choosing who may decrypt the KB is an administrator action"), nil
 		}
 		state, previous, err := sops.InitRule(k.Root, strings.TrimSpace(p.Recipient), p.Force)

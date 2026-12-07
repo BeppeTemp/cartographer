@@ -222,7 +222,8 @@ func (p Policy) WithholdsSecrets(kbName string) bool {
 }
 
 // SecretsVisible reports whether a policy may see a KB's secret files in the
-// Atlas (names and pointers, no value): an unselected rule of any mode that
+// Atlas (names, pointers and the ciphertext, which the browser decrypts; never
+// a plaintext value): an unselected rule of any mode that
 // does not carry NoSecrets.
 func (p Policy) SecretsVisible(kbName string) bool {
 	if p.Admin {
@@ -272,8 +273,9 @@ type TokenStore struct {
 	snap atomic.Pointer[tokenSnapshot]
 	// now is the clock expiry is judged by; tests inject theirs.
 	now func() time.Time
-	// expiredLogged remembers the ids already reported as expired, so a client
-	// retrying with a dead token does not flood the log (once per token).
+	// expiredLogged remembers the (id, expiry) pairs already reported as
+	// expired, so a client retrying with a dead token does not flood the log
+	// (once per token); a renewed token has a new expiry and logs again.
 	expiredLogged sync.Map
 	// required is set by RequireAuth for a deployment that configured
 	// authentication: such a store enforces even when empty (D179).
@@ -286,6 +288,12 @@ type tokenSnapshot struct {
 	hashes map[string]tokenEntry
 	// proxy is the trusted-proxy identity in force; nil: the feature is off.
 	proxy *ProxyConfig
+}
+
+// expiredKey identifies one expiry of one principal's token.
+type expiredKey struct {
+	id string
+	at time.Time
 }
 
 // tokenEntry is what the store keeps per hash: the principal and when its
@@ -497,7 +505,7 @@ func (ts *TokenStore) lookupEntry(token string) (tokenEntry, lookupStatus) {
 		return tokenEntry{}, lookupUnknown
 	}
 	if !e.expiresAt.IsZero() && !ts.now().Before(e.expiresAt) {
-		if _, seen := ts.expiredLogged.LoadOrStore(e.principal.ID, true); !seen {
+		if _, seen := ts.expiredLogged.LoadOrStore(expiredKey{e.principal.ID, e.expiresAt}, true); !seen {
 			log.Printf("auth: token %q expired at %s, refused", e.principal.ID, e.expiresAt.UTC().Format(time.RFC3339))
 		}
 		return tokenEntry{}, lookupExpired
