@@ -54,6 +54,11 @@
 # with the slug and `AFTER=<slug>`: the lander picks the queue in order, and the second of two
 # changes that conflict does not apply. The change is queued all the same.
 #
+# A change whose web/ sources do not hash to internal/webui/dist/provenance.json is refused, naming
+# `make web` (the check TestBundleMatchesSource runs, cheap: no Node). A slug the open train PR
+# carries (a `Lander-Slug:` trailer of its commits) is refused too: queued again while its train
+# gates, the lander would reject it as a conflict with itself; queue it once the train landed.
+#
 # REVIEW=<tier> below the tier the triage computes for this change is refused, as the lander would refuse it.
 #
 # A contributor does not queue: they open a PR, and CI tests it.
@@ -88,6 +93,22 @@ esac
 git remote get-url upstream >/dev/null 2>&1 && die "the lander works on the upstream repository itself: origin must be it, not a fork"
 
 git fetch -q --no-tags origin main "+refs/heads/ready/*:refs/remotes/origin/ready/*" || die "cannot fetch origin"
+# The bundle of a change that touches web/ is the one its sources build (a tree without the Atlas sources has none to check).
+if [ -f internal/webui/gen/main.go ] && [ -d web ]; then
+  go run ./internal/webui/gen --check web internal/webui/dist || die "internal/webui/dist does not match the web/ sources: run make web, commit internal/webui/dist, then make ready again"
+fi
+# A slug the lander has in an open train: its commits carry `Lander-Slug`. A list GitHub did not
+# answer is a warning, not a refusal (the lander still rejects the change it cannot apply).
+if trains=$(gh pr list -R "$repo" --state open --limit 1000 --json headRefName --jq '.[] | select(.headRefName | startswith("train/")) | .headRefName' 2>/dev/null); then
+  for tb in $trains; do
+    git fetch -q --no-tags origin "+refs/heads/$tb:refs/remotes/origin/$tb" 2>/dev/null || continue
+    slugs=$(git log --format='%(trailers:key=Lander-Slug,valueonly)' "origin/main..origin/$tb")
+    ! grep -qxF "$slug" <<<"$slugs" ||
+      die "$slug is in the open train $tb: wait until it has landed (make land-status), then make ready again"
+  done
+else
+  echo "ready: warning: GitHub did not list the open trains: a slug in a train being gated is not checked" >&2
+fi
 [ -z "${AFTER:-}" ] || [[ "$AFTER" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "AFTER must be a slug of lowercase letters, digits and dashes: $AFTER"
 base=$(git merge-base origin/main HEAD) parent=$base
 if [ -n "${AFTER:-}" ] && after=$(git rev-parse -q --verify "refs/remotes/origin/ready/$AFTER^{commit}"); then

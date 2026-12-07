@@ -444,3 +444,23 @@ func TestSourceHashIgnoresUntrackedFilesInARepository(t *testing.T) {
 		t.Fatalf("untracked files moved the source hash (%d files)", files)
 	}
 }
+
+func TestCheckProvenance(t *testing.T) {
+	if err := CheckProvenance(sourceDir, "dist"); err != nil {
+		if _, serr := os.Stat(sourceDir); serr != nil {
+			t.Skip("frontend sources are not present in this tree")
+		}
+		t.Fatalf("the committed bundle is stale for CheckProvenance: %v", err)
+	}
+	// A manifest of other sources is stale; a missing one is an error too.
+	bundle := t.TempDir()
+	if err := CheckProvenance(sourceDir, bundle); err == nil {
+		t.Error("a bundle without provenance.json must fail")
+	}
+	if err := os.WriteFile(filepath.Join(bundle, ProvenanceFile), []byte(`{"source_hash":"0000000000000000","files":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckProvenance(sourceDir, bundle); err == nil || !strings.Contains(err.Error(), "stale") {
+		t.Errorf("a manifest of other sources must be reported stale, got %v", err)
+	}
+}
