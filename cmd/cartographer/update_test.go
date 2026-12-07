@@ -662,3 +662,19 @@ func TestEnsureBootstrap_CorruptedCodexHookBlockIsAWarning(t *testing.T) {
 		t.Errorf("the other provider must still get its hook: %v", statErr)
 	}
 }
+
+func TestUpdateCheckSaysWhenTheRefreshFailed(t *testing.T) {
+	stubUpdate(t, updatecheck.Result{}, updatecheck.ChannelHomebrew, true)
+	stale := updatecheck.Result{Current: "v0.17.0", Latest: "v0.17.0", CheckedAt: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)}
+	updateCheckFn = func(context.Context, updatecheck.Options) (updatecheck.Result, error) {
+		return stale, errors.New("release list: HTTP 403")
+	}
+	out := withStdout(t, func() { cmdUpdate([]string{"check"}) })
+	if !strings.Contains(out, "(up to date) (cached 2026-09-01; refresh failed: release list: HTTP 403)") {
+		t.Fatalf("table: %q", out)
+	}
+	out = withStdout(t, func() { cmdUpdate([]string{"check", "--output", "json"}) })
+	if !strings.Contains(out, `"error":"release list: HTTP 403"`) {
+		t.Fatalf("json: %q", out)
+	}
+}

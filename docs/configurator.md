@@ -77,11 +77,11 @@ an unknown provider, event or flag, a bad payload and a panic are all `{}`. `doc
 
 Tells an agent, and its user, that a newer release exists
 ([D254](decisions/D254-agents-are-told-when-cartographer-is-out-of-date.md)). The source is the
-GitHub release list (`/releases?per_page=100`, up to three pages, which includes the pre-releases every 0.x tag is;
+GitHub release list (`/releases?per_page=100`, up to three pages while the newest releases are candidates or drafts, which includes the pre-releases every 0.x tag is;
 the newest one that is not a draft and has a version tag without a pre-release suffix wins: a
 release candidate `v<next>-rc.<YYYYMMDD>.<n>` is never offered, whatever its GitHub flag, D1192),
 cached for 24 h in `<user cache dir>/cartographer/update-check.json`. A lookup times out after 3 s
-and any failure means "unknown": nothing is printed. A `dev` build never checks.
+(one deadline for the whole lookup, every page and the channel check) and any failure means "unknown": with no cache nothing is printed, with a stale cache the session-start check still announces the cached newer version, and the session-start check does not ask again for an hour (`update-check.json.failed`; `update check` always asks). A `dev` build never checks.
 A newer release is announced only once the channel the binary came from can install it
 ([D1351](decisions/D1351-update-check-waits-for-the-channel.md)): `homebrew` when the tap's cask
 names that version, `install.sh` / `install.ps1` when the release carries this platform's binary and
@@ -92,7 +92,7 @@ no release is cached; the not-yet-installable tag is remembered for an hour (`up
 
 | Command | Effect |
 |---|---|
-| `update check [--output table\|json]` | Refreshes regardless of the cache age, prints current, latest, channel and command. Always exit 0 (2 on usage errors). JSON: `{current, latest, available, kind, channel, command}`, additive |
+| `update check [--output table\|json]` | Refreshes regardless of the cache age, prints current, latest, channel and command. Always exit 0 (2 on usage errors). When the refresh failed and the answer is the cached one, the line says `(cached <date>; refresh failed: …)` and JSON carries `error`. JSON: `{current, latest, available, kind, channel, command, error}`, additive |
 | `update notice [--channel text\|antigravity]` | What the session-start hook runs. Prints **nothing** unless an update exists, then one paragraph for the agent: the versions, the upgrade command, and the instruction to tell the user once and run it only on consent. `--channel antigravity` outputs protojson (`injectSteps`, or `{}` when up to date). Always exit 0 |
 
 The command depends on the channel the running binary came from: `homebrew` (Caskroom, or the

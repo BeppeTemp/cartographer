@@ -31,7 +31,7 @@ func newFakeGitHub(t *testing.T, code int, body, etag string) *fakeGitHub {
 	f := &fakeGitHub{code: code, body: body, etag: etag}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.hits.Add(1)
-		if r.URL.Path != "/releases" || r.URL.Query().Get("per_page") != "10" {
+		if r.URL.Path != "/releases" || r.URL.Query().Get("per_page") != "100" {
 			t.Errorf("unexpected request %s", r.URL)
 		}
 		f.gotIf.Store(r.Header.Get("If-None-Match"))
@@ -425,5 +425,159 @@ func TestCmp(t *testing.T) {
 		if got != c.want || ok != c.ok {
 			t.Errorf("Cmp(%q, %q) = %d, %v; want %d, %v", c.a, c.b, got, ok, c.want, c.ok)
 		}
+	}
+}
+
+func TestCheckReadsLaterPagesPastCandidates(t *testing.T) {
+	var pages atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pages.Add(1)
+		if r.URL.Query().Get("per_page") != "100" {
+			t.Errorf("per_page = %q", r.URL.Query().Get("per_page"))
+		}
+		if r.URL.Query().Get("page") == "1" {
+			var parts []string
+			for i := 0; i < ReleasesPerPage; i++ {
+				parts = append(parts, `{"tag_name":"v0.40.0-rc.20261111.1"}`)
+			}
+			w.Write([]byte("[" + strings.Join(parts, ",") + "]"))
+			return
+		}
+		w.Write([]byte(`[{"tag_name":"v0.39.0"}]`))
+	}))
+	t.Cleanup(srv.Close)
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	o := Options{CacheFile: filepath.Join(t.TempDir(), CacheFileName), APIURL: srv.URL, Now: func() time.Time { return now }, Getenv: func(string) string { return "" }}
+	res, err := Check(context.Background(), "v0.16.1", o)
+	if err != nil || res.Latest != "v0.39.0" || pages.Load() != 2 {
+		t.Fatalf("res %+v err %v pages %d", res, err, pages.Load())
+	}
+}
+
+func TestCheckFailureIsNotRetriedWithinTheTTL(t *testing.T) {
+	f := newFakeGitHub(t, 500, `boom`, "")
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	cache := filepath.Join(t.TempDir(), CacheFileName)
+	if _, err := Check(context.Background(), "v0.16.1", opts(t, f, cache, now)); err == nil {
+		t.Fatal("want an error")
+	}
+	// Five minutes later: answered from the marker, no request.
+	_, err := Check(context.Background(), "v0.16.1", opts(t, f, cache, now.Add(5*time.Minute)))
+	if !errors.Is(err, ErrRecentFailure) || f.hits.Load() != 1 {
+		t.Fatalf("err %v hits %d", err, f.hits.Load())
+	}
+	// Force still asks.
+	o := opts(t, f, cache, now.Add(5*time.Minute))
+	o.Force = true
+	Check(context.Background(), "v0.16.1", o)
+	if f.hits.Load() != 2 {
+		t.Fatalf("forced check must ask, hits %d", f.hits.Load())
+	}
+	// The forced run failed too and renewed the marker at +5 min: after its
+	// TTL the session-start check asks again.
+	Check(context.Background(), "v0.16.1", opts(t, f, cache, now.Add(5*time.Minute+FailureTTL+time.Minute)))
+	if f.hits.Load() != 3 {
+		t.Fatalf("after the TTL it must ask, hits %d", f.hits.Load())
+	}
+}
+
+func TestCheckThreePageCapEndsInNoVersionTag(t *testing.T) {
+	var pages atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pages.Add(1)
+		parts := make([]string, 0, ReleasesPerPage)
+		for i := 0; i < ReleasesPerPage; i++ {
+			parts = append(parts, `{"tag_name":"v0.40.0-rc.20261111.1"}`)
+		}
+		w.Write([]byte("[" + strings.Join(parts, ",") + "]"))
+	}))
+	t.Cleanup(srv.Close)
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	cache := filepath.Join(t.TempDir(), CacheFileName)
+	o := Options{CacheFile: cache, APIURL: srv.URL, Now: func() time.Time { return now }, Getenv: func(string) string { return "" }}
+	_, err := Check(context.Background(), "v0.16.1", o)
+	if err == nil || !strings.Contains(err.Error(), "no release with a version tag") || int(pages.Load()) != ReleasesMaxPages {
+		t.Fatalf("err %v pages %d", err, pages.Load())
+	}
+}
+
+func TestCheckNotModifiedOnFirstPageKeepsTheCachedTag(t *testing.T) {
+	f := newFakeGitHub(t, 200, `[{"tag_name":"v0.17.0"}]`, `"abc"`)
+	cache := filepath.Join(t.TempDir(), CacheFileName)
+	t0 := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	if _, err := Check(context.Background(), "v0.16.1", opts(t, f, cache, t0)); err != nil {
+		t.Fatal(err)
+	}
+	t1 := t0.Add(TTL + time.Hour)
+	res, err := Check(context.Background(), "v0.16.1", opts(t, f, cache, t1))
+	if err != nil || res.Latest != "v0.17.0" || f.hits.Load() != 2 {
+		t.Fatalf("res %+v err %v hits %d", res, err, f.hits.Load())
+	}
+	if e, ok := readCache(cache); !ok || e.Latest != "v0.17.0" || !e.CheckedAt.Equal(t1) {
+		t.Fatalf("cache = %+v ok=%v", e, ok)
+	}
+}
+
+func TestCheckSuccessRemovesTheFailureMarker(t *testing.T) {
+	f := newFakeGitHub(t, 200, `[{"tag_name":"v0.17.0"}]`, "")
+	cache := filepath.Join(t.TempDir(), CacheFileName)
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	writeFailure(cache+".failed", failureEntry{At: now, Error: "boom"})
+	o := opts(t, f, cache, now.Add(time.Minute))
+	o.Force = true
+	if _, err := Check(context.Background(), "v0.16.1", o); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(cache + ".failed"); !os.IsNotExist(err) {
+		t.Fatalf("the marker survived a successful lookup: %v", err)
+	}
+}
+
+func TestCheckForceRefreshOnVersionBypassesTheFailureMarker(t *testing.T) {
+	f := newFakeGitHub(t, 200, `[{"tag_name":"v0.17.0"}]`, "")
+	cache := filepath.Join(t.TempDir(), CacheFileName)
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	writeCache(cache, cacheEntry{CheckedAt: now, Latest: "v0.16.1"})
+	writeFailure(cache+".failed", failureEntry{At: now, Error: "boom"})
+	o := opts(t, f, cache, now.Add(time.Minute))
+	o.ForceRefreshOnVersion = "v0.16.1"
+	res, err := Check(context.Background(), "v0.16.1", o)
+	if err != nil || res.Latest != "v0.17.0" || f.hits.Load() != 1 {
+		t.Fatalf("res %+v err %v hits %d", res, err, f.hits.Load())
+	}
+}
+
+func TestCheckCancelledContextWritesNoFailureMarker(t *testing.T) {
+	f := newFakeGitHub(t, 200, `[{"tag_name":"v0.17.0"}]`, "")
+	cache := filepath.Join(t.TempDir(), CacheFileName)
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Check(ctx, "v0.16.1", opts(t, f, cache, now)); err == nil {
+		t.Fatal("want an error")
+	}
+	if _, err := os.Stat(cache + ".failed"); !os.IsNotExist(err) {
+		t.Fatalf("a cancelled lookup wrote a marker: %v", err)
+	}
+}
+
+func TestCheckOneDeadlineForTheWholeLookup(t *testing.T) {
+	// Every page answers at 0.6 of the Timeout; four requests would pass a
+	// per-request bound but not one deadline for the lookup.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(Timeout * 6 / 10)
+		parts := make([]string, 0, ReleasesPerPage)
+		for i := 0; i < ReleasesPerPage; i++ {
+			parts = append(parts, `{"tag_name":"v0.40.0-rc.20261111.1"}`)
+		}
+		w.Write([]byte("[" + strings.Join(parts, ",") + "]"))
+	}))
+	t.Cleanup(srv.Close)
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	o := Options{CacheFile: filepath.Join(t.TempDir(), CacheFileName), APIURL: srv.URL, Now: func() time.Time { return now }, Getenv: func(string) string { return "" }}
+	start := time.Now()
+	_, err := Check(context.Background(), "v0.16.1", o)
+	if err == nil || time.Since(start) > Timeout+Timeout/2 {
+		t.Fatalf("err %v after %v", err, time.Since(start))
 	}
 }

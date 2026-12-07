@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/updatecheck"
@@ -44,6 +45,8 @@ type updateView struct {
 	Pending   string `json:"pending,omitempty"`
 	Channel   string `json:"channel"`
 	Command   string `json:"command,omitempty"`
+	// Error is why the refresh failed when the answer comes from a stale cache.
+	Error string `json:"error,omitempty"`
 }
 
 func cmdUpdate(args []string) int {
@@ -138,6 +141,12 @@ func updateCheck(args []string) int {
 	if view.Current == "" {
 		view.Current = version
 	}
+	// A failed refresh answered from the cache is said, not hidden.
+	refreshFailed := checkErr != nil && view.Latest != "" && view.Pending == "" &&
+		!errors.Is(checkErr, updatecheck.ErrDisabled) && !errors.Is(checkErr, updatecheck.ErrNotInstallable)
+	if refreshFailed {
+		view.Error = checkErr.Error()
+	}
 	if output == "json" {
 		_ = json.NewEncoder(os.Stdout).Encode(view)
 		return 0
@@ -153,9 +162,9 @@ func updateCheck(args []string) int {
 	case view.Latest == "":
 		fmt.Printf("latest    unknown (%v)\n", checkErr)
 	case view.Available:
-		fmt.Printf("latest    %s (%s update available)\n", view.Latest, view.Kind)
+		fmt.Printf("latest    %s (%s update available)%s\n", view.Latest, view.Kind, staleNote(refreshFailed, res.CheckedAt, checkErr))
 	default:
-		fmt.Printf("latest    %s (up to date)\n", view.Latest)
+		fmt.Printf("latest    %s (up to date)%s\n", view.Latest, staleNote(refreshFailed, res.CheckedAt, checkErr))
 	}
 	fmt.Printf("channel   %s\n", view.Channel)
 	if view.Command != "" {
@@ -164,6 +173,15 @@ func updateCheck(args []string) int {
 		fmt.Printf("command   none for this channel — see %s\n", updatecheck.ReleasesURL)
 	}
 	return 0
+}
+
+// staleNote is the suffix of the latest line when the forced refresh failed
+// and the answer is the cached one.
+func staleNote(failed bool, checked time.Time, err error) string {
+	if !failed {
+		return ""
+	}
+	return fmt.Sprintf(" (cached %s; refresh failed: %v)", checked.Format("2006-01-02"), err)
 }
 
 // updateNotice is what the session-start hook runs. It prints nothing unless
