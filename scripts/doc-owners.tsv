@@ -8,7 +8,7 @@
 # maintenance rules: the table and this file change together, and
 # internal/repodocs/doc_owners_test.go fails when a mapped page is not in the table.
 # Rows that cannot be a glob are left out on purpose: the lint check row (the
-# data-plane.md §Check catalogue is generated and `make gate` fails when it is
+# lint.md §Check catalogue is generated and `make gate` fails when it is
 # stale), skill/service/secret handling, deferred features, project status, new
 # dependencies, the Atlas UI and the demo rows (driven by build outputs, not by one
 # page) and the brand row.

@@ -64,7 +64,7 @@
 {"q": "why is there a git commit for every logical operation?", "want": ["decisions/d30-git-commit-per-logical-operation-step-1-local-commit"]}
 {"q": "why is a skill not installed in a folder I did not bind?", "want": ["decisions/d193-workspace-scoped-artifact-projection-one-provider", "using-cartographer/sync/workspace-scope-d193", "using-cartographer/sync/workspace-scope-d193-project-local-destinations"]}
 {"q": "why is there a minimal read-only tool profile for agents?", "want": ["decisions/d1184-read-min-access-profile"]}
-{"q": "why can a lint check not be switched off?", "want": ["decisions/d907-the-lint-cannot-be-escaped", "decisions/d371-every-check-active-by-default-inactive-ones-say-why", "using-cartographer/data-plane/naming-and-concept-ids-no-check-can-be-switched-off-d907"]}
+{"q": "why can a lint check not be switched off?", "want": ["decisions/d907-the-lint-cannot-be-escaped", "decisions/d371-every-check-active-by-default-inactive-ones-say-why", "using-cartographer/lint/no-check-can-be-switched-off-d907"]}
 {"q": "why do maintainer changes land in trains?", "want": ["decisions/d1706-trains"]}
 {"q": "why does the hosted demo run on Cloud Run behind a Cloudflare Worker?", "want": ["decisions/d751-the-live-mcp-demo-runs-on-cloud-run-behind-a-cloudflare-worker", "using-cartographer/deployment/deployment-and-packaging-the-embedded-atlas-ui-d227-the-hosted-mcp-demo-d751-d800"]}
 {"q": "how are tokens scoped per KB?", "want": ["decisions/d45-per-kb-r-rw-scope-enforcement-scoped-tokenstore-body", "internals-contributing/transport-auth/per-kb-scopes"]}
@@ -73,7 +73,7 @@
 {"q": "why is the MCP stdio transport hand-rolled instead of using an SDK?", "want": ["decisions/d2-hand-rolled-mcp-stdio-transport-no-sdk"]}
 {"q": "why does Cartographer have graph retrieval tools like graph_context?", "want": ["decisions/d242-graph-retrieval-tools"]}
 {"q": "why is a plugin script written in Starlark?", "want": ["decisions/d1746-plugin-scripts-starlark"]}
-{"q": "why does lint cover the artifacts of a KB and not only its concepts?", "want": ["decisions/d316-lint-covers-the-kbs-artifacts"]}
+{"q": "what lint covers that a KB ships beside its concepts?", "want": ["decisions/d316-lint-covers-the-kbs-artifacts", "using-cartographer/lint/artifact-checks-d316"]}
 {"q": "why does sync restore what diverged on disk?", "want": ["decisions/d139-on-disk-verification-sync-restores-what-diverged"]}
 {"q": "why do paths in a KB use placeholders instead of absolute paths?", "want": ["decisions/d75-path-portability-across-machines-placeholders-auto", "decisions/d263-a-kb-declares-its-path-placeholder-registry"]}
 {"q": "how does a KB find the sibling KBs mounted on the same server?", "want": ["internals-contributing/cross-kb-links"]}
@@ -89,3 +89,5 @@
 {"q": "how are the dependents of a KB found in kb_status relations?", "want": ["internals-contributing/kb-relations/seen-by-an-agent"]}
 {"q": "what notice before a removal of a contract is deprecated?", "want": ["using-cartographer/deprecation/notice-before-a-removal"]}
 {"q": "which minor receives fixes: only the latest minor receives fixes", "want": ["using-cartographer/deprecation/supported-versions"]}
+{"q": "what does the check catalogue list?", "want": ["using-cartographer/lint/check-catalogue-d354"]}
+{"q": "when is a generated index stale?", "want": ["using-cartographer/lint/generated-indexes-d301"]}

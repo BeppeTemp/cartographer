@@ -52,7 +52,7 @@ type CheckSpec struct {
 	// AvoidableAtWrite (D907): a write that introduces a finding of this check
 	// could have avoided it within the same call, so the write gate refuses it.
 	// A check that no write can avoid is false and says why in the
-	// classification table of docs/data-plane.md: time (stale_claim), a legacy
+	// classification table of docs/lint.md: time (stale_claim), a legacy
 	// state (legacy_archive_descriptor), a KB's initial state
 	// (missing_instructions), or work another tool does (source_uncited). A
 	// check the write path refuses before lint (missing_frontmatter,
@@ -87,7 +87,7 @@ const (
 var Categories = []string{CategoryPages, CategoryTemplates, CategoryValidity, CategoryLinks, CategoryValues, CategoryMaps, CategoryArtifacts, CategoryKB}
 
 // registry is the single list of checks (D354). Order is for reading: the
-// catalogue in docs/data-plane.md follows it. Adding a check is this entry, a
+// catalogue in docs/lint.md follows it. Adding a check is this entry, a
 // newFinding call and a regenerated catalogue (CONTRIBUTING.md §Adding a lint
 // check).
 var registry = []CheckSpec{
@@ -228,7 +228,7 @@ var registry = []CheckSpec{
 	// kb_review kinds (D298): registered so the registry is the one list of
 	// names. They are not lint findings, except repeated_fact which a write
 	// response also reports (D351), and none is gated (D907): each closes on
-	// page state (docs/data-plane.md §Review keys (D298)).
+	// page state (docs/lint.md §Review keys (D298)).
 	{Name: ReviewDuplicate, Level: LevelKB},
 	{Name: ReviewZombie, Level: LevelKB},
 	{Name: ReviewPromotion, Level: LevelKB},

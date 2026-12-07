@@ -193,7 +193,7 @@ decryption reads `age key missing or invalid for <kb>`, a broken reference
 `reference X: secrets/missing.sops.yaml not found`, a failed `sops set`
 `sops set failed on secrets/app.sops.yaml`; the full detail goes to the server log.
 `concept_write` refuses a `secret_refs` entry whose file or key does not exist
-(`secret_ref_broken`, [data plane](data-plane.md)).
+(`secret_ref_broken`, [lint](lint.md)).
 
 ### Secrets for an MCP server
 

@@ -17,7 +17,7 @@ import (
 // The server never decides any of them (D14): it builds the list, the agent
 // judges, the operator confirms. An item is never dismissed (D907): each kind
 // closes when the pages it names are in the state it asks for, and the
-// generator stops listing it (docs/data-plane.md §Review keys (D298)).
+// generator stops listing it (docs/lint.md §Review keys (D298)).
 const (
 	ReviewDuplicate     = "duplicate_candidate"
 	ReviewZombie        = "zombie_work"

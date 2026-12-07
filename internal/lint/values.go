@@ -26,7 +26,7 @@ const (
 // same state (D296). The family key only names the family: the canonical
 // member is always the KB's — the one its contract declares, or the most
 // frequent one observed. A value appears in at most one family (a test
-// enforces it), and docs/data-plane.md lists every row. States that are
+// enforces it), and docs/lint.md lists every row. States that are
 // distinct or KB-specific (open, decision-needed, reference, accepted,
 // rejected, superseded, mitigated, monitoring) are deliberately in none. The
 // table ships English plus the languages contributors add; a map contract

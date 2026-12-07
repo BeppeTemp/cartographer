@@ -74,6 +74,6 @@ the parent's `settings.yaml` or a target's origin is an error and no view, never
 nothing".
 
 A `contains` entry that names the KB itself, or whose chain of contained KBs leads back to it, is
-the lint finding `kb_contains_cycle` (listed in `docs/data-plane.md` with the other checks no write can avoid), appended and shown like the relation findings:
+the lint finding `kb_contains_cycle` (listed in `docs/lint.md` with the other checks no write can avoid), appended and shown like the relation findings:
 never at write, never in the history, and only to a caller who reads every KB on the path. It
 stops nothing; a contained KB that is not mounted is no finding.
