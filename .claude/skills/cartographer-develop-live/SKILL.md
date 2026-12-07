@@ -10,7 +10,7 @@ design from the implementation and hands it over in an issue; a live session
 keeps them together, because the user decides by seeing the result, and always
 ends in one change that lands in the release changelog (§The record). The rules
 of the repository do not change: `main` is protected, one change, docs and decision in
-the same change (`AGENTS.md`, `CONTRIBUTING.md` §Pull requests). `make check` is the check;
+the same change (`AGENTS.md`, `CONTRIBUTING.md` §Pull requests). The targeted tests are the iteration check, `make check-hosted` the coordinator's;
 a maintainer queues the change with `make ready` (the lander gates its train), a
 contributor runs `make gate` and opens a PR.
 
@@ -138,7 +138,8 @@ parked branch holds the release candidate back (`release-train` `action: rc` ski
    or breaking change (D1384) and gates its train. A change rejected to `failed/<slug>`:
    `git log -1 origin/failed/<slug>` says why; rebase on `origin/main` (a conflict in
    `internal/webui/dist/` → take `main`'s side, then `make web`; any other non-append
-   conflict → stop and ask), fix, `make ready` again. Contributor mode: `make gate`, push,
+   conflict → stop and ask), fix, then the step after a rejection of `cartographer-implement-plan` §4.4 (maintainer), `make ready` again.
+   Contributor mode: `make gate`, push,
    `gh pr create` with the record as title and body, and stop.
 5. Stop `make dev`; once the change has landed (`make land-status`), `make worktree-rm SLUG=<slug>`
    from the main working copy, then `git pull --ff-only`.

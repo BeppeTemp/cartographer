@@ -217,8 +217,9 @@ Maintainer mode only.
 4. A change the lander rejects is on `failed/<slug>`: `git log -1 origin/failed/<slug>` says
    why (a conflict with `main`, a red gate the bisection pinned on it, a decision cited but
    not added). Rebase the branch on `origin/main` in its worktree, fix (through the
-   implementer for a red gate, with the failing tests from the gate log), `make check`,
-   then `make ready` again. A rejection blocks the whole chain: its other changes stay
+   implementer for a red gate, with the failing tests from the gate log), then the
+   hosted-check rule of §3 (a fix that changes a non-test, non-doc file needs a green
+   hosted check of it, D2311), then `make ready` again. A rejection blocks the whole chain: its other changes stay
    queued, and land with it once it is queued again. A rejection or a stale pre-check that
    needs no code change (`main` moved, a flaky red) is `make requeue SLUG=<slug>` (`FIRST=1`: first
    in the queue, no window): it rebuilds the change and every change after it on the current
