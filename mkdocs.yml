@@ -87,6 +87,7 @@ nav:
       - Skills, services, secrets: skills-services-secrets.md
       - Provisioning sync: sync.md
       - Public read API (contract): api.md
+      - Deprecation and support policy: deprecation.md
       - Hooks (protocol contract): hooks.md
       - Plugins: plugins.md
       - Use cases: use-cases.md

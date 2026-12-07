@@ -368,7 +368,8 @@ nothing about the DCO.
   version (release-please `bump-minor-pre-major`), so any 0.x minor release
   may break compatibility. GitHub releases are marked as **pre-releases**
   until 1.0.0, which will be tagged once the MCP tool surface and the CLI
-  stabilize.
+  stabilize. From the release that ships that page the contracts of [docs/deprecation.md](docs/deprecation.md) are removed only after a
+  deprecation of one minor; the sentence above holds for everything not on that list.
 - **Documentation moves with the code in the same PR** — it's a project rule:
   any change touching interfaces, behavior, configuration, or architecture
   updates the corresponding `docs/` pages (see `docs/index.md`

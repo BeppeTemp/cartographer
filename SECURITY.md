@@ -55,4 +55,4 @@ that catches a corrupted download, the attestation catches a replaced one.
 
 ## Supported versions
 
-Only the latest release is supported with security fixes.
+Only the latest minor release receives fixes, security fixes included. The previous minor stays upgrade-compatible: an install on it upgrades to the latest with no manual step beyond the documented ones, which every non-additive change records in the upgrade notes of its release. The list of contracts and the notice before a removal are in [docs/deprecation.md](docs/deprecation.md).

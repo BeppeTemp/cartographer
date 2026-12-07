@@ -20,6 +20,7 @@ only the pages relevant to your task.
 | [skills-services-secrets.md](skills-services-secrets.md) | Skill packaging (`SKILL.md`), `type: Service` descriptors, SOPS secrets |
 | [sync.md](sync.md) | Client ↔ server provisioning sync: manifest+revision, lockfile, drift detection, layered triggers, prune, path-portability placeholders |
 | [api.md](api.md) | The public read API for applications: the `/api/v1` prefix (never `/api/ui/v1`), the stable routes, what each tier promises, errors and the changes to the stable routes |
+| [deprecation.md](deprecation.md) | The deprecation and support policy: the closed list of contracts, one minor of notice before a removal, the supported versions and how a deprecation is announced |
 | [hooks.md](hooks.md) | The hook protocol: HTTP webhooks at four points of the core (write veto, audit sink, secret resolver, identity), versioning, failure policy and breaker, request and response of each point with examples, and the JSON Schemas in `docs/schemas/hooks/` |
 | [plugins.md](plugins.md) | Plugins: a git repository or folder that adds clients, skills, subagents, hooks, commands and MCP tools; manifest, approval per version, the Starlark script model and its permissions, a worked example; the plugins film is at the top |
 | [use-cases.md](use-cases.md) | Executable patterns for runbooks, imports, source ingest, KB conformance, binary originals, agent-kept feeds, IDs derived from an external key, provider sharing, multi-KB separation and confidential pages in a Map of their own |

@@ -87,3 +87,5 @@
 {"q": "how do I change a search ranking floor of the gold?", "want": ["internals-contributing/search-gold"]}
 {"q": "what are the phrasing types of the search gold?", "want": ["internals-contributing/search-gold"]}
 {"q": "how are the dependents of a KB found in kb_status relations?", "want": ["internals-contributing/kb-relations/seen-by-an-agent"]}
+{"q": "what notice before a removal of a contract is deprecated?", "want": ["using-cartographer/deprecation/notice-before-a-removal"]}
+{"q": "which minor receives fixes: only the latest minor receives fixes", "want": ["using-cartographer/deprecation/supported-versions"]}
