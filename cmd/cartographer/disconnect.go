@@ -66,8 +66,8 @@ func cmdDisconnect(args []string) int {
 	}
 
 	printDisconnectSummary(res, *dryRun)
-	if kept := res.keptConnected(); len(kept) > 0 {
-		fmt.Fprintf(os.Stderr, "Error: kept connected because a destination is a symlink: %s (replace the link with a regular file or directory, or list it under providers.<provider>.allow_symlinks with cartographer client symlinks <provider> --add <link>, then run disconnect again)\n", strings.Join(kept, ", "))
+	if len(res.keptConnected()) > 0 {
+		fmt.Fprintln(os.Stderr, res.keptConnectedMessage("disconnect", false))
 		return 1
 	}
 	return 0
@@ -109,7 +109,10 @@ type disconnectOptions struct {
 type disconnectProviderResult struct {
 	Provider      string
 	ConfigRemoved bool
-	Pruned        []provisioning.ManagedFile
+	// UnusableConfig is the config file whose refusal kept the provider connected
+	// when it is not valid JSON or TOML (no link is involved).
+	UnusableConfig string
+	Pruned         []provisioning.ManagedFile
 	// RemovedRoots are the provisioning roots the prune removed (a dry run: would
 	// remove) because Cartographer created them and left them empty.
 	RemovedRoots []string
@@ -148,6 +151,34 @@ type disconnectResult struct {
 	// TrayUninstalled is set when the status icon was removed because no agent
 	// is connected and no local service is installed. Not an operator opt-out.
 	TrayUninstalled bool
+}
+
+// keptConnectedMessage is the closing line for the providers a refusal left
+// connected, "" when none: a config file that is not valid JSON or TOML is
+// told apart from a symlink (the fix is not the same). tail is what follows the
+// symlink advice ("then run disconnect again"), notRebuilt adds ", not rebuilt".
+func (r disconnectResult) keptConnectedMessage(tail string, notRebuilt bool) string {
+	var links, files []string
+	for _, pr := range r.Providers {
+		switch {
+		case pr.UnusableConfig != "":
+			files = append(files, pr.Provider+" ("+pr.UnusableConfig+")")
+		case len(pr.Refused) > 0:
+			links = append(links, pr.Provider)
+		}
+	}
+	var lines []string
+	nr := ""
+	if notRebuilt {
+		nr = ", not rebuilt"
+	}
+	if len(links) > 0 {
+		lines = append(lines, fmt.Sprintf("Error: kept connected because a destination is a symlink%s: %s (replace the link with a regular file or directory, or list it under providers.<provider>.allow_symlinks with cartographer client symlinks <provider> --add <link>, then run %s again)", nr, strings.Join(links, ", "), tail))
+	}
+	if len(files) > 0 {
+		lines = append(lines, fmt.Sprintf("Error: kept connected because a config file is not valid JSON or TOML%s: %s (fix it, or move it aside; it is never deleted for you; then run %s again)", nr, strings.Join(files, ", "), tail))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // keptConnected lists the providers a refusal (D148) left connected.
@@ -229,6 +260,9 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 		if provisioning.IsRefusal(err) {
 			// One provider's symlinked config does not stop the others.
 			pr.Refused = refusalWarnings(err)
+			if path := configurator.UnusableConfigPath(err); path != "" && !errors.Is(err, provisioning.ErrSymlinkDestination) {
+				pr.UnusableConfig = path
+			}
 			res.Providers = append(res.Providers, pr)
 			continue
 		}

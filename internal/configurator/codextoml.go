@@ -743,7 +743,7 @@ func CodexHasEntry(name, baseDir string) bool {
 		var root struct {
 			Servers map[string]json.RawMessage `json:"mcpServers"`
 		}
-		if json.Unmarshal(data, &root) == nil {
+		if json.Unmarshal(stripBOM(data), &root) == nil {
 			_, ok := root.Servers[name]
 			return ok
 		}

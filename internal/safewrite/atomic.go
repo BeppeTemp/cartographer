@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 )
 
 // Seams for fault injection: a full disk and a kill between the truncate and
@@ -111,6 +113,7 @@ func WriteFileAtomicNoFollowChanged(baseDir, path string, data []byte, perm os.F
 		return false, statErr
 	}
 
+	RemoveStaleTemps(filepath.Dir(path), "."+filepath.Base(path)+".cartographer-tmp-")
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".cartographer-tmp-*")
 	if err != nil {
 		return false, err
@@ -138,4 +141,28 @@ func WriteFileAtomicNoFollowChanged(baseDir, path string, data []byte, perm os.F
 		return false, err
 	}
 	return true, nil
+}
+
+// StaleTempAge is how old a temp file of an atomic write must be to be taken for
+// the leftover of a killed process (the hook timeout above): a write in
+// progress, in this or another process, is seconds old.
+const StaleTempAge = time.Hour
+
+// RemoveStaleTemps removes the regular files of dir whose name starts with
+// prefix and that were last modified more than StaleTempAge ago: the temp files
+// a killed atomic write left beside the file. Best effort, a failure is ignored,
+// and a link or a directory is never touched.
+func RemoveStaleTemps(dir, prefix string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), prefix) || !e.Type().IsRegular() {
+			continue
+		}
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > StaleTempAge {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }

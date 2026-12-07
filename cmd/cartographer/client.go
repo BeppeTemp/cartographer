@@ -770,7 +770,7 @@ func describeClientConfigError(dir string, err error) string {
 	if errors.Is(err, os.ErrNotExist) {
 		return fmt.Sprintf("no client config found in %s (run `cartographer connect` first): %v", dir, err)
 	}
-	return fmt.Sprintf("the client config cannot be read (fix or remove %s): %v", clientconfig.Path(dir), err)
+	return fmt.Sprintf("the client config cannot be read (fix it, or move %s aside and run `cartographer connect` again; it is never deleted for you): %v", clientconfig.Path(dir), err)
 }
 
 // loadClientConfigOrDefault is the client config for a command that works

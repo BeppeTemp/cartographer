@@ -3891,7 +3891,7 @@ var ErrPruneDenied = errors.New("removal denied")
 // (a symlinked destination, D148, a corrupted marker block, or a provider that
 // is not registered) rather than a failure that stops it.
 func IsRefusal(err error) bool {
-	return errors.Is(err, ErrProviderNotRegistered) || errors.Is(err, ErrUnsafeManagedPath) || errors.Is(err, ErrSymlinkDestination) || errors.Is(err, ErrCorruptedBlock) || errors.Is(err, ErrInvalidArtifactFile) || errors.Is(err, ErrForeignFrontmatter) || errors.Is(err, ErrPruneDenied)
+	return errors.Is(err, ErrProviderNotRegistered) || errors.Is(err, ErrUnsafeManagedPath) || errors.Is(err, ErrSymlinkDestination) || errors.Is(err, ErrCorruptedBlock) || errors.Is(err, ErrInvalidArtifactFile) || errors.Is(err, ErrForeignFrontmatter) || errors.Is(err, ErrPruneDenied) || errors.Is(err, configurator.ErrUnusableConfig)
 }
 
 // replaceBlock is replaceBetweenMarkers over an arbitrary marker pair: the

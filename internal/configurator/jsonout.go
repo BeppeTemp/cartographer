@@ -3,6 +3,8 @@ package configurator
 import (
 	"bytes"
 	"encoding/json"
+
+	"github.com/BeppeTemp/cartographer/internal/jsonorder"
 )
 
 // marshalJSONIndent is json.MarshalIndent with two spaces and without HTML
@@ -18,4 +20,11 @@ func marshalJSONIndent(v any) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
+// stripBOM is the JSON text of a client config read raw: a UTF-8 byte order mark
+// a Windows editor saved is not part of it.
+func stripBOM(data []byte) []byte {
+	body, _ := jsonorder.StripBOM(data)
+	return body
 }

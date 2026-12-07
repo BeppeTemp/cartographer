@@ -357,7 +357,7 @@ func Apply(results []*EmitResult, baseDir string, dryRun bool) ([]string, error)
 			// cannot read it, and a block appended to it would hide that (#2195).
 			if raw, err := os.ReadFile(fullPath); err == nil {
 				if synErr := CheckTOMLSyntax(string(raw)); synErr != nil {
-					return written, fmt.Errorf("existing file %s is not valid TOML: %w — fix or delete it manually", fullPath, synErr)
+					return written, newUnusableConfig(fullPath, fmt.Sprintf("existing file %s is not valid TOML: %v; fix it, or move it aside so that cartographer writes a new one (it is not deleted for you: it may hold more than our entry)", fullPath, synErr))
 				}
 			}
 			// Codex's rewrite can leave one marker of the block alone, far from
@@ -434,7 +434,7 @@ func Apply(results []*EmitResult, baseDir string, dryRun bool) ([]string, error)
 				}
 				content = merged
 				var cur map[string]any
-				if json.Unmarshal(existing, &cur) == nil {
+				if json.Unmarshal(stripBOM(existing), &cur) == nil {
 					names := ServerNamesIn(cur, r.Provider)
 					if err := ReconcileCreated(absoluteBaseDir, r.FilePath, func(o string) bool { return names[o] }); err != nil {
 						return written, fmt.Errorf("record %s: %w", fullPath, err)
@@ -548,7 +548,8 @@ func removeLegacyOpenCodeEntry(name, baseDir string, dryRun bool) (bool, error) 
 		return false, fmt.Errorf("read %s: %w", legacyPath, err)
 	}
 	var root map[string]any
-	if err := json.Unmarshal(data, &root); err != nil {
+	body, hadBOM := jsonorder.StripBOM(data)
+	if err := json.Unmarshal(body, &root); err != nil {
 		return false, nil
 	}
 	if _, found := MCPServerEntry(root, ProviderOpenCode, name); !found {
@@ -568,6 +569,7 @@ func removeLegacyOpenCodeEntry(name, baseDir string, dryRun bool) (bool, error) 
 	if err != nil {
 		return false, err
 	}
+	out = jsonorder.WithBOM(out, hadBOM)
 	if err := safewrite.WriteFileAtomicNoFollow(baseDir, legacyPath, out, 0o644); err != nil {
 		return false, fmt.Errorf("write %s: %w", legacyPath, err)
 	}
@@ -770,7 +772,8 @@ func removeLegacyCodexJSON(name, baseDir string, dryRun bool) (bool, error) {
 	}
 
 	var root map[string]any
-	if err := json.Unmarshal(data, &root); err != nil {
+	body, hadBOM := jsonorder.StripBOM(data)
+	if err := json.Unmarshal(body, &root); err != nil {
 		// Malformed legacy file: not ours to fix — Codex never read it anyway.
 		return false, nil
 	}
@@ -799,6 +802,7 @@ func removeLegacyCodexJSON(name, baseDir string, dryRun bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	out = jsonorder.WithBOM(out, hadBOM)
 	if err := safewrite.WriteFileAtomicNoFollow(baseDir, legacyPath, out, 0o644); err != nil {
 		return false, err
 	}
@@ -806,7 +810,7 @@ func removeLegacyCodexJSON(name, baseDir string, dryRun bool) (bool, error) {
 }
 
 // mergeJSON deep-merges incoming JSON into existing JSON at the top map level.
-// Returns an error if existing is malformed JSON (user must fix or delete the file).
+// Returns an error if existing is malformed JSON (the caller refuses the file as unusable: the user fixes it or moves it aside).
 // If incoming cannot be parsed, incoming bytes are returned as-is.
 func mergeJSON(existing, incoming []byte, provider Provider, at []string, shapeUnknown bool) ([]byte, error) {
 	// Ordered, in the file's own layout (#1502): key order, indent, CRLF, the
@@ -1290,11 +1294,42 @@ func emitAntigravityServer(name string, spec ServerSpec, _ EmitOptions) (*EmitRe
 	}, nil
 }
 
-// unusableJSON is the refusal for a client config file that cannot be edited
-// in place. It says what to do: the file is left as it was.
-func unusableJSON(path string, err error) error {
-	if errors.Is(err, jsonorder.ErrInvalid) {
-		return fmt.Errorf("existing file %s is not valid JSON (an empty or blank file is not either): fix it, or delete it so that cartographer writes a new one", path)
+// ErrUnusableConfig marks a client config file that cannot be edited in place
+// (not valid JSON or TOML). provisioning.IsRefusal accepts it: the provider is
+// refused, the others are still written, and connect/sync end with exit 3.
+var ErrUnusableConfig = errors.New("client config file unusable")
+
+// UnusableConfigError is the refusal for a client config file that cannot be
+// edited in place; it matches ErrUnusableConfig and carries the file's path, so
+// a caller can name it without parsing the message.
+type UnusableConfigError struct {
+	Path string
+	msg  string
+}
+
+func (e *UnusableConfigError) Error() string { return ErrUnusableConfig.Error() + ": " + e.msg }
+
+// Is makes errors.Is(err, ErrUnusableConfig) true.
+func (e *UnusableConfigError) Is(target error) bool { return target == ErrUnusableConfig }
+
+func newUnusableConfig(path, msg string) error { return &UnusableConfigError{Path: path, msg: msg} }
+
+// UnusableConfigPath is the file err refused as unusable, "" when it is none.
+func UnusableConfigPath(err error) string {
+	var u *UnusableConfigError
+	if errors.As(err, &u) {
+		return u.Path
 	}
-	return fmt.Errorf("existing file %s cannot be edited: %w; fix it, or delete it so that cartographer writes a new one", path, err)
+	return ""
+}
+
+// unusableJSON is the refusal for a client config file that cannot be edited
+// in place. It says what to do: the file is left as it was, and never deleted
+// for the user (it may be shared state, such as Claude Code's .claude.json).
+func unusableJSON(path string, err error) error {
+	const fix = "fix it, or move it aside so that cartographer writes a new one (it is not deleted for you: it may hold more than our entry)"
+	if errors.Is(err, jsonorder.ErrInvalid) {
+		return newUnusableConfig(path, fmt.Sprintf("existing file %s is not valid JSON (an empty or blank file is not either): %s", path, fix))
+	}
+	return newUnusableConfig(path, fmt.Sprintf("existing file %s cannot be edited: %v; %s", path, err, fix))
 }

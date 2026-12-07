@@ -37,7 +37,7 @@ func printBareStatus(w io.Writer) {
 			fmt.Fprintf(w, "next: %s\n", setupHintText)
 			return
 		}
-		fmt.Fprintf(w, "client config cannot be read (fix or remove %s): %v\n", clientconfig.Path(dir), err)
+		fmt.Fprintf(w, "client config cannot be read (fix it, or move %s aside; it is never deleted for you): %v\n", clientconfig.Path(dir), err)
 		return
 	}
 	if len(cfg.Agents) == 0 {

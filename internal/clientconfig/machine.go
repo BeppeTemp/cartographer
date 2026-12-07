@@ -146,7 +146,7 @@ func writeMachineChanged(dir string, cfg *Config) (bool, error) {
 		// load knew. Only an approval, or an opt-out changed against the state
 		// file's copy, refuses the save.
 		if len(cfg.MCPApprovals) > 0 || [2]bool{cfg.SyncTimerOptOut, cfg.TrayOptOut} != cfg.machineBase {
-			return false, fmt.Errorf("clientconfig: %s is unreadable (%v), not replacing it: fix or remove it, then repeat the command", MachinePath(dir), cfg.machineBroken)
+			return false, fmt.Errorf("clientconfig: %s is unreadable (%v), not replacing it: fix it, or move it aside, then repeat the command", MachinePath(dir), cfg.machineBroken)
 		}
 		return false, nil
 	}

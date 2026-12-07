@@ -739,6 +739,7 @@ func runSetup(o setupOptions, interactive, yes, dryRun bool, ask setupPrompter) 
 	// process that ran setup or connect before (#1757).
 	connectNotWired = nil
 	connectLinkRefused = false
+	connectUnusableConfig = false
 	for {
 		facts, err = gatherSetupFacts(o)
 		if err == nil {
@@ -1026,7 +1027,12 @@ func runSetupPlan(p setupPlan) int {
 
 	if partial || len(connectNotWired) > 0 {
 		fix := "Replace the symlink named in the warnings above with a regular file or directory, or list it under providers.<provider>.allow_symlinks with `cartographer client symlinks <provider> --add <link>`"
-		if !connectLinkRefused && len(connectNotWired) > 0 {
+		const unusableFix = "A client config file is not valid JSON or TOML: the warning above names it; fix it, or move it aside (it is never deleted for you)"
+		if connectUnusableConfig && !connectLinkRefused {
+			fix = unusableFix
+		} else if connectUnusableConfig {
+			fix = unusableFix + ". Also: " + strings.ToLower(fix[:1]) + fix[1:]
+		} else if !connectLinkRefused && len(connectNotWired) > 0 {
 			fix = "The KB holds an artifact this client refuses: the warning above names it and the fix (in the KB, not on this machine)"
 		}
 		fmt.Fprintf(os.Stderr, "Setup finished, but not every agent is wired: %s. %s, then rerun `cartographer setup` (finished steps are skipped).\n", cmp.Or(strings.Join(connectNotWired, "; "), "see the connect output above"), fix)

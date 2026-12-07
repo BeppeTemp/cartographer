@@ -30,6 +30,9 @@ type Layout struct {
 	indent     string
 	trailingNL bool
 	crlf       bool
+	// bom is a UTF-8 byte order mark a Windows editor put at the start of the
+	// file: it is not part of the JSON text, and Marshal writes it back.
+	bom bool
 }
 
 // NewLayout is the layout of a file that does not exist yet: two-space indent,
@@ -41,6 +44,24 @@ func NewLayout() *Layout {
 // ErrInvalid is what Parse returns for a document that is not JSON: an empty or
 // blank file, a syntax error, trailing data or nesting past the depth limit.
 var ErrInvalid = errors.New("not valid JSON")
+
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
+// StripBOM drops a UTF-8 byte order mark from the start of data: the readers
+// of a client's JSON config that do not go through Parse use it, so a file a
+// Windows editor saved is read as the JSON it is.
+func StripBOM(data []byte) (body []byte, had bool) {
+	body = bytes.TrimPrefix(data, utf8BOM)
+	return body, len(body) != len(data)
+}
+
+// WithBOM puts the byte order mark back in front of data when had is set.
+func WithBOM(data []byte, had bool) []byte {
+	if !had {
+		return data
+	}
+	return append(append([]byte{}, utf8BOM...), data...)
+}
 
 // maxJSONDepth bounds the nesting a file may have to be rewritten. A client
 // settings file is a few levels deep; the encoder indents every level, so output
@@ -57,6 +78,10 @@ const maxIndent = 16
 // and records its layout. An empty-null document is an empty object.
 func Parse(data []byte) (map[string]interface{}, *Layout, error) {
 	layout := NewLayout()
+	if bytes.HasPrefix(data, utf8BOM) {
+		layout.bom = true
+		data, _ = StripBOM(data)
+	}
 	// json.Valid first: it is iterative and refuses what json.Unmarshal would
 	// (trailing data, nesting past its depth limit) before decodeOrdered recurses.
 	if !json.Valid(data) {
@@ -93,6 +118,9 @@ func Marshal(m map[string]interface{}, layout *Layout) ([]byte, error) {
 	data := buf.Bytes()
 	if layout.crlf {
 		data = bytes.ReplaceAll(data, []byte("\n"), []byte("\r\n"))
+	}
+	if layout.bom {
+		data = append(append([]byte{}, utf8BOM...), data...)
 	}
 	return data, nil
 }

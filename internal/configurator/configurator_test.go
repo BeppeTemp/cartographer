@@ -1226,7 +1226,7 @@ func TestRemove_UnusableJSONSaysWhatToDo(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = configurator.Remove(cfg, configurator.ProviderKiro, dir, false)
-	if err == nil || strings.Count(err.Error(), "not valid JSON") != 1 || !strings.Contains(err.Error(), "fix it, or delete it") {
+	if err == nil || strings.Count(err.Error(), "not valid JSON") != 1 || !strings.Contains(err.Error(), "move it aside") {
 		t.Errorf("err = %v", err)
 	}
 }

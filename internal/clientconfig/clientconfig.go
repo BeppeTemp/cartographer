@@ -944,7 +944,7 @@ func yamlDocument(dir string, cfg *Config) (*yaml.Node, error) {
 	}
 	doc, err := buildDocument(existing, &y, cfg.Extra, cfg.keptLegacyKeys())
 	if errors.Is(err, ErrUnparsable) {
-		return nil, fmt.Errorf("clientconfig: %s: %w (fix or remove it)", Path(dir), err)
+		return nil, fmt.Errorf("clientconfig: %s: %w (fix it, or move it aside)", Path(dir), err)
 	}
 	if err != nil {
 		return nil, err
