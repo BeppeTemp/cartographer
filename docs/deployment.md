@@ -43,8 +43,19 @@ Each row is a way of deploying that this page documents or has assembled by hand
 | 16 | No client: a remote agent on `/mcp/routed` with a bearer token, no skills or hooks | none | documented | [mcp-clients](mcp-clients.md) |
 | 17 | Kubernetes Surveyors only: a Helm release with `meridian.enabled: false`, reaching an external Meridian by URL and token | Surveyor | documented | §Example: Surveyors only (Helm); `ci/surveyor-only-values.yaml` |
 | 18 | Meridian without the Atlas (`atlas.enabled: false` in the chart, `web.enabled: false` otherwise) | Meridian | documented | §The embedded Atlas UI (D227); `ci/meridian-no-atlas-values.yaml` |
+| 19 | Central read-only server for many users behind a web UI, one curator writing | Meridian, Atlas (optional) | documented | §Central read-only server for many users behind a web UI; [mcp-clients](mcp-clients.md) §A multi-user application in front of Meridian |
 
 Three rules sit outside any row. The Atlas is never deployed alone. The same KB on two servers is synchronization, not scaling: two servers never add write capacity or availability to one KB. A Kubernetes or VM recipe never runs two Meridian processes on one working copy (`concurrency.md` §Writer boundary).
+
+### Central read-only server for many users behind a web UI
+
+One Meridian serves a team's KBs to many readers through a chat web UI, and one curator writes. The pieces are documented elsewhere; this section only assembles them.
+
+- **Readers.** The web UI calls Meridian with one token that is read-only (`scopes: [kb:kb-a:r]`, whole KBs) and has `proxy: true`. Meridian takes the person from the UI on each request (`auth.proxy_identity`: `trusted_addresses` is the UI's egress address, `user_header`, `groups_header`, `group_roles`, `require_user` left `true`), so each person reads only the KBs their groups map to and the audit names the person. The identity detail has one owner, [mcp-clients](mcp-clients.md) §A multi-user application in front of Meridian, with its "Check it" steps.
+- **What the front end must do.** Send the user's identity headers on every MCP request, not only on chat completions, and overwrite whatever the browser sent. A front end that does not is not usable here: a request without the header is a `401` (`require_user`). Check it with the steps of that section before opening the server to readers.
+- **Curator.** One person writes, with a separate `rw` token (a client token of their own, never the proxy token) on an address reachable only from a private network: the reverse proxy or the network policy exposes the readers' path and not the curator's.
+- **Replication.** The KBs' remotes point to a git host (for example `git.example.com`), so the history has a copy outside the server (§Backup and disaster recovery).
+- **Model keys.** The server calls no language model: Meridian holds no model key. Keys belong to the web UI or to the clients (and to a Surveyor, if one runs, §The Surveyor (a third role)), never to the server.
 
 ### Provisioning artifact signing
 
