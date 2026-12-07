@@ -1155,3 +1155,43 @@ func TestPollShapingCallOfAPolledEntryCarriesItsInlineContent(t *testing.T) {
 		t.Fatalf("model calls %d", len(e.model.reqs))
 	}
 }
+
+// A run that fails without recording anything on the Source must not come back
+// first at every Next (#2632).
+func TestPollErrorWithoutARecordMovesTheScheduleInMemory(t *testing.T) {
+	e := newPollEnv(t, Config{})
+	e.k.fault = func(tool string, n int) error {
+		if tool == "concept_patch" {
+			return errors.New("connection reset")
+		}
+		return nil
+	}
+	if _, _, err := e.poll(); err == nil {
+		t.Fatal("the failed lease must be an error")
+	}
+	if it, _ := e.in.Next(context.Background(), "kb-a", e.k); it != nil {
+		t.Fatalf("the feed that failed without a record is offered again: %+v", it)
+	}
+	e.clock = e.clock.Add(25 * time.Hour)
+	if it, _ := e.in.Next(context.Background(), "kb-a", e.k); it == nil {
+		t.Fatal("the feed is due again after its interval")
+	}
+}
+
+// Shaping units without the plan's body would write them wrong: an unreadable
+// plan ends the poll with an error and no unit (#2632).
+func TestPollUnreadablePlanEndsThePollWithoutUnits(t *testing.T) {
+	e := newPollEnv(t, Config{})
+	e.k.fault = func(tool string, n int) error {
+		if tool == "concept_read" {
+			return errors.New("connection reset")
+		}
+		return nil
+	}
+	if _, _, err := e.poll(); err == nil {
+		t.Fatal("an unreadable plan must end the poll with an error")
+	}
+	if len(e.k.units()) != 0 || len(e.model.reqs) != 0 {
+		t.Fatalf("units %v, model calls %d", e.k.units(), len(e.model.reqs))
+	}
+}

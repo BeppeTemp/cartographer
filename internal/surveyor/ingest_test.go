@@ -25,6 +25,14 @@ type ikb struct {
 	beforePatch func(k *ikb, id string)
 	onGate      func(k *ikb)
 	assets      map[string]string // unit + "/" + path -> text
+	// workMax caps one work_list page (the server maximum), with next_offset.
+	workMax int
+	// workCalls counts the work_list calls.
+	workCalls int
+	// patchRefuse refuses the concept_patch of an id with a non-stale error.
+	patchRefuse map[string]bool
+	// readFail fails the concept_read of an id with a transport error.
+	readFail map[string]bool
 }
 
 type ipage struct {
@@ -85,9 +93,29 @@ func (k *ikb) CallTool(name string, args any) (client.ToolOutput, error) {
 	id, _ := a["id"].(string)
 	switch name {
 	case "work_list":
+		k.workCalls++
 		var ids []string
 		for pid, p := range k.pages {
-			if p.fm["type"] == "IngestUnit" && (p.fm["status"] == "open" || p.fm["status"] == "in-progress") {
+			// Like the server, every unit is listed unless the where drops it.
+			if p.fm["type"] != "IngestUnit" {
+				continue
+			}
+			keep := true
+			var wh []string
+			switch w := a["where"].(type) {
+			case []string:
+				wh = w
+			case []any:
+				for _, x := range w {
+					wh = append(wh, fmt.Sprint(x))
+				}
+			}
+			for _, w := range wh {
+				if key, val, ok := strings.Cut(w, "!="); ok && fmt.Sprint(p.fm[key]) == val {
+					keep = false
+				}
+			}
+			if keep {
 				ids = append(ids, pid)
 			}
 		}
@@ -102,14 +130,31 @@ func (k *ikb) CallTool(name string, args any) (client.ToolOutput, error) {
 			}
 			es = append(es, map[string]any{"id": pid, "fields": f})
 		}
-		return jtext(map[string]any{"entries": es}), nil
+		resp := map[string]any{}
+		off, _ := a["offset"].(int)
+		if off > len(es) {
+			off = len(es)
+		}
+		es = es[off:]
+		if k.workMax > 0 && len(es) > k.workMax {
+			es = es[:k.workMax]
+			resp["next_offset"] = off + k.workMax
+		}
+		resp["entries"] = es
+		return jtext(resp), nil
 	case "concept_read":
+		if k.readFail[id] {
+			return client.ToolOutput{}, fmt.Errorf("connection reset")
+		}
 		p, ok := k.pages[id]
 		if !ok {
 			return terr("not found"), nil
 		}
 		return jtext(map[string]any{"id": id, "content_hash": fmt.Sprint(p.ver), "frontmatter": p.fm, "body": p.body}), nil
 	case "concept_patch":
+		if k.patchRefuse[id] {
+			return terr("write gate: refused"), nil
+		}
 		if k.beforePatch != nil {
 			k.beforePatch(k, id)
 		}
@@ -815,5 +860,117 @@ func TestIngestRunBelowFloorReportsBudget(t *testing.T) {
 	}
 	if !res.Budget || res.Tokens != 0 {
 		t.Fatalf("res = %+v, want Budget with nothing spent", res)
+	}
+}
+
+// A claim refused for a reason that is not stale records nothing, so the same
+// unit would come back first at every Next and starve the others (#2632).
+func TestIngestRefusedClaimDoesNotStarveTheOtherUnits(t *testing.T) {
+	k := newIKB()
+	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.unit("u/1", "s/a", "open", "any", nil)
+	k.unit("u/2", "s/a", "open", "any", nil)
+	k.patchRefuse = map[string]bool{"u/1": true}
+	in := newInst(t, TierSmall)
+	it := next(t, in, k)
+	if it.Key != "u/1" {
+		t.Fatalf("first = %s", it.Key)
+	}
+	if _, err := in.Run(context.Background(), it, rtFor(k, &smodel{}, "docs-aa")); err == nil {
+		t.Fatal("a refused claim must be an error")
+	}
+	if it := next(t, in, k); it == nil || it.Key != "u/2" {
+		t.Fatalf("after a refused claim next = %+v, want u/2", it)
+	}
+}
+
+func TestIngestUnreadableUnitDoesNotStarveTheOtherUnits(t *testing.T) {
+	k := newIKB()
+	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.unit("u/1", "s/a", "open", "any", nil)
+	k.unit("u/2", "s/a", "open", "any", nil)
+	in := newInst(t, TierSmall)
+	it := next(t, in, k)
+	k.readFail = map[string]bool{"u/1": true}
+	if _, err := in.Run(context.Background(), it, rtFor(k, &smodel{}, "docs-aa")); err == nil {
+		t.Fatal("an unreadable unit must be an error")
+	}
+	k.readFail = nil
+	if it := next(t, in, k); it == nil || it.Key != "u/2" {
+		t.Fatalf("next = %+v, want u/2", it)
+	}
+}
+
+// work_list is read page by page: units the surveyor cannot take, sorted first,
+// must not hide a claimable one past the server's page size (#2632).
+func TestIngestNextPagesPastUnclaimableUnits(t *testing.T) {
+	k := newIKB()
+	k.workMax = 2
+	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	for _, id := range []string{"a/1", "a/2", "a/3", "a/4", "a/5"} {
+		k.unit(id, "s/a", "in-progress", "any", map[string]any{"review_after": "2031-02-10"})
+	}
+	k.unit("z/1", "s/a", "open", "any", nil)
+	in := newInst(t, TierSmall)
+	if it := next(t, in, k); it == nil || it.Key != "z/1" {
+		t.Fatalf("next = %+v, want z/1 past the first pages", it)
+	}
+}
+
+// An idle KB (every unit done) costs one work_list call, not a walk of the whole
+// list: the where drops the units that cannot be taken (#2632).
+func TestIngestNextIdleKBCostsOneListCall(t *testing.T) {
+	k := newIKB()
+	k.workMax = 2
+	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	for _, id := range []string{"a/1", "a/2", "a/3", "a/4", "a/5", "a/6"} {
+		k.unit(id, "s/a", "done", "any", nil)
+	}
+	in := newInst(t, TierSmall)
+	if it := next(t, in, k); it != nil {
+		t.Fatalf("next = %+v, want nothing", it)
+	}
+	if k.workCalls != 1 {
+		t.Fatalf("work_list calls = %d, want 1", k.workCalls)
+	}
+}
+
+func TestIngestSourceUnreadableAfterTheClaimReleasesTheUnitWithoutRunningTheLoop(t *testing.T) {
+	k := newIKB()
+	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.unit("u/1", "s/a", "open", "any", nil)
+	in := newInst(t, TierSmall)
+	it := next(t, in, k)
+	k.readFail = map[string]bool{"s/a": true}
+	m := &smodel{Turns: writeTurns("pages/x")}
+	res, err := in.Run(context.Background(), it, rtFor(k, m, "docs-aa"))
+	if err != nil || res.Units != 0 || m.n != 0 {
+		t.Fatalf("res=%+v err=%v requests=%d", res, err, m.n)
+	}
+	if k.status("u/1") != "open" || !strings.Contains(k.pages["u/1"].body, "source unreadable") {
+		t.Fatalf("unit = %v %q", k.pages["u/1"].fm, k.pages["u/1"].body)
+	}
+}
+
+// The preface must not promise a status the guard refuses; a run that writes
+// nothing leaves the model's reason in the release note (#2632).
+func TestIngestNothingWrittenReleaseCarriesTheModelsReason(t *testing.T) {
+	if strings.Contains(ingestPreface, "except the status blocked") {
+		t.Fatal("the preface allows a status write the guard refuses")
+	}
+	k := newIKB()
+	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.unit("u/1", "s/a", "open", "any", nil)
+	in := newInst(t, TierSmall)
+	m := &smodel{Turns: []Response{{Stop: StopEnd, Text: "the page is a login wall,\nnothing to ingest", Usage: Usage{InputTokens: 10, OutputTokens: 5}}}}
+	if _, err := in.Run(context.Background(), next(t, in, k), rtFor(k, m, "docs-aa")); err != nil {
+		t.Fatal(err)
+	}
+	body := k.pages["u/1"].body
+	if !strings.Contains(body, "released: nothing was written") || !strings.Contains(body, "login wall, nothing to ingest") {
+		t.Fatalf("note = %q", body)
+	}
+	if emptyReleases(body) != 1 {
+		t.Fatalf("the empty-release count no longer reads the note: %q", body)
 	}
 }

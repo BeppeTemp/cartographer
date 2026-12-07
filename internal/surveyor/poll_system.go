@@ -241,7 +241,10 @@ func (r *pollRun) runSystem(ctx context.Context, rec recipe.Recipe, planID strin
 		return err
 	}
 	// 7. Each changed group, in key order, isolated from the others.
-	plan, _ := readConcept(tools, planID)
+	plan, perr := readConcept(tools, planID)
+	if perr != nil {
+		return perr // units shaped without the plan's body would be wrong; Run notes the schedule
+	}
 	sc := &sysCtx{planID: planID, planBody: plan.Body, unitMap: unitMap, maps: maps}
 	ordered := changes.Ordered()
 	var handled []system.Handled

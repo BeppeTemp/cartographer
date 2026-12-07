@@ -332,6 +332,11 @@ func (in *pollInstance) Run(ctx context.Context, item *WorkItem, rt Runtime) (Re
 	pi := item.Data.(pollItem)
 	r := &pollRun{in: in, rt: rt, f: pi.f, hash: pi.f.ContentHash, now: in.now()}
 	err := r.run(ctx, pi)
+	if err != nil && ctx.Err() == nil {
+		// A run that failed without recording anything would be offered again by
+		// the next Next, ahead of every other feed: the schedule moves in memory.
+		in.noteChecked(rt.KB, r.f.ID, r.now)
+	}
 	r.res.Units = r.created + r.reused
 	r.res.Summary = fmt.Sprintf("poll %s: %d entries, %d sources registered, %d units created, %d reused, %d already handled, %d removals seen", r.f.ID, r.seen, r.sources, r.created, r.reused, r.skipped, r.removed)
 	if r.summary != "" && r.code == "" {
@@ -484,7 +489,12 @@ func (r *pollRun) run(ctx context.Context, pi pollItem) error {
 	// to pending; create the unit) lets a crash anywhere re-list the same entries
 	// and converge, never repeats a model call for an entry that has its unit,
 	// and leaves no Source without a unit behind a failed model call.
-	plan, _ := readConcept(tools, planID)
+	plan, perr := readConcept(tools, planID)
+	if perr != nil {
+		// Shaping units without the plan's body would write them wrong: end the
+		// poll for a retry at the next due time (Run notes the schedule).
+		return perr
+	}
 	// Content the recipe lists without (the fetch verb) is asked for the entries
 	// that still need a unit, or a staged one that lacks its asset, before the
 	// loop: the source's credential stays in the recipe, and a failure ends the

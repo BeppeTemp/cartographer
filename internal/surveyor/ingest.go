@@ -45,6 +45,9 @@ const (
 	// instance no run boundary, so it expires by time instead of by run.
 	ingestSkipTTL = 6 * time.Hour
 	ingestListMax = 200
+	// ingestListPages bounds the pages of work_list one Next reads (a server that
+	// keeps answering next_offset must not hold the tick).
+	ingestListPages = 50
 	// ingestDataMax caps each data block placed in the prompt.
 	ingestDataMax = 16 << 10
 	// ingestInlineMax caps the inline content placed in the prompt.
@@ -60,7 +63,7 @@ const (
 
 // ingestPreface goes before the unit-mode section: it says what the surveyor has
 // already done, and overrides the steps the surveyor takes over.
-const ingestPreface = `You are a headless Surveyor executing one IngestUnit of a Cartographer KB. The Surveyor has already claimed the unit for you: skip steps 1 and 2 of the section below. You have no shell and nobody to ask. ` + ingestFetchSentence + ` Every write carries the reason "unit <unit ID>". Do not change the unit's status or claim keys yourself, except the status blocked of step 3; the Surveyor closes the unit as done after it has checked your pages with gate_check, so skip step 7's patch. Do not mark the Source ingested and do not call log_append. Stop when the unit's verify is satisfied.`
+const ingestPreface = `You are a headless Surveyor executing one IngestUnit of a Cartographer KB. The Surveyor has already claimed the unit for you: skip steps 1 and 2 of the section below. You have no shell and nobody to ask. ` + ingestFetchSentence + ` Every write carries the reason "unit <unit ID>". Do not change the unit's status or claim keys yourself: the Surveyor refuses every write to the unit, so when the unit is wrong (a Source that does not fit, content that cannot be ingested) write nothing and say why in your last message, which the Surveyor puts in the release note. The Surveyor closes the unit as done after it has checked your pages with gate_check, so skip step 7's patch. Do not mark the Source ingested and do not call log_append. Stop when the unit's verify is satisfied.`
 
 // IngestKind is the registration of the ingest task kind.
 func IngestKind() Kind {
@@ -158,6 +161,7 @@ type workListOut struct {
 		ID     string            `json:"id"`
 		Fields map[string]string `json:"fields"`
 	} `json:"entries"`
+	NextOffset *int `json:"next_offset,omitempty"`
 }
 
 type conceptOut struct {
@@ -242,18 +246,44 @@ func executorOK(executor, tier string) bool {
 
 // Next finds the first unit this surveyor may take. Read-only: the claim is Run's.
 func (in *ingestInstance) Next(_ context.Context, kb string, tools ToolCaller) (*WorkItem, error) {
-	text, err := callOK(tools, "work_list", map[string]any{
-		"where": []string{"type=IngestUnit"}, "include": "concepts", "limit": ingestListMax,
-		"fields": []string{"status", "executor", "review_after", "claimed_by", "source", "content_asset"},
-	})
-	if err != nil {
-		return nil, err
-	}
-	var wl workListOut
-	if err := client.DecodeResult(text, &wl); err != nil {
-		return nil, fmt.Errorf("work_list: %w", err)
-	}
 	today := in.now().UTC().Format("2006-01-02")
+	// The server caps one page (ingestListMax): units it cannot offer (a skipped,
+	// unclaimable or human one) sorted first must not hide a claimable one, so the
+	// listing is paged until a unit is found or the list ends.
+	offset := 0
+	for page := 0; page < ingestListPages; page++ {
+		args := map[string]any{
+			// Only units that can still be taken: a done, blocked or skipped unit
+			// (every unit of an idle KB) would otherwise be paged through, up to
+			// ingestListPages calls, on every poll.
+			"where": []string{"type=IngestUnit", "status!=done", "status!=blocked", "status!=skipped"}, "include": "concepts", "limit": ingestListMax,
+			"fields": []string{"status", "executor", "review_after", "claimed_by", "source", "content_asset"},
+		}
+		if offset > 0 {
+			args["offset"] = offset
+		}
+		text, err := callOK(tools, "work_list", args)
+		if err != nil {
+			return nil, err
+		}
+		var wl workListOut
+		if err := client.DecodeResult(text, &wl); err != nil {
+			return nil, fmt.Errorf("work_list: %w", err)
+		}
+		it, err := in.pick(kb, tools, wl, today)
+		if it != nil || err != nil {
+			return it, err
+		}
+		if wl.NextOffset == nil || *wl.NextOffset <= offset {
+			return nil, nil
+		}
+		offset = *wl.NextOffset
+	}
+	return nil, nil
+}
+
+// pick is the first unit of one page of the listing this surveyor may take.
+func (in *ingestInstance) pick(kb string, tools ToolCaller, wl workListOut, today string) (*WorkItem, error) {
 	for _, e := range wl.Entries {
 		f := e.Fields
 		if !claimable(f["status"], f["review_after"], today) || in.isSkipped(kb, e.ID) {
@@ -359,6 +389,9 @@ func (in *ingestInstance) run(ctx context.Context, c ingestCand, rt Runtime) (Re
 	}
 	unit, err := readConcept(rt.Tools, c.unit)
 	if err != nil {
+		// Nothing was recorded, so the next Next would offer the same unit: it
+		// waits out the skip TTL instead of starving the others every tick.
+		in.skip(rt.KB, c.unit, "")
 		return Result{}, err
 	}
 	fm := unit.Frontmatter
@@ -396,10 +429,17 @@ func (in *ingestInstance) run(ctx context.Context, c ingestCand, rt Runtime) (Re
 		return Result{Summary: "unit " + c.unit + " claimed by another replica"}, nil
 	}
 	if err != nil {
+		in.skip(rt.KB, c.unit, "") // a refusal that is not stale leaves the unit as it was: do not offer it again at once
 		return Result{Summary: "claim failed: " + brief(err.Error())}, fmt.Errorf("claim %s: %w", c.unit, err)
 	}
 	in.skip(rt.KB, c.unit, "") // whatever happens next, this run does not take it again
-	src, _ := readConcept(rt.Tools, c.source)
+	src, srcErr := readConcept(rt.Tools, c.source)
+	if srcErr != nil {
+		// An empty Source block would run the loop blind: give the unit back for a
+		// later tick (it was readable in Next, so the failure is transient).
+		in.release(rt, c.unit, "source unreadable: "+brief(srcErr.Error()), nil)
+		return Result{Summary: "unit " + c.unit + " released (source unreadable)"}, nil
+	}
 	var inline *string
 	if c.asset != "" {
 		text, err := in.readAsset(rt.Tools, c.unit, c.asset)
@@ -468,7 +508,7 @@ func (in *ingestInstance) run(ctx context.Context, c ingestCand, rt Runtime) (Re
 		}
 	}
 	res.Summary = "unit " + c.unit + " released (" + brief(why) + ")"
-	in.release(rt, c.unit, why, tools.written())
+	in.releaseFinal(rt, c.unit, why, tools.written(), out.Final)
 	if runErr != nil {
 		return res, runErr
 	}
@@ -665,8 +705,18 @@ func emptyReleases(body string) int {
 // instead: its facts are probably already on the page, and retrying for ever
 // spends tokens for nothing (the in-memory skip TTL does not survive a restart).
 func (in *ingestInstance) release(rt Runtime, id, why string, written []string) {
+	in.releaseFinal(rt, id, why, written, "")
+}
+
+// releaseFinal is release with the model's last message, which says why a run
+// wrote nothing (the preface tells it to); it follows the emptyReleaseMark
+// sentence, so the count of empty releases still reads the note.
+func (in *ingestInstance) releaseFinal(rt Runtime, id, why string, written []string, final string) {
 	ts := in.now().UTC().Format(time.RFC3339)
 	note := fmt.Sprintf("> Surveyor note (%s, %s): released: %s. Pages written so far: %s.", ts, rt.Replica, brief(why), idList(written))
+	if final = brief(final); final != "" && why == "nothing was written" {
+		note += " The model said: " + final
+	}
 	fm := map[string]any{"status": "open"}
 	if why == "nothing was written" {
 		if u, err := readConcept(rt.Tools, id); err == nil && emptyReleases(u.Body)+1 >= emptyReleaseLimit {
