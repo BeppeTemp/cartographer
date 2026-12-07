@@ -111,9 +111,9 @@ func toolConceptTransfer(src *kb.KB, deps Deps) Tool {
 			return errorResult(fmt.Sprintf("'moves' needs 1 to %d entries", transferMaxMoves)), nil
 		}
 		dst, ok := deps.KBByName(p.TargetKB)
-		// D1096: on a routed connection a mounted KB the principal cannot read
-		// answers like one that is not mounted.
-		if !ok || (routedSetFrom(ctx) != nil && !kbRosterVisible(ctx, p.TargetKB)) {
+		// D1096: a mounted KB the principal cannot read answers like one that
+		// is not mounted, on a routed connection or not.
+		if !ok || !kbRosterVisible(ctx, p.TargetKB) {
 			return errorResult(fmt.Sprintf("unknown target_kb %q", p.TargetKB)), nil
 		}
 		srcName := kbName(src)
@@ -224,7 +224,7 @@ func runTransfer(ctx context.Context, args json.RawMessage, src *kb.KB, srcName 
 		},
 		Plan: func() *ToolResult {
 			var errRes *ToolResult
-			plan, errRes = planTransfer(src, dst, p)
+			plan, errRes = planTransfer(newCallerView(ctx, dst), src, dst, p)
 			return errRes
 		},
 		TargetFiles: func() []string { return plan.targetFiles(dst) },
@@ -404,7 +404,7 @@ func transferTypeViolation(dst *kb.KB, m conceptMoveEntry, fm *okf.Frontmatter) 
 
 // planTransfer validates every move before any write. Nothing here mutates
 // either KB.
-func planTransfer(src, dst *kb.KB, p transferParams) (*transferPlan, *ToolResult) {
+func planTransfer(view *callerView, src, dst *kb.KB, p transferParams) (*transferPlan, *ToolResult) {
 	plan := &transferPlan{moveMap: map[string]string{}, outMap: map[string]string{}, oldBase: map[string]string{}}
 	seenFrom, seenTo := map[string]bool{}, map[string]bool{}
 	for _, m := range p.Moves {
@@ -439,7 +439,7 @@ func planTransfer(src, dst *kb.KB, p transferParams) (*transferPlan, *ToolResult
 			return nil, errRes(errorResult(fmt.Sprintf("concept_transfer: resolve source %q: %v", m.SourceID, err)))
 		}
 		if msg := targetOccupied(dst, m.TargetID, dstLoc); msg != "" {
-			return nil, errRes(errorResult(msg))
+			return nil, errRes(errorResult(unseenOccupant(view, m.TargetID, msg)))
 		}
 		fm, err := okf.ParseFrontmatter(data.FrontmatterRaw)
 		if err != nil {

@@ -147,7 +147,9 @@ func TestMultiKBIsolation_FineGrainedPermissionDoesNotCrossKBBoundary(t *testing
 		RegisterKBTools(s, kX, Deps{})
 	})
 	kY := setupTestKB(t)
+	var srvY *Server
 	multi.MountKB("kb-y", func(s *Server) {
+		srvY = s
 		RegisterKBTools(s, kY, Deps{})
 	})
 	ts := auth.NewScopedTokenStore([]auth.ScopedToken{
@@ -163,30 +165,36 @@ func TestMultiKBIsolation_FineGrainedPermissionDoesNotCrossKBBoundary(t *testing
 		t.Fatalf("in-scope kb-x read: got %+v", tr)
 	}
 
-	// The identical concept ID in the other KB must be indistinguishable from
-	// a nonexistent resource: same generic not-found, no title disclosed.
-	rr = doMCP(handler, "kb-y", "x-tok", toolCallBodyWithArgs("concept_read", map[string]any{"id": "manutenzione/test-runbook"}))
-	tr := decodeToolResult(t, unmarshalMCPResponse(t, rr))
-	if !tr.IsError || tr.Content[0].Text != genericNotFound || strings.Contains(tr.Content[0].Text, "Test Runbook") {
-		t.Fatalf("cross-KB read must be generic not-found: got %+v", tr)
+	// A KB the token holds no grant on answers as a KB that is not mounted,
+	// for a read, a write and a collection tool alike.
+	ghost := doMCP(handler, "kb-ghost", "x-tok", toolCallBodyWithArgs("concept_read", map[string]any{"id": "manutenzione/test-runbook"}))
+	for name, body := range map[string]string{
+		"read":   toolCallBodyWithArgs("concept_read", map[string]any{"id": "manutenzione/test-runbook"}),
+		"write":  toolCallBodyWithArgs("concept_write", map[string]any{"id": "manutenzione/test-runbook", "frontmatter": map[string]any{"type": "Runbook", "title": "Test Runbook"}, "body": "# Schema\noverwritten"}),
+		"search": writeToolCallBody("search"),
+	} {
+		rr = doMCP(handler, "kb-y", "x-tok", body)
+		if rr.Code != ghost.Code || strings.ReplaceAll(rr.Body.String(), "kb-y", "kb-ghost") != ghost.Body.String() || strings.Contains(rr.Body.String(), "Test Runbook") {
+			t.Fatalf("%s on a KB outside the token differs from an unknown one: %d %q vs %d %q", name, rr.Code, rr.Body.String(), ghost.Code, ghost.Body.String())
+		}
 	}
 
-	// A write against the other KB, even with a Maps/Types selector that
-	// matches by name, must be denied: KB identity is not a selector. Exact
-	// resource operations collapse to the same generic not-found as reads.
-	rr = doMCP(handler, "kb-y", "x-tok", toolCallBodyWithArgs("concept_write", map[string]any{
-		"id":          "manutenzione/test-runbook",
-		"frontmatter": map[string]any{"type": "Runbook", "title": "Test Runbook"},
-		"body":        "# Schema\noverwritten",
-	}))
-	writeTr := decodeToolResult(t, unmarshalMCPResponse(t, rr))
-	if !writeTr.IsError || writeTr.Content[0].Text != genericNotFound {
-		t.Fatalf("cross-KB write must be generic not-found: got %+v", writeTr)
+	// The inner policy layer still answers when the front gate is bypassed (a
+	// routed or in-process caller): the same generic not-found, never a name.
+	inner := restrictedContext(auth.Policy{Permissions: []auth.Permission{{KB: "kb-x", Write: true, Maps: []string{"manutenzione"}, Types: []string{"Runbook"}}}})
+	for tool, args := range map[string]map[string]any{
+		"concept_read":  {"id": "manutenzione/test-runbook"},
+		"concept_write": {"id": "manutenzione/test-runbook", "frontmatter": map[string]any{"type": "Runbook", "title": "Test Runbook"}, "body": "# Schema\noverwritten"},
+	} {
+		raw, _ := json.Marshal(args)
+		res := srvY.callTool(inner, tool, raw)
+		if !res.IsError || len(res.Content) == 0 || res.Content[0].Text != genericNotFound {
+			t.Fatalf("%s without the front gate: want generic not-found, got %+v", tool, res)
+		}
 	}
-
-	// Collection tools must not enumerate the other KB at all.
-	rr = doMCP(handler, "kb-y", "x-tok", writeToolCallBody("search"))
-	assertMCPForbidden(t, rr)
+	if res := srvY.callTool(inner, "search", json.RawMessage(`{"query":"runbook"}`)); !res.IsError {
+		t.Fatalf("search without the front gate must be refused: %+v", res)
+	}
 
 	// The other KB's own content must be untouched by the denied write.
 	data, err := kY.ReadConcept(okf.ConceptID("manutenzione/test-runbook"))

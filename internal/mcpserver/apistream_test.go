@@ -277,8 +277,12 @@ func TestAPIEvents_NarrowedCursorAdvances(t *testing.T) {
 	f.write("ops/visible")
 	ch := s.next(t, "changes")
 	d := decodeChanges(t, ch)
-	if d.From != hiddenHead || d.From == hello.id || d.ids() != "ops/visible" {
+	// from is the id of the last frame sent; the KB's own heads never appear.
+	if d.From != hello.id || d.From == hiddenHead || d.ids() != "ops/visible" {
 		t.Fatalf("narrowed changes = %+v (hello %s, hidden %s)", d, hello.id, hiddenHead)
+	}
+	if strings.Contains(hello.data+ch.data, hiddenHead) {
+		t.Fatalf("a hidden commit is named: %s %s", hello.data, ch.data)
 	}
 	if strings.Contains(ch.data, "secret") {
 		t.Fatalf("a hidden concept leaked: %s", ch.data)
@@ -585,5 +589,26 @@ func TestAPIEvents_HungGitDoesNotHoldTheHubLock(t *testing.T) {
 		unsub()
 	case <-time.After(5 * time.Second):
 		t.Fatal("the first subscribe never returned")
+	}
+}
+
+// A narrowed principal is sent no head of the KB's own: hello and reset name
+// the newest commit that changed a page it reads, and a hidden-only commit made
+// after it shows in neither.
+func TestAPIEvents_NarrowedHelloAndResetNameNoHiddenCommit(t *testing.T) {
+	fastStreams(t)
+	f := newStreamFixture(t, APIConfig{MaxStreamsPerToken: 4, MaxStreams: 8}, narrowToken)
+	f.write("ops/visible")
+	f.write("hidden/secret")
+	hiddenHead := f.head()
+	s := f.open(t, "narrow", "", "")
+	hello := s.next(t, "hello")
+	if hello.id == hiddenHead || strings.Contains(hello.data, hiddenHead) {
+		t.Fatalf("hello names the KB's head: %+v", hello)
+	}
+	r := f.open(t, "narrow", "not-a-commit", "")
+	reset := r.next(t, "reset")
+	if reset.id == hiddenHead || strings.Contains(reset.data, hiddenHead) || reset.id != hello.id {
+		t.Fatalf("reset = %+v, hello = %+v", reset, hello)
 	}
 }

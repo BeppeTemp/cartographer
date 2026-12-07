@@ -22,6 +22,9 @@ var derivedToolRows = []derivedViewRow{
 	{name: "link_suggest", request: `{"id":"visible/gamma"}`, compare: cmpHitSet},
 	{name: "graph_neighbors", request: `{"id":"visible/alpha","depth":2}`},
 	{name: "graph_neighbors", request: `{"id":"{hidden}"}`},
+	// A link to a page the reader cannot read is a link to an absent one.
+	{name: "graph_neighbors", request: `{"id":"visible/probe","depth":3,"direction":"both"}`},
+	{name: "graph_neighbors", request: `{"id":"visible/alpha","depth":3,"direction":"both"}`},
 	{name: "graph_path", request: `{"source":"visible/alpha","target":"visible/beta"}`},
 	{name: "graph_path", request: `{"source":"visible/alpha","target":"{hidden}"}`},
 	{name: "concept_read", request: `{"id":"visible/alpha"}`},
@@ -33,6 +36,9 @@ var derivedToolRows = []derivedViewRow{
 	{name: "concept_history", request: `{"id":"{hidden}"}`},
 	{name: "changes_since", request: `{"since":"30d"}`},
 	{name: "changes_since", request: `{"since":"30d","limit":1}`},
+	{name: "changes_since", request: `{"since":"30d","links":true}`},
+	// The window holds only a commit the reader cannot observe: no head, no note of it.
+	{name: "changes_since", request: `{"since":"{tail}"}`},
 	{name: "map_list", request: `{}`},
 	// index_get and log_tail are whole-KB tools: policy.go:159 refuses a partial reader.
 	{name: "index_get", request: `{}`, refused: true},
@@ -45,7 +51,8 @@ var derivedToolRows = []derivedViewRow{
 }
 
 func toolArgs(row derivedViewRow, reader confidentialityReader, rev string) string {
-	a := strings.ReplaceAll(row.request, "{hiddensvc}", reader.hiddenSvc)
+	a := strings.ReplaceAll(row.request, "{tail}", tailSince())
+	a = strings.ReplaceAll(a, "{hiddensvc}", reader.hiddenSvc)
 	a = strings.ReplaceAll(a, "{hidden}", reader.hidden)
 	return strings.ReplaceAll(a, "{hiddenrev}", rev)
 }

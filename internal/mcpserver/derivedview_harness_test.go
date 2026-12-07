@@ -10,11 +10,10 @@ package mcpserver
 // The two worlds. A world is a KB served to one reader (HTTP rows go through
 // the token middleware, tool rows call the registry with the reader's policy). World A
 // holds the pages that reader cannot read, world B is the same KB without
-// them: same bytes in every other file and same visible commits. Visible pages
-// carry no link to a hidden one: in B that link would be a broken link the
-// reader rightly sees, while in A the view must hide it, so the two answers
-// differ without a leak (the absence of such an id is the job of
-// TestUIAPI_NarrowedTokenSeesNoHiddenConceptAnywhere). The hidden pages link
+// them: same bytes in every other file and same visible commits. A hidden page
+// is, for the reader, an absent one, so a visible page may link it: in B the link
+// is a broken link, and in A the view must report it the same way (the page
+// visible/probe). The hidden pages link
 // to visible ones, which is what makes inbound lists, degree and rank observable. A row sends the same request to both and the answers must
 // match; the expectation is never written by hand. A row runs for two
 // readers: one narrowed by map (auth.Permission.Maps) and one narrowed by type
@@ -99,7 +98,7 @@ var worldEpoch = time.Now().Add(-72 * time.Hour).Truncate(time.Hour)
 // in every world, except the group hidden from the reader, which the world
 // without hidden pages skips.
 type worldGroup struct {
-	hiddenFrom string // reader name, or "" for a group everyone sees
+	hiddenFrom string // reader name, "all" for every reader, or "" for a group everyone sees
 	message    string
 	files      map[string]string
 	maps       []string
@@ -114,7 +113,7 @@ func worldGroups() []worldGroup {
 	// source, service and dashboard views list; the hidden pages carry their
 	// own, and cite the visible source (a count the view must not raise).
 	const open = "status: open\n"
-	const cites = "provenance: [visible/src]\n"
+	const cites = "provenance: [visible/src, visible/src2]\n"
 	return []worldGroup{
 		{message: "visible pages", maps: []string{"visible"}, files: map[string]string{
 			"visible/alpha.md": page("Runbook", "Alpha", open, "Zeppelin hangar. Links [beta](beta.md) and [gone](nope.md).\n\n- [ ] ship alpha\n"),
@@ -122,27 +121,51 @@ func worldGroups() []worldGroup {
 			"visible/gamma.md": page("Note", "Gamma", "", "Third zeppelin page, unlinked.\n"),
 			"visible/src.md":   page("Source", "Visible source", "ingest_status: pending\nsource_kind: document\n", "A source about the zeppelin.\n"),
 			"visible/svc.md":   page("Service", "Visible service", "", "A zeppelin service.\n"),
+			// Pages whose findings a hidden page would change: one only a hidden page
+			// links, a Source only a hidden page cites, a links section whose item a
+			// hidden page answers, and a supersession naming a hidden page.
+			"visible/lonely.md":  page("Note", "Lonely", "", "Linked by nobody a reader can read.\n"),
+			"visible/src2.md":    page("Source", "Second source", "ingest_status: ingested\nsource_kind: document\n", "A source cited from a hidden page.\n"),
+			"visible/recip.md":   page("Note", "Recip", "", "Zeppelin notes.\n\n## Links\n\n- [secret](../hidden/secret.md) the hidden plans\n- [classified](classified.md) the dossier\n"),
+			"visible/supers.md":  page("Note", "Supers", "status: superseded\nsuperseded_by: hidden/secret\n", "Replaced.\n"),
+			"visible/supers2.md": page("Note", "Supers two", "status: superseded\nsuperseded_by: visible/classified\n", "Replaced too.\n"),
 		}, rootFiles: map[string]string{
 			"dashboards/main.yaml": "title: Board\nwidgets:\n  - id: open\n    type: list\n    title: Open\n",
 		}},
 		{hiddenFrom: "map-narrowed", message: "hidden map", maps: []string{"hidden"}, files: map[string]string{
-			"hidden/secret.md": page("Runbook", "Secret", open+cites, "Zeppelin plans.\n\n- [ ] ship the zeppelin\n\nLinks [alpha](../visible/alpha.md), [beta](../visible/beta.md) and [missing](missing.md).\n"),
+			"hidden/secret.md": page("Runbook", "Secret", open+cites, "Zeppelin plans.\n\n- [ ] ship the zeppelin\n\nLinks [alpha](../visible/alpha.md), [beta](../visible/beta.md), [lonely](../visible/lonely.md), [recip](../visible/recip.md) and [missing](missing.md).\n"),
 			"hidden/src.md":    page("Source", "Hidden source", "ingest_status: pending\nsource_kind: document\n", "A hidden zeppelin source.\n"),
 			"hidden/svc.md":    page("Service", "Hidden service", "", "A hidden zeppelin service.\n"),
 		}},
 		{hiddenFrom: "type-narrowed", message: "hidden type", files: map[string]string{
-			"visible/classified.md": page("Classified", "Classified", open+cites, "Zeppelin dossier.\n\n- [ ] ship the dossier\n\nLinks [alpha](alpha.md).\n"),
+			"visible/classified.md": page("Classified", "Classified", open+cites, "Zeppelin dossier.\n\n- [ ] ship the dossier\n\nLinks [alpha](alpha.md), [lonely](lonely.md) and [recip](recip.md).\n"),
 		}},
 		{message: "edit alpha", files: map[string]string{
 			"visible/alpha.md": page("Runbook", "Alpha", open, "Zeppelin hangar, revised. Links [beta](beta.md) and [gone](nope.md).\n\n- [ ] ship alpha\n"),
 		}},
 		{hiddenFrom: "map-narrowed", message: "edit hidden", files: map[string]string{
-			"hidden/secret.md": page("Runbook", "Secret", open+cites, "Zeppelin plans, revised.\n\n- [ ] ship the zeppelin\n\nLinks [alpha](../visible/alpha.md), [beta](../visible/beta.md) and [missing](missing.md).\n"),
+			"hidden/secret.md": page("Runbook", "Secret", open+cites, "Zeppelin plans, revised.\n\n- [ ] ship the zeppelin\n\nLinks [alpha](../visible/alpha.md), [beta](../visible/beta.md), [lonely](../visible/lonely.md), [recip](../visible/recip.md) and [missing](missing.md).\n"),
 		}},
 		{hiddenFrom: "type-narrowed", message: "edit hidden type", files: map[string]string{
-			"visible/classified.md": page("Classified", "Classified", open+cites, "Zeppelin dossier, revised.\n\n- [ ] ship the dossier\n\nLinks [alpha](alpha.md).\n"),
+			"visible/classified.md": page("Classified", "Classified", open+cites, "Zeppelin dossier, revised.\n\n- [ ] ship the dossier\n\nLinks [alpha](alpha.md), [lonely](lonely.md) and [recip](recip.md).\n"),
+		}},
+		// A visible page that links a page each reader cannot read ("secret" for
+		// the reader of one map, "classified" for the reader of one type) and one
+		// that is not there: for the reader they are all absent, and the same.
+		{message: "probe", files: map[string]string{
+			"visible/probe.md": page("Note", "Probe", "", "Links [secret](../hidden/secret.md), [classified](classified.md) and [gone](nope.md).\n"),
+		}},
+		// The last commit exists only for a page neither reader can read, so a
+		// window opened after the one before it holds no commit they can observe.
+		{hiddenFrom: "all", message: "tail", maps: nil, files: map[string]string{
+			"hidden/tail.md": page("Classified", "Tail", "", "Zeppelin tail.\n"),
 		}},
 	}
+}
+
+// tailSince opens a window that holds only the last group of the fixture.
+func tailSince() string {
+	return worldEpoch.Add(time.Duration(len(worldGroups())-2)*time.Hour + 30*time.Minute).UTC().Format(time.RFC3339)
 }
 
 func worldCommitCount(t testing.TB, root string) int {
@@ -166,7 +189,7 @@ func buildConfidentialityWorld(t *testing.T, reader confidentialityReader, withH
 	k.AuthName = "docs"
 	hiddenCommit := 0
 	for i, g := range worldGroups() {
-		hidden := g.hiddenFrom == reader.name
+		hidden := g.hiddenFrom == reader.name || g.hiddenFrom == "all"
 		if hidden && !withHidden {
 			continue
 		}
@@ -350,7 +373,7 @@ type derivedViewRow struct {
 }
 
 func (r derivedViewRow) path(reader confidentialityReader) string {
-	p := strings.ReplaceAll(r.request, "{hidden}", reader.hidden)
+	p := strings.ReplaceAll(strings.ReplaceAll(r.request, "{tail}", tailSince()), "{hidden}", reader.hidden)
 	return UIAPIPrefix + strings.ReplaceAll(p, "{kb}", "docs")
 }
 
@@ -569,6 +592,7 @@ func TestDerivedViewHarness_DetectsATrace(t *testing.T) {
 				t.Fatalf("world without hidden pages has %s", hiddenRel)
 			}
 			delete(fa, hiddenRel)
+			delete(fa, "hidden/tail.md") // hidden from both readers
 			for rel, content := range fa {
 				if strings.HasPrefix(rel, "hidden/") && reader.hidden == "hidden/secret" {
 					delete(fa, rel)

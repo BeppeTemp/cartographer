@@ -56,6 +56,17 @@ func newCallerView(ctx requestContext, k *kb.KB) *callerView {
 	}
 }
 
+// conceptMask is the view as the lint's visibility predicate: nil for a caller
+// that reads the whole KB, else the concepts it may read. The lint then judges
+// the write on a KB in which the others do not exist (a link to one is a broken
+// link), so a refusal never tells a hidden page from an absent one.
+func (v *callerView) conceptMask() func(okf.ConceptID) bool {
+	if v == nil || v.whole || v.visible == nil {
+		return nil
+	}
+	return func(id okf.ConceptID) bool { return v.visible(string(id)) }
+}
+
 // seesCross says whether the caller may be told of f as far as the other KBs it
 // names go; a finding that names none is always true.
 func (v *callerView) seesCross(f lint.Finding) bool {
@@ -263,7 +274,7 @@ func scopedFindings(k *kb.KB, ids []string, check string, view *callerView) []fi
 		scoped[i] = okf.ConceptID(id)
 	}
 	var kept []lint.Finding
-	for _, f := range lint.ScopedCheck(k, scoped) {
+	for _, f := range lint.ScopedCheckVisible(k, scoped, view.conceptMask()) {
 		if f.Check == check {
 			kept = append(kept, f)
 		}
@@ -286,7 +297,7 @@ func findingsOrNil(f []lint.Finding) []findingOut {
 // writeLintFindings returns the lint findings of the concepts a write left on
 // disk (written) or removed (gone) (D289, D312); gate_check's
 // changed_ids path (D312) decides pass on their absence.
-func writeLintFindings(k *kb.KB, written, gone []string) []lint.Finding {
+func writeLintFindings(k *kb.KB, written, gone []string, view *callerView) []lint.Finding {
 	var found []lint.Finding
 	scoped := make([]okf.ConceptID, 0, len(written)+len(gone))
 	for _, id := range written {
@@ -301,7 +312,7 @@ func writeLintFindings(k *kb.KB, written, gone []string) []lint.Finding {
 	for _, id := range gone {
 		scoped = append(scoped, okf.ConceptID(id))
 	}
-	found = append(found, lint.ScopedCheck(k, scoped)...)
+	found = append(found, lint.ScopedCheckVisible(k, scoped, view.conceptMask())...)
 	// CheckConcept and ScopedCheck can both report the same thing (the
 	// frontmatter-driven part of a body check): one finding, not two.
 	seen := map[string]bool{}

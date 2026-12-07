@@ -217,12 +217,14 @@ func TestGraphSnapshot_InvisibleConceptIsAbsentEverywhere(t *testing.T) {
 			t.Fatalf("a hidden concept was returned as an edge endpoint: %v", e)
 		}
 	}
-	// It exists, so it must not resurface as a broken target either: that
-	// would disclose its id to a caller that may not see it.
+	// For the caller it is as absent as a missing page, so a link to it is a
+	// broken target like one to a page that is not there.
+	broken := false
 	for _, b := range snap.Broken {
-		if b.Target == "notes/n" {
-			t.Fatal("a hidden but existing concept was reported as a broken target")
-		}
+		broken = broken || b.Target == "notes/n"
+	}
+	if !broken {
+		t.Fatal("a link to a concept the caller cannot see was not reported as a broken target")
 	}
 	if child := findNode(t, snap, "infra/owner/child"); child.OutDegree != 0 {
 		t.Errorf("a hidden target must not be counted: got OutDegree=%d, want 0", child.OutDegree)

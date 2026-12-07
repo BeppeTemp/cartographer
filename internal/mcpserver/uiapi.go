@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	gopath "path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -560,7 +561,7 @@ type uiOutlineRow struct {
 // not see is dropped here. And it records a link's target whether or not that
 // target exists, so a missing one is kept apart instead of being offered as a
 // neighbour the UI would render as a dead chip. An existing-but-invisible
-// target falls out of both lists: reporting it as broken would disclose it.
+// target is as absent as a missing one, so it is listed as broken with them.
 func uiVisibleNeighbors(ctx requestContext, k *kb.KB, graph kb.Links, links map[okf.ConceptID]struct{}, id string) (neighbours, broken []string) {
 	neighbours, broken = []string{}, []string{}
 	for target := range links {
@@ -568,9 +569,9 @@ func uiVisibleNeighbors(ctx requestContext, k *kb.KB, graph kb.Links, links map[
 		if neighbor == id {
 			continue
 		}
-		if _, exists := graph.Exists[target]; !exists {
+		if _, exists := graph.Exists[target]; !exists || !Visible(ctx, k, neighbor) {
 			broken = append(broken, neighbor)
-		} else if Visible(ctx, k, neighbor) {
+		} else {
 			neighbours = append(neighbours, neighbor)
 		}
 	}
@@ -791,7 +792,47 @@ func uiVisibleFindingsFrom(ctx requestContext, k *kb.KB, scope string, precomput
 			out = append(out, f)
 		}
 	}
+	if !whole {
+		out = readerAbsentFindings(ctx, k, scope, out)
+	}
 	return out, nil
+}
+
+// readerMaskedChecks are the checks whose verdict on a visible page depends on
+// pages the caller cannot read (a hidden page is a linker, a target, a citer or
+// a successor). For a reader of part of the KB they are judged again on the
+// readable KB, where a hidden page is as absent as a missing one.
+var readerMaskedChecks = map[string]bool{
+	"broken_link": true, "orphan": true, "reciprocal_link_item": true,
+	"index_link_form": true, "broken_relation": true, "source_uncited": true,
+}
+
+// readerAbsentFindings replaces, in findings, the readerMaskedChecks of the
+// readable pages (under scope, when set) by the ones lint.ScopedCheckVisible and
+// lint.SourceUncitedVisible give on the KB the caller can read.
+func readerAbsentFindings(ctx requestContext, k *kb.KB, scope string, findings []lint.Finding) []lint.Finding {
+	all, err := k.ConceptIDs()
+	if err != nil {
+		return findings
+	}
+	var ids []okf.ConceptID
+	for _, id := range all {
+		s := string(id)
+		if scope != "" && s != scope && !strings.HasPrefix(s, scope+"/") {
+			continue
+		}
+		if Visible(ctx, k, s) {
+			ids = append(ids, id)
+		}
+	}
+	mask := func(id okf.ConceptID) bool { return Visible(ctx, k, string(id)) }
+	out := slices.DeleteFunc(append([]lint.Finding(nil), findings...), func(f lint.Finding) bool { return readerMaskedChecks[f.Check] })
+	for _, f := range lint.ScopedCheckVisible(k, ids, mask) {
+		if readerMaskedChecks[f.Check] {
+			out = append(out, f)
+		}
+	}
+	return append(out, lint.SourceUncitedVisible(k, ids, mask)...)
 }
 
 // findingConcept is uiFindingConcept for a finding: an artifact finding

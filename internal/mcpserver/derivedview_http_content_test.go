@@ -15,6 +15,8 @@ var derivedRouteRows = []derivedViewRow{
 	{name: "/kbs/{kb}/overview", request: "/kbs/{kb}/overview"},
 	{name: "/kbs/{kb}/concept", request: "/kbs/{kb}/concept?id=visible/alpha"},
 	{name: "/kbs/{kb}/concept", request: "/kbs/{kb}/concept?id={hidden}"},
+	{name: "/kbs/{kb}/concept", request: "/kbs/{kb}/concept?id=visible/probe"},
+	{name: "/kbs/{kb}/changes", request: "/kbs/{kb}/changes?since={tail}"},
 	{name: "/kbs/{kb}/search", request: "/kbs/{kb}/search?q=zeppelin", compare: cmpHitSet},
 	{name: "/kbs/{kb}/search", request: "/kbs/{kb}/search?q=zeppelin&limit=1", compare: cmpHitSet},
 	{name: "/kbs/{kb}/changes", request: "/kbs/{kb}/changes?since=30d"},
@@ -36,6 +38,7 @@ var derivedRouteRows = []derivedViewRow{
 	{name: "/kbs/{kb}/diff", request: "/kbs/{kb}/diff?id={hidden}&from=" + farPast},
 	{name: "/kbs/{kb}/lint", request: "/kbs/{kb}/lint"},
 	{name: "/kbs/{kb}/lint", request: "/kbs/{kb}/lint?limit=1"},
+	{name: "/kbs/{kb}/lint", request: "/kbs/{kb}/lint?scope=visible"},
 	{name: "/kbs/{kb}/checks", request: "/kbs/{kb}/checks"},
 }
 

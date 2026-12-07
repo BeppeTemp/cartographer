@@ -188,15 +188,10 @@ func (kb *KB) oracleSnapshot(opts GraphSnapshotOptions) (GraphSnapshot, error) {
 		targets    []okf.ConceptID
 		linkLines  map[okf.ConceptID][]string
 	}
-	// exists holds every concept id in the KB, visible or not: it is what
-	// tells a genuinely broken link from a link to a concept this caller may
-	// not see. Only the first is reportable.
-	exists := map[okf.ConceptID]struct{}{}
 	metas := map[okf.ConceptID]*conceptMeta{}
 	ids := []okf.ConceptID{}
 
 	err := kb.oracleWalk(func(id okf.ConceptID, physicalPath, content string) error {
-		exists[id] = struct{}{}
 		if !visible(string(id)) {
 			return nil
 		}
@@ -254,11 +249,7 @@ func (kb *KB) oracleSnapshot(opts GraphSnapshotOptions) (GraphSnapshot, error) {
 				outDegree[id]++
 				inDegree[target]++
 			default:
-				if _, hidden := exists[target]; hidden {
-					// Exists but invisible to this caller: not an edge, and
-					// not reportable as broken either.
-					continue
-				}
+				// Invisible to this caller, existing or not: as absent as a missing one.
 				broken = append(broken, BrokenTarget{Source: id, Target: target})
 			}
 		}
