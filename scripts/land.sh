@@ -139,6 +139,7 @@
 #
 #   LAND_INFRA_TRIES (3)  LAND_INFRA_WAIT (120 s): also the retries of a failed fetch of origin
 #   LAND_GH_TIMEOUT (120 s: every gh call, and the freeze read, is killed past it)
+#   LAND_BUNDLE_TIMEOUT (900 s: the Atlas bundle build is killed past it and the lander dies, queue untouched)
 #   LAND_WINDOW (900 s)  LAND_WINDOW_MIN (4 green changes)
 #   LAND_MAX (8)  LAND_POLL (30 s)  LAND_MERGE_TRIES (90 polls)  LAND_OPEN_TRIES (120 polls)  LAND_STATE (state dir)
 #   LAND_TRAIN_STALE (21600 s: a train's tip keeps its composition time through the gate, the
@@ -176,11 +177,13 @@ die() { log "$*"; ST_WHY=$*; exit 1; }
 # bounded <command...>: runs it in its own process group, killed whole past LAND_GH_TIMEOUT seconds
 # (exit 124), so a child that keeps a $(...) pipe open goes with it. Every gh call of the lander goes
 # through it: one that hung on a dead connection held a composition for an hour and a half.
-bounded() {
+bounded() { bounded_for "${LAND_GH_TIMEOUT:-120}" "$@"; }
+# bounded_for <seconds> <command...>: the same, with its own limit.
+bounded_for() {
   perl -e 'my $t = shift; my $p = fork; defined $p or exit 127;
     if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
     $SIG{ALRM} = sub { kill "KILL", -$p; exit 124 }; alarm $t; waitpid($p, 0);
-    exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "${LAND_GH_TIMEOUT:-120}" "$@"
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
 }
 gh() { bounded gh "$@"; }
 
@@ -811,18 +814,28 @@ compose() {
 
 # build_bundle <slug> <what>: builds the Atlas bundle again in the worktree (`make -s web`,
 # LAND_BUNDLE_BUILD replaces it); its log is $state/bundle-<slug>.log. 1, with <what> said, when Node
-# is missing or the build fails.
+# is missing or the build fails; 124 when it ran past LAND_BUNDLE_TIMEOUT seconds (default 900, killed
+# with its process group): a hang is not a verdict on the change, so every caller dies on 124
+# (bundle_timeout_die) with the queue untouched, as for a gate that cannot be dispatched.
 build_bundle() {
   local blog=$state/bundle-$1.log
   if [ -z "${LAND_BUNDLE_BUILD:-}" ] && ! command -v node >/dev/null 2>&1; then
     log "$1: $2 Node is not installed here: not rebuilt"
     return 1
   fi
-  if ! ${LAND_BUNDLE_BUILD:-make -s web} >"$blog" 2>&1; then
+  local rc=0
+  bounded_for "${LAND_BUNDLE_TIMEOUT:-900}" ${LAND_BUNDLE_BUILD:-make -s web} >"$blog" 2>&1 || rc=$?
+  if [ "$rc" = 124 ]; then
+    log "$1: $2 building it again timed out after ${LAND_BUNDLE_TIMEOUT:-900} s (see $blog)"
+    return 124
+  elif [ "$rc" != 0 ]; then
     log "$1: $2 building it again failed (see $blog)"
     return 1
   fi
 }
+
+# bundle_timeout_die <slug>: the death of a lander whose bundle build timed out.
+bundle_timeout_die() { die "the Atlas bundle build timed out (see $state/bundle-$1.log): the queue is untouched"; }
 
 # bundle_pick <slug>: in a cherry-pick stopped on conflicts, those in internal/webui/dist only
 # (the committed Atlas bundle, rebuilt whole by every frontend change: two of them always
@@ -835,7 +848,7 @@ bundle_pick() {
   u=$(git diff --name-only --diff-filter=U 2>/dev/null) || return 1
   [ -n "$u" ] || return 1
   if grep -qv '^internal/webui/dist/' <<<"$u"; then return 1; fi
-  build_bundle "$1" "only the Atlas bundle conflicts, but" || return 1
+  build_bundle "$1" "only the Atlas bundle conflicts, but" || { [ $? != 124 ] || bundle_timeout_die "$1"; return 1; }
   git add -A internal/webui/dist && GIT_EDITOR=true git cherry-pick --continue >/dev/null 2>&1 || return 1
   log "$1: only the Atlas bundle conflicted: built again from the merged sources"
 }
@@ -1033,7 +1046,7 @@ number_train() {
     esac
     if $need; then
       slug=$(sed -n "$((i + 1))p" <<<"$landed"); slug=${slug%% *}
-      build_bundle "$slug" "it cites a pending decision under web/, and" || { BUILD_FAIL=$i; return 0; }
+      build_bundle "$slug" "it cites a pending decision under web/, and" || { [ $? != 124 ] || bundle_timeout_die "$slug"; BUILD_FAIL=$i; return 0; }
     elif $rebuilt; then
       if [ -L internal/webui ] || [ -L internal/webui/dist ]; then
         log "internal/webui or its dist is a symlink: the bundle is not replaced"
@@ -1904,7 +1917,11 @@ while :; do
     # Any other commit touching web/: its bundle is built again here, staged for the amend below.
     if ! $pick_built && ! $cites && [ -n "$(git diff --name-only "HEAD^" HEAD -- web/)" ]; then
       # A tree with no bundle (a toy repository of the tests) has nothing to stage.
-      if build_bundle "$s" "it touches web/:"; then
+      brc=0
+      build_bundle "$s" "it touches web/:" || brc=$?
+      if [ "$brc" = 124 ]; then
+        bundle_timeout_die "$s"
+      elif [ "$brc" = 0 ]; then
         [ ! -d internal/webui/dist ] || git add -A internal/webui/dist
       else
         git checkout -q -- internal/webui/dist 2>/dev/null || true
