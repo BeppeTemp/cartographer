@@ -1,4 +1,4 @@
-.PHONY: help build test race vet fmt fmt-check run run-http smoke smoke-http docker docker-smoke docker-surveyor docker-surveyor-smoke clean e2e e2e-nightly e2e-upgrade usage-test demo-image demo-smoke demo-worker-test demo-tf-check helm-check test-install test-linux worktree-add worktree-rm worktree-clean dev gate decisions-index changelog-areas decisions-new codemap runs-where settings-example openapi web web-test web-perf web-check e2e-web hero vulncheck lint-workflows signoff signoff-platform web-gate check check-run check-hosted ready land land-status requeue status unlanded issues issue test-rerun
+.PHONY: help build test race vet fmt fmt-check run run-http smoke smoke-http docker docker-smoke docker-surveyor docker-surveyor-smoke clean e2e e2e-nightly e2e-upgrade usage-test demo-image demo-smoke demo-worker-test demo-tf-check helm-check test-install test-linux worktree-add worktree-rm worktree-clean dev gate decisions-index changelog-areas decisions-new codemap runs-where settings-example openapi web web-test web-perf web-check e2e-web hero vulncheck lint-workflows signoff signoff-platform web-gate check check-run check-hosted ready ready-chain land land-status requeue status unlanded issues issue test-rerun
 VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo dev)
 
 # gofmt takes paths, and `gofmt -l .` walks every hidden directory — including
@@ -326,6 +326,9 @@ signoff-platform:
 # have the rules.
 ready: ## Maintainer only: queue this branch (MSG=<message file> [AFTER=<slug>] [HOLD=1] [NOW=1] REVIEW="<tier>, <n> rounds" [USAGE="pass, <n> entries"|"waived: <reason>"] [PROFILE=live]) and start the lander
 	@MSG="$(MSG)" AFTER="$(AFTER)" HOLD="$(HOLD)" NOW="$(NOW)" REVIEW="$(REVIEW)" USAGE="$(USAGE)" PROFILE="$(PROFILE)" ./scripts/ready.sh
+
+ready-chain: ## Maintainer only: rebase the stacked worktrees FIRST..LAST (slugs) onto main and queue each, in order, after its predecessor (REVIEW="<tier>, <n> rounds" [USAGE=...]); each message is <worktree>/../<slug>.msg
+	@FIRST="$(FIRST)" LAST="$(LAST)" REVIEW="$(REVIEW)" USAGE="$(USAGE)" HOLD="$(HOLD)" NOW="$(NOW)" PROFILE="$(PROFILE)" ./scripts/ready-chain.sh
 
 # GATE counts only on the make command line: make imports the environment, and an exported
 # GATE=host would put the lander on the build host without anyone choosing it that day.

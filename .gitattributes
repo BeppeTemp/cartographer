@@ -7,3 +7,7 @@
 # for the markdown this module parses as data: a skill's YAML frontmatter and the
 # documentation gates in internal/repodocs read tracked files directly.
 * text=auto eol=lf
+
+# A file of independent lines, one JSON object each, read in any order (TestQuestionsMergeByUnion):
+# two branches that each add a question keep both, without a conflict.
+internal/docskb/testdata/questions.jsonl merge=union
