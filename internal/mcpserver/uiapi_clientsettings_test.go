@@ -235,3 +235,37 @@ func TestClientSettingsNormaliseNullListsOnIntake(t *testing.T) {
 		t.Errorf("kbs of the bound folder = %v", got)
 	}
 }
+
+// Only the provider that carries a null kbs is rewritten; the others, and
+// every other member of the providers, reach the Atlas as sent.
+func TestNormaliseClientReportRewritesOnlyTheProviderWithNullKBs(t *testing.T) {
+	t.Parallel()
+	rep := clientReport{Providers: json.RawMessage(`[
+		{"name":"codex","scope":"workspace","workspaces":[{"path":"$HOME/a","kbs":["kb-a"]}]},
+		{"name":"claude","scope":"workspace","extra":7,"workspaces":[{"path":"$HOME/none","kbs":null}]}
+	]`)}
+	normaliseClientReport(&rep)
+	var got []struct {
+		Name       string `json:"name"`
+		Extra      int    `json:"extra"`
+		Workspaces []struct {
+			Path string   `json:"path"`
+			KBs  []string `json:"kbs"`
+		} `json:"workspaces"`
+	}
+	if err := json.Unmarshal(rep.Providers, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Name != "codex" || got[1].Name != "claude" {
+		t.Fatalf("providers = %s", rep.Providers)
+	}
+	if kbs := got[0].Workspaces[0].KBs; len(kbs) != 1 || kbs[0] != "kb-a" {
+		t.Errorf("first provider's kbs = %v, want [kb-a]", kbs)
+	}
+	if got[1].Extra != 7 {
+		t.Errorf("a member of the second provider was lost: %s", rep.Providers)
+	}
+	if !strings.Contains(string(rep.Providers), `"kbs":[]`) || strings.Contains(string(rep.Providers), `"kbs":null`) {
+		t.Errorf("null kbs not turned into []: %s", rep.Providers)
+	}
+}

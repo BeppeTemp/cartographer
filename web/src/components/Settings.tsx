@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type CSSProperties } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import { SourceFile } from "./SourceFile";
 import { fetchExtensions, fetchPlaceholders, fetchSettings, fetchWhoami } from "../api/client";
 import { PluginsPanel } from "./Plugins";
@@ -163,9 +163,15 @@ export function Settings({
   reloadKey,
   live = 0,
   activeKB,
+  tab: tabParam = null,
+  onTab,
   onRetry,
   onFailure,
 }: {
+  /** The tab the URL names (`stab=`); absent opens the first. */
+  tab?: string | null;
+  /** The reader picked a tab: the shell writes it to the URL, so Back and a shared link return to it. */
+  onTab?(id: string, replace?: boolean): void;
   /** Changes when the server moves under the page: the settings are read again. */
   reloadKey: string;
   /** Bumps on a live event: the components' status is read again. */
@@ -178,7 +184,12 @@ export function Settings({
   const [view, setView] = useState<SettingsView | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState("client");
+  const [localTab, setLocalTab] = useState("client");
+  // The URL owns the tab when the shell gives it a handler; else it is local state.
+  const tab = onTab ? (tabParam ?? "client") : localTab;
+  // A click on a tab is a navigation (Back returns); an arrow key walking along the tablist only replaces the entry.
+  const keyMove = useRef(false);
+  const setTab = (id: string) => (onTab ? onTab(id, keyMove.current) : setLocalTab(id));
   const [mode, setMode] = useState<Mode>("readable");
   const [query, setQuery] = useState("");
 
@@ -356,7 +367,14 @@ export function Settings({
       )}
 
       <div className="settings__bar">
-        <div className="inspector__tabs settings__tabs" role="tablist" aria-label="Settings of">
+        <div className="inspector__tabs settings__tabs" role="tablist" aria-label="Settings of" onKeyDown={(e) => {
+            keyMove.current = true;
+            try {
+              onTabsKey(e);
+            } finally {
+              keyMove.current = false;
+            }
+          }}>
           {clients.length === 0 ? (
             <Tab id="client" current={current === "client"} onSelect={setTab} role="client">
               Compass
@@ -396,7 +414,7 @@ export function Settings({
         </div>
       </div>
 
-      <div role="tabpanel" aria-labelledby={`settings-tab-${current}`}>
+      <div role="tabpanel" id="settings-tabpanel" aria-labelledby={`settings-tab-${current}`}>
         {plugins ? (
           <PluginsPanel extensions={extensions} error={extError} onRetry={() => setExtTry((n) => n + 1)} operatorOnly={!who?.admin} />
         ) : surveyor !== undefined ? (
@@ -432,6 +450,20 @@ export function Settings({
   );
 }
 
+/** Arrow keys, Home and End move between the tabs of the tablist and select the one reached (automatic activation). */
+function onTabsKey(e: React.KeyboardEvent<HTMLDivElement>) {
+  const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
+  if (!keys.includes(e.key)) return;
+  const tabs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  const at = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  if (at < 0) return;
+  const to =
+    e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (at + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+  e.preventDefault();
+  tabs[to]!.focus();
+  tabs[to]!.click();
+}
+
 /**
  * A tab: the component's name, and under it what it is (client, server…), so a
  * reader who does not know the names Compass and Meridian still finds the side.
@@ -455,6 +487,8 @@ function Tab({
       role="tab"
       id={`settings-tab-${id}`}
       aria-selected={current}
+      aria-controls="settings-tabpanel"
+      tabIndex={current ? 0 : -1}
       className={role ? "inspector__tab settings__tab" : "inspector__tab"}
       onClick={() => onSelect(id)}
     >
@@ -619,11 +653,20 @@ function SurveyorPanel({
   query: string;
 }) {
   const source = surveyor ?? template;
-  const groups = new Map<string, SettingEntry[]>();
-  for (const e of (source?.entries ?? []).filter((e) => matches(e, query))) {
-    const g = e.key.split(/[.[]/)[0]!;
-    groups.set(g, [...(groups.get(g) ?? []), e]);
+  const general: SettingEntry[] = [];
+  const named = new Map<string, SettingEntry[]>();
+  for (const raw of (source?.entries ?? []).filter((e) => matches(e, query))) {
+    // An unset `name` is the perimeter's effective one, not "(empty)".
+    const e = raw.key === "name" && raw.value === "" && surveyor?.perimeter ? { ...raw, value: surveyor.perimeter } : raw;
+    // A top-level key (no path) is a general setting, not a group titled with its own name.
+    if (!/[.[]/.test(e.key)) general.push(e);
+    else {
+      const g = e.key.split(/[.[]/)[0]!;
+      named.set(g, [...(named.get(g) ?? []), e]);
+    }
   }
+  const groups = new Map<string, SettingEntry[]>(general.length ? [["General", general]] : []);
+  named.forEach((rows, g) => groups.set(g, rows));
   return mode === "yaml" ? (
     <p className="page-note">A Surveyor reports its typed values, not its file: there is no YAML to show.</p>
   ) : groups.size === 0 ? (

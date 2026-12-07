@@ -245,7 +245,7 @@ describe("the Settings panel", () => {
     await user.click(within(tabs).getByRole("tab", { name: /^Surveyor\b/ }));
     expect(screen.getByRole("heading", { name: "team-a" })).toBeInTheDocument();
     expect(screen.getByText(/Surveyor v9 · 2 replicas · kb-a · reported/)).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Surveyor name settings" })).toHaveTextContent("team-a");
+    expect(screen.getByRole("list", { name: "Surveyor General settings" })).toHaveTextContent("team-a");
     expect(screen.getByRole("list", { name: "Surveyor models settings" })).toHaveTextContent("models[].api_key_env");
     expect(screen.getByText(/Surveyor v9 · 2 replicas · kb-a · reported/)).toBeInTheDocument();
     // No raw file reaches the page: the YAML view says so.
@@ -260,7 +260,26 @@ describe("the Settings panel", () => {
     const tabs2 = await screen.findByRole("tablist", { name: "Settings of" });
     await user.click(within(tabs2).getByRole("tab", { name: /^Surveyor\b/ }));
     expect(screen.getByText(/No Surveyor has reported/)).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Surveyor name settings" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Surveyor General settings" })).toBeInTheDocument();
+  });
+
+  it("shows an unset surveyor name as the perimeter's name, under General", async () => {
+    const entries = [
+      { key: "name", value: "", origin: "default", description: "Perimeter name.", default: '""' },
+      { key: "models[].api_key_env", value: "KEY", origin: "file", description: "Key.", default: '""' },
+    ];
+    stubApi({
+      "/settings": () =>
+        json({ ...SETTINGS, surveyors: [{ perimeter: "team-a", replicas: 1, kbs: ["kb-a"], entries, received_at: "2026-10-16T10:00:00Z" }] }),
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    const tabs = await screen.findByRole("tablist", { name: "Settings of" });
+    await user.click(within(tabs).getByRole("tab", { name: /^Surveyor\b/ }));
+    const general = screen.getByRole("list", { name: "Surveyor General settings" });
+    expect(general).toHaveTextContent("team-a");
+    expect(general).not.toHaveTextContent("(empty)");
+    expect(screen.queryByRole("list", { name: "Surveyor name settings" })).toBeNull();
   });
 
   it("keeps two surveyors of the same perimeter name apart", async () => {
@@ -280,7 +299,7 @@ describe("the Settings panel", () => {
     await user.click(surveyorTabs[1]!);
     expect(screen.getByText(/^Surveyor · 3 replicas · kb-a · reported/)).toBeInTheDocument();
     expect(within(tabs).getAllByRole("tab", { selected: true }).map((t) => t.id)).toHaveLength(1);
-    expect(screen.getByRole("list", { name: "Surveyor name settings" })).toHaveTextContent("two-b");
+    expect(screen.getByRole("list", { name: "Surveyor General settings" })).toHaveTextContent("two-b");
   });
 
   it("shows what a client can set before any client of the viewer has reported", async () => {
@@ -515,5 +534,51 @@ describe("the Surveyor tab is always present", () => {
     const tabs = await screen.findByRole("tablist", { name: "Settings of" });
     await userEvent.setup().click(within(tabs).getByRole("tab", { name: /^Surveyor\b/ }));
     expect(screen.getByText(/No Surveyor has reported/)).toBeInTheDocument();
+  });
+});
+
+describe("the Settings tabs", () => {
+  it("keep the tab in the URL, and move with the arrow keys as a roving tablist", async () => {
+    window.history.replaceState(null, "", "/ui/?kb=kb-a&panel=settings");
+    stubApi({ "/settings": () => json(SETTINGS) });
+    const user = userEvent.setup();
+    render(<App />);
+    const tabs = await screen.findByRole("tablist", { name: "Settings of" });
+    const all = within(tabs).getAllByRole("tab");
+    expect(all.filter((t) => t.tabIndex === 0)).toHaveLength(1);
+    expect(all[0]).toHaveAttribute("aria-controls", "settings-tabpanel");
+    expect(document.getElementById("settings-tabpanel")).toHaveAttribute("role", "tabpanel");
+
+    all[0]!.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(new URLSearchParams(window.location.search).get("stab")).toBe("server");
+    expect(within(tabs).getByRole("tab", { selected: true })).toHaveTextContent("Meridian");
+    expect(document.activeElement).toBe(within(tabs).getByRole("tab", { selected: true }));
+    await user.keyboard("{End}");
+    expect(new URLSearchParams(window.location.search).get("stab")).toBe("plugins");
+    await user.keyboard("{Home}");
+    expect(within(tabs).getByRole("tab", { selected: true })).toHaveTextContent("Compass");
+  });
+
+  it("walks with the arrow keys without adding history entries, a click adds one", async () => {
+    window.history.replaceState(null, "", "/ui/?kb=kb-a&panel=settings");
+    stubApi({ "/settings": () => json(SETTINGS) });
+    const user = userEvent.setup();
+    render(<App />);
+    const tabs = await screen.findByRole("tablist", { name: "Settings of" });
+    const before = window.history.length;
+    within(tabs).getAllByRole("tab")[0]!.focus();
+    await user.keyboard("{ArrowRight}{ArrowRight}");
+    expect(window.history.length).toBe(before);
+    await user.click(within(tabs).getByRole("tab", { name: /^Compass/ }));
+    expect(window.history.length).toBe(before + 1);
+  });
+
+  it("open on the tab a link names", async () => {
+    window.history.replaceState(null, "", "/ui/?kb=kb-a&panel=settings&stab=server");
+    stubApi({ "/settings": () => json(SETTINGS) });
+    render(<App />);
+    const tabs = await screen.findByRole("tablist", { name: "Settings of" });
+    expect(within(tabs).getByRole("tab", { selected: true })).toHaveTextContent("Meridian");
   });
 });

@@ -190,6 +190,8 @@ export function App() {
   // to the first KB and says so (the same words for both, so the notice
   // never tells an unauthorised reader which names exist).
   const [kbFallback, setKbFallback] = useState<string | null>(null);
+  // Bumps when "Close panel" is pressed: the boundary clears even when the panel (and KB) did not change.
+  const [panelResets, setPanelResets] = useState(0);
   const [offline, setOffline] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [mapContracts, setMapContracts] = useState<MapContract[]>([]);
@@ -354,6 +356,12 @@ export function App() {
     setView(next);
     replaceView(next);
   }, [kbs, view]);
+
+  // The notice names the KB the shell fell back to: once the reader moves to
+  // another KB it would name the wrong one.
+  useEffect(() => {
+    if (kbFallback && view.kb !== kbFallback) setKbFallback(null);
+  }, [view.kb, kbFallback]);
 
   // Probe the KB map once there is more than one KB to relate: a 404 is an
   // older server, and the entry is hidden for the session. On the panel itself
@@ -1223,7 +1231,7 @@ export function App() {
               </button>
             </div>
           )}
-          <PanelBoundary resetKey={`${view.kb}|${view.panel}`} onClose={() => navigate({ panel: "atlas", artifact: null, hmap: null, ext: null })}>
+          <PanelBoundary resetKey={`${view.kb}|${view.panel}|${panelResets}`} onClose={() => { setPanelResets((n) => n + 1); navigate({ panel: "atlas", artifact: null, hmap: null, ext: null }); }}>
           {bootError ? (
             <ErrorState error={bootError} onRetry={() => setReloadKey((k) => k + 1)} />
           ) : kbs.length === 0 ? (
@@ -1301,6 +1309,13 @@ export function App() {
               reloadKey={`${reloadKey}:${live}`}
               live={live}
               activeKB={activeKB ?? undefined}
+              tab={view.stab ?? null}
+              onTab={(id, replace) => {
+                if (!replace) return navigate({ stab: id });
+                const next = { ...viewRef.current, stab: id };
+                setView(next);
+                replaceView(next);
+              }}
               onRetry={() => setReloadKey((k) => k + 1)}
               onFailure={handleFailure}
             />

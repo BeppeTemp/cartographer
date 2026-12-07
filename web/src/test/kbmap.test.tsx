@@ -73,6 +73,7 @@ describe("KBMap", () => {
     const list = await screen.findByRole("list", { name: "Relations unavailable" });
     expect(list).toHaveTextContent("core-kb: the remote has not been fetched yet, sync first");
     expect(list).toHaveTextContent("kb-a: the relations could not be read");
+    expect(list).toHaveTextContent("then sync and reload");
   });
 
   it("draws a hierarchy per root KB with its dependents under it, the rest standalone, and a click opens that KB", async () => {

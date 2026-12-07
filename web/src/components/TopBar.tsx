@@ -35,6 +35,11 @@ const THEME_ICON: Record<Theme, IconName> = {
   system: "auto",
 };
 
+/** The palette shortcut as the platform writes it: Command on a Mac (the handler accepts both), Ctrl elsewhere. */
+export function shortcutHint(platform: string = typeof navigator === "undefined" ? "" : navigator.platform): string {
+  return /^(Mac|iPhone|iPad|iPod)/i.test(platform) ? "⌘K" : "Ctrl K";
+}
+
 export function TopBar({
   kbs,
   activeKB,
@@ -105,14 +110,17 @@ export function TopBar({
       )}
       {kbs.length > 1 && onOpenKBMap && (
         <button type="button" className="button topbar__kbmap" onClick={onOpenKBMap}>
-          KB map
+          <span className="topbar__kbmap-icon" aria-hidden="true">
+            <Icon name="maps" />
+          </span>
+          <span className="topbar__kbmap-text">KB map</span>
         </button>
       )}
 
       <button type="button" className="topbar__search field" onClick={onOpenPalette} aria-label="Search concepts">
         <Icon name="search" size={16} />
         <span className="field__placeholder">Search concepts</span>
-        <kbd className="kbd">Ctrl K</kbd>
+        <kbd className="kbd">{shortcutHint()}</kbd>
       </button>
 
       <div className="topbar__end">

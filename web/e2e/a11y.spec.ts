@@ -53,7 +53,7 @@ for (const viewport of [
 
     test("inspector", async ({ page }) => {
       await page.goto(`${ATLAS}&scope=infra&concept=infra%2Fgateway`);
-      if (narrow) await page.getByRole("button", { name: "Open inspector" }).click();
+      // On a narrow screen the link opens the inspector sheet by itself (#2611).
       await expect(page.getByRole("complementary", { name: "Inspector for infra/gateway" })).toBeVisible();
       // The reading panel's splitter is in the scan on a wide screen (D239).
       await expect(page.getByRole("separator", { name: "Resize reading panel" })).toHaveCount(narrow ? 0 : 1);

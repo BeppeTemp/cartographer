@@ -1241,6 +1241,10 @@ function ExportDialog({ webm, onExport, onClose }: { webm: boolean; onExport(asp
   );
 }
 
+const LABEL_CHAR_PX = 7; // a rough glyph width: enough to tell two labels overlap
+const LABEL_LINE_PX = 18;
+const LABEL_LIFTS = 6;
+
 /** Names `named` on the label layer, following them every frame; returns the
  *  cleanup. The selected node's name is set in the editorial voice. */
 function placeLabels(
@@ -1259,11 +1263,25 @@ function placeLabels(
     return el;
   });
   const place = () => {
+    // Best effort, no layout pass: the labels are placed in order (the selected
+    // one first), and one that would sit on a placed label is lifted by a line
+    // until it clears it, so a node and its neighbours stay readable.
+    const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
     named.forEach((n, i) => {
       const at = scene.project(n);
       const el = els[i]!;
       el.hidden = !at;
-      if (at) el.style.transform = `translate(-50%, -100%) translate(${Math.round(at.x)}px, ${Math.round(at.y - 9)}px)`;
+      if (!at) return;
+      const w = (el.textContent?.length ?? 0) * LABEL_CHAR_PX;
+      const x0 = at.x - w / 2;
+      let y = at.y - 9;
+      for (let tries = 0; tries < LABEL_LIFTS; tries++) {
+        const hit = placed.some((r) => x0 < r.x1 && x0 + w > r.x0 && y - LABEL_LINE_PX < r.y1 && y > r.y0);
+        if (!hit) break;
+        y -= LABEL_LINE_PX;
+      }
+      placed.push({ x0, x1: x0 + w, y0: y - LABEL_LINE_PX, y1: y });
+      el.style.transform = `translate(-50%, -100%) translate(${Math.round(at.x)}px, ${Math.round(y)}px)`;
     });
   };
   const off = scene.onFrame(place);

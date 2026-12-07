@@ -255,6 +255,11 @@
   color: var(--primary);
 }
 
+/* The KB map entry: its icon shows only where the word is folded away. */
+.topbar__kbmap-icon {
+  display: none;
+}
+
 .topbar__search {
   flex: 1;
   max-width: 460px;
@@ -551,8 +556,8 @@
    text and the status word give way; each control keeps its function. */
 @media (max-width: 767px) {
   .topbar {
-    gap: var(--space-2);
-    padding-inline: var(--space-3);
+    gap: var(--space-1);
+    padding-inline: var(--space-2);
   }
 
   .topbar__brand {
@@ -590,17 +595,10 @@
     white-space: nowrap;
   }
 
-  .topbar__kb {
-    flex: 1 1 auto;
-    width: auto;
-    min-width: 0;
-    max-width: 180px;
-  }
-
   .topbar__search {
     flex: none;
     justify-content: center;
-    width: 36px;
+    width: 32px;
     padding-inline: 0;
   }
 
@@ -609,8 +607,9 @@
     gap: var(--space-1);
   }
 
-  /* At 390px the KB picker is the one thing that gives: the entry to the KB
-     map and the end controls keep their size, on one line, so the bar never
+  /* At 390px the KB picker is the one thing that gives, but never below a
+     readable width: the entry to the KB map is its icon, the brand is its
+     mark, and the end controls keep their size on one line, so the bar never
      outgrows the viewport. */
   .topbar__brand,
   .topbar__kbmap {
@@ -618,13 +617,37 @@
   }
 
   .topbar__kbmap {
-    padding-inline: var(--space-2);
+    width: 32px;
+    padding-inline: 0;
+    justify-content: center;
     white-space: nowrap;
+  }
+
+  /* Icon-only controls of the end group (inspector, theme) are one 28px size,
+     as the sync badge: with a concept open the group holds three. */
+  .topbar__end .button--icon {
+    width: 28px;
+    height: 28px;
+  }
+
+  .topbar__kbmap-icon {
+    display: inline-flex;
+  }
+
+  /* The word stays for a screen reader. */
+  .topbar__kbmap-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .topbar__kb {
     flex: 1 1 0;
-    max-width: 140px;
+    width: auto;
+    min-width: 116px;
+    max-width: 180px;
   }
 
   .sync__button {

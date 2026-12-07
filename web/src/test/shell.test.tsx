@@ -198,6 +198,23 @@ describe("a link to a KB that is not available", () => {
     expect(screen.queryByText(/The KB in the link is not available/)).toBeNull();
   });
 
+  it("stops naming the fallback once the reader switches KB", async () => {
+    viewport(false);
+    window.history.replaceState(null, "", "/ui/?kb=gone-kb");
+    const kb = (name: string) => ({ name, status: "normal", ready: true, artifacts: true });
+    const m = stubApi();
+    const route = m.getMockImplementation()!;
+    m.mockImplementation(async (url: string) =>
+      url.endsWith("/kbs") ? json({ kbs: [kb("kb-a"), kb("kb-b")] }) : route(url),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText(/showing kb-a\./);
+    await user.click(screen.getByRole("combobox", { name: "Knowledge Base" }));
+    await user.click(screen.getByRole("option", { name: "kb-b" }));
+    await waitFor(() => expect(screen.queryByText(/The KB in the link is not available/)).toBeNull());
+  });
+
   it("says nothing for a link without a kb or with a known one", async () => {
     viewport(false);
     window.history.replaceState(null, "", "/ui/?panel=health");
@@ -410,5 +427,33 @@ describe("transitions", () => {
     release();
     await waitFor(() => expect(within(inspector).getByRole("heading", { level: 2 })).toHaveTextContent("Alpha"));
     await waitFor(() => expect(inspector.contains(document.activeElement)).toBe(true));
+  });
+});
+
+describe("the search shortcut hint", () => {
+  it("is Command K on a Mac and Ctrl K elsewhere", async () => {
+    const { shortcutHint } = await import("../components/TopBar");
+    expect(shortcutHint("MacIntel")).toBe("⌘K");
+    expect(shortcutHint("iPad")).toBe("⌘K");
+    expect(shortcutHint("Win32")).toBe("Ctrl K");
+    expect(shortcutHint("Linux x86_64")).toBe("Ctrl K");
+  });
+});
+
+describe("a panel that cannot render", () => {
+  it("shows the error, keeps the shell, and Close panel clears the boundary and panel= from the URL", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    viewport(false);
+    window.history.replaceState(null, "", "/ui/?kb=kb-a&panel=settings");
+    // No kbs list: the Settings page throws while rendering.
+    stubApi({ "/settings": () => json({ version: "v", server: [], kbs: null }) });
+    const user = userEvent.setup();
+    render(<App />);
+    const alert = await screen.findByText("This panel could not be displayed");
+    expect(alert).toBeInTheDocument();
+    expect(screen.getByRole("banner")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close panel" }));
+    await waitFor(() => expect(screen.queryByText("This panel could not be displayed")).toBeNull());
+    expect(new URLSearchParams(window.location.search).has("panel")).toBe(false);
   });
 });

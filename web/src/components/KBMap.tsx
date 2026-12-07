@@ -20,7 +20,8 @@ interface Props {
 // "relations" covers the dependencies and the contained KBs: one flag says either failed.
 function unavailableText(reason?: string): string {
   if (reason === "no_origin_head") return "the remote has not been fetched yet, sync first";
-  return "the relations could not be read";
+  if (reason === "read_failed") return "the relations could not be read from the KB's git history; the cause is in the server log, then sync and reload";
+  return "the relations could not be read; the cause is in the server log, then sync and reload";
 }
 
 /**

@@ -404,3 +404,32 @@ async function dragEdge(page: Page, dx: number) {
   await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2, { steps: 5 });
   await page.mouse.up();
 }
+
+test("at 390 px the top bar fits and the KB picker stays readable", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(ATLAS);
+  // The rail is a drawer at this width: the canvas is what says the Atlas loaded.
+  await expect(page.locator("[data-testid=graph-view] canvas").first()).toBeVisible();
+  const fit = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    topbar: document.querySelector<HTMLElement>(".topbar")!.scrollWidth,
+    picker: document.querySelector<HTMLElement>(".topbar__kb")!.getBoundingClientRect().width,
+  }));
+  expect(fit.scroll).toBeLessThanOrEqual(390);
+  expect(fit.topbar).toBeLessThanOrEqual(390);
+  expect(fit.picker).toBeGreaterThanOrEqual(110);
+});
+
+test("at 390 px with a concept selected the bar still fits (the inspector button joins the end group)", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`${ATLAS}&concept=infra%2Fgateway`);
+  // The rail is a drawer at this width: the canvas is what says the Atlas loaded.
+  await expect(page.locator("[data-testid=graph-view] canvas").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open inspector" })).toBeVisible();
+  const fit = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    picker: document.querySelector<HTMLElement>(".topbar__kb")!.getBoundingClientRect().width,
+  }));
+  expect(fit.scroll).toBeLessThanOrEqual(390);
+  expect(fit.picker).toBeGreaterThanOrEqual(110);
+});
