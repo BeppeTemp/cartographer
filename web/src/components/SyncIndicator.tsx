@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { formatWhen, syncState, type SyncTone } from "../lib/syncstate";
-import { useSyncStatus } from "../lib/syncstatus";
+import { useKBStatus } from "../lib/syncstatus";
 import { Icon, type IconName } from "./Icon";
 
 interface Props {
@@ -23,7 +23,7 @@ const TONE_ICON: Record<SyncTone, IconName> = {
  * drawn only when the server says (a 404 or an older server draws nothing).
  */
 export function SyncIndicator({ kb, live }: Props) {
-  const { status, hidden } = useSyncStatus(kb, true, live);
+  const { status, hidden } = useKBStatus(kb, live);
   const state = syncState(status);
   const [open, setOpen] = useState(false);
   const [announced, setAnnounced] = useState("");

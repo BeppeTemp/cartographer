@@ -284,6 +284,20 @@ export async function fetchLint(kb: string, signal?: AbortSignal): Promise<LintR
 }
 
 /**
+ * One concept's findings, for the inspector: the server filters them, so a
+ * live tick off Health does not read the whole report (#2621). The static
+ * export has no per-concept file, so it filters the whole one in the browser.
+ */
+export async function fetchConceptFindings(kb: string, concept: string, signal?: AbortSignal): Promise<LintReport["findings"]> {
+  if (STATIC_MODE) return (await fetchLint(kb, signal)).findings.filter((f) => f.concept === concept);
+  const report = await get<LintReport>(
+    `/kbs/${encodeURIComponent(kb)}/lint?limit=${LINT_PAGE}&concept=${encodeURIComponent(concept)}`,
+    signal,
+  );
+  return report.findings;
+}
+
+/**
  * The KB map's per-card summary: the lint findings and the page changes of the
  * last week the caller can see. Page changes, not commits: the commit count is a
  * whole-KB figure a partial reader gets as 0, the per-day changes are filtered

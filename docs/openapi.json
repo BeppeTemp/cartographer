@@ -2253,6 +2253,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Only the findings of this concept id (counts describe them)",
+            "in": "query",
+            "name": "concept",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
