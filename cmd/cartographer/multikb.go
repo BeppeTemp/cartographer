@@ -1097,7 +1097,7 @@ func applyMCPEntriesRefusals(entriesByProvider map[string][]mcpEntry, providers 
 					if unusable == nil {
 						unusable = map[string]string{}
 					}
-					unusable[provider] = path
+					unusable[provider] = configRef(err, path)
 				}
 				err = nil
 			}

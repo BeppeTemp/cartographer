@@ -740,6 +740,7 @@ func runSetup(o setupOptions, interactive, yes, dryRun bool, ask setupPrompter) 
 	connectNotWired = nil
 	connectLinkRefused = false
 	connectUnusableConfig = false
+	connectChangedConfig = false
 	for {
 		facts, err = gatherSetupFacts(o)
 		if err == nil {
@@ -1028,7 +1029,9 @@ func runSetupPlan(p setupPlan) int {
 	if partial || len(connectNotWired) > 0 {
 		fix := "Replace the symlink named in the warnings above with a regular file or directory, or list it under providers.<provider>.allow_symlinks with `cartographer client symlinks <provider> --add <link>`"
 		const unusableFix = "A client config file is not valid JSON or TOML: the warning above names it; fix it, or move it aside (it is never deleted for you)"
-		if connectUnusableConfig && !connectLinkRefused {
+		if connectChangedConfig && !connectUnusableConfig && !connectLinkRefused {
+			fix = "A client config file was changed by another process while it was being updated: the warning above names it, nothing was written"
+		} else if connectUnusableConfig && !connectLinkRefused {
 			fix = unusableFix
 		} else if connectUnusableConfig {
 			fix = unusableFix + ". Also: " + strings.ToLower(fix[:1]) + fix[1:]

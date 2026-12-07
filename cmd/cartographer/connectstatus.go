@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 )
 
@@ -32,6 +33,10 @@ var connectLinkRefused bool
 // valid JSON or TOML: setup's closing line gives that fix, not the symlink one.
 var connectUnusableConfig bool
 
+// connectChangedConfig is set when a config file was refused as changed by
+// another process (partChangedConfig): setup's closing line says to run again.
+var connectChangedConfig bool
+
 // The parts of a provider's wiring that connect names when the guard refused
 // them. partMCPEntry is the one without which the agent cannot reach
 // Cartographer at all.
@@ -42,13 +47,36 @@ const (
 	// file is not valid JSON or TOML: it is no symlink, so it gets no symlink hint.
 	partUnusableConfig = "client config"
 	partFindingsHook   = "write-findings hook"
+	// partChangedConfig is partUnusableConfig for a valid file that a client kept
+	// changing while it was updated (#2639).
+	partChangedConfig = "client config (changed)"
 )
+
+// A refused config file travels as a string (its path): one that is valid but
+// kept changing under two merges (#2639) carries changedSuffix, so the lines
+// that name it say "run again" and not "fix it, or move it aside".
+const changedSuffix = "\x00changed"
+
+func configRef(err error, path string) string {
+	if configurator.ConfigChanged(err) {
+		return path + changedSuffix
+	}
+	return path
+}
+
+func refPath(ref string) string { return strings.TrimSuffix(ref, changedSuffix) }
+
+func refChanged(ref string) bool { return strings.HasSuffix(ref, changedSuffix) }
 
 // markUnusable replaces, for the providers whose config file was refused as
 // unusable (applyMCPEntriesRefusals), the MCP entry part by partUnusableConfig.
 func markUnusable(skipped map[string][]string, unusable map[string]string) map[string][]string {
-	for p := range unusable {
+	for p, ref := range unusable {
 		skipped[p] = slices.DeleteFunc(skipped[p], func(s string) bool { return s == partMCPEntry })
+		if refChanged(ref) {
+			skipped[p] = appendUnique(skipped[p], partChangedConfig)
+			continue
+		}
 		skipped[p] = appendUnique(skipped[p], partUnusableConfig)
 	}
 	return skipped
@@ -142,6 +170,8 @@ func providerStatusLine(p string, skipped, invalid []string) (string, bool) {
 		refusedClause = fmt.Sprintf("%s: refused artifact, the KB holds one this client refuses: the warning above names it and the fix", strings.Join(invalid, ", "))
 	}
 	switch {
+	case slices.Contains(skipped, partChangedConfig):
+		return fmt.Sprintf("not connected: %s (its config file was changed by another process while it was being updated: run sync again)", p), false
 	case slices.Contains(skipped, partUnusableConfig):
 		line := fmt.Sprintf("not connected: %s (its config file is not valid JSON or TOML: the warning above names it; fix it, or move it aside, then run sync)", p)
 		// Parts refused for a symlink in the same run are named too.
@@ -173,7 +203,9 @@ func printProviderStatuses(w io.Writer, providers []string, skipped map[string][
 	for _, p := range providers {
 		line, ok := providerStatusLine(p, skipped[p], invalid[p])
 		for _, part := range skipped[p] {
-			if part == partUnusableConfig {
+			if part == partChangedConfig {
+				connectChangedConfig = true
+			} else if part == partUnusableConfig {
 				connectUnusableConfig = true
 			} else if !slices.Contains(invalid[p], part) {
 				connectLinkRefused = true

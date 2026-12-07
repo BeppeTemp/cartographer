@@ -229,7 +229,7 @@ func syncRefusedExit(w io.Writer, res syncResult) int {
 	for p, parts := range res.Refused {
 		for _, part := range parts {
 			switch {
-			case part == partUnusableConfig:
+			case part == partUnusableConfig || part == partChangedConfig:
 				unusable[p] = append(unusable[p], part)
 			case part == partMCPEntry && slices.Contains(res.CorruptMCP, p):
 				markers[p] = append(markers[p], part)
@@ -244,6 +244,10 @@ func syncRefusedExit(w io.Writer, res syncResult) int {
 		fmt.Fprintf(w, "Error: sync refused to write: %s (replace the link, or list it under providers.<client>.allow_symlinks)\n", notWired(slices.Sorted(maps.Keys(links)), links))
 	}
 	for _, p := range slices.Sorted(maps.Keys(unusable)) {
+		if refChanged(res.UnusableConfig[p]) {
+			fmt.Fprintf(w, "Error: sync refused to write: %s (the config file %s was changed by another process while it was being updated: run the sync again)\n", p, refPath(res.UnusableConfig[p]))
+			continue
+		}
 		fmt.Fprintf(w, "Error: sync refused to write: %s (the config file %s is not valid JSON or TOML: fix it, or move it aside so that the next sync writes a new one; it is never deleted for you)\n", p, res.UnusableConfig[p])
 	}
 	if len(markers) > 0 {

@@ -84,6 +84,40 @@ func resolveLink(link string) (string, error) {
 // are not carried over; only the permission bits are. It refuses nothing the
 // in-place writer accepted.
 func WriteFileAtomicNoFollowChanged(baseDir, path string, data []byte, perm os.FileMode) (changed bool, err error) {
+	return writeAtomic(baseDir, path, data, perm, nil)
+}
+
+// ErrChangedUnderneath marks a write given up because the file no longer held
+// the bytes the caller merged into: another process (a client saving its own
+// state) wrote it between the read and the rename (#2639).
+var ErrChangedUnderneath = errors.New("file changed while it was being updated")
+
+// WriteFileAtomicNoFollowIfUnchanged is WriteFileAtomicNoFollowChanged for a
+// read-merge-write: base is what the caller read and merged into data
+// (existed false: the file was absent). Just before the rename the file is read
+// again, and when it differs from base nothing is written and the error matches
+// ErrChangedUnderneath, so the caller can merge again from the new bytes. The
+// window between that check and the rename is not closed (no lock is shared
+// with a client), only made microseconds wide instead of the whole merge.
+func WriteFileAtomicNoFollowIfUnchanged(baseDir, path string, data []byte, perm os.FileMode, base []byte, existed bool) (changed bool, err error) {
+	return writeAtomic(baseDir, path, data, perm, &baseline{bytes: base, existed: existed})
+}
+
+type baseline struct {
+	bytes   []byte
+	existed bool
+}
+
+// unchanged reports whether path still holds what b read.
+func (b *baseline) unchanged(path string) bool {
+	cur, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return !b.existed
+	}
+	return err == nil && b.existed && bytes.Equal(cur, b.bytes)
+}
+
+func writeAtomic(baseDir, path string, data []byte, perm os.FileMode, base *baseline) (changed bool, err error) {
 	if err := CheckPath(baseDir, path); err != nil {
 		return false, err
 	}
@@ -136,6 +170,9 @@ func WriteFileAtomicNoFollowChanged(baseDir, path string, data []byte, perm os.F
 	}
 	if err = os.Chmod(tmpName, mode); err != nil {
 		return false, err
+	}
+	if base != nil && !base.unchanged(path) {
+		return false, fmt.Errorf("%w: %s", ErrChangedUnderneath, link)
 	}
 	if err = renameFile(tmpName, path); err != nil {
 		return false, err
