@@ -92,7 +92,7 @@ describe("the command palette while the server answers", () => {
     let release: (() => void) | undefined;
     fetchMock.mockImplementation(async (url: string) => {
       if (!url.includes("/search?")) return route(url);
-      if (url.includes("q=quokk%20")) await new Promise<void>((r) => (release = r));
+      if (url.includes("q=quokkaa")) await new Promise<void>((r) => (release = r));
       return json({ query: "quokka", count: 1, results: [{ id: "notes/quokka-live", title: "Quokka live", score: 2 }] });
     });
     const user = userEvent.setup();
@@ -102,11 +102,12 @@ describe("the command palette while the server answers", () => {
     expect(screen.queryByText(/No concept matches/)).not.toBeInTheDocument();
     await user.type(input, "quokka");
     await screen.findByRole("option", { name: /Quokka live/ });
-    await user.type(input, " ");
+    await user.type(input, "a");
     // The row stays while the new query is pending.
     expect(await screen.findByText(/Searching/)).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /Quokka live/ })).toBeInTheDocument();
-    release?.();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    release!();
     await vi.waitFor(() => expect(screen.queryByText(/Searching/)).not.toBeInTheDocument());
   });
 
@@ -134,7 +135,7 @@ describe("the command palette when a search fails", () => {
     const route = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (url: string) => {
       if (!url.includes("/search?")) return route(url);
-      if (url.includes("q=quokka%20")) return json({ error: { code: "internal", message: "boom" } }, 500);
+      if (url.includes("q=quokkaa")) return json({ error: { code: "internal", message: "boom" } }, 500);
       return json({ query: "quokka", count: 1, results: [{ id: "notes/quokka-live", title: "Quokka live", score: 2 }] });
     });
     const user = userEvent.setup();
@@ -142,7 +143,7 @@ describe("the command palette when a search fails", () => {
     const input = screen.getByRole("textbox", { name: /search concepts/i });
     await user.type(input, "quokka");
     await screen.findByRole("option", { name: /Quokka live/ });
-    await user.type(input, " ");
+    await user.type(input, "a");
     await vi.waitFor(() => expect(screen.queryByRole("option", { name: /Quokka live/ })).not.toBeInTheDocument());
     expect(screen.queryByText(/Searching/)).not.toBeInTheDocument();
   });
