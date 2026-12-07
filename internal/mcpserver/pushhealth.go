@@ -93,11 +93,20 @@ func (m *MultiKBServer) refreshPushHealth(ctx context.Context) {
 // then one period after each pass ends, until ctx ends. Call it after the KBs
 // are mounted; /health shows no push state before the first pass stores it.
 func (m *MultiKBServer) StartPushHealthRefresher(ctx context.Context) {
+	m.startPushHealthRefresher(ctx)
+}
+
+// startPushHealthRefresher is StartPushHealthRefresher returning a channel
+// closed when its goroutine has returned, so a test waits on the exit, not on
+// time.
+func (m *MultiKBServer) startPushHealthRefresher(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
 	period := m.pushHealth.ttl
 	if period == 0 {
 		period = pushHealthTTL
 	}
 	go func() {
+		defer close(done)
 		for {
 			m.refreshPushHealth(ctx)
 			select {
@@ -107,6 +116,7 @@ func (m *MultiKBServer) StartPushHealthRefresher(ctx context.Context) {
 			}
 		}
 	}()
+	return done
 }
 
 // pushHealthVisible is the scope rule: sync_status, which reports the same
