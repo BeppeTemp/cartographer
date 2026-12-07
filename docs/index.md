@@ -17,6 +17,7 @@ only the pages relevant to your task.
 | [configurator.md](configurator.md) | Compass (the multi-provider client) and service subcommands (`cartographer setup/agents/connect/disconnect/reconnect/status/sync/call/doctor/update/kb/service/…`): flags, generated files per provider, `.cartographer.yaml`, lockfile v2, installation |
 | [control-plane.md](control-plane.md) | Go server, complete MCP tool API (source of truth for the list), search index and validation |
 | [data-plane.md](data-plane.md) | KB model: Atlas/Map/Journal hierarchy, filesystem layout, expanded concepts, OKF concepts, naming, extended type schema |
+| [lint.md](lint.md) | Lint: the checks of a KB (generated indexes, thresholds, check catalogue, observations, conformance, vocabularies, templates as page schemas, review keys, artifact checks) |
 | [skills-services-secrets.md](skills-services-secrets.md) | Skill packaging (`SKILL.md`), `type: Service` descriptors, SOPS secrets |
 | [sync.md](sync.md) | Client ↔ server provisioning sync: manifest+revision, lockfile, drift detection, layered triggers, prune, path-portability placeholders |
 | [api.md](api.md) | The public read API for applications: the `/api/v1` prefix (never `/api/ui/v1`), the stable routes, what each tier promises, errors and the changes to the stable routes |
@@ -94,7 +95,7 @@ page that was not touched; the table and the file change together, and a test
 | A public API route, its tier or `docs/openapi.json` (`internal/mcpserver/apiroutes.go`) | `control-plane.md` §The public API document + `make openapi`; a stable route also `api.md` (its table and §Changes to the stable routes) |
 | Change to the KB model / OKF / filesystem layout | `data-plane.md` |
 | Change to transport, auth or scopes | `transport-auth.md` |
-| New or changed lint check | `internal/lint/registry.go` (the one spec), then regenerate the `data-plane.md` §Check catalogue (`CONTRIBUTING.md` §Adding a lint check) |
+| New or changed lint check | `internal/lint/registry.go` (the one spec), then regenerate the `lint.md` §Check catalogue (`CONTRIBUTING.md` §Adding a lint check) |
 | Change to concurrency / git-sync logic | `concurrency.md` |
 | New skill, service or secret handling | `skills-services-secrets.md` |
 | Client provisioning/sync logic | `sync.md` |

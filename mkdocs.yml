@@ -84,6 +84,7 @@ nav:
       - Client (configurator): configurator.md
       - Control plane (MCP API): control-plane.md
       - Data plane (KB model): data-plane.md
+      - Lint (the checks of a KB): lint.md
       - Skills, services, secrets: skills-services-secrets.md
       - Provisioning sync: sync.md
       - Public read API (contract): api.md

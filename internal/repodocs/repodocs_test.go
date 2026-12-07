@@ -835,12 +835,12 @@ func renderLintObservations() string {
 	return b.String()
 }
 
-// The observation table in docs/data-plane.md is generated from the list in
+// The observation table in docs/lint.md is generated from the list in
 // internal/lint/observations.go, and no name in it is also a lint check (D947):
 // a state is a problem to fix or an observation to decide, never both.
 func TestLintObservationsAreUpToDate(t *testing.T) {
 	root := repoRoot(t)
-	checkGeneratedBlock(t, root, "docs/data-plane.md",
+	checkGeneratedBlock(t, root, "docs/lint.md",
 		lintObservationsBegin, lintObservationsEnd, renderLintObservations(),
 		"go test ./internal/repodocs -run TestLintObservationsAreUpToDate -args -update")
 	for _, o := range lint.Observations() {
@@ -850,17 +850,17 @@ func TestLintObservationsAreUpToDate(t *testing.T) {
 	}
 }
 
-// The check catalogue in docs/data-plane.md is generated from the registry, so
+// The check catalogue in docs/lint.md is generated from the registry, so
 // a registered check cannot be missing from it and a name in it cannot be
 // unregistered (D354). The second half re-reads the table the way a person
 // would, so a hand edit that survives -update by accident still fails.
 func TestLintCatalogueIsUpToDate(t *testing.T) {
 	root := repoRoot(t)
-	checkGeneratedBlock(t, root, "docs/data-plane.md",
+	checkGeneratedBlock(t, root, "docs/lint.md",
 		lintCatalogueBegin, lintCatalogueEnd, renderLintCatalogue(),
 		"go test ./internal/repodocs -run TestLintCatalogueIsUpToDate -args -update")
 
-	body, err := BlockBody(readFile(t, root, "docs/data-plane.md"), lintCatalogueBegin, lintCatalogueEnd)
+	body, err := BlockBody(readFile(t, root, "docs/lint.md"), lintCatalogueBegin, lintCatalogueEnd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -872,16 +872,16 @@ func TestLintCatalogueIsUpToDate(t *testing.T) {
 	}
 	for _, c := range lint.Checks() {
 		if !documented[c.Name] {
-			t.Errorf("check %q is registered but not in the docs/data-plane.md catalogue", c.Name)
+			t.Errorf("check %q is registered but not in the docs/lint.md catalogue", c.Name)
 		}
 		delete(documented, c.Name)
 	}
 	for name := range documented {
-		t.Errorf("docs/data-plane.md catalogue lists %q, which is not registered", name)
+		t.Errorf("docs/lint.md catalogue lists %q, which is not registered", name)
 	}
 }
 
-// unavoidableTableLead opens the docs/data-plane.md table of the checks no
+// unavoidableTableLead opens the docs/lint.md table of the checks no
 // write can avoid, one row per reason.
 const unavoidableTableLead = "these are the checks it is false for, grouped by why no write can avoid them:"
 
@@ -890,10 +890,10 @@ const unavoidableTableLead = "these are the checks it is false for, grouped by w
 // (D907), so a new check left unclassified fails here until it is classified:
 // true in the registry, or a row with its reason.
 func TestUnavoidableChecksSayWhy(t *testing.T) {
-	doc := readFile(t, repoRoot(t), "docs/data-plane.md")
+	doc := readFile(t, repoRoot(t), "docs/lint.md")
 	i := strings.Index(doc, unavoidableTableLead)
 	if i < 0 {
-		t.Fatalf("docs/data-plane.md: the table of unavoidable checks (%q) is missing", unavoidableTableLead)
+		t.Fatalf("docs/lint.md: the table of unavoidable checks (%q) is missing", unavoidableTableLead)
 	}
 	documented := map[string]bool{}
 	for _, line := range strings.Split(doc[i+len(unavoidableTableLead):], "\n")[1:] {
@@ -911,16 +911,16 @@ func TestUnavoidableChecksSayWhy(t *testing.T) {
 	}
 	for _, c := range lint.Checks() {
 		if !c.AvoidableAtWrite && !documented[c.Name] {
-			t.Errorf("check %q is not AvoidableAtWrite and the docs/data-plane.md table does not say why no write can avoid it", c.Name)
+			t.Errorf("check %q is not AvoidableAtWrite and the docs/lint.md table does not say why no write can avoid it", c.Name)
 		}
 	}
 	for name := range documented {
 		c, ok := lint.Spec(name)
 		switch {
 		case !ok:
-			t.Errorf("the docs/data-plane.md table of unavoidable checks lists %q, which is not registered", name)
+			t.Errorf("the docs/lint.md table of unavoidable checks lists %q, which is not registered", name)
 		case c.AvoidableAtWrite:
-			t.Errorf("the docs/data-plane.md table lists %q as unavoidable, but the registry marks it AvoidableAtWrite", name)
+			t.Errorf("the docs/lint.md table lists %q as unavoidable, but the registry marks it AvoidableAtWrite", name)
 		}
 	}
 }

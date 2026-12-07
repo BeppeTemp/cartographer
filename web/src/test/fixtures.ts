@@ -142,7 +142,7 @@ export const artifactList: ArtifactList = {
       kind: "template",
       title: "Templates",
       kb_path: "templates/<slug>.md",
-      doc: "docs/data-plane.md#templates-are-page-schemas-d352",
+      doc: "docs/lint.md#templates-are-page-schemas-d352",
       kb_only: true,
       count: 1,
       clients: [],

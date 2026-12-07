@@ -269,7 +269,7 @@ func inRotScope(rel string) bool {
 }
 
 func TestInRotScope(t *testing.T) {
-	in := []string{"docs/data-plane.md", "docs/brand/index.md", "internal/mcpserver/AGENTS.md",
+	in := []string{"docs/data-plane.md", "docs/lint.md", "docs/brand/index.md", "internal/mcpserver/AGENTS.md",
 		"internal/skillbundle/bundled/cartographer-ops/SKILL.md", ".claude/agents/cartographer-contract-reviewer.md",
 		"README.md", "CONTRIBUTING.md", "AGENTS.md", ".claude/skills/cartographer-implement-plan/SKILL.md"}
 	out := []string{"docs/decisions/D206-d163-was-a-copied-off-by-one-not-a-missing-record.md", "docs/decisions.md",
@@ -387,7 +387,7 @@ func TestCurrentStateDocsCarryNoHistoryNorCounts(t *testing.T) {
 	for _, f := range files {
 		have[f] = true
 	}
-	for _, must := range []string{"README.md", "CONTRIBUTING.md", "AGENTS.md", "docs/data-plane.md",
+	for _, must := range []string{"README.md", "CONTRIBUTING.md", "AGENTS.md", "docs/data-plane.md", "docs/lint.md",
 		"internal/mcpserver/AGENTS.md", "internal/skillbundle/bundled/cartographer-ops/SKILL.md",
 		".claude/skills/cartographer-implement-plan/SKILL.md", ".claude/agents/cartographer-contract-reviewer.md"} {
 		if !have[must] {

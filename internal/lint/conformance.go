@@ -107,7 +107,7 @@ var FixableChecks = checkNames(func(s CheckSpec) bool { return len(s.FixKinds) >
 
 // StandardFieldSynonyms maps each standard frontmatter field to the synonyms
 // KBs are known to use for it (nonstandard_field). Keys are matched
-// case-insensitively. docs/data-plane.md lists every entry: the table is the
+// case-insensitively. docs/lint.md lists every entry: the table is the
 // documentation, so a new entry needs its line there. No synonym may appear
 // under two standard fields.
 var StandardFieldSynonyms = map[string][]string{

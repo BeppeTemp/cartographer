@@ -196,7 +196,7 @@ func leadingLines(body string) (banner, first string) {
 }
 
 // terminalOutcomes are finished states deliberately in no value family
-// (docs/data-plane.md: distinct or KB-specific states), English and Italian.
+// (docs/lint.md: distinct or KB-specific states), English and Italian.
 var terminalOutcomes = map[string]bool{
 	"cancelled": true, "canceled": true, "rejected": true, "abandoned": true, "wontfix": true, "merged": true,
 	"annullato": true, "annullata": true, "scartato": true, "scartata": true, "rifiutato": true, "rifiutata": true,

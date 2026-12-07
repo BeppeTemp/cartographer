@@ -193,7 +193,7 @@ Then three edits, nothing else:
 2. **Emit through the constructor**: `newFinding("<name>", Finding{Path: …, Message: …})`. An
    unregistered name panics under test; a `Finding{…}` literal that sets
    `Check` fails `TestNoFindingLiteralOutsideRegistry`.
-3. **Regenerate the catalogue** in `docs/data-plane.md`:
+3. **Regenerate the catalogue** in `docs/lint.md`:
    `go test ./internal/repodocs -run TestLintCatalogueIsUpToDate -args -update`, then add the prose
    that explains the check where its family is described.
 
