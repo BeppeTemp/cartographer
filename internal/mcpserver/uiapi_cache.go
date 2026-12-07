@@ -262,7 +262,43 @@ func (m *MultiKBServer) WarmUI() {
 		if srv.kbRef == nil {
 			continue
 		}
-		go m.warmKB(name, srv)
+		if !m.addBackground() {
+			return
+		}
+		go func() {
+			defer m.background.Done()
+			m.warmKB(name, srv)
+		}()
+	}
+}
+
+// addBackground registers one background goroutine; false once WaitBackground
+// began, when nothing may start any more.
+func (m *MultiKBServer) addBackground() bool {
+	m.bgMu.Lock()
+	defer m.bgMu.Unlock()
+	if m.bgClosed {
+		return false
+	}
+	m.background.Add(1)
+	return true
+}
+
+// WaitBackground returns once the warm-up and the push-health refresher have
+// ended, or after timeout. The refresher ends with the context it was given:
+// cancel it first. serve calls it before returning, so nothing still reads or
+// runs git in a KB directory its caller is about to remove (#2646).
+func (m *MultiKBServer) WaitBackground(timeout time.Duration) bool {
+	m.bgMu.Lock()
+	m.bgClosed = true
+	m.bgMu.Unlock()
+	done := make(chan struct{})
+	go func() { m.background.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
 	}
 }
 

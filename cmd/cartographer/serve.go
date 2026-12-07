@@ -82,6 +82,13 @@ func flushPushes(flushers []namedFlusher, budget time.Duration) {
 // requests to finish during a graceful shutdown before forcing close.
 const shutdownHTTPTimeout = 10 * time.Second
 
+// shutdownBackgroundTimeout is the ONE budget of the two waits after the drain
+// (the bootstrap, then its background work). The supervisors stop a server in
+// 30s (systemd TimeoutStopSec) or SIGKILL it at 20s (the cron backend,
+// docs/deployment.md): drain + this + the push flush must fit under 20s. A var
+// so a test shortens it.
+var shutdownBackgroundTimeout = 5 * time.Second
+
 // cmdServe runs the MCP server (stdio or HTTP), resolving configuration
 // from --config/CARTOGRAPHER_CONFIG YAML, CARTOGRAPHER_* environment
 // variables, and CLI flags (flag > env > YAML > default).
@@ -859,8 +866,13 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 	// restartCh is fed by retryClones when a KB skipped at start was cloned at
 	// last: the server ends so its supervisor starts it with that KB mounted.
 	restartCh := make(chan struct{}, 1)
+	bootDone := make(chan struct{})
 	go func() {
+		defer close(bootDone)
 		bs := boot(gate.SetPhase)
+		if repairCtx.Err() != nil {
+			return // shut down while it ran: start nothing on the KBs it produced
+		}
 		kbs, names, artifactSigners, sqlIdxs := bs.kbs, bs.names, bs.artifactSigners, bs.sqlIdxs
 		multi := mcpserver.NewMultiKBServer(version)
 		multi.SetAPIAuditLog(auditLog) // the API reads not tied to a KB, with or without a KB mounted
@@ -977,6 +989,9 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 
 		// The first open of a KB in the Atlas answers from a cache filled now,
 		// in the background (D2077).
+		if repairCtx.Err() != nil {
+			return // shut down while mounting: WarmUI and the refresher start nothing (they also refuse once WaitBackground ran)
+		}
 		multi.WarmUI()
 
 		// /health reports the push state of each KB from memory; this fills it.
@@ -1084,6 +1099,24 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		log.Printf("restarting: the KB skipped at start was cloned and the server mounts KBs only at start; shutting down gracefully with exit status %d, for its supervisor to start it again", restartToMountExit)
 		shutdown()
 		restarting = true
+	}
+
+	// The bootstrap and the background work it started (warm-up, push-health
+	// refresher) end before serve returns: a caller that removes the data
+	// directory (a test's TempDir) must not race a clone or a git run still
+	// writing there (#2646). One short shared deadline: a clone in flight must
+	// not hold up a supervisor's stop, nor eat the push flush's time.
+	stopRepair() // every exit path: the loops stop before the waits
+	bgDeadline := time.Now().Add(shutdownBackgroundTimeout)
+	select {
+	case <-bootDone:
+	case <-time.After(time.Until(bgDeadline)):
+		log.Printf("shutdown: the bootstrap is still running after %s", shutdownBackgroundTimeout)
+	}
+	// Also closes the door: after this no background work starts, whatever the
+	// bootstrap goroutine still does.
+	if m := multiMounted.Load(); m != nil && !m.WaitBackground(max(time.Until(bgDeadline), 0)) {
+		log.Printf("shutdown: background work is still running after %s", shutdownBackgroundTimeout)
 	}
 
 	// Nil while bootstrapping: nothing was mounted, so nothing to flush. The
