@@ -155,7 +155,7 @@
         "idempotentHint": false,
         "readOnlyHint": true
       },
-      "description": "Graph neighbors up to depth hops (default 1): out = linked from the concept, in = linking to it, both = either.",
+      "description": "Neighbors within depth hops (default 1), nearest first: out = linked from it, in = linking to it, both.",
       "inputSchema": {
         "properties": {
           "depth": {
@@ -171,6 +171,9 @@
           },
           "id": {
             "type": "string"
+          },
+          "limit": {
+            "type": "integer"
           }
         },
         "required": [
@@ -185,7 +188,7 @@
         "idempotentHint": false,
         "readOnlyHint": true
       },
-      "description": "Exhaustive inventory (id, title, type, status; fields adds keys, content_hash too) under a scope prefix, sorted by id; empty = whole KB. where and timestamp filters apply before limit. For curated navigation use index_get.",
+      "description": "Exhaustive inventory (id, title, type, status; fields adds keys, content_hash too) under a scope prefix, sorted by id; empty = all. filters apply before limit/offset. For curated navigation use index_get.",
       "inputSchema": {
         "properties": {
           "fields": {
@@ -195,6 +198,9 @@
             "type": "array"
           },
           "limit": {
+            "type": "integer"
+          },
+          "offset": {
             "type": "integer"
           },
           "scope": {

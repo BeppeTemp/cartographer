@@ -1404,7 +1404,7 @@ func parseConceptListTimestamp(value string) (time.Time, error) {
 func toolConceptList(k *kb.KB) Tool {
 	return Tool{
 		Name:        "concept_list",
-		Description: "Exhaustive inventory (id, title, type, status; fields adds keys, content_hash too) under a scope prefix, sorted by id; empty = whole KB. where and timestamp filters apply before limit. For curated navigation use index_get.",
+		Description: "Exhaustive inventory (id, title, type, status; fields adds keys, content_hash too) under a scope prefix, sorted by id; empty = all. filters apply before limit/offset. For curated navigation use index_get.",
 		ReadOnly:    true,
 		InputSchema: json.RawMessage(`{
 			"type": "object",
@@ -1415,6 +1415,7 @@ func toolConceptList(k *kb.KB) Tool {
 				"limit": {
 					"type": "integer"
 				},
+				"offset": {"type": "integer"},
 				"fields": {"type": "array", "items": {"type": "string"}},
 				"where": {
 					"type": "array",
@@ -1435,6 +1436,7 @@ func toolConceptList(k *kb.KB) Tool {
 			var params struct {
 				Scope           string   `json:"scope"`
 				Limit           int      `json:"limit"`
+				Offset          int      `json:"offset"`
 				Where           []string `json:"where"`
 				Fields          []string `json:"fields"`
 				TimestampBefore *string  `json:"timestamp_before"`
@@ -1527,10 +1529,11 @@ func toolConceptList(k *kb.KB) Tool {
 			timestampFilter := before != nil || after != nil
 
 			total := len(entries)
-			truncated := total > limit
-			if truncated {
-				entries = entries[:limit]
-			}
+			// Clamp first: an offset near the maximum int would overflow the sum.
+			offset := min(max(params.Offset, 0), total)
+			end := min(total, offset+min(limit, total))
+			truncated := end < total
+			entries = entries[offset:end]
 
 			result := map[string]interface{}{
 				"count":   len(entries),
@@ -1538,6 +1541,9 @@ func toolConceptList(k *kb.KB) Tool {
 			}
 			if truncated {
 				result["truncated"] = true
+				result["next_offset"] = end
+			}
+			if truncated || offset > 0 {
 				result["total"] = total
 			}
 			if filtersApplied {
@@ -1553,10 +1559,17 @@ func toolConceptList(k *kb.KB) Tool {
 
 // --- graph_neighbors ---
 
+// graph_neighbors returns at most defaultNeighborsLimit entries unless asked
+// for more, capped at maxNeighborsLimit (D-new graph-neighbors-limit).
+const (
+	defaultNeighborsLimit = 200
+	maxNeighborsLimit     = 1000
+)
+
 func toolGraphNeighbors(k *kb.KB) Tool {
 	return Tool{
 		Name:        "graph_neighbors",
-		Description: "Graph neighbors up to depth hops (default 1): out = linked from the concept, in = linking to it, both = either.",
+		Description: "Neighbors within depth hops (default 1), nearest first: out = linked from it, in = linking to it, both.",
 		ReadOnly:    true,
 		InputSchema: json.RawMessage(`{
 			"type": "object",
@@ -1571,7 +1584,8 @@ func toolGraphNeighbors(k *kb.KB) Tool {
 				"direction": {
 					"type": "string",
 					"enum": ["out", "in", "both"]
-				}
+				},
+				"limit": {"type": "integer"}
 			}
 		}`),
 		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
@@ -1579,6 +1593,7 @@ func toolGraphNeighbors(k *kb.KB) Tool {
 				ID        string `json:"id"`
 				Depth     int    `json:"depth"`
 				Direction string `json:"direction"`
+				Limit     int    `json:"limit"`
 			}
 			if err := json.Unmarshal(args, &params); err != nil {
 				return errorResult("invalid params: " + err.Error()), nil
@@ -1638,7 +1653,22 @@ func toolGraphNeighbors(k *kb.KB) Tool {
 				_, exists := graph.Exists[okf.ConceptID(id)]
 				list = append(list, neighbor{ID: id, Distance: dist, Bytes: graph.Bytes[okf.ConceptID(id)], Missing: !exists})
 			}
-			sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+			// Nearest first, then id, so a cut keeps the closest pages.
+			sort.Slice(list, func(i, j int) bool {
+				if list[i].Distance != list[j].Distance {
+					return list[i].Distance < list[j].Distance
+				}
+				return list[i].ID < list[j].ID
+			})
+			limit := params.Limit
+			if limit <= 0 {
+				limit = defaultNeighborsLimit
+			}
+			limit = min(limit, maxNeighborsLimit)
+			total := len(list)
+			if total > limit {
+				list = list[:limit]
+			}
 
 			result := map[string]interface{}{
 				"id":        params.ID,
@@ -1646,6 +1676,10 @@ func toolGraphNeighbors(k *kb.KB) Tool {
 				"direction": direction,
 				"neighbors": list,
 				"count":     len(list),
+			}
+			if total > limit {
+				result["truncated"] = true
+				result["total"] = total
 			}
 			// Cross-KB edges of the requested page only: the walk does not cross
 			// KBs. Nothing for a page the caller cannot see.
