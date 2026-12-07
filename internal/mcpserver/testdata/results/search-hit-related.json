@@ -19,28 +19,28 @@
   "results": [
     {
       "id": "ops/beta",
-      "score": 0.051948051948051945,
+      "score": 0.04185189671116608,
       "title": "Beta",
       "snippet": "# Beta\n\nSecond page about the zeppelin. [gamma](gamma.md).",
       "bytes": 90
     },
     {
       "id": "ops/alpha",
-      "score": 0.045454545454545456,
+      "score": 0.03662040962227032,
       "title": "Alpha",
       "snippet": "# Alpha\n\nZeppelin hangar. [beta](beta.md) [hub](hub.md).",
       "bytes": 89
     },
     {
       "id": "ops/dirigible",
-      "score": 0.045454545454545456,
+      "score": 0.03662040962227032,
       "title": "Dirigible",
       "snippet": "# Dirigible\n\nSee the zeppelin pages.",
       "bytes": 96
     },
     {
       "id": "ops/big",
-      "score": 0.005555555555555556,
+      "score": 0.00610340160371172,
       "title": "Big",
       "snippet": "…about hangars\nfiller line about hangars\nfiller line about hangars\nfiller line about hangars\nfiller line about hangars\nfiller line about hangars\nfiller line about hangars\n\n## Part two\n\nzeppelin details",
       "bytes": 1121
