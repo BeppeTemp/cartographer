@@ -82,3 +82,46 @@ describe("the command palette and archived pages", () => {
     expect(within(archived).getByText("Archived")).toBeInTheDocument();
   });
 });
+
+describe("the command palette while the server answers", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps the previous hits with Searching until the next answer, and has no empty state for an empty query", async () => {
+    const fetchMock = stubApi();
+    const route = fetchMock.getMockImplementation()!;
+    let release: (() => void) | undefined;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (!url.includes("/search?")) return route(url);
+      if (url.includes("q=quokk%20")) await new Promise<void>((r) => (release = r));
+      return json({ query: "quokka", count: 1, results: [{ id: "notes/quokka-live", title: "Quokka live", score: 2 }] });
+    });
+    const user = userEvent.setup();
+    render(<CommandPalette open kb="kb-a" nodes={[]} onClose={vi.fn()} onSelect={vi.fn()} />);
+    const input = screen.getByRole("textbox", { name: /search concepts/i });
+    // Empty query, no nodes: nothing to say.
+    expect(screen.queryByText(/No concept matches/)).not.toBeInTheDocument();
+    await user.type(input, "quokka");
+    await screen.findByRole("option", { name: /Quokka live/ });
+    await user.type(input, " ");
+    // The row stays while the new query is pending.
+    expect(await screen.findByText(/Searching/)).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Quokka live/ })).toBeInTheDocument();
+    release?.();
+    await vi.waitFor(() => expect(screen.queryByText(/Searching/)).not.toBeInTheDocument());
+  });
+
+  it("shows Searching, not No concept matches, before the first answer", async () => {
+    const fetchMock = stubApi();
+    const route = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (!url.includes("/search?")) return route(url);
+      await new Promise(() => undefined);
+      return json({});
+    });
+    const user = userEvent.setup();
+    render(<CommandPalette open kb="kb-a" nodes={[]} onClose={vi.fn()} onSelect={vi.fn()} />);
+    await user.type(screen.getByRole("textbox", { name: /search concepts/i }), "folded");
+    expect(screen.getByText(/Searching/)).toBeInTheDocument();
+    expect(screen.queryByText(/No concept matches/)).not.toBeInTheDocument();
+  });
+});

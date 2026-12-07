@@ -110,6 +110,7 @@ import {
 type Phase = "booting" | "auth" | "ready";
 type SheetName = "nav" | "inspector" | null;
 
+const NO_NODES: GraphSnapshot["nodes"] = [];
 const NO_COMMUNITIES: Communities = { rankOf: new Map(), list: [] };
 
 /** Below this width the rail and the inspector become modal sheets. Kept in
@@ -1600,7 +1601,7 @@ export function App() {
       <CommandPalette
         open={paletteOpen}
         kb={activeKB}
-        nodes={visibleNodes}
+        nodes={snapshot?.nodes ?? NO_NODES}
         onClose={() => setPaletteOpen(false)}
         onSelect={openFromPalette}
       />

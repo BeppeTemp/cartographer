@@ -54,6 +54,7 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
   const [includeArchived, setIncludeArchived] = useState(false);
   // The server found nothing live and answered with archived pages instead.
   const [archivedFallback, setArchivedFallback] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -80,11 +81,25 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
     };
   }, [open]);
 
+  // Hits belong to one KB and one opening: a KB switch or a reopening starts
+  // clean (a keystroke does not: see below).
   useEffect(() => {
-    const needle = query.trim();
     setTextHits([]);
     setArchivedFallback(false);
-    if (!open || !kb || needle.length < 2) return;
+    setSearching(false);
+  }, [open, kb]);
+
+  useEffect(() => {
+    const needle = query.trim();
+    if (!open || !kb || needle.length < 2) {
+      setTextHits([]);
+      setArchivedFallback(false);
+      setSearching(false);
+      return;
+    }
+    // The previous hits stay on screen until the server answers, so the rows
+    // do not flicker at each keystroke; `searching` says they may be stale.
+    setSearching(true);
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       fetchSearch(kb, needle, controller.signal, includeArchived)
@@ -92,8 +107,13 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
         .then((r) => {
           setTextHits(r.results ?? []);
           setArchivedFallback(r.archived_fallback === true);
+          setSearching(false);
         })
-        .catch(() => undefined);
+        .catch(() => {
+          // An aborted request is superseded by the next one; a failed one
+          // leaves the title matches alone.
+          if (!controller.signal.aborted) setSearching(false);
+        });
     }, TEXT_DEBOUNCE_MS);
     return () => {
       window.clearTimeout(timer);
@@ -220,7 +240,13 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
         )}
         <ul id="palette-results" className="palette__results" role="listbox" ref={listRef}>
           {results.length === 0 ? (
-            <li className="palette__empty">No concept matches &ldquo;{query}&rdquo;.</li>
+            searching ? (
+              <li className="palette__empty" role="status">
+                Searching&hellip;
+              </li>
+            ) : query.trim() ? (
+              <li className="palette__empty">No concept matches &ldquo;{query.trim()}&rdquo;.</li>
+            ) : null
           ) : (
             results.map((row, index) => (
               <li
@@ -252,6 +278,11 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
             ))
           )}
         </ul>
+        {searching && results.length > 0 && (
+          <p className="palette__note" role="status">
+            Searching&hellip;
+          </p>
+        )}
         <footer className="palette__footer">
           <kbd className="kbd">&uarr;</kbd>
           <kbd className="kbd">&darr;</kbd> to move
