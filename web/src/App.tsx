@@ -89,6 +89,7 @@ import {
   ARTIFACT_PANELS,
   artifactPanel,
   pushView,
+  viewTitle,
   readViewState,
   replaceView,
   viewStateToSearch,
@@ -389,7 +390,11 @@ export function App() {
 
   // Back/Forward restores everything the URL carries.
   useEffect(() => {
-    const onPop = () => setView(readViewState());
+    const onPop = () => {
+      const restored = readViewState();
+      viewRef.current = restored;
+      setView(restored);
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -415,20 +420,34 @@ export function App() {
     [],
   );
 
+  const viewRef = useRef(view);
+  // The view is changed and its history entry pushed here, outside any state
+  // updater: an updater runs twice under StrictMode, which pushed two entries per
+  // click. viewRef is advanced at once, so two changes in one event each read the
+  // one before.
+  const pushChange = useCallback((change: (current: ViewState) => ViewState) => {
+    const current = viewRef.current;
+    const next = change(current);
+    if (next === current) return;
+    viewRef.current = next;
+    setView(next);
+    pushView(next);
+  }, []);
   const navigate = useCallback((next: Partial<ViewState>) => {
-    setView((current) => {
+    pushChange((current) => {
       const merged = { ...current, ...next };
       // Cluster ids name one KB's communities: another KB starts folded.
       if (merged.kb !== current.kb) merged.unfold = [];
       // A dashboard name belongs to one KB, and to the Work page.
       if (merged.kb !== current.kb || merged.panel !== "work") merged.dashboard = null;
+      // A concept is shown by the atlas alone: leaving it drops the selection.
+      if (merged.panel !== "atlas") merged.concept = null;
       // A page's filters belong to it and to its KB; a caller returning to a page
       // passes them back (closeInspector).
       if (!("filters" in next) && (merged.kb !== current.kb || merged.panel !== current.panel)) merged.filters = {};
-      pushView(merged);
       return merged;
     });
-  }, []);
+  }, [pushChange]);
   // One page filter changes (null takes it out): the URL entry is rewritten, not
   // added, so Back leaves the page and a concept opened from it comes back to it
   // as it was. Two changes in a row (a Clear) each read the one before.
@@ -446,7 +465,6 @@ export function App() {
   }, []);
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
-  const viewRef = useRef(view);
   viewRef.current = view;
 
   // --- Data loading. Every request is abortable, so a fast click sequence
@@ -979,6 +997,13 @@ export function App() {
     [snapshot],
   );
 
+  // Each history entry and tab reads as what it shows: KB · panel · concept.
+  const conceptTitle = view.concept ? (concept?.id === view.concept ? concept.title : nodeTitles.get(view.concept)) : null;
+  const extTitle = view.panel === "ext" ? extensions.views.find((v) => `${v.plugin}/${v.name}` === view.ext)?.title : null;
+  useEffect(() => {
+    document.title = viewTitle(view, conceptTitle, extTitle);
+  }, [view, conceptTitle, extTitle]);
+
   // Ctrl/Cmd+K anywhere, Escape to clear the selection.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -989,12 +1014,7 @@ export function App() {
         // An Escape a dialog already handled (the palette closing itself) is
         // not also a request to drop the selection: by the time it bubbles
         // here, paletteOpen may already read false.
-        setView((current) => {
-          if (!current.concept) return current;
-          const next = { ...current, concept: null };
-          pushView(next);
-          return next;
-        });
+        pushChange((current) => (current.concept ? { ...current, concept: null } : current));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -1104,23 +1124,19 @@ export function App() {
   // folding takes it out. A cluster the server unfolded for the selected
   // concept (focus) is not in the set: folding it lets the concept go too.
   const unfoldCluster = useCallback((id: string) => {
-    setView((current) => {
+    pushChange((current) => {
       if (current.unfold.length === 1 && current.unfold[0] === id) return current;
       // An accordion: the cluster opened before folds as this one opens.
-      const next = { ...current, unfold: [id] };
-      pushView(next);
-      return next;
+      return { ...current, unfold: [id] };
     });
-  }, []);
+  }, [pushChange]);
   const foldCluster = useCallback((id: string) => {
-    setView((current) => {
-      const next = current.unfold.includes(id)
+    pushChange((current) =>
+      current.unfold.includes(id)
         ? { ...current, unfold: current.unfold.filter((u) => u !== id) }
-        : { ...current, concept: null };
-      pushView(next);
-      return next;
-    });
-  }, []);
+        : { ...current, concept: null },
+    );
+  }, [pushChange]);
   const clusterView = useMemo<ClusterView | null>(
     () =>
       clusterGraph?.mode === "clusters"
