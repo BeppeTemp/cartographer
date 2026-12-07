@@ -1305,7 +1305,7 @@ func indexLinkForms(body, linkBase string, exists func(okf.ConceptID) bool) []Fi
 	seen := map[string]bool{}
 	for _, m := range mdLinkPat.FindAllStringSubmatch(masked, -1) {
 		href := m[2]
-		if strings.Contains(href, "://") || strings.HasPrefix(href, "#") || strings.HasPrefix(href, "mailto:") || strings.HasPrefix(href, "/") {
+		if kb.HasURIScheme(href) || strings.HasPrefix(href, "#") || strings.HasPrefix(href, "/") {
 			continue
 		}
 		pathPart := strings.SplitN(href, "#", 2)[0]
@@ -1369,7 +1369,7 @@ func brokenLinkRebaseFixes(body, newBase, oldBase string, self okf.ConceptID, ex
 	out := map[string]*Fix{}
 	for _, m := range mdLinkPat.FindAllStringSubmatch(masked, -1) {
 		href := m[2]
-		if strings.Contains(href, "://") || strings.HasPrefix(href, "#") || strings.HasPrefix(href, "mailto:") || strings.HasPrefix(href, "/") {
+		if kb.HasURIScheme(href) || strings.HasPrefix(href, "#") || strings.HasPrefix(href, "/") {
 			continue
 		}
 		pathPart := strings.SplitN(href, "#", 2)[0]

@@ -58,10 +58,6 @@ var (
 // wiki-link, and a wiki-link is the only base-independent form (D149).
 var wikiLinkRe = regexp.MustCompile(`\[\[([^\[\]|#]+)(#[^\[\]|]*)?(\|[^\[\]]*)?\]\]`)
 
-// fenceRe matches an opening or closing code fence: three or more backticks or
-// tildes at the start of a line, after optional indentation.
-var fenceRe = regexp.MustCompile("^[ \t]*(`{3,}|~{3,})")
-
 // inlineCodeRe matches an inline code span delimited by matched runs of
 // backticks on one line.
 var inlineCodeRe = regexp.MustCompile("(`+)[^`\n]*?(`+)")
@@ -86,7 +82,7 @@ func MaskCodeSpans(body string) string {
 		return body
 	}
 	lines := strings.Split(body, "\n")
-	kinds := fenceKindsOf(lines)
+	kinds := okf.FenceKindsOf(lines)
 	for i, line := range lines {
 		switch {
 		case kinds[i] != LineText:
@@ -101,51 +97,20 @@ func MaskCodeSpans(body string) string {
 	return strings.Join(lines, "\n")
 }
 
-// LineKind says what a body line is with respect to fenced code blocks.
-type LineKind uint8
+// LineKind says what a body line is with respect to fenced code blocks; the
+// rule lives in okf (okf.FenceKinds), the one every heading and link reader uses.
+type LineKind = okf.LineKind
 
 const (
-	LineText       LineKind = iota // outside any fence
-	LineFenceOpen                  // the opening fence line
-	LineFenceBody                  // inside a fence
-	LineFenceClose                 // the closing fence line
+	LineText       = okf.LineText       // outside any fence
+	LineFenceOpen  = okf.LineFenceOpen  // the opening fence line
+	LineFenceBody  = okf.LineFenceBody  // inside a fence
+	LineFenceClose = okf.LineFenceClose // the closing fence line
 )
 
-// FenceKinds classifies every line of body (split on "\n", so the index is
-// the one strings.Split gives) by the ONE fence rule of the package, the one
-// MaskCodeSpans masks with: a fence opens with three or more backticks or
-// tildes at the start of a line after optional indentation, and closes with a
-// run of the same character at least as long; an unclosed fence runs to the
-// end of the body. Every check that must know "is this line code" calls this
-// instead of parsing fences itself, so two checks cannot disagree about the
-// same block (a four-backtick fence holding a three-backtick line is one block).
-func FenceKinds(body string) []LineKind {
-	return fenceKindsOf(strings.Split(body, "\n"))
-}
-
-func fenceKindsOf(lines []string) []LineKind {
-	kinds := make([]LineKind, len(lines))
-	var fence string // the open fence's delimiter run, empty when outside
-	for i, line := range lines {
-		var m []string
-		if strings.ContainsAny(line, "`~") {
-			m = fenceRe.FindStringSubmatch(line)
-		}
-		if fence == "" {
-			if m != nil {
-				fence = m[1]
-				kinds[i] = LineFenceOpen
-			}
-			continue
-		}
-		kinds[i] = LineFenceBody
-		if m != nil && m[1][0] == fence[0] && len(m[1]) >= len(fence) {
-			kinds[i] = LineFenceClose
-			fence = ""
-		}
-	}
-	return kinds
-}
+// FenceKinds classifies every line of body by the one fence rule of the
+// package, the one MaskCodeSpans masks with (okf.FenceKinds).
+func FenceKinds(body string) []LineKind { return okf.FenceKinds(body) }
 
 // MaskLinks returns text with the link targets blanked: the href of every
 // markdown link and the ID of every wiki-link, found on exactly the code-span
@@ -236,7 +201,7 @@ func firstResolver(assetResolver []func(relPath string) bool) func(string) bool 
 // existing extensionless asset, or a path escaping the KB. It is the single
 // resolver both ExtractLinks and RewriteLinks use (D248).
 func mdLinkTarget(baseDir, href string, isAsset func(string) bool) (string, bool) {
-	if strings.Contains(href, "://") || strings.HasPrefix(href, "#") || strings.HasPrefix(href, "mailto:") || hasKBScheme(href) {
+	if strings.HasPrefix(href, "#") || HasURIScheme(href) {
 		return "", false
 	}
 
@@ -285,6 +250,15 @@ func mdLinkTarget(baseDir, href string, isAsset func(string) bool) (string, bool
 	id := strings.TrimSuffix(resolved, ".md")
 	return id, id != ""
 }
+
+// urlSchemeRe matches an href that starts with a URI scheme ("https:", "mailto:",
+// "tel:", "sms:", "data:", "kb:"): never a concept id, since an id cannot hold a
+// colon. Only the start counts: "ops/kb:x" is still a path.
+var urlSchemeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
+
+// HasURIScheme reports whether href starts with a URI scheme: such an href is
+// never a concept link, and the lint link forms must not offer a ".md" fix for it.
+func HasURIScheme(href string) bool { return urlSchemeRe.MatchString(href) }
 
 // kbScheme opens a link to a concept of another KB mounted on the same server
 // ("[[kb:kb-b/ops/x]]", "[x](kb:kb-b/ops/x)"). It is not a concept id of this
