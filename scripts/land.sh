@@ -178,17 +178,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 log() { echo "land: $(date -u +%Y-%m-%dT%H:%M:%SZ) $*" >&2; }
 die() { log "$*"; ST_WHY=$*; exit 1; }
 
-# bounded <command...>: runs it in its own process group, killed whole past LAND_GH_TIMEOUT seconds
-# (exit 124), so a child that keeps a $(...) pipe open goes with it. Every gh call of the lander goes
-# through it: one that hung on a dead connection held a composition for an hour and a half.
-bounded() { bounded_for "${LAND_GH_TIMEOUT:-120}" "$@"; }
-# bounded_for <seconds> <command...>: the same, with its own limit.
-bounded_for() {
-  perl -e 'my $t = shift; my $p = fork; defined $p or exit 127;
-    if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
-    $SIG{ALRM} = sub { kill "KILL", -$p; exit 124 }; alarm $t; waitpid($p, 0);
-    exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
-}
+# bounded and bounded_for (every gh call of the lander goes through them) live in bounded.sh,
+# which scripts/signoff.sh sources too.
+. "$here/bounded.sh"
 gh() { bounded gh "$@"; }
 
 # status.json (see the header): ST_* hold its fields, status_write writes it once status_on is set
@@ -1073,7 +1065,7 @@ number_train() {
 # in CI"). An out-of-band signal: the gate log holds the change's own test output, so a line in
 # it, which a test can print, must never decide that the gate was not red. Tests pin both scripts.
 host_rc=69
-infra_line='^signoff: the (build host|Windows machine|hosted runners) failed \(exit [0-9]+\) before the gate finished: nothing pushed, nothing posted$'
+infra_line='^signoff: the (build host|Windows machine|hosted runners|dispatch of ci\.yml on [^ ]+|listing of the ci\.yml runs of [^ ]+) failed \(exit [0-9]+\) before the gate finished: nothing pushed, nothing posted$'
 gate_token=
 # gate_watch: a hosted gate's output (the signoff's own lines) passed on to the lander's log, with the
 # ci.yml run's id put in status.json once the signoff names it (digits only, for display: nothing reads
@@ -1099,7 +1091,7 @@ gate_once() { # $1 = log file; signoff.sh on the train branch: exit 0 green, 1 r
   # Streamed to the lander's log as it runs (a gate takes minutes), and kept in $1.
   set +e
   if [ "$gate_mode" = hosted ]; then
-    (cd "$wt" && SIGNOFF_RERUN=$gate_rerun SIGNOFF_ADOPT=$gate_adopt SIGNOFF_PROBE_FILE="$pf" "$here/signoff.sh" 3<<<"$gate_token") 2>&1 | tee "$1" | gate_watch >&2
+    (cd "$wt" && SIGNOFF_RERUN=$gate_rerun SIGNOFF_ADOPT=$gate_adopt SIGNOFF_BEFORE_FILE="$state/dispatch-before" SIGNOFF_PROBE_FILE="$pf" "$here/signoff.sh" 3<<<"$gate_token") 2>&1 | tee "$1" | gate_watch >&2
   else
     (cd "$wt" && SIGNOFF_PROBE_FILE="$pf" "$here/signoff.sh" 3<<<"$gate_token") 2>&1 | tee "$1" >&2
   fi
@@ -1588,7 +1580,8 @@ land_train() {
       g log -1 --format=%B "$sha" | grep -iE '^(closes|refs|fixes) #[0-9]+' | sed 's/^/- /' || true
     done <<<"$landed"
   } >"$body"
-  url=$(gh pr create -R "$repo" --base main --head "$branch" --title "chore(dev): train $id, $k change(s)" --body-file "$body")
+  url=$(gh pr create -R "$repo" --base main --head "$branch" --title "chore(dev): train $id, $k change(s)" --body-file "$body") ||
+    die "cannot open the train PR for $branch: the gated train stays on origin, the next lander resumes it"
   num=${url##*/}
   log "train PR #$num opened: $url"
   status_phase merging
@@ -1872,6 +1865,7 @@ while :; do
   id=$(date -u +%Y%m%d-%H%M%S)
   branch=train/$id ST_BRANCH=train/$id
   train_t0=$(date +%s) train_gates=0 train_probes=0
+  rm -f "$state/dispatch-before" # a train gates its own dispatches: none of an earlier one is adopted
   git checkout -q -B "$branch" "$main_ref"
   $dry || echo "$branch" >>"$state/branch" # this machine's train, until it is cleaned up (never by the exit trap)
   base=$(git rev-parse HEAD) # the main this train is gated on, and the only one it merges onto
@@ -2192,7 +2186,8 @@ while :; do
         good=$(git rev-parse HEAD)
       fi
       git reset -q --hard "$good"
-      g push -q --force origin "$good:refs/heads/$branch"
+      g push -q --force origin "$good:refs/heads/$branch" ||
+        die "cannot push the green prefix of $branch: the gated train stays on origin, the next lander resumes it"
       k=${ends[lo]}
       landed=$(head -n "$k" <<<"$landed")
       ST_TRAIN=$(cut -d' ' -f1 <<<"$landed")

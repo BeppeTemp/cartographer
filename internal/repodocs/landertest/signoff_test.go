@@ -105,7 +105,7 @@ case "$1 $2" in
   "run rerun") touch "$FAKE_GH_LOG.reran"; exit "${FAKE_GH_RERUN_RC:-0}" ;;
   # The attempt of a run: 1, then 2 once it was rerun; its sha is FAKE_GH_HEADSHA.
   "run view") case "$*" in *attempt*) a=1; [ ! -f "$FAKE_GH_LOG.reran" ] || a=2; printf '{"attempt":%s,"headSha":"%s"}\n' "$a" "${FAKE_GH_HEADSHA:-}" | out ;; *--log*) n=$(cat "$FAKE_GH_LOG.logreads" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_GH_LOG.logreads"; [ "$n" -ge "${FAKE_GH_LOG_EMPTY:-0}" ] && printf '%b' "${FAKE_GH_JOBLOG:-}" ;; *) printf '%s\n' "${FAKE_GH_JOBS:-}" | out ;; esac ;;
-  "workflow run") touch "$FAKE_GH_LOG.dispatched"; exit "${FAKE_GH_DISPATCH_RC:-0}" ;;
+  "workflow run") [ -z "${FAKE_GH_DISPATCH_ERR:-}" ] || echo "$FAKE_GH_DISPATCH_ERR" >&2; touch "$FAKE_GH_LOG.dispatched"; exit "${FAKE_GH_DISPATCH_RC:-0}" ;;
   "pr view") exit 1 ;;
 esac
 exit 0
@@ -132,7 +132,7 @@ exit "${FAKE_WIN_RC:-0}"
 	e.run(tmp, "git", "init", "-q", "-b", "main", e.work)
 	e.run(e.work, "git", "remote", "add", "upstream", e.up)
 	e.run(e.work, "git", "remote", "add", "origin", e.origin)
-	for _, s := range []string{"signoff.sh", "upstream-repo.sh", "ci-filters.sh", "affected-pkgs.sh", "test-failures.sh"} {
+	for _, s := range []string{"signoff.sh", "upstream-repo.sh", "bounded.sh", "ci-filters.sh", "affected-pkgs.sh", "test-failures.sh"} {
 		e.write(filepath.Join(e.work, "scripts", s), readFile(t, root, "scripts/"+s), 0o755)
 	}
 	e.write(filepath.Join(e.work, "README"), "x\n", 0o644)
@@ -1115,6 +1115,98 @@ func TestSignoffHostedNeverPicksARunThatExistedBeforeTheDispatch(t *testing.T) {
 		}
 		if strings.Contains(e.log(e.ghLog), "run view") || len(e.posts()) != 0 {
 			t.Errorf("nothing is followed or posted:\n%s", e.log(e.ghLog))
+		}
+	})
+	t.Run("the dispatch fails on transport", func(t *testing.T) {
+		e := newSignoffEnv(t)
+		e.branch(e.work, "feat/x", "x.txt")
+		out, code := e.signoffArgs(e.work, nil, "FAKE_MAKE_RC=75", "FAKE_GH_DISPATCH_RC=1",
+			`FAKE_GH_DISPATCH_ERR=Post "https://api.github.com/x": net/http: TLS handshake timeout`)
+		if code != hostExit || !strings.Contains(out, "nothing pushed, nothing posted") {
+			t.Fatalf("a transport error on the dispatch is a wrapper failure, exit 69 (got %d)\n%s", code, out)
+		}
+		if len(e.posts()) != 0 || strings.Count(e.log(e.ghLog), "workflow run") != 1 {
+			t.Errorf("nothing is posted and the dispatch is not retried here:\n%s", e.log(e.ghLog))
+		}
+	})
+	t.Run("the dispatch is cut by the gh timeout", func(t *testing.T) {
+		e := newSignoffEnv(t)
+		e.branch(e.work, "feat/x", "x.txt")
+		out, code := e.signoffArgs(e.work, nil, "FAKE_MAKE_RC=75", "FAKE_GH_DISPATCH_RC=124")
+		if code != hostExit || !strings.Contains(out, "the dispatch of ci.yml on feat/x failed (exit 124) before the gate finished") {
+			t.Fatalf("a dispatch killed by bounded (124, no stderr) is a wrapper failure (got %d)\n%s", code, out)
+		}
+	})
+	t.Run("the listing is cut by the gh timeout", func(t *testing.T) {
+		e := newSignoffEnv(t)
+		e.branch(e.work, "feat/x", "x.txt")
+		out, code := e.signoffArgs(e.work, nil, "FAKE_MAKE_RC=75", "FAKE_GH_BEFORE_RC=124")
+		if code != hostExit || !strings.Contains(out, "the listing of the ci.yml runs of feat/x failed (exit 124)") {
+			t.Fatalf("a listing killed by bounded is a wrapper failure (got %d)\n%s", code, out)
+		}
+	})
+	t.Run("a dispatch that failed but created its run is adopted on the retry", func(t *testing.T) {
+		e := newSignoffEnv(t)
+		e.branch(e.work, "feat/x", "x.txt")
+		bf := filepath.Join(t.TempDir(), "dispatch-before")
+		common := []string{"FAKE_MAKE_RC=75", "FAKE_GH_BEFORE=" + old, "FAKE_GH_JOBS=" + green, "SIGNOFF_BEFORE_FILE=" + bf,
+			`FAKE_GH_DISPATCHED=[{"databaseId":9},{"databaseId":5}]`}
+		out, code := e.signoffArgs(e.work, nil, append(common, "FAKE_GH_DISPATCH_RC=1",
+			`FAKE_GH_DISPATCH_ERR=Post "https://api.github.com/x": net/http: TLS handshake timeout`)...)
+		if code != hostExit {
+			t.Fatalf("the first dispatch fails on transport (got %d)\n%s", code, out)
+		}
+		if b, err := os.ReadFile(bf); err != nil || !strings.HasSuffix(strings.TrimSpace(string(b)), " 5") {
+			t.Fatalf("a dispatch lost on transport leaves the id seen before it: %q %v", b, err)
+		}
+		out, ok := e.signoff(e.work, common...)
+		if !ok {
+			t.Fatalf("the retry adopts run 9 and signs off\n%s", out)
+		}
+		log := e.log(e.ghLog)
+		if n := strings.Count(log, "workflow run"); n != 1 || !strings.Contains(log, "run view 9") {
+			t.Errorf("one dispatch in all, run 9 followed (%d):\n%s", n, log)
+		}
+		if p := e.posts(); len(p) != 1 || !strings.Contains(p[0], " run=9 ") {
+			t.Errorf("the status names the adopted run: %v", p)
+		}
+		if _, err := os.Stat(bf); err == nil {
+			t.Errorf("an adopted run removes the file: a later gate of this sha must not adopt an old run")
+		}
+	})
+	t.Run("runners not acquired: the retry dispatches a fresh run", func(t *testing.T) {
+		e := newSignoffEnv(t)
+		e.branch(e.work, "feat/x", "x.txt")
+		bf := filepath.Join(t.TempDir(), "dispatch-before")
+		unacquired := hostedRun("completed", "completed success", map[string]string{"test-macos": "completed cancelled unstarted"})
+		out, code := e.signoffArgs(e.work, nil, "FAKE_MAKE_RC=75", "FAKE_GH_BEFORE="+old, "FAKE_GH_JOBS="+unacquired,
+			"SIGNOFF_BEFORE_FILE="+bf, "SIGNOFF_GATE_TRIES=3", `FAKE_GH_DISPATCHED=[{"databaseId":9},{"databaseId":5}]`)
+		if code != hostExit {
+			t.Fatalf("runners not acquired are infrastructure, exit 69 (got %d)\n%s", code, out)
+		}
+		if _, err := os.Stat(bf); err == nil {
+			t.Fatalf("a dispatch that was seen leaves no file for the retry")
+		}
+		// The retry: the first run is listed before, the new dispatch creates run 10.
+		_ = os.Remove(e.ghLog + ".dispatched")
+		out, ok := e.signoff(e.work, "FAKE_MAKE_RC=75", "FAKE_GH_BEFORE=[{\"databaseId\":9},{\"databaseId\":5}]", "FAKE_GH_JOBS="+green,
+			"SIGNOFF_BEFORE_FILE="+bf, `FAKE_GH_DISPATCHED=[{"databaseId":10},{"databaseId":9}]`)
+		if !ok {
+			t.Fatalf("the retry signs off\n%s", out)
+		}
+		if n := strings.Count(e.log(e.ghLog), "workflow run"); n != 2 {
+			t.Errorf("two dispatches in all, not an adoption of the cancelled run (%d)", n)
+		}
+		if p := e.posts(); len(p) != 1 || !strings.Contains(p[0], " run=10 ") {
+			t.Errorf("the status names the fresh run: %v", p)
+		}
+	})
+	t.Run("the dispatch is refused", func(t *testing.T) {
+		e := newSignoffEnv(t)
+		e.branch(e.work, "feat/x", "x.txt")
+		out, code := e.signoffArgs(e.work, nil, "FAKE_MAKE_RC=75", "FAKE_GH_DISPATCH_RC=1", "FAKE_GH_DISPATCH_ERR=HTTP 422: Workflow does not have workflow_dispatch")
+		if code != 1 || !strings.Contains(out, "cannot dispatch ci.yml on feat/x: nothing posted") {
+			t.Fatalf("an answer from GitHub stays a refusal, exit 1 (got %d)\n%s", code, out)
 		}
 	})
 	t.Run("the listing before the dispatch fails", func(t *testing.T) {
