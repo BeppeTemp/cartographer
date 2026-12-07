@@ -3,6 +3,7 @@
 package search
 
 import (
+	"math"
 	"sort"
 	"strings"
 	"unicode"
@@ -27,6 +28,12 @@ const (
 	metaWeight  = 2
 	bodyWeight  = 1
 )
+
+// minScoredLen is the shortest document length a score divides by: the
+// ranking prefers a page that is mostly about the term to one that mentions it
+// among many words (the retrieval eval of the documentation KB depends on it),
+// but a ten-word stub must not win on length alone.
+const minScoredLen = 30
 
 // Hit represents a single search result.
 type Hit struct {
@@ -110,7 +117,7 @@ func (idx *Index) remove(id string) {
 	delete(idx.docTerms, id)
 }
 
-// Search returns hits matching the query, scored by term-frequency relevance.
+// Search returns hits matching the query, scored by the field-weighted share of the page each term takes, times its IDF.
 // It first requires all query terms, then falls back to any term if needed.
 // If scope is non-empty, only concepts whose ID starts with scope are returned.
 func (idx *Index) Search(query string, scope string, limit int) []Hit {
@@ -154,22 +161,25 @@ func (idx *Index) SearchFiltered(query string, scope string, limit int, allow fu
 		}
 	}
 
+	n := float64(len(idx.docLen))
 	var hits []Hit
 	for id := range candidates {
 		if scope != "" && !strings.HasPrefix(id, scope) {
 			continue
 		}
-		dl := idx.docLen[id]
-		if dl == 0 {
-			dl = 1
-		}
+		dl := max(idx.docLen[id], minScoredLen)
 		score := 0.0
 		for _, term := range terms {
-			tf := 0
-			if p, ok := idx.inverted[term]; ok {
-				tf = p[id]
+			p := idx.inverted[term]
+			tf := p[id]
+			if tf == 0 {
+				continue
 			}
-			score += float64(tf) / float64(dl)
+			// The share of the page the term takes, weighted by how rare the
+			// term is: a rare term outweighs a common one, and a stub shorter
+			// than minScoredLen does not gain from its brevity.
+			idf := math.Log(1 + n/float64(len(p)))
+			score += idf * float64(tf) / float64(dl)
 		}
 		hits = append(hits, Hit{ID: id, Score: score, Partial: partial[id]})
 	}

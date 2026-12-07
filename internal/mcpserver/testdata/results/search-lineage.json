@@ -16,28 +16,28 @@
     {
       "id": "ops/c-one",
       "kb": "kb-c",
-      "score": 0.2857142857142857,
+      "score": 0.05972531564093516,
       "snippet": "quokka wombat notes",
       "bytes": 39
     },
     {
       "id": "ops/b-one",
       "kb": "kb-b",
-      "score": 0.2857142857142857,
+      "score": 0.046209812037329684,
       "snippet": "quokka wombat beta",
       "bytes": 38
     },
     {
       "id": "ops/a-one",
       "kb": "kb-a",
-      "score": 0.2857142857142857,
+      "score": 0.05972531564093516,
       "snippet": "quokka wombat marsupial",
       "bytes": 43
     },
     {
       "id": "ops/c-two",
       "kb": "kb-c",
-      "score": 0.14285714285714285,
+      "score": 0.023104906018664842,
       "snippet": "quokka only here",
       "partial": true,
       "bytes": 36
@@ -45,7 +45,7 @@
     {
       "id": "ops/a-two",
       "kb": "kb-a",
-      "score": 0.2857142857142857,
+      "score": 0.046209812037329684,
       "snippet": "marsupial quokka quokka",
       "partial": true,
       "bytes": 43

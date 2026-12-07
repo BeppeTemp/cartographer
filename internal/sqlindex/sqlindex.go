@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/BeppeTemp/cartographer/internal/okf"
@@ -611,10 +612,16 @@ func likePrefixPattern(scope string) string {
 	return r.Replace(scope) + "%"
 }
 
-// ftsTokens returns query terms accepted by FTS5's trigram tokenizer.
+// ftsTokens returns query terms accepted by FTS5's trigram tokenizer. A term
+// loses the runes that are no letter, digit or combining mark at its edges
+// ("certs?" → "certs"), as the in-memory tokenizer drops them. Only the edges:
+// inner punctuation stays ("foo-bar" is one term here, two in-memory).
 func ftsTokens(q string) []string {
 	var tokens []string
 	for _, token := range strings.Fields(q) {
+		token = strings.TrimFunc(token, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
+		})
 		if utf8.RuneCountInString(token) >= 3 {
 			tokens = append(tokens, token)
 		}

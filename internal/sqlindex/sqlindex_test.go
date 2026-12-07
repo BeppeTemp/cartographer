@@ -783,3 +783,33 @@ func TestOpen_RefusesLinkedStateDirAndSidecars(t *testing.T) {
 		}
 	}
 }
+
+// A question's trailing punctuation is no part of the term: "certs?" finds
+// certs, as the in-memory backend does.
+func TestSearchFTS_PunctuationAtTermEdgesIsTrimmed(t *testing.T) {
+	ix, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer ix.Close()
+	if err := ix.Upsert("runbook", "h1", "renew certs before expiry", ""); err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+	if err := ix.Upsert("other", "h2", "show the dashboard", ""); err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+	hits, err := ix.SearchFTS("how do I renew certs?", "", 10)
+	if err != nil {
+		t.Fatalf("SearchFTS: %v", err)
+	}
+	if len(hits) == 0 || hits[0].ID != "runbook" {
+		t.Fatalf("got %+v, want runbook first", hits)
+	}
+	if got := ftsTokens(`(certs?), "x" ...`); len(got) != 1 || got[0] != "certs" {
+		t.Fatalf("ftsTokens = %v", got)
+	}
+	// Edges only: inner punctuation stays, unlike the in-memory tokenizer.
+	if got := ftsTokens("foo-bar"); len(got) != 1 || got[0] != "foo-bar" {
+		t.Fatalf("ftsTokens(foo-bar) = %v", got)
+	}
+}

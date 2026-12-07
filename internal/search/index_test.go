@@ -272,3 +272,31 @@ func TestIndex_SearchOrFloor(t *testing.T) {
 		}
 	}
 }
+
+func TestIndex_RareTermOutranksStopword(t *testing.T) {
+	idx := New()
+	for i := 0; i < 20; i++ {
+		idx.Add(fmt.Sprintf("filler%d", i), "the cat sat on the mat and the dog")
+	}
+	// Same length: "stop" has more raw hits, but on the common term.
+	idx.Add("stop", "the the the the the the quokka x y z")
+	idx.Add("rare", "the quokka quokka quokka a b c d e f")
+	hits := idx.Search("the quokka", "", 5)
+	if len(hits) < 2 || hits[0].ID != "rare" {
+		t.Fatalf("got %+v, want rare first", hits)
+	}
+}
+
+func TestIndex_ShortStubDoesNotOutrankRealPage(t *testing.T) {
+	idx := New()
+	idx.Add("stub", "renew certs soon ok")
+	body := "Renew certs runbook. " + strings.Repeat("certs are rotated by the operator with the issuer and the renewal job. ", 12)
+	idx.Add("real", "---\ntitle: Renew certs\n---\n"+body)
+	for i := 0; i < 10; i++ {
+		idx.Add(fmt.Sprintf("n%d", i), strings.Repeat("unrelated words about something else entirely ", 8))
+	}
+	hits := idx.Search("renew certs", "", 5)
+	if len(hits) < 2 || hits[0].ID != "real" {
+		t.Fatalf("got %+v, want real first", hits)
+	}
+}
