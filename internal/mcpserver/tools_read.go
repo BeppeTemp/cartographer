@@ -1335,6 +1335,10 @@ func effectiveHarvestAfter(c *kb.MapContract) (days int, defaulted bool) {
 // concept_list when the caller does not pass an explicit limit (D72 WP3).
 const defaultConceptListLimit = 500
 
+// maxConceptListLimit caps an explicit limit: a larger one is clamped, not
+// refused, so a caller asking for "everything" gets a page and `truncated`.
+const maxConceptListLimit = 1000
+
 // maxConceptListFields bounds the frontmatter keys one concept_list call may
 // return per entry (D343).
 const maxConceptListFields = 8
@@ -1474,6 +1478,9 @@ func toolConceptList(k *kb.KB) Tool {
 			limit := params.Limit
 			if limit <= 0 {
 				limit = defaultConceptListLimit
+			}
+			if limit > maxConceptListLimit {
+				limit = maxConceptListLimit
 			}
 
 			scope := strings.TrimSuffix(strings.ReplaceAll(params.Scope, "\\", "/"), "/")
