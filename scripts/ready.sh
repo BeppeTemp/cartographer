@@ -97,14 +97,21 @@ git fetch -q --no-tags origin main "+refs/heads/ready/*:refs/remotes/origin/read
 if [ -f internal/webui/gen/main.go ] && [ -d web ]; then
   go run ./internal/webui/gen --check web internal/webui/dist || die "internal/webui/dist does not match the web/ sources: run make web, commit internal/webui/dist, then make ready again"
 fi
-# A slug the lander has in an open train: its commits carry `Lander-Slug`. A list GitHub did not
-# answer is a warning, not a refusal (the lander still rejects the change it cannot apply).
+# A slug the lander has in an open train: its commits carry `Lander-Slug`. Only the train this
+# machine's lander is gating (the `branch` of its status.json) refuses: another train's slug is a
+# warning, since that lander may have stopped. A list GitHub did not answer is a warning too.
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+lstate=${LAND_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/cartographer-lander/$(printf %s "${common%/.git}" | cksum | cut -d' ' -f1)}
+lbranch=$(jq -r '.branch // empty' "$lstate/status.json" 2>/dev/null || true)
 if trains=$(gh pr list -R "$repo" --state open --limit 1000 --json headRefName --jq '.[] | select(.headRefName | startswith("train/")) | .headRefName' 2>/dev/null); then
   for tb in $trains; do
     git fetch -q --no-tags origin "+refs/heads/$tb:refs/remotes/origin/$tb" 2>/dev/null || continue
     slugs=$(git log --format='%(trailers:key=Lander-Slug,valueonly)' "origin/main..origin/$tb")
-    ! grep -qxF "$slug" <<<"$slugs" ||
-      die "$slug is in the open train $tb: wait until it has landed (make land-status), then make ready again"
+    grep -qxF "$slug" <<<"$slugs" || continue
+    if [ "$tb" = "$lbranch" ]; then
+      die "$slug is in the open train $tb, which the lander here is gating: wait until it has landed (make land-status), then make ready again"
+    fi
+    echo "ready: warning: $slug is in the open train $tb, which this machine's lander is not gating: if its lander stopped, queue again once the train is closed" >&2
   done
 else
   echo "ready: warning: GitHub did not list the open trains: a slug in a train being gated is not checked" >&2

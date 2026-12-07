@@ -65,9 +65,17 @@ func TestReadyRefusesASlugInTheOpenTrain(t *testing.T) {
 	e.write(msg, "feat(client): again\n\nWhy.\n")
 	e.git("checkout", "-q", "-b", "feat/intrain")
 	e.commitFiles("wip", map[string]string{"x.txt": "x\n"})
+	// Only the train this machine's lander gates (its status.json) refuses; another's is a warning.
+	e.write(filepath.Join(e.tmp, "lander", "status.json"), `{"branch":"train/elsewhere"}`)
 	out, ok := e.readyIn(e.work, "MSG="+msg, "FAKE_GH_TRAINS="+trains)
+	if !ok || !strings.Contains(out, "warning: intrain is in the open train train/t1") || e.refs("ready/") != "intrain" {
+		t.Fatalf("a slug in a train this lander does not gate is a warning (ok=%v)\n%s", ok, out)
+	}
+	e.upGit("update-ref", "-d", "refs/heads/ready/intrain")
+	e.write(filepath.Join(e.tmp, "lander", "status.json"), `{"branch":"train/t1"}`)
+	out, ok = e.readyIn(e.work, "MSG="+msg, "FAKE_GH_TRAINS="+trains)
 	if ok || !strings.Contains(out, "open train train/t1") || e.refs("ready/") != "" {
-		t.Fatalf("a slug in the open train is refused (ok=%v)\n%s", ok, out)
+		t.Fatalf("a slug in the open train the lander gates is refused (ok=%v)\n%s", ok, out)
 	}
 	e.git("checkout", "-q", "-b", "feat/other", "main")
 	e.commitFiles("wip", map[string]string{"y.txt": "y\n"})
@@ -86,7 +94,7 @@ func TestReadyChainRebasesAndQueuesInOrder(t *testing.T) {
 	}
 	e.git("checkout", "-q", "main")
 	for _, s := range []string{"c1", "c2"} {
-		e.git("worktree", "add", "-q", filepath.Join(e.tmp, "wt-"+s), "feat/"+s)
+		e.git("worktree", "add", "-q", filepath.Join(e.tmp, "wt "+s), "feat/"+s) // a path with a space
 	}
 	oldBase := e.git("rev-parse", "feat/c1^")
 	e.moveMain("moved.txt")
@@ -121,5 +129,53 @@ func TestReadyChainRebasesAndQueuesInOrder(t *testing.T) {
 	}
 	if m := e.upGit("log", "-1", "--format=%B", "ready/c2"); !strings.Contains(m, "Lander-After: c1") {
 		t.Errorf("c2 follows c1:\n%s", m)
+	}
+}
+
+// A run that stopped in the middle of the rebases is not run again over the half-rebased chain.
+func TestReadyChainRefusesAPartiallyRebasedChain(t *testing.T) {
+	e := newLandEnv(t)
+	e.write(filepath.Join(e.work, "shared.txt"), "base\n")
+	e.git("add", ".")
+	e.git("commit", "-q", "-m", "chore: shared")
+	e.git("push", "-q", "origin", "main")
+	for _, c := range []struct{ slug, from, file, body string }{{"p1", "main", "p1.txt", "p1\n"}, {"p2", "feat/p1", "shared.txt", "p2\n"}} {
+		e.git("checkout", "-q", "-b", "feat/"+c.slug, c.from)
+		e.commitFiles("wip "+c.slug, map[string]string{c.file: c.body})
+		e.write(filepath.Join(e.tmp, c.slug+".msg"), "feat(client): "+c.slug+"\n\nWhy.\n")
+		e.git("checkout", "-q", "main") // a branch checked out here cannot be a second worktree's
+		e.git("worktree", "add", "-q", filepath.Join(e.tmp, "wt-"+c.slug), "feat/"+c.slug)
+	}
+	e.moveMain("shared.txt") // main changes the file p2 changes too: p2 conflicts, p1 rebases
+	chain := func() (string, bool) {
+		cmd := exec.Command("bash", filepath.Join(e.work, "scripts", "ready-chain.sh"))
+		cmd.Dir = e.work
+		cmd.Env = append(append([]string{}, e.env...), "FIRST=p1", "LAST=p2", "READY_NO_LANDER=1", "REVIEW=full, 1 rounds")
+		out, err := cmd.CombinedOutput()
+		return string(out), err == nil
+	}
+	out, ok := chain()
+	if ok || !strings.Contains(out, "p2 does not rebase onto p1") || e.refs("ready/") != "" {
+		t.Fatalf("a conflict on the second branch stops the run, nothing queued (ok=%v)\n%s", ok, out)
+	}
+	out, ok = chain()
+	if ok || !strings.Contains(out, "stopped in the middle of the rebases") || e.refs("ready/") != "" {
+		t.Fatalf("a second run over the half-rebased chain is refused (ok=%v)\n%s", ok, out)
+	}
+}
+
+// The marker is in the common git dir: a second worktree of the repository sees it and is refused too.
+func TestReadyChainMarkerIsSeenFromEveryWorktree(t *testing.T) {
+	e := newLandEnv(t)
+	common := e.git("rev-parse", "--path-format=absolute", "--git-common-dir")
+	e.write(filepath.Join(common, "ready-chain-m1-m2"), "m1 abc\nm2 def\n")
+	other := filepath.Join(e.tmp, "other-wt")
+	e.git("worktree", "add", "-q", "--detach", other)
+	cmd := exec.Command("bash", filepath.Join(e.work, "scripts", "ready-chain.sh"))
+	cmd.Dir = other
+	cmd.Env = append(append([]string{}, e.env...), "FIRST=m1", "LAST=m2", "READY_NO_LANDER=1", "REVIEW=full, 1 rounds")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "stopped in the middle of the rebases") {
+		t.Fatalf("a worktree other than the one that crashed is refused too (err=%v)\n%s", err, out)
 	}
 }

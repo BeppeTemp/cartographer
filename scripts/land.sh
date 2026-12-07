@@ -150,6 +150,10 @@
 #   SIGNOFF_GATE is set by the lander (its --gate); the other SIGNOFF_* are passed to
 #   signoff.sh unchanged.
 #
+# Red twice on a gate with disjoint sets of failing tests: the same tree is gated a third time (once
+# per train) and, green, it lands with a `bug` issue for the flaky tests (`Found-by: gate`) naming the
+# train's changes, not bisected.
+#
 # The network: a fetch of origin that fails is tried again (LAND_INFRA_TRIES, LAND_INFRA_WAIT) before
 # the lander stops, and every gh call is bounded (LAND_GH_TIMEOUT). A release listing that cannot be
 # read (freeze-open.sh --state: unknown) keeps the last freeze state read ($state/freeze, written by
@@ -1718,6 +1722,32 @@ reprobe_why() {
   return 0
 }
 
+# unit_ends: ends[m] is how many changes the first m units of the train hold (ends[0] = 0), nu the
+# number of units: a prefix of a bisection ends at a unit's boundary, so no unit is split.
+unit_ends() {
+  local i
+  ends=(0)
+  for ((i = 1; i < k; i++)); do [ "${cunit[i]}" = "${cunit[i - 1]}" ] || ends+=("$i"); done
+  ends+=("$k")
+  nu=$((${#ends[@]} - 1))
+}
+
+# reject_unit <first> <c> <what> <detail>: rejects the unit made of the changes first+1..c of $landed
+# (a unit of one is the change; of a longer one its last tip in queue order, the rest staying queued),
+# red under <what>; sets $bad ("<slug> <sha>").
+reject_unit() {
+  local slice bu
+  slice=$(sed -n "$(($1 + 1)),${2}p" <<<"$landed")
+  if [ $(($2 - $1)) = 1 ]; then
+    bad=$slice
+    reject "${bad%% *}" "${bad#* }" "$3 is red with it and green without it ($4)"
+  else
+    bu=${cunit[$1]}
+    bad=$(grep -xF "${U_TIP[bu]}" <<<"$slice" || tail -n 1 <<<"$slice")
+    reject "${bad%% *}" "${bad#* }" "$3 is red with the chain ${slice%% *}..${bad%% *} and green without it ($4)"
+  fi
+}
+
 wt=$state/train
 waited=0 fwaited=0 fwaiting= collecting=false fzwait=false
 while :; do
@@ -2050,22 +2080,41 @@ while :; do
       rc2=0; gate "$glog.2" || rc2=$?
       [ "$rc2" != 2 ] || die "the gate of $branch failed for a reason that is not a test (see $glog.2): the queue is untouched"
     fi
+    flaky_what="failed once and passed on a re-run" flaky_then="failed, then passed on the same tree"
+    # Red twice on two DISJOINT sets of named tests is not a failure of the change: the same tree runs
+    # once more (once per train: this block is the only one that gates a third time), and green it
+    # lands, with a bug for the flaky tests (Found-by: gate) naming the train's changes, where a
+    # bisection would gate its prefixes and reject an innocent change. A test red in both runs is
+    # not disjoint: a regression that is only nondeterministic is bisected as before.
+    f1=$(failing "$glog" lines | sort -u) f2=$(failing "$glog.2" lines 2>/dev/null | sort -u)
+    # failing() keeps ten names at most: a set of ten may be cut, and a cut set proves nothing disjoint.
+    if [ "$rc2" = 1 ] && [ -e "$glog.2" ] && [ -n "$f1" ] && [ -n "$f2" ] && [ "$(wc -l <<<"$f1")" -lt 10 ] && [ "$(wc -l <<<"$f2")" -lt 10 ] &&
+      [ -z "$(comm -12 <(printf '%s\n' "$f1") <(printf '%s\n' "$f2"))" ]; then
+      log "red twice on disjoint sets of tests (${fails:-not named} / $(failing "$glog.2")): gating the same tree once more"
+      status_phase rerun
+      gate_rerun=$ST_RUN
+      rc2=0; gate "$glog.3" || rc2=$?
+      [ "$rc2" != 2 ] || die "the gate of $branch failed for a reason that is not a test (see $glog.3): the queue is untouched"
+      if [ "$rc2" = 0 ]; then
+        fails_lines=$(printf '%s\n%s\n' "$fails_lines" "$(failing "$glog.2" lines)" | awk 'NF && !s[$0]++')
+        fails=$(tr '\n' ' ' <<<"$fails_lines" | sed 's/ $//')
+        flaky_what="failed twice on different tests and passed on a third run"
+        flaky_then="failed twice on different tests, then passed on the same tree (changes of the train: $(cut -d' ' -f1 <<<"$landed" | { grep -E '^[a-z0-9][a-z0-9-]*$' || true; } | tr '\n' ' ' | sed 's/ $//'))"
+      fi
+    fi
     if [ "$rc2" = 0 ]; then
-      log "red once, green on the re-run: a flaky test (${fails:-not named})"
+      log "red, then green on the same tree: a flaky test (${fails:-not named}): $flaky_then"
       # The e2e runner's own lines say which assertion failed first: the issue keeps them (#1952).
-      issue_body="The gate of the train \`$branch\` failed, then passed on the same tree. Failing tests: ${fails:-none named in the log}. A re-run is not a fix: find why it fails."
+      issue_body="The gate of the train \`$branch\` $flaky_then. Failing tests: ${fails:-none named in the log}. A re-run is not a fix: find why it fails."
       e2e_lines=$(e2e_report "$glog")
       if [ -n "$e2e_lines" ]; then
         issue_body="$issue_body"$'\n\n'"The first failing line of each e2e scenario:"$'\n\n'"$e2e_lines"
       fi
-      issue_flaky "${fails_lines:-the gate of a train}" "failed once and passed on a re-run" "$issue_body"
+      issue_flaky "${fails_lines:-the gate of a train}" "$flaky_what" "$issue_body"
     else
       # The prefixes end at a unit's boundary: ends[m] is how many changes the first m units
       # hold, so a probe or a gate runs on a unit's last commit and no prefix splits a unit.
-      ends=(0)
-      for ((i = 1; i < k; i++)); do [ "${cunit[i]}" = "${cunit[i - 1]}" ] || ends+=("$i"); done
-      ends+=("$k")
-      nu=$((${#ends[@]} - 1))
+      unit_ends
       lo=0 hi=$nu good=
       # bisect <i>/<n> in status.json: n is the most steps a bisection of nu units takes.
       bn=0 bi=0; while [ $((1 << bn)) -lt "$nu" ]; do bn=$((bn + 1)); done
@@ -2122,15 +2171,8 @@ while :; do
           cleared=true lo=$hi good=$(git rev-parse HEAD)
         fi
       fi
-      if $cleared; then
-        :
-      elif [ $((c - first)) = 1 ]; then
-        bad=$slice
-        reject "${bad%% *}" "${bad#* }" "the train gate is red with it and green without it (tests: ${fails:-see the gate log})"
-      else
-        bu=${cunit[first]}
-        bad=$(grep -xF "${U_TIP[bu]}" <<<"$slice" || tail -n 1 <<<"$slice")
-        reject "${bad%% *}" "${bad#* }" "the train gate is red with the chain ${slice%% *}..${bad%% *} and green without it (tests: ${fails:-see the gate log})"
+      if ! $cleared; then
+        reject_unit "$first" "$c" "the train gate" "tests: ${fails:-see the gate log}"
       fi
       if [ "$lo" = 0 ]; then
         g push -q origin --delete "$branch" >/dev/null 2>&1 || true

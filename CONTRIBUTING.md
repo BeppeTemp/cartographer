@@ -170,6 +170,8 @@ worktrees landed before the trailer existed are removed by hand. A lander runs t
 refuse only the worktree a lander run with `LAND_SELF=1` runs its scripts from (`scripts/lander-guard.sh`): removing it
 deletes the scripts under the lander, whose next gate would fail; wait for it to exit (`make land-status`).
 
+When the gate is red twice with disjoint sets of failing tests (each under ten names), the lander gates the same tree a third time and, green, lands it and files a `bug` issue naming the train's changes and the flaky tests (`Found-by: gate`) instead of bisecting.
+
 A change is checked for the rules a hosted check would only find 16 minutes later before it is reported: `make guards [MSG=<message file>]` (`scripts/guards.sh`, routed as `make check` is: `CHECK_MAKE`, exit 75 and `CHECK_LOCAL_FALLBACK`) runs `go vet` and the guard tests listed in `scripts/guards.tsv` (repodocs size caps, the documentation KB's eval coverage, the committed OpenAPI copy, the entry-tool schema cap, the unavoidable-checks table, quiet git, the source-site classification) for the packages the branch affects, the bundle provenance check when `web/` changed, and `scripts/commit-lint.sh` on the message file. The branch-mode triage (`scripts/pr-triage.sh`, what `make ready` runs) prints `BLOCK` for a message that fails the same lint. `make guards MSG=<message file>` is the last step of the implementer mandates (`cartographer-implement-plan` §2, `cartographer-fix-implementer`).
 
 ## Adding a lint check
@@ -295,7 +297,7 @@ nothing about the DCO.
     `USAGE="pass, <n> entries"` (or `USAGE="waived: <reason>"`) is required when the triage prints `Usage-test: required`
     (a change to the CLI, a client, provisioning, an installer or a bundled skill): it records that the change was tried on
     its built binary (`docs/testing.md` §Usage test), `make ready` refuses without it, and the lander rejects a queued change that lacks it.
-  - **Refusals and chains.** `make ready` also refuses a change whose `web/` sources do not hash to `internal/webui/dist/provenance.json` (run `make web`) and a slug the open train PR carries (queue it once the train landed).
+  - **Refusals and chains.** `make ready` also refuses a change whose `web/` sources do not hash to `internal/webui/dist/provenance.json` (run `make web`) and a slug in the open train the lander here is gating (another train's slug is a warning).
     `make ready-chain FIRST=<slug> LAST=<slug> REVIEW="<tier>, <n> rounds"` queues the stacked worktrees of a chain in one command: it rebases each onto `main` (the first) or its predecessor, then runs `make ready` for each in order with `AFTER=` and `MSG=<worktree>/../<slug>.msg`; a chain already queued is rebuilt with `make requeue`.
     `internal/docskb/testdata/questions.jsonl` merges by union (`.gitattributes`), so two branches that each add a question do not conflict.
   - **A chain is one unit.** Changes linked by `AFTER=` (a plan's chain) are one unit, a change
