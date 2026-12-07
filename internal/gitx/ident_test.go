@@ -74,6 +74,37 @@ func TestWorkTreeIdentFollowsTheRepository(t *testing.T) {
 // TestWorkTreeIdentNeverGuesses: a name with no email configured gives no
 // identity, not the user@host git would otherwise make up or the EMAIL
 // variable; the GIT_AUTHOR_* variables still apply, as they do to a commit.
+// TestWorkTreeIdentBudgetIsPerCommand: the two git commands each get the
+// budget, a loaded host that makes both slow must not lose the identity (#2647).
+func TestWorkTreeIdentBudgetIsPerCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell to stand in for git")
+	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not in PATH")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nsleep 0.5\ncase \"$*\" in\n" +
+		"*--is-inside-work-tree*) echo true;;\n" +
+		"*GIT_AUTHOR_IDENT*) echo 'Home Person <home@example.test> 1 +0000';;\n" +
+		"*) exit 1;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Two commands of 0.5s: 1s in all, over a shared 0.8s, under each alone.
+	old := workTreeIdentCallTimeout
+	workTreeIdentCallTimeout = 800 * time.Millisecond
+	t.Cleanup(func() { workTreeIdentCallTimeout = old })
+	if got := WorkTreeIdent(dir); got != "Home Person <home@example.test>" {
+		t.Errorf("WorkTreeIdent = %q, want the identity", got)
+	}
+}
+
 func TestWorkTreeIdentNeverGuesses(t *testing.T) {
 	if !hasGit() {
 		t.Skip("git not in PATH, skipping gitx tests")
