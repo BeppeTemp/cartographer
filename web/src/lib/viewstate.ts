@@ -103,7 +103,9 @@ export function readViewState(search: string = window.location.search): ViewStat
   return {
     kb: params.get("kb"),
     scope: params.get("scope"),
-    concept: params.get("concept"),
+    // A concept is shown only by the atlas: on another panel nothing draws it,
+    // so a link that carries one does not keep it.
+    concept: panel === "atlas" ? params.get("concept") : null,
     panel,
     // An artifact without its panel is ignored, not carried to another one.
     artifact: panel === "artifacts" || panel === "templates" ? params.get("artifact") : null,
@@ -151,7 +153,31 @@ export function viewStateToSearch(view: ViewState): string {
  * Back to undo, while the initial "which KB did we land on" resolution is not.
  */
 export function pushView(view: ViewState): void {
-  window.history.pushState(null, "", viewStateToSearch(view) || window.location.pathname);
+  const search = viewStateToSearch(view);
+  // The same URL is no step to go Back to: a click on the current rail item adds none.
+  if (search === window.location.search) return;
+  window.history.pushState(null, "", search || window.location.pathname);
+}
+
+const PANEL_TITLES: Record<Panel, string> = {
+  atlas: "Atlas",
+  kbmap: "KB map",
+  activity: "Activity",
+  work: "Work",
+  health: "Health",
+  artifacts: "Agent kit",
+  instructions: "Instructions",
+  templates: "Templates",
+  secrets: "Secrets",
+  settings: "Settings",
+  ext: "Extension",
+};
+
+/** The tab title of a view: `KB · panel · concept`, so each history entry reads as what it shows. */
+export function viewTitle(view: ViewState, conceptTitle?: string | null, extTitle?: string | null): string {
+  const panel = view.panel === "ext" && view.ext ? extTitle || view.ext : PANEL_TITLES[view.panel];
+  const concept = view.panel === "atlas" ? (conceptTitle || view.concept) : null;
+  return [view.kb, panel, concept].filter(Boolean).join(" · ") || "Cartographer Atlas";
 }
 
 export function replaceView(view: ViewState): void {
