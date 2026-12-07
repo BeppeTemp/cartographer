@@ -70,3 +70,61 @@ exit 0
 		t.Error("a failing guard test fails guards.sh")
 	}
 }
+
+// Red twice on disjoint sets of tests: the same tree gates a third time, lands on it, and a bug names
+// the flaky tests and the train's changes; no bisection and nothing rejected.
+func TestLanderGatesATreeThirdTimeWhenTwoRedsAreDisjoint(t *testing.T) {
+	e := newLandEnv(t)
+	e.queue("s", "fix(kb): s\n", "2026-01-01T10:00:00Z", map[string]string{"FLAKYDIFF": "x\n"})
+	out, ok := e.land("FAKE_ISSUES=[]")
+	if !ok {
+		t.Fatalf("land failed\n%s", out)
+	}
+	if n := strings.Count(e.makeLog(), "-k gate"); n != 3 {
+		t.Errorf("three gates of the same tree: %d\n%s", n, out)
+	}
+	if got := strings.Join(e.mainSubjects(), "|"); got != "fix(kb): s" || e.refs("failed/") != "" {
+		t.Errorf("s lands, nothing is rejected: main %q failed %q\n%s", got, e.refs("failed/"), out)
+	}
+	log := e.log()
+	if !strings.Contains(log, "issue create") || !strings.Contains(log, "failed twice on different tests and passed on a third run") ||
+		!strings.Contains(log, "TestFirst") || !strings.Contains(log, "TestSecond") || !strings.Contains(log, "changes of the train: s") {
+		t.Errorf("a bug names both tests and the train's changes:\n%s", log)
+	}
+}
+
+// A test red in both runs is not disjoint: no third gate, the bisection runs as before.
+func TestLanderBisectsWhenTheTwoRedsShareATest(t *testing.T) {
+	e := newLandEnv(t)
+	e.queue("s", "fix(kb): s\n", "2026-01-01T10:00:00Z", map[string]string{"FLAKYSHARE": "x\n"})
+	out, _ := e.land("FAKE_ISSUES=[]")
+	if strings.Contains(out, "gating the same tree once more") || strings.Contains(e.log(), "failed twice on different tests") {
+		t.Errorf("an overlap is no flake of two tests:\n%s", out)
+	}
+	if e.refs("failed/") != "s" {
+		t.Errorf("s is rejected by the bisection (failed=%q)\n%s", e.refs("failed/"), out)
+	}
+}
+
+// Two reds of more than ten named tests each may be cut by the ten-name limit of the report: no third gate.
+func TestLanderDoesNotGateAThirdTimeOnCutTestSets(t *testing.T) {
+	e := newLandEnv(t)
+	e.queue("s", "fix(kb): s\n", "2026-01-01T10:00:00Z", map[string]string{"FLAKYMANY": "x\n"})
+	out, _ := e.land("FAKE_ISSUES=[]")
+	if strings.Contains(out, "gating the same tree once more") || strings.Contains(e.log(), "on a third run") {
+		t.Errorf("a cut set is no proof of disjoint sets:\n%s", out)
+	}
+	if n := strings.Count(e.makeLog(), "-k gate"); n != 2 {
+		t.Errorf("two gates, then the bisection's verdict: %d\n%s", n, out)
+	}
+}
+
+// A train whose slugs all fail the filter of the flaky issue's body still lands, and the issue is filed.
+func TestLanderLandsAThirdGateTrainWhoseSlugsFailTheFilter(t *testing.T) {
+	e := newLandEnv(t)
+	e.queue("Odd_Slug", "fix(kb): s\n", "2026-01-01T10:00:00Z", map[string]string{"FLAKYDIFF": "x\n"})
+	out, ok := e.land("FAKE_ISSUES=[]")
+	if !ok || strings.Join(e.mainSubjects(), "|") != "fix(kb): s" || !strings.Contains(e.log(), "issue create") {
+		t.Fatalf("the train lands and the issue is filed (ok=%v)\n%s", ok, out)
+	}
+}

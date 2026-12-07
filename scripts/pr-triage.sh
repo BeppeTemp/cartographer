@@ -332,11 +332,11 @@ DOCS_PR_BODY=$body "$(dirname "$0")/doc-owners.sh" <<<"$classified" || echo "WAR
 # scope list of pr-title.yml included) are refused here, in the branch mode, before CI would (make guards).
 if [ $# -eq 0 ] && [ -n "$body" ]; then
   lintmsg=$(mktemp "${TMPDIR:-/tmp}/triage-msg.XXXXXX")
+  trap 'rm -f "$lintmsg"' EXIT
   printf '%s\n' "$body" >"$lintmsg"
   if ! lintwhy=$("$(dirname "$0")/commit-lint.sh" "$lintmsg" 2>&1); then
     echo "BLOCK: the message fails commit-lint — ${lintwhy//$'\n'/ }"
   fi
-  rm -f "$lintmsg"
 fi
 # The acceptance criteria of the message, traced to the tests of the tree: branch mode only (a PR has no tree here), advisory and fail open as above.
 [ $# -ge 1 ] || TRIAGE_BODY=$body "$(dirname "$0")/ac-trace.sh" || echo "WARN: ac-trace.sh failed — the criteria check did not run"

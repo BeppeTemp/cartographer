@@ -86,6 +86,22 @@ case "$*" in web-perf*)
   # WEBPERF75: the host is lost at the last step of the first gate (the deferred web-perf).
   if [ -e WEBPERF75 ] && [ ! -e "$FAKE_STATE.wp75" ]; then touch "$FAKE_STATE.wp75"; exit 75; fi
   [ -e WEBPERF ] && exit 2; exit 0 ;; esac
+# FLAKYDIFF: the first gate fails on TestFirst, the second on TestSecond, the third and later pass
+# (two reds on different tests: the lander gates the same tree a third time).
+if [ -e FLAKYDIFF ]; then
+  n=$(cat "$FAKE_STATE.flakydiff" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_STATE.flakydiff"
+  case "$n" in 0) echo "--- FAIL: TestFirst (0.01s)"; exit 2 ;; 1) echo "--- FAIL: TestSecond (0.01s)"; exit 2 ;; esac
+fi
+# FLAKYMANY: the first gate fails on twelve tests, the second on twelve others, the third passes.
+if [ -e FLAKYMANY ]; then
+  n=$(cat "$FAKE_STATE.flakymany" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_STATE.flakymany"
+  if [ "$n" -lt 2 ]; then for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "--- FAIL: TestMany${n}x${i} (0.01s)"; done; exit 2; fi
+fi
+# FLAKYSHARE: every gate fails on TestFirst, the second one on TestSecond too (the red sets overlap).
+if [ -e FLAKYSHARE ]; then
+  n=$(cat "$FAKE_STATE.flakyshare" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_STATE.flakyshare"
+  echo "--- FAIL: TestFirst (0.01s)"; [ "$n" != 1 ] || echo "--- FAIL: TestSecond (0.01s)"; exit 2
+fi
 # FLAKY2: the first two gates (FAKE_FLAKY2) fail and print the file (a test red twice in a row, then green).
 if [ -e FLAKY2 ]; then
   n=$(cat "$FAKE_STATE.flaky2" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_STATE.flaky2"

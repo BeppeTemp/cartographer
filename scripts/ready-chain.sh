@@ -25,7 +25,16 @@ slug_re='^[a-z0-9][a-z0-9-]*$'
 [ -n "${REVIEW:-}" ] || die "REVIEW=\"<tier>, <n> rounds\" is required (scripts/ready.sh has the form)"
 git fetch -q --no-tags origin main || die "cannot fetch origin"
 
-# The worktrees on a feat/ or exp/ branch: "<slug> <path> <branch>".
+# A run that stopped in the middle of the rebases left this marker: the branches before the conflict
+# sit on their new base, the ones after it on the old one, and a second run would replay the wrong
+# commits. It is refused, naming the old heads to rebase from.
+# It lives in the common git dir, so every worktree sees it. A crash can leave a stale one: when every
+# branch already sits on its new base, delete it and run again.
+marker=$(git rev-parse --path-format=absolute --git-common-dir)/ready-chain-$first-$last
+[ ! -s "$marker" ] || die "a previous run stopped in the middle of the rebases, or crashed (old heads, slug and sha, in $marker): rebase the branches after the conflict by hand (git rebase --onto <the rebased predecessor> <its old head>), then delete $marker (a marker left by a crash is stale: when every branch already sits on its new base, delete it) and run again"
+
+# The worktrees on a feat/ or exp/ branch: "<slug><TAB><path><TAB><branch>" (a path may hold spaces).
+tab=$'\t'
 wts=()
 path=
 while IFS= read -r line; do
@@ -33,30 +42,30 @@ while IFS= read -r line; do
     "worktree "*) path=${line#worktree } ;;
     "branch refs/heads/feat/"* | "branch refs/heads/exp/"*)
       b=${line#branch refs/heads/}
-      wts+=("${b#*/} $path $b") ;;
+      wts+=("${b#*/}$tab$path$tab$b") ;;
   esac
 done < <(git worktree list --porcelain)
 
-find_wt() { local w; for w in ${wts[@]+"${wts[@]}"}; do [ "${w%% *}" != "$1" ] || { echo "$w"; return 0; }; done; return 1; }
+find_wt() { local w; for w in ${wts[@]+"${wts[@]}"}; do [ "${w%%"$tab"*}" != "$1" ] || { echo "$w"; return 0; }; done; return 1; }
 fw=$(find_wt "$first") || die "no worktree on a feat/ or exp/ branch for FIRST=$first"
 lw=$(find_wt "$last") || die "no worktree on a feat/ or exp/ branch for LAST=$last"
-fb=${fw##* } lb=${lw##* }
+fb=${fw##*"$tab"} lb=${lw##*"$tab"}
 
 # Members: the worktrees whose branch head is between the two, by the number of commits over main.
 members=()
 for w in ${wts[@]+"${wts[@]}"}; do
-  b=${w##* }
+  b=${w##*"$tab"}
   git merge-base --is-ancestor "$fb" "$b" || continue
   git merge-base --is-ancestor "$b" "$lb" || continue
-  members+=("$(git rev-list --count "origin/main..$b") $w")
+  members+=("$(git rev-list --count "origin/main..$b")$tab$w")
 done
 [ ${#members[@]} -gt 0 ] || die "FIRST=$first is not an ancestor of LAST=$last: the chain is stacked from FIRST to LAST"
 sorted=()
-while IFS= read -r l; do sorted+=("$l"); done < <(printf '%s\n' "${members[@]}" | sort -n -k1,1)
+while IFS= read -r l; do sorted+=("$l"); done < <(printf '%s\n' "${members[@]}" | sort -n -t "$tab" -k1,1)
 slugs=() paths=() branches=()
 prev=
 for l in "${sorted[@]}"; do
-  read -r _ s p b <<<"$l"
+  IFS=$tab read -r _ s p b <<<"$l"
   if [ -n "$prev" ]; then
     [ "$prev" != "$b" ] || die "$s is not stacked on the change before it"
     git merge-base --is-ancestor "$prev" "$b" || die "$s is not stacked on the change before it"
@@ -76,6 +85,13 @@ while [ "$i" -lt "${#slugs[@]}" ]; do
 done
 
 echo "ready-chain: ${slugs[*]}"
+# The old heads, kept until every branch is rebased: see the marker above.
+i=0
+: >"$marker"
+while [ "$i" -lt "${#slugs[@]}" ]; do
+  printf '%s %s\n' "${slugs[i]}" "$(git -C "${paths[i]}" rev-parse HEAD)" >>"$marker"
+  i=$((i + 1))
+done
 i=0
 newbase=origin/main
 while [ "$i" -lt "${#slugs[@]}" ]; do
@@ -86,12 +102,17 @@ while [ "$i" -lt "${#slugs[@]}" ]; do
   if [ "$(git -C "$p" rev-parse "$upto")" != "$(git -C "$p" rev-parse "$newbase")" ]; then
     git -C "$p" rebase -q --onto "$newbase" "$upto" || {
       git -C "$p" rebase --abort >/dev/null 2>&1 || true
-      die "$s does not rebase onto $([ "$i" -eq 0 ] && echo origin/main || echo "${slugs[i-1]}"): resolve it in $p, then run again; nothing was queued"
+      if [ "$i" -eq 0 ]; then
+        rm -f "$marker"
+        die "$s does not rebase onto origin/main: resolve it in $p, then run again; nothing was queued"
+      fi
+      die "$s does not rebase onto ${slugs[i-1]}: the branches before it are rebased already, so resolve it in $p, rebase the ones after it by hand (old heads in $marker), delete the marker, then run again; nothing was queued"
     }
   fi
   newbase=$(git -C "$p" rev-parse HEAD)
   i=$((i + 1))
 done
+rm -f "$marker"
 
 i=0
 while [ "$i" -lt "${#slugs[@]}" ]; do
