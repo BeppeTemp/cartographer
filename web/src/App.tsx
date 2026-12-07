@@ -66,6 +66,7 @@ import { Activity } from "./components/Activity";
 import { Work } from "./components/Work";
 import { NodeList } from "./components/NodeList";
 import { Health } from "./components/Health";
+import { Icon } from "./components/Icon";
 import { PanelBoundary } from "./components/ErrorBoundary";
 import { EmptyState, ErrorState, GraphSeed, ShellSkeleton } from "./components/States";
 import { TopBar } from "./components/TopBar";
@@ -185,6 +186,10 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [notice, setNotice] = useState<string>("");
+  // The KB the link named is not mounted or not visible: the shell fell back
+  // to the first KB and says so (the same words for both, so the notice
+  // never tells an unauthorised reader which names exist).
+  const [kbFallback, setKbFallback] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [mapContracts, setMapContracts] = useState<MapContract[]>([]);
@@ -344,6 +349,7 @@ export function App() {
   useEffect(() => {
     if (kbs.length === 0) return;
     if (view.kb && kbs.some((kb) => kb.name === view.kb)) return;
+    if (view.kb) setKbFallback(kbs[0]!.name);
     const next = { ...view, kb: kbs[0]!.name, scope: null, concept: null, hmap: null, dashboard: null, unfold: [] };
     setView(next);
     replaceView(next);
@@ -1209,6 +1215,14 @@ export function App() {
           <p className="sr-only" role="status" aria-live="polite">
             {notice}
           </p>
+          {kbFallback && (
+            <div className="kb-fallback-notice" role="status">
+              <span>The KB in the link is not available; showing {kbFallback}.</span>
+              <button type="button" className="button button--icon" aria-label="Dismiss" onClick={() => setKbFallback(null)}>
+                <Icon name="close" />
+              </button>
+            </div>
+          )}
           <PanelBoundary resetKey={`${view.kb}|${view.panel}`} onClose={() => navigate({ panel: "atlas", artifact: null, hmap: null, ext: null })}>
           {bootError ? (
             <ErrorState error={bootError} onRetry={() => setReloadKey((k) => k + 1)} />
