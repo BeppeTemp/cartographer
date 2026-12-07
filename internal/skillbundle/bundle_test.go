@@ -2,7 +2,9 @@ package skillbundle
 
 import (
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -605,6 +607,44 @@ func TestAnswerSkillCitesAndStaysReadOnly(t *testing.T) {
 			if strings.Contains(text, "`"+tool+"`") {
 				t.Errorf("the answer skill or the reader brief names the write tool %s", tool)
 			}
+		}
+	}
+}
+
+// TestIngestSkillPointsToTheUseCaseRecipes: the skill is read away from the
+// repository, so it names the sections of docs/use-cases.md, never a CLI
+// command: a generic MCP client has no CLI (e2e 24_generic_mcp_client), and
+// a repo path would not resolve there either. The two recipes it carries in
+// short form are a binary original and a feed kept by the agent.
+func TestIngestSkillPointsToTheUseCaseRecipes(t *testing.T) {
+	t.Parallel()
+	skill, err := fs.ReadFile(FS, "bundled/cartographer-kb-ingest/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds, err := fs.ReadFile(FS, "bundled/cartographer-kb-ingest/references/source-kinds.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "use-cases.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ where, text, want string }{
+		{"SKILL.md", string(skill), "use-cases, Keep a feed with an agent"},
+		{"SKILL.md", string(skill), "feed_cursor"},
+		{"SKILL.md", string(skill), "recipe_unknown"},
+		{"SKILL.md", string(skill), "references/source-kinds.md`, binary original"},
+		{"references/source-kinds.md", string(kinds), "use-cases, Ingest a binary original"},
+	} {
+		if !strings.Contains(c.text, c.want) {
+			t.Errorf("%s lost %q", c.where, c.want)
+		}
+	}
+	// The named sections exist in the doc, so a rename there fails here.
+	for _, h := range []string{"## Keep a feed with an agent", "## Ingest a binary original"} {
+		if !strings.Contains(string(doc), "\n"+h) {
+			t.Errorf("docs/use-cases.md has no %q section: the skill points to it", h)
 		}
 	}
 }

@@ -34,3 +34,11 @@ and related-links blocks.
 **dataset** (CSV, export, table). Extract the schema, the scale (rows, period), notable values
 and what the data cannot say; point to column or row range. Do not copy the data into pages:
 summarize it, and keep the original outside the KB or as an asset of the Source.
+
+**binary original** (PDF, Word, slides, images). The server reads none of them: convert with the
+client's own tools, and keep the KB tied to the original. Hash the **original bytes**, not the
+conversion (`source_register` dedups on that digest). Convert in a scratch directory outside the KB's
+clone, never into its working tree. Cite the original's page, slide or section, not a line of the
+converted text. An image worth keeping is an asset of the Source, named after the start of its SHA-256
+(`fig-3f2a9c1d.png`); write what it shows into the page. Keep the original out of the KB unless the KB
+is its record. docs: use-cases, Ingest a binary original.
