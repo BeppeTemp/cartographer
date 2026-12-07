@@ -39,6 +39,7 @@ import { touchedByRun } from "../lib/activity";
 import { SurveyorActivity } from "./SurveyorActivity";
 import { FigureTiles, WhenStrip, useBuckets, type StripKey } from "./ActivityCharts";
 import { ConceptDiff, prefetchDiff } from "./ConceptDiff";
+import { usePageFilter, type PageFilterProps } from "../lib/pagefilters";
 import { Icon } from "./Icon";
 import {
   Avatar,
@@ -123,8 +124,10 @@ export function Activity({
   components = [],
   tabs,
   reopen,
+  filters,
+  onFilters,
   onOpen,
-}: {
+}: PageFilterProps & {
   kb: string;
   /** The concept the reader just came back from: its row's diff is open. */
   reopen?: string | null;
@@ -137,11 +140,18 @@ export function Activity({
   tabs?: ReactNode;
   onOpen(conceptId: string): void;
 }) {
-  const [since, setSince] = useState<Window>("7d");
-  const [author, setAuthor] = useState<string | null>(null);
-  const [map, setMap] = useState<string | null>(null);
+  // The page's filters live in the URL (`PAGE_FILTER_KEYS`): a concept opened
+  // from the timeline and closed again brings the same list back.
+  const pf = { filters, onFilters };
+  const [sinceRaw, setSinceRaw] = usePageFilter("since", pf);
+  const since: Window = WINDOWS.some(([w]) => w === sinceRaw) ? (sinceRaw as Window) : "7d";
+  const setSince = (w: Window) => setSinceRaw(w === "7d" ? null : w);
+  const [author, setAuthor] = usePageFilter("author", pf);
+  const [map, setMap] = usePageFilter("amap", pf);
   // The page's two tabs, drawn only for a KB a Surveyor works on.
-  const [tab, setTab] = useState<"changes" | "surveyor">("changes");
+  const [tabRaw, setTabRaw] = usePageFilter("atab", pf);
+  const tab: "changes" | "surveyor" = tabRaw === "surveyor" ? "surveyor" : "changes";
+  const setTab = (t: "changes" | "surveyor") => setTabRaw(t === "surveyor" ? "surveyor" : null);
   const [data, setData] = useState<ChangesResponse | null>(null);
   const [earlier, setEarlier] = useState<ConceptChange[] | null>(null);
   // The window the data on screen answers: while a new window loads, the
@@ -152,7 +162,9 @@ export function Activity({
   const [attempt, setAttempt] = useState(0);
   // The server's own upkeep is counted apart and listed only on request: it
   // can touch every concept in a morning without anyone learning anything.
-  const [showUpkeep, setShowUpkeep] = useState(false);
+  const [upkeepFlag, setUpkeepFlag] = usePageFilter("upkeep", pf);
+  const showUpkeep = upkeepFlag === "1";
+  const setShowUpkeep = (on: boolean) => setUpkeepFlag(on ? "1" : null);
 
   // A new KB starts blank. A new window or a live refetch (D337) keeps what
   // is on screen until the fresh answer replaces it: no flash of skeleton.
@@ -277,11 +289,13 @@ export function Activity({
 
   // A filter with no change in the new window is not a filter any more.
   useEffect(() => {
-    if (author && !authors.some(([a]) => a === author)) setAuthor(null);
-  }, [author, authors]);
+    // Only over the window the filters were chosen for: while a new one loads, `data`
+    // is the old window's, and a filter from a link waits for its own chips.
+    if (data && shown === since && author && !authors.some(([a]) => a === author)) setAuthor(null);
+  }, [data, shown, since, author, authors, setAuthor]);
   useEffect(() => {
-    if (map && !maps.some(([m]) => m === map)) setMap(null);
-  }, [map, maps]);
+    if (data && shown === since && map && !maps.some(([m]) => m === map)) setMap(null);
+  }, [data, shown, since, map, maps, setMap]);
 
   const filtered = useMemo(
     () => people.filter((c) => (!author || c.authors?.includes(author)) && (!map || mapOf(c) === map)),
@@ -290,12 +304,12 @@ export function Activity({
   // The Surveyor's share of the window: its tab, and the tab exists only when
   // this KB has runs of the Surveyor's or changes made by it.
   // The Surveyor tab's Where: the Maps of the pages it wrote in the window.
-  const [svMap, setSvMap] = useState<string | null>(null);
+  const [svMap, setSvMap] = usePageFilter("svmap", pf);
   const surveyorChanges = useMemo(() => all.filter((c) => bySurveyor(c) && changeKind(c) !== "maintenance"), [all]);
   const surveyorMaps = useMemo(() => rank(surveyorChanges.map(mapOf)), [surveyorChanges]);
   useEffect(() => {
-    if (svMap !== null && !surveyorMaps.some(([m]) => m === svMap)) setSvMap(null);
-  }, [svMap, surveyorMaps]);
+    if (data && shown === since && svMap !== null && !surveyorMaps.some(([m]) => m === svMap)) setSvMap(null);
+  }, [data, shown, since, svMap, surveyorMaps, setSvMap]);
   const keptRuns = useMemo(() => surveyorRuns(kb, components), [kb, components]);
   const [task, setTask] = useState<string | null>(null);
   const windowRuns = useMemo(() => {

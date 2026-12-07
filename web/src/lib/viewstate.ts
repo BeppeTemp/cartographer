@@ -23,6 +23,22 @@ export function artifactPanel(kind: string): "artifacts" | "instructions" | "tem
   return kind === "instructions" ? "instructions" : kind === "template" ? "templates" : "artifacts";
 }
 
+/**
+ * The page filters (Work, Activity, Health): short URL keys, each read only on
+ * its own panel, so a filtered page is a link and Back restores it. A key that
+ * is absent is the default (a Map or an author not chosen, the 7-day window,
+ * the Users tab, the agenda); a switch is `1`. The App empties them when the
+ * panel or the KB changes, and puts them back when the reader closes a concept
+ * opened from the page.
+ */
+export const PAGE_FILTER_KEYS: Partial<Record<Panel, readonly string[]>> = {
+  work: ["wmap", "wstatus", "wstale"],
+  activity: ["since", "author", "amap", "svmap", "atab", "upkeep"],
+  health: ["hview"],
+};
+
+export type PageFilters = Record<string, string>;
+
 export interface ViewState {
   kb: string | null;
   scope: string | null;
@@ -42,6 +58,8 @@ export interface ViewState {
   graph: "nodes" | null;
   /** The open cluster's id: at most one, opening another folds the first. */
   unfold: string[];
+  /** The open page's own filters (`PAGE_FILTER_KEYS`). */
+  filters: PageFilters;
 }
 
 export function readViewState(search: string = window.location.search): ViewState {
@@ -96,6 +114,12 @@ export function readViewState(search: string = window.location.search): ViewStat
     graph: params.get("graph") === "nodes" ? "nodes" : null,
     // At most one cluster is open (an accordion): a list from an older link keeps its last.
     unfold: (params.get("unfold") ?? "").split(",").filter((id) => id.startsWith("c:")).slice(-1),
+    filters: Object.fromEntries(
+      (PAGE_FILTER_KEYS[panel] ?? []).flatMap((key) => {
+        const value = params.get(key);
+        return value ? [[key, value]] : [];
+      }),
+    ),
   };
 }
 
@@ -113,6 +137,10 @@ export function viewStateToSearch(view: ViewState): string {
   if (view.panel === "work" && view.dashboard) params.set("dashboard", view.dashboard);
   if (view.graph === "nodes") params.set("graph", "nodes");
   if (view.unfold.length > 0) params.set("unfold", view.unfold.join(","));
+  for (const key of PAGE_FILTER_KEYS[view.panel] ?? []) {
+    const value = view.filters[key];
+    if (value) params.set(key, value);
+  }
   const query = params.toString();
   return query ? `?${query}` : "";
 }
