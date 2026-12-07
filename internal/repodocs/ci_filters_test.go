@@ -207,6 +207,8 @@ func TestEveryMakeTargetIsRunByCIOrDeclaredLocal(t *testing.T) {
 		"gate": true, "test": true,
 		// The fast tier: what an implementer runs while iterating; make gate is CI's.
 		"check": true, "check-run": true, "check-hosted": true,
+		// The cheap repo guards, run before a change is reported (scripts/guards.sh).
+		"guards": true, "guards-run": true,
 		// The usage test: a headless agent in a maintainer's own session, never a workflow
 		// (TestNoWorkflowCallsTheUsageTest).
 		"usage-test": true,
