@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -67,6 +68,18 @@ func TestHostedCheckRejects(t *testing.T) {
 		{"check-run", "CHECK_PKGS=./a\nrm -rf x"},
 		{"check-run", "CHECK_PKGS=./a\r./b"},
 		{"check-run", "CHECK_PKGS=-exec=/bin/x"},
+		{"check-run", "CHECK_USAGE=../x.sh"},
+		{"check-run", "CHECK_USAGE=a/../../x.sh"},
+		{"check-run", "CHECK_USAGE=/etc/x.sh"},
+		{"check-run", "CHECK_USAGE=-x.sh"},
+		{"check-run", "CHECK_USAGE=a.sh;rm"},
+		{"check-run", "CHECK_USAGE=a.txt"},
+		{"check-run", "CHECK_USAGE=a.sh\nb.sh"},
+		{"check-run", "CHECK_TIMEOUT=0"},
+		{"check-run", "CHECK_TIMEOUT=121"},
+		{"check-run", "CHECK_TIMEOUT=1e3"},
+		{"check-run", "CHECK_TIMEOUT=-5"},
+		{"check-run", "CHECK_TIMEOUT=45\n1"},
 		{"check-run", "CHECK_PKGS=./a -exec=/bin/x"},
 	}
 	for _, args := range cases {
@@ -186,6 +199,11 @@ case "$1 $2" in
 "run view")
   case "$*" in
   *--log-failed*) if [ -n "$GH_LOG" ]; then printf '%b\n' "$GH_LOG"; else echo "FAILED-LOG-LINE"; fi; exit 0 ;;
+  *--log*) # the script's own lines follow the run's verdict: green prints no [FAIL] and exit 0
+    printf 'usage\tusage script\t2026-01-01T00:00:00Z [PASS] one\n'
+    if [ "$GH_CONCL" = success ]; then rc=0; else rc=1; printf 'usage\tusage script\t2026-01-01T00:00:01Z [FAIL] two\n'; fi
+    printf 'usage\tusage script\t2026-01-01T00:00:02Z usage: exit %s\ncheck\tx\tnoise [PASS] other\n' "$rc"; exit 0 ;;
+  *startedAt*) echo "$GH_CANCEL_HIT"; exit 0 ;; # "<ran> <limit> <job>" of a job cancelled at its limit, else nothing
   *jobs*) ;;
   *) exit 99 ;; # the verdict and the legs come from one poll
   esac
@@ -343,7 +361,7 @@ func TestHostedCheckIsOptIn(t *testing.T) {
 	if !strings.Contains(mk, "\nCHECK_MAKE ?= $(MAKE)\n") {
 		t.Error("CHECK_MAKE is no longer defaulted to $(MAKE) with ?=")
 	}
-	if !regexp.MustCompile(`(?m)^check-hosted:.*\n\t@\$\(MAKE\) check CHECK_MAKE=\./scripts/hosted-check\.sh$`).MatchString(mk) {
+	if !regexp.MustCompile(`(?m)^check-hosted:.*\n\t@#.*\n\t@if \[ -n "\$\$USAGE" \]; then \./scripts/hosted-check\.sh check-run CHECK_USAGE="\$\$USAGE" CHECK_TIMEOUT="\$\$TIMEOUT"; \\\n\telse \$\(MAKE\) check CHECK_MAKE=\./scripts/hosted-check\.sh CHECK_TIMEOUT="\$\$TIMEOUT"; fi$`).MatchString(mk) {
 		t.Error("check-hosted does not pass CHECK_MAKE=./scripts/hosted-check.sh")
 	}
 }
@@ -711,10 +729,10 @@ func TestHostedCheckWorkflowHasWindowsLeg(t *testing.T) {
 			t.Errorf("action %s is not pinned to a commit", m[1])
 		}
 	}
-	// The Linux job, the browser job and the Windows job use the same pins.
+	// The Linux, usage, browser and Windows jobs use the same pins.
 	for _, a := range []string{"actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5"} {
-		if strings.Count(wf, a) != 3 {
-			t.Errorf("%s is not used (pinned) by the three jobs", a)
+		if strings.Count(wf, a) != 4 {
+			t.Errorf("%s is not used (pinned) by the four jobs (check, usage, browser, windows shard)", a)
 		}
 	}
 }
@@ -950,5 +968,229 @@ func TestHostedCheckRealAffectedPkgsFeedsTheWindowsList(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// hostedToyRepo is a repository with a bare remote that `origin` points at, and the env a run of the
+// script needs (the stubbed gh, a state directory, no pauses).
+func hostedToyRepo(t *testing.T, extraStubs map[string]string) (repo, bare, state, path string, env []string, run func(dir string, args ...string) string) {
+	t.Helper()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not on PATH")
+	}
+	gitEnv := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
+		"GIT_AUTHOR_NAME=u", "GIT_AUTHOR_EMAIL=u@example.com", "GIT_COMMITTER_NAME=u", "GIT_COMMITTER_EMAIL=u@example.com"}
+	run = func(dir string, args ...string) string {
+		c := exec.Command(git, args...)
+		c.Dir = dir
+		c.Env = append(os.Environ(), gitEnv...)
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	bare, repo, state = t.TempDir(), t.TempDir(), t.TempDir()
+	run(bare, "init", "-q", "--bare")
+	run(repo, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(repo, "add", "a.txt")
+	run(repo, "commit", "-q", "-m", "init")
+	run(repo, "remote", "add", "origin", "https://example.com/owner/name.git")
+	run(repo, "config", "url."+bare+".pushInsteadOf", "https://example.com/owner/name.git")
+	run(repo, "config", "url."+bare+".insteadOf", "https://example.com/owner/name.git")
+	stubs := map[string]string{"gh": ghStub}
+	for k, v := range extraStubs {
+		stubs[k] = v
+	}
+	path = stubBin(t, stubs) + string(os.PathListSeparator) + filepath.Dir(git) + string(os.PathListSeparator) + "/usr/bin" + string(os.PathListSeparator) + "/bin"
+	env = append([]string{"GH_STATE=" + state, "GH_CONCL=success", "HOSTED_CHECK_POLL=0", "HOSTED_CHECK_DISPATCH_POLL=0", "HOSTED_CHECK_GH_WAIT=0", "HOSTED_CHECK_PUSH_WAIT=0"}, gitEnv...)
+	return
+}
+
+// `make check-hosted USAGE=<script>` (#2616): the script alone, untracked and pushed with the branch,
+// dispatched with its path and the timeout, its [PASS]/[FAIL] lines and exit code printed whatever the
+// verdict; a cancel by the job timeout is `timeout`, a cancel by hand `cancelled`.
+func TestHostedCheckUsageScript(t *testing.T) {
+	needBash(t)
+	for _, c := range []struct {
+		name, concl, secs string
+		args              []string
+		code              int
+		want, notWant     []string
+	}{
+		{"green", "success", "", []string{"CHECK_USAGE=scratch/u.sh"}, 0, []string{"check: OK", "[PASS] one", "usage: exit 0", "untracked files are NOT in the checked state", "  other.txt"}, []string{"[PASS] other", "[FAIL]", "  scratch/u.sh"}},
+		{"red names the usage leg", "failure", "", []string{"CHECK_USAGE=scratch/u.sh", "CHECK_TIMEOUT=45"}, 1, []string{"[FAIL] two", "usage: exit 1", "red: Usage"}, nil},
+		{"cancelled by hand", "cancelled", "", []string{"CHECK_USAGE=scratch/u.sh"}, 1, []string{"was cancelled", "[PASS] one"}, []string{"timeout ("}},
+		{"cancelled by the job limit is a timeout", "cancelled", "29 30 usage", []string{"CHECK_USAGE=scratch/u.sh"}, 1, []string{"run 101: timeout (job usage stopped at its limit after 29 min of 30"}, []string{"was cancelled"}},
+		{"the check legs get the timeout too", "cancelled", "59 60 check", []string{"CHECK_PKGS=./a", "CHECK_TIMEOUT=60"}, 1, []string{"run 101: timeout (job check stopped at its limit after 59 min of 60"}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo, bare, state, path, env, run := hostedToyRepo(t, nil)
+			if err := os.MkdirAll(filepath.Join(repo, "scratch"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(repo, "scratch/u.sh"), []byte("echo '[PASS] x'\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(repo, "other.txt"), []byte("stray"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			env = append(env, "GH_CONCL="+c.concl, "GH_JOBS=usage="+c.concl, "GH_CANCEL_HIT="+c.secs)
+			code, out := runHostedCheck(t, repo, path, env, append([]string{"check-run"}, c.args...)...)
+			if code != c.code {
+				t.Fatalf("exit %d, want %d\n%s", code, c.code, out)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("no %q in:\n%s", w, out)
+				}
+			}
+			for _, w := range c.notWant {
+				if strings.Contains(out, w) {
+					t.Errorf("unexpected %q in:\n%s", w, out)
+				}
+			}
+			d := readFileAbs(t, filepath.Join(state, "dispatch"))
+			usage := strings.Contains(strings.Join(c.args, " "), "CHECK_USAGE")
+			if usage && (!strings.Contains(d, "-f usage=scratch/u.sh") || !strings.Contains(d, "-f pkgs= ") || !strings.Contains(d, "-f win_pkgs= ") || !strings.Contains(d, "-f web=false")) {
+				t.Errorf("the dispatch does not carry the script alone: %s", d)
+			}
+			want := "-f timeout=30"
+			for _, a := range c.args {
+				if v, ok := strings.CutPrefix(a, "CHECK_TIMEOUT="); ok {
+					want = "-f timeout=" + v
+				}
+			}
+			if !strings.Contains(d, want) {
+				t.Errorf("no %q in the dispatch: %s", want, d)
+			}
+			if run(bare, "for-each-ref", "refs/heads/check/") != "" {
+				t.Error("the check branch was left on the remote")
+			}
+		})
+	}
+}
+
+// The usage script is in the pushed commit though untracked; another untracked file never is.
+func TestHostedCheckUsageScriptIsPushedUntracked(t *testing.T) {
+	needBash(t)
+	repo, _, _, path, env, run := hostedToyRepo(t, nil)
+	for f, body := range map[string]string{"u.sh": "echo '[PASS]'\n", "stray.txt": "secret"} {
+		if err := os.WriteFile(filepath.Join(repo, f), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out := runHostedCheck(t, repo, path, append(env, "HOSTED_CHECK_DRY=1"), "check-run", "CHECK_USAGE=u.sh")
+	m := regexp.MustCompile(`would push ([0-9a-f]{40}) to origin`).FindStringSubmatch(out)
+	if code != 0 || m == nil || !strings.Contains(out, "usage='u.sh'") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if tree := run(repo, "ls-tree", "-r", "--name-only", m[1]); !strings.Contains(tree, "u.sh") || strings.Contains(tree, "stray.txt") {
+		t.Errorf("the pushed tree is not the script alone on top of the tracked files:\n%s", tree)
+	}
+	if !strings.Contains(out, "stray.txt") || strings.Contains(out, "  u.sh") {
+		t.Errorf("only the file left out is listed:\n%s", out)
+	}
+	// A missing file, and a symlink, are refused before anything is pushed.
+	if code, out := runHostedCheck(t, repo, path, append(env, "HOSTED_CHECK_DRY=1"), "check-run", "CHECK_USAGE=missing.sh"); code != 2 {
+		t.Errorf("missing script: exit %d\n%s", code, out)
+	}
+	if err := os.Symlink("stray.txt", filepath.Join(repo, "l.sh")); err == nil {
+		if code, out := runHostedCheck(t, repo, path, append(env, "HOSTED_CHECK_DRY=1"), "check-run", "CHECK_USAGE=l.sh"); code != 2 {
+			t.Errorf("symlink: exit %d\n%s", code, out)
+		}
+	}
+}
+
+// A push that fails on the network is tried again (3 tries, a doubling pause); a refusal is not, and stays 75.
+func TestHostedCheckRetriesThePush(t *testing.T) {
+	needBash(t)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not on PATH")
+	}
+	const tls = "fatal: unable to access 'https://example.com/owner/name.git/': TLS connection timed out"
+	for _, c := range []struct {
+		name, msg string
+		fails     int
+		code      int
+		pushes    string
+	}{
+		{"one timeout", tls, 1, 0, "2"},
+		{"two timeouts", tls, 2, 0, "3"},
+		{"three timeouts stay 75", tls, 3, 75, "3"},
+		{"a refusal is not retried", "remote: Permission denied", 1, 75, "1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			state := t.TempDir()
+			wrapper := `if [ "$1 $2" = "push -q" ] && [ "$3" = --force ]; then
+  n=$(cat "` + state + `/pushes" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "` + state + `/pushes"
+  if [ "$n" -le "$PUSH_FAILS" ]; then printf '%s\n' "$PUSH_MSG" >&2; exit 128; fi
+fi
+exec "` + git + `" "$@"`
+			repo, bare, _, path, env, run := hostedToyRepo(t, map[string]string{"git": wrapper})
+			env = append(env, "PUSH_FAILS="+strconv.Itoa(c.fails), "PUSH_MSG="+c.msg)
+			code, out := runHostedCheck(t, repo, path, env, "check-run", "CHECK_PKGS=./a")
+			if code != c.code {
+				t.Fatalf("exit %d, want %d\n%s", code, c.code, out)
+			}
+			if got := strings.TrimSpace(readFileAbs(t, filepath.Join(state, "pushes"))); got != c.pushes {
+				t.Errorf("%s push attempts, want %s\n%s", got, c.pushes, out)
+			}
+			if run(bare, "for-each-ref", "refs/heads/check/") != "" {
+				t.Error("the check branch was left on the remote")
+			}
+		})
+	}
+}
+
+// The workflow of #2616: a `usage` job that replaces the check legs, the timeout input, no widened token.
+func TestHostedCheckWorkflowHasUsageJob(t *testing.T) {
+	wf := readFile(t, repoRoot(t), ".github/workflows/hosted-check.yml")
+	for _, in := range []string{"      usage:\n", "      timeout:\n"} {
+		if !strings.Contains(wf, in) {
+			t.Errorf("no input %q", strings.TrimSpace(in))
+		}
+	}
+	_, rest, ok := strings.Cut(wf, "\n  usage:\n")
+	if !ok {
+		t.Fatal("no usage job")
+	}
+	job, _, ok := strings.Cut(rest, "\n  browser:\n")
+	if !ok {
+		t.Fatal("the usage job is not before the browser job")
+	}
+	if !strings.Contains(job, "if: startsWith(github.ref, 'refs/heads/check/') && inputs.usage != ''\n") {
+		t.Error("the usage job lacks the check/ guard or runs without the input")
+	}
+	if strings.Contains(job, "needs:") || strings.Contains(job, "permissions:") || strings.Contains(job, "secrets.") || strings.Contains(job, "GITHUB_TOKEN") {
+		t.Error("the usage job waits for another, widens the permissions or uses a secret")
+	}
+	if !strings.Contains(job, "timeout-minutes: ${{ fromJSON(inputs.timeout || '30') }}\n") {
+		t.Error("the usage job does not take its limit from the timeout input")
+	}
+	for _, s := range []string{`USAGE: ${{ inputs.usage }}`, `[[ $USAGE =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*\.sh$ `, `./test/e2e/run.sh --script "$USAGE" || rc=$?`, `echo "usage: exit $rc"`} {
+		if !strings.Contains(job, s) {
+			t.Errorf("the usage job lacks %q", s)
+		}
+	}
+	for _, m := range regexp.MustCompile(`(?m)^\s*- uses: (\S+)`).FindAllStringSubmatch(job, -1) {
+		if !regexp.MustCompile(`@[0-9a-f]{40}$`).MatchString(m[1]) {
+			t.Errorf("action %s is not pinned to a commit", m[1])
+		}
+	}
+	// The check job runs only without a script, and takes the same limit.
+	check, _, _ := strings.Cut(wf, "\n  usage:\n")
+	_, check, _ = strings.Cut(check, "\n  check:\n")
+	if !strings.Contains(check, "inputs.usage == ''\n") || !strings.Contains(check, "timeout-minutes: ${{ fromJSON(inputs.timeout || '30') }}\n") {
+		t.Error("the check job runs beside a usage script or ignores the timeout input")
+	}
+	// The scenario runner takes a path.
+	if !strings.Contains(readFile(t, repoRoot(t), "test/e2e/run.sh"), "--script)") {
+		t.Error("test/e2e/run.sh has no --script")
 	}
 }

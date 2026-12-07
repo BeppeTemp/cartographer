@@ -2,11 +2,12 @@
 # Deterministic end-to-end test orchestrator.
 #
 # Usage:
-#   ./test/e2e/run.sh [--only <scenario> | --optional] [--keep]
+#   ./test/e2e/run.sh [--only <scenario> | --optional | --script <path>] [--keep]
 #
 # The default loop runs scenarios/ only; --only also finds a scenario of optional/;
 # --optional runs scenarios/ and then optional/ but 26_upgrade_from_previous (it needs
-# the tags and has its own target, make e2e-upgrade): make e2e-nightly.
+# the tags and has its own target, make e2e-upgrade): make e2e-nightly. --script runs one script
+# at any path (a scratch usage scenario, make check-hosted USAGE=<script>), the same way.
 #
 # Every scenario drives the real binary through HTTP/CLI and asserts on
 # filesystem, git state, HTTP status or process exit codes. No LLM is involved.
@@ -14,12 +15,15 @@
 set -euo pipefail
 
 E2E_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Exported: a script run with --script, outside scenarios/, finds lib/ through it.
+export E2E_DIR
 REPO_ROOT="$(cd "${E2E_DIR}/../.." && pwd)"
 
 export E2E_HTTP_PORT="${E2E_HTTP_PORT:-47821}"
 export REPO_ROOT
 
 ONLY_SCENARIO=""
+SCRIPT_PATH=""
 OPTIONAL=false
 KEEP=false
 
@@ -28,6 +32,11 @@ while [[ $# -gt 0 ]]; do
         --only)
             [[ $# -ge 2 ]] || { echo "[ERROR] --only requires a scenario" >&2; exit 2; }
             ONLY_SCENARIO="$2"
+            shift 2
+            ;;
+        --script)
+            [[ $# -ge 2 ]] || { echo "[ERROR] --script requires a path" >&2; exit 2; }
+            SCRIPT_PATH="$2"
             shift 2
             ;;
         --optional)
@@ -45,6 +54,8 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 [[ -z "$ONLY_SCENARIO" || "$OPTIONAL" == false ]] || { echo "[ERROR] --only and --optional do not combine" >&2; exit 2; }
+[[ -z "$SCRIPT_PATH" || ( -z "$ONLY_SCENARIO" && "$OPTIONAL" == false ) ]] || { echo "[ERROR] --script does not combine with --only or --optional" >&2; exit 2; }
+[[ -z "$SCRIPT_PATH" || -f "$SCRIPT_PATH" ]] || { echo "[ERROR] script not found: ${SCRIPT_PATH}" >&2; exit 2; }
 
 export E2E_TMP_DIR
 E2E_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cartographer_e2e_XXXXXX")"
@@ -129,7 +140,9 @@ run_scenario() {
     fi
 }
 
-if [[ -n "$ONLY_SCENARIO" ]]; then
+if [[ -n "$SCRIPT_PATH" ]]; then
+    run_scenario "$(cd "$(dirname "$SCRIPT_PATH")" && pwd)/$(basename "$SCRIPT_PATH")"
+elif [[ -n "$ONLY_SCENARIO" ]]; then
     # optional/ holds the scenarios the default loop skips (make e2e-upgrade).
     script="${SCENARIOS_DIR}/${ONLY_SCENARIO}.sh"
     [[ -f "$script" ]] || script="${E2E_DIR}/optional/${ONLY_SCENARIO}.sh"

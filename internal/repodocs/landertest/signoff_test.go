@@ -1467,3 +1467,60 @@ func TestSignoffRerunsTheFailedJobsOfTheSameRun(t *testing.T) {
 		})
 	}
 }
+
+// The push of a signoff is tried three times when the network, not GitHub's answer, fails (#2616): a TLS
+// timeout is retried with a pause, a refusal or a stale lease fails at once, and the third failure fails.
+func TestSignoffRetriesThePushOnATransportError(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not found")
+	}
+	cases := []struct {
+		name, msg string
+		failures  int
+		ok        bool
+		pushes    int
+		landed    bool // the first push reached the remote before the network error
+	}{
+		{"one timeout is retried", "fatal: unable to access 'https://example.com/x.git/': TLS connection timed out", 1, true, 2, false},
+		{"two are retried", "fatal: unable to access 'https://example.com/x.git/': TLS connection timed out", 2, true, 3, false},
+		{"the third failure fails", "fatal: unable to access 'https://example.com/x.git/': TLS connection timed out", 3, false, 3, false},
+		{"a refusal is not retried", "remote: Permission to up/proj.git denied to user.\nfatal: unable to access", 1, false, 1, false},
+		{"a stale lease after a retry, the remote holding the sha, is a success", "! [rejected] feat/x -> feat/x (stale info)", 2, true, 2, true},
+		{"a stale lease is not retried", "! [rejected] feat/x -> feat/x (stale info)", 1, false, 1, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newSignoffEnv(t)
+			e.branch(e.work, "feat/x", "notes/a.txt")
+			var bin string
+			for _, kv := range e.env {
+				if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+					bin = filepath.SplitList(v)[0]
+				}
+			}
+			count := filepath.Join(bin, "pushes")
+			e.write(filepath.Join(bin, "git"), `#!/bin/sh
+if [ "$1" = push ]; then
+  n=$(cat "`+count+`" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "`+count+`"
+  if [ "$n" -le "$FAKE_PUSH_FAILS" ]; then
+    # FAKE_PUSH_LANDED: the first push reached the remote and the connection broke after; the next says stale.
+    if [ -n "$FAKE_PUSH_LANDED" ] && [ "$n" = 1 ]; then "`+git+`" "$@" >/dev/null 2>&1; printf '%s\n' "TLS connection timed out" >&2; exit 128; fi
+    printf '%s\n' "$FAKE_PUSH_MSG" >&2; exit 128
+  fi
+fi
+exec "`+git+`" "$@"
+`, 0o755)
+			out, ok := e.signoff(e.work, "SIGNOFF_PUSH_WAIT=0", "FAKE_PUSH_FAILS="+strconv.Itoa(c.failures), "FAKE_PUSH_MSG="+c.msg, "FAKE_PUSH_LANDED="+map[bool]string{true: "1"}[c.landed])
+			if ok != c.ok {
+				t.Fatalf("ok = %v, want %v\n%s", ok, c.ok, out)
+			}
+			if got := strings.TrimSpace(e.log(count)); got != strconv.Itoa(c.pushes) {
+				t.Errorf("%s push attempts, want %d\n%s", got, c.pushes, out)
+			}
+			if !c.ok && len(e.posts()) != 0 {
+				t.Errorf("a failed push posts nothing: %v", e.posts())
+			}
+		})
+	}
+}

@@ -288,7 +288,7 @@ check: ## Fast tier: fmt-check, vet and the tests of the packages this branch af
 	pkgs=$$(printf '%s\n' "$$changed" | scripts/affected-pkgs.sh) || { echo "check: cannot compute the affected packages" >&2; exit 1; }; \
 	pkgs=$$(printf '%s' "$$pkgs" | tr '\n' ' '); \
 	echo "check: $${pkgs:-no Go package affected}"; \
-	rc=0; $(CHECK_MAKE) check-run CHECK_PKGS="$$pkgs" $(if $(E2E),CHECK_E2E=1) || rc=$$?; \
+	rc=0; $(CHECK_MAKE) check-run CHECK_PKGS="$$pkgs" $(if $(E2E),CHECK_E2E=1) $(if $(CHECK_TIMEOUT),CHECK_TIMEOUT="$$CHECK_TIMEOUT") || rc=$$?; \
 	if [ "$$rc" = 75 ] && [ "$(CHECK_LOCAL_FALLBACK)" = 0 ]; then echo "check: the build host is unavailable and CHECK_LOCAL_FALLBACK=0: not running here" >&2; exit 75; \
 	elif [ "$$rc" = 75 ]; then echo "check: the build host is unavailable, running here"; $(MAKE) check-run CHECK_PKGS="$$pkgs" $(if $(E2E),CHECK_E2E=1); \
 	else exit $$rc; fi
@@ -325,8 +325,10 @@ check-run: fmt-check vet
 
 # The same fast tier on a GitHub-hosted runner (scripts/hosted-check.sh), one runner per
 # check, with a Windows leg. Not a gate.
-check-hosted: ## Fast tier on a GitHub-hosted runner, Linux and Windows: make check-hosted [E2E=1]
-	@$(MAKE) check CHECK_MAKE=./scripts/hosted-check.sh
+check-hosted: ## Fast tier on a GitHub-hosted runner, Linux and Windows: make check-hosted [E2E=1] [TIMEOUT=<min>]; USAGE=<script> runs only that e2e-style script (scripts/hosted-check.sh)
+	@# USAGE and TIMEOUT reach the shell through the environment (make exports command-line variables), never spliced into the command.
+	@if [ -n "$$USAGE" ]; then ./scripts/hosted-check.sh check-run CHECK_USAGE="$$USAGE" CHECK_TIMEOUT="$$TIMEOUT"; \
+	else $(MAKE) check CHECK_MAKE=./scripts/hosted-check.sh CHECK_TIMEOUT="$$TIMEOUT"; fi
 
 # A maintainer's replacement for `make gate` + `git push`: the gate (hosted by default:
 # ci.yml dispatched on the branch; SIGNOFF_GATE=host runs the targets, and the web legs when
