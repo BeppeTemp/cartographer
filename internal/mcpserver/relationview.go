@@ -60,6 +60,24 @@ func relationViewsFor(ctx context.Context, k *kb.KB) (kb.RelationView, kb.Contai
 // and one that is unreadable or unmounted leaves no trace. A KB that cannot be
 // inspected is an error, never a skip: a failed read is not "no dependents".
 func dependentsFor(ctx context.Context, k *kb.KB) ([]string, error) {
+	return reverseEdgesFor(ctx, k, func(other *kb.KB) ([]string, error) {
+		v, err := relationViewFor(ctx, other)
+		return v.Resolved, err
+	})
+}
+
+// containedByFor is dependentsFor for `contains`: the mounted KBs the caller
+// reads whole whose resolved `contains` holds k, same scan and same rules.
+func containedByFor(ctx context.Context, k *kb.KB) ([]string, error) {
+	return reverseEdgesFor(ctx, k, func(other *kb.KB) ([]string, error) {
+		v, err := containsViewFor(ctx, other)
+		return v.Resolved, err
+	})
+}
+
+// reverseEdgesFor is the scan behind dependentsFor and containedByFor: edges
+// reads the resolved targets of one inspected KB.
+func reverseEdgesFor(ctx context.Context, k *kb.KB, edges func(*kb.KB) ([]string, error)) ([]string, error) {
 	out := []string{}
 	m := k.Mounts()
 	if m == nil {
@@ -74,11 +92,11 @@ func dependentsFor(ctx context.Context, k *kb.KB) ([]string, error) {
 		if !ok || !WholeVisible(ctx, other, false) {
 			continue
 		}
-		v, err := relationViewFor(ctx, other)
+		resolved, err := edges(other)
 		if err != nil {
 			return nil, err
 		}
-		for _, r := range v.Resolved {
+		for _, r := range resolved {
 			if r == self {
 				out = append(out, n)
 				break
@@ -102,6 +120,10 @@ type statusDependsOn struct {
 type statusRelations struct {
 	DependsOn  statusDependsOn `json:"depends_on"`
 	Dependents []string        `json:"dependents"`
+	// Contains and ContainedBy are the grouping edges; they change no sync,
+	// binding, closure or inheritance, and the field does not judge a cycle.
+	Contains    []string `json:"contains"`
+	ContainedBy []string `json:"contained_by"`
 }
 
 // relationsStatusFor builds kb_status's `relations` for a caller who reads k
@@ -117,17 +139,27 @@ func relationsStatusFor(ctx context.Context, k *kb.KB) (statusRelations, bool, e
 	if err != nil {
 		return statusRelations{}, false, err
 	}
+	cv, err := containsViewFor(ctx, k)
+	if err != nil {
+		return statusRelations{}, false, err
+	}
+	parents, err := containedByFor(ctx, k)
+	if err != nil {
+		return statusRelations{}, false, err
+	}
 	out := statusRelations{
+		Contains:    append([]string{}, cv.Resolved...),
+		ContainedBy: parents,
 		DependsOn: statusDependsOn{
 			Resolved:   append([]string{}, v.Resolved...),
 			Unresolved: append([]kb.RelationUnresolved{}, v.Unresolved...),
 		},
 		Dependents: deps,
 	}
-	return out, len(v.Declared) > 0 || len(deps) > 0, nil
+	return out, len(v.Declared) > 0 || len(deps) > 0 || len(cv.Declared) > 0 || len(parents) > 0, nil
 }
 
-// anyDeclaresRelations says whether one of ks declares a `depends_on`: the flag
+// anyDeclaresRelations says whether one of ks declares a `depends_on` or a `contains`: the flag
 // of GuideOptions.Relations, shared by initialize and kb_guide so they agree. An
 // error counts as false (a handshake never fails for this); the cause is logged.
 //
@@ -144,6 +176,14 @@ func anyDeclaresRelations(ctx context.Context, ks []*kb.KB) bool {
 			continue
 		}
 		if len(rels) > 0 {
+			return true
+		}
+		cs, err := k.Contains()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "cartographer: warn: guide: contains of %s not read: %v\n", kbName(k), err)
+			continue
+		}
+		if len(cs) > 0 {
 			return true
 		}
 	}

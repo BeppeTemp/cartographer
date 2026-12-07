@@ -41,7 +41,7 @@ func TestKBStatusRelations(t *testing.T) {
 		"user-kb-2": {{"app-kb", "app-kb"}},
 	})
 	body, text := f.statusOf(t, adminCtx, "app-kb")
-	want := `{"depends_on":{"resolved":["core-kb"],"unresolved":[{"name":"other-kb","remote":"git.example.com/org/other-kb","reason":"not_mounted"}]},"dependents":["user-kb","user-kb-2"]}`
+	want := `{"depends_on":{"resolved":["core-kb"],"unresolved":[{"name":"other-kb","remote":"git.example.com/org/other-kb","reason":"not_mounted"}]},"dependents":["user-kb","user-kb-2"],"contains":[],"contained_by":[]}`
 	if string(body["relations"]) != want {
 		t.Errorf("relations = %s\nwant %s", body["relations"], want)
 	}
@@ -50,7 +50,7 @@ func TestKBStatusRelations(t *testing.T) {
 	}
 	// Only dependents: depends_on arrays are empty, never null.
 	body, _ = f.statusOf(t, adminCtx, "core-kb")
-	if string(body["relations"]) != `{"depends_on":{"resolved":[],"unresolved":[]},"dependents":["app-kb"]}` {
+	if string(body["relations"]) != `{"depends_on":{"resolved":[],"unresolved":[]},"dependents":["app-kb"],"contains":[],"contained_by":[]}` {
 		t.Errorf("core-kb relations = %s", body["relations"])
 	}
 }
@@ -230,5 +230,126 @@ func TestGuideRelationsSentence(t *testing.T) {
 	}
 	if g := initGuide(declaring, reader, names...); strings.Contains(g, marker) {
 		t.Errorf("initialize: sentence on a read-only connection")
+	}
+}
+
+// declareContains commits a `contains` list in name's settings.yaml (children are mount names).
+func (f *relFixture) declareContains(t *testing.T, name string, children ...string) {
+	t.Helper()
+	k := f.byName[name]
+	var b strings.Builder
+	if old, err := os.ReadFile(filepath.Join(k.Root, kb.SettingsFile)); err == nil {
+		b.Write(old)
+	}
+	b.WriteString("contains:\n")
+	for _, c := range children {
+		b.WriteString("  - {name: " + c + ", remote: git.example.com/org/" + c + "}\n")
+	}
+	if err := os.WriteFile(filepath.Join(k.Root, kb.SettingsFile), []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	relGit(t, k, "add", kb.SettingsFile)
+	relGit(t, k, "commit", "-q", "-m", "contains")
+	relGit(t, k, "update-ref", "refs/remotes/origin/main", "HEAD")
+}
+
+func relationsOf(t *testing.T, body map[string]json.RawMessage) statusRelations {
+	t.Helper()
+	var r statusRelations
+	if err := json.Unmarshal(body["relations"], &r); err != nil {
+		t.Fatalf("relations %s: %v", body["relations"], err)
+	}
+	return r
+}
+
+// AC-kb-relations-agents-8
+func TestKBStatusRelationsContains(t *testing.T) {
+	t.Parallel()
+	f := newRelFixture(t, []string{"group-kb", "group-kb-2", "child-kb", "child-kb-2"}, nil)
+	f.declareContains(t, "group-kb", "child-kb", "child-kb-2", "gone-kb")
+	f.declareContains(t, "group-kb-2", "child-kb")
+	g, _ := f.statusOf(t, adminCtx, "group-kb")
+	r := relationsOf(t, g)
+	if strings.Join(r.Contains, ",") != "child-kb,child-kb-2" || len(r.ContainedBy) != 0 {
+		t.Errorf("group-kb relations = %s", g["relations"])
+	}
+	// A KB under two parents lists both, sorted.
+	c, _ := f.statusOf(t, adminCtx, "child-kb")
+	r = relationsOf(t, c)
+	if strings.Join(r.ContainedBy, ",") != "group-kb,group-kb-2" || r.Contains == nil || len(r.Contains) != 0 {
+		t.Errorf("child-kb relations = %s", c["relations"])
+	}
+	// A child the caller may not read at all answers like an unmounted one (a
+	// partly read one is named, as a dependency is: kbRosterVisible, D1096).
+	few := newRelFixture(t, []string{"group-kb"}, nil)
+	few.declareContains(t, "group-kb", "child-kb", "child-kb-2", "gone-kb")
+	ctx := auth.ContextWithPrincipal(context.Background(), auth.Principal{ID: "u", Policy: auth.Policy{Permissions: []auth.Permission{
+		{KB: "group-kb"},
+	}}})
+	a, _ := f.statusOf(t, ctx, "group-kb")
+	b, _ := few.statusOf(t, ctx, "group-kb")
+	if string(a["relations"]) != string(b["relations"]) {
+		t.Errorf("unreadable children: %s, unmounted: %s", a["relations"], b["relations"])
+	}
+	// An unreadable or partly readable parent leaves no trace in child-kb's answer.
+	own := auth.ContextWithPrincipal(context.Background(), auth.Principal{ID: "u", Policy: auth.Policy{Permissions: []auth.Permission{
+		{KB: "child-kb"}, {KB: "group-kb", Maps: []string{"ops"}},
+	}}})
+	alone := newRelFixture(t, []string{"child-kb"}, nil)
+	x, _ := f.statusOf(t, own, "child-kb")
+	if _, ok := x["relations"]; ok {
+		t.Errorf("child-kb told of a parent it cannot read: %s", x["relations"])
+	}
+	y, _ := alone.statusOf(t, own, "child-kb")
+	if _, ok := y["relations"]; ok {
+		t.Errorf("lone child has relations")
+	}
+	// A child with a relation of its own and a parent the caller may not read:
+	// the answer is the one of a server where that parent is not mounted.
+	deps := map[string][][2]string{"child-kb": {{"core-kb", "core-kb"}}}
+	withParent := newRelFixture(t, []string{"child-kb", "core-kb", "group-kb"}, deps)
+	withParent.declareContains(t, "group-kb", "child-kb")
+	noParent := newRelFixture(t, []string{"child-kb", "core-kb"}, deps)
+	reader := auth.ContextWithPrincipal(context.Background(), auth.Principal{ID: "u", Policy: auth.Policy{Permissions: []auth.Permission{
+		{KB: "child-kb"}, {KB: "core-kb"},
+	}}})
+	p1, _ := withParent.statusOf(t, reader, "child-kb")
+	p2, _ := noParent.statusOf(t, reader, "child-kb")
+	if string(p1["relations"]) == "" || string(p1["relations"]) != string(p2["relations"]) {
+		t.Errorf("unreadable parent: %s, unmounted: %s", p1["relations"], p2["relations"])
+	}
+	// A contains cycle lists the edges: the field does not judge.
+	cyc := newRelFixture(t, []string{"a-kb", "b-kb"}, nil)
+	cyc.declareContains(t, "a-kb", "b-kb")
+	cyc.declareContains(t, "b-kb", "a-kb")
+	ca, _ := cyc.statusOf(t, adminCtx, "a-kb")
+	r = relationsOf(t, ca)
+	if strings.Join(r.Contains, ",") != "b-kb" || strings.Join(r.ContainedBy, ",") != "b-kb" {
+		t.Errorf("cycle relations = %s", ca["relations"])
+	}
+}
+
+// AC-kb-relations-agents-9
+func TestRelationsFromContainsAlone(t *testing.T) {
+	t.Parallel()
+	const marker = "`kb_status` `relations`"
+	names := []string{"group-kb", "child-kb"}
+	f := newRelFixture(t, names, nil)
+	f.declareContains(t, "group-kb", "child-kb")
+	none := newRelFixture(t, names, nil)
+	body, _ := f.statusOf(t, adminCtx, "child-kb")
+	if _, ok := body["relations"]; !ok {
+		t.Error("contains alone: relations missing")
+	}
+	body, _ = none.statusOf(t, adminCtx, "child-kb")
+	if _, ok := body["relations"]; ok {
+		t.Error("no relation of any kind: relations present")
+	}
+	writer := withRoutedSet(principal(auth.Permission{KB: "group-kb", Write: true}, auth.Permission{KB: "child-kb", Write: true}), names)
+	if g := renderKBGuide(writer, f.byName["child-kb"], nil, feedback.Mode("")); !strings.Contains(g, marker) {
+		t.Error("guide lacks the sentence with contains declared")
+	}
+	if g := renderKBGuide(writer, none.byName["child-kb"], nil, feedback.Mode("")); strings.Contains(g, marker) {
+		t.Error("guide has the sentence with none of the four")
 	}
 }
