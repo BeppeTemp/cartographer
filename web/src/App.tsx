@@ -160,7 +160,8 @@ export function App() {
   const [conceptError, setConceptError] = useState<unknown>(null);
   const [conceptLoading, setConceptLoading] = useState(false);
 
-  const [lintAll, setLintAll] = useState<LintReport | null>(null);
+  // Held with the KB it was read for: another KB's report is never shown.
+  const [lintHeld, setLintHeld] = useState<{ kb: string; report: LintReport } | null>(null);
   const [lintError, setLintError] = useState<unknown>(null);
   const [lintLoading, setLintLoading] = useState(false);
   const [conceptFindings, setConceptFindings] = useState<{ kb: string; concept: string; findings: LintReport["findings"] } | null>(null);
@@ -452,6 +453,7 @@ export function App() {
   // cannot let a stale response overwrite a newer one. ---
 
   const activeKB = view.kb;
+  const lintAll = lintHeld && lintHeld.kb === activeKB ? lintHeld.report : null;
   // Bumps when the KB changes under the open page (D337): every data effect
   // below lists it, so the views refetch in place without a reload.
   const live = useLiveRevision(activeKB, phase === "ready");
@@ -460,7 +462,7 @@ export function App() {
   // A caller that cannot see the whole KB gets a 404, which is an empty list.
   const components = useComponents(activeKB, live, phase === "ready");
   // The one /status read: the top bar's badge and the Work board share it (#2621).
-  const syncStatus = useSyncStatus(activeKB, true, live);
+  const syncStatus = useSyncStatus(phase === "ready" ? activeKB : null, true, live);
   const syncStatusValue = useMemo(
     () => ({ kb: activeKB, status: syncStatus.status, hidden: syncStatus.hidden }),
     [activeKB, syncStatus.status, syncStatus.hidden],
@@ -821,7 +823,7 @@ export function App() {
   // Another KB: nothing of the previous one's findings may stay (declared
   // before the reads below, so a read for the new KB lands after this reset).
   useEffect(() => {
-    setLintAll(null);
+    setLintHeld(null);
     setLintError(null);
     setConceptFindings(null);
   }, [activeKB]);
@@ -836,7 +838,7 @@ export function App() {
     setLintLoading(true);
     fetchLint(activeKB, controller.signal)
       .then((data) => {
-        setLintAll(data);
+        setLintHeld({ kb: activeKB, report: data });
         setLintError(null);
       })
       .catch((err) => {

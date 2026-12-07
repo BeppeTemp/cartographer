@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchLint, LINT_PAGE } from "./client";
+import { fetchConceptFindings, fetchLint, LINT_PAGE } from "./client";
 
 const finding = (n: number) => ({ path: `m/c${n}.md`, concept: `m/c${n}`, check: "broken_link", message: "gone", handler: "doctor" });
 
@@ -47,5 +47,17 @@ describe("fetchLint", () => {
     expect(calls).toHaveLength(2);
     expect(report.findings).toHaveLength(2);
     expect(report.next_cursor).toBeUndefined();
+  });
+});
+
+describe("fetchConceptFindings", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks for the concept and follows the cursor", async () => {
+    const calls = stubPages([{ findings: [finding(0)], next_cursor: "1" }, { findings: [finding(1)] }]);
+    const found = await fetchConceptFindings("kb-a", "m/c0");
+    expect(found).toHaveLength(2);
+    expect(calls[0]).toContain("&concept=m%2Fc0");
+    expect(calls[1]).toContain("&concept=m%2Fc0&cursor=1");
   });
 });

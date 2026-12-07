@@ -271,8 +271,8 @@ export const LINT_PAGE = 5000;
  * Every finding of the KB, read a page at a time: Health groups and counts them
  * all, but a KB with tens of thousands of findings is not one response.
  */
-export async function fetchLint(kb: string, signal?: AbortSignal): Promise<LintReport> {
-  const base = `/kbs/${encodeURIComponent(kb)}/lint?limit=${LINT_PAGE}`;
+export async function fetchLint(kb: string, signal?: AbortSignal, concept?: string): Promise<LintReport> {
+  const base = `/kbs/${encodeURIComponent(kb)}/lint?limit=${LINT_PAGE}${concept ? `&concept=${encodeURIComponent(concept)}` : ""}`;
   let report = await get<LintReport>(base, signal);
   while (report.next_cursor) {
     const cursor = report.next_cursor;
@@ -290,11 +290,7 @@ export async function fetchLint(kb: string, signal?: AbortSignal): Promise<LintR
  */
 export async function fetchConceptFindings(kb: string, concept: string, signal?: AbortSignal): Promise<LintReport["findings"]> {
   if (STATIC_MODE) return (await fetchLint(kb, signal)).findings.filter((f) => f.concept === concept);
-  const report = await get<LintReport>(
-    `/kbs/${encodeURIComponent(kb)}/lint?limit=${LINT_PAGE}&concept=${encodeURIComponent(concept)}`,
-    signal,
-  );
-  return report.findings;
+  return (await fetchLint(kb, signal, concept)).findings;
 }
 
 /**

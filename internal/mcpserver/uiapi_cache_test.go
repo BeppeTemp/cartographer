@@ -314,8 +314,11 @@ func TestUIAPI_LintETagAnswers304AndNarrowsToAConcept(t *testing.T) {
 	}
 
 	one := getUI(t, handler, url+"?concept=no/such-concept", "whole")
-	if one.Code != http.StatusOK || one.Header().Get("ETag") == etag {
-		t.Fatalf("concept filter: %d etag %q", one.Code, one.Header().Get("ETag"))
+	if one.Code != http.StatusOK || one.Header().Get("ETag") != "" {
+		t.Fatalf("concept filter: %d etag %q (it must be served uncached)", one.Code, one.Header().Get("ETag"))
+	}
+	if n := uiBodyComputes(k); n != computes {
+		t.Fatalf("a concept request went through the body cache (%d computes)", n-computes)
 	}
 	var body struct {
 		Findings []map[string]any `json:"findings"`
