@@ -328,6 +328,16 @@ if [ -z "$docs_touched" ] && [ "$prod" -gt 50 ] && ! grep -qi '^Docs: none - *[^
 fi
 # Advisory, never blocking, and fail open: a broken map must not fail the required plan-gate check.
 DOCS_PR_BODY=$body "$(dirname "$0")/doc-owners.sh" <<<"$classified" || echo "WARN: doc-owners.sh failed — the docs-owner check did not run"
+# The message of a change before it is queued: the title and body rules commit-lint.sh applies (the
+# scope list of pr-title.yml included) are refused here, in the branch mode, before CI would (make guards).
+if [ $# -eq 0 ] && [ -n "$body" ]; then
+  lintmsg=$(mktemp "${TMPDIR:-/tmp}/triage-msg.XXXXXX")
+  printf '%s\n' "$body" >"$lintmsg"
+  if ! lintwhy=$("$(dirname "$0")/commit-lint.sh" "$lintmsg" 2>&1); then
+    echo "BLOCK: the message fails commit-lint — ${lintwhy//$'\n'/ }"
+  fi
+  rm -f "$lintmsg"
+fi
 # The acceptance criteria of the message, traced to the tests of the tree: branch mode only (a PR has no tree here), advisory and fail open as above.
 [ $# -ge 1 ] || TRIAGE_BODY=$body "$(dirname "$0")/ac-trace.sh" || echo "WARN: ac-trace.sh failed — the criteria check did not run"
 [ -n "$decision" ] && echo "Decision file: $decision"

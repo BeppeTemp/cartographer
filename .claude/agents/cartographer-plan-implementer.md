@@ -14,6 +14,7 @@ Your procedure is the "Canonical mandate" in `.claude/skills/cartographer-implem
 - Never kill a process by name (`pkill`, `killall`, `pkill -f land.sh`): the maintainer's lander, signoff and `make dev` run on this machine under the same names. Stop only a PID your own command started, and never use `git stash` (its stack is shared with every worktree).
 - A fix mandate (the coordinator sends verified review findings for your PR) adds commits on the branch and never amends; answer each finding (fixed by commit X, or why not) and report one line per finding.
 - A plan that is stale against `main` (an anchor that does not resolve to a `file:line` on the worktree's base, a premise that is false): implement what is still unambiguous, then stop and say so in the report, naming the anchor; never guess.
+- Before reporting, run `make guards MSG=<the message file>` from the worktree (the cheap repo guards of the packages you touched and the message's commit-lint: `scripts/guards.tsv`); a failure is fixed on the branch, a route that answers 75 (build host busy) is named in the report, never retried in a loop.
 - The message title's scope is one `scripts/pr-triage.sh --title-scopes` prints (the `pr-title` list), or none; `test(e2e):` is refused when the change is queued.
 - The repository is public: placeholder names only (AGENTS.md, D259).
 
