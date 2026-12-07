@@ -1835,3 +1835,35 @@ func TestOpenWithoutWriterLockDoesNotCloseAttempts(t *testing.T) {
 		t.Fatal("an open without the writer lock must not close attempts")
 	}
 }
+
+// A line longer than the old 2 MiB reader limit (written by a version that
+// did not bound recorded values) still opens, tails and verifies: the reader
+// never skips a line, so the chain stays checkable.
+func TestLongEntryLineStillReadAndVerified(t *testing.T) {
+	l, path := tempLog(t)
+	id := newID()
+	big := map[string]string{"id": strings.Repeat("a", 3<<20)}
+	if _, err := l.AppendEvent(Entry{RequestID: id, Phase: PhaseAttempt, Tool: "t", Resources: big}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.AppendEvent(Entry{RequestID: id, Phase: PhaseCompletion, Tool: "t", Outcome: OutcomeSuccess}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l2, err := OpenWithOptions(path, Options{})
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer l2.Close()
+	if n, err := countEntries(l2); err != nil || n != 2 {
+		t.Fatalf("tail: n=%d err=%v", n, err)
+	}
+	if _, err := readEntries(path); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if _, err := verifyLog(path, nil); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+}

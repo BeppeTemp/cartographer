@@ -53,7 +53,7 @@ var auditResourceFields = map[string][]string{
 	"map_delete":           {"map", "force"},
 	"log_append":           {"path"},
 	"graph_neighbors":      {"id"},
-	"graph_context":        {"query", "ids"},
+	"graph_context":        {"ids"},
 	"link_suggest":         {"id"},
 	"graph_path":           {"source", "target"},
 	"concept_list":         {"scope"},
@@ -176,6 +176,7 @@ func extractResources(tool string, args json.RawMessage) map[string]string {
 			if s == "" {
 				continue
 			}
+			s = truncateUTF8(s, auditListMaxBytes)
 		case json.Unmarshal(v, &b) == nil:
 			s = strconv.FormatBool(b)
 		default:
@@ -256,6 +257,7 @@ func (s *Server) beginAuditCall(ctx context.Context, who auditWho, tool string, 
 	log, kbName, transport, sinks := s.auditLog, s.kbName, s.transport, s.blockingSinks
 	s.mu.Unlock()
 
+	tool = truncateUTF8(tool, auditListMaxBytes)
 	call = auditCall{
 		requestID: newAuditRequestID(), who: who, tool: tool,
 		readOnly: readOnly, resources: resources, start: time.Now(),
@@ -373,6 +375,7 @@ func (s *Server) auditDeniedWith(kbOverride string, who auditWho, toolName strin
 	if t, ok := s.Tools()[toolName]; ok {
 		readOnly = t.ReadOnly
 	}
+	canonical = truncateUTF8(canonical, auditListMaxBytes)
 	resources := withAuditResources(extractResources(canonical, rawArgs), extra)
 	requestID := newAuditRequestID()
 	start := time.Now()

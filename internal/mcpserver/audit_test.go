@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/BeppeTemp/cartographer/internal/audit"
 	"github.com/BeppeTemp/cartographer/internal/auth"
@@ -328,5 +329,53 @@ func TestAuditNamesThePersonTheKindAndTheToken(t *testing.T) {
 	}
 	if s, err := audit.VerifyAudit(path, "", nil, audit.VerifyOptions{}); err != nil || s.Valid != 2 {
 		t.Fatalf("verify: %+v %v", s, err)
+	}
+}
+
+// A string argument is recorded bounded, on a character boundary, even when the
+// call is denied; a free-text query is never recorded.
+func TestAuditResourcesBounded(t *testing.T) {
+	t.Parallel()
+	s, _, path := auditServer(t, audit.Options{})
+	s.RegisterTool(Tool{
+		Name: "concept_read", ReadOnly: true,
+		InputSchema: json.RawMessage(`{"type":"object"}`),
+		Handler: func(requestContext, json.RawMessage) (ToolResult, error) {
+			return textResult("no"), nil
+		},
+	})
+	big := strings.Repeat("é", 1<<20)
+	args, _ := json.Marshal(map[string]string{"id": big})
+	if tr := s.callTool(restrictedContext(auth.Policy{}), "concept_read", args); !tr.IsError {
+		t.Fatalf("call not denied: %+v", tr)
+	}
+	entries := auditEntries(t, path)
+	if len(entries) == 0 {
+		t.Fatal("no entries")
+	}
+	for _, e := range entries {
+		if got := e.Resources["id"]; len(got) > 512 || !utf8.ValidString(got) {
+			t.Fatalf("resource not bounded: %d bytes, valid=%v", len(got), utf8.ValidString(got))
+		}
+	}
+	if got := extractResources("graph_context", json.RawMessage(`{"query":"free text","ids":["a"]}`)); got["query"] != "" || got["ids"] != "a" {
+		t.Fatalf("graph_context resources = %v", got)
+	}
+}
+
+// The name of a tool the server does not know is recorded bounded too.
+func TestAuditUnknownToolNameBounded(t *testing.T) {
+	t.Parallel()
+	s, _, path := auditServer(t, audit.Options{})
+	name := strings.Repeat("é", 2<<20)
+	s.callTool(restrictedContext(auth.Policy{}), name, json.RawMessage(`{}`))
+	entries := auditEntries(t, path)
+	if len(entries) == 0 {
+		t.Fatal("no entries")
+	}
+	for _, e := range entries {
+		if len(e.Tool) > 512 || !utf8.ValidString(e.Tool) {
+			t.Fatalf("tool name not bounded: %d bytes", len(e.Tool))
+		}
 	}
 }
