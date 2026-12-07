@@ -922,6 +922,21 @@ func (kb *KB) WalkConceptPathsIn(ids map[string]bool, fn func(id okf.ConceptID, 
 	return nil
 }
 
+// ConceptIDsOnDisk is the id of every concept file present, readable or not:
+// WalkConcepts skips a file it cannot read, so a caller that must tell a
+// deleted concept from an unreadable one asks here.
+func (kb *KB) ConceptIDsOnDisk() (map[okf.ConceptID]bool, error) {
+	files, err := kb.conceptFiles()
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[okf.ConceptID]bool, len(files))
+	for _, f := range files {
+		ids[f.id] = true
+	}
+	return ids, nil
+}
+
 // walkConceptPaths is WalkConcepts' internal physical-path-aware variant.
 // physicalPath is always the actual KB-relative Markdown path for id.
 func (kb *KB) walkConceptPaths(fn func(id okf.ConceptID, physicalPath, content string) error) error {

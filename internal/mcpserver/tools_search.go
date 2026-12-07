@@ -869,7 +869,7 @@ func rebuildSQLIndex(k *kb.KB, ix *sqlindex.Index) (written, failed int) {
 	w := ix.Batch()
 	defer w.Rollback()
 
-	k.WalkConcepts(func(id okf.ConceptID, content string) error {
+	walkErr := k.WalkConcepts(func(id okf.ConceptID, content string) error {
 		conceptID := string(id)
 		contentHash := okf.ContentHash(content)
 
@@ -879,6 +879,30 @@ func rebuildSQLIndex(k *kb.KB, ix *sqlindex.Index) (written, failed int) {
 		}
 		return nil
 	})
+	// A full rebuild reports no removal (the reported hashes are reset), so a
+	// concept deleted since the last reconciliation is dropped here: every
+	// persisted id whose file is gone. An id whose file is still there but
+	// unreadable keeps its row, and a failed walk deletes nothing: both leave
+	// the index stale instead of emptying it.
+	onDisk, diskErr := k.ConceptIDsOnDisk()
+	switch {
+	case walkErr != nil || diskErr != nil:
+		fmt.Fprintf(os.Stderr, "cartographer: search index: walk concepts: %v %v\n", walkErr, diskErr)
+		failed++
+	default:
+		if persisted, err := ix.AllHashes(); err != nil {
+			fmt.Fprintf(os.Stderr, "cartographer: search index: read SQLite hashes: %v\n", err)
+			failed++
+		} else {
+			for id := range persisted {
+				if !onDisk[okf.ConceptID(id)] {
+					if err := w.Delete(id); err != nil {
+						failed++
+					}
+				}
+			}
+		}
+	}
 	if err := w.Commit(); err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: search index: SQLite commit: %v\n", err)
 		failed++
