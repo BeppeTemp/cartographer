@@ -364,3 +364,23 @@ func isSQLIndexExpr(e ast.Expr) bool {
 	n := strings.ToLower(exprName(e))
 	return strings.Contains(n, "sql") || n == "ix"
 }
+
+// A full reindex drops the rows of a concept deleted since the last
+// reconciliation: rebuild forgets what was reported, so no removal is
+// reported and the rebuild itself has to delete what it did not walk.
+func TestFullReindexDropsDeletedConcept(t *testing.T) {
+	t.Parallel()
+	freshnessBackends(t, func(t *testing.T, k *kb.KB, s *Server) {
+		p := writeOutOfBand(t, k)
+		if !strings.Contains(searchText(t, s, "reconcileunique"), "out-of-band") {
+			t.Fatal("concept not indexed")
+		}
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		callOK(t, s, "reindex", `{"full":true}`)
+		if out := searchText(t, s, "reconcileunique"); strings.Contains(out, "out-of-band") {
+			t.Fatalf("deleted concept still found after a full reindex: %s", out)
+		}
+	})
+}
