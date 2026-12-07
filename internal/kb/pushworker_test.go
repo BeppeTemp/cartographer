@@ -152,6 +152,45 @@ func TestSchedulePush_Conflict_InvokesOnPushConflict(t *testing.T) {
 	}
 }
 
+// The async push's conflict handler read-modify-writes conflicts.json and
+// marks pages degraded in the tree: it runs under the KB lock, like the inline
+// push and the read refresh, never after it was released (it raced a write).
+func TestSchedulePush_Conflict_HandlerRunsUnderTheKBLock(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, bare := setupKBWithRemote(t)
+	k.SyncOutDebounce = 20 * time.Millisecond
+	if err := k.SyncOut(); err != nil {
+		t.Fatalf("seed SyncOut: %v", err)
+	}
+	branch, _ := gitx.Branch(k.Root)
+	pushCommitToBare(t, bare, branch, "data/note.md")
+	writeFileT(t, k.Root, "data/note.md", "local content\n")
+	gitHere(t, k.Root, "add", "-A")
+	gitHere(t, k.Root, "-c", "user.email=test@test", "-c", "user.name=test",
+		"commit", "-m", "local conflicting edit")
+
+	lockFree := make(chan bool, 1)
+	k.OnPushConflict = func(*gitx.RebaseConflictError) {
+		free := k.mu.TryLock()
+		if free {
+			k.mu.Unlock()
+		}
+		lockFree <- free
+	}
+	k.SchedulePush()
+	select {
+	case free := <-lockFree:
+		if free {
+			t.Fatal("OnPushConflict ran without the KB lock")
+		}
+	case <-time.After(gitxtest.Deadline(10 * time.Second)):
+		t.Fatal("timed out waiting for OnPushConflict")
+	}
+}
+
 // TestFlushPush_NoPending_NoOp verifies that FlushPush is a no-op — and does
 // not start the worker — when SchedulePush was never called (which is always
 // the case in production when SyncOutDebounce == 0, the rollback flag).

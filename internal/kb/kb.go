@@ -151,7 +151,8 @@ type KB struct {
 	// pushworker.go, doAsyncPush) when SyncOut hits a rebase conflict, so
 	// the caller (mcpserver.RegisterKBTools wires this at registration
 	// time) can route it through the same conflict-registry/degraded
-	// handling used for synchronous pushes. If nil, the worker only logs
+	// handling used for synchronous pushes. It is called with the KB git lock
+	// held (it must not take it, nor call a hook). If nil, the worker only logs
 	// the conflict to stderr.
 	OnPushConflict func(*gitx.RebaseConflictError)
 

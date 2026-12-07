@@ -362,6 +362,8 @@ Unmerged paths in the clone (what `gitx.ErrUnmergedLeft` reports: an autostash r
 Reads and `git_conflict_resolve` stay available. `conflicts_list` exposes the
 registry and `sync_check` reports `open_conflicts`.
 
+The async push worker's conflict handler (`OnPushConflict`: it writes `conflicts.json` and the `status: degraded` markers) runs inside the same KB lock as the push that hit the conflict, like the inline push and the read refresh; run after the lock was released, it raced a concurrent write's patch, was swept into that write's commit or erased by its discard.
+
 `git_conflict_resolve(concept_id, strategy, body?)` records one of:
 
 - `ours` — retain the local version;
