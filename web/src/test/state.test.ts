@@ -9,7 +9,7 @@ describe("view state round-trips through the URL", () => {
       kb: "kb-a",
       scope: "infra",
       concept: "infra/gateway",
-      panel: "health",
+      panel: "atlas",
       artifact: null,
       hmap: null, ext: null, stab: null, dashboard: null, graph: null, unfold: [], filters: {},
     };

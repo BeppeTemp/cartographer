@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artifactPanel, readViewState, viewStateToSearch } from "../lib/viewstate";
+import { artifactPanel, pushView, readViewState, viewStateToSearch, viewTitle } from "../lib/viewstate";
 
 describe("the Artifacts section's panels (D1057)", () => {
   it("routes each kind to its tab", () => {
@@ -71,5 +71,30 @@ describe("the dashboard parameter", () => {
     expect(viewStateToSearch(view)).toBe("?kb=k&panel=work&dashboard=week");
     expect(readViewState("?kb=k&panel=health&dashboard=week").dashboard).toBeNull();
     expect(viewStateToSearch({ ...view, panel: "health" })).toBe("?kb=k&panel=health");
+  });
+});
+
+describe("the view and its history entries (#2623)", () => {
+  it("keeps a concept only on the atlas", () => {
+    expect(readViewState("?kb=kb-a&concept=infra%2Fa").concept).toBe("infra/a");
+    expect(readViewState("?kb=kb-a&panel=work&concept=infra%2Fa").concept).toBeNull();
+  });
+
+  it("pushes no entry for the URL already shown", () => {
+    window.history.replaceState(null, "", "/ui/?kb=kb-a&panel=work");
+    const before = window.history.length;
+    pushView(readViewState("?kb=kb-a&panel=work"));
+    expect(window.history.length).toBe(before);
+    pushView(readViewState("?kb=kb-a&panel=health"));
+    expect(window.history.length).toBe(before + 1);
+    expect(window.location.search).toBe("?kb=kb-a&panel=health");
+  });
+
+  it("titles each view KB, panel, concept", () => {
+    expect(viewTitle(readViewState("?kb=kb-a&panel=health"))).toBe("kb-a · Health");
+    expect(viewTitle(readViewState("?kb=kb-a&concept=infra%2Fa"), "Alpha")).toBe("kb-a · Atlas · Alpha");
+    expect(viewTitle(readViewState("?kb=kb-a&concept=infra%2Fa"))).toBe("kb-a · Atlas · infra/a");
+    expect(viewTitle(readViewState(""))).toBe("Atlas");
+    expect(viewTitle(readViewState("?kb=kb-a&panel=ext&ext=p%2Fv"), null, "Deploys")).toBe("kb-a · Deploys");
   });
 });
