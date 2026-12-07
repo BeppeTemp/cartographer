@@ -119,6 +119,27 @@ func TestExtractLinks_SkipAbsolute(t *testing.T) {
 	}
 }
 
+// Any URI scheme is no concept id (an id cannot hold a colon): tel:, sms: and
+// data: links were graph edges and broken_link findings.
+func TestExtractLinks_SkipsEveryURIScheme(t *testing.T) {
+	t.Parallel()
+	for _, href := range []string{
+		"tel:+3906123", "sms:+3906123", "data:image/png;base64,AAAA", "ftp:x", "javascript:void", "kb:other/x",
+		"HTTPS:x", "git+ssh:repo", "tel:+3906123#frag",
+	} {
+		if links := ExtractLinks("[l]("+href+")", "a.md"); len(links) != 0 {
+			t.Errorf("%q read as concept links %v", href, links)
+		}
+	}
+	// A colon that is not at the start of a scheme stays a path.
+	for href, want := range map[string]string{"ops/kb:x": "ops/kb:x", "./x.md": "x"} {
+		links := ExtractLinks("[l]("+href+")", "a.md")
+		if len(links) != 1 || string(links[0]) != want {
+			t.Errorf("%q = %v, want [%s]", href, links, want)
+		}
+	}
+}
+
 func TestExtractLinks_WikiLinkSimple(t *testing.T) {
 	t.Parallel()
 	body := `See [[entities/smart-home/otbr]] for details.`

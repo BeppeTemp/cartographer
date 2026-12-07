@@ -338,47 +338,19 @@ func Level2Sections(body string) []Section {
 	return out
 }
 
-// fenceMarkers are the recognized code-fence delimiters (pragmatic CommonMark subset).
-var fenceMarkers = [...]string{"```", "~~~"}
-
 // headingEligibleLines returns, for each line, whether it may be parsed as a heading.
 // Shared by ListHeadings, ExtractSection and SectionHashes so the three consumers agree
-// on section boundaries. A line whose trimmed content starts with one of fenceMarkers
-// toggles fence state: the opening line (which may carry an info string) and every line
-// up to and including the matching closing fence (same marker) are ineligible. An
-// unclosed fence extends to the end of the document — the rest of the body is treated
-// as fenced content rather than falling back to heading parsing.
+// on section boundaries, and on the fence rule of FenceKinds with the link and lint
+// readers: a fence closes only on a run of its own character at least as long as the
+// opener's, so a three-backtick line inside a four-backtick block is content. An
+// unclosed fence extends to the end of the document.
 func headingEligibleLines(lines []string) []bool {
+	kinds := FenceKindsOf(lines)
 	eligible := make([]bool, len(lines))
-	inFence := false
-	fenceMarker := ""
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if inFence {
-			if strings.HasPrefix(trimmed, fenceMarker) {
-				inFence = false
-			}
-			continue
-		}
-		if marker := fenceOpenMarker(trimmed); marker != "" {
-			inFence = true
-			fenceMarker = marker
-			continue
-		}
-		eligible[i] = true
+	for i, k := range kinds {
+		eligible[i] = k == LineText
 	}
 	return eligible
-}
-
-// fenceOpenMarker returns the fence marker ("```" or "~~~") if the trimmed line opens
-// a code fence, or "" otherwise. The remainder of the line (info string) is ignored.
-func fenceOpenMarker(trimmed string) string {
-	for _, m := range fenceMarkers {
-		if strings.HasPrefix(trimmed, m) {
-			return m
-		}
-	}
-	return ""
 }
 
 // parseHeading parses a markdown line and returns the heading level (1-6) and title.

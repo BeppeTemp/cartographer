@@ -77,3 +77,16 @@ see 'repo:k' between double braces
 		t.Errorf("remoteFenceSpans = %v", spansR)
 	}
 }
+
+// A data: or tel: href is no link form and gets no ".md" rebase fix.
+func TestIndexLinkFormsSkipURISchemes(t *testing.T) {
+	t.Parallel()
+	for _, href := range []string{"data:image/png;base64,AAAA", "tel:+3906123", "sms:1"} {
+		if !kb.HasURIScheme(href) {
+			t.Errorf("%q not seen as a URI scheme", href)
+		}
+	}
+	if kb.HasURIScheme("ops/kb:x") || kb.HasURIScheme("a.md") {
+		t.Error("a path was taken for a URI scheme")
+	}
+}
