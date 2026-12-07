@@ -195,7 +195,7 @@ func TestPushHealth_RefresherRunsAndStopsWithItsContext(t *testing.T) {
 	multi.MountKB("kb-a", func(s *Server) { RegisterKBTools(s, k, Deps{}) })
 	multi.pushHealth.ttl = 5 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
-	multi.StartPushHealthRefresher(ctx)
+	done := multi.startPushHealthRefresher(ctx)
 	reads := func() int {
 		multi.pushHealth.mu.Lock()
 		defer multi.pushHealth.mu.Unlock()
@@ -209,7 +209,11 @@ func TestPushHealth_RefresherRunsAndStopsWithItsContext(t *testing.T) {
 		t.Fatalf("the refresher did not run twice: %d", reads())
 	}
 	cancel()
-	time.Sleep(50 * time.Millisecond) // a pass in flight ends
+	select { // the pass in flight ends with the goroutine
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the refresher did not exit after its context ended")
+	}
 	n := reads()
 	time.Sleep(60 * time.Millisecond)
 	if reads() != n {
