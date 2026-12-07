@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -283,5 +284,58 @@ func TestRelationStampOnError(t *testing.T) {
 	relGit(t, c, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 	if ok := relationStamp(c); ok == relationStampUnavailable || ok == "" {
 		t.Errorf("after the read recovers the stamp must be a real digest, got %q", ok)
+	}
+}
+
+// /lint answers from the body cache with an ETag (#2621): a live tick that
+// moved nothing gets a 304, a write recomputes, and the concept parameter
+// narrows the findings to one page without sharing the whole report's entry.
+func TestUIAPI_LintETagAnswers304AndNarrowsToAConcept(t *testing.T) {
+	t.Parallel()
+	handler, k := perfHandler(t)
+	backdateTree(t, k.DataRoot())
+	url := UIAPIPrefix + "/kbs/docs/lint"
+	first := getUI(t, handler, url, "whole")
+	etag := first.Header().Get("ETag")
+	if first.Code != http.StatusOK || etag == "" {
+		t.Fatalf("lint: %d etag %q", first.Code, etag)
+	}
+	computes := uiBodyComputes(k)
+	req := httptest.NewRequest(http.MethodGet, url, nil)
+	req.Header.Set("Authorization", "Bearer whole")
+	req.Header.Set("If-None-Match", etag)
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusNotModified || rr.Body.Len() != 0 {
+		t.Fatalf("If-None-Match: %d %q", rr.Code, rr.Body.String())
+	}
+	if n := uiBodyComputes(k); n != computes {
+		t.Fatalf("a revalidation computed %d bodies", n-computes)
+	}
+
+	one := getUI(t, handler, url+"?concept=no/such-concept", "whole")
+	if one.Code != http.StatusOK || one.Header().Get("ETag") != "" {
+		t.Fatalf("concept filter: %d etag %q (it must be served uncached)", one.Code, one.Header().Get("ETag"))
+	}
+	if n := uiBodyComputes(k); n != computes {
+		t.Fatalf("a concept request went through the body cache (%d computes)", n-computes)
+	}
+	var body struct {
+		Findings []map[string]any `json:"findings"`
+		Count    int              `json:"count"`
+	}
+	if err := json.Unmarshal(one.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Findings) != 0 || body.Count != 0 {
+		t.Fatalf("a concept with no finding answered %d findings, count %d", len(body.Findings), body.Count)
+	}
+
+	page := "---\ntype: Topic\ntitle: Fresh\n---\nWritten after the cache filled.\n"
+	if err := os.WriteFile(filepath.Join(k.DataRoot(), "visible", "fresh.md"), []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if after := getUI(t, handler, url, "whole"); after.Header().Get("ETag") == etag {
+		t.Error("the lint ETag survived a write")
 	}
 }
