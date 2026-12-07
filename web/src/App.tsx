@@ -1467,10 +1467,10 @@ export function App() {
             // A Map with nothing visible reads the same whether it does not
             // exist or is hidden from this token: the server does not say which.
             <EmptyState
-              title={view.scope ? "No such Map" : "This KB has no concepts yet"}
+              title={view.scope ? `Nothing to show in Map ${view.scope}` : "This KB has no concepts yet"}
               detail={
                 view.scope
-                  ? `No Map named ${view.scope} is visible to you in this KB.`
+                  ? "This Map does not exist, is empty, or is not visible to you."
                   : "Once concepts are written, they appear here as a graph."
               }
               action={
