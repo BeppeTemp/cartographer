@@ -59,6 +59,8 @@ other route of `/api/v1` is `preview`, among them the link graph (`/graph`, `/gr
 
 ## What each tier promises
 
+How a stable route is deprecated and which releases receive fixes: [deprecation](deprecation.md).
+
 **Stable.** Within the same document `info.version` (today `1`), a release never:
 
 - removes a stable route, changes its method or moves it to another tier but `stable`;
