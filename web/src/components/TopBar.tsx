@@ -104,7 +104,7 @@ export function TopBar({
         <KBPicker kbs={kbs} activeKB={activeKB} onChange={onKBChange} />
       )}
       {kbs.length > 1 && onOpenKBMap && (
-        <button type="button" className="button" onClick={onOpenKBMap}>
+        <button type="button" className="button topbar__kbmap" onClick={onOpenKBMap}>
           KB map
         </button>
       )}

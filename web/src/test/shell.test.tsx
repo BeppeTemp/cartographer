@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -142,6 +144,42 @@ describe("narrow layout", () => {
     expect(new URLSearchParams(window.location.search).toString()).toContain("infra");
     await user.click(screen.getByRole("button", { name: /open inspector/i }));
     expect(screen.getByRole("dialog", { name: /inspector/i })).toBeInTheDocument();
+  });
+});
+
+describe("narrow layout at 390 px", () => {
+  it("a concept deep link opens the inspector sheet, and closing it does not reopen it", async () => {
+    viewport(true);
+    window.history.replaceState(null, "", "/ui/?kb=kb-a&concept=infra%2Fa");
+    stubApi();
+    const user = userEvent.setup();
+    render(<App />);
+
+    const sheet = await screen.findByRole("dialog", { name: /inspector/i });
+    expect(
+      await within(sheet).findByRole("complementary", { name: /inspector for infra\/a/i }),
+    ).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("a wide screen with the same link opens no sheet", async () => {
+    viewport(false);
+    window.history.replaceState(null, "", "/ui/?kb=kb-a&concept=infra%2Fa");
+    stubApi();
+    render(<App />);
+    await screen.findByRole("complementary", { name: /inspector for infra\/a/i });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  // jsdom has no layout: the fit of the bar at 390 px is pinned on the rules
+  // that give it (the KB picker shrinks, the KB map entry and the end group do not wrap).
+  it("the top bar's narrow rules keep the KB map entry on one line and let the KB picker give", () => {
+    const css = readFileSync(resolve(__dirname, "../styles/components.css"), "utf8");
+    const narrow = css.slice(css.indexOf("@media (max-width: 767px)", css.indexOf(".topbar__brand")));
+    expect(narrow).toMatch(/\.topbar__kbmap\s*\{[^}]*white-space:\s*nowrap/);
+    expect(narrow).toMatch(/\.topbar__end\s*\{[^}]*flex:\s*none/);
+    expect(narrow).toMatch(/\.topbar__kb\s*\{[^}]*flex:\s*1 1 0/);
   });
 });
 
