@@ -119,7 +119,7 @@ func TestLinkGraphEdgeWeights(t *testing.T) {
 		u, v := lg.Index[from], lg.Index[to]
 		for k, j := range lg.Graph.Out[u] {
 			if j == v {
-				return lg.EdgeWeights[u][k]
+				return lg.EdgeWeights()[u][k]
 			}
 		}
 		t.Fatalf("no edge %s → %s", from, to)
@@ -203,5 +203,43 @@ func TestLinkGraphOfLastViewIsNotOfferedAfterAFailedValidation(t *testing.T) {
 	}
 	if _, ok := f.k.LinkGraphOfLastView(nil); !ok {
 		t.Error("the view is not offered again once a validation succeeded")
+	}
+}
+
+// The projection of the whole view is built once per view and shared, a
+// narrowed one is built per call, and the edge weights are computed on demand.
+func TestLinkGraphWholeProjectionIsMemoised(t *testing.T) {
+	t.Parallel()
+	f := &graphFixture{t: t, k: mustInitKB(t)}
+	f.write("svc/a.md", "---\ntype: Entity\ntitle: A\n---\nSee [b](b.md).\n")
+	f.write("svc/b.md", "---\ntype: Entity\ntitle: B\n---\nB.\n")
+	one, err := f.k.LinkGraph(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := f.k.LinkGraph(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one != two {
+		t.Error("two whole projections of one view were built twice")
+	}
+	narrow, err := f.k.LinkGraph(func(id string) bool { return id == "svc/a" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if narrow == one || len(narrow.IDs) != 1 {
+		t.Errorf("a narrowed projection must be its own: %v", narrow.IDs)
+	}
+	f.write("svc/c.md", "---\ntype: Entity\ntitle: C\n---\nC.\n")
+	three, err := f.k.LinkGraph(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if three == one || len(three.IDs) != 3 {
+		t.Errorf("a changed KB must project anew: %v", three.IDs)
+	}
+	if w := three.EdgeWeights(); len(w) != 3 {
+		t.Errorf("EdgeWeights rows = %d, want 3", len(w))
 	}
 }
