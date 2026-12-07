@@ -88,7 +88,10 @@ for (const viewport of [
         await expect(page.locator(".page")).toBeVisible();
         // The page shows a loading shape (aria-hidden, with focusable
         // placeholders) until its data arrives: scan the content, not the shape.
-        await expect(page.locator(".loading-shape")).toHaveCount(0);
+        // The wait ends the moment the shape is gone; the bound only has to hold
+        // on a runner that stalls (the Artifacts test before it took 12s there,
+        // the usual 3s), so it is wider than the default 10s.
+        await expect(page.locator(".loading-shape")).toHaveCount(0, { timeout: 20_000 });
         expect(await seriousViolations(page)).toEqual([]);
       });
     }
