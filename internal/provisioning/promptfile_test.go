@@ -37,7 +37,7 @@ func promptFileApply(t *testing.T, src, base string, provider configurator.Provi
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := Apply(m, ApplyOptions{KBRoots: map[string]string{"kb-a": kb}, Provider: provider, BaseDir: base, Scope: scope, Lock: lock})
+	res, err := Apply(m, ApplyOptions{KBRoots: map[string]string{"kb-a": kb}, Provider: provider, BaseDir: base, Scope: scope, Lock: lock, ApprovedMCP: approveAll(m)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestPromptFile_StatusIssueEqualsSyncWarning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	issues := AgentPromptFileIssues(m, ApplyOptions{KBRoots: map[string]string{"kb-a": kb}, Provider: configurator.ProviderKiro, BaseDir: base, Scope: contract.ScopeGlobal})
+	issues := AgentPromptFileIssues(m, ApplyOptions{KBRoots: map[string]string{"kb-a": kb}, Provider: configurator.ProviderKiro, BaseDir: base, Scope: contract.ScopeGlobal, ApprovedMCP: approveAll(m)})
 	if len(issues) != 1 || !hasWarning(res.Warnings, issues[0]) {
 		t.Fatalf("status %v vs sync %v", issues, res.Warnings)
 	}

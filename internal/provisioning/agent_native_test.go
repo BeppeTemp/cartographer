@@ -126,7 +126,7 @@ func TestApply_ProvidersReservedKeyOrUnknownClientFailsTheTranslation(t *testing
 		m, kbRoot := restrictedAgentManifest(t, map[string]string{"x": src})
 		base := t.TempDir()
 		_, err := provisioning.Apply(provisioning.FilterForProvider(m, configurator.ProviderCodex), provisioning.ApplyOptions{
-			KBRoots: map[string]string{"kb-a": kbRoot}, Provider: configurator.ProviderCodex, BaseDir: base,
+			KBRoots: map[string]string{"kb-a": kbRoot}, Provider: configurator.ProviderCodex, BaseDir: base, ApprovedMCP: approveAll(m),
 		})
 		if err == nil || !strings.Contains(err.Error(), "providers") {
 			t.Errorf("%q: want an error naming providers, got %v", bad, err)
@@ -286,6 +286,37 @@ func TestAntigravityToolWarnings(t *testing.T) {
 	} {
 		if w := contract.AntigravityToolWarnings(parse(ok)); len(w) != 0 {
 			t.Errorf("warned for %q: %q", ok, w)
+		}
+	}
+}
+
+// An agent whose only native content is a providers entry is written once it
+// is approved and not before, whatever the YAML spelling of the value.
+func TestApply_ProvidersOnlyAgentWaitsForApproval(t *testing.T) {
+	for name, providers := range map[string]string{
+		"map":          "providers:\n  codex:\n    model: x\n",
+		"block scalar": "providers: |\n  codex: { model: x }\n",
+		"quoted":       "providers: \"{codex: {model: x}}\"\n",
+	} {
+		src := "---\nname: x\ndescription: d\n" + providers + "---\nBody.\n"
+		m, kbRoot := restrictedAgentManifest(t, map[string]string{"x": src})
+		for _, approved := range []bool{false, true} {
+			base := t.TempDir()
+			opts := provisioning.ApplyOptions{KBRoots: map[string]string{"kb-a": kbRoot}, Provider: configurator.ProviderCodex, BaseDir: base}
+			if approved {
+				opts.ApprovedMCP = approveAll(m)
+			}
+			res, err := provisioning.Apply(provisioning.FilterForProvider(m, configurator.ProviderCodex), opts)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			_, statErr := os.Stat(filepath.Join(base, ".codex", "agents", "x.toml"))
+			if approved != (statErr == nil) {
+				t.Errorf("%s approved=%v: written=%v, needs approval %d", name, approved, statErr == nil, len(res.NeedsApproval))
+			}
+			if !approved && len(res.NeedsApproval) != 1 {
+				t.Errorf("%s: want one needs_approval, got %d", name, len(res.NeedsApproval))
+			}
 		}
 	}
 }

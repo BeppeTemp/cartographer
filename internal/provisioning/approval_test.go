@@ -251,12 +251,35 @@ func TestFrontmatterDeclaresCommands_Table(t *testing.T) {
 		{"unterminated", "---\nname: a\n", true},
 		{"invalid yaml", "---\nname: [unclosed\n---\n", true},
 		{"unquoted colon in a value (the OKF reader accepts it, #1984)", "---\nname: a\ndescription: Use when a: b\n---\n", true},
+		{"providers block scalar", "---\nname: a\nproviders: |\n  kiro:\n    hooks:\n      agentSpawn: []\n---\n", true},
+		{"providers folded scalar", "---\nname: a\nproviders: >\n  {kiro: {x: 1}}\n---\n", true},
+		{"providers quoted flow map", "---\nname: a\nproviders: \"{kiro: {hooks: {}}}\"\n---\n", true},
+		{"providers single-quoted flow map", "---\nname: a\nproviders: '{codex: {model: x}}'\n---\n", true},
+		{"providers behind a dots line", "---\nname: a\n...\nproviders:\n  kiro:\n    mcpServers: {}\n---\n", true},
+		{"providers block scalar behind a dots line", "---\nname: a\n...\nproviders: |\n  kiro: {tools: x}\n---\n", true},
+		{"top-level hooks behind a dots line", "---\nname: a\n...\nhooks: {}\n---\n", true},
+		{"providers plain nested map", "---\nname: a\nproviders:\n  codex:\n    model: x\n---\n", true},
+		{"providers empty", "---\nname: a\nproviders:\n---\n", false},
+		{"providers empty flow map", "---\nname: a\nproviders: {}\n---\n", false},
+		{"providers only a comment", "---\nname: a\nproviders:\n  # nothing yet\n---\n", false},
 		{"hook named only in a value", "---\nname: hooks\ndescription: mcpServers\n---\n", false},
 		{"similar key", "---\nhookss: 1\nmy_hooks: 2\n---\n", false},
 	}
 	for _, c := range cases {
-		if got := FrontmatterDeclaresCommands([]byte(c.in)); got != c.want {
+		if got := AgentFrontmatterGated([]byte(c.in)); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// A skill's `providers` is never emitted into a client's file, so on its own it
+// does not gate a skill; an agent's does.
+func TestFrontmatterDeclaresCommands_SkillProvidersAlone(t *testing.T) {
+	in := []byte("---\nname: a\nproviders:\n  codex:\n    model: x\n---\n")
+	if FrontmatterDeclaresCommands(in) {
+		t.Error("a providers-only frontmatter declares no command")
+	}
+	if !AgentFrontmatterGated(in) || !AgentDeclaresProviders(in) {
+		t.Error("an agent carrying providers is gated")
 	}
 }

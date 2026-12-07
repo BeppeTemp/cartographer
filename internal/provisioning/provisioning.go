@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -3605,7 +3606,90 @@ func FrontmatterDeclaresCommands(content []byte) bool {
 	if doc == nil {
 		return false // no frontmatter
 	}
-	return yamlNodeDeclaresCommands(doc, map[*yaml.Node]bool{})
+	if yamlNodeDeclaresCommands(doc, map[*yaml.Node]bool{}) {
+		return true
+	}
+	return translatorReadDeclaresCommands(content)
+}
+
+// translatorReadDeclaresCommands walks the frontmatter the way the translator
+// reads it (okf.SplitFrontmatter, every YAML document of it) for a hooks or
+// MCP-server key, so the approval gate and what is emitted into a client's
+// native file decide from one reading: the two extractions differ on where the
+// block ends (a `...` line closes it for YAML only). It answers true whenever
+// it cannot tell.
+func translatorReadDeclaresCommands(content []byte) bool {
+	fmRaw, _, ok := okf.SplitFrontmatter(string(content))
+	if !ok {
+		return false
+	}
+	if _, err := okf.ParseFrontmatter(fmRaw); err != nil {
+		return true
+	}
+	dec := yaml.NewDecoder(strings.NewReader(fmRaw))
+	for {
+		var n yaml.Node
+		if err := dec.Decode(&n); err != nil {
+			return err != io.EOF
+		}
+		if yamlNodeDeclaresCommands(&n, map[*yaml.Node]bool{}) {
+			return true
+		}
+	}
+}
+
+// AgentDeclaresProviders reports whether an agent's frontmatter carries a
+// `providers` value the translator copies into a client's native file: any
+// value that is not empty once parsed as YAML, whatever its spelling (nested
+// map, block or folded scalar, quoted flow map, a key after a `...` line). An
+// empty value (`providers:`, `{}`, only comments) copies nothing. It answers
+// true whenever it cannot tell.
+func AgentDeclaresProviders(content []byte) bool {
+	fmRaw, _, ok := okf.SplitFrontmatter(string(content))
+	if !ok {
+		return false
+	}
+	fm, err := okf.ParseFrontmatter(fmRaw)
+	if err != nil {
+		return true
+	}
+	v, present := fm.Get("providers")
+	if !present || v == nil {
+		return false
+	}
+	var text string
+	switch t := v.(type) {
+	case okf.Block:
+		text = string(t)
+	case string:
+		text = t
+	default:
+		return true
+	}
+	if strings.TrimSpace(text) == "" {
+		return false
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
+		return true
+	}
+	if len(doc.Content) == 0 {
+		return false // only comments
+	}
+	n := doc.Content[0]
+	switch n.Kind {
+	case yaml.MappingNode, yaml.SequenceNode:
+		return len(n.Content) > 0
+	case yaml.ScalarNode:
+		return !(n.Tag == "!!null" || strings.TrimSpace(n.Value) == "")
+	}
+	return true
+}
+
+// AgentFrontmatterGated is the approval rule of an agent's frontmatter: it
+// declares hooks or MCP servers, or carries a non-empty `providers` value.
+func AgentFrontmatterGated(content []byte) bool {
+	return FrontmatterDeclaresCommands(content) || AgentDeclaresProviders(content)
 }
 
 func yamlNodeDeclaresCommands(n *yaml.Node, seen map[*yaml.Node]bool) bool {
