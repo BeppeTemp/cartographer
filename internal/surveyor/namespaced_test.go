@@ -59,7 +59,7 @@ func TestIngestRoutesAQualifiedConnector(t *testing.T) {
 	cfg.Name = "acme-wiki/wiki"
 	k := newIKB()
 	k.src("s/wiki", map[string]any{"connector": "acme-wiki/wiki", "locator": "wiki:page/7"})
-	k.unit("u/1", "s/wiki", "open", "any", nil)
+	k.unit("u/1", "s/wiki", "open", "any", map[string]any{"targets": []string{"kb/p"}})
 	k.src("s/other", map[string]any{"connector": "other-plugin/wiki", "locator": "wiki:page/8"})
 	k.unit("u/2", "s/other", "open", "any", nil)
 	in := connectorInst(t, cfg)

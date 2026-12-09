@@ -21,6 +21,7 @@ money and writes to KBs when nobody is looking.
   not the server, keeps D1263.
 - **A prompt task's log lines and trailers come from the guard (`prompt_guard.go`), never from the model**: nothing under `surveyor/` in the log is written by a model, and its marker path stays apart from the budget's by the bracketed prefix.
 - **A Surveyor never writes `kb-doctor`** (`doctor.go`, D1436): every entry it files passes `noMarker` and a model's write carrying the marker is refused, or a run would silence `doctor_suggested` with the debt still there.
+- **An ingest write reaches only the claimed unit's `targets`, or creates a new `Contradiction`** (`ingest_fetch.go`, `mayWrite`): the prompt asks for it, the guard enforces it, and the unit, other units, any `IngestPlan` and any `Source` stay the Surveyor's. A new write tool of the ingest allowlist goes through `refuse`.
 - **A doctor write reaches only what its item names** (`doctor.go`, D1436): the guard fences each tool to the item's pages or map, with the arguments and frontmatter keys it lists, and `doctor_allow` turns rules on; a rule needs a fence before it needs a tool, and a rule always on never edits a body. `doctorRepairs` is an allow-list: a repairable check stays out until it is named there. `map_update` replaces `field_values` whole, so `fenceMap` adds back what the map declares. A tool `tools/list` does not advertise (`concept_merge`, `concept_archive`) never reaches a model: the allowlist intersects the list.
 - `synthesis/` defines its own `ToolCaller` and never imports this package: the kind (`synthesis.go`) imports it, so the other direction would be a cycle.
 - **The beater never blocks the runner** (`beater.go`, D1259): `Beat` only copies a snapshot under a mutex, a
@@ -30,7 +31,7 @@ money and writes to KBs when nobody is looking.
   queued behind `sendMu`), and a failed beat or a `404` is a log line that leaves the idle signal unknown.
   Server timestamps are compared with each other (`now` against `last_activity_at`), never with the surveyor's clock.
 - **A connector's tools are allowlisted by the config, never by the server** (`connector/`): deny by
-  default, enforced on the call too; they reach the unit-execution task only. No KB tool name contains
+  default, enforced on the call too; the model sees a tool's schema without its prose (`stripSchemaText`, an allow-list of structural keywords), refused and never cut when over its bounds; they reach the unit-execution task only. No KB tool name contains
   `__` (a test in `internal/mcpserver` pins it). A child process gets only the variables the config lists
   (`connector.ChildEnv`), so the model key never reaches third-party code. A feed's cursor is written only
   with `if_match` (`feed/`).

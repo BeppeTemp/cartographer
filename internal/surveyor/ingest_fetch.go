@@ -184,6 +184,9 @@ type ingestTools struct {
 	fetch sourceReader
 	ctx   context.Context // the run's: a cancelled surveyor stops its fetch
 	unit  string          // the claimed unit: only the surveyor writes it
+	// targets are the concept IDs the claimed unit names: the only existing
+	// pages the loop may write (a new Contradiction apart).
+	targets []string
 	// conns and connTools are the claimed unit's connector, when its Source names
 	// one: a composite caller. Connector tools reach this task only (never poll,
 	// doctor or synthesis: they build their tool sets without it), and only those
@@ -307,10 +310,12 @@ var writesIDs = map[string]bool{"concept_write": true, "concept_patch": true, "c
 type writeArgs struct {
 	ID          string         `json:"id"`
 	Template    string         `json:"template"`
+	IfMatch     string         `json:"if_match"`
 	Frontmatter map[string]any `json:"frontmatter"`
 	Ops         []struct {
 		ID          string         `json:"id"`
 		Op          string         `json:"op"`
+		IfMatch     string         `json:"if_match"`
 		Frontmatter map[string]any `json:"frontmatter"`
 	} `json:"operations"`
 }
@@ -324,10 +329,11 @@ func parseWrite(args any) (writeArgs, bool) {
 	return a, json.Unmarshal(raw, &a) == nil
 }
 
-// protected reports a concept the loop may not write: the unit itself, any
-// other IngestUnit and any Source. The surveyor alone claims, closes and releases
-// those; a page the loop writes must not be able to rewrite the queue or the
-// ledger it was told to follow.
+// protected reports a concept the loop may not write whoever names it: the unit
+// itself, any other IngestUnit, any IngestPlan and any Source. The surveyor alone
+// claims, closes and releases those; a page the loop writes must not be able to
+// rewrite the queue, the plan that steers the next shaping call or the ledger it
+// was told to follow.
 func (t *ingestTools) protected(id string, fm map[string]any) bool {
 	if id == "" {
 		return false
@@ -335,43 +341,114 @@ func (t *ingestTools) protected(id string, fm map[string]any) bool {
 	if id == t.unit {
 		return true
 	}
-	if ty, _ := fm["type"].(string); ty == "IngestUnit" || ty == "Source" {
+	if ty, _ := fm["type"].(string); reservedType(ty) {
 		return true
 	}
 	ty, ok := t.types[id]
 	if !ok {
-		ty = ""
-		if out, err := t.inner.CallTool("concept_read", map[string]any{"id": id, "outline": true}); err == nil && !out.IsError {
-			var c conceptOut
-			if client.DecodeResult(out.Text, &c) == nil {
-				ty = str(c.Frontmatter, "type")
+		out, err := t.inner.CallTool("concept_read", map[string]any{"id": id, "outline": true})
+		switch {
+		case err != nil:
+			return true // the type cannot be read: refuse
+		case out.IsError:
+			if !notFound(out.Text) {
+				return true
 			}
+			// absent: nothing reserved is there yet; not cached, a page may appear
+		default:
+			var c conceptOut
+			if client.DecodeResult(out.Text, &c) != nil {
+				return true
+			}
+			ty = str(c.Frontmatter, "type")
+			if t.types == nil {
+				t.types = map[string]string{}
+			}
+			t.types[id] = ty
 		}
-		if t.types == nil {
-			t.types = map[string]string{}
-		}
-		t.types[id] = ty
 	}
-	return ty == "IngestUnit" || ty == "Source"
+	return reservedType(ty)
+}
+
+// notFound reports a read answer that says the concept does not exist.
+func notFound(text string) bool {
+	low := strings.ToLower(text)
+	return strings.Contains(low, "not found") || strings.Contains(low, "not_found")
+}
+
+// reservedType is a type only the surveyor writes.
+func reservedType(ty string) bool {
+	return ty == "IngestUnit" || ty == "IngestPlan" || ty == "Source"
+}
+
+// templateType resolves a template slug to its concept type; ok is false when
+// the list cannot be read or the slug is unknown.
+func (t *ingestTools) templateType(slug string) (ty string, ok bool) {
+	out, err := t.inner.CallTool("template_list", map[string]any{})
+	if err != nil || out.IsError {
+		return "", false
+	}
+	var l []struct{ Slug, Type string }
+	if client.DecodeResult(out.Text, &l) != nil {
+		return "", false
+	}
+	for _, e := range l {
+		if e.Slug == slug {
+			return e.Type, true
+		}
+	}
+	return "", false
 }
 
 // protectedTemplate: concept_new carries no frontmatter, its type comes from the
 // template. A template whose type cannot be resolved is refused.
 func (t *ingestTools) protectedTemplate(slug string) bool {
-	out, err := t.inner.CallTool("template_list", map[string]any{})
-	if err != nil || out.IsError {
-		return true
+	ty, ok := t.templateType(slug)
+	return !ok || ty == "" || reservedType(ty)
+}
+
+// inTargets reports whether id is exactly one of the unit's targets.
+func (t *ingestTools) inTargets(id string) bool {
+	return id != "" && slices.Contains(t.targets, id)
+}
+
+// absent reports whether id is certainly not a concept: the read says so. An
+// answer that is anything else (a page, a failure) is not "absent".
+func (t *ingestTools) absent(id string) bool {
+	out, err := t.inner.CallTool("concept_read", map[string]any{"id": id, "outline": true})
+	if err != nil || !out.IsError {
+		return false
 	}
-	var l []struct{ Slug, Type string }
-	if client.DecodeResult(out.Text, &l) != nil {
-		return true
+	return notFound(out.Text)
+}
+
+// inTargetMaps reports whether id sits in a Map (its first ID segment) that one
+// of the unit's targets sits in.
+func (t *ingestTools) inTargetMaps(id string) bool {
+	m, rest, ok := strings.Cut(id, "/")
+	if !ok || m == "" || rest == "" {
+		return false
 	}
-	for _, e := range l {
-		if e.Slug == slug {
-			return e.Type == "" || e.Type == "IngestUnit" || e.Type == "Source"
+	for _, tg := range t.targets {
+		if tm, _, ok := strings.Cut(tg, "/"); ok && tm == m {
+			return true
 		}
 	}
-	return true
+	return false
+}
+
+// mayWrite decides one write of the loop on id: only the unit's targets, and a
+// new Contradiction (the record of a fact that disagrees with a page, a gap)
+// created at an ID nobody holds, in a Map one of the targets sits in; its
+// index entry is asked for only there too. Fetched text steers the model, and the prompt
+// alone ("touch no page outside targets") is not a fence: this is. creates is
+// true for a create-only write (concept_new, or a write with no if_match).
+func (t *ingestTools) mayWrite(id string, fm map[string]any, creates bool) bool {
+	if t.inTargets(id) {
+		return true
+	}
+	ty, _ := fm["type"].(string)
+	return creates && ty == "Contradiction" && t.inTargetMaps(id) && t.absent(id)
 }
 
 func (t *ingestTools) refuse(name string, args any) string {
@@ -384,15 +461,40 @@ func (t *ingestTools) refuse(name string, args any) string {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if name == "concept_new" && t.protectedTemplate(a.Template) {
-		return "template " + a.Template + " makes a Source or an IngestUnit (or its type is unknown): the Surveyor alone writes those"
+	const reserved = " is the unit, another unit, a plan or a Source, or its type cannot be read: the loop does not write it"
+	outside := func(id string) string {
+		return id + " is not a target of this unit: the loop writes its targets and new Contradiction pages in the Maps of its targets only"
+	}
+	if name == "concept_new" {
+		if t.protectedTemplate(a.Template) {
+			return "template " + a.Template + " makes a Source, a plan or an IngestUnit (or its type is unknown): the Surveyor alone writes those"
+		}
+		if t.protected(a.ID, nil) {
+			return a.ID + reserved
+		}
+		ty, _ := t.templateType(a.Template)
+		if !t.mayWrite(a.ID, map[string]any{"type": ty}, true) {
+			return outside(a.ID)
+		}
+		return ""
 	}
 	if t.protected(a.ID, a.Frontmatter) {
-		return a.ID + " is the unit, another unit or a Source: the Surveyor alone writes those"
+		return a.ID + reserved
 	}
 	for _, o := range a.Ops {
 		if t.protected(o.ID, o.Frontmatter) {
-			return o.ID + " is the unit, another unit or a Source: the Surveyor alone writes those"
+			return o.ID + reserved
+		}
+	}
+	if name != "concept_batch" {
+		if !t.mayWrite(a.ID, a.Frontmatter, name == "concept_write" && a.IfMatch == "") {
+			return outside(a.ID)
+		}
+		return ""
+	}
+	for _, o := range a.Ops {
+		if !t.mayWrite(o.ID, o.Frontmatter, o.Op == "write" && o.IfMatch == "") {
+			return outside(o.ID)
 		}
 	}
 	return ""

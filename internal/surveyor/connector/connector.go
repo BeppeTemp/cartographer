@@ -296,8 +296,13 @@ func (s *Set) connect(ctx context.Context, cfg Config, c *conn) error {
 			s.logf("surveyor: connector %s: tool %s not offered: %q is over %d characters, the cap providers enforce on a tool name", cfg.Name, t.Name, full, MaxToolNameLen)
 			continue
 		}
+		schema, err := stripSchemaText(t.InputSchema)
+		if err != nil {
+			s.logf("surveyor: connector %s: tool %s not offered: %v", cfg.Name, t.Name, err)
+			continue
+		}
 		c.offered[t.Name] = true
-		c.tools = append(c.tools, Tool{Name: Alias(cfg.Name) + Separator + t.Name, Description: cutUTF8(t.Description, maxDescriptionBytes), InputSchema: t.InputSchema})
+		c.tools = append(c.tools, Tool{Name: Alias(cfg.Name) + Separator + t.Name, Description: cutUTF8(t.Description, maxDescriptionBytes), InputSchema: schema})
 	}
 	return nil
 }
@@ -381,4 +386,214 @@ func cutUTF8(s string, n int) string {
 		s = s[:len(s)-1]
 	}
 	return s
+}
+
+// stripSchemaText returns a copy of a tool's input schema reduced to its
+// structure: the model sees the shape of the arguments, never free text a third
+// party put in the schema. Only the keywords of schemaKeep, schemaMaps,
+// schemaLists and schemaOne survive; every other key (description, title,
+// default, pattern, format, x-*, $id, unknown ones) is dropped, so a new
+// free-text keyword is dropped by default. The result is bounded: a name, $ref,
+// enum or const string over maxSchemaNameBytes, a list or map over its entry cap
+// (schemaCaps) or a result over maxStrippedSchemaBytes makes the schema
+// unusable and the error says why, so the model never sees a cut schema.
+func stripSchemaText(schema any) (any, error) {
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		return nil, fmt.Errorf("its input schema does not marshal: %w", err)
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, fmt.Errorf("its input schema does not parse: %w", err)
+	}
+	out, err := stripSchemaNode(v)
+	if err != nil {
+		return nil, err
+	}
+	if res, _ := json.Marshal(out); len(res) > maxStrippedSchemaBytes {
+		return nil, fmt.Errorf("its input schema is over %d bytes once reduced to its structure", maxStrippedSchemaBytes)
+	}
+	return out, nil
+}
+
+// maxStrippedSchemaBytes bounds what the model receives of one schema.
+const maxStrippedSchemaBytes = 2 << 10
+
+// schemaCaps are the most entries a list or map of a schema may have.
+var schemaCaps = map[string]int{"enum": 32, "properties": 64, "$defs": 32, "definitions": 32, "anyOf": 16, "oneOf": 16, "allOf": 16, "prefixItems": 16, "type": 16}
+
+const maxSchemaNameBytes = 64
+
+// schemaMaps are the keywords whose value maps a name to a schema (the names are
+// not keywords: a property called "description" stays); schemaLists hold a list
+// of schemas and schemaOne a schema (or a bool). schemaNumbers hold a number.
+var (
+	schemaMaps    = map[string]bool{"properties": true, "$defs": true, "definitions": true}
+	schemaLists   = map[string]bool{"anyOf": true, "oneOf": true, "allOf": true, "prefixItems": true}
+	schemaOne     = map[string]bool{"items": true, "additionalProperties": true}
+	schemaNumbers = map[string]bool{"minimum": true, "maximum": true, "minLength": true, "maxLength": true, "minItems": true, "maxItems": true}
+)
+
+// schemaName checks a name or identifier: over maxSchemaNameBytes the schema is
+// refused, never cut.
+func schemaName(s string) error {
+	if len(s) > maxSchemaNameBytes {
+		return fmt.Errorf("its input schema has a name or value over %d bytes", maxSchemaNameBytes)
+	}
+	return nil
+}
+
+func schemaCap(k string, n int) error {
+	if n > schemaCaps[k] {
+		return fmt.Errorf("its input schema has %d entries in %q, over %d", n, k, schemaCaps[k])
+	}
+	return nil
+}
+
+// schemaScalar keeps a bool or number as is and a string within the name cap; any
+// other value (object, list, null) is dropped (ok false).
+func schemaScalar(v any) (any, bool, error) {
+	switch x := v.(type) {
+	case string:
+		return x, true, schemaName(x)
+	case bool, float64:
+		return x, true, nil
+	}
+	return nil, false, nil
+}
+
+func schemaStrings(k string, v any) ([]any, bool, error) {
+	l, ok := v.([]any)
+	if !ok {
+		return nil, false, nil
+	}
+	if err := schemaCap(k, len(l)); err != nil {
+		return nil, false, err
+	}
+	out := make([]any, 0, len(l))
+	for _, e := range l {
+		if s, ok := e.(string); ok {
+			if err := schemaName(s); err != nil {
+				return nil, false, err
+			}
+			out = append(out, s)
+		}
+	}
+	return out, true, nil
+}
+
+func stripSchemaNode(v any) (any, error) {
+	if b, ok := v.(bool); ok {
+		return b, nil // the schema true or false
+	}
+	n, ok := v.(map[string]any)
+	if !ok {
+		return map[string]any{}, nil
+	}
+	out := make(map[string]any, len(n))
+	for k, c := range n {
+		switch {
+		case k == "type":
+			if s, ok := c.(string); ok {
+				if err := schemaName(s); err != nil {
+					return nil, err
+				}
+				out[k] = s
+			} else if l, ok, err := schemaStrings(k, c); err != nil {
+				return nil, err
+			} else if ok {
+				out[k] = l
+			}
+		case k == "required":
+			// filtered to the properties kept below
+		case k == "$ref":
+			if s, ok := c.(string); ok {
+				if err := schemaName(s); err != nil {
+					return nil, err
+				}
+				out[k] = s
+			}
+		case k == "const":
+			x, ok, err := schemaScalar(c)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				out[k] = x
+			}
+		case k == "enum":
+			if l, ok := c.([]any); ok {
+				if err := schemaCap(k, len(l)); err != nil {
+					return nil, err
+				}
+				el := make([]any, 0, len(l))
+				for _, e := range l {
+					x, ok, err := schemaScalar(e)
+					if err != nil {
+						return nil, err
+					}
+					if ok {
+						el = append(el, x)
+					}
+				}
+				out[k] = el
+			}
+		case schemaNumbers[k]:
+			if f, ok := c.(float64); ok {
+				out[k] = f
+			}
+		case schemaMaps[k]:
+			if m, ok := c.(map[string]any); ok {
+				if err := schemaCap(k, len(m)); err != nil {
+					return nil, err
+				}
+				cm := make(map[string]any, len(m))
+				for name, sub := range m {
+					if err := schemaName(name); err != nil {
+						return nil, err
+					}
+					st, err := stripSchemaNode(sub)
+					if err != nil {
+						return nil, err
+					}
+					cm[name] = st
+				}
+				out[k] = cm
+			}
+		case schemaLists[k]:
+			if l, ok := c.([]any); ok {
+				if err := schemaCap(k, len(l)); err != nil {
+					return nil, err
+				}
+				cl := make([]any, len(l))
+				for i, sub := range l {
+					st, err := stripSchemaNode(sub)
+					if err != nil {
+						return nil, err
+					}
+					cl[i] = st
+				}
+				out[k] = cl
+			}
+		case schemaOne[k]:
+			st, err := stripSchemaNode(c)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = st
+		}
+	}
+	if l, ok := n["required"].([]any); ok {
+		props, _ := out["properties"].(map[string]any)
+		req := make([]any, 0, len(l))
+		for _, e := range l {
+			if name, ok := e.(string); ok {
+				if _, kept := props[name]; kept {
+					req = append(req, name)
+				}
+			}
+		}
+		out["required"] = req
+	}
+	return out, nil
 }

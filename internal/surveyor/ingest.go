@@ -63,7 +63,7 @@ const (
 
 // ingestPreface goes before the unit-mode section: it says what the surveyor has
 // already done, and overrides the steps the surveyor takes over.
-const ingestPreface = `You are a headless Surveyor executing one IngestUnit of a Cartographer KB. The Surveyor has already claimed the unit for you: skip steps 1 and 2 of the section below. You have no shell and nobody to ask. ` + ingestFetchSentence + ` Every write carries the reason "unit <unit ID>". Do not change the unit's status or claim keys yourself: the Surveyor refuses every write to the unit, so when the unit is wrong (a Source that does not fit, content that cannot be ingested) write nothing and say why in your last message, which the Surveyor puts in the release note. The Surveyor closes the unit as done after it has checked your pages with gate_check, so skip step 7's patch. Do not mark the Source ingested and do not call log_append. Stop when the unit's verify is satisfied.`
+const ingestPreface = `You are a headless Surveyor executing one IngestUnit of a Cartographer KB. The Surveyor has already claimed the unit for you: skip steps 1 and 2 of the section below. You have no shell and nobody to ask. ` + ingestFetchSentence + ` Every write carries the reason "unit <unit ID>". Do not change the unit's status or claim keys yourself: the Surveyor refuses every write to the unit, to any page that is not one of its targets (a new Contradiction apart) and to any Source or plan, so when the unit is wrong (a Source that does not fit, content that cannot be ingested) write nothing and say why in your last message, which the Surveyor puts in the release note. The Surveyor closes the unit as done after it has checked your pages with gate_check, so skip step 7's patch. Do not mark the Source ingested and do not call log_append. Stop when the unit's verify is satisfied.`
 
 // IngestKind is the registration of the ingest task kind.
 func IngestKind() Kind {
@@ -457,7 +457,7 @@ func (in *ingestInstance) run(ctx context.Context, c ingestCand, rt Runtime) (Re
 		defer g.reader.Close() // the clones live for this run only
 		reader = g
 	}
-	tools := &ingestTools{inner: rt.Tools, unit: c.unit, ctx: ctx, fetch: reader, conns: conns, connTools: connTools, inline: inline != nil || c.system}
+	tools := &ingestTools{inner: rt.Tools, unit: c.unit, targets: strList(fm["targets"]), ctx: ctx, fetch: reader, conns: conns, connTools: connTools, inline: inline != nil || c.system}
 	names, sysPrompt := ingestAllowed(), in.system
 	if c.system {
 		names, sysPrompt = ingestSystemAllowed(), in.systemPrompt(str(src.Frontmatter, "recipe"))
