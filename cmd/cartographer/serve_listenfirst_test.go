@@ -95,11 +95,7 @@ func TestServeHTTPListensBeforeBootstrap(t *testing.T) {
 			close(release)
 		}
 		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
-		select {
-		case <-done:
-		case <-time.After(gitxtest.Deadline(10 * time.Second)):
-			t.Error("serveHTTP did not return after SIGTERM")
-		}
+		waitServeDone(t, done, false)
 	})
 
 	base := "http://" + addr
@@ -214,11 +210,7 @@ func TestServeHTTPWaitsForBootstrapOnShutdown(t *testing.T) {
 	_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 	time.Sleep(300 * time.Millisecond)
 	close(release)
-	select {
-	case <-done:
-	case <-time.After(gitxtest.Deadline(15 * time.Second)):
-		t.Fatal("serveHTTP did not return after SIGTERM")
-	}
+	waitServeDone(t, done, true)
 	if !returnedAfterBoot.Load() {
 		t.Error("serveHTTP returned before its bootstrap did")
 	}

@@ -118,11 +118,7 @@ func tryStartTLSServer(t *testing.T, credDir string, pool *x509.CertPool, authCf
 		default:
 		}
 		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
-		select {
-		case <-done:
-		case <-time.After(gitxtest.Deadline(10 * time.Second)):
-			t.Error("serveHTTP did not return after SIGTERM")
-		}
+		waitServeDone(t, done, false)
 	}
 	for deadline := time.Now().Add(gitxtest.Deadline(5 * time.Second)); ; time.Sleep(20 * time.Millisecond) {
 		select {
