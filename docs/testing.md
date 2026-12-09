@@ -1398,7 +1398,7 @@ failing lines in the body, a Go panic or `fatal error:` as `pkg.Test (panic)` or
 the `--- FAIL` line right before the `panic:`, else go test's `running tests:` entry, else the first `.TestX(` frame of the
 first goroutine; each name is cut to 60 characters, and listed once in the form it is printed in, so a test whose name a
 panic's entry cut is not named twice; the title is cut to 200 at a name boundary, `and N more`, since GitHub
-refuses one past 256). Both flaky issues say, after a blank line, `To take it out of the gate while it is fixed, add it
+refuses one past 256; with no test named, the red jobs of the log's `signoff: job <name>: failure` lines (and `timed_out`) are the names, as `job.<name>` with the spaces, parentheses and `/` of a job's name made one `_`, and the body says `the red jobs:` after `none named in the log`, `failing_jobs` in `scripts/land.sh`, `TestLanderNamesTheRedJobsOfAFlakyGate`). Both flaky issues say, after a blank line, `To take it out of the gate while it is fixed, add it
 to test/quarantine.tsv with this issue's number.` (§Go tests), and end with a blank line and `Found-by: gate` (a red
 `main`'s `ci-red` issue ends with `Found-by: main-ci`). Every name, from the log or from a `signoff: flaky:` line, passes one filter (`safe_names` in
 `scripts/land.sh`) before it reaches a title, a body or a commit message, because the log holds the change's own

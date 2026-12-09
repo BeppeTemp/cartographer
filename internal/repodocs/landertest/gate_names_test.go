@@ -801,3 +801,27 @@ func TestLanderNamesAreInertInTitleAndBody(t *testing.T) {
 		t.Errorf("a forged name reached the issue:\n%s", joined)
 	}
 }
+
+// A queued train whose gate failed on a red hosted job and no Go test (a transient module
+// download, #2660) and passed on the re-run lands, and the flaky issue names the job from the
+// signoff's `job` lines, in its title and its body, instead of "none named" (#2667).
+func TestLanderNamesTheRedJobsOfAFlakyGate(t *testing.T) {
+	e := newLandEnv(t)
+	e.queue("f", "fix(kb): f\n", "2026-01-01T10:00:00Z", map[string]string{"JOBFLAKY": "x\n"})
+	out, ok := e.land()
+	if !ok {
+		t.Fatalf("land failed\n%s", out)
+	}
+	gh := e.log()
+	if !strings.Contains(gh, "--title flaky: job.test-windows_install.ps1 job.e2e failed once and passed on a re-run") {
+		t.Errorf("the issue title must name both red jobs:\n%s", gh)
+	}
+	if !strings.Contains(gh, "Failing tests: none named in the log; the red jobs: job.test-windows_install.ps1 job.e2e.") {
+		t.Errorf("the issue body must name the red jobs:\n%s", gh)
+	}
+	for _, not := range []string{"job.lint", "evil", "bob", "the gate of a train"} {
+		if strings.Contains(gh, not) {
+			t.Errorf("the issue holds %q, which is no red job's name:\n%s", not, gh)
+		}
+	}
+}

@@ -1251,6 +1251,23 @@ failing() { # $1 = gate log; vitest and Playwright colour their lines
     }
     $0 != "" && !($0 in seen) && !(substr($0, 1, 60) in seen) { emit($0) }' | safe_names 60 | awk '!s[$0]++' | head -n 10 | { if [ "${2:-}" = lines ]; then cat; else tr '\n' ' ' | sed 's/ $//'; fi; } || true
 }
+# The red jobs a gate log names when no test is: the `signoff: job <name>: failure` lines scripts/signoff.sh
+# prints (hosted_jobs), one `job.<name>` per line, at most 10. A line of the log is attacker text, so a
+# job name must be in the charset hosted_jobs writes ([A-Za-z0-9 ._()/-]) to count, and a run of spaces,
+# parentheses and `/` becomes one `_` before safe_names cuts and defuses it: `test-windows (install.ps1)`
+# is `job.test-windows_install.ps1`. Only `failure` and `timed_out`: a cancelled or skipped job is no
+# cause. $2 = lines: one name per line (as failing()).
+failing_jobs() { # $1 = gate log
+  local out
+  out=$(sed "s/$(printf '\033')\[[0-9;]*m//g" "$1" | tr -d '\r' | LC_ALL=C awk '
+    /^signoff: job .*: (failure|timed_out)$/ {
+      n = $0; sub(/^signoff: job /, "", n); sub(/: (failure|timed_out)$/, "", n)
+      if (n !~ /^[A-Za-z0-9 ._()\/-]+$/) next
+      gsub(/[ ()\/]+/, "_", n); sub(/^_/, "", n); sub(/_$/, "", n)
+      if (n != "") print "job." n
+    }' | safe_names 60 | awk '!s[$0]++' | head -n 10 || true)
+  if [ "${2:-}" = lines ]; then printf '%s\n' "$out" | grep . || true; else tr '\n' ' ' <<<"$out" | sed 's/ $//'; fi
+}
 # The title of a flaky issue: "flaky: <names> <what>", at most 200 characters (GitHub refuses a title
 # past 256, and issue_flaky would only warn: ten long names are 278). The names, one per line and each
 # cut to 60 characters, are taken in order while they fit; the rest are `and N more` (the body keeps
@@ -2065,6 +2082,9 @@ while :; do
   if [ "$rc" = 1 ]; then
     fails=$(failing "$glog")
     fails_lines=$(failing "$glog" lines)
+    # No test named: the red jobs of the gate log name the failure (a job red for another reason, #2667).
+    fail_jobs=
+    [ -n "$fails" ] || fail_jobs=$(failing_jobs "$glog" lines)
     rc2=1
     if grep -q '^signoff: confirmed on a targeted retry:' "$glog"; then
       log "red, and red again on the signoff's targeted retry of${fails:+ $fails}: not a flake"
@@ -2099,12 +2119,12 @@ while :; do
     if [ "$rc2" = 0 ]; then
       log "red, then green on the same tree: a flaky test (${fails:-not named}): $flaky_then"
       # The e2e runner's own lines say which assertion failed first: the issue keeps them (#1952).
-      issue_body="The gate of the train \`$branch\` $flaky_then. Failing tests: ${fails:-none named in the log}. A re-run is not a fix: find why it fails."
+      issue_body="The gate of the train \`$branch\` $flaky_then. Failing tests: ${fails:-none named in the log}${fail_jobs:+; the red jobs: $(tr '\n' ' ' <<<"$fail_jobs" | sed 's/ $//')}. A re-run is not a fix: find why it fails."
       e2e_lines=$(e2e_report "$glog")
       if [ -n "$e2e_lines" ]; then
         issue_body="$issue_body"$'\n\n'"The first failing line of each e2e scenario:"$'\n\n'"$e2e_lines"
       fi
-      issue_flaky "${fails_lines:-the gate of a train}" "$flaky_what" "$issue_body"
+      issue_flaky "${fails_lines:-${fail_jobs:-the gate of a train}}" "$flaky_what" "$issue_body"
     else
       # The prefixes end at a unit's boundary: ends[m] is how many changes the first m units
       # hold, so a probe or a gate runs on a unit's last commit and no prefix splits a unit.
@@ -2160,8 +2180,8 @@ while :; do
         [ "$r" != 2 ] || die "the gate of a prefix of $branch failed for a reason that is not a test: the queue is untouched"
         if [ "$r" = 0 ]; then
           log "green on that gate: ${slice%% *} is not rejected, a flaky test (${fails:-not named})"
-          issue_flaky "${fails_lines:-the gate of a train}" "failed in a train and passed when its suspect was gated once more" \
-            "The gate of the train \`$branch\` failed twice and the bisection named a change ($rwhy); the train up to that change then passed a full gate. Failing tests: ${fails:-none named in the log}. A re-run is not a fix: find why it fails."
+          issue_flaky "${fails_lines:-${fail_jobs:-the gate of a train}}" "failed in a train and passed when its suspect was gated once more" \
+            "The gate of the train \`$branch\` failed twice and the bisection named a change ($rwhy); the train up to that change then passed a full gate. Failing tests: ${fails:-none named in the log}${fail_jobs:+; the red jobs: $(tr '\n' ' ' <<<"$fail_jobs" | sed 's/ $//')}. A re-run is not a fix: find why it fails."
           cleared=true lo=$hi good=$(git rev-parse HEAD)
         fi
       fi
