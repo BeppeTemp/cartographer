@@ -256,6 +256,8 @@ next client upgrade completes it. No version negotiation is added.
 directives in the artifact content, so two brief KBs declaring different values for one key no longer fail
 the sync (each is read through `kb_guide`, one KB at a time); a `block: full` KB still collides, unless one depends on the other (the nearer value stays) or the other locked its rules (`docs/kb-inheritance.md`).
 
+**The block names at most 50 KBs** (fixed, not a setting, D2685): the sections of the first 50 in the order the block renders them, then one sentence with the number of the others and the way to reach them (`kb_guide` with `kb`); a KB left out of the text stays bound, locked and synced. A block of 50 KBs or fewer is unchanged byte for byte.
+
 **The size is reported.** `cartographer status` and `sync` print one line per provider whose managed block is
 over 16 KiB (about 4k tokens, tokens = bytes/4, approximate), naming the three largest regions
 ([`configurator.md`](configurator.md)). Informational: no exit code, no drift.

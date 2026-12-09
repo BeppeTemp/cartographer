@@ -7,9 +7,9 @@ import (
 
 func TestMergeInstructionsParts(t *testing.T) {
 	a := InstructionsParts{Provider: "claude", Shared: "S", Env: "env-c", CLI: "cli",
-		Sections: []InstructionsSection{{"kb-b", "B"}, {"kb-a", "A"}}}
+		Sections: []InstructionsSection{{Name: "kb-b", Text: "B"}, {Name: "kb-a", Text: "A"}}}
 	b := InstructionsParts{Provider: "codex", Shared: "S", Env: "env-x", CLI: "cli",
-		Sections: []InstructionsSection{{"kb-a", "A"}, {"kb-c", "C"}}}
+		Sections: []InstructionsSection{{Name: "kb-a", Text: "A"}, {Name: "kb-c", Text: "C"}}}
 	got := MergeInstructionsParts([]InstructionsParts{a, b})
 	if names := got.Sections; len(names) != 3 || names[0].Name != "kb-b" || names[1].Name != "kb-a" || names[2].Name != "kb-c" {
 		t.Errorf("sections = %v", names)
@@ -28,9 +28,9 @@ func TestMergeInstructionsParts(t *testing.T) {
 // The merge keeps the most restrictive sharer's choice (#2449).
 func TestMergeInstructionsParts_MostRestrictive(t *testing.T) {
 	open := InstructionsParts{Provider: "claude", Paths: "TABLE", Env: "names kb-x", CLI: "cli names kb-x",
-		Sections: []InstructionsSection{{"kb-a", "A"}, {"kb-x", "X"}}}
+		Sections: []InstructionsSection{{Name: "kb-a", Text: "A"}, {Name: "kb-x", Text: "X"}}}
 	tight := InstructionsParts{Provider: "codex", Paths: "NO TABLE", Env: "env", Restricted: true, WithheldKBs: []string{"kb-x"},
-		Sections: []InstructionsSection{{"kb-a", "A"}}}
+		Sections: []InstructionsSection{{Name: "kb-a", Text: "A"}}}
 	for _, order := range [][]InstructionsParts{{open, tight}, {tight, open}} {
 		got := MergeInstructionsParts(order)
 		if got.Paths != "NO TABLE" {

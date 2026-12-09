@@ -114,7 +114,18 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 		// ancestor outside it is named, never pointed to.
 		ctx = withRoutedSet(ctx, s.connKBs)
 	}
+	// Only the first contract.MaxGuideKBs readable KBs are gathered (their maps
+	// and instructions.md are read); the others are counted through the access
+	// check alone, so a start with 300 KBs does 50 reads, not 300.
+	more := 0
 	for _, e := range entries {
+		if len(kbs) >= contract.MaxGuideKBs {
+			if auth.PrincipalFromContext(ctx).Policy.HasKBAccess(e.name, false) {
+				more++
+				names = append(names, e.name)
+			}
+			continue
+		}
 		if g, ok := GuideKB(ctx, e.k, e.name); ok {
 			kbs = append(kbs, g)
 			names = append(names, e.name)
@@ -130,7 +141,7 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 	if !readOnly && !writesAnyKB(ctx, names) {
 		readOnly = true
 	}
-	return contract.RenderGuide(kbs, contract.GuideOptions{Routed: routed, ReadOnly: readOnly, CrossLinks: len(kbs) >= 2, Relations: anyDeclaresRelations(ctx, served), Procedures: procedureLines(s.guideBundle), Feedback: string(s.feedbackDestination().Mode())})
+	return contract.RenderGuide(kbs, contract.GuideOptions{Routed: routed, ReadOnly: readOnly, CrossLinks: len(names) >= 2, More: more, Relations: anyDeclaresRelations(ctx, served), Procedures: procedureLines(s.guideBundle), Feedback: string(s.feedbackDestination().Mode())})
 }
 
 // entryInstructions is what a provisioned connection receives first

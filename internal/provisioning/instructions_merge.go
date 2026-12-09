@@ -5,10 +5,17 @@ import (
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/configurator"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
 // InstructionsSection is one KB's region of the instructions block.
-type InstructionsSection struct{ Name, Text string }
+type InstructionsSection struct {
+	Name, Text string
+	// Held is a held KB's region, carried from the block on disk: the cap of
+	// the block never cuts it (it would be missing at the next sync and its lock
+	// entry dropped), and it counts toward neither the cap nor the "N more".
+	Held bool
+}
 
 // InstructionsParts is an instructions block before it is rendered: what one
 // provider's Apply builds, and what several providers sharing one file are
@@ -34,9 +41,24 @@ type InstructionsParts struct {
 // Render is the block body: sections, shared section, import first, paths, then
 // the per-client text.
 func (p InstructionsParts) Render() string {
-	texts := make([]string, 0, len(p.Sections))
+	texts := make([]string, 0, len(p.Sections)+1)
+	// The block names the first MaxGuideKBs KBs in its own order (ancestors
+	// before their descendants, as OrderSections decided) and one sentence for
+	// the rest: a KB left out is still bound. Held regions are always kept and
+	// never counted. With MaxGuideKBs sections or fewer nothing is cut.
+	named, more := 0, 0
 	for _, s := range p.Sections {
+		if !s.Held {
+			if named >= contract.MaxGuideKBs {
+				more++
+				continue
+			}
+			named++
+		}
 		texts = append(texts, s.Text)
+	}
+	if more > 0 {
+		texts = append(texts, strings.TrimRight(contract.MoreKBsSentence(more), "\n"))
 	}
 	body := strings.Join(texts, "\n\n")
 	if p.Shared != "" {

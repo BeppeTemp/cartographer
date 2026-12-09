@@ -578,3 +578,33 @@ func TestFeedbackBulletVariants(t *testing.T) {
 		}
 	}
 }
+
+// AC-compact-agent-start-8, AC-compact-agent-start-9: the block of 300 KBs
+// lists 50 and one sentence for the rest, is at most 512 bytes larger than the
+// block of 50 (the KB names differ by a digit, the sections are the same
+// length), a second apply leaves the file alone, and the KBs past the cap stay
+// managed (bound), only their text is left out. A block of 50 or fewer is
+// untouched by the cap: the goldens of the neighbouring tests pin its bytes.
+func TestBlock_CapsTheKBsAtFifty(t *testing.T) {
+	_, at50 := applyBlock(t, sharedKBs(t, contract.MaxGuideKBs, nil), t.TempDir(), provisioning.Lock{})
+	m := sharedKBs(t, 300, nil)
+	base := t.TempDir()
+	res, at300 := applyBlock(t, m, base, provisioning.Lock{})
+	if got := strings.Count(at300, ":begin -->\n"); got != contract.MaxGuideKBs {
+		t.Errorf("the block lists %d KB sections, want %d", got, contract.MaxGuideKBs)
+	}
+	if strings.Count(at300, "250 more KBs") != 1 || strings.Contains(at50, "more KBs") {
+		t.Errorf("one sentence with the count, and only past the cap:\n%s", at300)
+	}
+	t.Logf("block at 50: %d bytes, at 300: %d bytes", len(at50), len(at300))
+	if len(at300) > len(at50)+512 || len(at300) > 24*1024 {
+		t.Errorf("the block at 300 KBs is %d bytes against %d at 50", len(at300), len(at50))
+	}
+	if n := len(res.NewLock.Managed); n < 300 {
+		t.Errorf("%d managed entries: a KB past the cap must stay bound (300 expected)", n)
+	}
+	res2, again := applyBlock(t, m, base, res.NewLock)
+	if again != at300 || len(res2.Written) != 0 {
+		t.Errorf("a second apply must leave the block alone (written %d)", len(res2.Written))
+	}
+}
