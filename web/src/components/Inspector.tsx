@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fetchAssetImage } from "../api/client";
+import { ApiError, fetchAssetImage } from "../api/client";
 import type { Concept, CrossEdge, LintFinding } from "../api/types";
 import { withoutRedundantLinksSection } from "../lib/linksection";
 import { collectionVar } from "../lib/palette";
@@ -116,6 +116,7 @@ export function Inspector({
   }
 
   const panelsRendered = !loading && !error && !!concept;
+  const isMissing = error instanceof ApiError && error.isNotFound;
 
   return (
     <aside className="inspector" aria-label={`Inspector for ${conceptId}`}>
@@ -144,6 +145,9 @@ export function Inspector({
             // naming one before that points at nothing (axe aria-valid-attr-value).
             aria-controls={panelsRendered ? `panel-${name}` : undefined}
             className="inspector__tab"
+            // A concept that does not exist has no content, links, metadata or
+            // history to show; a failed load (a 500) may be retried.
+            disabled={!loading && isMissing}
             onClick={() => setTab(name)}
           >
             {name === "content" ? "Content" : name === "links" ? "Links" : name === "meta" ? "Metadata" : "History"}

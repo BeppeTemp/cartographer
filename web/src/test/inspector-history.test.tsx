@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../api/client";
 import type { Concept } from "../api/types";
 import { Inspector } from "../components/Inspector";
 import { json, stubApi } from "./fixtures";
@@ -83,5 +84,45 @@ describe("the Inspector History tab", () => {
     expect(await screen.findByText("diagram.png")).toBeInTheDocument();
     expect(screen.getByText("2.0 KB")).toBeInTheDocument();
     expect(screen.getByText("png")).toBeInTheDocument();
+  });
+});
+
+describe("the Inspector of a missing concept", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("disables its tabs", () => {
+    vi.stubGlobal("fetch", stubApi());
+    render(
+      <Inspector
+        kb="kb-a"
+        conceptId="infra/gone"
+        concept={null}
+        error={new ApiError(404, "not_found", "no such concept")}
+        loading={false}
+        findings={[]}
+        onNavigate={() => {}}
+        onPreview={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    for (const tab of screen.getAllByRole("tab")) expect(tab).toBeDisabled();
+  });
+
+  it("keeps its tabs enabled when the load failed with a 500", () => {
+    vi.stubGlobal("fetch", stubApi());
+    render(
+      <Inspector
+        kb="kb-a"
+        conceptId="infra/web"
+        concept={null}
+        error={new ApiError(500, "internal", "boom")}
+        loading={false}
+        findings={[]}
+        onNavigate={() => {}}
+        onPreview={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    for (const tab of screen.getAllByRole("tab")) expect(tab).toBeEnabled();
   });
 });
