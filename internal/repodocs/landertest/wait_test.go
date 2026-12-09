@@ -1,0 +1,133 @@
+package landertest
+
+import (
+	"bufio"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// startWait runs `land.sh --wait <slug>` in the background and returns once it has said it follows
+// the queued change (so the test then moves the queue), with a function that returns its output and
+// exit code once it exits.
+func (e *landEnv) startWait(slug string) func() (string, int) {
+	e.t.Helper()
+	cmd := exec.Command("bash", filepath.Join(e.work, "scripts", "land.sh"), "--wait", slug)
+	cmd.Dir, cmd.Env = e.work, append(append([]string{}, e.env...), "LAND_POLL=1")
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	cmd.Stderr = cmd.Stdout
+	if err := cmd.Start(); err != nil {
+		e.t.Fatal(err)
+	}
+	sc := bufio.NewScanner(pipe)
+	var out []string
+	started := false
+	for sc.Scan() {
+		out = append(out, sc.Text())
+		if strings.Contains(sc.Text(), "waiting for "+slug) {
+			started = true
+			break
+		}
+	}
+	if !started {
+		_ = cmd.Wait()
+		e.t.Fatalf("--wait did not start following %s:\n%s", slug, strings.Join(out, "\n"))
+	}
+	return func() (string, int) {
+		for sc.Scan() {
+			out = append(out, sc.Text())
+		}
+		err := cmd.Wait()
+		rc := 0
+		if ee, ok := err.(*exec.ExitError); ok {
+			rc = ee.ExitCode()
+		} else if err != nil {
+			e.t.Fatal(err)
+		}
+		return strings.Join(out, "\n") + "\n", rc
+	}
+}
+
+// #2629: `land.sh --wait <slug>` exits 0 when the change landed and 1 with the reason of
+// failed/<slug> when it was rejected, so a coordinator that runs it in the background learns of a
+// rejection at once instead of when it reappears in a train.
+func TestLanderWaitReportsTheEndOfAQueuedChange(t *testing.T) {
+	t.Run("landed", func(t *testing.T) {
+		e := newLandEnv(t)
+		e.queue("x", "fix(kb): x\n\nLander-Tip: 1111111111111111111111111111111111111111\n", nowDate(), map[string]string{"x.txt": "x\n"})
+		wait := e.startWait("x")
+		if out, ok := e.land(); !ok {
+			t.Fatalf("land failed\n%s", out)
+		}
+		if out, rc := wait(); rc != 0 || !strings.Contains(out, "x landed") {
+			t.Errorf("--wait exits %d, want 0 and `x landed`:\n%s", rc, out)
+		}
+	})
+	t.Run("rejected", func(t *testing.T) {
+		e := newLandEnv(t)
+		e.queue("x", "fix(kb): x\n", nowDate(), map[string]string{"x.txt": "x\n"})
+		wait := e.startWait("x")
+		x := e.upGit("rev-parse", "ready/x")
+		rej := e.upGit("commit-tree", x+"^{tree}", "-p", x, "-m", "lander: it conflicts with main in x.txt")
+		e.upGit("update-ref", "refs/heads/failed/x", rej)
+		e.upGit("update-ref", "-d", "refs/heads/ready/x")
+		out, rc := wait()
+		if rc != 1 || !strings.Contains(out, "x rejected: it conflicts with main in x.txt") {
+			t.Errorf("--wait exits %d, want 1 with the reason:\n%s", rc, out)
+		}
+	})
+	t.Run("a stale failed ref is ignored while the slug is queued again", func(t *testing.T) {
+		e := newLandEnv(t)
+		e.queue("x", "fix(kb): x\n\nLander-Tip: 2222222222222222222222222222222222222222\n", nowDate(), map[string]string{"x.txt": "x\n"})
+		x := e.upGit("rev-parse", "ready/x")
+		e.upGit("update-ref", "refs/heads/failed/x", e.upGit("commit-tree", x+"^{tree}", "-p", x, "-m", "lander: old reason"))
+		wait := e.startWait("x")
+		if out, ok := e.land(); !ok {
+			t.Fatalf("land failed\n%s", out)
+		}
+		if out, rc := wait(); rc != 0 || strings.Contains(out, "old reason") {
+			t.Errorf("--wait exits %d, want 0 and no stale reason:\n%s", rc, out)
+		}
+	})
+	t.Run("the entry vanishes", func(t *testing.T) {
+		e := newLandEnv(t)
+		e.queue("x", "fix(kb): x\n", nowDate(), map[string]string{"x.txt": "x\n"})
+		wait := e.startWait("x")
+		e.upGit("update-ref", "-d", "refs/heads/ready/x")
+		if out, rc := wait(); rc != 1 || !strings.Contains(out, "neither queued, nor rejected, nor on main") {
+			t.Errorf("--wait exits %d, want 1 and the vanished entry named:\n%s", rc, out)
+		}
+	})
+	t.Run("usage", func(t *testing.T) {
+		e := newLandEnv(t)
+		for _, args := range [][]string{{"--wait"}, {"--wait", "Bad_Slug"}, {"--wait", "x", "--gate", "host"}, {"--wait", "x", "--status"}} {
+			if out, rc := e.landArgs(args); rc != 2 || !strings.Contains(out, "usage:") {
+				t.Errorf("%v exits %d, want usage and 2:\n%s", args, rc, out)
+			}
+		}
+	})
+}
+
+// #2629: a lone landable unit is gated alone whatever its pre-check says, so it no longer waits for a
+// green one: a running or a red pre-check closes the window at once, a check in flight still keeps it.
+func TestLanderComposesALoneUnitWithoutAGreenPrecheck(t *testing.T) {
+	for _, env := range []string{"FAKE_PRECHECK_RUNNING=", "FAKE_PRECHECK_RED="} {
+		t.Run(strings.TrimSuffix(env, "="), func(t *testing.T) {
+			e := newLandEnv(t)
+			e.queue("x", "fix(kb): x\n", nowDate(), map[string]string{"x.txt": "x\n"})
+			start := time.Now()
+			out, ok := e.land("LAND_WINDOW=600", "LAND_POLL=1", env+e.upGit("rev-parse", "ready/x"))
+			if !ok || strings.Contains(out, "collecting:") || strings.Join(e.mainSubjects(), "|") != "fix(kb): x" {
+				t.Errorf("composed at once (ok=%v):\n%s", ok, out)
+			}
+			if d := time.Since(start); d > 60*time.Second {
+				t.Errorf("waited %v", d)
+			}
+		})
+	}
+}

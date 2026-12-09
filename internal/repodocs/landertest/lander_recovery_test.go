@@ -229,7 +229,8 @@ func TestLanderLandsItsLeftoverTrainOnTheRunOfItsTree(t *testing.T) {
 
 // #2438: the collection window closes at once for the only queued unit when its pre-check is
 // green and no check/* run is in flight; a check in flight, or a pre-check still running, keeps
-// it open (TestLanderWaitsForCompanyBeforeComposing has the company arriving).
+// it open (TestLanderWaitsForCompanyBeforeComposing has the company arriving); a pre-check that still
+// runs or is red does not (TestLanderComposesALoneUnitWithoutAGreenPrecheck, #2629).
 func TestLanderClosesTheWindowForALoneGreenChange(t *testing.T) {
 	e := newLandEnv(t)
 	e.queue("x", "fix(kb): x\n", nowDate(), map[string]string{"x.txt": "x\n"})
@@ -244,9 +245,8 @@ func TestLanderClosesTheWindowForALoneGreenChange(t *testing.T) {
 		t.Errorf("alone and green, no check in flight: composed at once (ok=%v)\n%s", ok, out)
 	}
 	for name, extra := range map[string]string{
-		"a check in flight":  `FAKE_CHECKS=[{"status":"completed"},{"status":"in_progress"}]`,
-		"its pre-check runs": "FAKE_PRECHECK_RUNNING=",
-		"the checks unread":  "FAKE_CHECKS=not json",
+		"a check in flight": `FAKE_CHECKS=[{"status":"completed"},{"status":"in_progress"}]`,
+		"the checks unread": "FAKE_CHECKS=not json",
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newLandEnv(t)

@@ -7,6 +7,10 @@
 #                      one, the window's closing time), the open train PR, the rejected changes and a
 #                      running lander's gate
 #   land.sh --dry-run  compose the next train and print it: nothing gated, pushed or opened
+#   land.sh --wait <slug>  wait for one queued change to leave the queue, and say how (run it in the
+#                      background): exit 0 once it landed on main, 1 with the reason on `failed/<slug>`
+#                      when it was rejected (or the queue entry vanished); it starts no lander and
+#                      reads origin only, every LAND_POLL seconds
 #   --gate hosted|host with any of them but --status: where the train gate runs, hosted (the
 #                      default: ci.yml on GitHub) or host (the build host, `make land GATE=host`)
 #
@@ -78,8 +82,8 @@
 # time) less than LAND_WINDOW (900 s) ago and none carries `Lander-Now: yes` (`make ready NOW=1`):
 # it logs `collecting: ...` once, sleeps LAND_POLL and looks again, so a change queued meanwhile
 # lands in the same train. LAND_WINDOW=0 turns it off; a dry run never waits. It closes at once
-# for the only landable unit when the pre-check of each of its tips succeeded and no
-# hosted-check.yml run is in flight (window_close).
+# for the only landable unit, whatever its pre-check says, when no hosted-check.yml run is in
+# flight (window_close).
 #
 # Each queued change has a hosted pre-check (.github/workflows/ready-check.yml, run on the
 # push of its ready/ ref, D1877): the Windows tests of the packages it can
@@ -251,11 +255,15 @@ net() {
 # profile, or inherited from the session that queued the first change (scripts/ready.sh starts
 # the lander from there), put every lander on the build host without anyone choosing it that day
 # (D2293). The lander sets SIGNOFF_GATE itself, below.
-usage() { echo "usage: land.sh [--daemon | --dry-run] [--gate hosted|host] | land.sh --status" >&2; exit 2; }
-action= gate_mode=hosted gate_given=false
+usage() { echo "usage: land.sh [--daemon | --dry-run] [--gate hosted|host] | land.sh --status | land.sh --wait <slug>" >&2; exit 2; }
+action= gate_mode=hosted gate_given=false wait_slug=
 while [ $# -gt 0 ]; do
   case "$1" in
     --daemon | --status | --dry-run) [ -z "$action" ] || usage; action=$1 ;;
+    --wait)
+      [ -z "$action" ] && [ $# -ge 2 ] && [[ "$2" =~ ^[a-z0-9][a-z0-9-]*$ ]] || usage
+      action=$1 wait_slug=$2
+      shift ;;
     --gate)
       [ $# -ge 2 ] && ! $gate_given || usage
       case "$2" in hosted | host) gate_mode=$2 gate_given=true ;; *) usage ;; esac
@@ -264,7 +272,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ "$action" != --status ] || ! $gate_given || usage
+[ "$action" != --status ] && [ "$action" != --wait ] || ! $gate_given || usage
 
 common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)
 main_repo=${common%/.git}
@@ -394,7 +402,7 @@ run_main() {
 # script's): then this one only says so (--daemon, a foreground lander). A --dry-run takes no
 # lock and resets nothing: it runs the scripts beside it.
 starting() { echo "land: a lander already runs here (starting, pid $(lock_pid))"; exit 0; }
-if [ "$action" != --status ] && [ "$action" != --dry-run ] && [ -z "${LAND_SELF:-}" ] &&
+if [ "$action" != --status ] && [ "$action" != --wait ] && [ "$action" != --dry-run ] && [ -z "${LAND_SELF:-}" ] &&
   ! [ "$here/land.sh" -ef "$src/scripts/land.sh" ]; then
   net "fetch origin" g fetch -q --no-tags origin main || die "cannot fetch origin"
   take_src_lock || starting
@@ -463,7 +471,7 @@ dry=false
 [ "$action" != --dry-run ] || dry=true
 
 # One lander per machine and repository (--status reads, and starts nothing).
-if ! $dry && [ "$action" != --status ]; then
+if ! $dry && [ "$action" != --status ] && [ "$action" != --wait ]; then
   if running && [ "$(cat "$state/pid")" != $$ ]; then already_running; exit 0; fi
   # The pid is already this one's when this lander ran main's new scripts between two trains.
   again=false
@@ -497,7 +505,7 @@ if ! $dry && [ "$action" != --status ]; then
   [ -n "$perm" ] || die "GitHub did not answer the permission read of $repo: try again"
   case "$perm" in ADMIN | MAINTAIN | WRITE) ;; *) die "permission on $repo is $perm: only a maintainer lands" ;; esac
 fi
-if [ "$action" = --status ]; then
+if [ "$action" = --status ] || [ "$action" = --wait ]; then
   :
 elif [ "$gate_mode" = hosted ]; then
   hosted_jobs=$("$here/signoff.sh" --hosted-jobs 2>/dev/null) || hosted_jobs=
@@ -506,7 +514,7 @@ elif [ "$gate_mode" = hosted ]; then
 else
   log "gate: host, the build host"
 fi
-if [ "$action" != --status ] && [ "$env_gate" = host ] && ! $gate_given; then
+if [ "$action" != --status ] && [ "$action" != --wait ] && [ "$env_gate" = host ] && ! $gate_given; then
   log "the environment asks for the build host, the lander gates hosted: pass --gate host to use it"
 fi
 
@@ -636,9 +644,10 @@ checks_in_flight() {
 # the epoch at which the collection window closes, nothing when it is closed or off (LAND_WINDOW=0).
 # It is open while fewer than LAND_WINDOW_MIN changes have a green verdict, the oldest landable change
 # was queued less than LAND_WINDOW seconds ago and none carries `Lander-Now: yes`. <alone> says the
-# queue holds one landable unit and the pre-check of each of its tips succeeded: the window then closes
-# at once unless a check/* run is in flight (no company is coming: four idle quarters of an hour in
-# one day, #2438); a count that cannot be read keeps it open.
+# queue holds one landable unit, whatever the verdict of its tips (a lone unit is gated alone either
+# way: a red one alone, a running or green one as the train): the window then closes at once unless a
+# check/* run is in flight (no company is coming: four idle quarters of an hour in one day, #2438);
+# a count that cannot be read keeps it open.
 window_close() {
   if [ "$window" -gt 0 ] && [ -z "$3" ] && [ "$2" -lt "$wmin" ] && [ $(($(date +%s) - $1)) -lt "$window" ]; then
     if [ -n "${4:-}" ] && [ "$(checks_in_flight)" = 0 ]; then return 0; fi
@@ -704,7 +713,7 @@ unit_name() {
 # WIN_QUEUED and WIN_GREEN (the landable and the green changes) and WIN_CLOSE (an epoch).
 compose() {
   local q freeze=false failed n c i j p size order done_ found tip state v pv total ok_units= red_unit= u=0 lines rid ct
-  local win_n=0 win_ok=0 win_old= win_now= greens=0 green alone=
+  local win_n=0 win_ok=0 win_old= win_now= alone=
   q=$(queue)
   TRAIN=
   U_SIZE=() U_FIRST=() U_TIP=() U_LINES=() U_RID=()
@@ -749,7 +758,7 @@ compose() {
       continue
     fi
     # Its tips (no member follows them) decide its verdict; the last of them is its tip.
-    v=ok tip= rid=- green=1
+    v=ok tip= rid=-
     for ((i = 0; i < n; i++)); do
       [ "${N_COMP[i]}" = "$c" ] || continue
       ct=$(g log -1 --format=%ct "${N_SHA[i]}")
@@ -758,13 +767,11 @@ compose() {
       for ((j = 0; j < n; j++)); do [ "${N_PRED[j]}" != "$i" ] || continue 2; done
       tip="${N_SLUG[i]} ${N_SHA[i]}"
       pv=$(precheck "${N_SHA[i]}")
-      [ "${pv##* }" = success ] || green=0
       case "$v:${pv%% *}" in
         *:red) v=red rid=$(cut -d' ' -f2 <<<"$pv") ;;
         ok:wait) v=wait ;;
       esac
     done
-    greens=$((greens + green))
     win_n=$((win_n + size))
     [ "$v" != ok ] || win_ok=$((win_ok + size))
     U_SIZE[u]=$size U_FIRST[u]=${order%% *} U_TIP[u]=$tip U_LINES[u]=$order U_RID[u]=$rid
@@ -776,7 +783,7 @@ compose() {
   done
   # The window: a train waits a little for company (not in a dry run, which composes at once).
   if ! $dry && [ "$u" -gt 0 ]; then
-    if [ "$u" = 1 ] && [ "$greens" = 1 ]; then alone=yes; fi
+    if [ "$u" = 1 ]; then alone=yes; fi
     WIN_CLOSE=$(window_close "$win_old" "$win_ok" "$win_now" "$alone")
     if [ -n "$WIN_CLOSE" ]; then
       WINDOW_OPEN=true WIN_QUEUED=$win_n WIN_GREEN=$win_ok
@@ -1469,7 +1476,7 @@ adopt_train() {
 # closes. A read that fails says `unknown`; nothing here fails.
 show_queue() {
   local q failed freeze=false n c i j size state v pv st rid rank best best_rank first extra a ct
-  local win_n=0 win_ok=0 win_old= win_now= close units=0 greens=0 alone=
+  local win_n=0 win_ok=0 win_old= win_now= close units=0 alone=
   q=$(queue)
   [ -n "$q" ] || return 0
   freeze_read
@@ -1508,7 +1515,6 @@ show_queue() {
       win_n=$((win_n + size))
       [ "$v" != ok ] || win_ok=$((win_ok + size))
       units=$((units + 1))
-      [ "$best" != ok ] || greens=$((greens + 1))
     fi
     for ((i = 0; i < n; i++)); do
       [ "${N_COMP[i]}" = "$c" ] && [ "${N_REJ[i]}" = 0 ] || continue
@@ -1522,7 +1528,7 @@ show_queue() {
     done
   done
   if [ -n "$win_old" ]; then
-    if [ "$units" = 1 ] && [ "$greens" = 1 ]; then alone=yes; fi
+    if [ "$units" = 1 ]; then alone=yes; fi
     close=$(window_close "$win_old" "$win_ok" "$win_now" "$alone")
     if [ -n "$close" ]; then echo "  collecting until $(utc_of "$close") UTC or $wmin green ($win_n queued, $win_ok green)"; fi
   fi
@@ -1546,6 +1552,45 @@ check_stale() {
   st=$(stale_scripts)
   [ -z "$st" ] || die "the lander runs scripts older than origin/main ($st): run it from an up-to-date tree (LAND_ALLOW_STALE=1 to run anyway)"
 }
+
+# wait_for <slug>: follows one change through the queue and exits: 0 once a commit on main carries its
+# Lander-Slug and the Lander-Tip of the queued commit it last saw, 1 with the reason of
+# `failed/<slug>` when it was rejected (the lander moves it there), or when ready/<slug> is gone and
+# nothing landed it. A failed/ ref counts only while ready/<slug> is not queued again. It never
+# starts a lander and never writes to origin; a read of origin that keeps failing is exit 1.
+wait_for() {
+  local slug=$1 sha= tip= cur f why gone=0
+  while :; do
+    net "fetch origin" fetch || { echo "land: cannot fetch origin: $slug is still $([ -n "$sha" ] && echo queued || echo unknown)"; exit 1; }
+    cur=$(g rev-parse -q --verify "refs/remotes/origin/ready/$slug" 2>/dev/null || true)
+    if [ -n "$cur" ]; then
+      if [ "$cur" != "$sha" ]; then
+        sha=$cur tip=$(trailer Lander-Tip "$cur")
+        echo "land: waiting for $slug (queued as ${sha:0:12})"
+      fi
+      if landed_on_main "$slug" "$cur"; then echo "land: $slug landed"; exit 0; fi
+      gone=0
+    else
+      f=$(g rev-parse -q --verify "refs/remotes/origin/failed/$slug" 2>/dev/null || true)
+      if [ -n "$f" ]; then
+        why=$(g log -1 --format=%s "$f")
+        echo "land: $slug rejected: ${why#lander: }"
+        exit 1
+      fi
+      if [ -n "$sha" ] && landed_on_main "$slug" "$sha"; then echo "land: $slug landed"; exit 0; fi
+      # Its entry is deleted after the merge, and the fetch just made read both: a second look
+      # settles a read of main that was one poll behind before it says the change vanished.
+      if [ "$gone" = 1 ]; then
+        echo "land: $slug is neither queued, nor rejected, nor on main${sha:+ (it was queued as $sha${tip:+, tip $tip})}"
+        exit 1
+      fi
+      gone=1
+    fi
+    sleep "$poll"
+  done
+}
+
+[ "$action" != --wait ] || wait_for "$wait_slug"
 
 if [ "$action" = --status ]; then
   fetch || true

@@ -213,7 +213,7 @@ Maintainer mode only.
    changes in the release freeze (D1384), and gates the train once. A chain lands whole,
    in one train: a held or frozen change holds all of it.
 3. Follow it with `make land-status` when the user asks, never in a loop: the lander runs
-   in the background and its log is in its state directory.
+   in the background and its log is in its state directory. To learn the outcome without polling, run `scripts/land.sh --wait <slug>` in the background: it exits 0 when the change landed and 1 printing the reason of `failed/<slug>` when it was rejected.
 4. A change the lander rejects is on `failed/<slug>`: `git log -1 origin/failed/<slug>` says
    why (a conflict with `main`, a red gate the bisection pinned on it, a decision cited but
    not added). Rebase the branch on `origin/main` in its worktree, fix (through the

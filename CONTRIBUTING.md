@@ -326,7 +326,7 @@ nothing about the DCO.
     and a red one is gated alone (D2414). The lander builds the bundle again for every picked
     commit that touches `web/`, and `make web` refuses untracked files under `web/`. The lander waits up to
     15 minutes (or for 4 green changes) before composing so that changes queued meanwhile share a train
-    (`make ready NOW=1` skips the wait, as does a lone green change while no `make check-hosted` runs). `make land-status` shows the queue by unit with each pre-check
+    (`make ready NOW=1` skips the wait, as does a lone change while no `make check-hosted` runs). `make land-status` shows the queue by unit with each pre-check
     verdict and a red one's failed jobs; `make requeue SLUG=<slug>` rebuilds a queued or rejected change and the ones after it on the current `main`, keeping messages and queue places, in one atomic push (`FIRST=1`: first in the queue); `make land` runs the lander in the foreground (`DRY=1` prints the next train).
     Queued changes have no cap: a train holds at most 8 changes, and a longer chain is gated alone. On macOS the
     lander keeps the machine from idle sleep while it runs (`caffeinate -i`); a closed lid still stops it.
