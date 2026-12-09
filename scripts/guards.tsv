@@ -3,7 +3,7 @@
 #   <package>	<test names, comma-separated, exact>
 # A row runs when its package is among the ones the change affects (scripts/affected-pkgs.sh).
 # TestGuardsListNamesExistingTests fails when a listed test does not exist.
-./internal/repodocs	TestDocSizeCaps,TestUnavoidableChecksSayWhy,TestGitTestPackagesQuietGit
+./internal/repodocs	TestDocSizeCaps,TestUnavoidableChecksSayWhy,TestGitTestPackagesQuietGit,TestWindowsInstallStepChecksEachGoBuild
 ./internal/docskb	TestEvalCoverage
 ./internal/mcpserver	TestOpenAPI_CommittedCopyIsCurrent,TestEntryTools_SchemaSizeCap
 ./internal/provisioning	TestSourceSitesAreClassified
