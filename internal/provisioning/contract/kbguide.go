@@ -41,6 +41,22 @@ func archivesSentence(archives []string, noneVisible bool) string {
 	return fmt.Sprintf(" Maps: %s.\n\n", strings.Join(names, ", "))
 }
 
+// MaxGuideKBs is how many KBs the operating guide and the managed block name:
+// the first MaxGuideKBs by name, then one sentence for the rest (D2685).
+// Fixed, not a setting: the agent's start must not grow with the number of
+// mounted KBs. With this many KBs or fewer both texts are byte-identical to the
+// ones without a cap.
+const MaxGuideKBs = 50
+
+// MoreKBsSentence is the one sentence that stands for the KBs past MaxGuideKBs
+// (n > 0), shared by the guide and the managed block. It names no KB and says
+// how to reach them: `kb_guide` with `kb` returns one KB's whole guide, and a
+// routed call that names no `kb` is refused with every name it serves. It ends
+// the paragraph (blank line included) like a KB's routing paragraph does.
+func MoreKBsSentence(n int) string {
+	return fmt.Sprintf("%d more KBs are mounted and not listed here: `kb_guide` with `kb: <name>` returns one KB's whole guide, and a tool called without `kb` is refused with the names of all the KBs it serves.\n\n", n)
+}
+
 // maxSkillNames caps the skill catalog of one KB's brief section (D1182):
 // without a cap one skill-rich KB defeats the budget of the block.
 const maxSkillNames = 40
@@ -258,6 +274,10 @@ type GuideOptions struct {
 	// says where to read the relations. Like CrossLinks, initialize and kb_guide
 	// must agree on it, so the caller decides it from the served KBs.
 	Relations bool
+	// More is the number of readable KBs past MaxGuideKBs that kbs does not
+	// carry (the caller counts them without reading them): one sentence follows
+	// the last KB's paragraph. Zero: the output is the one without a cap.
+	More int
 }
 
 // ProcedureLine is one served procedure in the guide's list (#1316).
@@ -294,6 +314,9 @@ func RenderGuide(kbs []GuideKB, opts GuideOptions) string {
 			sb.WriteString(coldStartSection())
 		}
 		allOptOut = allOptOut && k.SkipPreamble
+	}
+	if opts.More > 0 {
+		sb.WriteString(MoreKBsSentence(opts.More))
 	}
 	if !allOptOut {
 		sb.WriteString(GuideOperational(opts.ReadOnly, opts.Procedures, opts.Feedback))

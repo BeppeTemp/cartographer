@@ -2842,10 +2842,10 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 		secs := make([]InstructionsSection, 0, len(signed)+len(heldSecs))
 		for _, a := range signed {
 			content := strings.TrimRight(string(expandedContent[a.Name]), "\n")
-			secs = append(secs, InstructionsSection{a.Name, wrapKBSection(a.Name, content)})
+			secs = append(secs, InstructionsSection{Name: a.Name, Text: wrapKBSection(a.Name, content)})
 		}
 		for _, name := range sortedHeldNames(heldSecs) {
-			secs = append(secs, InstructionsSection{name, heldSecs[name]})
+			secs = append(secs, InstructionsSection{Name: name, Text: heldSecs[name], Held: true})
 		}
 		sort.SliceStable(secs, func(i, j int) bool { return kbBefore(rank, secs[i].Name, secs[j].Name) })
 		parts = &InstructionsParts{Provider: opts.Provider, Sections: OrderSections(secs, opts.Ancestors), Ancestors: opts.Ancestors, Import: wantImport, Paths: pathsSection, Env: envSection, CLI: cliSentence,

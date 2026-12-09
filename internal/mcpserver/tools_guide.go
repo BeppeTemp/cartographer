@@ -105,7 +105,7 @@ func renderKBGuide(ctx requestContext, k *kb.KB, bundle fs.FS, feedbackMode feed
 	if g, ok := GuideKB(ctx, k, name); ok {
 		// A connection that was sent the guide in `initialize` is told so; the
 		// text stays whole for every kind (the D1100 fallback, #1316).
-		if !isProvisioned(ctx) {
+		if !isProvisioned(ctx) && sentInInitialize(ctx, k, name) {
 			sb.WriteString("This is the text already sent in the `initialize` instructions.\n\n")
 		}
 		sb.WriteString(contract.RenderGuide([]contract.GuideKB{g}, contract.GuideOptions{
@@ -127,6 +127,39 @@ func renderKBGuide(ctx requestContext, k *kb.KB, bundle fs.FS, feedbackMode feed
 		}
 	}
 	return sb.String()
+}
+
+// sentInInitialize reports whether the guide of `initialize` carried this KB:
+// the first contract.MaxGuideKBs readable KBs of the routed set in name order
+// (connectionGuide's rule); a KB past them was not sent and its guide says
+// nothing of it. A connection with no routed set serves one KB: always sent.
+func sentInInitialize(ctx context.Context, k *kb.KB, name string) bool {
+	set := routedSetFrom(ctx)
+	if len(set) == 0 {
+		return true
+	}
+	// The rendered set as connectionGuide builds it: a name the mounts no
+	// longer resolve is skipped there, so it does not take a place here.
+	m := k.Mounts()
+	var readable []string
+	for _, n := range set {
+		if !auth.PrincipalFromContext(ctx).Policy.HasKBAccess(n, false) {
+			continue
+		}
+		if m != nil {
+			if _, ok := m.Lookup(n); !ok && n != name {
+				continue
+			}
+		}
+		readable = append(readable, n)
+	}
+	sort.Strings(readable)
+	for i, n := range readable {
+		if n == name {
+			return i < contract.MaxGuideKBs
+		}
+	}
+	return false
 }
 
 // kbSkillLines lists the KB's own skills by directory name, sorted, leaving

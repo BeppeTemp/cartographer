@@ -876,8 +876,10 @@ func splitKBArgument(args json.RawMessage) (string, json.RawMessage, error) {
 }
 
 // routedKBDescription is the description of the `kb` property: fixed, free of
-// any KB name, pointing at the KB list the connection already has (D1183).
-const routedKBDescription = "Target KB: a name from the KB list in your instructions."
+// any KB name, pointing at the KB list the connection already has (D1183) and,
+// for the KBs past the cap of that list, at the route that names them
+// (D2685; a test pins that this route exists).
+const routedKBDescription = "Target KB: a name from the KB list in your instructions; for others, call `kb_guide` or any tool without `kb` to be told the names."
 
 // withKBProperty shapes the `kb` property of one tool's input schema for a
 // connection's KB set (D288, D1183): with two or more KBs it is a required

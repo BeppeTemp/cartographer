@@ -1,6 +1,7 @@
 ---
 topic: transport-auth
 amends: D288
+amended_by: D2685
 ---
 
 # D1183 — The routed `kb` argument is a required string, not an enum

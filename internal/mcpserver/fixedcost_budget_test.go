@@ -102,15 +102,18 @@ var fixedCostToolsListBudget = map[string]map[int]int{
 	// 9 KBs 36609.
 	// 33000 since D-new-lineage-search: search gains the `lineage` argument
 	// and one clause of description (83 bytes over the 32 KiB it replaces).
-	"agent": {1: 33000, 9: 40000},
+	// The 9-KB cells grew with the sentence of the `kb` description that points
+	// at the KBs past the cap of the guide (D-new-compact-agent-start, +77 bytes
+	// per tool): agent 41985, access=read 18551, access=read-min 6899.
+	"agent": {1: 33000, 9: 42500},
 	// Measured on v0.27.0 (#1206): 1 KB 13065 bytes, 9 KBs 15895.
-	"access=read": {1: 14300, 9: 17400},
+	"access=read": {1: 14300, 9: 19500},
 	// Measured on v0.27.0 (#1206): 1 KB 5027 bytes, 9 KBs 6001. The 1-KB cell
 	// keeps the read-min budget of TestRoutedReadMin_Golden (D1184, 5100 on the wire, measured
 	// 4871); testdata/tools_list_read_min.json still pins the content.
 	// 1-KB cell 5250 since D-new-lineage-search (the `lineage` argument of
 	// search, 5159 bytes).
-	"access=read-min": {1: 5250, 9: 6600},
+	"access=read-min": {1: 5250, 9: 7300},
 }
 
 // fixedCostToolsListGrowthBudget bounds the tools/list growth from 1 to 9 KBs
@@ -121,9 +124,12 @@ var fixedCostToolsListBudget = map[string]map[int]int{
 // replaces the routed overhead budget of D1183 (7000, measured 6768 on the full
 // registry before #1185).
 var fixedCostToolsListGrowthBudget = map[string]int{
-	"agent":           5650,
-	"access=read":     3100,
-	"access=read-min": 1070,
+	// Raised by D-new-compact-agent-start (the `kb` description points at the
+	// route to the KBs past the cap): measured agent 9043, access=read 4780,
+	// access=read-min 1649.
+	"agent":           9500,
+	"access=read":     5000,
+	"access=read-min": 1750,
 }
 
 var fixedCostKBNames = []string{"kb-a", "kb-b", "kb-c", "kb-d", "kb-e", "kb-f", "kb-g", "kb-h", "kb-i"}

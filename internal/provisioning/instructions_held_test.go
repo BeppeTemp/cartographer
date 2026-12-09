@@ -1,6 +1,7 @@
 package provisioning_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,4 +191,43 @@ func contains(l []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// A held KB that sorts past the cap of the block keeps its region and, with it,
+// its lock entry through two syncs: the cap never cuts a held region, and it
+// counts toward neither the 50 nor the "N more".
+func TestHeldKBPastTheCapSurvives(t *testing.T) {
+	base := t.TempDir()
+	var arts []contract.Artifact
+	for i := 0; i < contract.MaxGuideKBs; i++ {
+		arts = append(arts, instructionsArtifact(fmt.Sprintf("kb-%03d", i), "Rule.\n"))
+	}
+	held := instructionsArtifact("kb-zzz-held", "Held rule.\n")
+	first, content1 := heldApply(t, base, provisioning.Lock{}, nil, append(arts, held)...)
+	if !strings.Contains(content1, "1 more KBs") {
+		t.Fatalf("the 51st KB is not counted:\n%s", content1)
+	}
+	// Now kb-zzz-held is held: its region is on disk only if it was rendered.
+	// Render it once while it is within the cap, then hold it past the cap.
+	_, onDisk := heldApply(t, t.TempDir(), provisioning.Lock{}, nil, held)
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".claude", "CLAUDE.md"), []byte(onDisk), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantHeld := sectionOf(t, onDisk, "kb-zzz-held")
+	lock := withoutKB(first.NewLock, "kb-zzz-held")
+	r2, content2 := heldApply(t, dir, lock, []string{"kb-zzz-held"}, arts...)
+	if got := sectionOf(t, content2, "kb-zzz-held"); got != wantHeld {
+		t.Errorf("the held region changed or was cut:\n%q", got)
+	}
+	if len(r2.HeldKBsWithoutSection) != 0 || strings.Contains(content2, "more KBs") {
+		t.Errorf("a held KB past the cap was reported missing or counted: %v\n%s", r2.HeldKBsWithoutSection, content2)
+	}
+	r3, content3 := heldApply(t, dir, r2.NewLock, []string{"kb-zzz-held"}, arts...)
+	if len(r3.HeldKBsWithoutSection) != 0 || len(r3.Written) != 0 || content3 != content2 {
+		t.Errorf("the second sync lost the held region or wrote: missing %v, written %d", r3.HeldKBsWithoutSection, len(r3.Written))
+	}
 }

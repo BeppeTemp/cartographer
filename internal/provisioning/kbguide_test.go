@@ -348,3 +348,34 @@ func TestFeedbackBullet_GitHubHasARouteWithoutTheSkill(t *testing.T) {
 		t.Errorf("the github bullet gives no route without the skill: %s", got)
 	}
 }
+
+// AC-compact-agent-start-4: the guide of 300 KBs, of which the caller carries
+// the first 50 and counts the rest, is at most 512 bytes larger than the guide
+// of 50; with 50 or fewer the text is the one without a cap.
+func TestRenderGuide_CapBudget(t *testing.T) {
+	kbs := func(n int) []contract.GuideKB {
+		out := make([]contract.GuideKB, n)
+		for i := range out {
+			g := fiveArchives()
+			g.Name = fmt.Sprintf("kb-%03d", i)
+			out[i] = g
+		}
+		return out
+	}
+	opts := contract.GuideOptions{Routed: true, Procedures: guideProcs(), CrossLinks: true}
+	at50 := contract.RenderGuide(kbs(contract.MaxGuideKBs), opts)
+	opts300 := opts
+	opts300.More = 300 - contract.MaxGuideKBs
+	at300 := contract.RenderGuide(kbs(contract.MaxGuideKBs), opts300)
+	t.Logf("guide at 50: %d bytes, at 300: %d bytes", len(at50), len(at300))
+	if len(at300) > len(at50)+512 || len(at300) > 24*1024 {
+		t.Errorf("the guide at 300 KBs is %d bytes against %d at 50: over +512 bytes or 24 KiB", len(at300), len(at50))
+	}
+	if !strings.Contains(at300, "250 more KBs") || strings.Contains(at50, "more KBs") {
+		t.Error("the sentence names the count, and only when there is a rest")
+	}
+	// Below the cap nothing moves: More == 0 renders as before.
+	if one := contract.RenderGuide(kbs(3), opts); strings.Contains(one, "more KBs") {
+		t.Errorf("a guide of 3 KBs carries the sentence:\n%s", one)
+	}
+}

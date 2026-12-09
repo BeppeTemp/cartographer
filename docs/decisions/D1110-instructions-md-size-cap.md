@@ -1,5 +1,6 @@
 ---
 topic: control-plane
+amended_by: D2685
 ---
 
 # D1110 — `instructions.md` is capped at 64 KiB where it is read, and `artifact_write` refuses more
