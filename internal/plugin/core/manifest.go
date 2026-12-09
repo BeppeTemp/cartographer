@@ -117,7 +117,28 @@ type Permissions struct {
 	// reaches, besides net, the hosts the operator lists under
 	// plugins.<name>.allow_hosts in the server config: a host the tree cannot
 	// know, stated in the approved tree rather than widened by config alone.
-	OperatorHosts bool `yaml:"operator_hosts"`
+	//
+	// It is a pointer so a build without the family sees that the key is there,
+	// whatever its value, and refuses it like any unknown key.
+	OperatorHosts *bool `yaml:"operator_hosts"`
+}
+
+// OperatorHostsOn reports whether the permissions ask for operator_hosts.
+func (p *Permissions) OperatorHostsOn() bool {
+	return p != nil && p.OperatorHosts != nil && *p.OperatorHosts
+}
+
+// operatorHostsRefused reports whether operator_hosts is refused here: a build
+// without the family refuses the key with any value, a build with it only a
+// true where no script runs (scripts says one does).
+func (p *Permissions) operatorHostsRefused(scripts bool) bool {
+	if p.OperatorHosts == nil {
+		return false
+	}
+	if !ServerScriptsOn() {
+		return true
+	}
+	return *p.OperatorHosts && !scripts
 }
 
 // Files holds the path globs a plugin asks to read and to write.
@@ -344,7 +365,7 @@ func (v *validator) manifest(m *Manifest, opts Options) {
 		if len(m.Permissions.NetPrivate) > 0 {
 			v.add("permissions.net_private", "not allowed on the client side (only components.surveyor may declare it)")
 		}
-		if m.Permissions.OperatorHosts {
+		if m.Permissions.operatorHostsRefused(false) {
 			v.add("permissions.operator_hosts", "%s", operatorHostsRefusal())
 		}
 		v.permissions("permissions", m.Permissions)
@@ -434,8 +455,11 @@ func (v *validator) sidePermissions(base string, side Side, scripts bool, p *Per
 			v.add(base+"."+key, "not allowed on the %s side", side)
 		}
 	}
-	if side != SideServer || !scripts {
-		if p.OperatorHosts {
+	if side != SideServer {
+		scripts = false
+	}
+	{
+		if p.operatorHostsRefused(scripts) {
 			v.add(base+".operator_hosts", "%s", operatorHostsRefusal())
 		}
 	}

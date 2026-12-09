@@ -19,7 +19,7 @@ func TestServerScriptsPermissions(t *testing.T) {
 	if len(probs) != 0 {
 		t.Fatalf("problems: %v", probs)
 	}
-	if p := m.Components[SideServer].Permissions; p == nil || !p.OperatorHosts || p.KB != "write" {
+	if p := m.Components[SideServer].Permissions; p == nil || !p.OperatorHostsOn() || p.KB != "write" {
 		t.Errorf("server permissions not read: %+v", p)
 	}
 
@@ -86,5 +86,35 @@ func TestServerStarIsCheckedOnTheServerSide(t *testing.T) {
 	got = nil
 	if _, probs := ReadTree([]TreeFile{manifest("scripts: 1"), star}, opts); len(probs) != 0 || got != nil {
 		t.Errorf("client read: %v, check saw %v", probs, got)
+	}
+}
+
+// A build without the server scripts family refuses operator_hosts with any
+// value, false included, with the text of any unknown key (#2670); the same
+// key with the family on says false is fine.
+func TestOperatorHostsIsUnknownWithoutTheFamily(t *testing.T) {
+	cases := map[string]string{
+		"server true":  v2With("components:\n  server:\n    permissions: {operator_hosts: true}\n"),
+		"server false": v2With("components:\n  server:\n    permissions: {operator_hosts: false}\n"),
+		"client false": v2With("components:\n  client:\n    permissions: {operator_hosts: false}\n"),
+		"schema 1":     validManifest + "permissions:\n  operator_hosts: false\n",
+	}
+	for name, in := range cases {
+		t.Run(name, func(t *testing.T) {
+			opts := v2Opts
+			if strings.HasPrefix(in, "schema: 1") {
+				opts = testOpts
+			}
+			WithoutFamily(t, SideServer, "scripts")
+			_, probs := ParseManifest([]byte(in), opts)
+			if !strings.Contains(strings.Join(probs, "\n"), `operator_hosts: unknown key "operator_hosts"`) {
+				t.Errorf("want the unknown-key refusal, got %v", probs)
+			}
+		})
+	}
+	// With the family on, a false on a script server is accepted.
+	ok := v2With("components:\n  server:\n    sdk: {scripts: 1}\n    permissions: {operator_hosts: false}\n")
+	if _, probs := ParseManifest([]byte(ok), v2Opts); len(probs) != 0 {
+		t.Errorf("family on, operator_hosts: false: %v", probs)
 	}
 }

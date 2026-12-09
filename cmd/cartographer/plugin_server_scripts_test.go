@@ -97,3 +97,26 @@ func TestPluginVendorShowsTheServerScript(t *testing.T) {
 		}
 	}
 }
+
+// A build without the server scripts family emits neither server_scripts nor
+// server_registers in `plugin validate --json`, on a plugin with a server side
+// and a server.star (#2670).
+func TestPluginValidateJSONHasNoServerFieldsWithoutTheFamily(t *testing.T) {
+	core.WithoutFamily(t, core.SideServer, "scripts")
+	pluginFixture(t)
+	dir := writeTree(t, map[string]string{"cartographer-plugin.yaml": strings.Replace(serverScriptManifest, "    permissions: {kb: read}\n", "", 1), "server.star": serverScriptTools})
+
+	code, out := runPlugin(t, "validate", dir, "--output", "json")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, k := range []string{"server_scripts", "server_registers"} {
+		if _, ok := doc[k]; ok {
+			t.Errorf("json carries %q in a build without the family:\n%s", k, out)
+		}
+	}
+}

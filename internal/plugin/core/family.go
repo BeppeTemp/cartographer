@@ -122,3 +122,13 @@ func builtinFamilies() []Family {
 	l = addFamily(l, Family{Side: SideAtlas, Name: "branding", Level: 1, Dirs: []string{"branding"}})
 	return l
 }
+
+// WithoutFamily drops a family from the registry for the test, the state of a
+// build that does not offer it, and restores the registry on cleanup. A test
+// of a package that registers the family in init uses it to pin the dormant
+// build.
+func WithoutFamily(t interface{ Cleanup(func()) }, side Side, name string) {
+	saved := families
+	families = slices.DeleteFunc(slices.Clone(families), func(f Family) bool { return f.Side == side && f.Name == name })
+	t.Cleanup(func() { families = saved })
+}
