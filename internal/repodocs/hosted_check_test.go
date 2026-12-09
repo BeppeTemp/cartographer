@@ -779,10 +779,13 @@ func TestHostedCheckWorkflowHasBrowserLeg(t *testing.T) {
 			t.Errorf("action %s is not pinned to a commit", m[1])
 		}
 	}
-	// setup-node at the pin ready-check.yml's web job uses.
-	const node = "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
-	if !strings.Contains(job, node) || !strings.Contains(readFile(t, root, ".github/workflows/ready-check.yml"), node) {
-		t.Errorf("the browser job and ready-check.yml do not share the setup-node pin %s", node)
+	// setup-node at the pin ready-check.yml's web job uses: compared, not written
+	// here, so a Dependabot bump of both files passes.
+	nodePin := regexp.MustCompile(`actions/setup-node@[0-9a-f]{40}`)
+	jobNode := nodePin.FindString(job)
+	readyNode := nodePin.FindString(readFile(t, root, ".github/workflows/ready-check.yml"))
+	if jobNode == "" || jobNode != readyNode {
+		t.Errorf("the browser job (%q) and ready-check.yml (%q) do not share the setup-node pin", jobNode, readyNode)
 	}
 	const pattern = `grep -qE '^(web|internal/webui)/'`
 	for _, f := range []string{"scripts/hosted-check.sh", "scripts/ready-check-plan.sh"} {
