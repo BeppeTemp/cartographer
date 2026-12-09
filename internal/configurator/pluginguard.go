@@ -26,6 +26,15 @@ var deniedGlobalPrefixes = [][]string{
 	{".config", "fish"}, {".config", "powershell"}, {".config", "nushell"},
 	{".oh-my-zsh"}, {".bashrc.d"}, {".zshrc.d"}, {".profile.d"}, {".config.d"},
 	{".cargo"}, {".npm-global"}, {".local", "bin"},
+	// Credential stores of the tools a developer logs in to: token files and
+	// keychains that no client directory has a reason to hold. The list is not
+	// exhaustive: it names the common ones, not every tool that keeps a token.
+	{".netrc"}, {"_netrc"}, {".npmrc"}, {".pypirc"}, {".git-credentials"}, {".password-store"},
+	{".azure"}, {".config", "gh"}, {".config", "gcloud"}, {"library", "keychains"},
+	{"appdata", "roaming", "gcloud"}, {"appdata", "roaming", "github cli"},
+	{".config", "sops"}, {".config", "age"}, {".vault-token"}, {".pgpass"}, {".terraform.d"}, {".oci"},
+	{".local", "share", "keyrings"}, {".config", "glab-cli"}, {".config", "op"}, {".config", "doctl"}, {".config", "rclone"}, {".config", "containers"},
+	{".gem", "credentials"}, {".m2", "settings.xml"}, {".yarnrc"}, {".s3cfg"}, {".boto"},
 	// Shell start-up files: a write is code execution at the next shell.
 	{".zshrc"}, {".zshenv"}, {".zprofile"}, {".zlogin"}, {".zlogout"}, {".bashrc"}, {".bash_profile"},
 	{".bash_login"}, {".bash_logout"}, {".profile"}, {".inputrc"},
@@ -189,6 +198,46 @@ func checkPluginGlobalPath(label string, segs []string, builtin map[string]strin
 // below .config.
 func CheckPluginGlobalPath(label string, segs []string) error {
 	return checkPluginGlobalPath(label, segs, builtinClientDirs())
+}
+
+// anchorDefaultRoots is the one table of where each anchor of a file path lies
+// when its environment variable or folder is not redirected, home-relative. A
+// redirected anchor (XDG_CONFIG_HOME=~/cfg, APPDATA=~/roaming, Documents moved
+// to ~/OneDrive/Documents) obeys the denials of its default place too, so every
+// check of a path below an anchor goes through this table: the provider
+// resolver and the plugin file capabilities cannot disagree on it.
+var anchorDefaultRoots = map[string][]string{
+	"xdg_config":     {".config"},
+	"documents":      {"Documents"},
+	"app_data":       {"AppData", "Roaming"},
+	"local_app_data": {"AppData", "Local"},
+}
+
+// AnchorDefaultRoots returns a copy of the table: anchor name to the
+// home-relative segments of its default place. "home" is not in it.
+func AnchorDefaultRoots() map[string][]string {
+	out := make(map[string][]string, len(anchorDefaultRoots))
+	for k, v := range anchorDefaultRoots {
+		out[k] = append([]string(nil), v...)
+	}
+	return out
+}
+
+// AnchorDefaultRoot returns the default home-relative root of an anchor, nil
+// for "home" or an unknown name.
+func AnchorDefaultRoot(anchor string) []string {
+	return append([]string(nil), anchorDefaultRoots[anchor]...)
+}
+
+// CheckPluginAnchorPath applies the global-cell checks to rel, the segments
+// below anchor, as if the anchor lay at its default place; nil for an anchor
+// that has none.
+func CheckPluginAnchorPath(label, anchor string, rel []string) error {
+	root := anchorDefaultRoots[anchor]
+	if root == nil {
+		return nil
+	}
+	return CheckPluginGlobalPath(label, append(append([]string(nil), root...), rel...))
 }
 
 var (

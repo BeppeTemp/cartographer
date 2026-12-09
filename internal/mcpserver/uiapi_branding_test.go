@@ -60,7 +60,7 @@ func TestUIAPI_BrandingAssetsContentTypeAndCSP(t *testing.T) {
 	h := brandingHandler(t, testBranding(t))
 	logo := getUI(t, h, UIAPIPrefix+"/branding/logo-light", "")
 	if logo.Code != 200 || logo.Header().Get("Content-Type") != "image/svg+xml" || logo.Header().Get("X-Content-Type-Options") != "nosniff" ||
-		logo.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'unsafe-inline'" {
+		logo.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'unsafe-inline'; sandbox; form-action 'none'" {
 		t.Fatalf("svg %d %v", logo.Code, logo.Header())
 	}
 	// Unchanged branding revalidates to a 304 with no body.

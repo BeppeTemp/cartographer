@@ -268,6 +268,22 @@ func (s *filesState) deny(home, homeReal string, segs []string) string {
 	return ""
 }
 
+// denyBelow is deny for rel, the segments below the anchor of t. Below a
+// redirected anchor it also checks rel as if the anchor lay at its default
+// place (configurator's table): with XDG_CONFIG_HOME=~/cfg, {xdg_config}/gh/hosts.yml
+// is cfg/gh/hosts.yml, which the .config/gh entry of the deny list would not
+// name; {documents}, {app_data} and {local_app_data} likewise.
+func (s *filesState) denyBelow(t *fileTarget, rel []string) string {
+	if why := s.deny(t.home, t.homeReal, append(slices.Clone(t.dirRel), rel...)); why != "" {
+		return why
+	}
+	root := configurator.AnchorDefaultRoot(t.fp.anchor)
+	if root != nil && !slices.EqualFunc(t.dirRel, root, strings.EqualFold) {
+		return s.deny(t.home, t.homeReal, append(root, rel...))
+	}
+	return ""
+}
+
 // target runs the checks every operation shares, in order.
 func (s *filesState) target(op, raw string, list func(*core.Files) []string, write bool) (*fileTarget, error) {
 	perms := s.cc.Perms
@@ -309,7 +325,7 @@ func (s *filesState) locate(op string, fp fpath, grants []string, match bool) (*
 		return nil, starcore.DeniedErr("files.%s: {%s} resolves outside the home directory", op, fp.anchor)
 	}
 	t.abs = filepath.Join(append([]string{t.dir}, fp.segs...)...)
-	if why := s.deny(home, t.homeReal, append(slices.Clone(t.dirRel), fp.segs...)); why != "" {
+	if why := s.denyBelow(t, fp.segs); why != "" {
 		return nil, starcore.DeniedErr("files.%s: %s is denied: %s", op, t.display, why)
 	}
 	if match && !slices.ContainsFunc(grants, func(g string) bool { return plugin.GlobMatch(g, t.display) }) {
@@ -558,7 +574,7 @@ func (w *globWalk) walk(dir string, rel, pat []string) {
 	step := func(name string, typ fs.FileMode) {
 		w.visits++
 		child := append(slices.Clone(rel), name)
-		if why := w.s.deny(w.t.home, w.t.homeReal, append(slices.Clone(w.t.dirRel), child...)); why != "" {
+		if why := w.s.denyBelow(w.t, child); why != "" {
 			return
 		}
 		switch {

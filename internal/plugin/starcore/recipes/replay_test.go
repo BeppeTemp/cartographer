@@ -65,3 +65,34 @@ func TestReplayRedirectsKeepTheirRules(t *testing.T) {
 		t.Errorf("a downgrade: %v", err)
 	}
 }
+
+// A redirect that repeats the method (307, 308) never carries the request body
+// to another host; to the same host it does, and a 303 sends a bodyless GET.
+func TestReplayRedirectKeepsTheBodyOnItsHost(t *testing.T) {
+	run := func(status int, to string, ex ...starcore.Exchange) (string, error) {
+		p := load(t, `
+def lst(r):
+    resp = http.request("POST", "https://wiki.example.com/a", body="payload")
+    return {"entries": [{"key": "k", "title": "t", "revision": "1", "change": "added", "content": str(resp["status"]) + ":" + resp["body"]}], "next_cursor": "c"}
+recipe("wiki", lst)
+`)
+		hop := starcore.Exchange{Method: "POST", URL: "https://wiki.example.com/a", Status: status, Headers: map[string]string{"Location": to}}
+		got, err := p.Call(context.Background(), recipes.Request{Recipe: "wiki", Verb: "list", Body: []byte(`{}`), Plugin: "acme",
+			Permissions: &core.Permissions{Net: []string{"wiki.example.com", "other.example.org"}}, Replay: &starcore.Replay{Exchanges: append([]starcore.Exchange{hop}, ex...)}})
+		return string(got), err
+	}
+	for _, status := range []int{307, 308} {
+		far := starcore.Exchange{Method: "POST", URL: "https://other.example.org/b", Body: "end"}
+		if _, err := run(status, "https://other.example.org/b", far); err == nil || !strings.Contains(err.Error(), "request body would be sent to another host") {
+			t.Errorf("%d to another host: %v", status, err)
+		}
+		near := starcore.Exchange{Method: "POST", URL: "https://wiki.example.com/b", Body: "end"}
+		if got, err := run(status, "https://wiki.example.com/b", near); err != nil || !strings.Contains(got, ":end") {
+			t.Errorf("%d on the same host: %q %v", status, got, err)
+		}
+	}
+	get := starcore.Exchange{Method: "GET", URL: "https://other.example.org/b", Body: "end"}
+	if got, err := run(303, "https://other.example.org/b", get); err != nil || !strings.Contains(got, ":end") {
+		t.Errorf("303 to another host (a GET without a body): %q %v", got, err)
+	}
+}

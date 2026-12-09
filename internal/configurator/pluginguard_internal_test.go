@@ -29,7 +29,11 @@ func TestCheckPluginMCPPaths_Refusals(t *testing.T) {
 		"stale in a credentials directory":          {cfg, []string{".docker/config.json"}, "no plugin provider may write"},
 		"stale in an ssh directory":                 {cfg, []string{".ssh/known.json"}, "no plugin provider may write"},
 		"stale in a built-in client directory":      {cfg, []string{".codex/config.toml"}, "client directory of codex"},
-		"stale in another application's directory":  {cfg, []string{".config/gcloud/credentials.json"}, "lies neither below"},
+		"stale in another application's directory":  {cfg, []string{".config/other/credentials.json"}, "lies neither below"},
+		"stale in a credential store":               {cfg, []string{".config/gcloud/credentials.json"}, "no plugin provider may write"},
+		"stale in the azure directory":              {cfg, []string{".azure/a/b/x.json"}, "no plugin provider may write"},
+		"stale in a keychain directory":             {cfg, []string{"Library/Keychains/a/b/login.keychain-db"}, "no plugin provider may write"},
+		"config glob under the gh credentials":      {".config/gh/*/c.json", nil, "no plugin provider may write"},
 		"stale beside, not below, the config dir":   {cfg, []string{".other/x.json"}, "lies neither below"},
 		"stale one directory below a client dir":    {cfg, []string{"Library/Application Support/Code/User/settings.json"}, "lies neither below"},
 		"stale two directories below a client dir":  {cfg, []string{"Library/Application Support/Code/User/globalStorage/state.vscdb"}, "lies neither below"},
@@ -246,6 +250,26 @@ func TestCheckPluginMCPPaths_StaleOutsideConfigDir(t *testing.T) {
 		err := CheckPluginMCPPaths("fork", segs(c.config), staleList(c.stale))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v (want %q)", name, err, c.want)
+		}
+	}
+}
+
+// Each credential place of the list is refused as an MCP path of a plugin
+// provider, written in any case; the Windows ones included.
+func TestCheckPluginGlobalPath_RefusesCredentialPlaces(t *testing.T) {
+	for _, p := range []string{
+		".netrc", ".npmrc", ".pypirc", ".git-credentials", ".password-store", ".azure", ".config/gh", ".config/gcloud", "Library/Keychains",
+		"AppData/Roaming/gcloud", "AppData/Roaming/GitHub CLI",
+		".config/sops", ".config/age", ".vault-token", ".pgpass", ".terraform.d", ".oci", ".config/op", ".config/doctl", ".config/rclone",
+		".config/containers", ".gem/credentials", ".m2/settings.xml", ".yarnrc", ".s3cfg", ".boto",
+	} {
+		for _, form := range []string{p, strings.ToUpper(p)} {
+			if err := CheckPluginGlobalPath("mcp.config", segs(form+"/a/mcp.json")); err == nil || !strings.Contains(err.Error(), "no plugin provider may write") {
+				t.Errorf("%s/a/mcp.json: %v", form, err)
+			}
+			if !DeniedHomePath(segs(form + "/x")) {
+				t.Errorf("DeniedHomePath(%s/x) = false", form)
+			}
 		}
 	}
 }

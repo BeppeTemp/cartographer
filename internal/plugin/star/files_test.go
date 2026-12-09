@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"github.com/BeppeTemp/cartographer/internal/plugin/starcore"
 )
@@ -309,6 +310,12 @@ func TestFilesDeniedPlacesShared(t *testing.T) {
 		".zshrc", ".bashrc", ".profile", ".zprofile", ".bash_profile",
 		"Library/LaunchAgents/x.plist", ".config/git/config", ".config/autostart/x.desktop",
 		".aws/credentials", ".kube/config", ".docker/config.json", "Desktop/x", ".cargo/config.toml", ".local/bin/tool",
+		".netrc", ".npmrc", ".pypirc", ".git-credentials", ".config/gh/hosts.yml", ".config/gcloud/credentials.db", ".azure/accessTokens.json",
+		"Library/Keychains/login.keychain-db", ".password-store/x.gpg",
+		".config/sops/age/keys.txt", ".config/age/keys.txt", ".vault-token", ".pgpass", ".terraform.d/credentials.tfrc.json", ".oci/config",
+		".config/op/config", ".config/doctl/config.yaml", ".config/rclone/rclone.conf", ".config/containers/auth.json",
+		".gem/credentials", ".m2/settings.xml", ".yarnrc", ".s3cfg", ".boto",
+		"AppData/Roaming/gcloud/credentials.db", "AppData/Roaming/GitHub CLI/hosts.yml", "AppData/Roaming/Microsoft/Credentials/x",
 		"cartographer-data/credentials/token", "cartographer-data/audit/log", ".local/share/cartographer/index.db",
 	} {
 		callErr(t, mustErr(e.run(t, fmt.Sprintf(`files.read(%q)`, "{home}/"+rel))), Denied)
@@ -428,5 +435,72 @@ func TestFilesDenyBuildsStateDirsOnce(t *testing.T) {
 	}
 	if s.builds != 1 {
 		t.Errorf("built %d times after a denial, want 1", s.builds)
+	}
+}
+
+// The names are compared case-insensitively on every OS.
+func TestFilesDeniedPlacesFoldCase(t *testing.T) {
+	e := newFileEnv(t, []string{"{home}/**"}, []string{"{home}/**"})
+	for _, rel := range []string{".Netrc", ".NPMRC", ".Password-Store/x.gpg", ".Git-Credentials", ".Config/GH/hosts.yml", ".AWS/credentials"} {
+		callErr(t, mustErr(e.run(t, fmt.Sprintf(`files.read(%q)`, "{home}/"+rel))), Denied)
+		callErr(t, mustErr(e.run(t, fmt.Sprintf(`files.write(%q, "x")`, "{home}/"+rel))), Denied)
+	}
+}
+
+// A custom XDG_CONFIG_HOME inside the home does not move the denied places: the
+// part below {xdg_config} is checked as if it lay below .config.
+func TestFilesDeniedPlacesBelowCustomXDGConfig(t *testing.T) {
+	e := newFileEnv(t, []string{"{xdg_config}/**"}, []string{"{xdg_config}/**"})
+	env := map[string]string{"XDG_CONFIG_HOME": filepath.Join(e.home, "cfg")}
+	for _, rel := range []string{"gh/hosts.yml", "gcloud/credentials.db", "sops/age/keys.txt", "age/keys.txt", "git/config", "autostart/x.desktop", "containers/auth.json", "GH/hosts.yml"} {
+		callErr(t, mustErr(e.runEnv(t, fmt.Sprintf(`files.read(%q)`, "{xdg_config}/"+rel), env)), Denied)
+		callErr(t, mustErr(e.runEnv(t, fmt.Sprintf(`files.write(%q, "x")`, "{xdg_config}/"+rel), env)), Denied)
+		if _, err := os.Lstat(filepath.Join(e.home, "cfg", filepath.FromSlash(rel))); err == nil {
+			t.Errorf("%s was created", rel)
+		}
+	}
+	e.put(t, "cfg/gh/hosts.yml", "token")
+	e.put(t, "cfg/ok/a.txt", "a")
+	res, err := e.runEnv(t, `return files.glob("{xdg_config}/**")`, env)
+	if err != nil || strings.Contains(res.Text, "hosts.yml") || !strings.Contains(res.Text, "ok/a.txt") {
+		t.Errorf("glob %q, %v", res.Text, err)
+	}
+	if res, err = e.runEnv(t, `return files.read("{xdg_config}/ok/a.txt")`, env); err != nil || !strings.Contains(res.Text, "a") {
+		t.Errorf("a plain file below the custom directory: %q, %v", res.Text, err)
+	}
+}
+
+// Every anchor with a default place under home obeys the denials of that place
+// when it is redirected: the file capabilities and the provider resolver both
+// go through configurator's one table, and refuse the same entries.
+func TestFilesDeniedPlacesBelowEveryRedirectedAnchor(t *testing.T) {
+	probes := map[string][]string{
+		"xdg_config":     {"gh/hosts.yml", "git/config", "glab-cli/config.yml", "GH/hosts.yml"},
+		"documents":      {"WindowsPowerShell/Microsoft.PowerShell_profile.ps1", "PowerShell/profile.ps1"},
+		"app_data":       {"Microsoft/Windows/Start Menu/x", "gcloud/credentials.db", "GitHub CLI/hosts.yml"},
+		"local_app_data": {},
+	}
+	table := configurator.AnchorDefaultRoots()
+	for a := range table {
+		if _, ok := probes[a]; !ok {
+			t.Errorf("anchor %s has no probes: add them", a)
+		}
+	}
+	home := t.TempDir()
+	s := &filesState{cc: &starcore.CallCtx{LookupEnv: func(string) (string, bool) { return "", false }}}
+	for anchor, rels := range probes {
+		for _, rel := range rels {
+			segs := strings.Split(rel, "/")
+			if err := configurator.CheckPluginAnchorPath("t", anchor, segs); err == nil {
+				t.Errorf("{%s}/%s: the resolver's check accepts it", anchor, rel)
+			}
+			tgt := &fileTarget{fp: fpath{anchor: anchor}, home: home, homeReal: home, dirRel: []string{"OneDrive", "Redirected"}}
+			if why := s.denyBelow(tgt, segs); why == "" {
+				t.Errorf("{%s}/%s redirected: the file capability accepts it", anchor, rel)
+			}
+		}
+	}
+	for _, rel := range []string{".local/share/keyrings/login.keyring", ".config/glab-cli/config.yml"} {
+		callErr(t, mustErr(newFileEnv(t, []string{"{home}/**"}, nil).run(t, fmt.Sprintf(`files.read(%q)`, "{home}/"+rel))), Denied)
 	}
 }

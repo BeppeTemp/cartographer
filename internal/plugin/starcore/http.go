@@ -242,6 +242,12 @@ func (n *netState) checkRedirect(req *http.Request, via []*http.Request) error {
 			}
 		}
 	}
+	// A 307 or 308 repeats the method and the body: a body the script sent to
+	// one host is never sent on to another (a 301/302/303 turns the request into
+	// a GET without one).
+	if req.Body != nil && req.Body != http.NoBody && !strings.EqualFold(req.URL.Host, via[len(via)-1].URL.Host) {
+		return DeniedErr("http.request: not following a redirect to %q: the request body would be sent to another host", req.URL.Host)
+	}
 	if err := n.checkURL(req.URL); err != nil {
 		var de *deniedError
 		if errors.As(err, &de) {
