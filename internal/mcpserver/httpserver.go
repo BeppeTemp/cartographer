@@ -785,11 +785,18 @@ func (m *MultiKBServer) Handler() http.Handler {
 			return
 
 		// The 0.28 routes, released and so kept as aliases for the 0.29
-		// series: frozen, protocol 0 (no negotiation).
+		// series: frozen, protocol 0 (no negotiation), with the token-kind
+		// check of the client routes they alias.
 		case r.URL.Path == componentproto.LegacyUsagePath:
+			if !requireKind(w, r, componentproto.KindClient) {
+				return
+			}
 			m.handleUsage(w, r, false)
 			return
 		case r.URL.Path == componentproto.LegacyClientSettingsPath:
+			if !requireKind(w, r, componentproto.KindClient) {
+				return
+			}
 			m.handleClientSettings(w, r)
 			return
 

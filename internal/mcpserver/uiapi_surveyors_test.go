@@ -39,8 +39,9 @@ func newSurveyorFixture(t *testing.T) *surveyorFixture {
 	t.Helper()
 	ka, kbb := uiFixtureKB(t, "kb-a"), uiFixtureKB(t, "kb-b")
 	ts := auth.NewScopedTokenStore([]auth.ScopedToken{
-		{Token: "surveyor-a", Principal: "surveyor-a", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true}}}},
-		{Token: "surveyor-ab", Principal: "surveyor-ab", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true}, {KB: "kb-b", Write: true}}}},
+		{Token: "surveyor-a", Principal: "surveyor-a", Kind: auth.KindSurveyor, Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true}}}},
+		{Token: "surveyor-ab", Principal: "surveyor-ab", Kind: auth.KindSurveyor, Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true}, {KB: "kb-b", Write: true}}}},
+		{Token: "surveyor-ro", Principal: "surveyor-ro", Kind: auth.KindSurveyor, Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a"}}}},
 		{Token: "reader", Principal: "reader", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a"}}}},
 		{Token: "person", Principal: "person", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true}}}},
 	})
@@ -258,7 +259,7 @@ func TestSurveyors_Rejections(t *testing.T) {
 func TestSurveyors_NoWriteAccessIs404AndStoresNothing(t *testing.T) {
 	t.Parallel()
 	f := newSurveyorFixture(t)
-	if rr := f.post(t, "reader", beat(nil)); rr.Code != http.StatusNotFound {
+	if rr := f.post(t, "surveyor-ro", beat(nil)); rr.Code != http.StatusNotFound {
 		t.Errorf("read-only token: %d, want 404", rr.Code)
 	}
 	if rr := f.post(t, "surveyor-a", beat(map[string]any{"kbs": []string{"kb-b"}})); rr.Code != http.StatusNotFound {

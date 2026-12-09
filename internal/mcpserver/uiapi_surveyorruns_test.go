@@ -157,8 +157,8 @@ func TestRuns_KindMatrixAndValidation(t *testing.T) {
 	f := kindFixture(t)
 	f.beatOK(t, "surv", beat(nil))
 	b := runsBodyOf([]map[string]any{runOf(f, 1, "kb-a")})
-	for token, want := range map[string]int{"surv": 200, "cli": 403, "hum": 404, "unset": 404} {
-		// hum and unset are let through the kind check, then find no live declaration of their own.
+	for token, want := range map[string]int{"surv": 200, "cli": 403, "hum": 403, "unset": 403} {
+		// Only a surveyor token is admitted on the route.
 		if rr := f.postRuns(token, b); rr.Code != want {
 			t.Errorf("%s: %d, want %d: %s", token, rr.Code, want, rr.Body)
 		}
