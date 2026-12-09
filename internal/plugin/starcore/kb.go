@@ -1,4 +1,4 @@
-package star
+package starcore
 
 import (
 	"bytes"
@@ -6,15 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/BeppeTemp/cartographer/internal/plugin/starcore"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkstruct"
 )
+
+// The kb module: kb.call, shared by the client's plugin.star and the server's
+// server.star. Each host supplies its KBCaller; the read-only rule is here once.
 
 // KBCaller is what kb.call reaches: the KB's tools through one adapter per
 // surface (the command line and the bridge). Both must be built on the same
@@ -28,26 +28,28 @@ type KBCaller interface {
 	ReadOnly(ctx context.Context, tool string) (bool, error)
 }
 
-// kbState is the KB access of one call.
-type kbState struct {
-	cc       *starcore.CallCtx
-	caller   KBCaller
-	readOnly bool
-	// why names what made the call read-only when it is not the session.
-	why string
+// KBAccess is the KB access of one call (CallSpec.KB): what kb.call reaches
+// and whether it is limited to read-only tools.
+type KBAccess struct {
+	Caller   KBCaller
+	ReadOnly bool
+	// Why names what made the call read-only when it is not the session.
+	Why string
 }
 
-func kbModule() *starlarkstruct.Module {
-	return &starlarkstruct.Module{Name: "kb", Members: starlark.StringDict{
+// KBModule is the predeclared names a host that offers kb.call adds
+// (Options.Extra): the client's plugin.star and the server's server.star.
+func KBModule() starlark.StringDict {
+	return starlark.StringDict{"kb": &starlarkstruct.Module{Name: "kb", Members: starlark.StringDict{
 		"call": starlark.NewBuiltin("kb.call", kbCall),
-	}}
+	}}}
 }
 
 // kbCall is kb.call(tool, **args), or kb.call(tool, {args}). The gate is the
 // plugin's declared limit, not the security boundary: the server still holds
 // the token's scopes and the session's access.
 func kbCall(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-	c, err := starcore.CallPhase(thread, b.Name())
+	c, err := CallPhase(thread, b.Name())
 	if err != nil {
 		return nil, err
 	}
@@ -75,31 +77,34 @@ func kbCall(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, k
 		mode = c.Perms.KB
 	}
 	if mode != "read" && mode != "write" {
-		return nil, starcore.DeniedErr("kb.call needs permissions.kb in the manifest")
+		return nil, DeniedErr("kb.call needs permissions.kb in the manifest")
 	}
-	k := kbOf(c)
-	if k.readOnly {
+	k := c.kb
+	if k == nil {
+		k = &KBAccess{}
+	}
+	if k.ReadOnly {
 		mode = "read" // a read-only session is read whatever the manifest says
 	}
-	if k.caller == nil {
+	if k.Caller == nil {
 		return nil, errors.New("kb.call: no KB is reachable from here")
 	}
 	// The gate decides on the exact name the server will receive: no
 	// normalisation, so a different case or a padded name is an unknown tool.
 	if mode == "read" {
-		ro, err := k.caller.ReadOnly(c.Ctx, tool)
+		ro, err := k.Caller.ReadOnly(c.Ctx, tool)
 		if err != nil {
 			return nil, fmt.Errorf("kb.call: %s", client.Escape(err.Error()))
 		}
 		if !ro {
 			why := "this session is read-only"
-			if k.why != "" {
-				why = k.why
+			if k.Why != "" {
+				why = k.Why
 			}
-			if !k.readOnly {
+			if !k.ReadOnly {
 				why = "permissions.kb is read"
 			}
-			return nil, starcore.DeniedErr("kb.call: %q is not a read-only tool and %s", tool, why)
+			return nil, DeniedErr("kb.call: %q is not a read-only tool and %s", tool, why)
 		}
 	}
 
@@ -128,18 +133,18 @@ func kbCall(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, k
 		}
 	}
 
-	text, err := k.caller.Call(c.Ctx, tool, argv)
+	text, err := k.Caller.Call(c.Ctx, tool, argv)
 	if err != nil {
 		return nil, fmt.Errorf("kb.call: %s", client.Escape(err.Error()))
 	}
 	if len(text) > MaxResultBytes {
-		return nil, starcore.LimitErr("kb.call: the result of %q is over the %d byte cap", tool, MaxResultBytes)
+		return nil, LimitErr("kb.call: the result of %q is over the %d byte cap", tool, MaxResultBytes)
 	}
 	dec := json.NewDecoder(strings.NewReader(text))
 	dec.UseNumber()
 	var v any
 	if dec.Decode(&v) == nil && !dec.More() {
-		if sv, err := starcore.ToStarlark(v); err == nil {
+		if sv, err := ToStarlark(v); err == nil {
 			return sv, nil
 		}
 	}
@@ -154,7 +159,7 @@ func jsonArgs(ctx context.Context, d *starlark.Dict) (map[string]any, error) {
 		}
 	}
 	var buf bytes.Buffer
-	if err := starcore.EncodeJSON(ctx, &buf, d, 0); err != nil {
+	if err := EncodeJSON(ctx, &buf, d, 0); err != nil {
 		var ce *CallError
 		if errors.As(err, &ce) {
 			return nil, fmt.Errorf("kb.call: arguments: %s", ce.Msg)
@@ -166,84 +171,4 @@ func jsonArgs(ctx context.Context, d *starlark.Dict) (map[string]any, error) {
 		return nil, fmt.Errorf("kb.call: arguments: %v", err)
 	}
 	return m, nil
-}
-
-// ToolClient is the part of client.MCPClient that MCPKB uses.
-type ToolClient interface {
-	CallContext(ctx context.Context, tool string, args any) (json.RawMessage, error)
-	ListToolsContext(ctx context.Context) ([]client.ToolInfo, error)
-}
-
-// toolsTTL is how long the read-only classification is trusted: a bridge lives
-// as long as its session, and the server's tools can change under it.
-const toolsTTL = 5 * time.Minute
-
-// toolsMinRefresh bounds the refetch for an unknown name, so a script cannot
-// turn a loop of made-up names into a request each.
-const toolsMinRefresh = 5 * time.Second
-
-// MCPKB is the KBCaller over an MCP client: both surfaces build it, so the
-// read-only decision (the server's tools/list annotation, kept for toolsTTL)
-// exists once. The script passes `kb` itself, as every routed tool requires; it
-// is not restricted here, the server's token scopes and session KB set are.
-type MCPKB struct {
-	c   ToolClient
-	now func() time.Time // a seam of tests
-
-	mu      sync.Mutex
-	tools   map[string]bool // name -> read-only; nil until fetched
-	fetched time.Time
-}
-
-func NewMCPKB(c ToolClient) *MCPKB { return &MCPKB{c: c, now: time.Now} }
-
-// refresh loads the list; the caller holds mu. A failure leaves the previous
-// list in place and is returned, so it is never cached as an answer.
-func (m *MCPKB) refresh(ctx context.Context) error {
-	list, err := m.c.ListToolsContext(ctx)
-	if err != nil {
-		return err
-	}
-	m.tools = make(map[string]bool, len(list))
-	for _, t := range list {
-		m.tools[t.Name] = t.ReadOnly
-	}
-	m.fetched = m.now()
-	return nil
-}
-
-// ReadOnly answers from the list, refetching it when it is older than toolsTTL
-// or does not know the tool (a tool added since); a tool still unknown after a
-// fresh fetch is a write.
-func (m *MCPKB) ReadOnly(ctx context.Context, tool string) (bool, error) {
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	fresh := false
-	if m.tools == nil || m.now().Sub(m.fetched) > toolsTTL {
-		if err := m.refresh(ctx); err != nil {
-			return false, err
-		}
-		fresh = true
-	}
-	ro, known := m.tools[tool]
-	if !known && !fresh && m.now().Sub(m.fetched) >= toolsMinRefresh {
-		if err := m.refresh(ctx); err != nil {
-			return false, err
-		}
-		ro = m.tools[tool]
-	}
-	return ro, nil
-}
-
-// Call abandons the request when the call's context ends, so a write is not
-// left running after the script was told the call failed.
-func (m *MCPKB) Call(ctx context.Context, tool string, args map[string]any) (string, error) {
-	raw, err := m.c.CallContext(ctx, tool, args)
-	if err != nil {
-		return "", err
-	}
-	return string(raw), nil
 }

@@ -46,7 +46,7 @@ func registrars() starlark.StringDict {
 
 // clientOptions are what a client adds to the runtime.
 func clientOptions() starcore.Options {
-	return starcore.Options{Registrars: registrars(), Extra: starlark.StringDict{"files": filesModule(), "kb": kbModule()}}
+	return starcore.Options{Registrars: registrars(), Extra: starcore.Merge(starlark.StringDict{"files": filesModule()}, starcore.KBModule())}
 }
 
 // Program is a loaded plugin script for a client: the runtime's script and the
