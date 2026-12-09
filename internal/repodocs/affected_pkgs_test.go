@@ -1,7 +1,9 @@
 package repodocs
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -248,6 +250,103 @@ func TestCheckFailsWithoutTheBaseRef(t *testing.T) {
 		}
 		if strings.Contains(string(out), "no Go package affected") {
 			t.Errorf("%v claims nothing is affected:\n%s", args, out)
+		}
+	}
+}
+
+// CHECK_BASE=<commit> replaces the merge-base of --changed (#2626): a re-check after a review fix round
+// covers only what changed since the reviewed commit. A name that is not a commit, a flag and a commit
+// off the branch's history fail loudly rather than select nothing.
+func TestChangedHonoursCheckBase(t *testing.T) {
+	needBash(t)
+	root := repoRoot(t)
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull,
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(name string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script, err := os.ReadFile(filepath.Join(root, "scripts/affected-pkgs.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("scripts/affected-pkgs.sh")
+	if err := os.WriteFile(filepath.Join(dir, "scripts/affected-pkgs.sh"), script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run("init", "-q", "-b", "main")
+	write("base.txt")
+	run("add", "-A")
+	run("commit", "-q", "-m", "base")
+	run("update-ref", "refs/remotes/origin/main", "HEAD")
+	run("remote", "add", "origin", "https://example.com/o/n.git")
+	run("checkout", "-q", "-b", "feat")
+	write("internal/a/a.go")
+	run("add", "-A")
+	run("commit", "-q", "-m", "reviewed")
+	reviewed := run("rev-parse", "HEAD")
+	write("internal/b/b.go")
+	run("add", "-A")
+	run("commit", "-q", "-m", "fix round")
+	write("internal/c/c.go") // untracked: counted either way
+
+	var note string // stderr of the last call
+	changed := func(env ...string) (string, error) {
+		c := exec.Command("bash", "scripts/affected-pkgs.sh", "--changed")
+		c.Dir = dir
+		c.Env = append(os.Environ(), env...)
+		var stdout, stderr strings.Builder
+		c.Stdout, c.Stderr = &stdout, &stderr
+		err := c.Run()
+		note = stderr.String()
+		if err != nil { // a failure's reason is on stderr
+			return strings.Join(strings.Fields(stdout.String()+stderr.String()), " "), err
+		}
+		return strings.Join(strings.Fields(stdout.String()), " "), nil
+	}
+	got, err := changed("CHECK_BASE=")
+	if err != nil || got != "internal/a/a.go internal/b/b.go internal/c/c.go" {
+		t.Errorf("without CHECK_BASE: %q, %v (the whole branch)", got, err)
+	}
+	if note != "" {
+		t.Errorf("without CHECK_BASE the script says %q on stderr, want nothing", note)
+	}
+	got, err = changed("CHECK_BASE=" + reviewed)
+	if err != nil || got != "internal/b/b.go internal/c/c.go" {
+		t.Errorf("CHECK_BASE=reviewed: %q, %v (the fix round only)", got, err)
+	}
+	// A stale exported value must be visible: one note line on stderr, naming the short sha.
+	if want := "affected-pkgs: CHECK_BASE=" + reviewed[:7]; !strings.Contains(note, want) || strings.Count(note, "\n") != 1 {
+		t.Errorf("CHECK_BASE=reviewed: stderr %q, want one line holding %q", note, want)
+	}
+	if got, err = changed("CHECK_BASE=HEAD~1"); err != nil || got != "internal/b/b.go internal/c/c.go" {
+		t.Errorf("CHECK_BASE=HEAD~1: %q, %v", got, err)
+	}
+	// An unrelated history: not an ancestor of HEAD.
+	run("checkout", "-q", "--orphan", "other")
+	run("commit", "-q", "--allow-empty", "-m", "other")
+	other := run("rev-parse", "HEAD")
+	run("checkout", "-q", "-f", "feat")
+	for _, bad := range []string{"no-such-ref", "-x", "--help", other} {
+		got, err := changed("CHECK_BASE=" + bad)
+		if err == nil || got != "" && !strings.Contains(got, "CHECK_BASE") {
+			t.Errorf("CHECK_BASE=%q: err %v, out %q, want a failure naming CHECK_BASE", bad, err, got)
 		}
 	}
 }

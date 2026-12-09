@@ -729,10 +729,10 @@ func TestHostedCheckWorkflowHasWindowsLeg(t *testing.T) {
 			t.Errorf("action %s is not pinned to a commit", m[1])
 		}
 	}
-	// The Linux, usage, browser and Windows jobs use the same pins.
+	// The Linux, Linux test shard, usage, browser and Windows jobs use the same pins.
 	for _, a := range []string{"actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5"} {
-		if strings.Count(wf, a) != 4 {
-			t.Errorf("%s is not used (pinned) by the four jobs (check, usage, browser, windows shard)", a)
+		if strings.Count(wf, a) != 5 {
+			t.Errorf("%s is not used (pinned) by the five jobs (check, test shard, usage, browser, windows shard)", a)
 		}
 	}
 }
@@ -1192,5 +1192,89 @@ func TestHostedCheckWorkflowHasUsageJob(t *testing.T) {
 	// The scenario runner takes a path.
 	if !strings.Contains(readFile(t, repoRoot(t), "test/e2e/run.sh"), "--script)") {
 		t.Error("test/e2e/run.sh has no --script")
+	}
+}
+
+// The Linux leg is sharded (#2626): `check` runs make check-run without the plain test pass
+// (CHECK_SPLIT=1), a `test-shard` matrix runs scripts/test-shard.sh over the packages, as many shards
+// as the script dispatches (`shards`), internal/repodocs kept in, validated and guarded like the
+// Windows shards, skipped with no package and for a usage run.
+func TestHostedCheckWorkflowShardsTheLinuxTests(t *testing.T) {
+	root := repoRoot(t)
+	wf := readFile(t, root, ".github/workflows/hosted-check.yml")
+	_, rest, ok := strings.Cut(wf, "\n  test-shard:\n")
+	if !ok {
+		t.Fatal("no test-shard job")
+	}
+	job, _, _ := strings.Cut(rest, "\n  usage:\n")
+	for _, want := range []string{
+		"name: test (${{ matrix.shard }}/${{ strategy.job-total }})",
+		"if: startsWith(github.ref, 'refs/heads/check/') && inputs.usage == '' && inputs.pkgs != ''",
+		"shard: ${{ fromJSON(inputs.shards || '[0]') }}",
+		"fail-fast: false",
+		"runs-on: ubuntu-latest",
+		"timeout-minutes: ${{ fromJSON(inputs.timeout || '30') }}",
+		"SHARDS: ${{ inputs.shards }}",
+		"TEST_SHARD_REPODOCS: '1'",
+		`[[ $SHARDS =~ ^\[[0-9](,\ ?[0-9])*\]$ && $SHARD =~ ^[0-9]$ ]]`,
+		"[[ $PKGS =~ ^[A-Za-z0-9_./\\ -]*$ ]]",
+		"[[ $w == -* ]]",
+		`bash scripts/test-shard.sh "$TOTAL" "$SHARD" $PKGS`,
+	} {
+		if !strings.Contains(job, want) {
+			t.Errorf("the test-shard job lacks %q", want)
+		}
+	}
+	if strings.Contains(job, "needs:") {
+		t.Error("the test-shard job waits for another: the legs must run in parallel")
+	}
+	// check no longer runs the plain go test itself.
+	check, _, _ := strings.Cut(strings.SplitN(wf, "\n  check:\n", 2)[1], "\n  test-shard:\n")
+	if !strings.Contains(check, "make check-run CHECK_SPLIT=1 CHECK_PKGS=") {
+		t.Error("the check job runs the whole check-run: the tests would run twice")
+	}
+	// The make target skips the plain pass only under CHECK_SPLIT, and keeps race and the rest.
+	mk := readFile(t, root, "Makefile")
+	if !strings.Contains(mk, `@[ -z "$(strip $(CHECK_PKGS))" ] || [ -n "$(CHECK_SPLIT)" ] || go test -timeout 20m $(QUARANTINE_SKIP) $(CHECK_PKGS)`) {
+		t.Error("check-run does not skip the plain go test under CHECK_SPLIT")
+	}
+	if !strings.Contains(mk, "go test -race -count=1 -run 'Race|Concurren' $(QUARANTINE_SKIP) $(CHECK_PKGS)") {
+		t.Error("check-run lost its race pass")
+	}
+}
+
+// The script dispatches the Linux shards by the pre-check's rule and names a red shard.
+func TestHostedCheckDispatchesLinuxShards(t *testing.T) {
+	needBash(t)
+	repo, _, state, path, env, _ := hostedToyRepo(t, nil)
+	_ = repo
+	for _, c := range []struct{ pkgs, want string }{
+		{"./internal/a", "linux_shards=[0]"},
+		{"./internal/a ./internal/b ./internal/c ./internal/d ./internal/e", "linux_shards=[0,1]"},
+		{"./...", "linux_shards=[0,1,2,3]"},
+		{"./internal/mcpserver", "linux_shards=[0,1,2,3]"},
+	} {
+		_, out := runHostedCheck(t, repo, path, append([]string{"HOSTED_CHECK_DRY=1"}, env...), "check-run", "CHECK_PKGS="+c.pkgs)
+		if !strings.Contains(out, c.want) {
+			t.Errorf("CHECK_PKGS=%q: no %q in\n%s", c.pkgs, c.want, out)
+		}
+	}
+	code, out := runHostedCheck(t, repo, path, env, "check-run", "CHECK_PKGS=./...")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if d := readFileAbs(t, filepath.Join(state, "dispatch")); !strings.Contains(d, "-f shards=[0,1,2,3]") {
+		t.Errorf("the dispatch does not carry the Linux shards: %s", d)
+	}
+}
+
+// A red Linux shard is named with its own log excerpt, beside the check job's.
+func TestHostedCheckNamesARedLinuxShard(t *testing.T) {
+	needBash(t)
+	repo, _, _, path, env, _ := hostedToyRepo(t, nil)
+	log := `test (1/4)\ttest-shard\tSHARD-LINE\ncheck\tmake check-run\tCHECK-LINE`
+	code, out := runHostedCheck(t, repo, path, append(env, "GH_CONCL=failure", "GH_JOBS=check=success,test (0/4)=success,test (1/4)=failure,windows=skipped", "GH_LOG="+log), "check-run", "CHECK_PKGS=./...")
+	if code != 1 || !strings.Contains(out, "(red: Linux test (1/4))") || !strings.Contains(out, "SHARD-LINE") || strings.Contains(out, "CHECK-LINE") {
+		t.Errorf("exit %d\n%s", code, out)
 	}
 }

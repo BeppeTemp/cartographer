@@ -12,7 +12,14 @@
 # PR and never lands. Pushing needs write access: a contributor's push is refused (exit 75) and
 # the check runs locally.
 #
-# Two legs run in parallel in the dispatched run: Linux (`make check-run`) and, when the Windows
+# The Linux leg is a `check` job (`make check-run CHECK_SPLIT=1`: fmt-check, vet, race, the e2e
+# scenarios when asked) and `test (<n>/<count>)` shard jobs, the plain `go test` of CHECK_PKGS
+# (scripts/test-shard.sh), as many as `scripts/ready-check-plan.sh --count` says for the packages (the
+# `shards` input; #2626). CHECK_BASE=<commit> in the environment (`CHECK_BASE=<reviewed commit> make
+# check-hosted`) makes every `affected-pkgs.sh --changed` of the check, this script's included, read the
+# paths changed since that commit, so a re-check after a review fix round covers the fix only.
+#
+# Legs run in parallel in the dispatched run: Linux and, when the Windows
 # list is not empty, Windows (the sharded `go test` of the packages the train gate's Windows leg
 # covers). The script computes that list itself, from the same changed paths `make check` uses
 # (`affected-pkgs.sh --changed | affected-pkgs.sh --code`): `make check` hands it nothing but
@@ -191,8 +198,14 @@ else
 fi
 branch=check/$slug-${sha:0:12}
 
+# The Linux test shards, as many as the pre-check would use for these packages (ready-check-plan.sh);
+# the job is skipped when there is no package.
+# shellcheck disable=SC2086  # the packages are a word list on purpose
+nlin=$("$here/ready-check-plan.sh" --count $pkgs) || nlin=4
+lin_shards=[$(seq 0 $((nlin - 1)) | paste -sd, -)]
+
 if [ -n "$dry" ]; then
-  note "dry run: would push $sha to $remote $branch and dispatch hosted-check.yml (pkgs='$pkgs' win_pkgs='$winpkgs' usage='$usage_script' timeout=${tmin:-30} e2e=$e2e web=$web)"
+  note "dry run: would push $sha to $remote $branch and dispatch hosted-check.yml (pkgs='$pkgs' linux_shards=$lin_shards win_pkgs='$winpkgs' usage='$usage_script' timeout=${tmin:-30} e2e=$e2e web=$web)"
   exit 0
 fi
 
@@ -249,7 +262,7 @@ before=${before:-0}
 # shellcheck disable=SC2086  # the packages are a word list on purpose
 nshard=$("$here/ready-check-plan.sh" --count $winpkgs) || nshard=6
 shards=[$(seq 0 $((nshard - 1)) | paste -sd, -)]
-gh workflow run hosted-check.yml -R "$repo" --ref "$branch" -f pkgs="$pkgs" -f win_pkgs="$winpkgs" -f e2e="$e2e" -f win_shards="$shards" \
+gh workflow run hosted-check.yml -R "$repo" --ref "$branch" -f pkgs="$pkgs" -f win_pkgs="$winpkgs" -f e2e="$e2e" -f win_shards="$shards" -f shards="$lin_shards" \
   -f usage="$usage_script" -f timeout="${tmin:-30}" -f web="$web" >/dev/null ||
   unavailable "cannot dispatch hosted-check.yml on $branch (is it on the default branch?)"
 
@@ -351,7 +364,7 @@ case "$concl" in
     for leg in ${legs[@]+"${legs[@]}"}; do
       name=${leg%%=*} c=${leg#*=}
       case "$c" in success | skipped | '') continue ;; esac
-      case "$name" in check) label=Linux ;; usage) label=Usage ;; windows) label=Windows ;; browser) label=Browser ;; *) label=$name ;; esac
+      case "$name" in check) label=Linux ;; "test ("*) label="Linux $name" ;; usage) label=Usage ;; windows) label=Windows ;; browser) label=Browser ;; *) label=$name ;; esac
       red=${red:+$red, }$label
       excerpt=$(printf '%s\n' "$log" | awk -F'\t' -v j="$name" '$1 == j' | tail -n "$tail_n")
       note "--- $label leg ($name): $c"

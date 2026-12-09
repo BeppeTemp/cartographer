@@ -312,9 +312,10 @@ guards: ## Cheap repo guards for the packages this branch affects (MSG=<message 
 guards-run:
 	@GUARD_WEB="$(GUARD_WEB)" ./scripts/guards.sh $(if $(strip $(GUARD_PKGS)),$(GUARD_PKGS),--no-packages)
 
+# CHECK_SPLIT=1 leaves the plain `go test` pass out: hosted-check.yml runs it as sharded jobs beside this one (#2626).
 check-run: fmt-check vet
 	$(QUARANTINE_NOTE)
-	@[ -z "$(strip $(CHECK_PKGS))" ] || go test -timeout 20m $(QUARANTINE_SKIP) $(CHECK_PKGS)
+	@[ -z "$(strip $(CHECK_PKGS))" ] || [ -n "$(CHECK_SPLIT)" ] || go test -timeout 20m $(QUARANTINE_SKIP) $(CHECK_PKGS)
 	@[ -z "$(strip $(CHECK_PKGS))" ] || go test -race -count=1 -run 'Race|Concurren' $(QUARANTINE_SKIP) $(CHECK_PKGS)
 	@# E2E=1, optional: adds the e2e scenarios the train gate runs (D1750, D2040), so a broken
 	@# scenario can be found before the queue. Their server listens on a fixed
