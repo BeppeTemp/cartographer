@@ -105,6 +105,20 @@ func TestHostedCheckUnavailableIs75(t *testing.T) {
 	}
 }
 
+// `make guards` routes guards-run to CHECK_MAKE; the hosted check has no such job, so it is 75 (the
+// Makefile then runs the guards locally), never the exit 2 of a bad call (#2682).
+func TestHostedCheckGuardsRunIs75(t *testing.T) {
+	needBash(t)
+	stubs := stubBin(t, map[string]string{"git": "exit 99", "gh": "exit 99"})
+	code, out := runHostedCheck(t, repoRoot(t), stubs, nil, "guards-run", "GUARD_PKGS=./internal/kb")
+	if code != 75 {
+		t.Errorf("exit %d, want 75\n%s", code, out)
+	}
+	if !strings.Contains(out, "no guards job") {
+		t.Errorf("stderr does not say why:\n%s", out)
+	}
+}
+
 // The dry run builds the temporary commit of the worktree state without touching the
 // repository's index or HEAD, and names the branch after the state.
 func TestHostedCheckDryRunBuildsWorktreeCommit(t *testing.T) {
