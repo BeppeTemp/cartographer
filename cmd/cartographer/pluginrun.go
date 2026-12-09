@@ -200,6 +200,16 @@ func printCommands(w io.Writer, s scripted) {
 	}
 }
 
+// notifyInterrupt is signal.NotifyContext on the context.Background that gives
+// the default action back after the first signal: the first Ctrl-C cancels the
+// context, a second one ends the process even when a script running in it has
+// not yielded yet. Used wherever a plugin script runs in this process.
+func notifyInterrupt(sigs ...os.Signal) (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(context.Background(), sigs...)
+	go func() { <-ctx.Done(); stop() }()
+	return ctx, stop
+}
+
 func runScriptCommand(cfg *clientconfig.Config, s scripted, args []string) int {
 	cmds := commandsOf(s.prog)
 	if len(args) == 0 || args[0] == "help" {
@@ -217,7 +227,7 @@ func runScriptCommand(cfg *clientconfig.Config, s scripted, args []string) int {
 		fmt.Printf("usage: cartographer %s %s %s\n%s\n", escapeControl(s.name), cmds[i].Name, escapeText(cmds[i].Usage), escapeText(cmds[i].Help))
 		return 0
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := notifyInterrupt(os.Interrupt)
 	defer stop()
 	req := s.request(star.KindCommand, cmds[i].Name, s.kbFor(cfg))
 	req.Args, req.Stdout, req.Log = args[1:], os.Stdout, os.Stderr
