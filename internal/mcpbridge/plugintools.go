@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -420,7 +421,12 @@ func (c *sessionClient) CallContext(ctx context.Context, tool string, args any) 
 	name, _ := m["kb"].(string)
 	allowed := scope.KBs
 	if scope.All {
-		allowed = c.b.Cfg.KnownKBs
+		// An unbound session reaches every KB of the server, and its query
+		// carries no kbs=: a plugin call narrows it to the client's KBs, so the
+		// server holds a KB named inside a value to the same set as the arguments.
+		// With no known_kbs the name check below refuses the call.
+		allowed = slices.Clone(c.b.Cfg.KnownKBs)
+		scope.All, scope.KBs = false, allowed
 	}
 	if name == "" {
 		return nil, errors.New("pass kb=<name>: a plugin reaches one KB of this session at a time")
@@ -431,6 +437,11 @@ func (c *sessionClient) CallContext(ctx context.Context, tool string, args any) 
 	}
 	if !found {
 		return nil, fmt.Errorf("KB %q is not one of the KBs this session serves", name)
+	}
+	// A second KB argument (target_kb, from_kb, kbs, at any depth) is held to
+	// the same set as kb.
+	if err := client.CheckKBArgs(m, allowed, true); err != nil {
+		return nil, err
 	}
 	params, _ := json.Marshal(map[string]any{"name": tool, "arguments": args})
 	res, err := c.b.exchange(ctx, scope, "tools/call", params)

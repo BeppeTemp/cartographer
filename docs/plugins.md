@@ -925,7 +925,7 @@ classification, not a copy kept in the plugin code). With `kb: write` every tool
 read-only session is `read` whatever the manifest says. The gate is the plugin's declared limit, not the security
 boundary: Meridian still enforces the token's scopes and the session's access. The `kb` argument is not
 restricted by the plugin layer: the token's scopes and the session's KB set, on Meridian, decide which KBs a script
-reaches (commands and events apply Compass's `known_kbs`, see Commands and events; the bridge adapter applies the session's KB set: a `kb` outside it is refused before any request). A successful result reaches the script
+reaches (commands and events apply Compass's `known_kbs`, see Commands and events; the bridge adapter applies the session's KB set to `kb` and to every other KB-naming argument, as a command does, and an unbound session's call carries `?kbs=<known_kbs>`: a KB outside the set is refused before any request). A successful result reaches the script
 as the KB wrote it, unescaped: KB content is data to treat as such. When the call's deadline ends or Ctrl-C comes, the
 request is abandoned, but a write Meridian had already received may still complete.
 
@@ -941,8 +941,8 @@ not active exits 2 naming its state. The config is read without the client lock.
 approved one runs.
 
 `kb.call` from a command or an event goes to the routed endpoint with the user's token, and the adapter refuses a `kb`
-argument that is missing or not one of `known_kbs` of the client config: a command has no provider, so that list is
-Compass's perimeter on top of Meridian's scopes.
+argument that is missing or not one of `known_kbs` of the client config, and every other argument that names a KB (`target_kb`, `from_kb`, `to_kb`, a `kbs` list, at any depth of the arguments, whatever the case of the key):
+a command has no provider, so that list is Compass's perimeter on top of Meridian's scopes. The endpoint carries `?kbs=<known_kbs>`, so a KB named inside a value (a `kb:<name>/<id>` link) reads as out of scope; no `known_kbs`, no call.
 
 Events run after the work they follow, outside the client lock, in plugin-name order, one handler per plugin, each with
 the event deadline. A failure (including an unloadable script) is a warning on stderr naming the plugin and the event

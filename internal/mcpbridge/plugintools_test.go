@@ -412,3 +412,50 @@ func TestPluginKBClientRefusesArgumentsThatAreNotAnObject(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginKBClientHoldsEveryKBArgumentToTheSessionSet(t *testing.T) {
+	rs := newRoutedServer(t, "kb-a", "kb-b")
+	b := pluginBridge(t, rs)
+	b.HTTP = &http.Client{}
+	sc := Scope{KBs: []string{"kb-a"}, Source: "test"}
+	b.scope = &sc
+	before := len(rs.seen())
+	for name, args := range map[string]map[string]any{
+		"target_kb": {"kb": "kb-a", "target_kb": "kb-b"},
+		"kbs":       {"kb": "kb-a", "kbs": []any{"kb-a", "kb-b"}},
+		"nested":    {"kb": "kb-a", "retargets": []any{map[string]any{"to_kb": "kb-b"}}},
+		"not text":  {"kb": "kb-a", "from_kb": 3},
+	} {
+		if _, err := b.sessionKB().CallContext(context.Background(), "concept_transfer", args); err == nil {
+			t.Errorf("%s: a KB outside the session set was reached", name)
+		}
+	}
+	if n := len(rs.seen()); n != before {
+		t.Errorf("a refused call reached the server (%d requests)", n-before)
+	}
+}
+
+func TestPluginKBCallOfAnUnboundSessionCarriesTheClientsKBSet(t *testing.T) {
+	rs := newRoutedServer(t, "kb-a", "kb-b")
+	b := pluginBridge(t, rs)
+	b.HTTP = &http.Client{}
+	b.Cfg.KnownKBs = []string{"kb-a"}
+	sc := Scope{All: true, Unbound: true, Source: "test"}
+	b.scope = &sc
+	if _, err := b.sessionKB().CallContext(context.Background(), "kb_status", map[string]any{"kb": "kb-a"}); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, u := range rs.seen() {
+		found = found || strings.Contains(u, "kbs=kb-a")
+	}
+	if !found {
+		t.Errorf("the call of an unbound session carried no kbs=: %v", rs.seen())
+	}
+	// With no known_kbs there is no set to hold the call to: it is refused unsent.
+	b.Cfg.KnownKBs = nil
+	before := len(rs.seen())
+	if _, err := b.sessionKB().CallContext(context.Background(), "kb_status", map[string]any{"kb": "kb-a"}); err == nil || len(rs.seen()) != before {
+		t.Errorf("no known_kbs: %v, %d requests", err, len(rs.seen())-before)
+	}
+}

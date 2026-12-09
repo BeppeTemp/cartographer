@@ -442,3 +442,22 @@ func TestResolveCrossLinksLazyAndNarrowed(t *testing.T) {
 		t.Errorf("typed target leaks: %s", raw)
 	}
 }
+
+// A links widget naming a KB outside the connection's set resolves as out of
+// scope, whatever the caller may read: the widget's ids are values, not
+// arguments, so the set is the only thing that holds them.
+func TestLinksWidgetNamingAKBOutsideTheRoutedSetIsOutOfScope(t *testing.T) {
+	t.Parallel()
+	r := newCrossRig(t)
+	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
+	d := kb.Dashboard{Widgets: []kb.DashboardWidget{{ID: "l", Type: "links", IDs: []string{"kb:kb-b/ops/x"}}}}
+	reader := crossCallers()["reads-a-b"]
+	open := resolveDashboardAt(reader, r.a, &conformanceCache{}, d, now).Widgets[0]
+	if len(open.Entries) != 1 || open.Entries[0].KB != "kb-b" || open.Entries[0].ID != "ops/x" {
+		t.Fatalf("without a set the page resolves: %+v", open.Entries)
+	}
+	scoped := resolveDashboardAt(withRoutedSet(reader, []string{"kb-a"}), r.a, &conformanceCache{}, d, now).Widgets[0]
+	if len(scoped.Entries) != 1 || scoped.Entries[0].State != "out_of_scope" || scoped.Entries[0].Title != "" || scoped.Entries[0].ID != "" || scoped.Entries[0].KB != "" {
+		t.Errorf("outside the set: %+v", scoped.Entries)
+	}
+}

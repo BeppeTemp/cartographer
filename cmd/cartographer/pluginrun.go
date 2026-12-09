@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/signal"
 	"slices"
@@ -110,6 +111,12 @@ func (s scopedKB) Call(ctx context.Context, tool string, args map[string]any) (s
 	case !slices.Contains(s.allowed, name):
 		return "", fmt.Errorf("KB %q is not one of the KBs this client serves", name)
 	}
+	// A tool that reaches a second KB (concept_transfer and artifact_move
+	// take target_kb, the cross-link tools from_kb and to_kb) is held to the
+	// same set: every KB-naming argument, at any depth, must be one of it.
+	if err := client.CheckKBArgs(args, s.allowed, true); err != nil {
+		return "", err
+	}
 	// Method value, not a call expression: TestNoUnqualifiedProductionToolCalls
 	// greps for `.Call(`, and this is no MCPClient call of D120 (the routed
 	// endpoint is addressed by the kb argument, with no tool prefix).
@@ -135,12 +142,29 @@ func cliKB(cfg *clientconfig.Config) star.KBCaller {
 	if cfg.ServerRoutedPath == "" {
 		return unreachableKB{clientconfig.NoRoutedEndpointError(cfg)}
 	}
+	if len(cfg.KnownKBs) == 0 {
+		// An empty kbs= reaches every KB of the server: no set, no call.
+		return unreachableKB{errors.New("this client serves no KB")}
+	}
 	endpoint, err := client.RoutedEndpoint(cfg.ServerURL, cfg.ServerRoutedPath)
 	if err != nil {
 		return unreachableKB{err}
 	}
+	// The server holds the connection to this set (?kbs=), so a KB named inside
+	// a value (a dashboard link, a cross-link) is out of scope there too, not
+	// only a KB named by an argument key, which scopedKB refuses first.
+	endpoint += kbsQuery(cfg.KnownKBs)
 	c := client.New(endpoint, resolveToken(cfg)).WithInsecureHTTP(cfg.InsecureHTTPAllowed()).WithTokenEnv(tokenEnvName(cfg))
 	return scopedKB{KBCaller: star.NewMCPKB(c), allowed: slices.Clone(cfg.KnownKBs)}
+}
+
+// kbsQuery is the ?kbs= query of the routed endpoint for a set of KBs.
+func kbsQuery(kbs []string) string {
+	escaped := make([]string, len(kbs))
+	for i, n := range kbs {
+		escaped[i] = url.QueryEscape(n)
+	}
+	return "?kbs=" + strings.Join(escaped, ",")
 }
 
 // pluginCommandFn dispatches `cartographer <plugin> <command>` for a word that
