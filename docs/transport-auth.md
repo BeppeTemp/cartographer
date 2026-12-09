@@ -271,7 +271,7 @@ site has no business scripting this server. The one exception is the read API: `
 `application/json` (a cross-site form cannot set that type without a preflight),
 and refuse a body over their cap with HTTP 413 (1 MiB for a usage report, 256 KiB
 for a client settings report, 64 KiB for a Surveyor heartbeat, 128 KiB for a Surveyor settings report, 32 KiB for a Surveyor runs report); the usage store itself is refused past 4 MiB.
-On the versioned routes (not the aliases) the token's kind is checked too: a `client` token on a Surveyor route, or a `surveyor` token on a Compass route, is HTTP 403 `wrong_token_kind` ([control-plane](control-plane.md) §Component contract).
+The token's kind is checked on every component route and on the two aliases, against an explicit list of the kinds each route admits: a Surveyor route (heartbeat, runs, the Surveyor's settings report) admits `surveyor` only, a Compass route (usage, the client settings report, and the two aliases) admits `client` and `human`. Any other kind is HTTP 403 `wrong_token_kind` ([control-plane](control-plane.md) §Component contract).
 
 The same-origin rule alone does not tell a page served from a rebound DNS name
 from the real one: `Origin` and `Host` then both name that name. A server that

@@ -187,7 +187,7 @@ func TestSurveyorSettings_Rejections(t *testing.T) {
 			t.Errorf("%s: status %d, want %d (%s)", c.name, rr.Code, c.code, rr.Body.String())
 		}
 	}
-	if rr := f.postSettings("reader", report(nil)); rr.Code != http.StatusNotFound {
+	if rr := f.postSettings("surveyor-ro", report(nil)); rr.Code != http.StatusNotFound {
 		t.Errorf("read-only token: status %d, want 404", rr.Code)
 	}
 	req := httptest.NewRequest(http.MethodGet, componentproto.SettingsPath, nil)

@@ -33,8 +33,13 @@ func TestComponentRoutes_TableMatchesComponentproto(t *testing.T) {
 	t.Parallel()
 	f := newSurveyorFixture(t)
 	for _, p := range componentproto.Paths() {
+		// A client route admits a person's token, a Surveyor route a surveyor's.
+		tok := "surveyor-a"
+		if p == componentproto.UsagePath {
+			tok = "person"
+		}
 		req := httptest.NewRequest(http.MethodGet, p, nil)
-		req.Header.Set("Authorization", "Bearer surveyor-a")
+		req.Header.Set("Authorization", "Bearer "+tok)
 		rr := httptest.NewRecorder()
 		f.h.ServeHTTP(rr, req)
 		if rr.Code != http.StatusMethodNotAllowed {
@@ -158,13 +163,16 @@ func TestSettings_ComponentAndProtocol(t *testing.T) {
 	post := func(body map[string]any) int {
 		return rawJSONPost(f.h, componentproto.SettingsPath, "surveyor-a", body).Code
 	}
+	postClient := func(body map[string]any) int {
+		return rawJSONPost(f.h, componentproto.SettingsPath, "person", body).Code
+	}
 	if c := post(report(nil)); c != http.StatusOK {
 		t.Errorf("surveyor report: %d", c)
 	}
-	if c := post(map[string]any{"component": "client", "protocol": 1, "machine": "laptop"}); c != http.StatusOK {
+	if c := postClient(map[string]any{"component": "client", "protocol": 1, "machine": "laptop"}); c != http.StatusOK {
 		t.Errorf("client report: %d", c)
 	}
-	if c := post(map[string]any{"component": "client", "protocol": 1}); c != http.StatusBadRequest {
+	if c := postClient(map[string]any{"component": "client", "protocol": 1}); c != http.StatusBadRequest {
 		t.Errorf("client report without machine: %d", c)
 	}
 	if c := post(report(map[string]any{"component": "human"})); c != http.StatusBadRequest {

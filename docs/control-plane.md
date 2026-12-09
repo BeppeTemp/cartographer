@@ -508,19 +508,21 @@ run time never exits on a `426`: it logs once per distinct window, treats the ac
 beating, since its budget is enforced locally and Meridian may be upgraded under it.
 
 **Token kinds on the routes.** A token carries a kind (`surveyor`, `client`, `human`; `internal/auth`). The
-heartbeat and the Surveyor's settings report are a Surveyor's, usage and the client settings report a Compass's:
-a `client` token on the former, or a `surveyor` token on the latter, is `403` with code `wrong_token_kind`. The
-auth-off local principal and the 0.28 aliases (protocol 0) are never checked. A token with no declared kind
-loads as `human` (it is the same value as a declared one), so `human` is let through on every route: enforcement
-bites only where an operator declared a machine kind. `kind_declared` on a replica is true when its token is
-declared `surveyor`; such a token is also excluded from the idle signal by kind, even while its Surveyor is
-silent, whereas a token with no kind is excluded only while it has a live declaration.
+heartbeat, the runs report and the Surveyor's settings report are a Surveyor's, usage and the client settings
+report a Compass's, and each route admits an explicit list of kinds: a Surveyor route admits `surveyor` only, a
+Compass route admits `client` and `human`. Any other kind is `403` with code `wrong_token_kind`. The auth-off
+local principal is never checked; the two 0.28 aliases (protocol 0) are the Compass routes and take the same
+check. A token with no declared kind loads as `human` (it is the same value as a declared one), so a Surveyor's
+token must declare `kind: surveyor` or its heartbeat, runs and settings reports are refused. A new token kind is
+closed on every route until it is added to the list of the routes it may use. `kind_declared` on a replica is
+true when its token is declared `surveyor`; such a token is also excluded from the idle signal by kind, even
+while its Surveyor is silent.
 
 **Legacy aliases.** `POST /api/usage` and `POST /api/client-settings` were released in 0.28, so they stay served,
 frozen, for the whole 0.29 series as aliases of the same handlers at protocol 0: no negotiation, no `protocol`
 needed, the 0.28 bodies and answers unchanged. A 0.28 Meridian answers `404` to the new paths, so a newer client (Compass) retries
 the usage and client-settings reports once on the 0.28 route with the 0.28 body and remembers, per client
-process, that the server is old: later reports go straight to the alias. The Surveyor routes have no
+process, that the server is old: later reports go straight to the alias. The aliases take the token-kind check of the Compass routes they stand for (`client` and `human` admitted). The Surveyor routes have no
 fallback (never released). The Surveyor's `/api/surveyors`, `/api/surveyor-settings` and
 `GET /api/ui/v1/kbs/{kb}/workers` were never released: they are gone, with no alias.
 

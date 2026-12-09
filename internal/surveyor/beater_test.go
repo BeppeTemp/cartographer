@@ -574,3 +574,36 @@ func TestBeaterAlarmChangedDuringThePostStaysDirty(t *testing.T) {
 		t.Fatalf("alarms = %v", al)
 	}
 }
+
+// A heartbeat refused with 403 logs the server's reason once, not a bare status
+// on every beat; the runs report names the reason too.
+func TestBeaterForbiddenHeartbeatLogsTheServerMessageOnce(t *testing.T) {
+	now := time.Now()
+	api := &stubAPI{answer: &client.HeartbeatAnswer{}, beatErr: &client.RemoteError{HTTPStatus: 403, Code: client.CodeHTTPFailed,
+		Message: "http://example.com returned HTTP 403", ServerMessage: "wrong_token_kind: this route takes a surveyor token"}}
+	var logs []string
+	b := newBeater(api, &now)
+	b.Logf = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+	for i := 0; i < 3; i++ {
+		b.send()
+	}
+	n := 0
+	for _, l := range logs {
+		if strings.Contains(l, "heartbeat") {
+			n++
+			if !strings.Contains(l, "wrong_token_kind: this route takes a surveyor token") {
+				t.Errorf("the line lacks the server message: %q", l)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d heartbeat lines in 3 beats, want 1: %v", n, logs)
+	}
+	api.beatErr = nil // the token was fixed: a later refusal is logged again
+	b.send()
+	api.beatErr = &client.RemoteError{HTTPStatus: 403, Code: client.CodeHTTPFailed, ServerMessage: "again"}
+	b.send()
+	if len(logs) != 2 {
+		t.Fatalf("a refusal after a good beat is not logged: %v", logs)
+	}
+}
