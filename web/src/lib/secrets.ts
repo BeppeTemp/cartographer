@@ -1,4 +1,3 @@
-import { armor, Decrypter } from "age-encryption";
 import type { SecretEntry } from "../api/types";
 
 /**
@@ -59,6 +58,9 @@ export function looksLikeAgeKey(s: string): boolean {
 
 /** Opens the file's data key with the identity, trying each age stanza. */
 export async function openDataKey(identity: string, ageStanzas: string[]): Promise<CryptoKey> {
+  // The age and noble code is a chunk of its own, loaded when someone decrypts:
+  // the first page load carries none of it (#2620).
+  const { armor, Decrypter } = await import("age-encryption");
   const d = new Decrypter();
   try {
     d.addIdentity(identity.trim());

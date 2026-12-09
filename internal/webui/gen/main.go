@@ -45,5 +45,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "webui-provenance: writing %s: %v\n", out, err)
 		os.Exit(1)
 	}
+	if err := webui.CompressBundle(bundle); err != nil {
+		fmt.Fprintf(os.Stderr, "webui-provenance: compressing %s: %v\n", bundle, err)
+		os.Exit(1)
+	}
 	fmt.Printf("webui: %s (%d source files) -> %s\n", hash[:12], files, out)
 }

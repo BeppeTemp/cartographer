@@ -1002,9 +1002,7 @@ of a relationship — the inspector lists every link.
 
 #### Atlas UI budgets
 
-- **Bundle**: initial compressed JS+CSS ≤ 700 KiB. `make web-check` runs
-  `npm run budget` (`web/scripts/budget.mjs`), which gzips every asset in
-  `internal/webui/dist/assets` and fails over the ceiling.
+- **Bundle**: the first load, compressed, ≤ 700 KiB: what `index.html` names (entry script, stylesheets, modulepreloads); a lazy chunk (scene, age, video) is listed, not counted. `make web-check` runs `npm run budget` (`web/scripts/budget.mjs`, `src/test/budget.test.ts`). The binary sends the gzip siblings (`deployment.md` §The embedded Atlas UI); the scene chunk starts at boot on the atlas (`src/lib/preload.ts`).
 - **Client pipeline**: `web/src/test/perf.test.tsx` generates a 2,000-node
   fixture (`generateSnapshot` in `web/src/test/fixtures.ts`, which carries the
   server's `pagerank`, `community` and `communities` fields), runs the

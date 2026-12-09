@@ -19,6 +19,8 @@
 package webui
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"embed"
@@ -34,6 +36,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -228,6 +231,88 @@ func walkFiles(root string) ([]string, error) {
 	return paths, nil
 }
 
+// gzipExt is the suffix of a file's precompressed sibling in the bundle.
+const gzipExt = ".gz"
+
+// compressible names the bundle files worth a precompressed sibling: the scripts,
+// styles and vector brand files (the 1 KB shell is served from memory).
+func compressible(name string) bool {
+	switch path.Ext(name) {
+	case ".js", ".css", ".svg":
+		return true
+	}
+	return false
+}
+
+// CompressBundle writes `<file>.gz` beside every text file of the bundle in
+// dir (gzip level 9, no timestamp, so the same bytes give the same file), and
+// removes a sibling whose file is gone or no longer smaller. The Handler
+// serves the sibling to a client that accepts gzip: the binary then sends the
+// shipped bundle in a quarter of its bytes without compressing at request time
+// (#2620). `make web` runs it (internal/webui/gen) right after the build.
+func CompressBundle(dir string) error {
+	var sources []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if strings.HasSuffix(p, gzipExt) {
+			return os.Remove(p) // rebuilt below: never a stale one
+		}
+		if compressible(p) {
+			sources = append(sources, p)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("webui: walking %s: %w", dir, err)
+	}
+	for _, p := range sources {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		var buf bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+		if _, err := zw.Write(raw); err != nil {
+			return err
+		}
+		if err := zw.Close(); err != nil {
+			return err
+		}
+		if buf.Len() >= len(raw) {
+			continue
+		}
+		if err := os.WriteFile(p+gzipExt, buf.Bytes(), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AcceptsGzip reports whether an Accept-Encoding header allows gzip: the token
+// is listed and its q-value is not zero ("*" is not taken as consent: a client
+// that wants gzip names it). The UI API's JSON uses the same rule.
+func AcceptsGzip(header string) bool {
+	for _, part := range strings.Split(header, ",") {
+		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+			continue
+		}
+		params = strings.ReplaceAll(params, " ", "")
+		if q, ok := strings.CutPrefix(strings.ToLower(params), "q="); ok {
+			if v, err := strconv.ParseFloat(q, 64); err == nil && v <= 0 {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // Handler serves the embedded UI under MountPath.
 //
 // Hashed asset filenames are immutable, so they are cached forever; the shell
@@ -261,6 +346,13 @@ func Handler() (http.Handler, error) {
 		return nil
 	})
 	shellTag := etags["index.html"]
+	// hasGzip: the files with a precompressed sibling in the bundle.
+	hasGzip := map[string]bool{}
+	for p := range etags {
+		if base, ok := strings.CutSuffix(p, gzipExt); ok {
+			hasGzip[base] = true
+		}
+	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -276,7 +368,9 @@ func Handler() (http.Handler, error) {
 
 		// The provenance manifest is build metadata, not part of the UI: it is
 		// embedded so a test can read it, not so a browser can.
-		if rel != "" && rel != "." && rel != ProvenanceFile {
+		// A precompressed sibling is reached through its file and the negotiation,
+		// never by its own name.
+		if rel != "" && rel != "." && rel != ProvenanceFile && !strings.HasSuffix(rel, gzipExt) {
 			if file, err := assets.Open(rel); err == nil {
 				info, statErr := file.Stat()
 				file.Close()
@@ -286,6 +380,21 @@ func Handler() (http.Handler, error) {
 						w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 					} else {
 						w.Header().Set("Cache-Control", "no-cache")
+					}
+					if hasGzip[rel] {
+						w.Header().Add("Vary", "Accept-Encoding")
+						if AcceptsGzip(r.Header.Get("Accept-Encoding")) {
+							if zipped, err := assets.Open(rel + gzipExt); err == nil {
+								defer zipped.Close()
+								if seeker, ok := zipped.(io.ReadSeeker); ok {
+									w.Header().Set("Content-Encoding", "gzip")
+									w.Header().Set("ETag", etags[rel+gzipExt])
+									// The name picks the Content-Type; the zero time leaves out Last-Modified.
+									http.ServeContent(w, r, rel, time.Time{}, seeker)
+									return
+								}
+							}
+						}
 					}
 					if tag := etags[rel]; tag != "" {
 						w.Header().Set("ETag", tag)

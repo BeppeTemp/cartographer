@@ -3,9 +3,10 @@ package mcpserver
 import (
 	"compress/gzip"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/BeppeTemp/cartographer/internal/webui"
 )
 
 // gzip for the Atlas's JSON. A 2,000-node graph or a long lint list is
@@ -23,25 +24,8 @@ var uiGzipPool = sync.Pool{New: func() any {
 	return gz
 }}
 
-// acceptsGzip reports whether an Accept-Encoding header allows gzip: the token
-// is listed and its q-value is not zero ("*" is not taken as consent: a client
-// that wants gzip names it).
-func acceptsGzip(header string) bool {
-	for _, part := range strings.Split(header, ",") {
-		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
-		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
-			continue
-		}
-		params = strings.ReplaceAll(params, " ", "")
-		if q, ok := strings.CutPrefix(strings.ToLower(params), "q="); ok {
-			if v, err := strconv.ParseFloat(q, 64); err == nil && v <= 0 {
-				return false
-			}
-		}
-		return true
-	}
-	return false
-}
+// acceptsGzip is the rule the static bundle shares (webui.AcceptsGzip).
+func acceptsGzip(header string) bool { return webui.AcceptsGzip(header) }
 
 // uiGzip serves next with its JSON compressed when the client negotiated it.
 func uiGzip(next func(http.ResponseWriter, *http.Request)) func(http.ResponseWriter, *http.Request) {
