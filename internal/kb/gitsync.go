@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -206,7 +207,7 @@ func (k *KB) branchSettingAt(ref string) (string, error) {
 		// The raw git output can carry absolute server paths and reaches the
 		// caller through the sync status: it goes to the log only.
 		fmt.Fprintf(os.Stderr, "cartographer: read %s on %s: %v\n", SettingsFile, ref, err)
-		return "", fmt.Errorf("could not read %s on %s: git did not answer (details in the server log); writes are refused until it does", SettingsFile, ref)
+		return "", fmt.Errorf("could not read %s on %s: %s; writes are refused until it does", SettingsFile, ref, gitFailure(err))
 	}
 	if !exists {
 		return "", nil
@@ -1015,6 +1016,9 @@ func (k *KB) CommitOpAs(message, authorName, authorEmail string) (sha string, er
 	isRepo, repoErr := gitx.CheckRepo(k.Root)
 	if repoErr != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: git refused to open the KB repository: %v\n", repoErr)
+		if errors.Is(repoErr, exec.ErrNotFound) {
+			return "", errors.New(gitNotFoundText + "; nothing was committed")
+		}
 		return "", errors.New("git refused to open the KB repository (details in the server log); nothing was committed")
 	}
 	if !isRepo {
@@ -1242,4 +1246,17 @@ func (k *KB) commitPathsLocked(paths []string, message, authorName, authorEmail 
 	// the new HEAD. Best-effort, the commit itself is made.
 	_ = gitx.ResetPaths(k.Root, paths...)
 	return nil
+}
+
+// gitNotFoundText is what a caller reads when the git binary is not on the
+// server's PATH: the cause is the server's environment, not the repository.
+const gitNotFoundText = "git was not found on the server's PATH: install git or start the server with it on the PATH"
+
+// gitFailure is the caller-facing reason for a failed git read: the missing
+// binary is named, every other failure stays "git did not answer".
+func gitFailure(err error) string {
+	if errors.Is(err, exec.ErrNotFound) {
+		return gitNotFoundText
+	}
+	return "git did not answer (details in the server log)"
 }
