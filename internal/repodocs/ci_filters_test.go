@@ -285,3 +285,33 @@ func TestMakeInvokesIsATokenMatch(t *testing.T) {
 		t.Error("e2e-web and e2e are different targets")
 	}
 }
+
+// The install.ps1 step builds two binaries before run.ps1 copies them. A pwsh step goes
+// on after a failed native command and a cold module cache loses a download to a
+// transient proxy error now and then, so run.ps1 failed at Copy-Item with "Cannot find
+// path ...\new\cartographer.exe" (#2660). Every `go build` of the step must sit in a
+// helper that retries and exits 1 on `$LASTEXITCODE`, and the step must call it twice.
+func TestWindowsInstallStepChecksEachGoBuild(t *testing.T) {
+	ci := readFile(t, repoRoot(t), ".github/workflows/ci.yml")
+	_, rest, ok := strings.Cut(ci, "      - name: install.ps1\n")
+	if !ok {
+		t.Fatal("ci.yml has no `install.ps1` step: update this test")
+	}
+	step, _, _ := strings.Cut(rest, "\n\n")
+	if n := strings.Count(step, "\n              go build "); n != 1 {
+		t.Fatalf("the install.ps1 step has %d `go build` lines, want 1, inside the retrying helper:\n%s", n, step)
+	}
+	fn := step[strings.Index(step, "function Build-Cartographer"):]
+	fn, _, _ = strings.Cut(fn, "\n          }\n          Build-")
+	for _, want := range []string{"foreach ($try in 1..3)", "$LASTEXITCODE -eq 0", "exit 1"} {
+		if !strings.Contains(fn, want) {
+			t.Errorf("the build helper lacks %q:\n%s", want, fn)
+		}
+	}
+	if strings.Index(fn, "\n              go build ") > strings.Index(fn, "$LASTEXITCODE") {
+		t.Error("the helper must read $LASTEXITCODE after go build")
+	}
+	if n := strings.Count(step, "\n          Build-Cartographer "); n != 2 {
+		t.Errorf("the step calls the helper %d times, want 2 (new and old)", n)
+	}
+}

@@ -252,8 +252,20 @@ jobs:
       - name: install.ps1
         shell: pwsh
         run: |
-          go build -ldflags "-X main.version=v9.9.9" -o "$env:RUNNER_TEMP\new\cartographer.exe" ./cmd/cartographer
-          go build -ldflags "-X main.version=v9.9.8" -o "$env:RUNNER_TEMP\old\cartographer.exe" ./cmd/cartographer
+          # A native command that fails does not stop a pwsh step, and a cold module
+          # cache loses a download to a transient proxy error now and then: build
+          # through a helper that retries, and fail here, not at run.ps1's Copy-Item.
+          function Build-Cartographer($version, $out) {
+            foreach ($try in 1..3) {
+              go build -ldflags "-X main.version=$version" -o $out ./cmd/cartographer
+              if ($LASTEXITCODE -eq 0) { return }
+              Start-Sleep -Seconds (5 * $try)
+            }
+            Write-Error "go build $version failed after 3 tries"
+            exit 1
+          }
+          Build-Cartographer 'v9.9.9' "$env:RUNNER_TEMP\new\cartographer.exe"
+          Build-Cartographer 'v9.9.8' "$env:RUNNER_TEMP\old\cartographer.exe"
           foreach ($shell in 'pwsh', 'powershell') {
             ./test/install/windows/run.ps1 -Shell $shell -NewBin "$env:RUNNER_TEMP\new\cartographer.exe" -OldBin "$env:RUNNER_TEMP\old\cartographer.exe"
             if ($LASTEXITCODE -ne 0) { exit 1 }
