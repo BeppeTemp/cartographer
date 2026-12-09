@@ -151,6 +151,7 @@
 #   LAND_START_TIMEOUT (300 s: the start lock of $state/src)
 #   LAND_PRECHECK_START (300 s)  LAND_PRECHECK_WAIT (1200 s), from the queued commit's time
 #   LAND_LOG_MAX (5242880 bytes)  LAND_LOG_KEEP (3): --daemon rotates $state/log and events.jsonl
+#   LAND_STATE_KEEP_DAYS (14): --daemon deletes the gate-*, body-*, prcreate-* and bundle-* files older than that
 #   SIGNOFF_GATE is set by the lander (its --gate); the other SIGNOFF_* are passed to
 #   signoff.sh unchanged.
 #
@@ -232,6 +233,14 @@ rotate() {
   [ "$((size))" -gt "${LAND_LOG_MAX:-5242880}" ] || return 0
   for ((i = keep - 1; i >= 1; i--)); do [ ! -e "$1.$i" ] || mv -f "$1.$i" "$1.$((i + 1))"; done
   mv -f "$1" "$1.1"
+}
+
+# prune_state: deletes the gate logs and the PR bodies of the state dir older than LAND_STATE_KEEP_DAYS
+# (14) days (gate-*, body-*, prcreate-*, bundle-*): a train writes several of each and nothing else
+# removes them. Only --daemon calls it, before it starts a lander: no lander writes then.
+prune_state() {
+  find "$state" -maxdepth 1 -type f \( -name 'gate-*' -o -name 'body-*' -o -name 'prcreate-*' -o -name 'bundle-*' \) \
+    -mtime "+${LAND_STATE_KEEP_DAYS:-14}" -exec rm -f {} + 2>/dev/null || true
 }
 
 # net <what> <command...>: a read of origin, tried again up to LAND_INFRA_TRIES times LAND_INFRA_WAIT
@@ -438,6 +447,7 @@ case "$action" in
     ! $gate_given || set -- --gate "$gate_mode"
     rotate "$state/log"
     rotate "$events_file"
+    prune_state
     LAND_EXEC_REPO=$repo nohup "$0" "$@" >>"$state/log" 2>&1 </dev/null &
     child=$!
     if held_src_lock $$; then
@@ -826,15 +836,16 @@ build_bundle() {
     log "$1: $2 Node is not installed here: not rebuilt"
     return 1
   fi
-  local rc=0
+  local rc=0 t0=$SECONDS
   bounded_for "${LAND_BUNDLE_TIMEOUT:-900}" ${LAND_BUNDLE_BUILD:-make -s web} >"$blog" 2>&1 || rc=$?
   if [ "$rc" = 124 ]; then
     log "$1: $2 building it again timed out after ${LAND_BUNDLE_TIMEOUT:-900} s (see $blog)"
     return 124
   elif [ "$rc" != 0 ]; then
-    log "$1: $2 building it again failed (see $blog)"
+    log "$1: $2 building it again failed after $(dur $((SECONDS - t0))) (see $blog)"
     return 1
   fi
+  log "$1: Atlas bundle built in $(dur $((SECONDS - t0)))"
 }
 
 # bundle_timeout_die <slug>: the death of a lander whose bundle build timed out.
@@ -1642,8 +1653,14 @@ land_train() {
       g log -1 --format=%B "$sha" | grep -iE '^(closes|refs|fixes) #[0-9]+' | sed 's/^/- /' || true
     done <<<"$landed"
   } >"$body"
-  url=$(gh pr create -R "$repo" --base main --head "$branch" --title "chore(dev): train $id, $k change(s)" --body-file "$body") ||
+  # gh prints a hint on stderr for every PR it opens: kept for the failure only.
+  prerr=$state/prcreate-$id.err
+  if ! url=$(gh pr create -R "$repo" --base main --head "$branch" --title "chore(dev): train $id, $k change(s)" --body-file "$body" 2>"$prerr"); then
+    cat "$prerr" >&2 || true
+    rm -f "$prerr"
     die "cannot open the train PR for $branch: the gated train stays on origin, the next lander resumes it"
+  fi
+  rm -f "$prerr"
   num=${url##*/}
   log "train PR #$num opened: $url"
   status_phase merging
@@ -1803,6 +1820,10 @@ reject_unit() {
   fi
 }
 
+# drop_train <branch>: the composition is abandoned (every member rejected or left queued, a red
+# prefix): its local branch goes, as after a landing; the one on origin is deleted by the caller.
+drop_train() { git checkout -q --detach && git branch -q -D "$1" || true; }
+
 wt=$state/train
 waited=0 fwaited=0 fwaiting= collecting=false fzwait=false
 while :; do
@@ -1929,6 +1950,7 @@ while :; do
   train_t0=$(date +%s) train_gates=0 train_probes=0
   rm -f "$state/dispatch-before" # a train gates its own dispatches: none of an earlier one is adopted
   git checkout -q -B "$branch" "$main_ref"
+  log "composing $branch"
   $dry || echo "$branch" >>"$state/branch" # this machine's train, until it is cleaned up (never by the exit trap)
   base=$(git rev-parse HEAD) # the main this train is gated on, and the only one it merges onto
   MAP= PEND= WEBC=
@@ -2081,6 +2103,7 @@ while :; do
         reject_at "$i" "it cites a pending decision that is neither on main nor earlier in the train: $where"
       done <<<"$BAD"
       if $dry; then log "dry run: the train would be composed again without the rejected changes"; exit 0; fi
+      drop_train "$branch"
       continue
     fi
     number_train
@@ -2088,12 +2111,14 @@ while :; do
       l=$(sed -n "$((BUILD_FAIL + 1))p" <<<"$landed")
       reject_at "$BUILD_FAIL" "it cites a pending decision under web/ and the bundle could not be rebuilt (see $state/bundle-${l%% *}.log)"
       if $dry; then log "dry run: the train would be composed again without the rejected change"; exit 0; fi
+      drop_train "$branch"
       continue
     fi
   fi
   if [ "$k" = 0 ]; then
     # A dry run moves nothing out of the queue: composing again would find the same train.
     if $dry; then log "dry run: no queued change applies on main"; exit 0; fi
+    drop_train "$branch"
     continue
   fi
   log "train $branch: $k change(s): $(cut -d' ' -f1 <<<"$landed" | tr '\n' ' ' | sed 's/ $//') [gate: $gate_mode]"
@@ -2113,7 +2138,7 @@ while :; do
   [ -n "${LAND_FORCE:-}" ] || foreign=$(young_train "")
   if [ -n "$foreign" ]; then
     log "$foreign appeared on origin while $branch was composed: another machine's lander is gating it, composing again after it"
-    git checkout -q --detach && git branch -q -D "$branch" || true
+    drop_train "$branch"
     continue
   fi
 
@@ -2127,6 +2152,11 @@ while :; do
   if [ "$rc" = 1 ]; then
     fails=$(failing "$glog")
     fails_lines=$(failing "$glog" lines)
+    # What a rejection says besides the tests, for a hosted gate: the run and its red jobs, readable
+    # from any clone (the gate log is on this machine only).
+    red_note= red_jobs=$(failing_jobs "$glog" lines | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+    [ -z "$ST_RUN" ] || red_note="; run $ST_RUN"
+    [ -z "$red_jobs" ] || red_note="$red_note; red jobs: $red_jobs"
     # No test named: the red jobs of the gate log name the failure (a job red for another reason, #2667).
     fail_jobs=
     [ -n "$fails" ] || fail_jobs=$(failing_jobs "$glog" lines)
@@ -2231,10 +2261,11 @@ while :; do
         fi
       fi
       if ! $cleared; then
-        reject_unit "$first" "$c" "the train gate" "tests: ${fails:-see the gate log}"
+        reject_unit "$first" "$c" "the train gate" "tests: ${fails:-$([ -n "$red_note" ] && echo none named || echo see the gate log)}$red_note"
       fi
       if [ "$lo" = 0 ]; then
         g push -q origin --delete "$branch" >/dev/null 2>&1 || true
+        drop_train "$branch"
         continue
       fi
       if [ -z "$good" ]; then
@@ -2246,6 +2277,7 @@ while :; do
         if [ "$r" != 0 ]; then
           log "the prefix before ${bad%% *} is red too: composing the train again"
           g push -q origin --delete "$branch" >/dev/null 2>&1 || true
+          drop_train "$branch"
           continue
         fi
         good=$(git rev-parse HEAD)
