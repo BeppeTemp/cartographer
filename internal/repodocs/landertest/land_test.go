@@ -234,6 +234,8 @@ case "$1 $2" in
     [ -z "${FAKE_PR_CREATE_FAILS:-}" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
     head=; prev=; for a in "$@"; do [ "$prev" = --head ] && head=$a; prev=$a; done
     echo "$head" > "$FAKE_STATE.head"; echo OPEN > "$FAKE_STATE.pr"
+    # The hint gh prints on stderr for every PR it opens (FAKE_PR_HINT).
+    [ -z "${FAKE_PR_HINT:-}" ] || echo "$FAKE_PR_HINT" >&2
     # Another PR merges between the train PR's creation and its merge (FAKE_MOVE_ON_CREATE).
     if [ -n "${FAKE_MOVE_ON_CREATE:-}" ] && [ ! -e "$FAKE_STATE.moved" ]; then
       touch "$FAKE_STATE.moved"
