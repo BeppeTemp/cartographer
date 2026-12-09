@@ -1,6 +1,6 @@
 ---
 name: cartographer-kb-answer
-description: Use whenever a question asks what a Cartographer KB knows - "what does the KB say about X", "how do we do X", "why did we choose Y", "who owns Z", "where is X documented", "what happened on <date>" - instead of calling search or concept_read on your own; it finds the pages, reads them within a budget, checks they are current and undisputed, answers with the concept IDs behind each claim and says what the KB does not cover, handing large reads to a read-only reader subagent. Writes nothing; to fix what the KB says wrong use cartographer-kb-correct.
+description: Use for any question about what a Cartographer KB knows, including how a procedure is done ("how do we rotate X", "how do we do X"), what it says ("what does the KB say about X"), why a choice was made ("why did we choose Y"), who owns something ("who owns Z"), where it is documented ("where is X documented") and what happened on a date ("what happened on <date>") - instead of calling search or concept_read on your own; it finds the pages, reads them within a budget, checks they are current and undisputed, answers with the concept IDs behind each claim and says what the KB does not cover, handing large reads to a read-only reader subagent. Writes nothing; to fix what the KB says wrong use cartographer-kb-correct.
 version: "1.0"
 ---
 # KB Answer - Skill
