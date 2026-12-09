@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -175,6 +177,32 @@ func TestScopedKBRefusesAKBOutsideTheClientsSet(t *testing.T) {
 	}
 }
 
+func TestScopedKBRefusesASecondKBArgumentOutsideTheSet(t *testing.T) {
+	rec := &recordingKB{}
+	s := scopedKB{KBCaller: rec, allowed: []string{"kb-a", "kb-c"}}
+	for name, args := range map[string]map[string]any{
+		"target_kb":   {"kb": "kb-a", "target_kb": "kb-b"},
+		"target case": {"kb": "kb-a", "Target_KB": "kb-b"},
+		"from_kb":     {"kb": "kb-a", "from_kb": "kb-b"},
+		"to_kb":       {"kb": "kb-a", "to_kb": "kb-b"},
+		"not text":    {"kb": "kb-a", "target_kb": 3},
+		"retargets":   {"kb": "kb-a", "retargets": []any{map[string]any{"from_kb": "kb-c", "to_kb": "kb-b"}}},
+		"typed list":  {"kb": "kb-a", "retargets": []map[string]any{{"from_kb": "kb-b"}}},
+		"kbs list":    {"kb": "kb-a", "kbs": []any{"kb-c", "kb-b"}},
+	} {
+		if _, err := s.Call(context.Background(), "concept_transfer", args); err == nil {
+			t.Errorf("%s: a KB outside the set was reached", name)
+		}
+	}
+	if len(rec.calls) != 0 {
+		t.Fatalf("the server was asked: %v", rec.calls)
+	}
+	ok := map[string]any{"kb": "kb-a", "target_kb": "kb-c", "retargets": []any{map[string]any{"from_kb": "kb-a", "to_kb": "kb-c"}}}
+	if _, err := s.Call(context.Background(), "concept_transfer", ok); err != nil || len(rec.calls) != 1 {
+		t.Errorf("KBs of the set: %v %v", err, rec.calls)
+	}
+}
+
 const evScript = `def done(ctx):
     log.info("got " + ctx.event + " " + str(ctx.installed) + " " + str(ctx.updated) + " " + str(ctx.removed) + " " + str(ctx.pending))
 
@@ -284,5 +312,51 @@ func TestApproveRecordsTheToolsHint(t *testing.T) {
 	}
 	if !cfg.PluginProvidesTools() {
 		t.Error("PluginProvidesTools is false for an approved plugin with tools")
+	}
+}
+
+func TestScopedKBChecksEdgeShapesOfKBKeys(t *testing.T) {
+	rec := &recordingKB{}
+	s := scopedKB{KBCaller: rec, allowed: []string{"kb-a", "kb-c"}}
+	for name, args := range map[string]map[string]any{
+		"top-level KB key":   {"kb": "kb-a", "KB": "kb-b"},
+		"kbs plain string":   {"kb": "kb-a", "kbs": "kb-b"},
+		"kbs non-string":     {"kb": "kb-a", "kbs": []any{"kb-c", 3}},
+		"artifact_move name": {"kb": "kb-a", "target_kb": "kb-b", "id": "x"},
+	} {
+		if _, err := s.Call(context.Background(), "artifact_move", args); err == nil {
+			t.Errorf("%s: a KB outside the set was reached", name)
+		}
+	}
+	if len(rec.calls) != 0 {
+		t.Fatalf("the server was asked: %v", rec.calls)
+	}
+	// A nested field that is no KB-naming key is data: it passes.
+	ok := map[string]any{"kb": "kb-a", "frontmatter": map[string]any{"source_kb": "kb-c", "note": "kb-b"}}
+	if _, err := s.Call(context.Background(), "concept_write", ok); err != nil || len(rec.calls) != 1 {
+		t.Errorf("nested non-KB field: %v %v", err, rec.calls)
+	}
+}
+
+func TestCliKBEndpointCarriesTheKBSet(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Path+"?"+r.URL.RawQuery)
+		http.Error(w, "no", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	cfg := clientconfig.Default()
+	cfg.ServerURL = srv.URL
+	cfg.ServerRoutedPath = "/mcp/routed"
+	cfg.KnownKBs = []string{"kb-a", "kb c"}
+	_, _ = cliKB(cfg).Call(context.Background(), "concept_read", map[string]any{"kb": "kb-a"})
+	if len(got) == 0 || !strings.HasSuffix(got[0], "/mcp/routed?kbs=kb-a,kb+c") {
+		t.Errorf("requests: %v", got)
+	}
+	// No set, no call: an empty kbs= would reach every KB of the server.
+	cfg.KnownKBs = nil
+	got = nil
+	if _, err := cliKB(cfg).Call(context.Background(), "concept_read", map[string]any{"kb": "kb-a"}); err == nil || len(got) != 0 {
+		t.Errorf("empty set: %v %v", err, got)
 	}
 }
