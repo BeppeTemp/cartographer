@@ -80,7 +80,10 @@ func printArrivalApprovals(w io.Writer, results map[string]provisioning.AppliedR
 				if na.Source != "kb:"+kb {
 					continue
 				}
-				cmd := fmt.Sprintf("cartographer approve %s %s --kb %s", escapeControl(na.Kind), escapeControl(na.Name), escapeControl(kb))
+				cmd := approveHint(na.Kind, na.Name, kb)
+				if cmd == "" {
+					cmd = fmt.Sprintf("%s/%s (%s)", escapeControl(na.Kind), escapeControl(na.Name), noApproveCommand)
+				}
 				if !slices.Contains(cmds, cmd) {
 					cmds = append(cmds, cmd)
 				}

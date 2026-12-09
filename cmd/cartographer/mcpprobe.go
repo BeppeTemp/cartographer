@@ -122,7 +122,11 @@ func cmdMCPProbe(args []string) int {
 	a := matches[0]
 	kb := strings.TrimPrefix(a.Source, "kb:")
 	if cfg.ApprovedMCPHashes()[a.Source+"\x00"+provisioning.ApprovalName(a)] != a.ContentHash {
-		fmt.Fprintf(os.Stderr, "Error: %s/%s is not approved: run cartographer approve mcp %s --kb %s\n", escapeControl(kb), escapeControl(a.Name), escapeControl(a.Name), escapeControl(kb))
+		run := approveHint("mcp", a.Name, kb)
+		if run == "" {
+			run = "cartographer approve mcp (" + noApproveCommand + ")"
+		}
+		fmt.Fprintf(os.Stderr, "Error: %s/%s is not approved: run %s\n", escapeControl(kb), escapeControl(a.Name), run)
 		return mcpprobe.ExitUsage
 	}
 	files, err := contract.ReadArtifactFiles(a, nil, nil)

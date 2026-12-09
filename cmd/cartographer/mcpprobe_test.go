@@ -35,6 +35,7 @@ func probeFixture(t *testing.T, approvedHash string) {
 		mk("kb:kb-a", "svc", http),
 		mk("kb:kb-a", "dup", http),
 		mk("kb:kb-b", "dup", http),
+		mk("kb:kb-a", "x;id", http),
 	}
 	oldM, oldL, oldD, oldR, oldS := approveManifest, probeLookupEnv, probeDial, probeResolve, probeSession
 	probeResolve = func(context.Context, string) (*mcpexec.Launch, error) {
@@ -69,6 +70,9 @@ func TestMCPProbe_TargetResolution(t *testing.T) {
 	}
 	if code, _, e := runProbe(t, "kb-a/dup"); code != 2 || !strings.Contains(e, "not approved") || !strings.Contains(e, "approve mcp dup --kb kb-a") {
 		t.Errorf("not approved: exit %d, stderr %q", code, e)
+	}
+	if code, _, e := runProbe(t, "kb-a/x;id"); code != 2 || !strings.Contains(e, "not approved") || strings.Contains(e, "approve mcp x;id") || !strings.Contains(e, "no command is printed") {
+		t.Errorf("unsafe name: exit %d, stderr %q", code, e)
 	}
 	if code, _, _ := runProbe(t); code != 2 {
 		t.Errorf("no target: exit %d, want 2", code)

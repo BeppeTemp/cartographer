@@ -92,6 +92,10 @@ func runKBAttach(name, dataDir, configPath, remote string, out, errOut io.Writer
 			fmt.Fprintf(out, "KB %q already has origin %s: nothing to do\n", name, gitx.RedactRemoteURL(cur))
 			return 0
 		}
+		if !hintable(runtime.GOOS, root) {
+			return refuse("KB %q already has origin %s: changing or removing a remote is a `git remote` operation done by hand in the KB folder; attach is not needed",
+				name, gitx.RedactRemoteURL(cur))
+		}
 		return refuse("KB %q already has origin %s: changing or removing a remote is a `git remote` operation done by hand (git -C %s remote ...); attach is not needed",
 			name, gitx.RedactRemoteURL(cur), hintQuote(runtime.GOOS, root))
 	}

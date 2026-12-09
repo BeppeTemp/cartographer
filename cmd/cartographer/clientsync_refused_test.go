@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -32,5 +33,22 @@ func TestPrintApplySummary_RefusalNamesOnlyItsCause(t *testing.T) {
 	}
 	if !strings.Contains(out, "refused: skill/tidy [kb:kb-a] — its destination is a symlink") {
 		t.Errorf("a symlink refusal lost its line:\n%s", out)
+	}
+}
+
+func TestApplySummaryHeldLinePrintsOnlyPlainWords(t *testing.T) {
+	held := func(name string) provisioning.AppliedResult {
+		return provisioning.AppliedResult{ResolutionHeld: []provisioning.ResolutionHold{{
+			Artifact: contract.Artifact{Kind: "hook", Name: name, Source: "kb:kb-a"}, Changes: []string{"path:p: /a -> /b"}}}}
+	}
+	var w bytes.Buffer
+	printApplySummary(&w, t.TempDir(), map[string]provisioning.AppliedResult{"claude": held("greet")}, false, nil)
+	if !strings.Contains(w.String(), "review and approve: cartographer approve hook greet --kb kb-a") {
+		t.Errorf("plain:\n%s", w.String())
+	}
+	w.Reset()
+	printApplySummary(&w, t.TempDir(), map[string]provisioning.AppliedResult{"claude": held("x;id")}, false, nil)
+	if strings.Contains(w.String(), "approve hook x;id") || !strings.Contains(w.String(), "no command is printed") {
+		t.Errorf("unsafe:\n%s", w.String())
 	}
 }

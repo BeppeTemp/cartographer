@@ -1857,11 +1857,14 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 			for _, c := range h.Changes {
 				fmt.Fprintf(wr, "[%s]   %s\n", p, escapeControl(c))
 			}
+			cmd := approveHint(h.Artifact.Kind, h.Artifact.Name, strings.TrimPrefix(h.Artifact.Source, "kb:"))
 			if plugin := provisioning.PluginName(h.Artifact.Source); plugin != "" {
-				fmt.Fprintf(wr, "[%s]   review and approve: cartographer plugin approve %s\n", p, escapeControl(plugin))
-			} else {
-				fmt.Fprintf(wr, "[%s]   review and approve: cartographer approve %s %s --kb %s\n", p, escapeControl(h.Artifact.Kind), escapeControl(h.Artifact.Name), escapeControl(strings.TrimPrefix(h.Artifact.Source, "kb:")))
+				cmd = pluginApproveHint(plugin)
 			}
+			if cmd == "" {
+				cmd = noApproveCommand
+			}
+			fmt.Fprintf(wr, "[%s]   review and approve: %s\n", p, cmd)
 		}
 		// A descriptor skipped for an unresolved placeholder is no unsupported
 		// kind: it says which keys, and that it waits for them.

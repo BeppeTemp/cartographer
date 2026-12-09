@@ -289,7 +289,11 @@ func cmdKBCreate(args []string) int {
 			if err := pushKBBranch(path, branch); err != nil {
 				fmt.Fprintln(os.Stderr, "Error:", err)
 				printUnpushedScaffoldGuidance(path, originBranch, fallbackIdentity, dataDir)
-				fmt.Fprintf(os.Stderr, "The default branch %s is on the remote with settings.yaml; then create and push the KB's branch:\n  git -C %s checkout -b %s && git -C %s push -u origin %s\n", originBranch, hintQuote(runtime.GOOS, path), hintQuote(runtime.GOOS, branch), hintQuote(runtime.GOOS, path), hintQuote(runtime.GOOS, branch))
+				if hintable(runtime.GOOS, path, branch) {
+					fmt.Fprintf(os.Stderr, "The default branch %s is on the remote with settings.yaml; then create and push the KB's branch:\n  git -C %s checkout -b %s && git -C %s push -u origin %s\n", originBranch, hintQuote(runtime.GOOS, path), hintQuote(runtime.GOOS, branch), hintQuote(runtime.GOOS, path), hintQuote(runtime.GOOS, branch))
+				} else {
+					fmt.Fprintf(os.Stderr, "The default branch %s is on the remote with settings.yaml; then create the KB's branch in the KB folder and push it to origin (the path or the branch name holds characters a shell reads, so no command is printed).\n", originBranch)
+				}
 				return 1
 			}
 		}
@@ -370,36 +374,76 @@ func printUnpushedScaffoldGuidance(path, branch string, fallbackIdentity bool, d
 // author never helps, so the line is left out (#1461).
 func writeUnpushedScaffoldGuidance(w io.Writer, goos, path, branch string, fallbackIdentity bool, dataDir string) {
 	fmt.Fprintf(w, "\nThe KB at %s is complete and valid; only the push failed. Finish it with:\n", path)
+	cmdOK := hintable(goos, path, branch)
 	if fallbackIdentity {
 		fmt.Fprintln(w, "  git config --global user.email \"<an email of your forge account>\"   # or a per-folder identity")
-		fmt.Fprintf(w, "  git -C %s commit --amend --reset-author --no-edit   # if the forge rejected the author\n", hintQuote(goos, path))
+		if cmdOK {
+			fmt.Fprintf(w, "  git -C %s commit --amend --reset-author --no-edit   # if the forge rejected the author\n", hintQuote(goos, path))
+		} else {
+			fmt.Fprintln(w, "  re-author the KB's initial commit with git (--reset-author), if the forge rejected the author")
+		}
 	}
-	fmt.Fprintf(w, "  git -C %s push -u origin %s\n", hintQuote(goos, path), hintQuote(goos, branch))
-	fmt.Fprintf(w, "Or remove it: %s   (a server started with data: %s would otherwise mount it)\n", removeDirCommand(goos, path), dataDir)
+	if cmdOK {
+		fmt.Fprintf(w, "  git -C %s push -u origin %s\n", hintQuote(goos, path), hintQuote(goos, branch))
+	} else {
+		fmt.Fprintln(w, "  push the KB's branch to origin with git (the path or the branch name holds characters a shell reads, so no command is printed)")
+	}
+	if hintable(goos, path) {
+		fmt.Fprintf(w, "Or remove it: %s   (a server started with data: %s would otherwise mount it)\n", removeDirCommand(goos, path), dataDir)
+	} else {
+		fmt.Fprintf(w, "Or remove the folder by hand (its name holds characters a shell reads, so no command is printed)   (a server started with data: %s would otherwise mount it)\n", dataDir)
+	}
 }
 
 // removeDirCommand is the shell command that deletes dir recursively on goos:
-// Windows users are in PowerShell, where `rm -rf` does not parse (#415).
+// Windows users are in PowerShell, where `rm -rf` does not parse (#415). The
+// caller checks hintable(goos, dir) first.
 func removeDirCommand(goos, dir string) string {
 	if goos == "windows" {
-		return "Remove-Item -Recurse -Force '" + strings.ReplaceAll(dir, "'", "''") + "'"
+		return "Remove-Item -Recurse -Force " + hintQuote(goos, dir)
 	}
 	return "rm -rf " + hintQuote(goos, dir)
 }
 
+// windowsUnsafe are the runes a PowerShell or cmd.exe command line reads as
+// more than text: every PowerShell single quote (U+0027 and U+2018 to U+201B),
+// the double quote, the statement and pipeline operators, the escape and
+// variable characters, the array comma, redirections and line breaks. Single
+// quotes do not quote at all in cmd.exe, so no quoting makes these safe there.
+const windowsUnsafe = "'\u2018\u2019\u201a\u201b\"&|`$;,<>^\n\r\x00"
+
+// hintable reports whether a paste-ready command may carry every value of vals
+// on goos. On Windows a value holding a rune of windowsUnsafe is not printed in
+// a command: the caller describes the step instead. Elsewhere a value is always
+// printable, since hintQuote single-quotes it for a POSIX shell. These are local
+// values (paths, branch names); a value that came from a KB is printed only as
+// a plain word (mcpexec.SafeWord, mcpexec.SafeKey).
+func hintable(goos string, vals ...string) bool {
+	if goos != "windows" {
+		return true
+	}
+	for _, v := range vals {
+		if strings.ContainsAny(v, windowsUnsafe) {
+			return false
+		}
+	}
+	return true
+}
+
 // hintQuote makes s one word of a paste-ready command on goos: untouched when
-// it is made only of characters no shell treats specially, single-quoted
-// otherwise (`'` becomes `'\”` in a POSIX shell, `”` in PowerShell). A data
+// it is made only of [A-Za-z0-9._/:-], single-quoted otherwise (`'` becomes
+// `'\”` in a POSIX shell). On Windows the caller has checked hintable first,
+// so the single quotes of PowerShell hold the value literally. A data
 // directory such as "$HOME/My KBs" otherwise made the printed `rm -rf` delete
 // "My" and a relative "KBs/kb-a".
 func hintQuote(goos, s string) string {
 	if s != "" && !strings.ContainsFunc(s, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_-./:@%+=,~", r))
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_-./:", r))
 	}) {
 		return s
 	}
 	if goos == "windows" {
-		return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+		return "'" + s + "'"
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
@@ -520,7 +564,11 @@ func attachOrigin(path, remote, kbName, readme, authorName, authorEmail string, 
 		}
 		if strings.Contains(err.Error(), "src refspec") {
 			// Not an authentication problem: the branch has no commit yet.
-			fmt.Fprintf(os.Stderr, "Hint: the KB has no commit to push — git could not make the initial commit (often: committer identity unknown). Commit it, which also shows why it failed: git -C %s commit -m %q\n", hintQuote(runtime.GOOS, path), "init: KB initialized")
+			if hintable(runtime.GOOS, path) {
+				fmt.Fprintf(os.Stderr, "Hint: the KB has no commit to push — git could not make the initial commit (often: committer identity unknown). Commit it, which also shows why it failed: git -C %s commit -m %q\n", hintQuote(runtime.GOOS, path), "init: KB initialized")
+			} else {
+				fmt.Fprintln(os.Stderr, "Hint: the KB has no commit to push — git could not make the initial commit (often: committer identity unknown). Commit it with git in the KB folder, which also shows why it failed")
+			}
 			return originResult{code: 1, branch: branch}
 		}
 		writePushRefusalHintsFor(os.Stderr, err, remote, authorName, authorEmail, fallbackIdentity)
@@ -743,7 +791,11 @@ func replaceForgeReadme(path, forgeRef, remote, kbName, readme string, forgePath
 // inert for it (a KB syncs exactly when it has a remote, kb.hasRemote).
 func printNoRemoteWarning(path string) {
 	fmt.Fprintln(os.Stderr, "Warning: this KB has no origin — it is not backed up and will never sync.")
-	fmt.Fprintf(os.Stderr, "  Attach one later with: cartographer kb attach %s --remote <url>\n", hintQuote(runtime.GOOS, filepath.Base(path)))
+	if hintable(runtime.GOOS, filepath.Base(path)) {
+		fmt.Fprintf(os.Stderr, "  Attach one later with: cartographer kb attach %s --remote <url>\n", hintQuote(runtime.GOOS, filepath.Base(path)))
+	} else {
+		fmt.Fprintln(os.Stderr, "  Attach one later with: cartographer kb attach <name> --remote <url>")
+	}
 }
 
 // cmdKBClone implements `cartographer kb clone <remote> [name] [--data <dir>]
