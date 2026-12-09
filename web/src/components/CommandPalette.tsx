@@ -10,6 +10,8 @@ interface Props {
   /** The KB the full-text search runs against; null skips it. */
   kb?: string | null;
   nodes: GraphNode[];
+  /** Ids the Type and Status filters keep out of the graph: still found, marked. */
+  filteredOut?: ReadonlySet<string>;
   onClose(): void;
   onSelect(id: string): void;
 }
@@ -28,6 +30,8 @@ interface Row {
   snippet?: string;
   /** The page is archived (D322): marked, since a default search hides these. */
   archived?: boolean;
+  /** A filter hides the page from the graph. */
+  filtered?: boolean;
 }
 
 /** Snippets are raw Markdown excerpts: heading marks and emphasis are noise
@@ -47,13 +51,14 @@ function cleanSnippet(s: string): string {
  * reader's queries as knowledge gaps) adds the concepts whose *text* matches,
  * each with the excerpt that matched.
  */
-export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Props) {
+export function CommandPalette({ open, kb = null, nodes, filteredOut, onClose, onSelect }: Props) {
   const [textHits, setTextHits] = useState<SearchHit[]>([]);
   // Archived pages stay out of a search unless asked for, as for an agent
   // (D820); the choice lasts for this opening only.
   const [includeArchived, setIncludeArchived] = useState(false);
   // The server found nothing live and answered with archived pages instead.
   const [archivedFallback, setArchivedFallback] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -80,11 +85,25 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
     };
   }, [open]);
 
+  // Hits belong to one KB and one opening: a KB switch or a reopening starts
+  // clean (a keystroke does not: see below).
   useEffect(() => {
-    const needle = query.trim();
     setTextHits([]);
     setArchivedFallback(false);
-    if (!open || !kb || needle.length < 2) return;
+    setSearching(false);
+  }, [open, kb]);
+
+  useEffect(() => {
+    const needle = query.trim();
+    if (!open || !kb || needle.length < 2) {
+      setTextHits([]);
+      setArchivedFallback(false);
+      setSearching(false);
+      return;
+    }
+    // The previous hits stay on screen until the server answers, so the rows
+    // do not flicker at each keystroke; `searching` says they may be stale.
+    setSearching(true);
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       fetchSearch(kb, needle, controller.signal, includeArchived)
@@ -92,8 +111,16 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
         .then((r) => {
           setTextHits(r.results ?? []);
           setArchivedFallback(r.archived_fallback === true);
+          setSearching(false);
         })
-        .catch(() => undefined);
+        .catch(() => {
+          // An aborted request is superseded by the next one; a failed one
+          // answers nothing for this query, so the previous query's hits go.
+          if (controller.signal.aborted) return;
+          setTextHits([]);
+          setArchivedFallback(false);
+          setSearching(false);
+        });
     }, TEXT_DEBOUNCE_MS);
     return () => {
       window.clearTimeout(timer);
@@ -129,6 +156,7 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
       showId: !!node.title,
       collection: node.collection ?? "",
       archived: node.status === "archived",
+      filtered: filteredOut?.has(node.id) === true,
     }));
     const seen = new Set(rows.map((r) => r.id));
     for (const hit of textHits) {
@@ -150,7 +178,7 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
       });
     }
     return rows.slice(0, MAX_RESULTS);
-  }, [titleMatches, textHits]);
+  }, [titleMatches, textHits, filteredOut]);
 
   useEffect(() => setCursor(0), [query]);
 
@@ -220,13 +248,20 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
         )}
         <ul id="palette-results" className="palette__results" role="listbox" ref={listRef}>
           {results.length === 0 ? (
-            <li className="palette__empty">No concept matches &ldquo;{query}&rdquo;.</li>
+            searching ? (
+              <li className="palette__empty" role="status">
+                Searching&hellip;
+              </li>
+            ) : query.trim() ? (
+              <li className="palette__empty">No concept matches &ldquo;{query.trim()}&rdquo;.</li>
+            ) : null
           ) : (
             results.map((row, index) => (
               <li
                 key={row.id}
                 id={`palette-option-${index}`}
                 data-concept-id={row.id}
+                data-filtered={row.filtered ? "true" : undefined}
                 role="option"
                 aria-selected={index === cursor}
                 className="palette__result"
@@ -247,11 +282,17 @@ export function CommandPalette({ open, kb = null, nodes, onClose, onSelect }: Pr
                   {row.snippet && <span className="palette__snippet">{row.snippet}</span>}
                 </span>
                 {row.archived && <span className="pill palette__badge">Archived</span>}
+                {row.filtered && <span className="pill palette__badge">Filtered out</span>}
                 <span className="palette__hint">{row.collection}</span>
               </li>
             ))
           )}
         </ul>
+        {searching && results.length > 0 && (
+          <p className="palette__note" role="status">
+            Searching&hellip;
+          </p>
+        )}
         <footer className="palette__footer">
           <kbd className="kbd">&uarr;</kbd>
           <kbd className="kbd">&darr;</kbd> to move

@@ -74,12 +74,12 @@ export async function waitForAtlas(page: Page): Promise<void> {
 }
 
 /** The ids the search offers with an empty query: every concept the current
- *  view draws (the fixture is far below the palette's row cap). */
+ *  view draws (a page a filter hides is listed too, marked, and left out here) (the fixture is far below the palette's row cap). */
 export async function listedConcepts(page: Page): Promise<string[]> {
   await page.keyboard.press("ControlOrMeta+k");
   const dialog = page.getByRole("dialog", { name: "Search concepts" });
   await expect(dialog).toBeVisible();
-  const ids = await dialog.locator("[data-concept-id]").evaluateAll((els) =>
+  const ids = await dialog.locator("[data-concept-id]:not([data-filtered])").evaluateAll((els) =>
     els.map((el) => el.getAttribute("data-concept-id") ?? ""),
   );
   await page.keyboard.press("Escape");
