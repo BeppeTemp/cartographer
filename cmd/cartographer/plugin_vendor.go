@@ -86,6 +86,9 @@ func pluginVendor(args []string) int {
 	}
 	for _, s := range sides {
 		plugin.Preview(os.Stdout, p, plugin.PreviewInfo{Source: gitx.RedactRemoteURL(recorded), Ref: src.Ref, SHA: sha, Side: s}, opts)
+		if s == core.SideServer {
+			previewServerScript(os.Stdout, p, true)
+		}
 		fmt.Println()
 	}
 	fmt.Printf("Stored %s in %s\ndigest %s\n", escapeControl(name), escapeControl(dir), p.Digest)

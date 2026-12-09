@@ -17,6 +17,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/plugin"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"github.com/BeppeTemp/cartographer/internal/plugin/star"
+	"github.com/BeppeTemp/cartographer/internal/pluginserver"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
@@ -46,7 +47,7 @@ var (
 // pluginOpts is what the manifest check needs from this binary. A plugin may not
 // take the name of a command: the table plus the commands dispatched but not listed.
 func pluginOpts() core.Options {
-	return core.Options{RunningVersion: version, Side: core.SideClient, CheckScripts: star.Check, ReservedName: func(n string) bool {
+	return core.Options{RunningVersion: version, Side: core.SideClient, CheckScripts: checkScripts, ReservedName: func(n string) bool {
 		return n == "hook" || n == "plugin" || slices.ContainsFunc(subcommands, func(c subcommand) bool { return c.name == n })
 	}}
 }
@@ -232,8 +233,12 @@ func pluginValidate(args []string) int {
 	// A tree with problems is not loaded again here: ReadTree already ran the
 	// scripts and put their load error among the problems.
 	var prog *star.Program
+	var sp *pluginserver.ScriptProgram
 	if len(probs) == 0 {
 		if prog, err = pluginProgram(p); err != nil {
+			return pluginFail(1, "%s", escapeControl(err.Error()))
+		}
+		if sp, err = serverProgram(p); err != nil {
 			return pluginFail(1, "%s", escapeControl(err.Error()))
 		}
 	}
@@ -242,6 +247,11 @@ func pluginValidate(args []string) int {
 		if prog != nil {
 			doc["scripts"] = prog.Files
 			doc["registers"] = registrationLines(p.Manifest.Name, prog)
+		}
+		if sp != nil {
+			// Additive: a plugin without a server script prints what it printed before.
+			doc["server_scripts"] = sp.Files
+			doc["server_registers"] = serverRegistrationLines(p.Manifest.Name, sp)
 		}
 		if p.Manifest.Schema != nil && *p.Manifest.Schema == core.SchemaVersion {
 			// Additive, schema 2 only: a schema 1 document stays what 0.28 printed.
@@ -252,6 +262,9 @@ func pluginValidate(args []string) int {
 		fmt.Printf("%s %s is valid (digest %.12s)\n", escapeControl(p.Manifest.Name), escapeControl(p.Manifest.Version), p.Digest)
 		if prog != nil {
 			previewScripts(os.Stdout, p)
+		}
+		if sp != nil {
+			previewServerScript(os.Stdout, p, false)
 		}
 		printSides(os.Stdout, p)
 	} else {

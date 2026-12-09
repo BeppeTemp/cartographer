@@ -9,6 +9,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/plugin"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"github.com/BeppeTemp/cartographer/internal/plugin/star"
+	"github.com/BeppeTemp/cartographer/internal/pluginserver"
 )
 
 // pluginProgram loads the scripts of a validated tree: (nil, nil) for a plugin
@@ -70,6 +71,67 @@ func previewScripts(w io.Writer, p core.Plugin) {
 	fmt.Fprintln(w, "registers:")
 	for _, l := range registrationLines(p.Manifest.Name, prog) {
 		fmt.Fprintf(w, "  %s\n", escapeControl(l))
+	}
+}
+
+// checkScripts is core.Options.CheckScripts for every side a command reads:
+// the client's and the Surveyor's scripts through star, the server's
+// server.star through pluginserver, which owns the server families.
+func checkScripts(side core.Side, files []core.TreeFile) []string {
+	if side == core.SideServer {
+		return pluginserver.CheckScript(side, files)
+	}
+	return star.Check(side, files)
+}
+
+// serverProgram loads the server.star of a validated tree: (nil, nil) for a
+// plugin without one, or whose server side is absent or has an unmet sdk (the
+// rule pluginProgram applies to the client side).
+func serverProgram(p core.Plugin) (*pluginserver.ScriptProgram, error) {
+	if !core.ServerScriptsOn() || !slices.Contains(p.Sides, core.SideServer) || p.Unsupported[core.SideServer] != "" {
+		return nil, nil
+	}
+	return pluginserver.LoadScript(p.Files)
+}
+
+// serverRegistrationLines are the tool lines of a server script with their
+// positions, under the names Meridian serves them by.
+func serverRegistrationLines(name string, prog *pluginserver.ScriptProgram) []string {
+	var out []string
+	for _, r := range prog.Tools() {
+		out = append(out, fmt.Sprintf("%s  (%s)", star.Line(r, name), r.Pos))
+	}
+	return out
+}
+
+// previewServerScript prints the server script of a plugin and what it
+// registers: the code Meridian runs, on the KBs the operator lists in the pin,
+// with the server side's permissions. With content it also prints server.star in
+// full (plugin vendor): the pinned digest is the operator's only consent, so the
+// operator reads what it covers. serverProgram is its one gate, so a build that
+// does not offer the family prints nothing. Everything a script supplies is
+// escaped.
+func previewServerScript(w io.Writer, p core.Plugin, content bool) {
+	prog, err := serverProgram(p)
+	if err != nil {
+		fmt.Fprintf(w, "server script: DOES NOT LOAD: %s\n", escapeControl(err.Error()))
+		return
+	}
+	if prog == nil {
+		return
+	}
+	fmt.Fprintln(w, "server script (Meridian runs it, on the KBs the operator lists, with the server permissions):")
+	for _, f := range prog.Files {
+		fmt.Fprintf(w, "  %s  %d lines  sha256 %s\n", escapeControl(f.Path), f.Lines, f.SHA256)
+	}
+	fmt.Fprintln(w, "server registers:")
+	for _, l := range serverRegistrationLines(p.Manifest.Name, prog) {
+		fmt.Fprintf(w, "  %s\n", escapeControl(l))
+	}
+	for _, f := range p.Files {
+		if content && f.Path == core.ServerScript {
+			printScriptFile(w, f)
+		}
 	}
 }
 

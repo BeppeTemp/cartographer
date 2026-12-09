@@ -270,6 +270,14 @@ on("connect.after", mutate)
 	}
 }
 
+// AC-plugin-services-4: the client's Check never loads the server side's
+// script; pluginserver checks it.
+func TestCheckLeavesTheServerScriptAlone(t *testing.T) {
+	if got := Check(core.SideServer, []core.TreeFile{{Path: core.ServerScript, Content: []byte("y = z\n")}}); got != nil {
+		t.Errorf("server side checked by the client: %v", got)
+	}
+}
+
 func TestCheckReportsTheLoadError(t *testing.T) {
 	if got := Check(core.SideClient, entry("x = 1\n")); got != nil {
 		t.Errorf("valid: %v", got)

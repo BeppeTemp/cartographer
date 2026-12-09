@@ -28,7 +28,6 @@ const (
 
 var (
 	commandRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-	toolRe    = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
 	// events are the moments a plugin can hook; sync and connect run them in a
 	// later change.
 	events = []string{"sync.after", "connect.after"}
@@ -40,7 +39,7 @@ var (
 func registrars() starlark.StringDict {
 	return starlark.StringDict{
 		"command": starlark.NewBuiltin("command", registerCommand),
-		"tool":    starlark.NewBuiltin("tool", registerTool),
+		"tool":    starcore.ToolRegistrar(KindTool),
 		"on":      starlark.NewBuiltin("on", registerEvent),
 	}
 }
@@ -58,11 +57,14 @@ type Program struct {
 
 // Check is core.Options.CheckScripts: the problems of a tree's scripts.
 func Check(side core.Side, files []core.TreeFile) []string {
-	if side == core.SideSurveyor {
+	switch side {
+	case core.SideSurveyor:
 		return recipes.Check(side, files)
-	}
-	if side != core.SideClient {
-		return nil // the server and the Atlas have no script in this build
+	case core.SideClient:
+	default:
+		// The server side's script is checked by internal/pluginserver
+		// (cmd's checkScripts routes it), the Atlas has none.
+		return nil
 	}
 	if _, err := Load(files); err != nil {
 		return []string{err.Error()}
@@ -131,34 +133,6 @@ func registerCommand(thread *starlark.Thread, b *starlark.Builtin, args starlark
 		return nil, err
 	}
 	return starlark.None, reg.Add(starcore.Registration{Kind: KindCommand, Name: name, Help: help, Usage: usage, Pos: pos, Impl: fn}, "command "+name)
-}
-
-func registerTool(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-	reg, pos, err := starcore.Registering(thread, "tool")
-	if err != nil {
-		return nil, err
-	}
-	var name, desc string
-	var impl, params starlark.Value = nil, starlark.None
-	var writes bool
-	if err := starlark.UnpackArgs("tool", args, kwargs, "name", &name, "impl", &impl, "description", &desc, "params?", &params, "writes?", &writes); err != nil {
-		return nil, err
-	}
-	if !toolRe.MatchString(name) {
-		return nil, fmt.Errorf("tool: name %q must match %s", name, toolRe)
-	}
-	fn, err := starcore.ImplFunc("tool", impl)
-	if err != nil {
-		return nil, err
-	}
-	if err := starcore.CheckText("tool", "description", desc); err != nil {
-		return nil, err
-	}
-	schema, err := starcore.ParamsSchema(thread, params)
-	if err != nil {
-		return nil, fmt.Errorf("tool %s: params: %w", name, err)
-	}
-	return starlark.None, reg.Add(starcore.Registration{Kind: KindTool, Name: name, Help: desc, Params: schema, Writes: writes, Pos: pos, Impl: fn}, "tool "+name)
 }
 
 func registerEvent(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {

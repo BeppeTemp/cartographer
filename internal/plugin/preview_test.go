@@ -83,3 +83,29 @@ func TestPreviewNamesThePrivateGrant(t *testing.T) {
 		}
 	}
 }
+
+// The server scripts family is built but not offered yet
+// (core.ServerScriptsFamily): the preview tests switch it on for this package.
+func init() { core.RegisterFamily(core.ServerScriptsFamily) }
+
+// The server side of a plugin with a script says that Meridian runs it and
+// spells operator_hosts out (WP2 of plugin-services).
+func TestPreviewListsTheServerScript(t *testing.T) {
+	script := "def f(a):\n    return {}\ntool(\"lookup\", f, \"Look a term up.\")\n"
+	manifest := "schema: 2\nname: acme-svc\nversion: 1.0.0\ndisplay_name: Svc\ndescription: A service.\ncartographer: \">=0.29.0\"\ncomponents:\n  server:\n    sdk: {scripts: 1}\n    permissions: {net: [\"*.example.com\"], net_private: [svc.example.com], operator_hosts: true}\n"
+	p, _ := core.ReadTree([]core.TreeFile{
+		{Path: core.ManifestFile, Content: []byte(manifest)},
+		{Path: core.ServerScript, Content: []byte(script)},
+	}, core.Options{RunningVersion: "0.29.0"})
+	var buf bytes.Buffer
+	Preview(&buf, p, PreviewInfo{Side: core.SideServer}, core.Options{RunningVersion: "0.29.0"})
+	for _, want := range []string{
+		"server.star (" + strconv.Itoa(len(script)) + " bytes) registers tools Meridian serves (runs code on the server, on the KBs the operator lists)",
+		"may reach the hosts the operator lists under plugins.<name>.allow_hosts in the server config",
+		"may reach private-network hosts (once the server config grants each): svc.example.com",
+	} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("preview lacks %q:\n%s", want, buf.String())
+		}
+	}
+}

@@ -222,7 +222,8 @@ func PluginPermissionNames(m core.Manifest) []string {
 			continue
 		}
 		has["kb"] = has["kb"] || p.KB != ""
-		has["net"] = has["net"] || len(p.Net) > 0
+		// operator_hosts reaches hosts too: the ones the operator lists in the pin.
+		has["net"] = has["net"] || len(p.Net) > 0 || p.OperatorHosts
 		has["net_private"] = has["net_private"] || len(p.NetPrivate) > 0
 		has["files"] = has["files"] || (p.Files != nil && (len(p.Files.Read) > 0 || len(p.Files.Write) > 0))
 		has["env"] = has["env"] || len(p.Env) > 0

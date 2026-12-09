@@ -93,6 +93,21 @@ func unsupportedReason(side Side, c Component) string {
 	return ""
 }
 
+// ServerScriptsFamily is the server side's scripts family: server.star, the
+// tools Meridian serves. It is not in builtinFamilies yet: until Meridian
+// serves the tools (plugin-services, #2566) the family is built and tested but
+// not offered, so a server side that declares it stays unsupported. Tests
+// register it with RegisterFamily.
+var ServerScriptsFamily = Family{Side: SideServer, Name: "scripts", Level: 1, Files: []string{ServerScript}}
+
+// ServerScriptsOn reports whether this build registers the server scripts
+// family: the one switch every server-script path (the tree check, the
+// manifest's server permissions, the previews) reads.
+func ServerScriptsOn() bool {
+	f, ok := FamilyOf(ServerScript)
+	return ok && f.Side == SideServer
+}
+
 func builtinFamilies() []Family {
 	var l []Family
 	l = addFamily(l, Family{Side: SideClient, Name: "artifacts", Level: 1, Dirs: []string{"skills", "agents", "hooks"}})
