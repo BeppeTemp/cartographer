@@ -113,8 +113,9 @@ tool("oops", oops, "oops")
 const spinSrc = `
 def spin(a):
     n = 0
-    for i in range(100000000):
-        n += i
+    for i in range(10000):
+        for j in range(10000):
+            n += j
     return n
 tool("spin", spin, "spin")
 `
@@ -438,13 +439,14 @@ func TestCallBoundsThePrivateRun(t *testing.T) {
 def spin(n):
     x = 0
     for i in range(n):
-        x += i
+        for j in range(n):
+            x += j
     return x
 
 def go(a):
     return 1
 
-spin(100 if nth() == 1 else 100000000)
+spin(10 if nth() == 1 else 10000)
 tool("go", go, "go")
 `
 	extra := counting()

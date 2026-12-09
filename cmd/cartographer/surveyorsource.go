@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -130,7 +128,7 @@ func cmdSurveyorSourceTest(args []string) int {
 		in.Tools = c
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := notifyInterrupt(os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	rep, err := surveyor.SourceTest(ctx, cfg, in)
 	if err != nil {

@@ -865,6 +865,7 @@ few milliseconds and the run is cancelled (a tree that does not load, or a `limi
 256 MiB past its value at the start. It is approximate in both directions: the heap is the whole process's and counts garbage not yet
 swept, so it can fire on a script that did little in a busy process, and one huge allocation between two samples can
 pass it. A call has one baseline, taken before its private re-run of `plugin.star`. It stops a script that keeps allocating; approve a script as you would run it.
+A builtin that loops or recurses in Go ignores the step cap, so its argument is bounded (D2675): `range` over 1<<24 elements, `json.decode` over 512 nesting levels, and `str`, `repr`, `print`, `fail`, `json.encode`, `json.encode_indent` and the `params` of `tool()` over 512 levels or 1<<23 nodes are script errors; `%`, `str.format` and huge integers are not. A second Ctrl-C ends a client process that runs a script.
 The runtime itself writes nothing (no cache, no log file), which is why `cartographer call` still works with a
 read-only home.
 

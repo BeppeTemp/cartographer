@@ -157,7 +157,7 @@ func TestLoadRefusals(t *testing.T) {
 		{"top level loop", entry("for i in [1]:\n    pass\n"), "for"},
 		{"global reassign", entry("x = 1\nx = 2\n"), "reassign"},
 		{"over the cap", entry("# " + strings.Repeat("x", core.MaxScriptBytes)), "over the"},
-		{"endless at top level", entry("def f():\n    for i in range(1000000000):\n        pass\nf()\n"), "plugin.star:2:5: the script ran more than 20000000 steps"},
+		{"endless at top level", entry("def f():\n    for i in range(10000):\n        for j in range(10000):\n            pass\nf()\n"), "plugin.star:3:9: the script ran more than 20000000 steps"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -362,5 +362,105 @@ tool("f", f, "f")
 	ce := callErr(t, err, LimitExceeded)
 	if !strings.Contains(ce.Msg, "memory use grew past") {
 		t.Errorf("message %q", ce.Msg)
+	}
+}
+
+// A builtin that iterates a range loops in Go, where neither the step cap nor a
+// cancellation is looked at: a range is refused past starcore.MaxRangeLen.
+func TestRangeLengthIsBounded(t *testing.T) {
+	for name, src := range map[string]string{
+		"max":         "x = max(range(1 << 62))\n",
+		"list":        "x = list(range(0, 1 << 40))\n",
+		"sorted":      "x = len(sorted(range(1 << 30, 0, -1)))\n",
+		"in a lib":    "",
+		"one too big": "x = range((1 << 24) + 1)\n",
+	} {
+		files := entry(src)
+		if name == "in a lib" {
+			files = tree("plugin.star", `load("lib/a.star", "a")`, "lib/a.star", "a = max(range(1 << 62))\n")
+		}
+		_, err := Load(files)
+		if err == nil || !strings.Contains(err.Error(), "range: the length is over") {
+			t.Errorf("%s: error %v, want the range cap", name, err)
+		}
+	}
+	// A call is held to it too, and a range at the cap or a long one with a big step still works.
+	p := mustLoad(t, "def f(p):\n    return str(max(range(1 << 62)))\ntool(\"f\", f, \"f\")\n"+
+		"ok = max(range(1 << 24)) + len(range(0, 1 << 62, 1 << 61))\n")
+	done := make(chan error, 1)
+	go func() { _, err := p.Call(context.Background(), toolReq("f", `{}`)); done <- err }()
+	select {
+	case err := <-done:
+		if ce := callErr(t, err, Failed); !strings.Contains(ce.Msg, "range: the length is over") {
+			t.Errorf("message %q", ce.Msg)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the call did not return")
+	}
+}
+
+// json.decode's parser recurses in Go, where a stack overflow is fatal: a text
+// nested past starcore.MaxJSONDepth is refused before it is parsed.
+func TestJSONDecodeDepthIsBounded(t *testing.T) {
+	deep := strings.Repeat("[", 4<<20)
+	for name, src := range map[string]string{
+		"top level": "x = json.decode(\"[\" * (4 << 20))\n",
+		"objects":   "x = json.decode('" + strings.Repeat(`{"a":`, 600) + "1" + strings.Repeat("}", 600) + "')\n",
+		"keyword":   "x = json.decode(x = \"" + strings.Repeat("[", 600) + "\")\n",
+	} {
+		_, err := Load(entry(src))
+		if err == nil || !strings.Contains(err.Error(), "nested more than 512 levels") {
+			t.Errorf("%s: error %.200v, want the depth cap", name, err)
+		}
+	}
+	p := mustLoad(t, "def f(p):\n    return str(json.decode(p[\"text\"]))\ntool(\"f\", f, \"f\", params={\"type\": \"object\"})\n")
+	_, err := p.Call(context.Background(), toolReq("f", `{"text":"`+deep+`"}`))
+	if ce := callErr(t, err, Failed); !strings.Contains(ce.Msg, "nested more than 512 levels") {
+		t.Errorf("message %q", ce.Msg)
+	}
+	// Brackets inside strings do not count, and a text at the cap decodes.
+	ok := strings.Repeat("[", 512) + strings.Repeat("]", 512)
+	for _, text := range []string{`["` + strings.Repeat("[", 5000) + `\\\"[", "]"]`, ok} {
+		res, err := p.Call(context.Background(), toolReq("f", fmt.Sprintf(`{"text":%q}`, text)))
+		if err != nil {
+			t.Errorf("%.40s: %v", text, err)
+		} else if res.Text == "" {
+			t.Errorf("%.40s: empty result", text)
+		}
+	}
+}
+
+// str, repr, print, fail, json.encode and json.encode_indent recurse in Go too: a value a loop nested past the
+// cap, or one that expands exponentially, is refused instead of overflowing the
+// stack (fatal) or running unbounded; a cycle still prints as str prints it.
+func TestRenderersRefuseWhatWouldOverflow(t *testing.T) {
+	nest := "x = []\n    for i in range(2500000):\n        x = [x]\n"
+	dag := "x = []\n    for i in range(60):\n        x = [x, x]\n"
+	for name, body := range map[string]string{
+		"json.encode":        nest + "    return json.encode(x)",
+		"json.encode_indent": nest + "    return json.encode_indent(x)",
+		"print":              nest + "    print(x)\n    return \"\"",
+		"print kwarg":        nest + "    print(\"a\", sep = x)\n    return \"\"",
+		"fail":               nest + "    fail(x)",
+		"str":                nest + "    return str(x)",
+		"repr":               nest + "    return repr(x)",
+		"tuples":             "x = ()\n    for i in range(2500000):\n        x = (x,)\n    return str(x)",
+		"dag":                dag + "    return str(x)",
+	} {
+		p := mustLoad(t, "def f(p):\n    "+body+"\ntool(\"f\", f, \"f\")\n")
+		_, err := p.call(context.Background(), toolReq("f", `{}`), callOpts{steps: 1 << 40})
+		if ce := callErr(t, err, Failed); !strings.Contains(ce.Msg, "nested more than 512 levels") && !strings.Contains(ce.Msg, "expands to more than") {
+			t.Errorf("%s: message %q", name, ce.Msg)
+		}
+	}
+	// The schema of tool(params=...) is rendered at load, before any approval.
+	_, err := Load(entry("def f(p):\n    return \"\"\ndef mk():\n    x = []\n    for i in range(60):\n        x = [x, x]\n    return {\"type\": x}\ntool(\"f\", f, \"f\", params=mk())\n"))
+	if err == nil || !strings.Contains(err.Error(), "expands to more than") {
+		t.Errorf("params: error %.200v, want the size cap", err)
+	}
+	p := mustLoad(t, "def f(p):\n    x = []\n    x.append(x)\n    return str(x) + json.encode({\"a\": [1, {\"b\": None}]})\ntool(\"f\", f, \"f\")\n")
+	res, err := p.Call(context.Background(), toolReq("f", `{}`))
+	if err != nil || res.Text != `[[...]]{"a":[1,{"b":null}]}` {
+		t.Errorf("cycle and plain value: %q %v", res.Text, err)
 	}
 }

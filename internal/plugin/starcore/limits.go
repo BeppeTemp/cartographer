@@ -19,6 +19,14 @@ const (
 	// MaxLoadSteps caps the interpreter steps of loading plugin.star and each
 	// lib file, so a top-level script that never ends fails the load.
 	MaxLoadSteps uint64 = 20_000_000
+	// MaxJSONDepth caps the nesting json.decode accepts and str, repr and
+	// json.encode render: they recurse in Go.
+	MaxJSONDepth = 512
+	// MaxRenderNodes caps the nodes str, repr and json.encode may walk in a value.
+	MaxRenderNodes = 1 << 23
+	// MaxRangeLen caps the length of a range: a builtin iterating one runs in
+	// Go and is not interrupted by the step cap or a cancellation.
+	MaxRangeLen = 1 << 24
 	// MaxRegistrationText caps a help, usage or description string.
 	MaxRegistrationText = 1024
 
