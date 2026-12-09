@@ -180,7 +180,7 @@ func (k *KB) relationsReadAt(ref string) (relationsRead, error) {
 	if err != nil {
 		// The raw git output can carry absolute server paths: it goes to the log only.
 		fmt.Fprintf(os.Stderr, "cartographer: read %s on %s: %v\n", SettingsFile, ref, err)
-		return relationsRead{}, fmt.Errorf("could not read %s on %s: git did not answer (details in the server log)", SettingsFile, ref)
+		return relationsRead{}, fmt.Errorf("could not read %s on %s: %s", SettingsFile, ref, gitFailure(err))
 	}
 	if !exists {
 		return relationsRead{descent: DescentFull}, nil
@@ -288,14 +288,14 @@ func (k *KB) relationsRef() (string, error) {
 	const remote = "origin"
 	if _, exists, err := gitx.RemoteURLIfConfigured(k.Root, remote); err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: read the origin of %s: %v\n", filepath.Base(k.Root), err)
-		return "", fmt.Errorf("could not read %s: git did not answer (details in the server log)", SettingsFile)
+		return "", fmt.Errorf("could not read %s: %s", SettingsFile, gitFailure(err))
 	} else if !exists {
 		return "HEAD", nil
 	}
 	def, ok, err := gitx.RemoteHeadBranchErr(k.Root, remote)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: read the default branch of %s: %v\n", filepath.Base(k.Root), err)
-		return "", fmt.Errorf("could not read %s: git did not answer (details in the server log)", SettingsFile)
+		return "", fmt.Errorf("could not read %s: %s", SettingsFile, gitFailure(err))
 	}
 	if !ok {
 		return "", fmt.Errorf("could not read %s: %w", SettingsFile, ErrRelationsRefUnknown)
@@ -352,7 +352,7 @@ func (k *KB) relationsMemoized() (relationsRead, error) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: resolve %s: %v\n", ref, err)
 		m.have = false
-		return relationsRead{}, fmt.Errorf("could not read %s on %s: git did not answer (details in the server log)", SettingsFile, ref)
+		return relationsRead{}, fmt.Errorf("could not read %s on %s: %s", SettingsFile, ref, gitFailure(err))
 	}
 	if m.have && m.ref == ref && m.sha == sha {
 		m.checkedAt = now
@@ -397,7 +397,7 @@ func (k *KB) NormalizedOriginErr() (origin string, ok bool, err error) {
 	if err != nil {
 		m.originHave = false
 		fmt.Fprintf(os.Stderr, "cartographer: read the origin of %s: %v\n", filepath.Base(k.Root), err)
-		return "", false, fmt.Errorf("could not read the origin of the KB: git did not answer (details in the server log)")
+		return "", false, fmt.Errorf("could not read the origin of the KB: %s", gitFailure(err))
 	}
 	m.origin, m.originOK = "", false
 	if exists {
