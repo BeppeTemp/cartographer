@@ -129,3 +129,20 @@ describe("App fetches", () => {
     await waitFor(() => expect(overviews).toBe(2));
   });
 });
+
+describe("an unknown Map", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/ui/?kb=kb-a&scope=nope");
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("says there is nothing to show in the Map and links to the whole KB", async () => {
+    stubApi({ "/graph": () => json({ nodes: [], edges: [], total_nodes: 0, total_edges: 0, limit: 2000 }) });
+    render(<App />);
+    expect(await screen.findByText("Nothing to show in Map nope")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Show the whole KB" }));
+    await waitFor(() => expect(window.location.search).not.toContain("scope="));
+  });
+});

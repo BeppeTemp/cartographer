@@ -1464,12 +1464,25 @@ export function App() {
           ) : graphError ? (
             <ErrorState error={graphError} onRetry={() => setReloadKey((k) => k + 1)} />
           ) : !snapshot || (snapshot.nodes.length === 0 && !clusterView?.clusters.length) ? (
+            // A Map with nothing visible reads the same whether it does not
+            // exist or is hidden from this token: the server does not say which.
             <EmptyState
-              title={view.scope ? `${view.scope} is empty` : "This KB has no concepts yet"}
+              title={view.scope ? `Nothing to show in Map ${view.scope}` : "This KB has no concepts yet"}
               detail={
                 view.scope
-                  ? "Nothing in this Map is visible to you."
+                  ? "This Map does not exist, is empty, or is not visible to you."
                   : "Once concepts are written, they appear here as a graph."
+              }
+              action={
+                view.scope ? (
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => navigate({ panel: "atlas", scope: null, concept: null, artifact: null })}
+                  >
+                    Show the whole KB
+                  </button>
+                ) : undefined
               }
             />
           ) : (
