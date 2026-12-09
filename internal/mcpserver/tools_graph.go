@@ -357,8 +357,11 @@ func titleMatches(ctx requestContext, k *kb.KB, rec *searchReconciler, deps Deps
 		return nil
 	}
 	best := map[int]float64{}
+	// One pass for the whole advice: the candidates a narrowed caller's
+	// searches read are one budget, not one per term or glossary variant.
+	pass := &searchPass{planned: (1 + titleTermSearches) * (1 + glossaryMaxVariants)}
 	collect := func(q string) {
-		hits, _, _ := expandedKeywordHits(ctx, k, rec, deps, q, "", limit+1, false)
+		hits, _, _ := expandedKeywordHitsPass(ctx, k, rec, deps, pass, q, "", limit+1, false)
 		for _, h := range hits {
 			i, ok := lg.Index[okf.ConceptID(h.ID)]
 			if !ok || i == u {

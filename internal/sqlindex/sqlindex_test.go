@@ -579,6 +579,42 @@ func TestSearchFTSIDsMatchesSearchWithoutSnippets(t *testing.T) {
 	}
 }
 
+// A caller who reads part of a KB takes the readable matches in one unranked
+// pass: no ranked OFFSET page is read however many concepts match, the hits
+// come in id order, the limit keeps the first readable ones by id, and a
+// concept the caller cannot read changes nothing of what is kept.
+func TestSearchFTSReadableReadsNoRankedPage(t *testing.T) {
+	ix := openTest(t)
+	for i := range 300 {
+		mustUpsert(t, ix, fmt.Sprintf("ops/r%03d", i), "---\ntype: Note\ntitle: R\n---\nnightly job copies the data\n")
+		mustUpsert(t, ix, fmt.Sprintf("secret/s%03d", i), "---\ntype: Note\ntitle: S\n---\nnightly job copies the data\n")
+	}
+	allow := func(id string) bool { return strings.HasPrefix(id, "ops/") }
+	before := ftsRankedPages.Load()
+	hits, err := ix.SearchFTSReadable("nightly job copies", "", 100, allow)
+	if err != nil || len(hits) != 100 {
+		t.Fatalf("SearchFTSReadable = %d hits, %v", len(hits), err)
+	}
+	if n := ftsRankedPages.Load() - before; n != 0 {
+		t.Errorf("read %d ranked pages, want none", n)
+	}
+	for i, h := range hits {
+		if want := fmt.Sprintf("ops/r%03d", i); h.ID != want {
+			t.Fatalf("hit %d = %s, want %s", i, h.ID, want)
+		}
+	}
+	scoped, err := ix.SearchFTSReadable("nightly job copies", "ops/r00", 100, allow)
+	if err != nil || len(scoped) != 10 || scoped[0].ID != "ops/r000" {
+		t.Fatalf("scoped = %+v, %v", scoped, err)
+	}
+	if _, err := ix.SearchFTSIDs("nightly job copies", "", 600, allow); err != nil {
+		t.Fatal(err)
+	}
+	if ftsRankedPages.Load()-before == 0 {
+		t.Error("control: the ranked path reads pages")
+	}
+}
+
 func TestOpenPathWithURICharacters(t *testing.T) {
 	name := "kb #1 100%? x"
 	if runtime.GOOS == "windows" {

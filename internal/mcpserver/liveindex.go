@@ -57,6 +57,22 @@ func (l *liveIndex) searchFiltered(query, scope string, limit int, allow func(id
 	return l.idx.SearchFiltered(query, scope, limit, allow)
 }
 
+// readableMatches is search.Index.ReadableMatches under the read lock; allow
+// must not call back into this liveIndex (see searchFiltered).
+func (l *liveIndex) readableMatches(query, scope string, limit int, allow func(id string) bool) ([]string, map[string]bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.idx.ReadableMatches(query, scope, limit, allow)
+}
+
+// scoreAmong is search.Index.ScoreAmong under the read lock; allow must not
+// call back into this liveIndex (see searchFiltered).
+func (l *liveIndex) scoreAmong(query string, ids []string, allow func(id string) bool) map[string]float64 {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.idx.ScoreAmong(query, ids, allow)
+}
+
 // title returns the frontmatter title for id, or "" if id is unknown or has
 // no title.
 func (l *liveIndex) title(id string) string {

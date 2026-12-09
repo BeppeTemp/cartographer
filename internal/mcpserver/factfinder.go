@@ -14,6 +14,10 @@ const (
 	factQueryBytes = 120
 	// factLookupWindow is how many candidates one lookup asks the index for.
 	factLookupWindow = 20
+	// factNarrowedCap bounds the candidates one lookup reads for a narrowed
+	// writer: the lookup stays small, and the page it answers with is the
+	// re-ranking of the first readable matches by id when more than this match.
+	factNarrowedCap = 100
 )
 
 // factFinder reports, on a write response, the fact lines the write added that
@@ -58,7 +62,7 @@ func (ff *factFinder) find(ctx requestContext, id, prev string, budget *factBudg
 		budget.reconciled = true
 	}
 	lookup := func(line string) []okf.ConceptID {
-		hits, _ := keywordHitsReconciled(ctx, ff.k, ff.rec, ff.deps, factQuery(line), "", factLookupWindow, false, false)
+		hits, _ := keywordHitsReconciled(ctx, ff.k, ff.rec, ff.deps, factQuery(line), "", factLookupWindow, false, false, factNarrowedCap)
 		ids := make([]okf.ConceptID, 0, len(hits))
 		for _, h := range hits {
 			ids = append(ids, okf.ConceptID(h.ID))
