@@ -48,7 +48,9 @@ func (k *ikb) put(id string, fm map[string]any, body string) {
 }
 
 func (k *ikb) unit(id, source, status, executor string, extra map[string]any) {
-	fm := map[string]any{"type": "IngestUnit", "source": source, "status": status, "executor": executor}
+	// The pages the scripted models write are the unit's targets: the loop writes nothing else.
+	fm := map[string]any{"type": "IngestUnit", "source": source, "status": status, "executor": executor,
+		"targets": []string{"pages/a", "pages/b", "pages/x", "pages/y", "pages/z", "pages/inline", "pages/team-a", "pages/p0", "pages/p1", "pages/p2", "pages/p3", "pages/p4", "pages/plain"}}
 	for a, b := range extra {
 		fm[a] = b
 	}
@@ -189,7 +191,7 @@ func (k *ikb) CallTool(name string, args any) (client.ToolOutput, error) {
 		}
 		return jtext(map[string]any{"content": txt, "encoding": "text"}), nil
 	case "template_list":
-		return client.ToolOutput{Text: `[{"slug":"source","type":"Source"},{"slug":"unit","type":"IngestUnit"},{"slug":"topic","type":"Topic"}]`}, nil
+		return client.ToolOutput{Text: `[{"slug":"source","type":"Source"},{"slug":"unit","type":"IngestUnit"},{"slug":"topic","type":"Topic"},{"slug":"contradiction","type":"Contradiction"},{"slug":"plan","type":"IngestPlan"}]`}, nil
 	case "gate_check":
 		if k.onGate != nil {
 			k.onGate(k)
@@ -545,7 +547,7 @@ func TestIngestLoopCannotWriteTheQueueOrTheLedger(t *testing.T) {
 	k.unit("u/1", "s/a", "open", "any", nil)
 	k.unit("u/2", "s/a", "open", "any", nil)
 	k.put("pages/plain", map[string]any{"type": "Topic"}, "x")
-	tl := &ingestTools{inner: k, unit: "u/1", ctx: context.Background()}
+	tl := &ingestTools{inner: k, unit: "u/1", targets: []string{"pages/plain"}, ctx: context.Background()}
 	patch := func(id string) client.ToolOutput {
 		out, _ := tl.CallTool("concept_patch", json.RawMessage(`{"id":"`+id+`","if_match":"1","frontmatter":{"status":"done"}}`))
 		return out
@@ -585,7 +587,7 @@ func TestIngestSkipsAUnitWhoseSourceIsNotASource(t *testing.T) {
 }
 
 func TestIngestConceptNewFromASourceOrUnitTemplateIsRefused(t *testing.T) {
-	tl := &ingestTools{inner: newIKB(), unit: "u/1", ctx: context.Background()}
+	tl := &ingestTools{inner: newIKB(), unit: "u/1", targets: []string{"pages/x"}, ctx: context.Background()}
 	for _, tpl := range []string{"source", "unit", "nonexistent"} {
 		if out, _ := tl.CallTool("concept_new", json.RawMessage(`{"template":"`+tpl+`","id":"pages/x"}`)); !out.IsError || !strings.Contains(out.Text, "refused") {
 			t.Errorf("template %s: %+v", tpl, out)
@@ -972,5 +974,98 @@ func TestIngestNothingWrittenReleaseCarriesTheModelsReason(t *testing.T) {
 	}
 	if emptyReleases(body) != 1 {
 		t.Fatalf("the empty-release count no longer reads the note: %q", body)
+	}
+}
+
+// A fetched page can ask the model for any write: the Surveyor lets through the
+// writes to the unit's targets and the creation of a new Contradiction, nothing else.
+func TestIngestLoopWritesOnlyTheUnitsTargetsAndNewContradictions(t *testing.T) {
+	k := newIKB()
+	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.unit("u/1", "s/a", "open", "any", map[string]any{"targets": []string{"pages/t"}})
+	k.put("pages/t", map[string]any{"type": "Topic"}, "x")
+	k.put("ops/runbook", map[string]any{"type": "Runbook"}, "x")
+	k.put("ingest/plan", map[string]any{"type": "IngestPlan"}, "x")
+	k.put("gaps/old", map[string]any{"type": "Contradiction"}, "x")
+	tl := &ingestTools{inner: k, unit: "u/1", targets: []string{"pages/t", "ingest/plan", "gaps/seed"}, ctx: context.Background()}
+	call := func(name, args string) bool {
+		out, _ := tl.CallTool(name, json.RawMessage(args))
+		refused := out.IsError && strings.Contains(out.Text, "refused")
+		return !refused
+	}
+	cases := []struct {
+		what, name, args string
+		ok               bool
+	}{
+		{"patch of a target", "concept_patch", `{"id":"pages/t","if_match":"1","frontmatter":{"status":"x"}}`, true},
+		{"patch of a page outside the targets", "concept_patch", `{"id":"ops/runbook","if_match":"1","frontmatter":{"status":"x"}}`, false},
+		{"write of a page outside the targets", "concept_write", `{"id":"ops/runbook","if_match":"1","body":"x"}`, false},
+		{"new page of an ordinary type", "concept_write", `{"id":"ops/new","frontmatter":{"type":"Topic"},"body":"x"}`, false},
+		{"new page with no type", "concept_write", `{"id":"ops/new","body":"x"}`, false},
+		{"a plan, even when listed as a target", "concept_patch", `{"id":"ingest/plan","if_match":"1","body":"x"}`, false},
+		{"a new plan", "concept_write", `{"id":"ingest/p2","frontmatter":{"type":"IngestPlan"},"body":"x"}`, false},
+		{"a new Contradiction", "concept_write", `{"id":"gaps/new","frontmatter":{"type":"Contradiction"},"body":"x"}`, true},
+		{"an existing Contradiction rewritten", "concept_write", `{"id":"gaps/old","frontmatter":{"type":"Contradiction"},"body":"x"}`, false},
+		{"an existing Contradiction rewritten with if_match", "concept_write", `{"id":"gaps/old","if_match":"1","frontmatter":{"type":"Contradiction"},"body":"x"}`, false},
+		{"a new Contradiction in a Map no target sits in", "concept_write", `{"id":"other/new","frontmatter":{"type":"Contradiction"},"body":"x"}`, false},
+		{"a new Contradiction in such a Map asking for an index entry", "concept_write", `{"id":"other/new","index_entry":true,"frontmatter":{"type":"Contradiction"},"body":"x"}`, false},
+		{"a new Contradiction in a target Map asking for an index entry", "concept_write", `{"id":"gaps/new3","index_entry":true,"frontmatter":{"type":"Contradiction"},"body":"x"}`, true},
+		{"a new Contradiction in a batch outside the target Maps", "concept_batch", `{"operations":[{"op":"write","id":"other/n","frontmatter":{"type":"Contradiction"}}]}`, false},
+		{"concept_new of a Contradiction template outside the target Maps", "concept_new", `{"template":"contradiction","id":"other/new2"}`, false},
+		{"concept_new of a Contradiction template", "concept_new", `{"template":"contradiction","id":"gaps/new2"}`, true},
+		{"concept_new over an existing Contradiction", "concept_new", `{"template":"contradiction","id":"gaps/old"}`, false},
+		{"concept_new of a plan template", "concept_new", `{"template":"plan","id":"ingest/p3"}`, false},
+		{"concept_new of an ordinary template outside the targets", "concept_new", `{"template":"topic","id":"ops/new"}`, false},
+		{"batch inside the targets", "concept_batch", `{"operations":[{"op":"patch","id":"pages/t","if_match":"1"}]}`, true},
+		{"batch with one page outside", "concept_batch", `{"operations":[{"op":"patch","id":"pages/t","if_match":"1"},{"op":"patch","id":"ops/runbook","if_match":"1"}]}`, false},
+		{"batch deleting a page outside", "concept_batch", `{"operations":[{"op":"delete","id":"ops/runbook"}]}`, false},
+		{"write naming no concept", "concept_write", `{"body":"x"}`, false},
+	}
+	for _, c := range cases {
+		if got := call(c.name, c.args); got != c.ok {
+			t.Errorf("%s: allowed=%v, want %v", c.what, got, c.ok)
+		}
+	}
+}
+
+// The targets of the claimed unit reach the loop's guard.
+func TestIngestRunFencesTheModelToTheUnitsTargets(t *testing.T) {
+	k := newIKB()
+	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.unit("u/1", "s/a", "open", "any", map[string]any{"targets": []string{"pages/y"}})
+	k.put("ops/runbook", map[string]any{"type": "Runbook"}, "keep")
+	in := newInst(t, TierSmall)
+	m := &smodel{Turns: writeTurns("ops/runbook")}
+	res, err := in.Run(context.Background(), next(t, in, k), rtFor(k, m, "docs-aa"))
+	if err != nil || res.Units != 0 || k.pages["ops/runbook"].body != "keep" {
+		t.Fatalf("%+v %v body %q", res, err, k.pages["ops/runbook"].body)
+	}
+}
+
+// The type of a page is cached only from a read that succeeded, and a page whose
+// type cannot be read is refused rather than taken as an ordinary one.
+func TestIngestGuardFailsClosedWhenATypeCannotBeRead(t *testing.T) {
+	k := newIKB()
+	k.put("pages/t", map[string]any{"type": "Topic"}, "x")
+	k.put("pages/p", map[string]any{"type": "IngestPlan"}, "x")
+	k.readFail = map[string]bool{"pages/t": true, "pages/p": true}
+	tl := &ingestTools{inner: k, unit: "u/1", targets: []string{"pages/t", "pages/p"}, ctx: context.Background()}
+	patch := func(id string) bool {
+		out, _ := tl.CallTool("concept_patch", json.RawMessage(`{"id":"`+id+`","if_match":"1","frontmatter":{"status":"x"}}`))
+		return !(out.IsError && strings.Contains(out.Text, "refused"))
+	}
+	if patch("pages/p") || patch("pages/t") {
+		t.Fatal("a page whose type cannot be read was let through")
+	}
+	if len(tl.types) != 0 {
+		t.Fatalf("a failed read was cached: %v", tl.types)
+	}
+	delete(k.readFail, "pages/p")
+	if patch("pages/p") {
+		t.Fatal("a plan was written after the read recovered")
+	}
+	delete(k.readFail, "pages/t")
+	if !patch("pages/t") {
+		t.Fatal("a target of an ordinary type was refused after the read recovered")
 	}
 }

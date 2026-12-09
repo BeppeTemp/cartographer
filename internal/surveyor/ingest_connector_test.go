@@ -67,7 +67,7 @@ func TestIngestConnectorToolsReachOnlyTheClaimedUnitAndOnlyTheAllowlisted(t *tes
 	defer srv.Close()
 	k := newIKB()
 	k.src("s/wiki", map[string]any{"connector": "wiki", "locator": "wiki:page/7"})
-	k.unit("u/1", "s/wiki", "open", "any", nil)
+	k.unit("u/1", "s/wiki", "open", "any", map[string]any{"targets": []string{"kb/p"}})
 	in := connectorInst(t, wikiConfig(srv.URL))
 	if it := next(t, in, k); it == nil || it.Key != "u/1" {
 		t.Fatalf("a unit whose Source names a declared connector was not offered: %+v", it)
@@ -130,7 +130,7 @@ func TestIngestUnitWhoseConnectorCannotStartIsSkippedNotClaimed(t *testing.T) {
 	srv.Close() // nothing listens any more
 	k := newIKB()
 	k.src("s/wiki", map[string]any{"connector": "wiki", "locator": "wiki:page/7"})
-	k.unit("u/1", "s/wiki", "open", "any", nil)
+	k.unit("u/1", "s/wiki", "open", "any", map[string]any{"targets": []string{"kb/p"}})
 	in := connectorInst(t, wikiConfig(url))
 	res, err := in.Run(context.Background(), next(t, in, k), rtFor(k, &recModel{}, "r1"))
 	if err != nil || !strings.Contains(res.Summary, "connector wiki unavailable") || k.status("u/1") != "open" || len(k.patches) != 0 {
