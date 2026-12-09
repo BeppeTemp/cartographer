@@ -55,8 +55,8 @@ The tray's small behaviours (`internal/tray`): `TestSnapshotLogsARepeatedStatusE
 Where each job of `ci.yml` runs, generated from its `if:` expressions and `needs`, and from `HOSTED_JOBS`,
 `TARGETS` and `WEB_TARGET` of `scripts/signoff.sh` (`make runs-where`; `TestRunsWhereTableIsUpToDate` fails
 when it is stale, and an `if:` the generator has no mapping for fails it with the job's name). The hosted
-train gate is `ci.yml` dispatched on the train branch: it waits for `HOSTED_JOBS` and what they need, and a
-job it starts but does not wait for is `runs, not waited for`. A job that runs on the push to `main` but is
+train gate is `ci.yml` dispatched on the train branch with `full=false` (`forge` and `upgrade-e2e`, never waited for, do not run; a manual run runs them): it waits for `HOSTED_JOBS` and what they need, and a
+job it starts but does not wait for is `runs, not waited for`. Its `only` input (job names without their leg: `test`, `web`, `helm`...) skips the jobs it does not name, `gate` then passes (`ONLY` of `scripts/ci-gate.sh`), and `hosted_verdict` waits for the named jobs and their legs alone; the `gate` aggregator counts as green once its legs (`test (...)`, `web (...)`) are. A job that runs on the push to `main` but is
 neither `main-status` nor one of its `needs` is `yes, outside the verdict`: it turns nothing red. The build-host gate (`make land GATE=host`)
 runs make targets, not `ci.yml`. `pr-title` and `plan-gate`, the other two
 required checks, are workflows of their own (below).
@@ -76,8 +76,8 @@ required checks, are workflows of their own (below).
 | `demo-edge` | no | no | yes | no | unless a green dispatched run tested its tree | no |
 | `helm` | when the chart changed | when the chart changed | yes | no | yes | no |
 | `docker` | no | no | yes | no | unless a green dispatched run tested its tree | no |
-| `forge (<forge>)` | when `test/forge/` changed | when `test/forge/` changed | runs, not waited for | no | no | no |
-| `upgrade-e2e` | the release PR only | the release PR only | runs, not waited for | no | no | no |
+| `forge (<forge>)` | when `test/forge/` changed | when `test/forge/` changed | no | no | no | no |
+| `upgrade-e2e` | the release PR only | the release PR only | no | no | no | no |
 | `test-macos` | no | no | yes | no | unless a green dispatched run tested its tree | no |
 | `test-linux-nosystemd` | no | no | yes | no | unless a green dispatched run tested its tree | no |
 | `quarantine` | no | no | no | no | yes, outside the verdict | no |
@@ -1322,7 +1322,7 @@ passes, Windows and macOS included, about ten minutes with every leg in parallel
 other than green (failure, cancelled, skipped, timed out) ends the wait: the rest of the run is cancelled, the
 `--- FAIL:` lines of the failed jobs' logs, and the `FAIL<TAB><package>` line that ends each failed package, are printed for the lander, and the signoff fails with `the jobs <names>
 of ci.yml run <id> are red`; a job of the list missing from a finished run is red too, and a run still unfinished
-after `SIGNOFF_GATE_TRIES` polls (240, every `SIGNOFF_POLL` 15 s) is cancelled and red.
+after `SIGNOFF_GATE_TRIES` polls (240, every `SIGNOFF_POLL` 15 s) is cancelled and red. The dispatch carries `full=false` and, with `SIGNOFF_ONLY` (the lander's, for a prefix gate), `only=<names>`; a red run writes the names of its failed jobs, from the run's API data and in `[a-z0-9-]` only, to `SIGNOFF_RED_FILE` (`TestSignoffDispatchesFullFalseAndTheOnlyJobs`, `TestHostedVerdictCountsTheAggregatorGreenOnceItsLegsAre`, `TestHostedVerdictWithOnlyReadsTheNamedJobsAlone`, `TestCIDispatchInputsSkipTheLegsTheVerdictNeverWaitsFor`).
 `TestSignoffHostedJobsCoverMainStatus` fails when `main-status` watches a job `HOSTED_JOBS` does not wait for. The
 run it follows is the first one with an id above the newest already listed for that branch and sha (an earlier
 attempt's finished run is never reused, and no clock is compared).
@@ -1425,7 +1425,7 @@ argument or the log: the signoff reads it, closes the descriptor and unsets `SIG
 writes `<token> <words>` once, when its targets are done. The lander compares the token in the shell and keeps the file only
 if the signoff's own exit was the red one (1). The words are used only if they are `linux` or `windows` and two
 comma-separated lists of `[A-Za-z0-9_./-]` words, none starting with `-`, or `-`;
-no file, an empty one, one without the token or another shape is no probe and the bisection runs full gates. Each bisection step runs only those
+no file, an empty one, one without the token or another shape is no probe and the bisection runs full gates. A hosted bisection without a probe runs each prefix gate with `only=<the jobs that were red>` (`SIGNOFF_ONLY`, from the names the red gate's signoff wrote to `SIGNOFF_RED_FILE`, never from the log), and no partial gate marks a prefix as gated: the prefix that lands gets one full gate (`TestLanderBisectsAHostedTrainWithTheRedJobsOnly`). Each bisection step runs only those
 packages (`scripts/signoff.sh --probe`, a minute or two instead of a full signoff, D1878);
 the prefix before the rejected unit then gets one full signoff before it lands (red: the
 train is composed again), and a probe whose machine is unavailable, or whose wrapper failed with an exit that is not the platform's

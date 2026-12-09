@@ -131,6 +131,12 @@ func TestCIGateDecisionTable(t *testing.T) {
 		{"push, web skipped", map[string]string{"EVENT": "push", "TEST_RESULT": "success", "WEB_RESULT": "skipped", "CHANGES_RESULT": "skipped"}, nil, nil, false, "web"},
 		{"merge_group, web skipped", map[string]string{"EVENT": "merge_group", "TEST_RESULT": "success", "WEB_RESULT": "skipped", "CHANGES_RESULT": "skipped"}, nil, nil, false, "web"},
 		{"workflow_dispatch, green", map[string]string{"EVENT": "workflow_dispatch", "TEST_RESULT": "success", "WEB_RESULT": "success", "CHANGES_RESULT": "skipped"}, nil, nil, true, ""},
+		// A hosted prefix gate runs only the jobs it names (the `only` input): its gate never passes (not a verdict on the tree).
+		{"workflow_dispatch, partial run", map[string]string{"EVENT": "workflow_dispatch", "ONLY": "test-windows", "TEST_RESULT": "skipped", "WEB_RESULT": "skipped", "CHANGES_RESULT": "skipped"}, nil, nil, false, "partial run"},
+		{"workflow_dispatch, partial run of nothing known", map[string]string{"EVENT": "workflow_dispatch", "ONLY": "none", "TEST_RESULT": "skipped", "WEB_RESULT": "skipped", "CHANGES_RESULT": "skipped"}, nil, nil, false, "partial run"},
+		{"workflow_dispatch, partial run with every leg green is still no verdict", map[string]string{"EVENT": "workflow_dispatch", "ONLY": "test", "TEST_RESULT": "success", "WEB_RESULT": "success", "CHANGES_RESULT": "skipped"}, nil, nil, false, "partial run"},
+		{"workflow_dispatch, test skipped with no only", map[string]string{"EVENT": "workflow_dispatch", "TEST_RESULT": "skipped", "WEB_RESULT": "success", "CHANGES_RESULT": "skipped"}, nil, nil, false, "test"},
+		{"push never takes a partial run", map[string]string{"EVENT": "push", "ONLY": "web", "TEST_RESULT": "skipped", "WEB_RESULT": "skipped", "CHANGES_RESULT": "skipped"}, nil, nil, false, "test"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			out, ok := gateResult(t, c.env, c.statuses, c.perms)
@@ -487,5 +493,34 @@ func TestNightlyLanesInput(t *testing.T) {
 		if !strings.Contains(errOut, "'"+bad+"'") {
 			t.Errorf("lanes %q: the refusal must name %q, got %q", lanes, bad, errOut)
 		}
+	}
+}
+
+// A hosted train gate dispatches ci.yml with `full=false` and, for a prefix gate, `only=<jobs>`
+// (scripts/signoff.sh): forge and upgrade-e2e, which the gate never waits for, run only on a full
+// manual run, and every job of the gate's verdict skips when `only` names others (#2627).
+func TestCIDispatchInputsSkipTheLegsTheVerdictNeverWaitsFor(t *testing.T) {
+	wf, raw := loadWorkflow(t, "ci.yml")
+	in, _ := wf.On["workflow_dispatch"].(map[string]any)["inputs"].(map[string]any)
+	if in["full"] == nil || in["only"] == nil {
+		t.Fatalf("workflow_dispatch needs the inputs full and only, has %v", in)
+	}
+	for _, name := range []string{"forge", "upgrade-e2e"} {
+		if c := wf.Jobs[name].If; !strings.Contains(c, "inputs.full") {
+			t.Errorf("%s.if must not run on a dispatch with full=false, got %q", name, c)
+		}
+	}
+	for name, base := range map[string]string{"test": "test", "web-leg": "web", "test-windows-shard": "test-windows", "test-windows-install": "test-windows",
+		"demo-edge": "demo-edge", "docker": "docker", "helm": "helm", "test-macos": "test-macos", "test-linux-nosystemd": "test-linux-nosystemd"} {
+		c := wf.Jobs[name].If
+		if !strings.Contains(c, "inputs.only") || !strings.Contains(c, "' "+base+" '") {
+			t.Errorf("%s.if must skip when `only` does not name %q, got %q", name, base, c)
+		}
+	}
+	if !strings.Contains(raw, `run-name: "${{ github.event_name == 'workflow_dispatch' && inputs.only != '' && format('partial: {0}', inputs.only)`) {
+		t.Error("a partial run must be named `partial: <jobs>`: scripts/ci-same-tree.sh skips it by that name")
+	}
+	if !strings.Contains(raw, "ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.only || '' }}") {
+		t.Error("the gate job must hand `only` to scripts/ci-gate.sh")
 	}
 }

@@ -41,8 +41,10 @@
 # The train branch `train/<UTC time>` is gated by scripts/signoff.sh (the gate, the push and
 # the `signoff` status: one gate for the whole train) in the lander's mode, and only its
 # option chooses it (D2293). Hosted, the default (D2040), the gate is
-# ci.yml on GitHub: every leg main's CI runs, Windows and macOS included, in parallel; a
-# prefix of a bisection is gated the same way. With --gate host it runs on the build host
+# ci.yml on GitHub: every leg main's CI runs, Windows and macOS included, in parallel (forge and
+# upgrade-e2e, which the verdict never waits for, are skipped: `full=false`); a prefix of a bisection is gated
+# the same way but runs only the jobs that were red in the train's gate (`only=`, from the names the signoff
+# read in the run's data), and the prefix that lands gets one full gate. With --gate host it runs on the build host
 # (the web legs and the Windows leg when needed, the CI fallback on exit 75). The mode is
 # logged at start and on each train line, and the train PR's third line is `Gate: <the
 # signoff status of its head, up to " - make">`, or `Gate: unknown (...)`. On the build host the signoff itself retries once the
@@ -1108,13 +1110,20 @@ gate_once() { # $1 = log file; signoff.sh on the train branch: exit 0 green, 1 r
   gate_token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n' || true)
   # Streamed to the lander's log as it runs (a gate takes minutes), and kept in $1.
   set +e
+  # The red jobs of a hosted run, from the API through the signoff (never from the log: the change
+  # under test writes there); gate_only is the jobs a prefix gate of a bisection runs (see gate_only).
+  rf=$1.redfile
+  rm -f "$rf"
+  (umask 077; : >"$rf")
+  RED_NAMES=
   if [ "$gate_mode" = hosted ]; then
-    (cd "$wt" && SIGNOFF_RERUN=$gate_rerun SIGNOFF_ADOPT=$gate_adopt SIGNOFF_BEFORE_FILE="$state/dispatch-before" SIGNOFF_PROBE_FILE="$pf" "$here/signoff.sh" 3<<<"$gate_token") 2>&1 | tee "$1" | gate_watch >&2
+    (cd "$wt" && SIGNOFF_RERUN=$gate_rerun SIGNOFF_ADOPT=$gate_adopt SIGNOFF_BEFORE_FILE="$state/dispatch-before" SIGNOFF_PROBE_FILE="$pf" SIGNOFF_RED_FILE="$rf" SIGNOFF_ONLY=$gate_only "$here/signoff.sh" 3<<<"$gate_token") 2>&1 | tee "$1" | gate_watch >&2
   else
     (cd "$wt" && SIGNOFF_PROBE_FILE="$pf" "$here/signoff.sh" 3<<<"$gate_token") 2>&1 | tee "$1" >&2
   fi
   rc=${PIPESTATUS[0]}
   set -e
+  [ "$rc" != 1 ] || RED_NAMES=$(grep -E '^[a-z0-9-]+$' "$rf" 2>/dev/null | head -n 20 | tr '\n' ' ' | sed 's/ $//' || true)
   # Only a red signoff (exit 1) can have confirmed a failure: any other exit leaves no probe.
   [ "$rc" = 1 ] || rm -f "$pf"
   [ "$rc" = 0 ] && return 0
@@ -1138,7 +1147,10 @@ gate_once() { # $1 = log file; signoff.sh on the train branch: exit 0 green, 1 r
 # train_t0, train_gates, train_probes: when the train was composed and what it has cost since, every
 # gate of it (the first, a re-run, the prefixes, one after an infrastructure failure) and every probe:
 # the status of the head carries the last run's duration only.
-gate_rerun= gate_adopt= train_t0=0 train_gates=0 train_probes=0
+# gate_only: the jobs of ci.yml the next hosted gate runs alone (SIGNOFF_ONLY, space-separated names), set
+# around the prefix gates of a bisection to the jobs that were red (RED_NAMES, set by every gate: the
+# red run's jobs without their legs); empty, the whole of ci.yml runs.
+gate_rerun= gate_adopt= gate_only= RED_NAMES= train_t0=0 train_gates=0 train_probes=0
 gate() { # $1 = log file; exit 0 green, 1 red, 2 not a test (the caller dies)
   local rc n=1 max=${LAND_INFRA_TRIES:-3} why t
   while :; do
@@ -2229,14 +2241,20 @@ while :; do
         done
       fi
       if [ -z "$probe" ]; then
+        # A hosted prefix runs only the jobs that were red in the train's gate: the others were green on
+        # a tree that holds the prefix. Such a prefix is not fully gated, so no green one is `good`: the
+        # prefix that lands gets one full gate below.
+        [ "$gate_mode" != hosted ] || gate_only=$RED_NAMES
+        [ -z "$gate_only" ] || log "bisecting with the red jobs only: $gate_only"
         while [ $((hi - lo)) -gt 1 ]; do
           m=$(( (lo + hi) / 2 )) c=${ends[m]} bi=$((bi + 1))
           status_phase "bisect $bi/$bn"
           git reset -q --hard "${commits[c - 1]}"
           r=0; gate "$glog.p$m" || r=$?
           [ "$r" != 2 ] || die "the gate of a prefix of $branch failed for a reason that is not a test: the queue is untouched"
-          if [ "$r" = 0 ]; then lo=$m; good=$(git rev-parse HEAD); else hi=$m; fi
+          if [ "$r" = 0 ]; then lo=$m; [ -n "$gate_only" ] || good=$(git rev-parse HEAD); else hi=$m; fi
         done
+        gate_only=
       fi
       # The first red unit: a unit of one is rejected as a change; of a longer one, its last tip
       # in queue order (the last member picked, if main held that tip), and the rest stays queued.

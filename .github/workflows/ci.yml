@@ -1,5 +1,9 @@
 name: CI
 
+# A partial dispatched run (the `only` input) is named so: scripts/ci-same-tree.sh never takes it
+# for a test of the tree. Any other run keeps GitHub's own title (an empty run-name is the default).
+run-name: "${{ github.event_name == 'workflow_dispatch' && inputs.only != '' && format('partial: {0}', inputs.only) || '' }}"
+
 on:
   push:
     branches: [main]
@@ -8,8 +12,24 @@ on:
   # repository: inert today, the heavy legs run on push to main.
   merge_group:
   # The real-forge job (`forge`) on demand, from the Actions tab or
-  # `gh workflow run ci.yml --ref <branch>`; every other job runs too (D996).
+  # `gh workflow run ci.yml --ref <branch>`; every other job runs too (D996). A hosted
+  # train gate (scripts/signoff.sh) dispatches it with `full=false`: `forge` and
+  # `upgrade-e2e`, which the gate never waits for, do not run. A prefix gate of a
+  # bisection also passes `only`: the jobs (the name without its leg: `test`,
+  # `test-windows`, `web`, `helm`...) that were red in the train's gate; the others skip. A partial
+  # run is never a gate verdict: its `gate` job fails and it is no same-tree proof. A lander older than
+  # this file passing `-f full=false` against a branch whose ci.yml lacks the input gets an HTTP 422
+  # ("Unexpected inputs"): scripts/land.sh check_stale refuses to run from scripts older than main's.
   workflow_dispatch:
+    inputs:
+      full:
+        description: "Run the jobs only a manual run asks for (forge, upgrade-e2e)"
+        type: boolean
+        default: true
+      only:
+        description: "Space-separated job names to run (empty: all): the hosted prefix gate of a bisection"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -124,6 +144,7 @@ jobs:
     needs: same-tree
     if: >-
       !cancelled() && needs.same-tree.outputs.green != 'true' &&
+      (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(format(' {0} ', inputs.only), ' test ')) &&
       (github.event_name != 'pull_request' ||
       !((github.event.pull_request.author_association == 'OWNER' ||
          github.event.pull_request.author_association == 'MEMBER' ||
@@ -195,7 +216,7 @@ jobs:
   test-windows-shard:
     name: test-windows (${{ matrix.shard }}/6)
     needs: same-tree
-    if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true'"
+    if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true' && (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(format(' {0} ', inputs.only), ' test-windows '))"
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -237,7 +258,7 @@ jobs:
   test-windows-install:
     name: test-windows (install.ps1)
     needs: same-tree
-    if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true'"
+    if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true' && (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(format(' {0} ', inputs.only), ' test-windows '))"
     runs-on: windows-latest
     steps:
       - name: Disable Defender real-time scanning
@@ -311,6 +332,7 @@ jobs:
     if: >-
       !cancelled() && needs.same-tree.outputs.green != 'true' &&
       (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') &&
+      (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(format(' {0} ', inputs.only), ' web ')) &&
       (github.event_name != 'pull_request' ||
       !((github.event.pull_request.author_association == 'OWNER' ||
          github.event.pull_request.author_association == 'MEMBER' ||
@@ -440,6 +462,7 @@ jobs:
           CHANGES_WEB: ${{ needs.changes.outputs.web }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SAME_TREE: ${{ needs.same-tree.outputs.green }}
+          ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.only || '' }}
           REPO: ${{ github.repository }}
         run: scripts/ci-gate.sh
 
@@ -449,7 +472,7 @@ jobs:
   demo-edge:
     name: demo-edge
     needs: same-tree
-    if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true'"
+    if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true' && (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(format(' {0} ', inputs.only), ' demo-edge '))"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -472,7 +495,7 @@ jobs:
   helm:
     name: helm
     needs: changes
-    if: "!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.helm == 'true')"
+    if: "!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.helm == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(format(' {0} ', inputs.only), ' helm '))"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -491,7 +514,7 @@ jobs:
   docker:
     name: docker
     needs: same-tree
-    if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true'"
+    if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true' && (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(format(' {0} ', inputs.only), ' docker '))"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -544,7 +567,7 @@ jobs:
   forge:
     name: forge (${{ matrix.forge }})
     needs: changes
-    if: "!cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.forge == 'true')))"
+    if: "!cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.full) || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.forge == 'true')))"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -568,7 +591,7 @@ jobs:
   # "Configure git for tests": run.sh isolates its own git config (D996).
   upgrade-e2e:
     name: upgrade-e2e
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--'))
+    if: (github.event_name == 'workflow_dispatch' && inputs.full) || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -593,7 +616,7 @@ jobs:
   test-macos:
     name: test-macos
     needs: same-tree
-    if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true'"
+    if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true' && (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(format(' {0} ', inputs.only), ' test-macos '))"
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -653,7 +676,7 @@ jobs:
   test-linux-nosystemd:
     name: test-linux-nosystemd
     needs: same-tree
-    if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true'"
+    if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true' && (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(format(' {0} ', inputs.only), ' test-linux-nosystemd '))"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
