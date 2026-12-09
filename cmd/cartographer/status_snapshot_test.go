@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -476,5 +477,83 @@ func TestApproveCommands_AShellNameGetsNoCommand(t *testing.T) {
 		if strings.HasPrefix(line, "cartographer ") || !strings.Contains(line, "no command is printed") {
 			t.Errorf("line %q must describe the artifact, not give a command", line)
 		}
+	}
+}
+
+// A held artifact whose name a shell would read gets no approve command, in
+// the JSON field and in the table line: the artifact is described instead.
+func TestHeldArtifactWithAShellNameGetsNoApproveCommand(t *testing.T) {
+	p1, p2 := t.TempDir(), t.TempDir()
+	hook := contract.Artifact{Kind: "hook", Name: "x;touch pwned", Source: "kb:kb-a", ContentHash: "h1",
+		Files: []contract.ArtifactFile{
+			{Path: "hook.json", Content: []byte(`{"event":"SessionStart","command":"./run.sh"}` + "\n")},
+			{Path: "run.sh", Content: []byte("#!/bin/sh\nexec {{path:tool}}/run\n"), Executable: true},
+		}}
+	m := contract.Manifest{Artifacts: []contract.Artifact{hook}}
+	cfg := &clientconfig.Config{Paths: map[string]string{"tool": p1}}
+	opts := statusResolveOptions(cfg, string(configurator.ProviderClaudeCode), m)
+	entries, gated := provisioning.ApprovalBindingEntries(hook, opts)
+	if !gated {
+		t.Fatal("setup: the hook is not gated")
+	}
+	if err := cfg.ApproveBound("kb-a", provisioning.ApprovalName(hook), "h1", "", "", contract.PlaceholderBinding(entries), entries, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Paths["tool"] = p2
+	got := snapshotArtifactsBound(m.Artifacts, cfg, approvalCheckOptions(cfg, configurator.ProviderClaudeCode, m, m))
+	if got[0].Trust != "approval_stale" {
+		t.Fatalf("setup: %+v, want approval_stale", got[0])
+	}
+	if got[0].Approve != "" {
+		t.Errorf("approve = %q, want none for a name a shell would read", got[0].Approve)
+	}
+	s := statusSnapshot{Schema: statusSchema, State: "drift", Providers: []providerStatus{{Name: "claude", Connected: true, State: "drift", Revision: "r", LockRevision: "r", Updated: got}}}
+	table := withStdout(t, func() { renderStatus("table", s, 0) })
+	if strings.Contains(table, "cartographer approve hook") || !strings.Contains(table, "no command is printed") {
+		t.Errorf("table must describe the artifact, not give a command:\n%s", table)
+	}
+}
+
+func TestApproveHintRefusesWhatAShellReads(t *testing.T) {
+	if got := approveHint("hook", "greet", "kb-a"); got != "cartographer approve hook greet --kb kb-a" {
+		t.Errorf("plain words: %q", got)
+	}
+	for _, c := range [][3]string{{"hook", "x;id", "kb"}, {"hook", "a b", "kb"}, {"hook", "$(id)", "kb"}, {"hook", "n", "k`id`"}, {"ho|ok", "n", "k"}, {"hook", "", "k"}, {"-x", "n", "k"}, {"hook", "--kb", "k"}, {"hook", "n", "-k"}} {
+		if got := approveHint(c[0], c[1], c[2]); got != "" {
+			t.Errorf("approveHint(%q) = %q, want none", c, got)
+		}
+	}
+	if pluginApproveHint("de;mo") != "" || pluginApproveHint("demo") != "cartographer plugin approve demo" {
+		t.Error("pluginApproveHint")
+	}
+}
+
+func TestPrintArrivalApprovalsPrintsOnlyPlainWords(t *testing.T) {
+	results := map[string]provisioning.AppliedResult{"claude": {NeedsApproval: []contract.Artifact{
+		{Kind: "hook", Name: "greet", Source: "kb:kb-a"},
+		{Kind: "hook", Name: "x;id", Source: "kb:kb-a"},
+		{Kind: "hook", Name: "n", Source: "kb:k$(id)"},
+	}}}
+	var w bytes.Buffer
+	printArrivalApprovals(&w, results, []string{"kb-a"})
+	printArrivalApprovals(&w, results, []string{"k$(id)"})
+	out := w.String()
+	if !strings.Contains(out, "cartographer approve hook greet --kb kb-a") || !strings.Contains(out, "no command is printed") {
+		t.Errorf("plain word and description:\n%s", out)
+	}
+	for _, bad := range []string{"approve hook x;id", "--kb k$(id)"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("printed %q:\n%s", bad, out)
+		}
+	}
+}
+
+func TestPendingMCPLinePrintsOnlyPlainWords(t *testing.T) {
+	if got := pendingMCPLine(contract.Artifact{Name: "svc", Source: "kb:kb-a"}); !strings.Contains(got, "`cartographer approve mcp svc --kb kb-a`") {
+		t.Errorf("plain: %q", got)
+	}
+	got := pendingMCPLine(contract.Artifact{Name: "x;id", Source: "kb:kb-a"})
+	if strings.Contains(got, "approve mcp x;id") || !strings.Contains(got, "no command is printed") {
+		t.Errorf("unsafe name: %q", got)
 	}
 }

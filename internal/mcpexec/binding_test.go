@@ -108,3 +108,22 @@ func TestTargetsReturnsTargetsWithoutValues(t *testing.T) {
 		t.Fatal("binding of the shown targets differs from the one the launcher computes")
 	}
 }
+
+// A slug or KB a shell would read is described, never printed as a command.
+func TestApproveCommandPrintsOnlyPlainWords(t *testing.T) {
+	if got := approveCommand("kb-a", "svc"); got != "`cartographer approve mcp svc --kb kb-a`" {
+		t.Errorf("plain: %q", got)
+	}
+	for _, c := range [][2]string{{"kb-a", "x;id"}, {"k$(id)", "svc"}, {"kb a", "svc"}, {"-kb", "svc"}, {"kb-a", "-x"}} {
+		if got := approveCommand(c[0], c[1]); strings.Contains(got, c[1]+" --kb") || !strings.Contains(got, "no command is printed") {
+			t.Errorf("approveCommand(%q) = %q", c, got)
+		}
+	}
+	d := newDeps(stdioDesc)
+	d.binding = ""
+	d.approved = hashOf("x;id", stdioDesc)
+	_, err := Resolve(context.Background(), d, "kb-a/x;id")
+	if err == nil || strings.Contains(err.Error(), "approve mcp x;id") {
+		t.Errorf("error: %v", err)
+	}
+}

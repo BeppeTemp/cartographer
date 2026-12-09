@@ -104,7 +104,11 @@ func cmdResolve(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		if notFound {
-			fmt.Fprintf(os.Stderr, "To fix it: `cartographer paths set %s <path>`, or `cartographer paths suggest` to propose the missing entries.\n", shellArg(kind+":"+key))
+			if arg, ok := keyArg(kind + ":" + key); ok {
+				fmt.Fprintf(os.Stderr, "To fix it: `cartographer paths set %s <path>`, or `cartographer paths suggest` to propose the missing entries.\n", arg)
+			} else {
+				fmt.Fprintln(os.Stderr, "To fix it: `cartographer paths set` with this key and a path, or `cartographer paths suggest` to propose the missing entries.")
+			}
 		}
 		return 1
 	}

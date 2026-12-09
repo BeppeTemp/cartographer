@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -364,6 +365,39 @@ func TestUnresolvedAcross_NewSinceLastSync(t *testing.T) {
 	}
 }
 
+// A key from a KB that is not a plain word (typographic quotes, `&`, a space)
+// gets no command from `paths suggest`, even with a candidate path.
+func TestCmdPathsSuggest_NoCommandForAKeyThatIsNotAPlainWord(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	writeClientConfig(t, home, "future_key: kept\n")
+	keys := []string{"path:x\u2019;calc;\u2018y", "path:a&calc", "path:a b"}
+	unres, srcs := map[string]string{}, map[string][]string{}
+	for _, k := range keys {
+		unres[k] = "no entry"
+		srcs[k] = []string{"kb-a"}
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".config", "a&calc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lf := provisioning.LockFile{Providers: map[string]provisioning.Lock{
+		"claude": {Provider: "claude", UnresolvedPlaceholders: unres, PlaceholderSources: srcs},
+	}}
+	if err := provisioning.WriteLockFile(lockFilePath(home), lf); err != nil {
+		t.Fatal(err)
+	}
+	out := withStdout(t, func() {
+		if code := cmdPaths([]string{"suggest"}); code != 0 {
+			t.Errorf("paths suggest = %d", code)
+		}
+	})
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "cartographer paths set") && !strings.Contains(line, "no command is printed") {
+			t.Errorf("a command was printed for a key that is not a plain word: %q", line)
+		}
+	}
+}
+
 // D320: `paths suggest` proposes the paths.yaml default when it exists here,
 // and the `path:` home-relative guesses, without writing anything.
 func TestCmdPathsSuggest_FindsDefault(t *testing.T) {
@@ -395,9 +429,9 @@ func TestCmdPathsSuggest_FindsDefault(t *testing.T) {
 		}
 	})
 	for _, want := range []string{
-		"cartographer paths set path:data " + shellArg(def),
+		"cartographer paths set path:data " + hintQuote(runtime.GOOS, def),
 		"the data dir",
-		"cartographer paths set path:notes " + shellArg(filepath.Join(home, ".config", "notes")),
+		"cartographer paths set path:notes " + hintQuote(runtime.GOOS, filepath.Join(home, ".config", "notes")),
 		"(no suggestion — use cartographer paths set path:none <path>",
 	} {
 		if !strings.Contains(out, want) {

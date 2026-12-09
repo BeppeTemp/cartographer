@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"slices"
@@ -48,7 +49,7 @@ func mcpNotReceivedReasons(projections []syncProjection, manifests map[string]co
 			case !mcpCellSupported(p.Scope, provider):
 				reason = fmt.Sprintf("%s has no MCP file for a workspace projection (see docs/harnesses.md)", p.Provider)
 			case provisioning.PendingApproval(a, provisioning.ApplyOptions{Provider: provider, Scope: p.Scope, ApprovedMCP: approvals}):
-				reason = fmt.Sprintf("needs approval: cartographer approve mcp %s --kb %s", a.Name, kb)
+				reason = "needs approval: " + cmp.Or(approveHint("mcp", a.Name, kb), noApproveCommand)
 			case p.Derived && slices.Contains(p.SkipKinds, "mcp"):
 				reason = strings.TrimPrefix(trackedMCPNote(p.SharedSkipped, p.Provider, p.Workspace, p.ownKBs()), "not written: ")
 			case provider == configurator.ProviderCodex && p.Workspace != "" &&

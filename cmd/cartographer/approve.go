@@ -482,8 +482,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 		}
 	}
 	for _, a := range mcps {
-		fmt.Printf("MCP %s [%s] is not approved by --pending: run `cartographer approve mcp %s --kb %s` to review and approve it\n",
-			escapeControl(a.Name), escapeControl(a.Source), escapeControl(a.Name), escapeControl(strings.TrimPrefix(a.Source, "kb:")))
+		fmt.Println(pendingMCPLine(a))
 	}
 	if len(pending) == 0 {
 		if len(mcps) > 0 {
@@ -571,4 +570,13 @@ var approvalSecretTargets = func(a contract.Artifact) (map[string]string, error)
 		return nil, fmt.Errorf("cannot bind the secret references of mcp %s: %w", escapeControl(a.Name), err)
 	}
 	return t, nil
+}
+
+// pendingMCPLine tells that --pending leaves the MCP descriptor a to a per-item
+// approval, with the command only when its name and KB are plain words.
+func pendingMCPLine(a contract.Artifact) string {
+	if cmd := approveHint("mcp", a.Name, strings.TrimPrefix(a.Source, "kb:")); cmd != "" {
+		return fmt.Sprintf("MCP %s [%s] is not approved by --pending: run `%s` to review and approve it", escapeControl(a.Name), escapeControl(a.Source), cmd)
+	}
+	return fmt.Sprintf("MCP %s [%s] is not approved by --pending: review and approve it per item (%s)", escapeControl(a.Name), escapeControl(a.Source), noApproveCommand)
 }

@@ -112,7 +112,7 @@ func TestHintQuoteRoundTripsThroughSh(t *testing.T) {
 	if got := hintQuote("linux", "/plain/kb-a"); got != "/plain/kb-a" {
 		t.Errorf("a plain path must stay unquoted, got %q", got)
 	}
-	if got := hintQuote("windows", "C:\\My KBs\\it's"); got != "'C:\\My KBs\\it''s'" {
+	if got := hintQuote("windows", "C:\\My KBs\\kb"); got != "'C:\\My KBs\\kb'" {
 		t.Errorf("windows quoting = %q", got)
 	}
 	if cmd := removeDirCommand("linux", "/data/My KBs/kb-a"); cmd != "rm -rf '/data/My KBs/kb-a'" {

@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/configurator"
+	"github.com/BeppeTemp/cartographer/internal/mcpexec"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/service"
@@ -352,6 +352,10 @@ func printResolutionHeld(a statusArtifact) {
 	for _, c := range a.ResolutionChanges {
 		fmt.Printf("      %s\n", escapeControl(c))
 	}
+	if a.Approve == "" {
+		fmt.Printf("    review and approve: %s\n", noApproveCommand)
+		return
+	}
 	fmt.Printf("    review and approve: %s\n", escapeControl(a.Approve))
 }
 
@@ -540,10 +544,31 @@ func printKBFollowLines(p providerStatus) {
 	}
 }
 
-// shellSafeWord is what a kind, a name, a plugin or a KB must match for the
-// command built from it to be printed ready to paste: a name comes from a KB,
-// and one holding `;` or `$(` would run in the operator's shell.
-var shellSafeWord = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+// A kind, a name, a plugin or a KB must be a plain word (mcpexec.SafeWord) for
+// the command built from it to be printed ready to paste: a name comes from a
+// KB, and one holding `;` or `$(` would run in the operator's shell.
+
+// approveHint is the command that approves one KB artifact, or "" when the kind,
+// the name or the KB is not a plain word (see mcpexec.SafeWord): every place that
+// prints an approve command for a name a KB supplied goes through it.
+func approveHint(kind, name, kb string) string {
+	if !mcpexec.SafeWord(kind) || !mcpexec.SafeWord(name) || !mcpexec.SafeWord(kb) {
+		return ""
+	}
+	return fmt.Sprintf("cartographer approve %s %s --kb %s", kind, name, kb)
+}
+
+// pluginApproveHint is approveHint for a plugin's own approval.
+func pluginApproveHint(plugin string) string {
+	if !mcpexec.SafeWord(plugin) {
+		return ""
+	}
+	return "cartographer plugin approve " + plugin
+}
+
+// noApproveCommand stands where an approve command would be printed for a name
+// a shell would read.
+const noApproveCommand = "its name has characters a shell would read: no command is printed; see `cartographer approve --help`"
 
 // approveCommand is the command that approves a, with the real kind, name and
 // KB (a plugin's artifact has its own command): the line used to print the
@@ -555,7 +580,12 @@ func approveCommand(a statusArtifact) string {
 	switch plugin := provisioning.PluginName(a.Source); {
 	case a.Approve != "":
 		cmd = a.Approve
-		words = append(strings.Fields(cmd), a.Kind, a.Name)
+		for _, w := range strings.Fields(cmd) {
+			if w != "--kb" { // the command's own flag, not a name
+				words = append(words, w)
+			}
+		}
+		words = append(words, a.Kind, a.Name)
 	case plugin != "":
 		cmd = "cartographer plugin approve " + plugin
 		words = []string{plugin}
@@ -568,7 +598,7 @@ func approveCommand(a statusArtifact) string {
 		}
 	}
 	for _, w := range words {
-		if !shellSafeWord.MatchString(w) {
+		if !mcpexec.SafeWord(w) {
 			return ""
 		}
 	}
@@ -587,7 +617,7 @@ func approveCommands(p providerStatus) []string {
 			if cmd := approveCommand(a); cmd != "" {
 				out = appendUnique(out, cmd)
 			} else {
-				out = appendUnique(out, fmt.Sprintf("%s/%s [%s] (its name has characters a shell would read: no command is printed; see `cartographer approve --help`)", escapeControl(a.Kind), escapeControl(a.Name), escapeControl(a.Source)))
+				out = appendUnique(out, fmt.Sprintf("%s/%s [%s] (%s)", escapeControl(a.Kind), escapeControl(a.Name), escapeControl(a.Source), noApproveCommand))
 			}
 		}
 	}

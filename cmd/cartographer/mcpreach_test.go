@@ -153,3 +153,13 @@ func TestMCPNotReceivedNamesOwnKBsOnly(t *testing.T) {
 		t.Errorf("reason: %+v", got)
 	}
 }
+
+func TestMCPNotReceivedReasonPrintsOnlyPlainWords(t *testing.T) {
+	a := contract.Artifact{Kind: "mcp", Name: "x;id", Source: "kb:kb-a", ContentHash: "h1"}
+	m := contract.Manifest{Artifacts: []contract.Artifact{a}}
+	ps := []syncProjection{{Provider: "opencode", Workspace: "/ws", Scope: contract.ScopeProject, Derived: true, SkipKinds: []string{"mcp"}}}
+	got := mcpNotReceivedReasons(ps, map[string]contract.Manifest{"opencode\x00/ws": m}, map[string]string{}, t.TempDir())["opencode\x00/ws"]
+	if len(got) != 1 || strings.Contains(got[0].Reason, "approve mcp x;id") || !strings.Contains(got[0].Reason, "no command is printed") {
+		t.Errorf("%+v", got)
+	}
+}

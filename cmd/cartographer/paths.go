@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/BeppeTemp/cartographer/internal/mcpexec"
 	"github.com/BeppeTemp/cartographer/internal/okf"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -378,12 +380,25 @@ func cmdPathsSuggest(args []string) int {
 		if r.Description != "" {
 			fmt.Printf("\t%s\n", r.Description)
 		}
+		key, keyOK := keyArg(r.Key)
 		if len(candidates) == 0 {
-			fmt.Printf("\t(no suggestion — use cartographer paths set %s <path> or cartographer paths ignore %s)\n", shellArg(r.Key), shellArg(r.Key))
+			if keyOK {
+				fmt.Printf("\t(no suggestion — use cartographer paths set %s <path> or cartographer paths ignore %s)\n", key, key)
+			} else {
+				fmt.Printf("\t(no suggestion — the key is not a plain word, so no command is printed: use cartographer paths set or cartographer paths ignore with it)\n")
+			}
 			continue
 		}
 		for _, c := range candidates {
-			fmt.Printf("\tcartographer paths set %s %s\n", shellArg(r.Key), shellArg(c))
+			arg, argOK := pathArg(runtime.GOOS, c)
+			switch {
+			case !keyOK:
+				fmt.Printf("\t(candidate %s — the key is not a plain word, so no command is printed: use cartographer paths set with it)\n", strconv.Quote(c))
+			case !argOK:
+				fmt.Printf("\t(candidate %s — the path holds characters this shell reads, so no command is printed: use cartographer paths set %s <path>)\n", strconv.Quote(c), key)
+			default:
+				fmt.Printf("\tcartographer paths set %s %s\n", key, arg)
+			}
 		}
 	}
 	fmt.Println("\nrun the line you confirm, then: cartographer sync")
@@ -654,14 +669,21 @@ func pathWarnings(kind, value string) []string {
 	return nil
 }
 
-// shellArg quotes s for a POSIX shell, so a hint the operator pastes keeps a
-// key with a space as one argument: s is left alone when it holds only
-// [A-Za-z0-9._/:-], else wrapped in single quotes with each embedded single quote closed, escaped and reopened.
-func shellArg(s string) string {
-	if s != "" && strings.IndexFunc(s, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._/:-", r))
-	}) < 0 {
-		return s
+// keyArg returns key as one word of a command the operator pastes, or false:
+// a placeholder key comes from a KB's paths.yaml and is printed in a command
+// only when it is a plain word, so no quoting rule of any shell is relied on.
+func keyArg(key string) (string, bool) {
+	if mcpexec.SafeKey(key) {
+		return key, true
 	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return "", false
+}
+
+// pathArg returns a local path as one word of a command for the running OS, or
+// false when this OS's shell cannot take it literally (see hintable).
+func pathArg(goos, p string) (string, bool) {
+	if !hintable(goos, p) {
+		return "", false
+	}
+	return hintQuote(goos, p), true
 }

@@ -1093,7 +1093,6 @@ func TestUnpushedScaffoldGuidanceRemovalCommand(t *testing.T) {
 		{"linux", "/home/user/kbs/kb-a", "Or remove it: rm -rf /home/user/kbs/kb-a "},
 		{"darwin", "/Users/user/kbs/kb-a", "Or remove it: rm -rf /Users/user/kbs/kb-a "},
 		{"windows", `C:\Users\user\kbs\kb-a`, `Or remove it: Remove-Item -Recurse -Force 'C:\Users\user\kbs\kb-a' `},
-		{"windows", `C:\Users\o'user\kb-a`, `Remove-Item -Recurse -Force 'C:\Users\o''user\kb-a'`},
 	}
 	for _, c := range cases {
 		var b strings.Builder
@@ -1104,6 +1103,33 @@ func TestUnpushedScaffoldGuidanceRemovalCommand(t *testing.T) {
 		if c.goos == "windows" && strings.Contains(b.String(), "rm -rf") {
 			t.Errorf("windows guidance still says rm -rf:\n%s", b.String())
 		}
+	}
+}
+
+// On Windows the recovery text prints no command for a path or a branch that
+// holds a PowerShell quote (ASCII or typographic), a cmd.exe metacharacter, a
+// comma or a line break; it describes the step.
+func TestUnpushedScaffoldGuidanceWindowsRefusesUnsafeValues(t *testing.T) {
+	for _, bad := range []string{"it's", "a\u2019;calc;\u2018b", "a&calc", "a|b", "a`b", "a$b", "a;b", "a,b", "a\nb"} {
+		for _, c := range []struct{ path, branch string }{{`C:\kbs\` + bad, "main"}, {`C:\kbs\kb-a`, bad}} {
+			var b strings.Builder
+			writeUnpushedScaffoldGuidance(&b, "windows", c.path, c.branch, true, "data")
+			out := b.String()
+			cmds := []string{"git -C", "rm -rf"}
+			if c.path != `C:\kbs\kb-a` {
+				cmds = append(cmds, "Remove-Item")
+			}
+			for _, cmd := range cmds {
+				if strings.Contains(out, cmd) {
+					t.Errorf("%q/%q: printed %q:\n%s", c.path, c.branch, cmd, out)
+				}
+			}
+		}
+	}
+	var b strings.Builder
+	writeUnpushedScaffoldGuidance(&b, "windows", `C:\kbs\kb-a`, "main", false, "data")
+	if !strings.Contains(b.String(), "git -C 'C:\\kbs\\kb-a' push -u origin main") {
+		t.Errorf("a safe path lost its command:\n%s", b.String())
 	}
 }
 

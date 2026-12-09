@@ -113,13 +113,13 @@ func expandPlaceholders(ctx context.Context, d Deps, kb, slug, ref string, spec 
 	have, targets := pr.ApprovedPaths(kb, slug)
 	switch {
 	case have == "":
-		return spec, fmt.Errorf("mcp %s: approved before its resolved paths were bound; approve again with `cartographer approve mcp %s --kb %s`", ref, slug, kb)
+		return spec, fmt.Errorf("mcp %s: approved before its resolved paths were bound; approve again with %s", ref, approveCommand(kb, slug))
 	case have != contract.PlaceholderBinding(entries):
 		msg := fmt.Sprintf("mcp %s: a placeholder resolves differently from the approved one", ref)
 		for _, c := range contract.PlaceholderChanges(targets, entries) {
 			msg += "\n  " + client.Escape(c)
 		}
-		return spec, fmt.Errorf("%s\nreview and approve: cartographer approve mcp %s --kb %s", msg, slug, kb)
+		return spec, fmt.Errorf("%s\nreview and approve: %s", msg, approveCommand(kb, slug))
 	}
 	if err := contract.ValidateExpandedMCPSpec(slug, out); err != nil {
 		return spec, fmt.Errorf("%s", client.Escape(err.Error()))
@@ -234,7 +234,7 @@ func Resolve(ctx context.Context, d Deps, ref string) (*Launch, error) {
 	}
 	hash := contract.HashArtifactFiles([]contract.ArtifactFile{{Path: slug + ".json", Content: data}})
 	if want, ok := d.Approved(kb, slug); !ok || want != hash {
-		return nil, fmt.Errorf("mcp %s: not approved, or the descriptor changed since you approved it; run `cartographer sync`, then `cartographer approve mcp %s --kb %s`", ref, slug, kb)
+		return nil, fmt.Errorf("mcp %s: not approved, or the descriptor changed since you approved it; run `cartographer sync`, then %s", ref, approveCommand(kb, slug))
 	}
 	// Before any secret is read: a launch that is refused fetches nothing.
 	if spec, err = expandPlaceholders(ctx, d, kb, slug, ref, spec); err != nil {
@@ -296,9 +296,9 @@ func Resolve(ctx context.Context, d Deps, ref string) (*Launch, error) {
 		have := d.ApprovedBinding(kb, slug)
 		switch {
 		case have == "":
-			return nil, fmt.Errorf("mcp %s: approved before secret references were bound; approve again with `cartographer approve mcp %s --kb %s`", ref, slug, kb)
+			return nil, fmt.Errorf("mcp %s: approved before secret references were bound; approve again with %s", ref, approveCommand(kb, slug))
 		case have != contract.SecretBinding(res.bound):
-			return nil, fmt.Errorf("mcp %s: secret references changed; approve again (`cartographer approve mcp %s --kb %s`)", ref, slug, kb)
+			return nil, fmt.Errorf("mcp %s: secret references changed; approve again (%s)", ref, approveCommand(kb, slug))
 		}
 	}
 	l.Env, l.secrets, l.pieces = env, res.secrets, res.pieces

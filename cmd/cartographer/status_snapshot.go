@@ -1258,10 +1258,10 @@ func snapshotArtifactsBound(artifacts []contract.Artifact, cfg *clientconfig.Con
 		out[i].Trust = "approval_stale"
 		out[i].ResolutionChanges = changes
 		if plugin := provisioning.PluginName(a.Source); plugin != "" {
-			out[i].Approve = "cartographer plugin approve " + plugin
+			out[i].Approve = pluginApproveHint(plugin)
 		} else {
 			_, kb, _ := strings.Cut(a.Source, ":") // a held artifact is a KB's: a plugin is handled above
-			out[i].Approve = fmt.Sprintf("cartographer approve %s %s --kb %s", a.Kind, a.Name, kb)
+			out[i].Approve = approveHint(a.Kind, a.Name, kb)
 		}
 	}
 	return out
