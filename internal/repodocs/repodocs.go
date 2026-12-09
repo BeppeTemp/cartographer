@@ -644,6 +644,13 @@ const maintainerExclusion = "github.event_name != 'pull_request' || " +
 	"github.event.pull_request.user.type != 'Bot' && " +
 	"!startsWith(github.head_ref, 'release-please--'))"
 
+// onlySkip is the clause a job of the hosted gate carries to skip when a dispatch's `only` input
+// (the prefix gate of a bisection, scripts/signoff.sh SIGNOFF_ONLY) names other jobs.
+func onlySkip(name string) string {
+	return "(github.event_name != 'workflow_dispatch' || inputs.only == '' || " +
+		"contains(format(' {0} ', inputs.only), ' " + name + " '))"
+}
+
 const (
 	sameTreeSkip = "needs.same-tree.outputs.green != 'true'"
 	sameTreePush = "unless a green dispatched run tested its tree"
@@ -660,16 +667,25 @@ var ciConditions = map[string]runsOn{
 	"github.event_name == 'push' && !cancelled()":         {"no", "no", "no", "yes"},
 	"!cancelled() && github.event_name != 'pull_request'": {"no", "no", "yes", "yes"},
 	// The heavy legs skip on a push whose tree a green dispatched run tested (ci.yml same-tree).
-	"!cancelled() && github.event_name != 'pull_request' && " + sameTreeSkip: {"no", "no", "yes", sameTreePush},
-	"!cancelled() && " + sameTreeSkip + " && (" + maintainerExclusion + ")":  {"yes", "no", "yes", sameTreePush},
-	"!cancelled() && " + sameTreeSkip + " && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') && (" + maintainerExclusion + ")": {
+	"!cancelled() && github.event_name != 'pull_request' && " + sameTreeSkip:                            {"no", "no", "yes", sameTreePush},
+	"!cancelled() && " + sameTreeSkip + " && " + onlySkip("test") + " && (" + maintainerExclusion + ")": {"yes", "no", "yes", sameTreePush},
+	"!cancelled() && " + sameTreeSkip + " && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') && " + onlySkip("web") + " && (" + maintainerExclusion + ")": {
 		"when the frontend changed", "no", "yes", sameTreePush},
-	"!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.helm == 'true')": {
+	"!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.helm == 'true') && " + onlySkip("helm"): {
 		"when the chart changed", "when the chart changed", "yes", "yes"},
-	"!cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.forge == 'true')))": {
-		"when `test/forge/` changed", "when `test/forge/` changed", "yes", "no"},
-	"github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--'))": {
-		"the release PR only", "the release PR only", "yes", "no"},
+	// A hosted gate dispatches with full=false: forge and upgrade-e2e, which it never waits for, do not run there.
+	"!cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.full) || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.forge == 'true')))": {
+		"when `test/forge/` changed", "when `test/forge/` changed", "no", "no"},
+	"(github.event_name == 'workflow_dispatch' && inputs.full) || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--'))": {
+		"the release PR only", "the release PR only", "no", "no"},
+}
+
+func init() {
+	// The heavy legs of the hosted gate: the same-tree skip, and the `only` clause of their own name.
+	for _, name := range []string{"test-windows", "demo-edge", "docker", "test-macos", "test-linux-nosystemd"} {
+		ciConditions["!cancelled() && github.event_name != 'pull_request' && "+sameTreeSkip+" && "+onlySkip(name)] =
+			runsOn{"no", "no", "yes", sameTreePush}
+	}
 }
 
 // buildHostCells is what a build-host gate (SIGNOFF_GATE=host) runs of each job: it runs make

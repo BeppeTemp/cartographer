@@ -13,6 +13,9 @@
 #   HEAD_SHA       github.event.pull_request.head.sha (pull_request only)
 #   SAME_TREE      needs.same-tree.outputs.green (push only): `true` when a green dispatched run
 #                  tested this tree and the legs skipped (scripts/ci-same-tree.sh)
+#   ONLY           the `only` input of a dispatched run (a hosted prefix gate): non-empty, the run is partial,
+#                  its legs skip by design and it tested part of the tree: the job FAILS, so a partial run is
+#                  never a gate verdict (signoff.sh reads its legs from the run's jobs, never from this one)
 #   REPO           github.repository
 #   GH_TOKEN       a token that reads statuses and collaborators' permission
 #   GATE_POLL_TRIES, GATE_POLL_INTERVAL   how long to wait for a signoff (default 13 x 15 s)
@@ -25,6 +28,13 @@
 set -euo pipefail
 
 fail() { echo "gate: $*" >&2; exit 1; }
+
+# A partial dispatched run (the `only` input) tested some legs of the tree: not a verdict on it, so
+# `gate` never passes it (anyone who can dispatch could otherwise get a green `gate` with `-f only=none`).
+# The hosted signoff reads the legs it asked for from the run's jobs.
+if [ "${EVENT:-}" = workflow_dispatch ] && [ -n "${ONLY:-}" ]; then
+  fail "a partial run (only: $ONLY): not a gate verdict"
+fi
 
 if [ "${EVENT:-}" = pull_request ] && [ "${TEST_RESULT:-}" = skipped ]; then
   tries=${GATE_POLL_TRIES:-13}

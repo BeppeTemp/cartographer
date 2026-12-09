@@ -91,6 +91,16 @@
 #                 when nothing was confirmed; no token, nothing written. Both are taken before
 #                 any command runs: the variable is unset and descriptor 3 closed, so no target
 #                 sees the path or the token (scripts/land.sh probe_of accepts nothing without it).
+#   SIGNOFF_ONLY  hosted, set by the lander for a prefix gate of a bisection: space-separated job names
+#                 (the name of a red job without its leg, `test`, `test-windows`, `web`...; [a-z0-9 -]
+#                 only, and only the jobs of LEG_JOBS: anything else is refused) passed to ci.yml as its `only` input. Only those jobs
+#                 run and the verdict waits for them alone; the other legs are the full gate's. Every
+#                 hosted dispatch also sets the `full` input to false (no forge, no upgrade-e2e).
+#                 A partial gate is green for those jobs alone: exit 0 for the lander, no `signoff`
+#                 status posted, and ci.yml's `gate` fails on it (the hosted-gate-partial-runs decision: never a verdict on the tree).
+#   SIGNOFF_RED_FILE  hosted, set by the lander: a red run writes there, one per line, the names (without
+#                 their leg) of the jobs the run's API data says failed or timed out: the names
+#                 for SIGNOFF_ONLY, never read from any output of the change under test.
 #
 # Plain bash 3.2 (the macOS default): no associative arrays, no GNU-only flags.
 set -euo pipefail
@@ -105,6 +115,11 @@ set -euo pipefail
 # target is done, so what a test wrote there is gone. Without a token, nothing is written.
 probe_file=${SIGNOFF_PROBE_FILE:-} probe_token= probe_words=
 unset SIGNOFF_PROBE_FILE
+# The hosted gate's partial run and the file for its red jobs (hosted() below): read into plain
+# variables and unset, as the probe file is. A SIGNOFF_ONLY with anything outside [a-z0-9 -] is refused.
+only=${SIGNOFF_ONLY:-} red_file=${SIGNOFF_RED_FILE:-}
+unset SIGNOFF_ONLY SIGNOFF_RED_FILE
+case "$only" in *[!a-z0-9\ -]*) echo "signoff: SIGNOFF_ONLY holds a character outside [a-z0-9 -]: refused" >&2; exit 2 ;; esac
 if [ -n "$probe_file" ]; then read -r -u 3 probe_token 2>/dev/null || probe_token=; fi
 exec 3<&-
 write_probe() {
@@ -122,6 +137,16 @@ WEB_TARGET="web-gate"
 # change signed off in CI is the change main's CI would pass, Windows and macOS included
 # (D2040). forge and upgrade-e2e run on a manual run only, never on main.
 HOSTED_JOBS="gate test-windows web demo-edge docker helm test-macos test-linux-nosystemd"
+# The jobs of ci.yml the `only` input can name: the test legs (HOSTED_JOBS without the `gate` aggregator),
+# the set of ci.yml's `only` clauses (TestSignoffLegJobsAreTheOnlyClausesOfCI pins both). `changes`,
+# `same-tree` and `gate` are not legs: naming one would skip every real leg and leave a green run that
+# tested nothing. SIGNOFF_ONLY and SIGNOFF_RED_FILE hold these names only.
+LEG_JOBS="test test-windows web demo-edge docker helm test-macos test-linux-nosystemd"
+# A partial gate (SIGNOFF_ONLY) is a verdict on the legs it ran, never on the tree: it posts no
+# `signoff` status, and ci.yml's `gate` job fails on a partial run (scripts/ci-gate.sh).
+for w in $only; do
+  case " $LEG_JOBS " in *" $w "*) ;; *) echo "signoff: SIGNOFF_ONLY names $w, which is no leg of ci.yml (one of: $LEG_JOBS): refused" >&2; exit 2 ;; esac
+done
 
 die() { echo "signoff: $*" >&2; exit 1; }
 
@@ -359,7 +384,7 @@ hosted() { # $1 = why the gate runs in CI, $2 = `fallback` when the build host w
   # refusal: exit 69, which the lander gates again, and the retry adopts the run the dispatch
   # created after all (above). Any other failure is an answer. Never retried in place.
   derr=$(mktemp "${TMPDIR:-/tmp}/signoff-dispatch.XXXXXX")
-  drc=0; gh workflow run ci.yml -R "$slug" --ref "$branch" >/dev/null 2>"$derr" || drc=$?
+  drc=0; gh workflow run ci.yml -R "$slug" --ref "$branch" -f full=false ${only:+-f "only=$only"} >/dev/null 2>"$derr" || drc=$?
   dtxt=$(cat "$derr"); rm -f "$derr" # removed at once: every exit below is a die
   [ -z "$dtxt" ] || printf '%s\n' "$dtxt" >&2
   if [ "$drc" != 0 ] && { [ "$drc" = 124 ] || printf '%s\n' "$dtxt" | grep -iE "$transport_re" >/dev/null; }; then
@@ -367,6 +392,11 @@ hosted() { # $1 = why the gate runs in CI, $2 = `fallback` when the build host w
     host_die "the dispatch of ci.yml on $branch" "$drc"
   fi
   bf_clear
+  # An HTTP 422 "Unexpected inputs" is a branch whose ci.yml predates the `full`/`only` inputs (cut before
+  # the lander's scripts): rebase it onto main.
+  if [ "$drc" != 0 ] && printf '%s\n' "$dtxt" | grep -qi 'unexpected inputs'; then
+    die "cannot dispatch ci.yml on $branch: its ci.yml has no full/only inputs (HTTP 422, Unexpected inputs): rebase the branch onto main; nothing posted"
+  fi
   [ "$drc" = 0 ] || die "cannot dispatch ci.yml on $branch: nothing posted"
   fi
   for i in $(seq 1 "${SIGNOFF_DISPATCH_TRIES:-30}"); do
@@ -397,6 +427,7 @@ hosted() { # $1 = why the gate runs in CI, $2 = `fallback` when the build host w
     red\ *)
       gh run cancel "$id" -R "$slug" >/dev/null 2>&1 || true
       hosted_jobs "$run"
+      hosted_red_file "$run"
       hosted_failures "$run"
       die "the jobs ${v#red } of ci.yml run $id are red: nothing posted" ;;
     *) gh run cancel "$id" -R "$slug" >/dev/null 2>&1 || true
@@ -411,6 +442,12 @@ hosted() { # $1 = why the gate runs in CI, $2 = `fallback` when the build host w
     [.jobs[].completedAt | select(type == "string" and . != "" and (startswith("0001-") | not)) | ts] as $c
     | if ($c | length) == 0 then empty else ($c | max) - (.createdAt | ts) | if . >= 0 then floor else empty end end' 2>/dev/null) || secs=
   case "$secs" in ''|*[!0-9]*) secs=$(( $(date +%s) - t0 )) ;; esac
+  if [ -n "$only" ]; then
+    # A partial run: green for the legs it ran, which is no verdict on the tree. No `signoff` status
+    # (ci-gate.sh and the train's Gate line read that status), exit 0 for the lander's bisection.
+    echo "signoff: partial gate green for: $only (ci.yml run $id): no signoff status posted, it is not a gate for ${sha:0:12}"
+    exit 0
+  fi
   post "gate=hosted$fb run=$id legs=${#jobs[@]} $(printf '%dm%02ds' $((secs / 60)) $((secs % 60))) - make $targets"
   echo "signoff: ${sha:0:12} on $branch signed off by ci.yml run $id"
   exit 0
@@ -429,23 +466,59 @@ hosted() { # $1 = why the gate runs in CI, $2 = `fallback` when the build host w
 # `infra` is returned only once no job of HOSTED_JOBS (nor a leg of one) is still queued or in
 # progress: a capacity-cancelled job waits for the others, so a genuine failure among them is
 # seen as red; meanwhile nothing is printed and the caller keeps polling.
+# An aggregator (`gate`: the legs `test (...)` and `web (...)`; `test-windows`; `web`) that has not
+# completed counts as green once all its legs completed with success: its own few seconds waited, once
+# a run's jobs queued for runners (124 s behind the legs in one run). Sound in a full run: `gate`
+# needs [changes, same-tree, test, web-leg] and, on a dispatched run with no `only`, ci-gate.sh passes
+# exactly when `test` and `web-leg` succeed (a dispatched run has no same-tree skip, and no
+# `only`), so those legs all green is `gate` green; a failed leg is red here at once, whatever `gate`
+# is doing. With SIGNOFF_ONLY (the `only`
+# variable) the jobs waited for are those named there and their legs, every one of which must succeed
+# (a skipped one is red: it tested nothing), and no other job of the run is read.
 hosted_verdict() {
-  jq -r --arg want "$HOSTED_JOBS" '
-    ($want | split(" ") | map(select(. != ""))) as $w
-    | [.jobs[] | select(.name as $n | $w | index($n))] as $j
-    | [.jobs[] | select(.name as $n | $w | any(. as $p | $n | startswith($p + " (")))
-        | select(.status == "completed" and (.conclusion == "failure" or .conclusion == "timed_out")) | .name] as $legs
-    | ([$j[] | select(.status == "completed" and .conclusion != "success") | .name] + $legs) as $red
-    | [$w[] | select(. as $n | [$j[].name] | index($n) | not)] as $missing
-    | [$j[] | select(.status == "completed" and .conclusion == "cancelled" and ((.steps // []) | length) == 0) | .name] as $unacquired
-    | ([.jobs[] | select(.status == "completed" and (.conclusion == "failure" or .conclusion == "timed_out"))] | length) as $failed
-    | [.jobs[] | select(.name as $n | $w | any(. as $p | $n == $p or ($n | startswith($p + " (")))) | select(.status != "completed")] as $pending
+  jq -r --arg want "$HOSTED_JOBS" --arg only "$only" '
+    def legpre($n): if $n == "gate" then ["test (", "web ("] elif $n == "test-windows" then ["test-windows ("] elif $n == "web" then ["web ("] else [] end;
+    def isleg($n): .name as $x | legpre($n) | any(. as $p | $x | startswith($p));
+    def isdone: .status == "completed";
+    def ok: .status == "completed" and .conclusion == "success";
+    def named($b): .name == $b or (.name | startswith($b + " ("));
+    . as $root
+    | ($want | split(" ") | map(select(. != ""))) as $fw
+    | ($only | split(" ") | map(select(. != ""))) as $ow
+    | (($ow | length) > 0) as $partial
+    | (if $partial then $ow else $fw end) as $w
+    | (if $partial then [.jobs[] | select(. as $x | $w | any(. as $b | $x | named($b)))]
+       else [.jobs[] | select(.name as $n | $w | index($n))] end) as $j
+    | (if $partial then []
+       else [.jobs[] | select(. as $x | $w | any(. as $n | $x | isleg($n) or (.name | startswith($n + " ("))))
+        | select(isdone and (.conclusion == "failure" or .conclusion == "timed_out")) | .name] end) as $legs
+    | ([$j[] | select(isdone and .conclusion != "success") | .name] + $legs) as $red
+    | (if $partial then [$w[] | . as $b | select([$j[] | select(named($b))] | length == 0)]
+       else [$w[] | select(. as $n | [$j[].name] | index($n) | not)] end) as $missing
+    | [$j[] | select(isdone and .conclusion == "cancelled" and ((.steps // []) | length) == 0) | .name] as $unacquired
+    | ([.jobs[] | select(isdone and (.conclusion == "failure" or .conclusion == "timed_out"))] | length) as $failed
+    | (if $partial then [$j[] | select(isdone | not)]
+       else [.jobs[] | select(. as $x | $w | any(. as $n | $x | .name == $n or isleg($n) or (.name | startswith($n + " ("))))
+        | select(isdone | not)] end) as $pending
+    | (if $partial then ($j | length) > 0 and ($pending | length) == 0
+       else ($w | all(. as $n | ([$j[] | select(.name == $n and ok)] | length) > 0
+            or ([$root.jobs[] | select(isleg($n))] as $l | ($l | length) > 0 and ($l | all(ok))))) end) as $all
     | if ($red | length) > 0 and $failed == 0 and ($unacquired | length) > 0 and ($pending | length) > 0 then ""
       elif ($red | length) > 0 and $failed == 0 and ($unacquired | length) > 0 then "infra " + ($unacquired | join(" "))
       elif ($red | length) > 0 then "red " + ($red | join(" "))
-      elif ($missing | length) == 0 and ([$j[] | select(.status == "completed")] | length) >= ($w | length) then "green"
+      elif ($missing | length) == 0 and $all then "green"
       elif .status == "completed" then "red " + ($missing | join(" ")) + " (missing)"
       else "" end'
+}
+
+# hosted_red_file <run JSON>: SIGNOFF_RED_FILE gets the names of the jobs the run's data says failed or
+# timed out, a leg's name without its leg (`test (checks)` is `test`), one per line and only a name of
+# LEG_JOBS (never `gate`, `changes`, `same-tree`): what the lander passes as SIGNOFF_ONLY to a prefix
+# gate. Best effort.
+hosted_red_file() {
+  [ -n "$red_file" ] || return 0
+  printf '%s' "$1" | jq -r --arg legs "$LEG_JOBS" '($legs | split(" ")) as $k | [.jobs[] | select(.status == "completed" and (.conclusion == "failure" or .conclusion == "timed_out"))
+    | .name | sub(" \\(.*$"; "")] | unique | .[] | select(. as $n | $k | index($n))' >"$red_file" 2>/dev/null || true
 }
 
 # hosted_jobs <run JSON>: one `signoff: job <name>: <conclusion>` line per completed job that is

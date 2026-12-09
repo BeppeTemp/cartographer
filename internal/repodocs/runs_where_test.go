@@ -91,7 +91,7 @@ func TestRunsWhereRows(t *testing.T) {
 		"| `test (<leg>)` | yes | no | yes | partly: `make gate smoke-http smoke e2e` | unless a green dispatched run tested its tree | no |",
 		"| `gate` | yes | yes | yes | no | yes, outside the verdict | yes |",
 		"| `test-macos` | no | no | yes | no | unless a green dispatched run tested its tree | no |",
-		"| `forge (<forge>)` | when `test/forge/` changed | when `test/forge/` changed | runs, not waited for | no | no | no |",
+		"| `forge (<forge>)` | when `test/forge/` changed | when `test/forge/` changed | no | no | no | no |",
 		"| `quarantine` | no | no | no | no | yes, outside the verdict | no |",
 		"| `main-status` | no | no | no | no | yes | no |",
 		"| Does not run, of the `test` job's steps (the hosted gate does) | `make test-install` |",

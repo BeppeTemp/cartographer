@@ -222,8 +222,12 @@ case "$1 $2" in
   "workflow run")
     # The hosted gate dispatches ci.yml; what the running lander's gate file says is kept.
     n=$(cat "$FAKE_STATE.dispatch" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_STATE.dispatch"
+    echo "$*" > "$FAKE_STATE.lastdispatch"
     cat "$LAND_STATE/gate" >> "$FAKE_STATE.gate-seen" 2>/dev/null || true ;;
-  "run view") case "$*" in *--log*) ;; *) printf '%s\n' "${FAKE_GH_JOBS:-}" | out ;; esac ;;
+  "run view") case "$*" in *--log*) ;; *)
+    # FAKE_GH_JOBS_ONLY answers for a run dispatched with the only input (a prefix gate).
+    if [ -n "${FAKE_GH_JOBS_ONLY:-}" ] && grep -q ' -f only=' "$FAKE_STATE.lastdispatch" 2>/dev/null; then printf '%s\n' "$FAKE_GH_JOBS_ONLY" | out
+    else printf '%s\n' "${FAKE_GH_JOBS:-}" | out; fi ;; esac ;;
   "pr list")
     # FAKE_PR_LIST_FAILS: GitHub does not answer; FAKE_GH_TRAINS_LISTS=n: the trains are open for n lists only.
     [ -z "${FAKE_PR_LIST_FAILS:-}" ] || { echo "HTTP 502" >&2; exit 1; }

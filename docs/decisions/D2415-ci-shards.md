@@ -1,6 +1,7 @@
 ---
 topic: project-governance
 amends: D785, D2040
+amended_by: D2672
 ---
 
 # D2415 — `ci.yml`'s `test` runs `make gate` in parts, and a push to main skips the legs its train gate ran
