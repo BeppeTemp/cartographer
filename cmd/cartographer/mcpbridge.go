@@ -1,13 +1,11 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 
 	"github.com/BeppeTemp/cartographer/internal/mcpbridge"
 )
@@ -71,7 +69,7 @@ func cmdMCP(args []string) int {
 		In: mcpStdin, Out: mcpStdout, Log: os.Stderr,
 	}
 	b.Plugins = bridgePluginTools(cfg, os.Stderr)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := notifyInterrupt(os.Interrupt)
 	defer stop()
 	if err := b.Run(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)

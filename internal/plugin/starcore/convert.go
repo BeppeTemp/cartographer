@@ -79,6 +79,9 @@ func CtxStruct(fields map[string]any) (starlark.Value, error) {
 		if err != nil {
 			return nil, fmt.Errorf("event field %q: %w", k, err)
 		}
+		// The event is read-only to a handler: a frozen list cannot grow into
+		// a deep or shared value.
+		c.Freeze()
 		d[k] = c
 	}
 	return starlarkstruct.FromStringDict(starlark.String("ctx"), d), nil

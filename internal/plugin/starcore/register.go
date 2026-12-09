@@ -73,7 +73,7 @@ func ParamsSchema(thread *starlark.Thread, v starlark.Value) ([]byte, error) {
 	if _, ok := v.(*starlark.Dict); !ok {
 		return nil, fmt.Errorf("expected a dict (a JSON schema), got %s", v.Type())
 	}
-	enc, err := starlark.Call(thread, starjson.Module.Members["encode"], starlark.Tuple{v}, nil)
+	enc, err := starlark.Call(thread, boundedRender(starjson.Module.Members["encode"]), starlark.Tuple{v}, nil)
 	if err != nil {
 		return nil, err
 	}
