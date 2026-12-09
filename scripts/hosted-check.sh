@@ -71,6 +71,9 @@ note() { echo "hosted-check: $*" >&2; }
 unavailable() { note "$*"; exit 75; }
 
 # 1. Arguments, validated before any git or gh call (builtins only).
+# The hosted check has no guards job: `make guards` (guards-run) gets 75 and runs them locally, or
+# wherever CHECK_LOCAL_FALLBACK says.
+[ "${1:-}" = guards-run ] && unavailable "the hosted check offers no guards job: the guards run locally (or as CHECK_LOCAL_FALLBACK says)"
 [ "${1:-}" = check-run ] || usage
 shift
 pkgs=
