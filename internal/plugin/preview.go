@@ -133,7 +133,7 @@ func previewPermissions(w io.Writer, head string, side core.Side, pm *core.Permi
 			n++
 		}
 		say("may reach hosts: ", pm.Net...)
-		if pm.OperatorHosts {
+		if pm.OperatorHostsOn() {
 			fmt.Fprintln(w, "  may reach the hosts the operator lists under plugins.<name>.allow_hosts in the server config")
 			n++
 		}

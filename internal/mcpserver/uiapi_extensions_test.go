@@ -287,3 +287,24 @@ func TestUIAPI_ExtensionsReportedNamesWhoAnswered(t *testing.T) {
 		t.Errorf("an empty list from a new client still means it reported: %v", got)
 	}
 }
+
+// operator_hosts reaches hosts the operator lists in the pin, so a manifest
+// that asks for it shows net in the Atlas list, from the top level or from a
+// component, and false asks for nothing (#2670).
+func TestPluginPermissionNamesCountsOperatorHostsAsNet(t *testing.T) {
+	yes, no := true, false
+	got := func(m core.Manifest) string { return strings.Join(PluginPermissionNames(m), ",") }
+
+	server := func(p *core.Permissions) core.Manifest {
+		return core.Manifest{Components: map[core.Side]core.Component{core.SideServer: {Permissions: p}}}
+	}
+	if g := got(server(&core.Permissions{OperatorHosts: &yes})); g != "net" {
+		t.Errorf("operator_hosts: true on the server side: %q", g)
+	}
+	if g := got(core.Manifest{Permissions: &core.Permissions{OperatorHosts: &yes, KB: "read"}}); g != "kb,net" {
+		t.Errorf("operator_hosts: true at the top level: %q", g)
+	}
+	if g := got(server(&core.Permissions{OperatorHosts: &no})); g != "" {
+		t.Errorf("operator_hosts: false: %q", g)
+	}
+}
