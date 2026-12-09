@@ -22,9 +22,10 @@ func newAtlasSurveyorFixture(t *testing.T) *surveyorFixture {
 	f := newSurveyorFixture(t)
 	f.multi.EnableWeb(nil)
 	ts := auth.NewScopedTokenStore([]auth.ScopedToken{
-		{Token: "surveyor-a", Principal: "surveyor-a", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true}}}},
-		{Token: "surveyor-ab", Principal: "surveyor-ab", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true}, {KB: "kb-b", Write: true}}}},
-		{Token: "local", Principal: "local", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true}}}},
+		{Token: "surveyor-a", Principal: "surveyor-a", Kind: auth.KindSurveyor, Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true}}}},
+		{Token: "surveyor-ab", Principal: "surveyor-ab", Kind: auth.KindSurveyor, Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true}, {KB: "kb-b", Write: true}}}},
+		{Token: "local", Principal: "local", Kind: auth.KindSurveyor, Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true}}}},
+		{Token: "surveyor-ro", Principal: "surveyor-ro", Kind: auth.KindSurveyor, Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a"}}}},
 		{Token: "reader", Principal: "reader", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a"}}}},
 		{Token: "narrow", Principal: "narrow", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Maps: []string{"visible"}}}}},
 		{Token: "other", Principal: "other", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-b"}}}},

@@ -28,7 +28,7 @@ func TestSurveyorBeatEndToEnd(t *testing.T) {
 	multi.MountKB("kb-a", func(s *mcpserver.Server) { mcpserver.RegisterKBTools(s, k, mcpserver.Deps{}) })
 	multi.EnableWeb(nil)
 	ts := auth.NewScopedTokenStore([]auth.ScopedToken{
-		{Token: "surveyor-tok", Principal: "surveyor-a", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true}}}},
+		{Token: "surveyor-tok", Principal: "surveyor-a", Kind: auth.KindSurveyor, Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true}}}},
 		{Token: "person-tok", Principal: "person", Policy: auth.Policy{Admin: true}},
 	})
 	srv := httptest.NewServer(ts.Middleware(multi.Handler()))

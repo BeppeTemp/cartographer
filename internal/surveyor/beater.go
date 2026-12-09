@@ -96,7 +96,9 @@ type Beater struct {
 	// logged* keep a protocol complaint to once per distinct cause: the beat
 	// repeats every interval and a server may be upgraded under the Surveyor.
 	loggedRefusal [2]int // (protocol, min_protocol) of the last 426 logged
-	loggedBehind  bool   // the "answer below ours" line was logged
+	// loggedForbidden is set once a 403 of the heartbeat is logged, until a beat succeeds.
+	loggedForbidden bool
+	loggedBehind    bool // the "answer below ours" line was logged
 
 	// runs are the newest finished runs (oldest first), sent or not: the
 	// history is what refills a restarted server (runs_wanted).
@@ -310,6 +312,14 @@ func (b *Beater) body(s State) beatBody {
 	return out
 }
 
+// serverWhy is ": <the server's message>" of a refusal, or "" when it sent none.
+func serverWhy(re *client.RemoteError) string {
+	if re == nil || re.ServerMessage == "" {
+		return ""
+	}
+	return ": " + re.ServerMessage
+}
+
 // send posts the current snapshot and keeps the answer.
 func (b *Beater) send() {
 	b.sendMu.Lock()
@@ -323,9 +333,21 @@ func (b *Beater) send() {
 	b.mu.Unlock()
 	a, err := b.API.Heartbeat(b.body(s), beatCallTimeout)
 	if err != nil {
-		b.logf("surveyor: heartbeat: %v", err)
 		var re *client.RemoteError
-		if errors.As(err, &re) {
+		isRemote := errors.As(err, &re)
+		if isRemote && re.HTTPStatus == http.StatusForbidden {
+			// Refused for what this token is: the same every beat, so say why once.
+			b.mu.Lock()
+			first := !b.loggedForbidden
+			b.loggedForbidden = true
+			b.mu.Unlock()
+			if first {
+				b.logf("surveyor: heartbeat refused%s: %v", serverWhy(re), err)
+			}
+		} else {
+			b.logf("surveyor: heartbeat: %v", err)
+		}
+		if isRemote {
 			switch re.HTTPStatus {
 			case http.StatusNotFound:
 				b.mu.Lock()
@@ -351,6 +373,9 @@ func (b *Beater) send() {
 		}
 		return
 	}
+	b.mu.Lock()
+	b.loggedForbidden = false
+	b.mu.Unlock()
 	// An answer whose protocol is more than one below ours comes from a server
 	// this Surveyor was not written for: behave as against an older server.
 	if a.Protocol > 0 && !componentproto.Supports(b.protocol(), a.Protocol) && a.Protocol < b.protocol() {
@@ -424,11 +449,7 @@ func (b *Beater) postSettings() {
 			b.loggedSettingsStatus = re.HTTPStatus
 			b.mu.Unlock()
 			if first {
-				why := ""
-				if re.ServerMessage != "" {
-					why = ": " + re.ServerMessage
-				}
-				b.logf("surveyor: settings report refused (%v%s): retried in %d beats", err, why, runsBackoffBeats)
+				b.logf("surveyor: settings report refused (%v%s): retried in %d beats", err, serverWhy(re), runsBackoffBeats)
 			}
 			return
 		}
@@ -496,7 +517,7 @@ func (b *Beater) postRuns(a *client.HeartbeatAnswer) {
 			b.loggedRunsStatus = re.HTTPStatus
 			b.mu.Unlock()
 			if first {
-				b.logf("surveyor: runs report refused (%v): retried in %d beats", err, runsBackoffBeats)
+				b.logf("surveyor: runs report refused (%v%s): retried in %d beats", err, serverWhy(re), runsBackoffBeats)
 			}
 			return
 		}

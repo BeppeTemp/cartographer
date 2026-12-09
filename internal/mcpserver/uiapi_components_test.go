@@ -103,11 +103,11 @@ func TestUIComponents_ShapeWithAndWithoutRegistry(t *testing.T) {
 	if strings.Join(c.KBs, ",") != "kb-a" {
 		t.Fatalf("kbs = %v", c.KBs)
 	}
-	f.beatOK(t, "unset", beat(map[string]any{"protocol": 2}))
+	f.beatOK(t, "surv", beat(map[string]any{"protocol": 2}))
 	a, raw = f.components(t, "reader")
 	c = a.Components[0]
-	if c.State != componentproto.StateUp || len(c.Replicas) != 1 || c.Replicas[0].ProtocolSkew != componentproto.SkewAhead || c.Replicas[0].KindDeclared || c.KindDeclared {
-		t.Fatalf("up, unset kind = %s", raw)
+	if c.State != componentproto.StateUp || len(c.Replicas) != 1 || c.Replicas[0].ProtocolSkew != componentproto.SkewAhead || !c.Replicas[0].KindDeclared || !c.KindDeclared {
+		t.Fatalf("up, declared surveyor kind = %s", raw)
 	}
 }
 
@@ -190,10 +190,22 @@ func TestComponentRoutes_KindMatrix(t *testing.T) {
 		do    func(token string) int
 		deny  []string
 	}{
-		{"heartbeat", func(tok string) int { return f.post(t, tok, beat(nil)).Code }, []string{"cli"}},
+		// A Surveyor route admits a surveyor token only; a human token, declared
+		// or not, and a client token are refused.
+		{"heartbeat", func(tok string) int { return f.post(t, tok, beat(nil)).Code }, []string{"cli", "hum", "unset"}},
+		{"runs", func(tok string) int {
+			return rawJSONPost(f.h, componentproto.RunsPath, tok, map[string]any{"protocol": 1}).Code
+		}, []string{"cli", "hum", "unset"}},
 		{"settings/surveyor", func(tok string) int {
 			return rawJSONPost(f.h, componentproto.SettingsPath, tok, settings("surveyor")).Code
-		}, []string{"cli"}},
+		}, []string{"cli", "hum", "unset"}},
+		// The 0.28 aliases are the client routes at protocol 0.
+		{"legacy usage", func(tok string) int {
+			return rawJSONPost(f.h, componentproto.LegacyUsagePath+"?kb=kb-a", tok, []any{}).Code
+		}, []string{"surv"}},
+		{"legacy client settings", func(tok string) int {
+			return rawJSONPost(f.h, componentproto.LegacyClientSettingsPath, tok, settings("client")).Code
+		}, []string{"surv"}},
 		{"settings/client", func(tok string) int {
 			return rawJSONPost(f.h, componentproto.SettingsPath, tok, settings("client")).Code
 		}, []string{"surv"}},
@@ -218,7 +230,7 @@ func TestComponentRoutes_KindMatrix(t *testing.T) {
 	if !strings.Contains(rr.Body.String(), componentproto.CodeWrongTokenKind) {
 		t.Fatalf("body = %s", rr.Body)
 	}
-	// The auth-off local principal and the 0.28 aliases are not subject to it.
+	// The auth-off local principal is not subject to it.
 	req := httptest.NewRequest(http.MethodPost, componentproto.HeartbeatPath, strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
 	req = req.WithContext(auth.ContextWithPrincipal(req.Context(), auth.LocalAdminPrincipal()))
@@ -226,9 +238,6 @@ func TestComponentRoutes_KindMatrix(t *testing.T) {
 	f.multi.handleComponent(rec, req)
 	if rec.Code == http.StatusForbidden {
 		t.Fatalf("local principal refused: %s", rec.Body)
-	}
-	if got := rawJSONPost(f.h, componentproto.LegacyUsagePath+"?kb=kb-a", "surv", []any{}).Code; got == http.StatusForbidden {
-		t.Fatalf("legacy usage enforced a kind")
 	}
 }
 

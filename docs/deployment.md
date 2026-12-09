@@ -1116,7 +1116,8 @@ surveyors:
       kbs: [kb-a]
 ```
 
-The token is a dedicated one, scoped `kb:<name>:rw` to the perimeter's KBs only (`auth.tokens`, §Fine-grained
+The token is a dedicated one, declared `kind: surveyor` (with an `expires_at`; the server refuses a Surveyor's
+heartbeat, runs and settings reports from any other kind with `403 wrong_token_kind`), scoped `kb:<name>:rw` to the perimeter's KBs only (`auth.tokens`, §Fine-grained
 roles), with an `id` so the audit log names the Surveyor. A Surveyor must not change a skill, an agent or a hook
 that every client of the KB syncs and executes, yet it needs whole-KB `rw` (`log_append`, `source_register`):
 give it a role with `artifacts: r` (§Fine-grained roles). To drive the Surveyor from an external scheduler instead of its own window,
@@ -2219,6 +2220,7 @@ What is promised across releases, the notice before a removal and the supported 
 - **0.31: `/api/ui/v1` and `/api/v1` reads are audited** (D2512): expect more audit volume (the Atlas polls), and in `audit.mode: required` a read that cannot be recorded answers `503`.
 - **0.31: the secret resolver's `ttl_seconds` cache spans requests**, keyed on the caller, concept, name and key (`hooks.md`).
 - **0.31: the Helm chart's root filesystem is read-only** (`readOnlyRootFilesystem: true`): a plugin or hook that writes outside `/data` and `/tmp` fails; `meridian.securityContext.readOnlyRootFilesystem: false` is the way back.
+- **0.32: a Surveyor's token must declare `kind: surveyor`**: the Surveyor routes (heartbeat, runs, settings report) admit that kind only, so a Surveyor whose token has no `kind` (a `human` token) is refused `403 wrong_token_kind` on every beat until the token declares it. A `kind` can be written only in the YAML `auth.tokens` list: the flat `CARTOGRAPHER_TOKENS` form cannot carry it, and the Helm `meridian.tokens.existingSecret` path is that flat form, so a deployment on it declares its tokens in the YAML `auth.tokens` list instead (`transport-auth.md` §Token kinds and expiry). The Surveyor logs the server's reason once.
 - **0.30.1: an MCP approval binds the targets of the secret references it cites** ([D2491](decisions/D2491-secret-ref-binding.md)). The binding applies only on a client at 0.30.1 or later: an older client launches whatever the descriptor resolves to, so update every machine that runs a launcher. An approval made before this release has no binding, so a descriptor that cites `${secret:}` is refused (`approved before secret references were bound`) until it is renewed with `cartographer approve mcp <name> --kb <kb>`; descriptors with no secret reference are unaffected. Update the server before the clients: a new client refuses an old server with "update the server". A `rw` token scoped to maps, journals or types can no longer write `secret_refs` or `secrets_source`, nor any argument that names those fields (`secrets_restricted`). Re-approving needs a reachable server and a token allowed `secret_resolve`.
 - **0.30.1: `review_after` is read only as `YYYY-MM-DD` or RFC 3339** (the latter counts as its UTC day). A timestamp without a time zone is no longer a date: it no longer pauses `stale_open`, and a page that pairs it with `waiting_on` gets `wait_undated`.
 - **0.30.1: a Contradiction without `resolution_status` counts as open** everywhere it is counted; `commit_gate` and `gate_check` warn on such a Contradiction instead of blocking.
