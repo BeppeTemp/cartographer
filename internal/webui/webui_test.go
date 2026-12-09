@@ -1,6 +1,9 @@
 package webui
 
 import (
+	"bytes"
+	"compress/gzip"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -462,5 +465,161 @@ func TestCheckProvenance(t *testing.T) {
 	}
 	if err := CheckProvenance(sourceDir, bundle); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Errorf("a manifest of other sources must be reported stale, got %v", err)
+	}
+}
+
+func TestAcceptsGzip(t *testing.T) {
+	t.Parallel()
+	for header, want := range map[string]bool{
+		"": false, "gzip": true, "GZIP": true, "deflate, gzip": true, "gzip;q=0": false, "gzip; q=0.0": false,
+		"gzip;q=0.5": true, "identity": false, "*": false, "br": false, "xgzip": false,
+	} {
+		if got := AcceptsGzip(header); got != want {
+			t.Errorf("AcceptsGzip(%q) = %v, want %v", header, got, want)
+		}
+	}
+}
+
+func get(t *testing.T, h http.Handler, p, acceptEncoding string, hdr ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, p, nil)
+	if acceptEncoding != "" {
+		req.Header.Set("Accept-Encoding", acceptEncoding)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	return rr
+}
+
+// A client that accepts gzip gets the precompressed sibling with its own ETag;
+// one that does not gets the identity bytes; both are told the answer varies.
+func TestHandlerNegotiatesGzipForStaticAssets(t *testing.T) {
+	assets, err := Assets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := fs.ReadDir(assets, "assets")
+	var name string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".js") {
+			name = e.Name()
+			break
+		}
+	}
+	if name == "" {
+		t.Fatal("no js asset in the bundle")
+	}
+	if _, err := fs.Stat(assets, "assets/"+name+".gz"); err != nil {
+		t.Fatalf("the bundle carries no precompressed sibling of %s: run `make web`", name)
+	}
+	plain, _ := fs.ReadFile(assets, "assets/"+name)
+	handler := newUIServer(t)
+	p := MountPath + "assets/" + name
+
+	zipped := get(t, handler, p, "gzip, deflate")
+	if zipped.Code != http.StatusOK || zipped.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("gzip client: status %d, Content-Encoding %q", zipped.Code, zipped.Header().Get("Content-Encoding"))
+	}
+	if got := zipped.Header().Get("Vary"); got != "Accept-Encoding" {
+		t.Errorf("Vary %q, want Accept-Encoding", got)
+	}
+	if got := zipped.Header().Get("Content-Type"); !strings.Contains(got, "javascript") {
+		t.Errorf("Content-Type %q, want javascript", got)
+	}
+	if !strings.Contains(zipped.Header().Get("Cache-Control"), "immutable") {
+		t.Errorf("Cache-Control %q lost immutable", zipped.Header().Get("Cache-Control"))
+	}
+	zr, err := gzip.NewReader(zipped.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(zr)
+	if !bytes.Equal(body, plain) {
+		t.Error("the gzip body does not inflate to the asset")
+	}
+
+	identity := get(t, handler, p, "")
+	if identity.Header().Get("Content-Encoding") != "" || !bytes.Equal(identity.Body.Bytes(), plain) {
+		t.Error("a client that does not accept gzip must get the identity bytes")
+	}
+	if identity.Header().Get("Vary") != "Accept-Encoding" {
+		t.Errorf("identity Vary %q, want Accept-Encoding", identity.Header().Get("Vary"))
+	}
+	if refused := get(t, handler, p, "gzip;q=0"); refused.Header().Get("Content-Encoding") != "" {
+		t.Error("gzip;q=0 must get identity")
+	}
+	if zipped.Header().Get("ETag") == identity.Header().Get("ETag") || zipped.Header().Get("ETag") == "" {
+		t.Errorf("the variants need distinct ETags: %q vs %q", zipped.Header().Get("ETag"), identity.Header().Get("ETag"))
+	}
+
+	again := get(t, handler, p, "gzip", "If-None-Match", zipped.Header().Get("ETag"))
+	if again.Code != http.StatusNotModified {
+		t.Errorf("gzip revalidation: %d, want 304", again.Code)
+	}
+}
+
+// The precompressed siblings are an implementation detail: not served by name,
+// and a file with none (an icon) is untouched by the negotiation.
+func TestHandlerDoesNotServeTheGzipSiblingsByName(t *testing.T) {
+	assets, _ := Assets()
+	entries, _ := fs.ReadDir(assets, "assets")
+	handler := newUIServer(t)
+	seen := 0
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".gz") {
+			continue
+		}
+		seen++
+		rr := get(t, handler, MountPath+"assets/"+e.Name(), "gzip")
+		if rr.Code != http.StatusNotFound {
+			t.Errorf("%s: %d, want 404", e.Name(), rr.Code)
+		}
+	}
+	if seen == 0 {
+		t.Error("the bundle has no .gz sibling")
+	}
+	rr := get(t, handler, MountPath+"brand/favicon-light.ico", "gzip")
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Encoding") != "" {
+		t.Errorf("ico: status %d, Content-Encoding %q: want an untouched file", rr.Code, rr.Header().Get("Content-Encoding"))
+	}
+}
+
+func TestCompressBundleWritesDeterministicSiblingsOnlyWhenSmaller(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		full := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("assets/a.js", strings.Repeat("console.log(1);\n", 500))
+	write("assets/tiny.css", "a{}")
+	write("brand/logo.png", strings.Repeat("x", 5000))
+	write("assets/stale.js.gz", "old")
+	if err := CompressBundle(dir); err != nil {
+		t.Fatal(err)
+	}
+	first, err := os.ReadFile(filepath.Join(dir, "assets", "a.js.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"assets/tiny.css.gz", "brand/logo.png.gz", "assets/stale.js.gz"} {
+		if _, err := os.Stat(filepath.Join(dir, rel)); err == nil {
+			t.Errorf("%s must not exist", rel)
+		}
+	}
+	if err := CompressBundle(dir); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := os.ReadFile(filepath.Join(dir, "assets", "a.js.gz"))
+	if !bytes.Equal(first, second) {
+		t.Error("compressing twice gave different bytes")
 	}
 }
