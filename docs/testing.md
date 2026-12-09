@@ -1539,10 +1539,9 @@ a green one; when none is, the oldest red one is gated alone (the log names its 
 `LAND_WINDOW_MIN` (4) landable changes are green, the oldest landable one was queued less than
 `LAND_WINDOW` (900 s) ago and none carries `Lander-Now: yes` (`make ready NOW=1`): it logs
 `collecting: ...` once and looks again every `LAND_POLL`, so a change queued meanwhile joins the
-train; `LAND_WINDOW=0` turns it off. The window closes at once when the queue holds one landable unit, the pre-check of
-each of its tips succeeded and no `hosted-check.yml` run (a `make check-hosted` on a `check/*` branch, the step before a change is queued) is in flight: no company is coming; a count GitHub does not give keeps it open (`TestLanderClosesTheWindowForALoneGreenChange`). `make land-status` prints each unit with its state (`waits on
+train; `LAND_WINDOW=0` turns it off. The window closes at once when the queue holds one landable unit (whatever the verdict of its tips' pre-checks: a lone unit is gated alone) and no `hosted-check.yml` run (a `make check-hosted` on a `check/*` branch, the step before a change is queued) is in flight: no company is coming; a count GitHub does not give keeps it open (`TestLanderClosesTheWindowForALoneGreenChange`). `make land-status` prints each unit with its state (`waits on
 rejected <slug>`, `held`, `frozen`, or `pre-check: ok | running | red | none | unknown`, a red one
-with its failed jobs) and, while the window is open, when it closes. The hosted signoff reads the log
+with its failed jobs) and, while the window is open, when it closes. `scripts/land.sh --wait <slug>` (run it in the background) follows one queued change and exits 0 once it landed on `main`, or 1 printing the reason of its `failed/<slug>` ref when it was rejected, or when its queue entry vanished without landing; it reads `origin` every `LAND_POLL` seconds, starts no lander and takes no `--gate` (`TestLanderWaitReportsTheEndOfAQueuedChange`). The hosted signoff reads the log
 of a failed job up to `SIGNOFF_LOG_TRIES` (5) times while it is empty, so the failing Go tests are
 named even when GitHub serves the log late.
 The signoff tries a `gh` read (the permission, the listing of the runs) and the status POST again, `LAND_INFRA_TRIES` (3) times `LAND_INFRA_WAIT` (120 s) apart, when it failed on a transport error (`gh` could not connect, or a 5xx) and only then: a 4xx is an answer, and the dispatch and a rerun are never tried again, a second one would duplicate the run (`TestSignoffRetriesAGhCallOnATransportErrorOnly`).
