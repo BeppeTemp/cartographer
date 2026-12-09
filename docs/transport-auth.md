@@ -588,8 +588,10 @@ Two properties are load-bearing:
   concepts from short pages or shifted pagination.
 - **No score for a partial reader.** A caller that does not read the whole KB
   gets no `score` on `search` hits or `similar` advice (the field is absent,
-  not zero); its results come in ranking order
-  ([D2567](decisions/D2567-search-score-narrowed.md)).
+  not zero) ([D2567](decisions/D2567-search-score-narrowed.md)), and its hits
+  are ranked with document statistics of the concepts it reads alone: what it
+  is shown, in what order and from which seeds is the answer of a KB in which
+  the unreadable concepts do not exist.
 - **Collections have no type.** Whether a map or journal is listed at all
   (`map_list`, `atlas_overview`, the UI's KB list and overview) is decided by
   the `maps`/`journals` selectors alone; the `types` selector applies to the

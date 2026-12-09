@@ -212,6 +212,93 @@ func (idx *Index) SearchFiltered(query string, scope string, limit int, allow fu
 	return visible
 }
 
+// ReadableMatches returns the ids of the concepts allow accepts that match the
+// query (every term, or, when fewer than OrFallbackFloor such concepts exist
+// and the query has two terms or more, any term: those are marked partial), in
+// id order, at most limit of them. No ranking happens here: one pass over the
+// posting lists, then a sort of the readable ids, so the cost does not grow
+// with the number of pages through the matches. Past limit the ids kept are the
+// first by id, a choice that looks at readable concepts alone.
+func (idx *Index) ReadableMatches(query, scope string, limit int, allow func(id string) bool) (ids []string, partial map[string]bool) {
+	terms := Tokenize(query)
+	if len(terms) == 0 || limit <= 0 {
+		return nil, nil
+	}
+	readable := func(id string) bool {
+		return (scope == "" || strings.HasPrefix(id, scope)) && (allow == nil || allow(id))
+	}
+	seen := map[string]bool{}
+	for id := range idx.andCandidates(terms) {
+		if readable(id) {
+			seen[id] = true
+		}
+	}
+	if len(seen) < OrFallbackFloor && len(terms) >= 2 {
+		partial = map[string]bool{}
+		for id := range idx.orCandidates(terms) {
+			if !seen[id] && readable(id) {
+				seen[id] = true
+				partial[id] = true
+			}
+		}
+	}
+	ids = make([]string, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	if len(ids) > limit {
+		ids = ids[:limit]
+	}
+	return ids, partial
+}
+
+// ScoreAmong scores the given concepts for the query with the statistics of
+// the concepts allow accepts only: the document count and each term's document
+// frequency count nothing else, so the result is a function of what the
+// caller can read. A concept the index does not hold, or that holds no term of
+// the query, scores 0. It is the score SearchFiltered gives on a KB in which
+// the rejected concepts do not exist.
+func (idx *Index) ScoreAmong(query string, ids []string, allow func(id string) bool) map[string]float64 {
+	terms := Tokenize(query)
+	out := make(map[string]float64, len(ids))
+	if len(terms) == 0 {
+		return out
+	}
+	n := 0.0
+	for id := range idx.docLen {
+		if allow(id) {
+			n++
+		}
+	}
+	df := make(map[string]int, len(terms))
+	for _, term := range terms {
+		if _, done := df[term]; done {
+			continue
+		}
+		c := 0
+		for id := range idx.inverted[term] {
+			if allow(id) {
+				c++
+			}
+		}
+		df[term] = c
+	}
+	for _, id := range ids {
+		dl := max(idx.docLen[id], minScoredLen)
+		score := 0.0
+		for _, term := range terms {
+			tf := idx.inverted[term][id]
+			if tf == 0 || df[term] == 0 {
+				continue
+			}
+			score += math.Log(1+n/float64(df[term])) * float64(tf) / float64(dl)
+		}
+		out[id] = score
+	}
+	return out
+}
+
 func (idx *Index) andCandidates(terms []string) map[string]int {
 	candidates := idx.posting(terms[0])
 	if candidates == nil {

@@ -665,6 +665,89 @@ func (ix *Index) SearchFTSIDs(query, scope string, limit int, allow func(id stri
 	return ix.searchFTS(query, scope, limit, allow, false)
 }
 
+// SearchFTSReadable returns the concepts allow accepts that the query matches,
+// in id order, at most limit of them, without ranking them: the caller scores
+// them itself. A ranked page re-sorts every match at each OFFSET, so reading
+// all of them that way costs the square of their number; here each pass is one
+// query, with no ORDER BY on the rank and no OFFSET. The OR pass runs when
+// fewer than search.OrFallbackFloor readable full matches exist, as in
+// SearchFTSIDs, and marks its hits Partial. Past limit the hits kept are the
+// first readable ones by id, a choice made on readable concepts alone.
+func (ix *Index) SearchFTSReadable(query, scope string, limit int, allow func(id string) bool) ([]Hit, error) {
+	q := strings.TrimSpace(query)
+	if q == "" || limit <= 0 {
+		return nil, nil
+	}
+	terms := ftsTokens(strings.ReplaceAll(q, "\"", ""))
+	hits, err := ix.readableIDs(sanitizeFTSQuery(q), scope, limit, allow, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(hits) < search.OrFallbackFloor && len(terms) >= 2 {
+		seen := make(map[string]bool, len(hits))
+		for _, h := range hits {
+			seen[h.ID] = true
+		}
+		more, err := ix.readableIDs(`"`+strings.Join(terms, `" OR "`)+`"`, scope, limit-len(hits), allow, seen)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range more {
+			h.Partial = true
+			hits = append(hits, h)
+		}
+	}
+	return hits, nil
+}
+
+// readableIDs reads the ids matching one MATCH expression in a single query,
+// closes the cursor, then keeps the first limit that allow accepts and skip
+// does not hold (allow never runs while the cursor is open).
+func (ix *Index) readableIDs(match, scope string, limit int, allow func(id string) bool, skip map[string]bool) ([]Hit, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	var rows *sql.Rows
+	var err error
+	if scope != "" {
+		rows, err = ix.db.QueryContext(ix.context(),
+			`SELECT id FROM concepts_fts WHERE concepts_fts MATCH ? AND id LIKE ? ESCAPE '\' ORDER BY id`,
+			match, likePrefixPattern(scope))
+	} else {
+		rows, err = ix.db.QueryContext(ix.context(),
+			`SELECT c.id FROM concepts_fts JOIN concepts c ON c.id = concepts_fts.id
+			 WHERE concepts_fts MATCH ? ORDER BY c.id`, match)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sqlindex: search fts: %w", err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("sqlindex: scan hit: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, fmt.Errorf("sqlindex: rows iteration: %w", err)
+	}
+	var hits []Hit
+	for _, id := range ids {
+		if skip[id] || (allow != nil && !allow(id)) {
+			continue
+		}
+		hits = append(hits, Hit{ID: id})
+		if len(hits) == limit {
+			break
+		}
+	}
+	return hits, nil
+}
+
 func (ix *Index) searchFTS(query, scope string, limit int, allow func(id string) bool, snippets bool) ([]Hit, error) {
 	if limit <= 0 {
 		limit = 20
@@ -747,6 +830,10 @@ func (ix *Index) pageFTS(query, scope string, limit int, allow func(id string) b
 	}
 }
 
+// ftsRankedPages counts the ranked OFFSET pages read; a test reads it to prove
+// SearchFTSReadable pages through none.
+var ftsRankedPages atomic.Int64
+
 // snippetRowsEvaluated counts the rows for which fillSnippets asked FTS5 for
 // an excerpt; a test reads it to prove the cost follows the final hits, not
 // the matches.
@@ -820,6 +907,7 @@ func excerptOf(body, assets string, terms []string) string {
 }
 
 func (ix *Index) searchFTSPage(query, scope string, limit, offset int) ([]Hit, error) {
+	ftsRankedPages.Add(1)
 	var rows *sql.Rows
 	var err error
 	if scope != "" {

@@ -300,3 +300,30 @@ func TestIndex_ShortStubDoesNotOutrankRealPage(t *testing.T) {
 		t.Fatalf("got %+v, want real first", hits)
 	}
 }
+
+// ReadableMatches reads the readable matches once, in id order; past the limit
+// it keeps the first readable ids, whatever concepts the caller cannot read.
+func TestReadableMatchesIgnoresUnreadableConcepts(t *testing.T) {
+	build := func(hidden int) *Index {
+		idx := New()
+		for i := range 50 {
+			idx.Add(fmt.Sprintf("ops/r%03d", i), "nightly backup job")
+		}
+		for i := range hidden {
+			idx.Add(fmt.Sprintf("a/h%03d", i), "nightly backup job")
+		}
+		return idx
+	}
+	allow := func(id string) bool { return strings.HasPrefix(id, "ops/") }
+	want, wantPartial := build(0).ReadableMatches("nightly backup", "", 20, allow)
+	got, gotPartial := build(500).ReadableMatches("nightly backup", "", 20, allow)
+	if len(want) != 20 || fmt.Sprint(want) != fmt.Sprint(got) || len(wantPartial) != len(gotPartial) {
+		t.Fatalf("moves with unreadable concepts: %v then %v", want, got)
+	}
+	if scoped, _ := build(500).ReadableMatches("nightly backup", "ops/r00", 20, allow); len(scoped) != 10 {
+		t.Errorf("scope: %v", scoped)
+	}
+	if want[0] != "ops/r000" || want[19] != "ops/r019" {
+		t.Errorf("not the first readable ids: %v", want)
+	}
+}

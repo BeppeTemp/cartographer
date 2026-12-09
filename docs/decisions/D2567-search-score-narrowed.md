@@ -1,5 +1,6 @@
 ---
 topic: control-plane
+amended_by: D2673
 ---
 
 # D2567 — Search results carry no score for a caller that reads part of a KB

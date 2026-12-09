@@ -51,6 +51,16 @@ const searchDefaultLimit = 20
 const (
 	searchCentralityBeta = 0.2
 	maxPriorWindow       = 100
+	// narrowedCandidateCap bounds the candidates of a caller who reads part of
+	// the KB for a whole request (the query, its glossary variants, the title
+	// terms of an orphan's advice): every readable match is read in one
+	// unranked pass and scored once, up to this many, shared between the
+	// request's queries (searchPass.narrowedWindow). Past it the candidates are
+	// the first readable matches by id, so the answer still does not depend on
+	// what the caller cannot read. The work of a request is linear in the
+	// matches plus this many scored hits, with one page of `limit` hits of
+	// slack per sub-query once the budget is spent.
+	narrowedCandidateCap = 2000
 )
 
 type searchHit struct {
@@ -646,6 +656,33 @@ type searchPass struct {
 	pct          map[okf.ConceptID]float64
 	archivedDone bool
 	archived     map[okf.ConceptID]struct{} // nil when no view could be read
+
+	// The candidates a narrowed caller's queries read (narrowedWindow): the
+	// budget of the request (0 means narrowedCandidateCap), how many queries
+	// it shares it between (0 means 1) and what they have read so far.
+	candidateCap int
+	planned      int
+	spent        int
+}
+
+// narrowedWindow is how many candidates the next query of a narrowed caller
+// may read: its share of what the request has left, and at least limit so a
+// page can still be filled. A function of the request's own readable reads.
+func (p *searchPass) narrowedWindow(limit int) int {
+	budget := p.candidateCap
+	if budget <= 0 {
+		budget = narrowedCandidateCap
+	}
+	share := budget / max(p.planned, 1)
+	return max(limit, min(share, budget-p.spent))
+}
+
+// plan records how many queries the request will run, once: the first caller
+// to know wins.
+func (p *searchPass) plan(queries int) {
+	if p.planned == 0 {
+		p.planned = queries
+	}
 }
 
 // reconcile brings the indexes in line with the files, once per request.
@@ -716,6 +753,7 @@ func expandedKeywordHitsPassG(ctx requestContext, k *kb.KB, rec *searchReconcile
 	} else if st, err := k.ReadGlossary(); err == nil {
 		variants = st.Glossary.Variants(search.Fold(query), glossaryMaxVariants)
 	}
+	pass.plan(max(len(variants), 1))
 	if len(variants) <= 1 {
 		hits, mode := keywordHitsPass(ctx, k, rec, deps, pass, query, scope, limit, skipArchived, true)
 		return hits, mode, nil
@@ -760,9 +798,10 @@ func expandedKeywordHitsPassG(ctx requestContext, k *kb.KB, rec *searchReconcile
 // freshness mechanism, no write path updates an index directly — and runs
 // several queries in a row (the write-time repeated_fact lookups, D351), so
 // that walk is paid once per call. snippets false skips the excerpts (#1276):
-// the caller reads only the ids.
-func keywordHitsReconciled(ctx requestContext, k *kb.KB, rec *searchReconciler, deps Deps, query, scope string, limit int, skipArchived, snippets bool) ([]searchHit, string) {
-	return keywordHitsPass(ctx, k, rec, deps, &searchPass{reconciled: true}, query, scope, limit, skipArchived, snippets)
+// the caller reads only the ids. candidateCap bounds what a narrowed caller's
+// lookup reads (0: narrowedCandidateCap).
+func keywordHitsReconciled(ctx requestContext, k *kb.KB, rec *searchReconciler, deps Deps, query, scope string, limit int, skipArchived, snippets bool, candidateCap int) ([]searchHit, string) {
+	return keywordHitsPass(ctx, k, rec, deps, &searchPass{reconciled: true, candidateCap: candidateCap}, query, scope, limit, skipArchived, snippets)
 }
 
 func keywordHitsPass(ctx requestContext, k *kb.KB, rec *searchReconciler, deps Deps, pass *searchPass, query, scope string, limit int, skipArchived, snippets bool) ([]searchHit, string) {
@@ -796,6 +835,13 @@ func keywordHitsPass(ctx requestContext, k *kb.KB, rec *searchReconciler, deps D
 	// could reorder the page but never let a central concept just below it in.
 	window := min(3*limit, maxPriorWindow)
 	window = max(window, limit)
+	// A caller who reads part of the KB is ranked on that part alone (below),
+	// so the backend's cut, made on statistics of the whole index, must not
+	// decide which hits are candidates: every readable match is.
+	narrowed := !WholeVisible(ctx, k, false)
+	if narrowed {
+		window = pass.narrowedWindow(limit)
+	}
 
 	var kwHits []searchHit
 	mode := "keyword"
@@ -806,8 +852,14 @@ func keywordHitsPass(ctx requestContext, k *kb.KB, rec *searchReconciler, deps D
 		// work with it (#2189).
 		ix := deps.SQLIndex.WithContext(ctx)
 		find := ix.SearchFTSFiltered
+		// A narrowed caller's candidates are the readable matches, read in
+		// one unranked pass (no OFFSET paging): their excerpts are cut for
+		// the final page only (live.snippet below).
 		if !snippets {
 			find = ix.SearchFTSIDs
+		}
+		if narrowed {
+			find = ix.SearchFTSReadable
 		}
 		sqlHits, err := find(query, scope, window, pick)
 		if ctx.Err() != nil {
@@ -825,8 +877,31 @@ func keywordHitsPass(ctx requestContext, k *kb.KB, rec *searchReconciler, deps D
 		}
 	}
 	if useMem && ctx.Err() == nil {
-		for _, h := range live.searchFiltered(query, scope, window, pick) {
-			kwHits = append(kwHits, searchHit{ID: h.ID, Score: h.Score, Partial: h.Partial})
+		if narrowed {
+			ids, partial := live.readableMatches(query, scope, window, pick)
+			for _, id := range ids {
+				kwHits = append(kwHits, searchHit{ID: id, Partial: partial[id]})
+			}
+		} else {
+			for _, h := range live.searchFiltered(query, scope, window, pick) {
+				kwHits = append(kwHits, searchHit{ID: h.ID, Score: h.Score, Partial: h.Partial})
+			}
+		}
+	}
+
+	// A narrowed caller's order is a function of what it reads: the backend's
+	// score counts the document frequencies and lengths of every concept, and
+	// those move with a page the caller cannot read. The candidates are
+	// re-scored with the statistics of the readable concepts only.
+	pass.spent += len(kwHits)
+	if narrowed && len(kwHits) > 0 {
+		ids := make([]string, len(kwHits))
+		for i, h := range kwHits {
+			ids[i] = h.ID
+		}
+		scores := live.scoreAmong(query, ids, visible)
+		for i := range kwHits {
+			kwHits[i].Score = scores[kwHits[i].ID]
 		}
 	}
 
