@@ -30,7 +30,7 @@ Cartographer's own state:
   `{local_app_data}` (the server config).
 
 - everything the provider cells already refuse (`configurator.DeniedHomePath`, one
-  list for both: `.aws`, `.kube`, `.docker`, Desktop, PowerShell profiles,
+  list for both: `.aws`, `.kube`, `.docker`, `.azure`, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `.password-store`, `.vault-token`, `.pgpass`, `.yarnrc`, `.s3cfg`, `.boto`, `.oci`, `.terraform.d`, `.gem/credentials`, `.m2/settings.xml`, `.config/{gh,gcloud,sops,age,op,doctl,rclone,containers}`, Library/Keychains, Desktop, PowerShell profiles,
   LaunchAgents, `.config/{git,autostart,systemd,fish,...}`, `.cargo`, `.local/bin`),
   the shell start-up files (`.zshrc`, `.bashrc`, `.profile`, ...) and the server's data
   at its default places (`~/cartographer-data`, `~/.local/share/cartographer`); a
@@ -66,7 +66,7 @@ declared limit; the token's scopes and the session's access stay the server's.
 - Checking the network allowlist on the request's host only: DNS rebinding and a
   redirect would bypass it.
 
-**Consequences.** The check-then-open race is the repository's accepted one
+**Consequences.** The credential list is the common places, not an exhaustive one; below `{xdg_config}` a path is also checked as if it lay below `.config`, so a custom `XDG_CONFIG_HOME` inside the home moves no denied place. A grant or an MCP path of an installed plugin under a newly denied place is refused on upgrade. The check-then-open race is the repository's accepted one
 (`internal/safewrite`): a process that can swap a directory for a link between the
 check and the open already runs as the user; the final open refusing a link narrows
 it, nothing here claims more. `files.glob` is bounded (1000 results, 100000 entries

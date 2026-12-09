@@ -14,6 +14,8 @@ var activeElements = map[string]bool{
 	"script": true, "foreignobject": true, "iframe": true, "object": true, "embed": true, "set": true,
 }
 
+const xhtmlNamespace = "http://www.w3.org/1999/xhtml"
+
 // svgProblem reports why the bytes are not a static SVG, or "". An SVG is
 // opened only through <img> and icon links, where script never runs, but the
 // route serves it as a document too: it must hold no active content at all.
@@ -41,6 +43,11 @@ func svgProblem(data []byte) string {
 				return "the root element is not svg"
 			}
 			first = false
+			// An element of another markup language (XHTML renders a form or a
+			// link where the SVG is opened as a document) is no part of a logo.
+			if strings.EqualFold(t.Name.Space, xhtmlNamespace) {
+				return "holds the element " + t.Name.Local + " of the XHTML namespace"
+			}
 			if activeElements[name] || strings.HasPrefix(name, "animate") {
 				return "holds the element " + t.Name.Local
 			}

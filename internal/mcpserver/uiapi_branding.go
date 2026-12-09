@@ -54,7 +54,7 @@ func (m *MultiKBServer) uiBrandingAsset(w http.ResponseWriter, r *http.Request, 
 	// the ETag is the version the Atlas busts its cache with.
 	h.Set("Cache-Control", "private, no-cache")
 	if a.ContentType == "image/svg+xml" {
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox; form-action 'none'")
 	}
 	if etagMatches(r.Header.Get("If-None-Match"), b.ETag) {
 		w.WriteHeader(http.StatusNotModified)

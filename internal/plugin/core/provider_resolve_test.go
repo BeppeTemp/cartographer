@@ -245,7 +245,8 @@ func TestResolveProviderDropsUnsafeMCPPaths(t *testing.T) {
 		"claude settings as stale": {cfg, `default: ["{home}/.claude.json"]`, "no path below its client directory"},
 		"credentials as stale":     {cfg, `default: ["{home}/.docker/config.json"]`, "no plugin provider may write"},
 		"glob in a denied dir":     {`default: "{home}/.aws/ext-*/mcp.json"`, stale, "no plugin provider may write"},
-		"stale outside the config": {cfg, `default: ["{home}/.config/gcloud/credentials.json"]`, "lies neither below"},
+		"stale outside the config": {cfg, `default: ["{home}/.config/other/credentials.json"]`, "lies neither below"},
+		"gcloud as stale":          {cfg, `default: ["{home}/.config/gcloud/credentials.json"]`, "no plugin provider may write"},
 	} {
 		spec := parsed(t, "fork-ext", swapText(t, swapText(t, forkExt, cfg, c.cfg), stale, c.stale))
 		r, reasons := ResolveProvider(spec, fakeEnv("linux", nil))
@@ -392,6 +393,31 @@ func TestResolveProviderRedirectedDocumentsMCPPathIsChecked(t *testing.T) {
 		r, reasons := ResolveProvider(spec, env)
 		if r.MCPConfig != nil || !strings.Contains(strings.Join(reasons, "|"), "below {documents}") {
 			t.Errorf("%s: config = %v, reasons %v", goos, r.MCPConfig, reasons)
+		}
+	}
+}
+
+// A redirected {documents} or {app_data} keeps the denials of its default
+// place, as a redirected {xdg_config} does.
+func TestResolveProviderRedirectedAnchorsKeepDenylist(t *testing.T) {
+	cases := []struct{ anchor, dir string }{
+		{"documents", "WindowsPowerShell/x.md"}, {"documents", "PowerShell/x.md"},
+		{"app_data", "gcloud/x"}, {"app_data", "Microsoft/Windows/x"},
+	}
+	for _, c := range cases {
+		vars := winVars()
+		vars["APPDATA"] = `C:\Users\user\roaming`
+		env := fakeEnv("windows", vars)
+		env.Documents = func(string) string { return `C:\Users\user\OneDrive\Documents` }
+		var spec ProviderSpec
+		if c.anchor != "documents" {
+			spec = parsed(t, "fork-cli", swapText(t, forkCLI, `windows: "{local_app_data}/fork-cli/skills"`, `windows: "{`+c.anchor+`}/`+c.dir+`"`))
+		} else {
+			spec = parsed(t, "fork-cli", swapText(t, forkCLI, instrFile, "      file: \"{documents}/"+c.dir+"\"\n"))
+		}
+		r, reasons := ResolveProvider(spec, env)
+		if r.Global.Skill != nil && c.anchor != "documents" || r.Global.Instructions != nil && c.anchor == "documents" || !strings.Contains(strings.Join(reasons, "|"), "below {"+c.anchor+"}") {
+			t.Errorf("%s/%s: %+v %v", c.anchor, c.dir, r.Global.Skill, reasons)
 		}
 	}
 }

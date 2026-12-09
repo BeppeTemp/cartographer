@@ -70,6 +70,7 @@ func TestParseRefuses(t *testing.T) {
 		"uppercase name":          {folder("logo: {light: F.svg}\n", map[string]string{"F.svg": goodSVG}), "not a file name"},
 		"company with markup":     {folder("company: a<b\n", nil), "must not contain"},
 		"company too long":        {folder("company: "+strings.Repeat("a", 61)+"\n", nil), "over 60"},
+		"xhtml form":              {svg(svgWith(`<form xmlns="http://www.w3.org/1999/xhtml" action="/x"><input name="p"/></form>`)), "XHTML namespace"},
 		"script":                  {svg(svgWith(`<script>alert(1)</script>`)), "element script"},
 		"onload":                  {svg(`<svg xmlns="http://www.w3.org/2000/svg" onload="x()"/>`), "event attribute onload"},
 		"foreignObject":           {svg(svgWith(`<foreignObject/>`)), "foreignObject"},

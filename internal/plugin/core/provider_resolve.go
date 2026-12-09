@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -80,16 +81,18 @@ func ResolveProvider(spec ProviderSpec, env ProviderEnv) (ResolvedProvider, []st
 		}
 		return true
 	}
-	// xdgBelowConfig applies the global-cell checks (denied directories, the
-	// client directory of a built-in) to the part below a custom XDG_CONFIG_HOME as
-	// if it lay below .config: with XDG_CONFIG_HOME=~/cfg, {xdg_config}/git/x would
-	// otherwise resolve to cfg/git/x and escape the .config/git denial.
-	xdgBelowConfig := func(key string, t pathTpl, pre []string) bool {
-		if t.anchor != "xdg_config" || len(pre) == 1 && pre[0] == ".config" {
+	// belowDefault applies the global-cell checks to the part below a redirected
+	// anchor as if the anchor lay at its default place (configurator's one
+	// table): with XDG_CONFIG_HOME=~/cfg, {xdg_config}/git/x would otherwise
+	// resolve to cfg/git/x and escape the .config/git denial; the same holds for
+	// {documents}, {app_data} and {local_app_data}.
+	belowDefault := func(key string, t pathTpl, pre []string) bool {
+		root := configurator.AnchorDefaultRoot(t.anchor)
+		if root == nil || slices.EqualFunc(pre, root, strings.EqualFold) {
 			return true
 		}
-		if err := configurator.CheckPluginGlobalPath(key, append([]string{".config"}, t.segs...)); err != nil {
-			reasons = append(reasons, key+": below {xdg_config}, as under .config: "+err.Error())
+		if err := configurator.CheckPluginAnchorPath(key, t.anchor, t.segs); err != nil {
+			reasons = append(reasons, key+": below {"+t.anchor+"}, as under "+strings.Join(root, "/")+": "+err.Error())
 			return false
 		}
 		return true
@@ -109,9 +112,6 @@ func ResolveProvider(spec ProviderSpec, env ProviderEnv) (ResolvedProvider, []st
 				var ok bool
 				if pre, ok = under(root); !ok {
 					err = fmt.Errorf("{documents} resolves outside the home directory")
-				} else if gerr := configurator.CheckPluginGlobalPath(key, append([]string{"Documents"}, t.segs...)); gerr != nil {
-					reasons = append(reasons, key+": below {documents}, as under Documents: "+gerr.Error())
-					return nil, false
 				}
 			}
 		}
@@ -120,7 +120,7 @@ func ResolveProvider(spec ProviderSpec, env ProviderEnv) (ResolvedProvider, []st
 			return nil, false
 		}
 		segs := append(append([]string(nil), pre...), t.segs...)
-		if !project && (!contained(key, segs) || !xdgBelowConfig(key, t, pre)) {
+		if !project && (!contained(key, segs) || !belowDefault(key, t, pre)) {
 			return nil, false
 		}
 		return segs, true
@@ -140,20 +140,13 @@ func ResolveProvider(spec ProviderSpec, env ProviderEnv) (ResolvedProvider, []st
 				err = fmt.Errorf("{documents} resolves outside the home directory")
 			}
 			pre = segs
-			// A redirected folder is checked as the literal Documents is (see cell).
-			if err == nil && check {
-				if gerr := configurator.CheckPluginGlobalPath(key, append([]string{"Documents"}, t.segs...)); gerr != nil {
-					reasons = append(reasons, key+": below {documents}, as under Documents: "+gerr.Error())
-					return nil
-				}
-			}
 		}
 		if err != nil {
 			reasons = append(reasons, key+": "+err.Error())
 			return nil
 		}
 		segs := append(append([]string(nil), pre...), t.segs...)
-		if check && (!contained(key, segs) || !xdgBelowConfig(key, t, pre)) {
+		if check && (!contained(key, segs) || !belowDefault(key, t, pre)) {
 			return nil
 		}
 		return segs
