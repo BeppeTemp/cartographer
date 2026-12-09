@@ -78,7 +78,7 @@ and the role bodies the files of `.claude/agents/`. How the process uses the cli
 - a maintainer's coordinator queues, one lander at a time;
 - a commit carries the client's `Co-Authored-By` trailer.
 
-A maintainer's agent iterates on the targeted tests of the packages it touched and never runs `make check-hosted`: the coordinator starts one (GitHub-hosted, in parallel with every other agent's, with a Windows leg and, for a frontend change, the browser suite) on the tip when it starts the review, never a check that waits for a shared build host (D2040, D2311). Queueing waits for it to be green: a fix that changes any non-test, non-doc file gets one more hosted check; the change is queued only after a green hosted check of the last such commit (a doc is a Markdown file under `docs/`; a test is a test file).
+A maintainer's agent iterates on the targeted tests of the packages it touched and never runs `make check-hosted`: the coordinator starts one (GitHub-hosted, in parallel with every other agent's, with a Windows leg and, for a frontend change, the browser suite) on the tip when it starts the review, never a check that waits for a shared build host (D2040, D2311). Queueing waits for it to be green: a fix that changes any non-test, non-doc file gets one more hosted check (`CHECK_BASE=<reviewed commit> make check-hosted` covers the fix's packages only); the change is queued only after a green hosted check of the last such commit (a doc is a Markdown file under `docs/`; a test is a test file).
 
 With any other client, have it read `AGENTS.md` and follow `.claude/skills/<name>/SKILL.md`
 as a plain procedure, spawning a subagent from the body of `.claude/agents/<name>.md`

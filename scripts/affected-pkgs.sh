@@ -9,7 +9,11 @@
 #                               leg: what a reader checks is not platform behaviour)
 #   affected-pkgs.sh --changed  the paths this checkout changed since its merge-base with
 #                               upstream/main (origin/main without an `upstream` remote),
-#                               the working tree and untracked files included
+#                               the working tree and untracked files included; with
+#                               CHECK_BASE=<commit> in the environment, since that commit
+#                               instead (a re-check after a review fix round covers only
+#                               the fix: the reviewed commit, an ancestor of HEAD; the
+#                               train gate still runs everything, #2626)
 #
 # Output: one `./<dir>` per line, `./...` alone when everything is selected, nothing
 # when no Go test can see the change. Seeds are the package directories the paths
@@ -28,12 +32,28 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 if [ "${1:-}" = --changed ]; then
-  remote=origin
-  git remote get-url upstream >/dev/null 2>&1 && remote=upstream
-  base=$(git merge-base "$remote/main" HEAD 2>/dev/null) || {
-    echo "affected-pkgs.sh: no merge-base with $remote/main (is the ref missing or the clone shallow?): run git fetch $remote main" >&2
-    exit 1
-  }
+  if [ -n "${CHECK_BASE:-}" ]; then
+    # A commit this branch holds: a name that is not one, a flag-looking word or a commit off
+    # this history would select a wrong set of packages, and a check must not test nothing by mistake.
+    case "$CHECK_BASE" in -*) echo "affected-pkgs.sh: bad CHECK_BASE: $CHECK_BASE looks like a flag" >&2; exit 1 ;; esac
+    base=$(git rev-parse --verify --quiet "$CHECK_BASE^{commit}") || {
+      echo "affected-pkgs.sh: CHECK_BASE=$CHECK_BASE is not a commit of this repository" >&2
+      exit 1
+    }
+    git merge-base --is-ancestor "$base" HEAD || {
+      echo "affected-pkgs.sh: CHECK_BASE=$CHECK_BASE is not an ancestor of HEAD (use the commit that was reviewed)" >&2
+      exit 1
+    }
+    # A stale exported CHECK_BASE would narrow every check silently: say so once, on stderr.
+    echo "affected-pkgs: CHECK_BASE=$(git rev-parse --short "$base") narrows the changed packages" >&2
+  else
+    remote=origin
+    git remote get-url upstream >/dev/null 2>&1 && remote=upstream
+    base=$(git merge-base "$remote/main" HEAD 2>/dev/null) || {
+      echo "affected-pkgs.sh: no merge-base with $remote/main (is the ref missing or the clone shallow?): run git fetch $remote main" >&2
+      exit 1
+    }
+  fi
   { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u
   exit 0
 fi

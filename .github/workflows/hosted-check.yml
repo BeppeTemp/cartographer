@@ -8,7 +8,12 @@ name: hosted-check
 # the train gate, `make signoff` and CI's `gate` run as before. GitHub only accepts a
 # dispatch for a workflow file that exists on the default branch.
 #
-# Two jobs run in parallel: `check` (Linux, `make check-run`) and `windows`, the Windows leg a
+# The Linux leg is split as the train gate's `test` matrix is (#2626): `test (<n>/<count>)`
+# shard jobs run the plain `go test` of the packages (scripts/test-shard.sh, internal/repodocs
+# included), `check` runs the rest of `make check-run` (fmt-check, vet, race, the e2e scenarios when
+# asked) beside them, so no runner holds the whole test pass: ~12 of the 13 minutes of the one-runner
+# check. The shards are as many as `scripts/ready-check-plan.sh --count` says for the packages
+# (the `shards` input, scripts/hosted-check.sh). The jobs run in parallel with `windows`, the Windows leg a
 # build-host gate runs (scripts/signoff.sh): the sharded `go test` of the packages scripts/hosted-check.sh
 # puts in win_pkgs (scripts/affected-pkgs.sh --code), so a failure only Windows sees (#1935) shows
 # up before the change is queued. It is skipped when the change touches no Go code (win_pkgs empty).
@@ -25,6 +30,10 @@ on:
         description: 'Go packages to test (may be empty, fmt-check and vet still run)'
         type: string
         default: ''
+      shards:
+        description: 'The Linux test shard indexes, a JSON array (scripts/hosted-check.sh: as many as the pre-check would use; no job when pkgs is empty)'
+        type: string
+        default: '[0]'
       win_pkgs:
         description: 'Go packages the Windows leg tests (empty: no Windows leg)'
         type: string
@@ -77,6 +86,7 @@ jobs:
           git config --global user.name ci
           git config --global user.email ci@local
           git config --global init.defaultBranch master
+      # CHECK_SPLIT=1: the plain `go test` pass is the `test-shard` jobs' business.
       - name: check-run
         env:
           PKGS: ${{ inputs.pkgs }}
@@ -89,7 +99,51 @@ jobs:
           for w in $PKGS; do
             if [[ $w == -* ]]; then bad; fi
           done
-          make check-run CHECK_PKGS="$PKGS" ${E2E:+CHECK_E2E=1}
+          make check-run CHECK_SPLIT=1 CHECK_PKGS="$PKGS" ${E2E:+CHECK_E2E=1}
+
+  # The plain `go test` of the packages, one runner per shard (D785): the Linux twin of the
+  # windows shards below, with internal/repodocs kept in (TEST_SHARD_REPODOCS, as ci.yml's `test`
+  # legs). Skipped with no package. scripts/hosted-check.sh reads the run's job conclusions: a red
+  # shard is `red: test (<n>/<count>)`.
+  test-shard:
+    name: test (${{ matrix.shard }}/${{ strategy.job-total }})
+    if: startsWith(github.ref, 'refs/heads/check/') && inputs.usage == '' && inputs.pkgs != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards || '[0]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(inputs.timeout || '30') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Configure git for tests
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@local
+          git config --global init.defaultBranch master
+      - name: test-shard
+        env:
+          PKGS: ${{ inputs.pkgs }}
+          SHARDS: ${{ inputs.shards }}
+          SHARD: ${{ matrix.shard }}
+          TOTAL: ${{ strategy.job-total }}
+          TEST_SHARD_REPODOCS: '1'
+        run: |
+          # Defence in depth: the script validates too.
+          # Whole-string match (no newline), and no word starting with "-" (a go test flag).
+          bad() { echo "hosted-check: bad package list" >&2; exit 2; }
+          [[ $PKGS =~ ^[A-Za-z0-9_./\ -]*$ ]] || bad
+          # shards: a JSON array of one-digit shard indexes, this shard one of them.
+          [[ $SHARDS =~ ^\[[0-9](,\ ?[0-9])*\]$ && $SHARD =~ ^[0-9]$ ]] || { echo "hosted-check: bad shards" >&2; exit 2; }
+          for w in $PKGS; do
+            if [[ $w == -* ]]; then bad; fi
+          done
+          bash scripts/test-shard.sh "$TOTAL" "$SHARD" $PKGS
 
   # One script alone (#2616): `make check-hosted USAGE=<script>`. The script is a scenario in the
   # shape of test/e2e/scenarios: test/e2e/run.sh builds bin/cartographer and runs it, and the step
