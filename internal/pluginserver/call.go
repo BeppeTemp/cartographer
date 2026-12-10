@@ -92,10 +92,10 @@ type kbExt struct{ kb *starcore.KBState }
 
 func (x *kbExt) KB() *starcore.KBState { return x.kb }
 
-// Call runs a tool of the script and returns the text of its result. The error,
+// RunTool runs a tool of the script and returns the text of its result. The error,
 // when there is one, is a *starcore.CallError. The wait for the slot counts in
 // the call's timeout: past it the call fails busy and no script ran.
-func (p *ScriptProgram) Call(ctx context.Context, req Request) (string, error) {
+func (p *ScriptProgram) RunTool(ctx context.Context, req Request) (string, error) {
 	timeout := req.CallTimeout
 	if timeout <= 0 {
 		timeout = starcore.ToolTimeout
@@ -122,7 +122,7 @@ func (p *ScriptProgram) Call(ctx context.Context, req Request) (string, error) {
 	spec := starcore.CallSpec{
 		Kind: KindTool, Name: req.Tool, Plugin: req.Plugin, Version: req.Version,
 		Perms: EffectivePermissions(req.Permissions, req.AllowHosts), Declared: req.Declared, Values: req.Values,
-		LookupEnv: lookupEnv, PrivateHosts: req.AllowPrivateHosts, InsecureHTTP: req.AllowInsecureHTTP,
+		LookupEnv: lookupEnv, PrivateHosts: req.AllowPrivateHosts, InsecureHTTP: req.AllowInsecureHTTP, HostSide: core.SideServer,
 		Log:    req.Log,
 		Steps:  starcore.MaxCallStepsTool, // the deadline is the context's, set above
 		Arg:    starcore.ToolArgFunc(req.Params),

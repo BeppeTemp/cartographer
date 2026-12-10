@@ -59,6 +59,23 @@ func toolSkillList(k *kb.KB) Tool {
 
 // --- service_get ---
 
+// serviceGetArgs are the arguments of service_get. The tool and the check that
+// keeps a plugin script away from resolve_secrets (decodeServiceGetArgs) decode
+// into this one struct with encoding/json, so the two never read an argument
+// differently: encoding/json matches keys case-insensitively and keeps the last
+// of a repeated key, and a hand-written lookup of the key would not.
+type serviceGetArgs struct {
+	ServiceID      string `json:"service_id"`
+	ResolveSecrets bool   `json:"resolve_secrets"`
+	Reveal         bool   `json:"reveal"`
+}
+
+func decodeServiceGetArgs(raw json.RawMessage) (serviceGetArgs, error) {
+	var p serviceGetArgs
+	err := json.Unmarshal(raw, &p)
+	return p, err
+}
+
 func toolServiceGet(k *kb.KB) Tool {
 	return Tool{
 		Name: "service_get",
@@ -89,11 +106,10 @@ func toolServiceGet(k *kb.KB) Tool {
 			}
 		}`),
 		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
-			var params struct {
-				ServiceID      string `json:"service_id"`
-				ResolveSecrets bool   `json:"resolve_secrets"`
-				Reveal         bool   `json:"reveal"`
-			}
+			// The same struct and the same decode as decodeServiceGetArgs (written
+			// out here because TestHandlerArgumentsAreDeclaredOrHidden reads this
+			// handler's own decode).
+			var params serviceGetArgs
 			if err := json.Unmarshal(args, &params); err != nil {
 				return errorResult("invalid params: " + err.Error()), nil
 			}

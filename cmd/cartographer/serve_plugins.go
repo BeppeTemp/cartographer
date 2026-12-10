@@ -193,14 +193,25 @@ func serverPinProblem(cfg *config.Config, p *core.Plugin, pin config.PluginPin) 
 	return ""
 }
 
-// logServerPlugins says one line per active plugin.
-func logServerPlugins(plugins []*core.Plugin) {
+// logServerPlugins says one line per active plugin; one with server script
+// tools also says how many and on which KBs they are served.
+func logServerPlugins(plugins []*core.Plugin, tools []servedPluginTool) {
 	for _, p := range plugins {
 		roles, presets := len(p.Contributions["roles"]), len(p.Contributions["presets"])
 		d := p.Digest
 		if len(d) > 12 {
 			d = d[:12]
 		}
-		log.Printf("plugin %s %s %s: roles %d, presets %d", p.Manifest.Name, p.Manifest.Version, d, roles, presets)
+		line := fmt.Sprintf("plugin %s %s %s: roles %d, presets %d", p.Manifest.Name, p.Manifest.Version, d, roles, presets)
+		n, kbs := 0, []string(nil)
+		for _, t := range tools {
+			if t.tool.Plugin == p.Manifest.Name {
+				n, kbs = n+1, t.kbs
+			}
+		}
+		if n > 0 {
+			line += fmt.Sprintf(", tools %d on %s", n, strings.Join(kbs, ", "))
+		}
+		log.Print(line)
 	}
 }

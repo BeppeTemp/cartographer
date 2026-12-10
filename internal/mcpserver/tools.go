@@ -41,6 +41,10 @@ type Deps struct {
 	// Presets are the presets of the plugins pinned in the server config, for
 	// preset_list; none (the default) lists nothing.
 	Presets []PresetEntry
+	// PluginTools are the tools of the plugins' server scripts to serve on this
+	// KB, already filtered to the KBs of each plugin's pin; none (the default)
+	// serves none.
+	PluginTools []PluginTool
 }
 
 // RegisterKBTools registers all KB tools on the server, including search,
@@ -218,4 +222,7 @@ func RegisterKBTools(s *Server, k *kb.KB, deps Deps) {
 	} else {
 		register(toolSkillList(k))
 	}
+	// After the core tools: a plugin tool never replaces one (the start refuses
+	// a name equal to a core tool) and is not part of the static table.
+	RegisterPluginTools(s, k, deps.PluginTools)
 }

@@ -1,7 +1,13 @@
 package starcore
 
 import (
+	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -49,5 +55,32 @@ func TestNewNetStateDefaultsTheProxy(t *testing.T) {
 	// The default is the environment's proxy function.
 	if n := newNetState(&CallCtx{}, "", nil); n.seams.Proxy == nil {
 		t.Error("no default proxy")
+	}
+}
+
+func TestServerTransportMsgNamesHostNeverURL(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	addr := srv.Listener.Addr().String()
+	srv.Close() // the port now refuses
+	_, err := http.Get("http://" + addr + "/path/x?token=secret")
+	if err == nil {
+		t.Fatal("no error from a closed port")
+	}
+	if !strings.Contains(err.Error(), "secret") {
+		t.Fatalf("premise: the raw error should hold the URL: %v", err)
+	}
+	msg := serverTransportMsg(err)
+	for _, bad := range []string{"secret", "token", "/path", "?"} {
+		if strings.Contains(msg, bad) {
+			t.Errorf("message %q contains %q", msg, bad)
+		}
+	}
+	host, _, _ := net.SplitHostPort(addr)
+	if !strings.Contains(msg, host) || !strings.Contains(msg, "connection refused") {
+		t.Errorf("message %q lacks host or class", msg)
+	}
+	to := &url.Error{Op: "Get", URL: "https://h.example.com/a?token=secret", Err: context.DeadlineExceeded}
+	if m := serverTransportMsg(to); strings.Contains(m, "secret") || !strings.Contains(m, "timeout") || !strings.Contains(m, "h.example.com") {
+		t.Errorf("timeout message %q", m)
 	}
 }

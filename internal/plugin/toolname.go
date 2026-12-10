@@ -1,12 +1,6 @@
 package plugin
 
-import "strings"
+import "github.com/BeppeTemp/cartographer/internal/plugin/core"
 
-// ToolName is the name a plugin's tool is served and called by:
-// <plugin>_<tool> with hyphens turned into underscores (a client's tool names
-// are identifiers). The bridge, the approval-time `tools` hint, `plugin
-// validate` and the approval preview all use this one function, so the name a
-// user reads is the name `cartographer call` takes.
-func ToolName(plugin, tool string) string {
-	return strings.ReplaceAll(plugin+"_"+tool, "-", "_")
-}
+// ToolName is core.ToolName: the name a plugin's tool is served and called by.
+func ToolName(plugin, tool string) string { return core.ToolName(plugin, tool) }
