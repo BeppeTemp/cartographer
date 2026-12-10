@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	gopath "path"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/okf"
@@ -1376,7 +1379,8 @@ func titleFromKebab(name string) string {
 		if p == "" {
 			continue
 		}
-		parts[i] = strings.ToUpper(p[:1]) + p[1:]
+		r, size := utf8.DecodeRuneInString(p)
+		parts[i] = string(unicode.ToUpper(r)) + p[size:]
 	}
 	return strings.Join(parts, " ")
 }
@@ -1392,13 +1396,115 @@ func titleFromKebab(name string) string {
 // never overwrite an existing index.md. Writes via writeFileAtomic directly
 // (not WriteConcept) to avoid recursing into the depth guard / stub logic
 // above.
-func stubExpandedIndex(dirAbs, child string) error {
-	title := titleFromKebab(filepath.Base(dirAbs))
-	content := "---\ntype: Index\ntitle: " + title + "\n---\n# " + title + "\n"
-	if child != "" && child != "index.md" {
-		content += "\n- [" + strings.TrimSuffix(child, ".md") + "](" + child + ")\n"
+func stubExpandedIndex(dirAbs string, children ...string) error {
+	return writeFileAtomic(filepath.Join(dirAbs, "index.md"), []byte(expandedIndexStub(filepath.Base(dirAbs), children)))
+}
+
+// expandedIndexStub builds the stub's text. The title goes through the
+// frontmatter serializer, so a legacy folder name that needs YAML quoting
+// (a colon, a hash) is quoted; a link target is path-escaped for the same
+// reason.
+func expandedIndexStub(dirName string, children []string) string {
+	title := titleFromKebab(dirName)
+	fm, _ := okf.ParseFrontmatter("")
+	fm.Set("type", "Index")
+	var head string
+	if yamlNonString(title) {
+		// The serializer leaves a plain scalar bare, and "2024" or "true"
+		// would read back as a number or a boolean: quote it here only.
+		head = fm.Serialize() + "\ntitle: " + strconv.Quote(title)
+	} else {
+		fm.Set("title", title)
+		head = fm.Serialize()
 	}
-	return writeFileAtomic(filepath.Join(dirAbs, "index.md"), []byte(content))
+	content := "---\n" + head + "\n---\n# " + title + "\n"
+	var entries string
+	for _, child := range children {
+		if child != "" && child != "index.md" {
+			entries += "- [" + strings.TrimSuffix(child, ".md") + "](" + url.PathEscape(child) + ")\n"
+		}
+	}
+	if entries != "" {
+		content += "\n" + entries
+	}
+	return content
+}
+
+// yamlNonString reports a plain scalar a YAML reader would not take for a string.
+func yamlNonString(s string) bool {
+	if _, err := strconv.ParseFloat(s, 64); err == nil {
+		return true
+	}
+	switch strings.ToLower(s) {
+	case "true", "false", "null", "~", "yes", "no", "on", "off", "y", "n":
+		return true
+	}
+	return false
+}
+
+// ScaffoldExpandedIndex writes the missing index.md of an existing folder
+// directly under a Map ("map/dir", expanded_missing_index): type Index, a
+// title from the folder's own name, one entry per direct non-reserved *.md
+// child, sorted. A folder with assets only gets the bare stub. The folder
+// keeps its name, a legacy non-slug one included. It never overwrites: a
+// folder with an index.md, or with a sibling "<dir>.md" (writing the index
+// would create expanded_ambiguous), is refused, and so is a symlink on the
+// path or a directory entry whose name differs in case from the one asked
+// for on a case-insensitive filesystem. The caller holds the KB lock.
+func (kb *KB) ScaffoldExpandedIndex(folder string) error {
+	segs := strings.Split(folder, "/")
+	if len(segs) != 2 {
+		return fmt.Errorf("%w: %q is not a folder directly under a Map", okf.ErrInvalidPath, folder)
+	}
+	for _, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, ".") || strings.Contains(seg, `\`) {
+			return fmt.Errorf("%w: invalid folder %q", okf.ErrInvalidPath, folder)
+		}
+	}
+	if okf.IsReserved(segs[1]) || okf.IsReserved(segs[1]+".md") {
+		return fmt.Errorf("%w: reserved folder name %q", okf.ErrInvalidPath, folder)
+	}
+	if err := rejectSymlinkPath(kb.DataRoot(), folder); err != nil {
+		return err
+	}
+	mapAbs := filepath.Join(kb.DataRoot(), segs[0])
+	dirAbs := filepath.Join(mapAbs, segs[1])
+	fi, err := os.Lstat(dirAbs)
+	if err != nil || !fi.IsDir() {
+		return fmt.Errorf("ScaffoldExpandedIndex: folder %q does not exist: %w", folder, okf.ErrNotFound)
+	}
+	entries, err := os.ReadDir(mapAbs)
+	if err != nil {
+		return fmt.Errorf("ScaffoldExpandedIndex: %w", err)
+	}
+	found := false
+	for _, e := range entries {
+		if e.Name() == segs[1] && e.IsDir() {
+			found = true
+		}
+	}
+	if !found {
+		return fmt.Errorf("ScaffoldExpandedIndex: folder %q does not exist under that exact name: %w", folder, okf.ErrNotFound)
+	}
+	if _, err := os.Lstat(filepath.Join(dirAbs, "index.md")); err == nil {
+		return fmt.Errorf("ScaffoldExpandedIndex: folder %q already has an index.md", folder)
+	}
+	if _, err := os.Lstat(dirAbs + ".md"); err == nil {
+		return fmt.Errorf("ScaffoldExpandedIndex: %q.md exists beside the folder; an index.md would make it ambiguous", folder)
+	}
+	kids, err := os.ReadDir(dirAbs)
+	if err != nil {
+		return fmt.Errorf("ScaffoldExpandedIndex: %w", err)
+	}
+	var children []string
+	for _, e := range kids {
+		n := e.Name()
+		if e.Type().IsRegular() && strings.HasSuffix(n, ".md") && !okf.IsReserved(n) && !strings.HasPrefix(n, ".") {
+			children = append(children, n)
+		}
+	}
+	sort.Strings(children)
+	return stubExpandedIndex(dirAbs, children...)
 }
 
 // MaxConceptBytes caps the whole file of a concept write, serialized

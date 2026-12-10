@@ -77,6 +77,11 @@ func TestScopedCheckExpandedMissingIndex(t *testing.T) {
 		if !hasCheck(got, "m/c/index.md", "expanded_missing_index") {
 			t.Errorf("%s: ScopedCheck: %v", idx, got)
 		}
+		for _, f := range got {
+			if f.Check == "expanded_missing_index" && (f.Fix == nil || f.Fix.Kind != FixWriteIndexStub || f.Fix.Field != "m/c") {
+				t.Errorf("%s: scoped fix = %+v", idx, f.Fix)
+			}
+		}
 		if hasCheck(got, "m/c/index.md", "index_incomplete") {
 			t.Errorf("%s: ScopedCheck reports index_incomplete for a missing index: %v", idx, got)
 		}

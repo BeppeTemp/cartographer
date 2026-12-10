@@ -313,6 +313,7 @@ func ScopedCheckVisible(k *kb.KB, ids []okf.ConceptID, visible func(okf.ConceptI
 			findings = append(findings, newFinding("expanded_missing_index", Finding{
 				Path:    folder + "/index.md",
 				Message: "expanded concept missing index.md",
+				Fix:     &Fix{Kind: FixWriteIndexStub, Field: folder},
 			}))
 			continue
 		}

@@ -728,6 +728,7 @@ func runChecks(k *kb.KB, scope string, scopeNeighbors bool, opts Options) ([]Fin
 				findings = append(findings, newFinding("expanded_missing_index", Finding{
 					Path:    string(expandedID) + "/index.md",
 					Message: "expanded concept missing index.md",
+					Fix:     &Fix{Kind: FixWriteIndexStub, Field: string(expandedID)},
 				}))
 			}
 
