@@ -12,7 +12,7 @@ A schema 2 server side declares `components.server.sdk.scripts: 1`. The family o
 `writes`). `kb` is a name it may use; calling it works only inside a call, never while the file loads. A server side
 without the family stays data: roles and presets. The tree reader loads `server.star` alone and checks it at validate
 time (size cap `core.MaxScriptBytes`, the load step and heap limits of any script); `plugin validate --json` carries
-`server_scripts` and `server_registers` (the served tool names), and `plugin vendor` prints `server.star` in full:
+`server_scripts` and `server_registers` (the served tool names and the exports), and `plugin vendor` prints `server.star` in full:
 the pinned digest is the operator's only consent, so the operator reads what it covers.
 
 ## Permissions of the server side
@@ -46,6 +46,11 @@ never does more than its caller may. An argument naming another KB is refused (a
 and so is a tool served by a plugin. Each inner call is audited as the caller's, bracketed by the plugin call's own
 pair. A plugin call runs one at a time per process and fails `busy` when the slot does not free within the pin's
 `call_timeout`.
+
+## Exports
+
+A server script may `export` functions and `plugins.call` the exports of the plugins it depends on, on the same KB and
+under each callee's own pin: [plugins-exports](plugins-exports.md) §On the server.
 
 ## Tools in the bridge
 

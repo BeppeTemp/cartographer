@@ -14,7 +14,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
-	_ "github.com/BeppeTemp/cartographer/internal/pluginserver" // registers the roles/ and presets/ families
+	"github.com/BeppeTemp/cartographer/internal/pluginserver" // also registers the roles/ and presets/ families
 )
 
 // serverPresets are the presets of the pinned plugins, set once at start before
@@ -212,6 +212,21 @@ func logServerPlugins(plugins []*core.Plugin, tools []servedPluginTool) {
 		if n > 0 {
 			line += fmt.Sprintf(", tools %d on %s", n, strings.Join(kbs, ", "))
 		}
+		if x := serverExportCount(p); x > 0 {
+			line += fmt.Sprintf(", exports %d", x)
+		}
 		log.Print(line)
 	}
+}
+
+// serverExportCount is how many exports a plugin's server script registers.
+func serverExportCount(p *core.Plugin) int {
+	if !hasServerScript(p) {
+		return 0
+	}
+	prog, err := pluginserver.LoadScript(p.Files)
+	if err != nil || prog == nil {
+		return 0
+	}
+	return len(prog.Exports())
 }

@@ -322,3 +322,22 @@ func TestOpenSymlinkInStoredTreeIsModified(t *testing.T) {
 		t.Error("checkDir accepted a tree holding a symlink")
 	}
 }
+
+// Digests lists the stored trees of a name, and nothing for a name that is not
+// valid, absent, or a directory that is no digest.
+func TestStoreDigests(t *testing.T) {
+	s := testStore(t)
+	d := putGood(t, s)
+	if err := os.MkdirAll(filepath.Join(s.Root, "team-forks", "not-a-digest"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "team-forks"
+	if got := s.Digests(name); len(got) != 1 || got[0] != d {
+		t.Errorf("Digests(%s) = %v, want [%s]", name, got, d)
+	}
+	for _, n := range []string{"absent", "../x", ""} {
+		if got := s.Digests(n); got != nil {
+			t.Errorf("Digests(%q) = %v", n, got)
+		}
+	}
+}

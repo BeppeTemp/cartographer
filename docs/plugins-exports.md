@@ -51,3 +51,26 @@ The preview of the caller prints, under each `depends` line whose plugin is inst
 permissions those exports run with, and says they run with the dependency's own approved permissions, not the
 caller's. A dependency that is installed but not approved is said so: calls to it are refused until it is. When the
 dependency changes, approve the caller again and read the preview: it holds everything that runs on its behalf.
+
+## On the server
+
+A server script (`server.star`, see [plugins-server-scripts](plugins-server-scripts.md)) registers `export(...)` and
+calls `plugins.call(...)` by the same rules: its `depends` bounds the calls, the chain and count caps and the JSON
+limits are the runtime's. An export is never served as a tool; only another server script reaches it. The host's
+differences:
+
+- The callee must be a **pinned and enabled** server plugin with the scripts family whose `kbs` includes the KB of the
+  call, whose version meets the range and that registers the export. Else the call is refused at that call.
+- It runs the callee with the callee's **own** manifest permissions, settings and pin: `allow_hosts`,
+  `allow_private_hosts`, `allow_insecure_http` and `call_timeout`, the last as a ceiling the caller's deadline can only
+  shorten. A host the caller lists, or its pin grants, is not the callee's.
+- It is on the **same KB and the same caller**: the callee's `kb.call` is the call's own adapter, so authorization,
+  the write veto and the audit are the caller's. A tool registered `writes=False` calling a callee with
+  `permissions.kb: write` still cannot write: the narrowing is passed on.
+- It runs inside the slot the top-level call holds: a nested call never waits on the slot, a second top-level call
+  waits for it as before.
+
+The start log says `exports N` for a plugin that registers any. `plugin vendor` of a server side that has `depends`
+prints, for each dependency whose tree is already in the `--to` store, its server exports and the permissions of its
+server side with the digest, and says they run with the dependency's own pin: the operator pinning the caller reads
+what it can reach.

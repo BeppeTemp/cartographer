@@ -144,11 +144,11 @@ func registrar(what, kind string) *starlark.Builtin {
 	})
 }
 
-// ToolOptions are the Options of an entry script whose only registration is
-// tool(...): a server side's server.star. The host names the entry and the
-// kind, and links no Starlark itself (TestStarlarkIsConfined).
-func ToolOptions(entry, kind string) Options {
+// ToolOptions are the Options of an entry script whose registrations are
+// tool(...) and export(...): a server side's server.star. The host names the
+// entry and the two kinds, and links no Starlark itself (TestStarlarkIsConfined).
+func ToolOptions(entry, kind, exportKind string) Options {
 	// kb is a name the script may use: calling it works only in a call, never
 	// while the script loads (CallPhase).
-	return Options{Entry: entry, Registrars: starlark.StringDict{"tool": ToolRegistrar(kind)}, Extra: starlark.StringDict{"kb": KBModule()}}
+	return Options{Entry: entry, Registrars: starlark.StringDict{"tool": ToolRegistrar(kind), "export": ExportRegistrar(exportKind)}, Extra: starlark.StringDict{"kb": KBModule(), "plugins": PluginsModule()}}
 }

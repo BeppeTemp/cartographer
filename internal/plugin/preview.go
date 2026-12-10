@@ -85,7 +85,10 @@ func Preview(w io.Writer, p core.Plugin, in PreviewInfo, opts core.Options) {
 	fmt.Fprintf(w, "  needs Cartographer %s: %s by this build\n", esc(m.Cartographer), met)
 	for _, n := range slices.Sorted(maps.Keys(m.Depends)) {
 		state := "not installed"
-		if v, ok := in.Have(n); ok {
+		if in.Have == nil {
+			// `plugin vendor` fills a store and has no client config to ask.
+			state = "not checked here"
+		} else if v, ok := in.Have(n); ok {
 			state = "installed " + esc(v) + map[bool]string{true: ", met", false: ", NOT met"}[RangeMetOK(m.Depends[n], v)]
 		}
 		fmt.Fprintf(w, "  depends on %s %s: %s\n", esc(n), esc(m.Depends[n]), state)
@@ -151,6 +154,12 @@ func previewDependency(w io.Writer, name string, d DepInfo) {
 // isSchema2 reports a plugin read from a schema 2 manifest.
 func isSchema2(p core.Plugin) bool {
 	return p.Manifest.Schema != nil && *p.Manifest.Schema == core.SchemaVersion
+}
+
+// PreviewPermissions prints one permission block of a side under head, as the
+// preview of a plugin does.
+func PreviewPermissions(w io.Writer, head string, side core.Side, pm *core.Permissions) {
+	previewPermissions(w, head, side, pm)
 }
 
 // previewPermissions prints one permission block under head.

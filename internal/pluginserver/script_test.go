@@ -1,6 +1,7 @@
 package pluginserver
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -82,5 +83,21 @@ func TestCheckRefusesWhatTheClientRefuses(t *testing.T) {
 	}
 	if p := CheckScript(core.SideClient, scriptFiles("syntax error (")); p != nil {
 		t.Errorf("another side is not checked here: %v", p)
+	}
+}
+
+// A server script registers exports beside its tools: RunExport answers JSON,
+// and an export is no tool.
+func TestServerScriptExports(t *testing.T) {
+	prog, err := LoadScript(scriptFiles("def f(a):\n    return {\"n\": 1}\n\nexport(\"f\", f, \"F.\")\ntool(\"t\", f, \"T.\")\n"))
+	if err != nil || prog == nil {
+		t.Fatal(prog, err)
+	}
+	if len(prog.Tools()) != 1 || len(prog.Exports()) != 1 || prog.Exports()[0].Name != "f" {
+		t.Fatalf("tools %v exports %v", prog.Tools(), prog.Exports())
+	}
+	out, err := prog.RunExport(context.Background(), Request{Plugin: "acme", Version: "1.0.0", Tool: "f", Params: []byte(`{}`)})
+	if err != nil || out != `{"n":1}` {
+		t.Errorf("%q %v", out, err)
 	}
 }

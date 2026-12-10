@@ -1,6 +1,6 @@
 ---
 topic: sync-provisioning
-amended_by: D2698
+amended_by: D2698, D2699
 ---
 
 # D1739 — An update never approves by itself, and a plugin whose tree cannot be read is not removed
