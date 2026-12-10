@@ -117,6 +117,41 @@ func TestLanderWaitReportsTheEndOfAQueuedChange(t *testing.T) {
 			t.Errorf("--wait exits %d, want 0, `x landed` and no stale reason:\n%s", rc, out)
 		}
 	})
+	// #2697: a wait that starts after the merge never sees ready/<slug>: the slug on main decides.
+	t.Run("a change that landed before the wait started", func(t *testing.T) {
+		e := newLandEnv(t)
+		main := e.upGit("rev-parse", "main")
+		landed := e.upGit("commit-tree", main+"^{tree}", "-p", main, "-m", "fix(kb): x\n\nLander-Slug: x\nLander-Tip: "+strings.Repeat("4", 40))
+		e.upGit("update-ref", "refs/heads/main", landed)
+		if out, rc := e.landArgs([]string{"--wait", "x"}); rc != 0 || !strings.Contains(out, "x landed") {
+			t.Errorf("--wait exits %d, want 0 and `x landed`:\n%s", rc, out)
+		}
+	})
+	// #2697: v1 landed, v2 was rejected before the wait began: the rejection is the answer.
+	t.Run("a rejected new version of a slug that landed before", func(t *testing.T) {
+		e := newLandEnv(t)
+		main := e.upGit("rev-parse", "main")
+		landed := e.upGit("commit-tree", main+"^{tree}", "-p", main, "-m", "fix(kb): x\n\nLander-Slug: x\nLander-Tip: "+strings.Repeat("4", 40))
+		e.upGit("update-ref", "refs/heads/main", landed)
+		v2 := e.upGit("commit-tree", landed+"^{tree}", "-p", landed, "-m", "fix(kb): x again\n\nLander-Tip: "+strings.Repeat("5", 40))
+		e.upGit("update-ref", "refs/heads/failed/x", e.upGit("commit-tree", v2+"^{tree}", "-p", v2, "-m", "lander: v2 is rejected"))
+		if out, rc := e.landArgs([]string{"--wait", "x"}); rc != 1 || !strings.Contains(out, "x rejected: v2 is rejected") {
+			t.Errorf("--wait exits %d, want 1 and the rejection:\n%s", rc, out)
+		}
+	})
+	// The same version rejected, then landed by hand: failed/ is stale.
+	t.Run("a stale failed ref of a version already on main, wait started late", func(t *testing.T) {
+		e := newLandEnv(t)
+		const tip = "6666666666666666666666666666666666666666"
+		main := e.upGit("rev-parse", "main")
+		v := e.upGit("commit-tree", main+"^{tree}", "-p", main, "-m", "fix(kb): x\n\nLander-Tip: "+tip)
+		e.upGit("update-ref", "refs/heads/failed/x", e.upGit("commit-tree", v+"^{tree}", "-p", v, "-m", "lander: old reason"))
+		landed := e.upGit("commit-tree", main+"^{tree}", "-p", main, "-m", "fix(kb): x\n\nLander-Slug: x\nLander-Tip: "+tip)
+		e.upGit("update-ref", "refs/heads/main", landed)
+		if out, rc := e.landArgs([]string{"--wait", "x"}); rc != 0 || strings.Contains(out, "old reason") || !strings.Contains(out, "x landed") {
+			t.Errorf("--wait exits %d, want 0 and `x landed`:\n%s", rc, out)
+		}
+	})
 	t.Run("the entry vanishes", func(t *testing.T) {
 		e := newLandEnv(t)
 		e.queue("x", "fix(kb): x\n", nowDate(), map[string]string{"x.txt": "x\n"})
