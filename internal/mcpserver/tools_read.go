@@ -755,6 +755,10 @@ type changesSinceConcept struct {
 	// server's own upkeep (auto-repair): when the concept's content last
 	// changed. Absent when only upkeep touched it.
 	LastEditAt string `json:"last_edit_at,omitempty"`
+	// LastAuthor is the author of the commit the row's time belongs to: the
+	// one that set LastEditAt, or, when only upkeep touched the concept, the
+	// newest commit's. Authors is the aggregate of the whole window.
+	LastAuthor string `json:"last_author,omitempty"`
 	// Added says the concept was created inside the window, whatever its
 	// newest change was: over a long window most new concepts have been
 	// edited since, and Change only reports that newest one.
@@ -935,11 +939,12 @@ func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 			info, exists := conceptByID[id]
 			if !exists {
 				info = &changesSinceConcept{
-					ID:      id,
-					Change:  changeSinceStatus(file.Status),
-					LastAt:  commit.At.UTC().Format(time.RFC3339),
-					Authors: []string{},
-					Ops:     []string{},
+					ID:         id,
+					Change:     changeSinceStatus(file.Status),
+					LastAt:     commit.At.UTC().Format(time.RFC3339),
+					LastAuthor: commit.Author,
+					Authors:    []string{},
+					Ops:        []string{},
 				}
 				conceptByID[id] = info
 				authorSeen[id] = map[string]bool{}
@@ -959,6 +964,7 @@ func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 			byDay[commit.At.UTC().Format("2006-01-02")] = day
 			if info.LastEditAt == "" && !isUpkeepCommit(commit.Subject) {
 				info.LastEditAt = commit.At.UTC().Format(time.RFC3339)
+				info.LastAuthor = commit.Author
 			}
 			if !authorSeen[id][commit.Author] {
 				authorSeen[id][commit.Author] = true

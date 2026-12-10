@@ -127,6 +127,21 @@ export function isSurveyorAuthor(author: string): boolean {
   return author === "surveyor" || author.startsWith("surveyor/");
 }
 
+/** Who a timeline row names: `by` made the change the row's time belongs to
+ *  (`last_author`), `also` changed the concept earlier in the window. `authors`
+ *  is what the tab shows (the people tab has dropped the Surveyor's). When the
+ *  author of the newest change is not on the tab (a Surveyor on the people tab),
+ *  nobody shown made it: `by` is empty and the others are `also`; the Surveyor tab
+ *  keeps the Surveyor, so there it is `by`. An older server sends no `last_author`:
+ *  every author is `by`. */
+export function rowAuthors(c: Pick<ConceptChange, "authors" | "last_author">): { by: string[]; also: string[] } {
+  const authors = c.authors ?? [];
+  const last = c.last_author;
+  if (!last) return { by: authors, also: [] };
+  const also = authors.filter((a) => a !== last);
+  return { by: authors.includes(last) ? [last] : [], also };
+}
+
 /** The change has a Surveyor among its authors. */
 export function bySurveyor(c: Pick<ConceptChange, "authors">): boolean {
   return (c.authors ?? []).some(isSurveyorAuthor);

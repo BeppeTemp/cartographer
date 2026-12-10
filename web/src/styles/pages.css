@@ -729,6 +729,25 @@ button.row {
   margin-inline-start: calc(-1 * var(--space-1));
 }
 
+.timeline__who {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* Earlier authors of the window: apart and muted, not the authors of this time. */
+.timeline__authors--also {
+  align-items: center;
+  gap: 0;
+  opacity: 0.6;
+}
+
+.timeline__also-label {
+  margin-inline-end: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
 .timeline__authors .avatar {
   box-shadow: 0 0 0 2px var(--surface-0);
 }

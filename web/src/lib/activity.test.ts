@@ -1,4 +1,4 @@
-import { changeKind, journalMap, journalShape, mostWorked, parseJournal, shownReasons } from "./activity";
+import { changeKind, journalMap, journalShape, mostWorked, parseJournal, rowAuthors, shownReasons } from "./activity";
 
 describe("changeKind", () => {
   it("tells the reader's changes from the server's upkeep", () => {
@@ -119,5 +119,21 @@ describe("journalMap", () => {
     expect(journalMap("and/or then notes/b", maps)).toBe("notes");
     expect(journalMap("see https://example.com/infra/x", maps)).toBeNull();
     expect(journalMap("nothing to name", maps)).toBeNull();
+  });
+});
+
+describe("rowAuthors", () => {
+  const sv = "surveyor/team-a/w-1";
+  it("names the author of the row's time and the others apart", () => {
+    expect(rowAuthors({ authors: ["ann", "bob"], last_author: "bob" })).toEqual({ by: ["bob"], also: ["ann"] });
+  });
+  it("names every author when the server sends no last_author", () => {
+    expect(rowAuthors({ authors: ["ann", "bob"] })).toEqual({ by: ["ann", "bob"], also: [] });
+  });
+  it("keeps the Surveyor as the author on the Surveyor tab, which shows it", () => {
+    expect(rowAuthors({ authors: [sv, "bob"], last_author: sv })).toEqual({ by: [sv], also: ["bob"] });
+  });
+  it("names nobody for the time when the people tab has dropped its author", () => {
+    expect(rowAuthors({ authors: ["bob"], last_author: sv })).toEqual({ by: [], also: ["bob"] });
   });
 });

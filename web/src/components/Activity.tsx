@@ -28,6 +28,7 @@ import {
   journalMap,
   journalShape,
   parseJournal,
+  rowAuthors,
   shownReasons,
   type ChangeKind,
 } from "../lib/activity";
@@ -952,6 +953,7 @@ function Entry({
 }) {
   const reasons = retired ? retiredReasons(retired) : shownReasons(c);
   const [first, ...more] = reasons;
+  const who = rowAuthors(c);
   const span = useContext(DiffSpan);
   // Back from the page this row opened: its diff is open again.
   const [open, setOpen] = useState(() => span?.reopen === c.id);
@@ -991,13 +993,29 @@ function Entry({
             </span>
           )}
         </span>
-        {c.authors?.length ? (
-          <span className="timeline__authors" aria-label={`By ${c.authors.join(", ")}`}>
-            {c.authors.map((a) => (
-              <span key={a} title={a}>
-                <Avatar name={a} size="small" />
+        {who.by.length || who.also.length ? (
+          <span className="timeline__who">
+            {who.by.length > 0 && (
+              <span className="timeline__authors" aria-label={`By ${who.by.join(", ")}`}>
+                {who.by.map((a) => (
+                  <span key={a} title={a}>
+                    <Avatar name={a} size="small" />
+                  </span>
+                ))}
               </span>
-            ))}
+            )}
+            {who.also.length > 0 && (
+              <span className="timeline__authors timeline__authors--also" aria-label={`Also changed earlier in the window by ${who.also.join(", ")}`}>
+                <span aria-hidden="true" className="timeline__also-label">
+                  also
+                </span>
+                {who.also.map((a) => (
+                  <span key={a} title={a}>
+                    <Avatar name={a} size="small" />
+                  </span>
+                ))}
+              </span>
+            )}
           </span>
         ) : null}
       </button>
