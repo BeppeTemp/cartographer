@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
+	"github.com/BeppeTemp/cartographer/internal/plugin/starcore"
 )
 
 // fakeKB records what kb.call hands the adapter.
@@ -56,6 +58,7 @@ func kbCallWith(t *testing.T, kb KBCaller, mode string, readOnly bool, body stri
 	r.Permissions = &core.Permissions{KB: mode}
 	r.ReadOnly = readOnly
 	r.Host.KB = kb
+	r.Host.CoreTool = func(string) bool { return true } // a host with no CoreTool refuses non-core names
 	return mustLoad(t, src).call(context.Background(), r, callOpts{})
 }
 
@@ -126,6 +129,7 @@ func TestKBCallReadOnlyForAToolRegisteredWritesFalse(t *testing.T) {
 	r.Permissions = &core.Permissions{KB: "write"}
 	r.KBReadOnly = true
 	r.Host.KB = f
+	r.Host.CoreTool = func(string) bool { return true } // a host with no CoreTool refuses non-core names
 	_, err := mustLoad(t, src).call(context.Background(), r, callOpts{})
 	if ce := callErr(t, err, Denied); !strings.Contains(ce.Msg, "writes=False") {
 		t.Errorf("message %q", ce.Msg)
@@ -321,5 +325,158 @@ func TestMCPKBOverClient(t *testing.T) {
 	cancel()
 	if _, err := kb.Call(cctx, "search", map[string]any{"q": "x"}); err == nil || calls.Load() != 1 {
 		t.Errorf("a cancelled call: %v, calls %d", err, calls.Load())
+	}
+}
+
+// listingKB is a fakeKB that also says which plugins serve a KB, counting the
+// kb_status reads.
+type listingKB struct {
+	*fakeKB
+	served map[string][]starcore.ServerPlugin
+	reads  atomic.Int32
+}
+
+func (l *listingKB) ServerPlugins(_ context.Context, kb string) ([]starcore.ServerPlugin, error) {
+	l.reads.Add(1)
+	return l.served[kb], nil
+}
+
+func serverDependsCall(t *testing.T, l *listingKB, depends map[string]string, body string) error {
+	t.Helper()
+	return serverDependsCallMode(t, l, "write", depends, body)
+}
+
+func serverDependsCallMode(t *testing.T, l *listingKB, mode string, depends map[string]string, body string) error {
+	t.Helper()
+	src := "def go(a):\n    " + strings.ReplaceAll(strings.TrimSpace(body), "\n", "\n    ") + "\ntool(\"go\", go, \"go\")\n"
+	r := toolReq("go", `{}`)
+	r.Permissions = &core.Permissions{KB: mode}
+	r.Host.KB, r.ServerDepends = l, depends
+	r.Host.CoreTool = func(n string) bool { return !strings.HasPrefix(n, "acme_svc_") && !strings.HasPrefix(n, "other_svc_") }
+	_, err := mustLoad(t, src).Call(context.Background(), r)
+	return err
+}
+
+func newListingKB() *listingKB {
+	f := newFakeKB()
+	f.reply["acme_svc_lookup"], f.reply["other_svc_lookup"] = `{"ok":1}`, `{"ok":2}`
+	return &listingKB{fakeKB: f, served: map[string][]starcore.ServerPlugin{
+		"kb-a": {{Name: "acme-svc", Version: "1.2.0", Tools: []string{"acme_svc_lookup"}}},
+		"kb-b": {{Name: "acme-svc", Version: "0.9.0", Tools: []string{"acme_svc_lookup"}}},
+		"kb-c": nil,
+	}}
+}
+
+// AC-PSS-52: kb.call of a plugin-served tool is denied when the caller's
+// server_depends does not list that plugin; AC-PSS-53: and when the served
+// version does not meet the range, or the declared plugin is not served there.
+func TestKBCallChecksServerDepends(t *testing.T) {
+	deps := map[string]string{"acme-svc": ">=1.0.0"}
+	for _, c := range []struct {
+		name, kb, tool string
+		depends        map[string]string
+		want           string
+	}{
+		{"declared and met", "kb-a", "acme_svc_lookup", deps, ""},
+		{"undeclared", "kb-a", "acme_svc_lookup", nil, "list it under server_depends"},
+		{"unmet range", "kb-b", "acme_svc_lookup", deps, "plugin acme-svc on kb-b is 0.9.0, needs >=1.0.0"},
+		{"declared but not served there", "kb-c", "acme_svc_lookup", deps, "plugin acme-svc is not served on kb-c"},
+		{"nobody serves it: the server's answer", "kb-a", "acme_svc_gone", nil, "tool failed"},
+	} {
+		l := newListingKB()
+		err := serverDependsCall(t, l, c.depends, fmt.Sprintf(`return kb.call(%q, kb=%q)`, c.tool, c.kb))
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: %v", c.name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+		if c.want != "" && strings.Contains(c.want, "server_depends") && len(l.calls) != 0 {
+			t.Errorf("%s: the denied call reached the server: %v", c.name, l.calls)
+		}
+	}
+}
+
+// A read-only caller of a declared plugin whose pin was removed from the KB is
+// told the plugin is not served, not that its tool is not read-only.
+func TestKBCallUnpinnedServerPluginNamedBeforeReadOnlyRefusal(t *testing.T) {
+	l := newListingKB()
+	err := serverDependsCallMode(t, l, "read", map[string]string{"acme-svc": ">=1.0.0"}, `return kb.call("acme_svc_lookup", kb="kb-c")`)
+	if err == nil || !strings.Contains(err.Error(), "plugin acme-svc is not served on kb-c") {
+		t.Errorf("got %v", err)
+	}
+	if len(l.calls) != 0 {
+		t.Errorf("reached the server: %v", l.calls)
+	}
+}
+
+// AC-PSS-54: a core tool never reads kb_status, and a plugin tool reads it once
+// per KB per call.
+func TestKBCallReadsKBStatusOncePerKBAndNeverForCoreTools(t *testing.T) {
+	l := newListingKB()
+	deps := map[string]string{"acme-svc": ">=0.1.0"}
+	if err := serverDependsCall(t, l, deps, `kb.call("concept_read", kb="kb-a")`); err != nil || l.reads.Load() != 0 {
+		t.Errorf("core tool: %v, %d reads", err, l.reads.Load())
+	}
+	body := `kb.call("acme_svc_lookup", kb="kb-a")
+kb.call("acme_svc_lookup", kb="kb-a")
+kb.call("acme_svc_lookup", kb="kb-b")
+kb.call("acme_svc_lookup", kb="kb-b")`
+	if err := serverDependsCall(t, l, deps, body); err != nil || l.reads.Load() != 2 {
+		t.Errorf("plugin tool: %v, %d reads, want 2", err, l.reads.Load())
+	}
+	// The next call is a new top-level call: it reads again.
+	if err := serverDependsCall(t, l, deps, `kb.call("acme_svc_lookup", kb="kb-a")`); err != nil || l.reads.Load() != 3 {
+		t.Errorf("a second call: %v, %d reads, want 3", err, l.reads.Load())
+	}
+}
+
+// The check fails closed: a kb.call of a non-core name with no kb argument (a
+// single-KB endpoint would resolve it and skip the check), from a host without
+// a CoreTool, or from a caller that cannot list the served plugins, is refused.
+func TestKBCallServerDependsFailsClosed(t *testing.T) {
+	deps := map[string]string{"acme-svc": ">=1.0.0"}
+	l := newListingKB()
+	if err := serverDependsCall(t, l, deps, `kb.call("acme_svc_lookup")`); err == nil || !strings.Contains(err.Error(), "pass kb=") || len(l.calls) != 0 {
+		t.Errorf("no kb: %v %v", err, l.calls)
+	}
+	if err := serverDependsCall(t, l, deps, `kb.call("concept_read")`); err != nil {
+		t.Errorf("a core tool with no kb argument is the usual call: %v", err)
+	}
+	src := "def go(a):\n    return kb.call(\"concept_read\", kb=\"kb-a\")\ntool(\"go\", go, \"go\")\n"
+	r := toolReq("go", `{}`)
+	r.Permissions = &core.Permissions{KB: "write"}
+	r.Host.KB = newFakeKB() // not a lister; no CoreTool
+	if _, err := mustLoad(t, src).Call(context.Background(), r); err == nil || !strings.Contains(err.Error(), "does not say which tools are the core's") {
+		t.Errorf("no CoreTool: %v", err)
+	}
+	r.Host.CoreTool = func(string) bool { return false }
+	if _, err := mustLoad(t, src).Call(context.Background(), r); err == nil || !strings.Contains(err.Error(), "cannot check server_depends") {
+		t.Errorf("not a lister: %v", err)
+	}
+}
+
+// Every KB adapter of production lists the served plugins: a caller that did
+// not would be refused every plugin tool by the closed check above.
+var _ starcore.ServerPluginLister = (*MCPKB)(nil)
+
+type statusClient struct{ raw string }
+
+func (s statusClient) CallContext(_ context.Context, tool string, args any) (json.RawMessage, error) {
+	if tool != "kb_status" || args.(map[string]any)["kb"] != "kb-a" {
+		return nil, errors.New("unexpected call")
+	}
+	return json.RawMessage(s.raw), nil
+}
+func (statusClient) ListToolsContext(context.Context) ([]client.ToolInfo, error) { return nil, nil }
+
+// MCPKB reads the plugins of kb_status; a server that predates the field has none.
+func TestMCPKBServerPlugins(t *testing.T) {
+	got, err := NewMCPKB(statusClient{`{"plugins":[{"name":"acme-svc","version":"1.2.0","tools":["acme_svc_lookup"]}],"x":1}`}).ServerPlugins(context.Background(), "kb-a")
+	if err != nil || len(got) != 1 || got[0].Name != "acme-svc" || got[0].Version != "1.2.0" || got[0].Tools[0] != "acme_svc_lookup" {
+		t.Errorf("%+v %v", got, err)
+	}
+	if got, err := NewMCPKB(statusClient{`{"concepts":3}`}).ServerPlugins(context.Background(), "kb-a"); err != nil || len(got) != 0 {
+		t.Errorf("an old server: %+v %v", got, err)
 	}
 }

@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -521,7 +520,7 @@ func serverTransportMsg(err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()):
 		class = "timeout"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case connRefused(err):
 		class = "connection refused"
 	case errors.As(err, &cert) || errors.As(err, &hn) || errors.As(err, &ci) || errors.As(err, &ra):
 		class = "TLS error"

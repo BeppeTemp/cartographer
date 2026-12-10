@@ -147,7 +147,7 @@ func pluginTools(cfg *config.Config, plugins []*core.Plugin) ([]servedPluginTool
 			}
 			owner[name] = p.Manifest.Name
 			out = append(out, servedPluginTool{
-				tool: mcpserver.PluginTool{Plugin: p.Manifest.Name, Name: r.Name, Description: r.Help, Params: r.Params, Writes: r.Writes, Run: pluginRun(reg[p.Manifest.Name], reg, r.Name)},
+				tool: mcpserver.PluginTool{Plugin: p.Manifest.Name, Version: p.Manifest.Version, Name: r.Name, Description: r.Help, Params: r.Params, Writes: r.Writes, Run: pluginRun(reg[p.Manifest.Name], reg, r.Name)},
 				kbs:  pin.KBs,
 			})
 		}

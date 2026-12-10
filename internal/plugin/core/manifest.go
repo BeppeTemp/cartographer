@@ -57,15 +57,19 @@ var filePlaceholders = []string{"{home}", "{xdg_config}", "{app_data}", "{local_
 // Manifest is cartographer-plugin.yaml, schema 1 or 2. The yaml tags are
 // schema 1's; a schema 2 file is decoded into manifestV2 and normalised here.
 type Manifest struct {
-	Schema       *int               `yaml:"schema"`
-	Name         string             `yaml:"name"`
-	Version      string             `yaml:"version"`
-	DisplayName  string             `yaml:"display_name"`
-	Description  string             `yaml:"description"`
-	Cartographer string             `yaml:"cartographer"`
-	Depends      map[string]string  `yaml:"depends"`
-	Permissions  *Permissions       `yaml:"permissions"` // the client side's, in either schema
-	Settings     map[string]Setting `yaml:"settings"`
+	Schema       *int              `yaml:"schema"`
+	Name         string            `yaml:"name"`
+	Version      string            `yaml:"version"`
+	DisplayName  string            `yaml:"display_name"`
+	Description  string            `yaml:"description"`
+	Cartographer string            `yaml:"cartographer"`
+	Depends      map[string]string `yaml:"depends"`
+	// ServerDepends are the server plugins whose tools this plugin's kb.call
+	// may reach, name to version range: checked at call time against what the
+	// server reports serving on the KB (kb_status.plugins), never at install.
+	ServerDepends map[string]string  `yaml:"server_depends"`
+	Permissions   *Permissions       `yaml:"permissions"` // the client side's, in either schema
+	Settings      map[string]Setting `yaml:"settings"`
 
 	// Components is the per-side view of both schemas. A schema 1 manifest is a
 	// client-only plugin whose sdk levels are the implicit ones.
@@ -86,15 +90,16 @@ type Component struct {
 // manifestV2 is the strict shape of a schema 2 file. The sides stay nodes so a
 // side this build does not know is kept without being read.
 type manifestV2 struct {
-	Schema       *int                 `yaml:"schema"`
-	Name         string               `yaml:"name"`
-	Version      string               `yaml:"version"`
-	DisplayName  string               `yaml:"display_name"`
-	Description  string               `yaml:"description"`
-	Cartographer string               `yaml:"cartographer"`
-	Depends      map[string]string    `yaml:"depends"`
-	Settings     map[string]Setting   `yaml:"settings"`
-	Components   map[string]yaml.Node `yaml:"components"`
+	Schema        *int                 `yaml:"schema"`
+	Name          string               `yaml:"name"`
+	Version       string               `yaml:"version"`
+	DisplayName   string               `yaml:"display_name"`
+	Description   string               `yaml:"description"`
+	Cartographer  string               `yaml:"cartographer"`
+	Depends       map[string]string    `yaml:"depends"`
+	ServerDepends map[string]string    `yaml:"server_depends"`
+	Settings      map[string]Setting   `yaml:"settings"`
+	Components    map[string]yaml.Node `yaml:"components"`
 }
 
 type sideV2 struct {
@@ -289,7 +294,7 @@ func parseV2(data []byte, opts Options) (Manifest, []string) {
 	}
 	m := Manifest{
 		Schema: raw.Schema, Name: raw.Name, Version: raw.Version, DisplayName: raw.DisplayName,
-		Description: raw.Description, Cartographer: raw.Cartographer, Depends: raw.Depends,
+		Description: raw.Description, Cartographer: raw.Cartographer, Depends: raw.Depends, ServerDepends: raw.ServerDepends,
 		Settings: raw.Settings, Components: map[Side]Component{},
 	}
 	var v validator
@@ -378,7 +383,8 @@ func (v *validator) common(m *Manifest, opts Options) {
 	}
 	v.text("display_name", m.DisplayName, maxDisplayName, false)
 	v.text("description", m.Description, maxDescription, true)
-	v.depends(m.Depends)
+	v.depends("depends", m.Depends)
+	v.depends("server_depends", m.ServerDepends)
 	v.settings(m.Settings)
 }
 
@@ -590,14 +596,14 @@ func (v *validator) text(path, s string, limit int, paragraph bool) {
 	}
 }
 
-func (v *validator) depends(d map[string]string) {
+func (v *validator) depends(key string, d map[string]string) {
 	if len(d) > maxList {
-		v.add("depends", "%d entries, at most %d", len(d), maxList)
+		v.add(key, "%d entries, at most %d", len(d), maxList)
 	}
 	for name, rng := range d {
-		path := "depends." + name
+		path := key + "." + name
 		if !nameRe.MatchString(name) {
-			v.add("depends", "%s is not a plugin name", q(name))
+			v.add(key, "%s is not a plugin name", q(name))
 			continue
 		}
 		if err := ValidRange(rng); err != nil {

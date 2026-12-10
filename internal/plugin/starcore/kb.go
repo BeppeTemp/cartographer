@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
+	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkstruct"
 )
@@ -33,6 +35,88 @@ type KBState struct {
 	ReadOnly bool
 	// Why names what made the call read-only when it is not the session.
 	Why string
+
+	// ServerDepends are the server plugins the caller declared (name to
+	// range). With CoreTool and a Caller that is a ServerPluginLister, kb.call
+	// checks a call of a tool that is not a core tool against what the KB
+	// reports serving (kb_status.plugins). Nil CoreTool means no check: a
+	// server script calls core tools only.
+	ServerDepends map[string]string
+	// CoreTool says whether a name is a tool of the core; a core tool never
+	// costs a kb_status read.
+	CoreTool func(string) bool
+
+	// served caches the kb_status read per KB for the call.
+	served map[string][]ServerPlugin
+}
+
+// ServerPlugin is a plugin serving tools on a KB, as kb_status reports it.
+type ServerPlugin struct {
+	Name, Version string
+	Tools         []string
+}
+
+// ServerPluginLister is what a KBCaller adds to say which plugins serve a KB: a
+// read of kb_status, which kb.call makes once per KB per call.
+type ServerPluginLister interface {
+	ServerPlugins(ctx context.Context, kb string) ([]ServerPlugin, error)
+}
+
+// checkServerPlugin refuses a call of a plugin-served tool the caller did not
+// declare in server_depends or whose served version is out of its range, and a
+// call of a declared plugin's tool where the KB does not serve the plugin. A
+// name nobody serves is left to the server's own unknown-tool answer.
+func (k *KBState) checkServerPlugin(ctx context.Context, tool string, argv map[string]any) error {
+	// Fail closed: without a CoreTool the runtime cannot tell a core tool from
+	// a plugin's, and without a lister it cannot read what the server serves,
+	// so a name it cannot vouch for is refused. A host whose kb.call reaches
+	// core tools only (the server's adapter refuses plugin tools) gives a
+	// CoreTool that says yes.
+	if k.CoreTool == nil {
+		return DeniedErr("kb.call: this host does not say which tools are the core's, so %q is refused", tool)
+	}
+	if k.CoreTool(tool) {
+		return nil
+	}
+	lister, ok := k.Caller.(ServerPluginLister)
+	if !ok {
+		return DeniedErr("kb.call: %q is not a core tool and this host cannot check server_depends", tool)
+	}
+	kbName, _ := argv["kb"].(string)
+	if kbName == "" {
+		// A single-KB endpoint would resolve the name itself and skip the check.
+		return DeniedErr("kb.call: %q is not a core tool: pass kb=<name> so server_depends is checked against that KB", tool)
+	}
+	list, cached := k.served[kbName]
+	if !cached {
+		var err error
+		if list, err = lister.ServerPlugins(ctx, kbName); err != nil {
+			return fmt.Errorf("kb.call: reading kb_status of %s: %s", kbName, client.Escape(err.Error()))
+		}
+		if k.served == nil {
+			k.served = map[string][]ServerPlugin{}
+		}
+		k.served[kbName] = list
+	}
+	for _, p := range list {
+		if !slices.Contains(p.Tools, tool) {
+			continue
+		}
+		rng, declared := k.ServerDepends[p.Name]
+		if !declared {
+			return DeniedErr("kb.call: tool %q is served by plugin %s on %s: list it under server_depends", tool, p.Name, kbName)
+		}
+		if met, err := core.RangeMet(rng, p.Version); err != nil || !met {
+			return DeniedErr("kb.call: plugin %s on %s is %s, needs %s", p.Name, kbName, p.Version, rng)
+		}
+		return nil
+	}
+	for name := range k.ServerDepends {
+		if strings.HasPrefix(tool, core.ToolName(name, "")) && !slices.ContainsFunc(list, func(p ServerPlugin) bool { return p.Name == name }) {
+			return DeniedErr("kb.call: plugin %s is not served on %s", name, kbName)
+		}
+	}
+	return nil
 }
 
 // KBHolder is what a call's Ext implements for kb.call to find its state.
@@ -93,6 +177,16 @@ func kbCall(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, k
 	if k.Caller == nil {
 		return nil, errors.New("kb.call: no KB is reachable from here")
 	}
+	argv, err := callArguments(c.Ctx, "kb.call", named, kwargs)
+	if err != nil {
+		return nil, err
+	}
+
+	// The served-plugin check runs first: an unpinned plugin tool has no
+	// readOnlyHint, and the refusal should name the missing plugin.
+	if err := k.checkServerPlugin(c.Ctx, tool, argv); err != nil {
+		return nil, err
+	}
 	// The gate decides on the exact name the server will receive: no
 	// normalisation, so a different case or a padded name is an unknown tool.
 	if mode == "read" {
@@ -110,11 +204,6 @@ func kbCall(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, k
 			}
 			return nil, DeniedErr("kb.call: %q is not a read-only tool and %s", tool, why)
 		}
-	}
-
-	argv, err := callArguments(c.Ctx, "kb.call", named, kwargs)
-	if err != nil {
-		return nil, err
 	}
 
 	text, err := k.Caller.Call(c.Ctx, tool, argv)

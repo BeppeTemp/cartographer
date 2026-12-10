@@ -14,8 +14,10 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"github.com/BeppeTemp/cartographer/internal/plugin/star"
+	"github.com/BeppeTemp/cartographer/internal/plugin/starcore"
 )
 
 // scripted is an active plugin that carries a script: what a command, an event
@@ -82,8 +84,8 @@ func (s scripted) request(kind, name string, kb star.KBCaller) star.Request {
 	return star.Request{
 		Kind: kind, Name: name, Plugin: s.name, Version: s.p.Manifest.Version,
 		Permissions: s.p.Manifest.Permissions, Declared: s.p.Manifest.Settings, Values: s.entry.Settings,
-		Depends: s.p.Manifest.Depends,
-		Host:    star.Host{KB: kb},
+		Depends: s.p.Manifest.Depends, ServerDepends: s.p.Manifest.ServerDepends,
+		Host: star.Host{KB: kb, CoreTool: mcpserver.IsToolName},
 	}
 }
 
@@ -123,6 +125,19 @@ func (s scopedKB) Call(ctx context.Context, tool string, args map[string]any) (s
 	// endpoint is addressed by the kb argument, with no tool prefix).
 	call := s.KBCaller.Call
 	return call(ctx, tool, args)
+}
+
+// ServerPlugins is the kb_status read behind server_depends, held to the same
+// KBs as a call: a KB outside the client's set is never asked about.
+func (s scopedKB) ServerPlugins(ctx context.Context, kbName string) ([]starcore.ServerPlugin, error) {
+	l, ok := s.KBCaller.(starcore.ServerPluginLister)
+	switch {
+	case !ok:
+		return nil, errors.New("this KB adapter cannot say which plugins a KB serves")
+	case !slices.Contains(s.allowed, kbName):
+		return nil, fmt.Errorf("KB %q is not one of the KBs this client serves", kbName)
+	}
+	return l.ServerPlugins(ctx, kbName)
 }
 
 // unreachableKB is the adapter when the routed endpoint cannot be built.

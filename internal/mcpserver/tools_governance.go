@@ -864,7 +864,7 @@ func missingKeyHint(k *kb.KB) string {
 	return msg + "no key in credentials_dir holds it: add " + name + ".age with that identity (it loads on the next call)"
 }
 
-func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverVersion string, latestVersion func() string, fb func() feedback.Destination, atlasURL func(requestContext) string, cc *conformanceCache) Tool {
+func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverVersion string, latestVersion func() string, fb func() feedback.Destination, atlasURL func(requestContext) string, cc *conformanceCache, plugins []PluginInfo) Tool {
 	return Tool{
 		Name:        "kb_status",
 		Description: "KB health in one call: concept counts, stale concepts, contradictions and gaps, git replication, capabilities (gate, state, key), source and search-miss counts, versions, conformance {findings, fixable, last_doctor, doctor_suggested} (doctor_suggested true: maintenance is due, see kb_review; skill cartographer-kb-doctor if the client has it), usage of skills and agents. How to work in this KB: kb_guide. Read-only.",
@@ -1102,6 +1102,11 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 				if u := atlasURL(ctx); u != "" {
 					result["ui_url"] = u
 				}
+			}
+			// The plugins whose tools are served on this KB (a client's
+			// server_depends is checked against it); omitted when none.
+			if len(plugins) > 0 {
+				result["plugins"] = plugins
 			}
 			// D254: what the server knows about its own staleness, from the
 			// serve-owned check — reading it is not a network call.

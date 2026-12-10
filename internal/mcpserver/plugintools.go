@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
@@ -39,6 +40,7 @@ func (e *PluginInternalError) Error() string { return e.Msg }
 // PluginTool is one tool a plugin's server script registered, ready to serve.
 type PluginTool struct {
 	Plugin      string // the plugin's name
+	Version     string // its version, reported by kb_status
 	Name        string // the name the script registered, as local to the plugin
 	Description string
 	Params      json.RawMessage // the object schema of the arguments
@@ -47,6 +49,32 @@ type PluginTool struct {
 	// call is on, and returns the text of the result. An error is shown to the
 	// caller as the tool's error; a *PluginInternalError as an internal error.
 	Run func(ctx context.Context, args json.RawMessage, kb PluginKB) (string, error)
+}
+
+// PluginInfo is a plugin serving tools on a KB, as kb_status reports it.
+type PluginInfo struct {
+	Name    string   `json:"name"`
+	Version string   `json:"version"`
+	Tools   []string `json:"tools"`
+}
+
+// pluginsOnKB groups the tools served on a KB by plugin, sorted by name; nil
+// when there are none, so kb_status omits the field.
+func pluginsOnKB(tools []PluginTool) []PluginInfo {
+	var out []PluginInfo
+	for _, t := range tools {
+		i := slices.IndexFunc(out, func(p PluginInfo) bool { return p.Name == t.Plugin })
+		if i < 0 {
+			out = append(out, PluginInfo{Name: t.Plugin, Version: t.Version})
+			i = len(out) - 1
+		}
+		out[i].Tools = append(out[i].Tools, t.ServedName())
+	}
+	slices.SortFunc(out, func(a, b PluginInfo) int { return strings.Compare(a.Name, b.Name) })
+	for _, p := range out {
+		slices.Sort(p.Tools)
+	}
+	return out
 }
 
 // ServedName is the name the tool is called by.

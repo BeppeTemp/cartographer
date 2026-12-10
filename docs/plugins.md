@@ -36,6 +36,7 @@ a newer schema says what it needs instead of which key is unknown.
 | `description` | Required, one paragraph of printable characters, at most 300. |
 | `cartographer` | Required version range (below); a floor under schema 2. |
 | `depends` | Optional map of plugin name to version range, at most 16 entries. Checked as data. |
+| `server_depends` | Optional, the same shape: the server plugins whose tools `kb.call` may reach, checked at call time, never at install ([plugins-exports](plugins-exports.md) §Server plugins' tools). |
 | `permissions` | Schema 1 only, optional, checked as data (schema 2: per side). |
 | `settings` | Optional, checked as data, at most 32 keys. |
 

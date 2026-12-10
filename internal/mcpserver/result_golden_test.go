@@ -276,3 +276,30 @@ func TestNoIndentedMarshalInToolResults(t *testing.T) {
 		}
 	}
 }
+
+// AC-PSS-51: kb_status of a KB with a plugin serving on it is the plain answer
+// plus the plugins field (name, version, tool names) and nothing else moves; the
+// field is pinned as a golden of its own, the rest by the plain golden.
+func TestKBStatusGoldenWithPlugins(t *testing.T) {
+	_, k := graphToolKBWithKB(t, goldenKBFiles())
+	tools := fakeTools("atlas_overview", `{}`)
+	for i := range tools {
+		tools[i].Version = "1.4.0"
+	}
+	plain, with := New("test"), New("test")
+	RegisterKBTools(plain, k, Deps{})
+	RegisterKBTools(with, k, Deps{PluginTools: tools})
+	var a, b map[string]any
+	if err := json.Unmarshal([]byte(callOK(t, plain, "kb_status", `{}`)), &a); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(callOK(t, with, "kb_status", `{}`)), &b); err != nil {
+		t.Fatal(err)
+	}
+	field, _ := json.Marshal(map[string]any{"plugins": b["plugins"]})
+	delete(b, "plugins")
+	if !reflect.DeepEqual(a, b) {
+		t.Errorf("a plugin moved another field of kb_status:\n%v\n%v", a, b)
+	}
+	checkGolden(t, filepath.Join("testdata", "results"), "kb_status-plugins", ToolResult{Content: []ContentBlock{{Type: "text", Text: string(field)}}}, k.DataRoot())
+}

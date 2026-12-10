@@ -73,10 +73,20 @@ func Diff(old, next core.Plugin, env core.ProviderEnv) Delta {
 			d.Removed = append(d.Removed, fmt.Sprintf("%s (%d bytes)", f.Path, len(f.Content)))
 		}
 	}
-	d.DependsAdded, d.DependsRemoved = setDelta(dependLines(old.Manifest.Depends), dependLines(next.Manifest.Depends))
+	d.DependsAdded, d.DependsRemoved = setDelta(allDependLines(old.Manifest), allDependLines(next.Manifest))
 	d.PermissionsAdded, d.PermissionsRemoved = setDelta(allPermissionLines(old.Manifest), allPermissionLines(next.Manifest))
 	d.PathsAdded, d.PathsRemoved = setDelta(providerPaths(old, env), providerPaths(next, env))
 	return d
+}
+
+// allDependLines are the depends lines and the server plugins a plugin's kb.call
+// needs, which an update shows the same way.
+func allDependLines(m core.Manifest) []string {
+	out := dependLines(m.Depends)
+	for _, l := range dependLines(m.ServerDepends) {
+		out = append(out, "server plugin "+l)
+	}
+	return out
 }
 
 func dependLines(m map[string]string) []string {

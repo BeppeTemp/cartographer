@@ -99,6 +99,10 @@ func Preview(w io.Writer, p core.Plugin, in PreviewInfo, opts core.Options) {
 		}
 	}
 
+	for _, n := range slices.Sorted(maps.Keys(m.ServerDepends)) {
+		fmt.Fprintf(w, "  needs server plugin %s %s (its tools are checked on each KB at call time)\n", esc(n), esc(m.ServerDepends[n]))
+	}
+
 	if isSchema2(p) {
 		previewSides(w, p, in)
 	} else {
@@ -148,7 +152,16 @@ func previewDependency(w io.Writer, name string, d DepInfo) {
 	for _, l := range d.Exports {
 		fmt.Fprintf(w, "      %s\n", esc(l))
 	}
-	previewPermissions(w, "    permissions of "+esc(name)+":", core.SideClient, d.Plugin.Manifest.Permissions)
+	var buf strings.Builder
+	previewPermissions(&buf, "permissions of "+esc(name)+":", core.SideClient, d.Plugin.Manifest.Permissions)
+	indentLines(w, buf.String(), "    ")
+}
+
+// indentLines writes s with prefix before each line.
+func indentLines(w io.Writer, s, prefix string) {
+	for _, l := range strings.Split(strings.TrimSuffix(s, "\n"), "\n") {
+		fmt.Fprintf(w, "%s%s\n", prefix, l)
+	}
 }
 
 // isSchema2 reports a plugin read from a schema 2 manifest.

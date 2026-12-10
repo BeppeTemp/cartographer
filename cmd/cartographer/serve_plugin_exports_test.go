@@ -224,7 +224,7 @@ func TestServerExportChainRulesAndNarrowing(t *testing.T) {
 		{name: "y-svc", version: "1.0.0", perms: "      kb: read\n", depends: "  x-svc: \">=1.0.0\"\n", kbs: []string{"docs"},
 			script: "def back(a):\n    return plugins.call(\"x-svc\", \"ex\")\n\nexport(\"back\", back, \"b\")\n"},
 	}
-	if _, err := runTool(t, serveSvcs(t, cyc...), "docs", "x_svc_go", kb); err == nil || !strings.Contains(err.Error(), "already running") {
+	if _, err := runTool(t, serveSvcs(t, cyc...), "docs", "x_svc_go", kb); err == nil || !strings.Contains(err.Error(), "already running") || strings.Contains(err.Error(), "plugins.call: plugins.call:") {
 		t.Errorf("cycle: %v", err)
 	}
 	// Depth: p0 reaches p1..p4 (four hops) and not p5.
@@ -312,7 +312,7 @@ func TestPluginVendorListsTheServerDependencysExports(t *testing.T) {
 	}
 	for _, want := range []string{
 		"dependency base-svc 1.2.0 (digest ", "run with base-svc's own pin and permissions, never this plugin's",
-		"export own", "export write (writes)", "server permissions of base-svc:", "may read and write KB content", "may reach hosts: b.example.org",
+		"export own", "export write (writes)", "\n  server permissions of base-svc:", "\n    may read and write KB content", "\n    may reach hosts: b.example.org",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("vendor lacks %q:\n%s", want, out)

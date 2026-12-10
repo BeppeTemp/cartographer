@@ -74,3 +74,22 @@ The start log says `exports N` for a plugin that registers any. `plugin vendor` 
 prints, for each dependency whose tree is already in the `--to` store, its server exports and the permissions of its
 server side with the digest, and says they run with the dependency's own pin: the operator pinning the caller reads
 what it can reach.
+
+## Server plugins' tools: server_depends
+
+A client plugin that `kb.call`s a tool a server plugin serves (`<plugin>_<tool>`) names that plugin under
+`server_depends` in its manifest (a map of plugin name to version range, validated like `depends`, shown in the
+preview as `needs server plugin <name> <range>` and in the update diff). Nothing is installed or fetched for it: the
+check is at the call. Before the call is sent, for a tool that is not a core tool, `kb.call` reads `kb_status` of
+the KB named in `kb` once per KB per call (its `plugins` field; an export call is a call of its own, so it reads again) and refuses, with a message that says why:
+
+- the tool is served by a plugin the caller did not list: `list it under server_depends`;
+- the plugin on that KB is a version outside the range: `plugin P on kb-a is 1.0.0, needs >=2.0.0`;
+- the caller lists a plugin whose tool name it calls and the KB does not serve it: `plugin P is not served on kb-a`.
+
+A call of a core tool never reads `kb_status`. A name nobody serves gets the server's own unknown-tool answer, and a
+server that predates the `plugins` field reports none, so only core tools pass there. A server script does not use
+this: it calls core tools only.
+
+The check fails closed: a non-core name with no `kb` argument is refused (a single-KB endpoint would resolve it and
+skip the check), as is one from a host that cannot say which tools are the core's or cannot list the served plugins.
