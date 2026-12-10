@@ -123,6 +123,9 @@
           "last_at": {
             "type": "string"
           },
+          "last_author": {
+            "type": "string"
+          },
           "last_edit_at": {
             "type": "string"
           },
