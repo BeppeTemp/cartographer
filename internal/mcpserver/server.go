@@ -38,6 +38,11 @@ type Tool struct {
 	// assigned from the exhaustive registry inventory before registration;
 	// unknown tools are rejected rather than inheriting a permissive default.
 	ResourceClass string
+	// Plugin names the plugin whose server script registered this tool; empty
+	// for a core tool. A plugin tool is a whole-KB tool that writes exactly
+	// when ReadOnly is false, and the dispatch gates read that through
+	// Server.toolShape, never the static name table.
+	Plugin string
 	// ReadOnly marks tools that never mutate KB content (safe under a read-only
 	// scope token). See ToolRequiresWrite and the readOnlyTools golden test.
 	ReadOnly bool

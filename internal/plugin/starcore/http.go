@@ -2,6 +2,8 @@ package starcore
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -33,6 +36,7 @@ type netState struct {
 	requests atomic.Int32
 	private  []string // CallSpec.PrivateHosts: the host's half of the private grant
 	insecure bool     // CallSpec.InsecureHTTP: plain http to a host the net list allows
+	server   bool     // CallSpec.HostSide is the server: refusals name its pin, not the Surveyor config
 	replay   *Replay  // CallSpec.Replay: recorded answers instead of a network, for `plugin test`
 
 	mu         sync.Mutex
@@ -166,6 +170,9 @@ func httpRequest(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tup
 			return nil, de
 		case errors.As(err, &le):
 			return nil, le
+		}
+		if n.server {
+			return nil, errors.New(serverTransportMsg(err))
 		}
 		return nil, fmt.Errorf("http.request: %s", client.Escape(err.Error()))
 	}
@@ -333,13 +340,19 @@ func privateReachable(a netip.Addr) bool {
 
 // refusal is the error for host leading to a forbidden address. When the
 // manifest declares host under net_private the message names the missing half
-// of the grant, the Surveyor config's.
+// of the grant: the Surveyor config's, or the server pin's for a server script.
 func (n *netState) refusal(host string) error {
 	if n.cc.Perms != nil && slices.ContainsFunc(n.cc.Perms.NetPrivate, func(h string) bool { return strings.EqualFold(h, strings.TrimSuffix(host, ".")) }) {
 		if n.privateGranted(host) {
 			return DeniedErr("http.request: %q resolves to an address the private grant does not open (link-local, cloud metadata, multicast, unspecified or reserved)", host)
 		}
+		if n.server {
+			return DeniedErr("http.request: %q resolves to a private address: the manifest declares it under net_private, but the server config does not grant it (plugins.%s.allow_private_hosts)", host, n.cc.Plugin)
+		}
 		return DeniedErr("http.request: %q resolves to a private address: the manifest declares it under net_private, but this Surveyor does not grant it (plugins.%s.allow_private_hosts)", host, n.cc.Plugin)
+	}
+	if n.server {
+		return DeniedErr("http.request: %q resolves to a loopback, private or link-local address, which a plugin may not reach unless its manifest declares the host under components.server.permissions.net_private (a private or loopback host only: link-local stays shut)", host)
 	}
 	return DeniedErr("http.request: %q resolves to a loopback, private or link-local address, which a plugin may not reach unless its manifest declares the host under components.surveyor.permissions.net_private (a private or loopback host only: link-local stays shut)", host)
 }
@@ -483,4 +496,35 @@ func (n *netState) dial(ctx context.Context, network, addr string) (net.Conn, er
 		last = fmt.Errorf("no address for %q", host)
 	}
 	return nil, last
+}
+
+// serverTransportMsg is the text of a transport failure of a server-side call.
+// The *url.Error text holds the full request URL with its query, which may carry
+// a pinned setting or a token, and the error reaches any MCP caller of the tool:
+// the message names the host and an error class, never the URL or the cause text.
+func serverTransportMsg(err error) string {
+	host := "the host"
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		if u, perr := url.Parse(ue.URL); perr == nil && u.Hostname() != "" {
+			host = u.Hostname()
+		}
+	}
+	var (
+		ne   net.Error
+		cert x509.UnknownAuthorityError
+		hn   x509.HostnameError
+		ci   x509.CertificateInvalidError
+		ra   tls.RecordHeaderError
+	)
+	class := "the request failed"
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()):
+		class = "timeout"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		class = "connection refused"
+	case errors.As(err, &cert) || errors.As(err, &hn) || errors.As(err, &ci) || errors.As(err, &ra):
+		class = "TLS error"
+	}
+	return fmt.Sprintf("http.request: %s (%s)", class, host)
 }

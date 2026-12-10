@@ -167,7 +167,10 @@ func cmdServe(args []string) int {
 		log.Fatal(err)
 	}
 	serverPresets = presetEntries(serverPlugins)
-	logServerPlugins(serverPlugins)
+	if serverPluginTools, err = pluginTools(cfg, serverPlugins); err != nil {
+		log.Fatal(err)
+	}
+	logServerPlugins(serverPlugins, serverPluginTools)
 	if serverBranding, err = pluginserver.ActiveBranding(atlasOnes); err != nil {
 		log.Fatalf("config: plugins: %v", err)
 	}
@@ -656,7 +659,7 @@ func serveStdio(k *kb.KB, artifactSigner ed25519.PrivateKey, sqlIdxs map[string]
 	}
 	sqlIdx := sqlIdxs[filepath.Clean(k.Root)]
 	s := mcpserver.New(version)
-	mcpserver.RegisterKBTools(s, k, mcpserver.Deps{SQLIndex: sqlIdx, BundleFS: skillbundle.FS, ArtifactSigner: artifactSigner, Presets: serverPresets})
+	mcpserver.RegisterKBTools(s, k, mcpserver.Deps{SQLIndex: sqlIdx, BundleFS: skillbundle.FS, ArtifactSigner: artifactSigner, Presets: serverPresets, PluginTools: pluginToolsFor(serverPluginTools, k.AuthName)})
 	s.SetToolsProfile(toolsProfile)
 	s.SetAuditLog(auditLog)
 	s.SetHooks(serverHooks)
@@ -936,7 +939,7 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 					s.SetDisplayName("cartographer:" + name)
 				}
 				sqlIdx := sqlIdxs[filepath.Clean(k.Root)]
-				mcpserver.RegisterKBTools(s, k, mcpserver.Deps{SQLIndex: sqlIdx, BundleFS: skillbundle.FS, ArtifactSigner: artifactSigners[i], SignerFor: signerFor, RoutedMount: true, KBByName: kbByName, CallKB: multi.CallKB, Presets: serverPresets})
+				mcpserver.RegisterKBTools(s, k, mcpserver.Deps{SQLIndex: sqlIdx, BundleFS: skillbundle.FS, ArtifactSigner: artifactSigners[i], SignerFor: signerFor, RoutedMount: true, KBByName: kbByName, CallKB: multi.CallKB, Presets: serverPresets, PluginTools: pluginToolsFor(serverPluginTools, name)})
 				s.SetToolsProfile(toolsProfile)
 				s.SetAuditLog(auditLog)
 				s.SetHooks(serverHooks)

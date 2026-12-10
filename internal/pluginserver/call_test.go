@@ -40,7 +40,7 @@ func serverCallSrc(t *testing.T, src string, req Request, seams *startest.NetSea
 	if req.Params == nil {
 		req.Params = []byte(`{}`)
 	}
-	return prog.Call(context.Background(), req)
+	return prog.RunTool(context.Background(), req)
 }
 
 func callKind(t *testing.T, err error, want starcore.ErrKind) *starcore.CallError {
@@ -118,9 +118,15 @@ func TestPrivateHostNeedsBothHalves(t *testing.T) {
 		"pin only":      {Permissions: &core.Permissions{Net: []string{"wiki.example.com"}}, AllowPrivateHosts: []string{"wiki.example.com"}},
 	} {
 		_, err := serverCall(t, req, loopbackSeams(srv), fetch(target))
-		if ce := callKind(t, err, starcore.Denied); !strings.Contains(ce.Msg, "wiki.example.com") {
+		// The refusal names the server's grant, never the Surveyor's.
+		if ce := callKind(t, err, starcore.Denied); !strings.Contains(ce.Msg, "wiki.example.com") || strings.Contains(ce.Msg, "Surveyor") {
 			t.Errorf("%s: %q", name, ce.Msg)
 		}
+	}
+	// The half the operator holds is named by its server key.
+	_, err := serverCall(t, Request{Permissions: manifest}, loopbackSeams(srv), fetch(target))
+	if ce := callKind(t, err, starcore.Denied); !strings.Contains(ce.Msg, "plugins.acme.allow_private_hosts") || !strings.Contains(ce.Msg, "server config") {
+		t.Errorf("%q", ce.Msg)
 	}
 	got, err := serverCall(t, Request{Permissions: manifest, AllowPrivateHosts: []string{"wiki.example.com"}}, loopbackSeams(srv), fetch(target))
 	if err != nil || got != "private ok" {
@@ -228,7 +234,7 @@ func TestConcurrentCallsRunOneAtATime(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := prog.Call(context.Background(), Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`)}); err != nil {
+			if _, err := prog.RunTool(context.Background(), Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`)}); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -240,12 +246,12 @@ func TestConcurrentCallsRunOneAtATime(t *testing.T) {
 	specHook = nil
 
 	slot <- struct{}{} // another call holds it
-	_, err = prog.Call(context.Background(), Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`), CallTimeout: 50 * time.Millisecond})
+	_, err = prog.RunTool(context.Background(), Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`), CallTimeout: 50 * time.Millisecond})
 	if ce := callKind(t, err, starcore.LimitExceeded); !strings.Contains(ce.Msg, "busy") {
 		t.Errorf("%q", ce.Msg)
 	}
 	<-slot
-	if _, err := prog.Call(context.Background(), Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`)}); err != nil {
+	if _, err := prog.RunTool(context.Background(), Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`)}); err != nil {
 		t.Errorf("the slot is not free: %v", err)
 	}
 }
@@ -271,7 +277,7 @@ func TestTheSlotIsReleasedOnEveryPath(t *testing.T) {
 		s.Arg = panicking(s.Arg)
 	}
 	defer func() { specHook = nil }()
-	_, err = prog.Call(context.Background(), Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`)})
+	_, err = prog.RunTool(context.Background(), Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`)})
 	callKind(t, err, starcore.Internal)
 	specHook = nil
 	if len(slot) != 0 {
@@ -280,7 +286,7 @@ func TestTheSlotIsReleasedOnEveryPath(t *testing.T) {
 	slot <- struct{}{}
 	defer func() { <-slot }()
 	held := context.WithValue(context.Background(), slotHeld{}, true)
-	if _, err := prog.Call(held, Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`), CallTimeout: 50 * time.Millisecond}); err != nil {
+	if _, err := prog.RunTool(held, Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`), CallTimeout: 50 * time.Millisecond}); err != nil {
 		t.Errorf("a nested call waited on the slot it holds: %v", err)
 	}
 }

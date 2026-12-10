@@ -426,6 +426,14 @@ under A's git lock cannot deadlock with a transfer holding both locks. It never
 writes to the other KB. `CrossLinkedFrom` (which mounted KBs link to this one, the input of the revision suffix) reads one snapshot at a time under each KB's leaf mutex, never two together. The price: it sees the other KB's working tree as served,
 which can be a few milliseconds ahead of its commit; the next read corrects it.
 
+## Plugin tool calls
+
+A plugin tool (a pinned plugin's `server.star`) runs one at a time per process: one process-wide slot, taken within the
+pin's `call_timeout` (which starts at the request), else the call fails `busy`. The heap watchdog samples the whole process,
+so a second script running beside the first would count against it. The tool takes no KB lock itself: it is not git-wrapped,
+and each `kb.call` it makes is an ordinary call that takes the lock, runs the write veto and writes its own audit pair
+inside the plugin call's pair. A call that holds the slot never waits on it again, and `kb.call` refuses a plugin tool.
+
 ## Operator recovery
 
 Cartographer does not promise automatic repair of arbitrary interrupted git

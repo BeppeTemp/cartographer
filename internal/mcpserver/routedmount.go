@@ -171,19 +171,19 @@ func (m *MultiKBServer) buildRouted(set []string, mode routedMode) *Server {
 	routed.SetAuthorizer(func(ctx context.Context, tool string, args json.RawMessage) error {
 		if tool != "" {
 			// Fail-closed: an unknown name requires write (ToolRequiresWrite).
-			if mode == routedBridgeReadOnly && ToolRequiresWrite(tool) {
+			if mode == routedBridgeReadOnly && routed.toolWrites(tool) {
 				return deny(denyUnboundFolder)
 			}
 			// A write is refused here, not left to the target KB: a read-write
 			// token would be accepted there (D1184).
-			if mode == routedReadMin && ToolRequiresWrite(tool) {
+			if mode == routedReadMin && routed.toolWrites(tool) {
 				return deny(denyReadOnlyProfile)
 			}
 			// #1409: the KBs the client set read-only. The all-KBs case is a
 			// mode; a strict subset is read from the request context (TRAP: the
 			// names never live on the cached view). A tokenReadOnly view leaves
 			// the refusal to the target KB (read_only_token).
-			if ToolRequiresWrite(tool) {
+			if routed.toolWrites(tool) {
 				if mode == routedKBsReadOnly {
 					return deny(denyReadOnlyKB)
 				}

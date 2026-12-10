@@ -89,6 +89,11 @@ type CallSpec struct {
 	// https-to-http redirect never change.
 	InsecureHTTP bool
 
+	// HostSide names the side that runs the script when it is the server, so a
+	// refusal names the config that grants (a server pin's allow_private_hosts);
+	// empty keeps the Surveyor's wording, which the client shares.
+	HostSide core.Side
+
 	// Replay, when set, answers http.request from recordings and never touches a
 	// network (replay.go). Only `plugin test` sets it; the Surveyor never does.
 	Replay *Replay
@@ -189,6 +194,7 @@ func (p *Script) Invoke(ctx context.Context, spec CallSpec) (res any, err error)
 	cc.net = newNetState(cc, spec.Version, net)
 	cc.net.private = spec.PrivateHosts
 	cc.net.insecure = spec.InsecureHTTP
+	cc.net.server = spec.HostSide == core.SideServer
 	cc.net.replay = spec.Replay
 	if spec.Ext != nil {
 		cc.Ext = spec.Ext(cc)

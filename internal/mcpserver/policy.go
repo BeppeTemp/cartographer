@@ -127,7 +127,7 @@ func installPolicy(s *Server, k *kb.KB) {
 			}
 			return deny(denyNoKBAccess)
 		}
-		return authorizeTool(p.Policy, k, name, tool, args)
+		return authorizeShaped(p.Policy, k, name, tool, args, s.toolShape(tool))
 	})
 }
 
@@ -142,9 +142,17 @@ func reauthorizeUnderLock(ctx context.Context, k *kb.KB, tool string, args json.
 	return authorizeTool(p.Policy, k, kbName(k), tool, args)
 }
 
+// authorizeTool is authorizeShaped for a core tool, by its name.
 func authorizeTool(policy auth.Policy, k *kb.KB, name, tool string, args json.RawMessage) error {
-	write := ToolRequiresWrite(tool)
-	if resourceClassForTool(tool) == "" {
+	return authorizeShaped(policy, k, name, tool, args, coreToolShape(tool))
+}
+
+// authorizeShaped decides whether the policy may call the tool, given its shape
+// (whether it writes and its resource class), which a plugin's tool takes from
+// its registration and a core tool from the static table.
+func authorizeShaped(policy auth.Policy, k *kb.KB, name, tool string, args json.RawMessage, shape toolShape) error {
+	write, class := shape.write, shape.class
+	if class == "" {
 		return deny(denyUnclassifiedTool)
 	}
 	// Tested before the whole-KB switch so every write tool, scoped or not,
@@ -157,7 +165,7 @@ func authorizeTool(policy auth.Policy, k *kb.KB, name, tool string, args json.Ra
 	}
 	// Whole-KB tools have no safe partial semantics. The list is deliberately
 	// conservative; adding an unclassified tool can only deny a restricted caller.
-	if resourceClassForTool(tool) == resourceWhole {
+	if class == resourceWhole {
 		// A KB no scope of the token covers is not a scoped KB: say so, by the
 		// name the caller itself targeted (#2446).
 		if !policy.HasKBAccess(name, false) {
@@ -185,7 +193,7 @@ func authorizeTool(policy auth.Policy, k *kb.KB, name, tool string, args json.Ra
 	if err := json.Unmarshal(args, &raw); err != nil {
 		return deny(denyBadArguments)
 	}
-	if resourceClassForTool(tool) == resourceCollection && !policy.HasKBAccess(name, false) {
+	if class == resourceCollection && !policy.HasKBAccess(name, false) {
 		return deny(denyNoKBAccess)
 	}
 	if tool == "service_get" {
@@ -414,7 +422,7 @@ func authorizeTool(policy auth.Policy, k *kb.KB, name, tool string, args json.Ra
 			return errors.New(genericNotFound)
 		}
 	}
-	if id == "" && resourceClassForTool(tool) == resourceExact && write {
+	if id == "" && class == resourceExact && write {
 		return deny(denyMissingID)
 	}
 	if id != "" {

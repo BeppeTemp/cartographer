@@ -172,6 +172,19 @@ prefixed name is never registered and never listed ([D320](decisions/D320-upgrad
 | `secrets_init(recipient, [force])` **[A]** | Admin only. Writes the root `.sops.yaml` with the one creation rule (`secrets/*.sops.yaml` encrypted to the age public key `recipient`) and commits it; the key itself is installed by the operator, never by this tool (D2039). An identical rule is `unchanged` and commits nothing; a different existing one is refused unless `force`, and a replaced rule does not re-encrypt files already under `secrets/` (run `sops updatekeys`). A `secrets: none` token is refused. |
 | `service_list()` **[R]** **[A]** | Lists the concepts of type Service the caller can see. |
 
+### Plugin tools
+
+A pinned plugin whose server side has `server.star` adds tools to the KBs of its `kbs` pin, each served as `<plugin>_<tool>`
+(hyphens become underscores). They are not in the static tool table above. A plugin tool is a whole-KB tool: a
+path-scoped principal is refused (`needs_whole_kb`), and a principal is judged for read or write by the tool's `writes`
+flag, so a tool registered `writes=False` is read-only (`readOnlyHint`), works on a read-only token and is refused on a
+read-only mount like any read tool, and a `writes=True` one is refused where a write is. On a KB that does not carry it the
+tool answers `tool not found`; on the routed endpoint it is listed for a caller that reads a KB of the pin and is refused
+with `kb` naming another. The script reaches the KB only through `kb.call`, which is the caller's own `callTool` on the KB
+the tool was called on (authorization, write veto, audit, lock): it refuses an argument that names another KB and a tool
+served by a plugin. Start refuses a served name over 64 characters, one equal to a core tool, one two plugins produce and a
+params schema with a `kb` property. Why: `D2697`.
+
 ### Client ↔ provisioning synchronization
 
 | Tool | Purpose |

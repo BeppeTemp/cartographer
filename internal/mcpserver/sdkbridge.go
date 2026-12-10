@@ -331,7 +331,7 @@ func (s *Server) callToolChecked(ctx context.Context, name string, args json.Raw
 	// A write the identity requirement will refuse never reaches a hook: no hook
 	// call for a write that will be refused (D1974). A routed
 	// view has no KB of its own here; the target KB's server decides.
-	if ToolRequiresWrite(name) && !isUnattended(ctx) {
+	if s.toolWrites(name) && !isUnattended(ctx) {
 		if msg := identityRefusal(ctx, s.kbRef); msg != "" {
 			s.auditDenied(who, name, args)
 			return errorResult(msg), nil
@@ -340,7 +340,7 @@ func (s *Server) callToolChecked(ctx context.Context, name string, args json.Raw
 	// The write veto: after the core authorization, outside the KB lock (see
 	// vetoWrite). A routed view leaves it to the target KB's server, so a routed
 	// write calls the hooks once; with no hook configured this is a no-op.
-	if !refusalsOnly && hookReg.Len() > 0 && ToolRequiresWrite(name) && callWrites(tool, args) {
+	if !refusalsOnly && hookReg.Len() > 0 && s.toolWrites(name) && callWrites(tool, args) {
 		extra, err := s.vetoWrite(ctx, hookReg, hookKB, name, args, resources)
 		if err != nil {
 			s.auditDeniedWith("", who, name, args, extra)
@@ -551,7 +551,7 @@ func (s *Server) agentProfileMiddleware() sdk.Middleware {
 				}
 				// A read-only session lists only what it may call; the call
 				// itself is refused by the routed authorizer (denyUnboundFolder).
-				if readOnly && ToolRequiresWrite(t.Name) {
+				if readOnly && s.toolWrites(t.Name) {
 					continue
 				}
 				kept = append(kept, t)
