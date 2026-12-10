@@ -7,33 +7,13 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 )
-
-// The server scripts family is built but not offered yet: these tests register it
-// as the build that offers it will, and pin the dormant build with WithoutFamily.
-func init() { core.RegisterFamily(core.ServerScriptsFamily) }
 
 // storeDir is an absolute path on every OS (a POSIX literal is not one on Windows).
 var storeDir = filepath.Join(os.TempDir(), "store")
 
 func pinBody(extra string) string {
 	return "plugins_dir: " + storeDir + "\nplugins:\n  alpha:\n    digest: " + goodDigest + "\n" + extra
-}
-
-// AC-PSS-4: with the family off, each of the five keys is the old unknown key,
-// with its line and column.
-func TestServerPinKeysAreUnknownWithoutTheFamily(t *testing.T) {
-	core.WithoutFamily(t, core.SideServer, "scripts")
-	for i, k := range []string{"kbs: [a]", "allow_hosts: [x.example.org]", "allow_private_hosts: [x.example.org]", "allow_insecure_http: true", "call_timeout: 5s"} {
-		_, err := loadComponents(t, pinBody("    "+k+"\n"))
-		key, _, _ := strings.Cut(k, ":")
-		want := fmt.Sprintf("unknown key %q under plugins.alpha (line %d, column 5)", key, 5)
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%d: err = %v, want %q", i, err, want)
-		}
-	}
 }
 
 func TestServerPinKeysAreRead(t *testing.T) {
@@ -93,9 +73,18 @@ func TestUnmountedPluginKBs(t *testing.T) {
 		"alpha": {Enabled: true, KBs: []string{"a", "gone"}, Line: 4},
 		"beta":  {Enabled: false, KBs: []string{"gone"}},
 	}
-	got := UnmountedPluginKBs(pins, []string{"a", "b"})
-	if len(got) != 1 || !strings.Contains(got[0], `plugins.alpha.kbs (line 4): names "gone"`) {
-		t.Fatalf("%q", got)
+	got, pending := UnmountedPluginKBs(pins, []string{"a", "b"}, nil)
+	if len(got) != 1 || !strings.Contains(got[0], `plugins.alpha.kbs (line 4): names "gone"`) || len(pending) != 0 {
+		t.Fatalf("%q %q", got, pending)
+	}
+	// A configured KB the bootstrap skipped is pending, not unknown: the start
+	// goes on and warns; a name that is no KB at all still stops it.
+	got, pending = UnmountedPluginKBs(pins, []string{"a"}, []string{"gone"})
+	if len(got) != 0 || len(pending) != 1 || !strings.Contains(pending[0], `names "gone", a KB that is skipped at start`) {
+		t.Fatalf("%q %q", got, pending)
+	}
+	if got, _ = UnmountedPluginKBs(pins, []string{"a"}, []string{"other"}); len(got) != 1 {
+		t.Fatalf("a name that is no KB passed: %q", got)
 	}
 }
 

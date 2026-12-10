@@ -1,6 +1,6 @@
 ---
 topic: architecture
-amended_by: D2692
+amended_by: D2692, D2696, D2697
 ---
 
 # D1937 — a server plugin supplies role templates and presets, as data the operator maps and the writer applies

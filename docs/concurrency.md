@@ -430,7 +430,9 @@ which can be a few milliseconds ahead of its commit; the next read corrects it.
 
 A plugin tool (a pinned plugin's `server.star`) runs one at a time per process: one process-wide slot, taken within the
 pin's `call_timeout` (which starts at the request), else the call fails `busy`. The heap watchdog samples the whole process,
-so a second script running beside the first would count against it. The tool takes no KB lock itself: it is not git-wrapped,
+so a second script running beside the first would count against it. The slot serialises scripts only: the
+core tools of other callers run beside a script, and their allocations count against its heap cap too, so a script that
+allocates little can be cancelled by a busy server (the cap is approximate by design, `starcore/limits.go`). The tool takes no KB lock itself: it is not git-wrapped,
 and each `kb.call` it makes is an ordinary call that takes the lock, runs the write veto and writes its own audit pair
 inside the plugin call's pair. A call that holds the slot never waits on it again, and `kb.call` refuses a plugin tool.
 

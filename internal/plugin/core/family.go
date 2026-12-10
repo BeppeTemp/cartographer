@@ -93,21 +93,6 @@ func unsupportedReason(side Side, c Component) string {
 	return ""
 }
 
-// ServerScriptsFamily is the server side's scripts family: server.star, the
-// tools Meridian serves. It is not in builtinFamilies yet: until Meridian
-// serves the tools (plugin-services, #2566) the family is built and tested but
-// not offered, so a server side that declares it stays unsupported. Tests
-// register it with RegisterFamily.
-var ServerScriptsFamily = Family{Side: SideServer, Name: "scripts", Level: 1, Files: []string{ServerScript}}
-
-// ServerScriptsOn reports whether this build registers the server scripts
-// family: the one switch every server-script path (the tree check, the
-// manifest's server permissions, the previews) reads.
-func ServerScriptsOn() bool {
-	f, ok := FamilyOf(ServerScript)
-	return ok && f.Side == SideServer
-}
-
 func builtinFamilies() []Family {
 	var l []Family
 	l = addFamily(l, Family{Side: SideClient, Name: "artifacts", Level: 1, Dirs: []string{"skills", "agents", "hooks"}})
@@ -115,20 +100,12 @@ func builtinFamilies() []Family {
 	l = addFamily(l, Family{Side: SideClient, Name: "scripts", Level: 1, Dirs: []string{LibDir}, Files: []string{ScriptEntry}})
 	l = addFamily(l, Family{Side: SideServer, Name: "presets", Level: 2, Dirs: []string{"presets"}})
 	l = addFamily(l, Family{Side: SideServer, Name: "roles", Level: 1, Dirs: []string{"roles"}})
+	// scripts: server.star, the tools Meridian serves on the KBs a plugin's pin lists.
+	l = addFamily(l, Family{Side: SideServer, Name: "scripts", Level: 1, Files: []string{ServerScript}})
 	l = addFamily(l, Family{Side: SideSurveyor, Name: "recipes", Level: 1, Dirs: []string{"recipes"}, Files: []string{SurveyorScript}})
 	l = addFamily(l, Family{Side: SideSurveyor, Name: "connectors", Level: 1, Dirs: []string{"connectors"}})
 	l = addFamily(l, Family{Side: SideAtlas, Name: "views", Level: 1, Dirs: []string{"views"}})
 	l = addFamily(l, Family{Side: SideAtlas, Name: "apps", Level: 1, Dirs: []string{"apps"}})
 	l = addFamily(l, Family{Side: SideAtlas, Name: "branding", Level: 1, Dirs: []string{"branding"}})
 	return l
-}
-
-// WithoutFamily drops a family from the registry for the test, the state of a
-// build that does not offer it, and restores the registry on cleanup. A test
-// of a package that registers the family in init uses it to pin the dormant
-// build.
-func WithoutFamily(t interface{ Cleanup(func()) }, side Side, name string) {
-	saved := families
-	families = slices.DeleteFunc(slices.Clone(families), func(f Family) bool { return f.Side == side && f.Name == name })
-	t.Cleanup(func() { families = saved })
 }

@@ -94,7 +94,7 @@ func checkPluginKeys(data []byte) error {
 			}
 			ks, _ := mappingPairs(entries[j])
 			for _, ek := range ks {
-				if !pluginPinKeys[ek.Value] && !(serverPinKeys[ek.Value] && core.ServerScriptsOn()) {
+				if !pluginPinKeys[ek.Value] && !serverPinKeys[ek.Value] {
 					return fmt.Errorf("unknown key %q under plugins.%s (line %d, column %d)", ek.Value, nk.Value, ek.Line, ek.Column)
 				}
 			}
@@ -202,32 +202,43 @@ func serverPinFields(n string, r rawPluginPin, pin *PluginPin) error {
 }
 
 // UnmountedPluginKBs lists the pins whose kbs name a KB that is not mounted,
-// one line each, sorted by plugin. The mount names are known only after the
-// bootstrap (as for UnmountedComponentKBs), so the server calls it before it
-// serves; unlike a component, a plugin naming one stops the start.
-func UnmountedPluginKBs(pins map[string]PluginPin, mounted []string) []string {
+// one line each, sorted by plugin, in two lists. The mount names are known only
+// after the bootstrap (as for UnmountedComponentKBs), so the server calls it
+// before it serves. A name that is no KB of the server (neither mounted nor
+// skipped) is unknown and stops the start: a mistyped KB would be served
+// nothing in silence. A name that is a configured KB the bootstrap skipped (a
+// clone that failed and is retried) is pending: a restart must not loop on it,
+// so the server warns, and the tools are served once the KB mounts.
+func UnmountedPluginKBs(pins map[string]PluginPin, mounted, skipped []string) (unknown, pending []string) {
 	have := make(map[string]bool, len(mounted))
 	for _, m := range mounted {
 		have[m] = true
+	}
+	skip := make(map[string]bool, len(skipped))
+	for _, m := range skipped {
+		skip[m] = true
 	}
 	names := make([]string, 0, len(pins))
 	for n := range pins {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	var out []string
 	for _, n := range names {
 		p := pins[n]
 		if !p.Enabled {
 			continue
 		}
 		for _, k := range p.KBs {
-			if !have[k] {
-				out = append(out, fmt.Sprintf("plugins.%s.kbs (line %d): names %q, which is not a mounted KB", n, p.Line, k))
+			switch {
+			case have[k]:
+			case skip[k]:
+				pending = append(pending, fmt.Sprintf("plugins.%s.kbs (line %d): names %q, a KB that is skipped at start; its tools are served once it mounts", n, p.Line, k))
+			default:
+				unknown = append(unknown, fmt.Sprintf("plugins.%s.kbs (line %d): names %q, which is not a mounted KB", n, p.Line, k))
 			}
 		}
 	}
-	return out
+	return unknown, pending
 }
 
 // pluginLines is the line of every plugins.<name> key in the file.

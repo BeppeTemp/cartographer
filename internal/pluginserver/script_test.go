@@ -84,29 +84,3 @@ func TestCheckRefusesWhatTheClientRefuses(t *testing.T) {
 		t.Errorf("another side is not checked here: %v", p)
 	}
 }
-
-// Until Meridian serves the tools, the build does not offer the server scripts
-// family (plugin-services: a PR shows nothing half-built): a server side that
-// declares it is unsupported, server.star is a stored entry no family claims
-// and no check loads, and the server side's permissions stay refused.
-func TestServerScriptsAreNotOfferedYet(t *testing.T) {
-	if core.ServerScriptsOn() {
-		t.Fatal("the server scripts family is registered: this test and the test registrations of core.ServerScriptsFamily go with the change that switches it on")
-	}
-	manifest := "schema: 2\nname: acme-svc\nversion: 0.1.0\ndisplay_name: Svc\ndescription: A service.\ncartographer: \">=0.29.0\"\ncomponents:\n  server:\n    sdk: {scripts: 1}\n"
-	checked := false
-	p, probs := core.ReadTree([]core.TreeFile{
-		{Path: core.ManifestFile, Content: []byte(manifest)},
-		{Path: core.ServerScript, Content: []byte("syntax error (")},
-	}, core.Options{RunningVersion: "0.29.0", CheckScripts: func(core.Side, []core.TreeFile) []string { checked = true; return nil }})
-	if len(probs) != 0 || checked {
-		t.Errorf("problems %v, script checked %v", probs, checked)
-	}
-	if p.Unsupported[core.SideServer] != "unknown family scripts" {
-		t.Errorf("server side: %q", p.Unsupported[core.SideServer])
-	}
-	_, probs = core.ParseManifest([]byte(manifest+"    permissions: {kb: read, operator_hosts: true}\n"), core.Options{RunningVersion: "0.29.0"})
-	if got := strings.Join(probs, "\n"); !strings.Contains(got, "permissions.kb: not allowed on the server side") || !strings.Contains(got, `permissions.operator_hosts: unknown key "operator_hosts"`) || strings.Contains(got, "scripts family") {
-		t.Errorf("permissions: %v", probs)
-	}
-}

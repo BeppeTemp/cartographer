@@ -74,7 +74,7 @@ func Diff(old, next core.Plugin, env core.ProviderEnv) Delta {
 		}
 	}
 	d.DependsAdded, d.DependsRemoved = setDelta(dependLines(old.Manifest.Depends), dependLines(next.Manifest.Depends))
-	d.PermissionsAdded, d.PermissionsRemoved = setDelta(permissionLines(old.Manifest.Permissions), permissionLines(next.Manifest.Permissions))
+	d.PermissionsAdded, d.PermissionsRemoved = setDelta(allPermissionLines(old.Manifest), allPermissionLines(next.Manifest))
 	d.PathsAdded, d.PathsRemoved = setDelta(providerPaths(old, env), providerPaths(next, env))
 	return d
 }
@@ -83,6 +83,47 @@ func dependLines(m map[string]string) []string {
 	var out []string
 	for _, n := range slices.Sorted(maps.Keys(m)) {
 		out = append(out, n+" "+m[n])
+	}
+	return out
+}
+
+// allPermissionLines are the client side's permission lines and the server
+// side's, which a plugin update flags the same way: a server side that gains
+// the scripts family, or kb, net, env, net_private or operator_hosts, is a
+// consent the operator of that server reads again.
+func allPermissionLines(m core.Manifest) []string {
+	out := permissionLines(m.Permissions)
+	srv, ok := m.Components[core.SideServer]
+	if !ok {
+		return out
+	}
+	if srv.SDK["scripts"] > 0 {
+		out = append(out, "server scripts: server.star, run by Meridian")
+	}
+	for _, l := range permissionLines(srv.Permissions) {
+		out = append(out, "server "+l)
+	}
+	if p := srv.Permissions; p != nil {
+		for _, v := range p.NetPrivate {
+			out = append(out, "server net_private: "+v)
+		}
+		if p.OperatorHostsOn() {
+			out = append(out, "server operator_hosts: the hosts the operator lists")
+		}
+	}
+	return dedupe(out)
+}
+
+// dedupe drops a repeated line, keeping the first: a host listed twice in a
+// manifest is one permission, and the diff must not count it twice.
+func dedupe(lines []string) []string {
+	seen := map[string]bool{}
+	out := lines[:0:0]
+	for _, l := range lines {
+		if !seen[l] {
+			seen[l] = true
+			out = append(out, l)
+		}
 	}
 	return out
 }

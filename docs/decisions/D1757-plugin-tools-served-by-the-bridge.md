@@ -1,6 +1,7 @@
 ---
 topic: control-plane
 amends: D737
+amended_by: D2697
 ---
 
 # D1757 — A provider with an active plugin tool uses the stdio bridge, with the access it had

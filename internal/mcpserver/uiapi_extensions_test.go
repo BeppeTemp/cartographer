@@ -291,6 +291,8 @@ func TestUIAPI_ExtensionsReportedNamesWhoAnswered(t *testing.T) {
 // operator_hosts reaches hosts the operator lists in the pin, so a manifest
 // that asks for it shows net in the Atlas list, from the top level or from a
 // component, and false asks for nothing (#2670).
+// AC-PSS-32: the Atlas permission row still shows net for a server side that
+// asks for operator_hosts, with the family offered.
 func TestPluginPermissionNamesCountsOperatorHostsAsNet(t *testing.T) {
 	yes, no := true, false
 	got := func(m core.Manifest) string { return strings.Join(PluginPermissionNames(m), ",") }

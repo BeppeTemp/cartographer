@@ -118,8 +118,7 @@ func pluginVendor(args []string) int {
 
 // printServerPinKeys prints the keys a server script plugin needs in its pin: kbs,
 // which is required, and one comment per widening its manifest allows. It
-// prints nothing for a plugin without server.star, or while the build does
-// not offer the family.
+// prints nothing for a plugin without server.star.
 func printServerPinKeys(w io.Writer, p *core.Plugin) {
 	if !hasServerScript(p) {
 		return

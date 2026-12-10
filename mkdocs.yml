@@ -91,6 +91,7 @@ nav:
       - Deprecation and support policy: deprecation.md
       - Hooks (protocol contract): hooks.md
       - Plugins: plugins.md
+      - Plugins, the server side's script: plugins-server-scripts.md
       - Use cases: use-cases.md
   - Internals & contributing:
       - Overview: overview.md

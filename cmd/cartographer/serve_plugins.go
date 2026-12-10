@@ -129,9 +129,9 @@ func loadPinnedPlugins(cfg *config.Config) (server, atlas []*core.Plugin, err er
 }
 
 // hasServerScript reports whether a loaded plugin's server side runs a script:
-// the family is offered, the side loads and the tree holds server.star.
+// the side loads here and the tree holds server.star.
 func hasServerScript(p *core.Plugin) bool {
-	if !core.ServerScriptsOn() || p.Unsupported[core.SideServer] != "" {
+	if p.Unsupported[core.SideServer] != "" {
 		return false
 	}
 	for _, f := range p.Files {

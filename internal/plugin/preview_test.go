@@ -84,10 +84,6 @@ func TestPreviewNamesThePrivateGrant(t *testing.T) {
 	}
 }
 
-// The server scripts family is built but not offered yet
-// (core.ServerScriptsFamily): the preview tests switch it on for this package.
-func init() { core.RegisterFamily(core.ServerScriptsFamily) }
-
 // The server side of a plugin with a script says that Meridian runs it and
 // spells operator_hosts out (WP2 of plugin-services).
 func TestPreviewListsTheServerScript(t *testing.T) {

@@ -104,7 +104,7 @@ func TestPinRefusesEnvNamesThatHoldTokens(t *testing.T) {
 // served; serve.go stops the start on the lines.
 func TestPinKBsMustBeMounted(t *testing.T) {
 	cfg := pinPlugin(t, "      kb: read\n", true, config.PluginPin{KBs: []string{"docs", "nope"}})
-	lines := config.UnmountedPluginKBs(cfg.Plugins, []string{"docs"})
+	lines, _ := config.UnmountedPluginKBs(cfg.Plugins, []string{"docs"}, nil)
 	if len(lines) != 1 || !strings.Contains(lines[0], `plugins.acme-svc.kbs (line 9): names "nope"`) {
 		t.Fatalf("%q", lines)
 	}

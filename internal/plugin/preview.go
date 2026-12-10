@@ -190,7 +190,7 @@ func previewSides(w io.Writer, p core.Plugin, in PreviewInfo) {
 				}
 			}
 		}
-		if side == core.SideServer && core.ServerScriptsOn() {
+		if side == core.SideServer {
 			for _, f := range p.Files {
 				if f.Path == core.ServerScript {
 					// The script is code Meridian runs: say so, as the surveyor side does.

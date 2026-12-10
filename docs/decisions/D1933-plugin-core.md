@@ -1,6 +1,6 @@
 ---
 topic: architecture
-amended_by: D2692
+amended_by: D2692, D2697
 ---
 
 # D1933 — The server links a plugin core, never the client's plugin package
