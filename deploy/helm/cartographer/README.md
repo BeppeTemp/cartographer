@@ -66,7 +66,7 @@ run inside the pod cannot persist into the ConfigMap: declare KBs in `meridian.c
 `CARTOGRAPHER_TOKENS` string, and `meridian.config.auth.tokens` must be empty, because the variable
 replaces every YAML token. (b) `meridian.config.auth.tokens`, each `token` the whole-value reference
 `${NAME}`, with `meridian.extraEnvFrom` naming the Secrets that hold `NAME`. A literal token is refused: it
-would be rendered into a ConfigMap.
+would be rendered into a ConfigMap. A Surveyor token needs source (b): it must declare `kind: surveyor`, and the flat `CARTOGRAPHER_TOKENS` string of `existingSecret` cannot carry a kind.
 
 **Readiness.** The default is an `exec` that reads the body of `/health` (`"ready":true`), because
 `/ready` needs a token when auth is on. To use `/ready`, set `meridian.probes.readiness.tokenSecret` to a

@@ -17,6 +17,8 @@ meridian:
       tokens:
         - token: ${SURVEYOR_TOKEN}
           id: surveyor-team-a
+          kind: surveyor
+          expires_at: "2099-12-31T00:00:00Z"
           roles: [surveyor-team-a]
         - token: ${ADMIN_TOKEN}
           id: admin
