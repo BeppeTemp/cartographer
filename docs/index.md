@@ -24,6 +24,7 @@ only the pages relevant to your task.
 | [deprecation.md](deprecation.md) | The deprecation and support policy: the closed list of contracts, one minor of notice before a removal, the supported versions and how a deprecation is announced |
 | [hooks.md](hooks.md) | The hook protocol: HTTP webhooks at four points of the core (write veto, audit sink, secret resolver, identity), versioning, failure policy and breaker, request and response of each point with examples, and the JSON Schemas in `docs/schemas/hooks/` |
 | [plugins.md](plugins.md) | Plugins: a git repository or folder that adds clients, skills, subagents, hooks, commands and MCP tools; manifest, approval per version, the Starlark script model and its permissions, a worked example; the plugins film is at the top |
+| [plugins-server-scripts.md](plugins-server-scripts.md) | Plugins: the server side's script (`server.star`): the family, the permissions of the server side, hosts and env, `kb.call` as the caller, the served tools |
 | [use-cases.md](use-cases.md) | Executable patterns for runbooks, imports, source ingest, KB conformance, binary originals, agent-kept feeds, IDs derived from an external key, provider sharing, multi-KB separation and confidential pages in a Map of their own |
 
 ## Internals & contributing
@@ -100,6 +101,7 @@ page that was not touched; the table and the file change together, and a test
 | New skill, service or secret handling | `skills-services-secrets.md` |
 | Client provisioning/sync logic | `sync.md` |
 | Plugin manifest, contribution points or store (`internal/plugin`, `internal/plugin/core`) | `plugins.md` |
+| A server plugin's script: `server.star`, its permissions, the pin keys, the served tools (`internal/pluginserver`, `internal/plugin/starcore`) | `plugins-server-scripts.md` |
 | A hook point, its payload or the hook transport (`internal/hooks`, `internal/hooks/hooktest`) | `hooks.md` + its schema in `docs/schemas/hooks/` (`TestDocsHookExamplesValidate`, `TestRecordedRequestsValidate`) + `deployment.md` (the `hooks:` keys) |
 | Atlas branding plugin point: the branding folder (`internal/branding`) | `plugins.md` §Atlas branding |
 | Client or service subcommands (`setup`/`agents`/`connect`/`disconnect`/`reconnect`/`status`/`sync`/`call`/`docs`/`doctor`/`service`…), `docsfs.go` and `internal/docskb` (the embedded docs and their generated KB), or server YAML config | `configurator.md` (Compass) / `deployment.md` (Meridian config) |

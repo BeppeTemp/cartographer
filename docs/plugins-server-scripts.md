@@ -1,0 +1,60 @@
+# Plugins: the server side's script
+
+A server side may carry one script, `server.star`, besides its data: the tools Meridian serves on the KBs the
+operator lists. This page is the reference for that family; the manifest, the store, the approval and the script
+model are in [plugins](plugins.md). Why: `D1937`, `D2692`, `D2696`,
+`D2697`.
+
+## The family
+
+A schema 2 server side declares `components.server.sdk.scripts: 1`. The family owns one root file, `server.star`: no
+`load()`, no `lib/`, and it registers tools with the same `tool()` as the client (name, impl, description, `params`,
+`writes`). `kb` is a name it may use; calling it works only inside a call, never while the file loads. A server side
+without the family stays data: roles and presets. The tree reader loads `server.star` alone and checks it at validate
+time (size cap `core.MaxScriptBytes`, the load step and heap limits of any script); `plugin validate --json` carries
+`server_scripts` and `server_registers` (the served tool names), and `plugin vendor` prints `server.star` in full:
+the pinned digest is the operator's only consent, so the operator reads what it covers.
+
+## Permissions of the server side
+
+A server side with the family may ask for `kb`, `net`, `env`, `net_private` and `operator_hosts`, and never for `files`
+(a server has no user home to grant). A data-only server side and the Atlas side ask for nothing.
+
+| Key | Meaning on the server |
+|---|---|
+| `permissions.kb` | `read` or `write`: what `kb.call` may do, on the KB of the call only. A tool registered `writes=False` calls read-only tools whatever this says. |
+| `permissions.net` | Hosts `http.request` may reach (the `net` grammar of [plugins](plugins.md#permissions)). |
+| `permissions.operator_hosts` | `true` says the plugin also reaches the hosts the operator lists under `plugins.<name>.allow_hosts`. Alone it reaches nothing; `allow_hosts` without it is a start error. Accepted only on a server side with the family. |
+| `permissions.net_private` | Exact hosts of `net` that may resolve to a private or loopback address. Grants nothing alone. |
+| `permissions.env` | Names the script reads with `env.get`, from Meridian's process environment. A `CARTOGRAPHER_*` name, and a name the server config itself references as `${NAME}` (those hold tokens), stop the start. |
+
+## Network and environment
+
+The effective `net` list of a call is the manifest's `net` plus the pin's `allow_hosts`, the latter only when the
+manifest says `operator_hosts: true`. A private grant needs both halves: the manifest's `net_private` and the pin's
+`allow_private_hosts`; a refusal of a declared host names the missing key (`plugins.<name>.allow_private_hosts`).
+Plain `http` is refused unless the pin says `allow_insecure_http: true`, and then only to a host the effective list
+allows; an https-to-http redirect, the address checks and the caps of `http.request` do not change. Link-local,
+metadata and multicast addresses stay refused. The pin's keys and their start-time checks are in
+[deployment](deployment.md) §Configuration: flags, env, YAML.
+
+## KB tools for scripts
+
+On a server `kb.call(tool, **args)` reaches the KB the tool was called on and no other. It is that KB's own tool call
+with the request's context: authorization, the write veto, the audit and the git lock are the caller's, so a script
+never does more than its caller may. An argument naming another KB is refused (a script may name its own KB in `kb`),
+and so is a tool served by a plugin. Each inner call is audited as the caller's, bracketed by the plugin call's own
+pair. A plugin call runs one at a time per process and fails `busy` when the slot does not free within the pin's
+`call_timeout`.
+
+## Tools in the bridge
+
+Meridian now has plugin tools of its own: a server script's tools are served as `<plugin>_<tool>` on the KBs of the
+pin, listed by `tools/list`, and read-only (`readOnlyHint`) exactly when registered `writes=False`
+([control-plane](control-plane.md) §Plugin tools). A client plugin that registers a tool of the same served name loses
+it: the bridge drops a name Meridian serves (D1757).
+
+## Updates
+
+`plugin update` flags as an added permission a server side that gains the scripts family, `kb`, `net`, `env`,
+`net_private` or `operator_hosts`, as it flags a client permission.

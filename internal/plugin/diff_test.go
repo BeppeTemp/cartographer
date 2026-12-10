@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,5 +63,66 @@ func TestDiffPrintShowsDigestsWhenVersionsEqual(t *testing.T) {
 	DiffPrint(&buf, "p", Diff(old, next, core.ProviderEnv{}))
 	if !strings.Contains(buf.String(), "approved "+old.Manifest.Version+" -> new 9.9.9:") {
 		t.Errorf("different versions must print versions only:\n%s", buf.String())
+	}
+}
+
+// AC-PSS-30: `plugin update` flags operator_hosts turning on and a server side
+// gaining kb, net, env or the scripts family, as it flags a client permission.
+func TestDiffFlagsServerSidePermissions(t *testing.T) {
+	head := "schema: 2\nname: acme-svc\nversion: 0.1.0\ndisplay_name: Svc\ndescription: A service.\ncartographer: \">=0.29.0\"\ncomponents:\n  server:\n"
+	parse := func(server string) core.Plugin {
+		m, probs := core.ParseManifest([]byte(head+server), v2Opts)
+		if len(probs) != 0 {
+			t.Fatal(probs)
+		}
+		return core.Plugin{Manifest: m}
+	}
+	data := parse("    sdk: {roles: 1}\n")
+	script := parse("    sdk: {roles: 1, scripts: 1}\n    permissions: {kb: read}\n")
+	wide := parse("    sdk: {roles: 1, scripts: 1}\n    permissions: {kb: write, net: [api.example.org], env: [ACME_REGION], operator_hosts: true}\n")
+	print := func(old, next core.Plugin) string {
+		var buf bytes.Buffer
+		DiffPrint(&buf, "acme-svc", Diff(old, next, core.ProviderEnv{}))
+		return buf.String()
+	}
+	out := print(data, script)
+	for _, want := range []string{"!! PERMISSION ADDED: server scripts", "!! PERMISSION ADDED: server kb: read"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("a server side gaining the family and kb:\n%s", out)
+		}
+	}
+	out = print(script, wide)
+	for _, want := range []string{"server kb: write", "server net: api.example.org", "server env: ACME_REGION", "server operator_hosts"} {
+		if !strings.Contains(out, "!! PERMISSION ADDED: "+want) {
+			t.Errorf("lacks %q:\n%s", want, out)
+		}
+	}
+	if !Diff(wide, wide, core.ProviderEnv{}).Empty() {
+		t.Error("identical server sides give an empty delta")
+	}
+}
+
+// The server lines of the diff are exactly these, once each: the family, kb,
+// net, env, net_private and operator_hosts, a repeated host counting once.
+func TestDiffServerPermissionLinesAreExactAndUnique(t *testing.T) {
+	head := "schema: 2\nname: acme-svc\nversion: 0.1.0\ndisplay_name: Svc\ndescription: A service.\ncartographer: \">=0.29.0\"\ncomponents:\n  server:\n"
+	m, probs := core.ParseManifest([]byte(head+"    sdk: {scripts: 1}\n    permissions:\n      kb: write\n      net: [api.example.org, api.example.org]\n      env: [ACME_REGION]\n      net_private: [api.example.org, api.example.org]\n      operator_hosts: true\n"), v2Opts)
+	if len(probs) != 0 {
+		t.Fatal(probs)
+	}
+	empty, _ := core.ParseManifest([]byte(head+"    sdk: {roles: 1}\n"), v2Opts)
+	d := Diff(core.Plugin{Manifest: empty}, core.Plugin{Manifest: m}, core.ProviderEnv{})
+	want := []string{
+		"server env: ACME_REGION",
+		"server kb: write",
+		"server net: api.example.org",
+		"server net_private: api.example.org",
+		"server operator_hosts: the hosts the operator lists",
+		"server scripts: server.star, run by Meridian",
+	}
+	got := append([]string(nil), d.PermissionsAdded...)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("added lines\n got %q\nwant %q", got, want)
 	}
 }

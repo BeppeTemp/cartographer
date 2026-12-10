@@ -118,8 +118,8 @@ type Permissions struct {
 	// plugins.<name>.allow_hosts in the server config: a host the tree cannot
 	// know, stated in the approved tree rather than widened by config alone.
 	//
-	// It is a pointer so a build without the family sees that the key is there,
-	// whatever its value, and refuses it like any unknown key.
+	// It is a pointer so a false is told from an absent key: a false is
+	// accepted where a true is refused.
 	OperatorHosts *bool `yaml:"operator_hosts"`
 }
 
@@ -128,15 +128,11 @@ func (p *Permissions) OperatorHostsOn() bool {
 	return p != nil && p.OperatorHosts != nil && *p.OperatorHosts
 }
 
-// operatorHostsRefused reports whether operator_hosts is refused here: a build
-// without the family refuses the key with any value, a build with it only a
-// true where no script runs (scripts says one does).
+// operatorHostsRefused reports whether operator_hosts is refused here: a true
+// where no script runs (scripts says one does).
 func (p *Permissions) operatorHostsRefused(scripts bool) bool {
 	if p.OperatorHosts == nil {
 		return false
-	}
-	if !ServerScriptsOn() {
-		return true
 	}
 	return *p.OperatorHosts && !scripts
 }
@@ -423,7 +419,7 @@ func (v *validator) manifestV2(m *Manifest, sides int, opts Options) {
 			}
 		}
 		if c.Permissions != nil {
-			v.sidePermissions(base+".permissions", side, side == SideServer && c.SDK["scripts"] > 0 && ServerScriptsOn(), c.Permissions)
+			v.sidePermissions(base+".permissions", side, side == SideServer && c.SDK["scripts"] > 0, c.Permissions)
 		}
 	}
 }
@@ -436,12 +432,8 @@ func sidesText() []string {
 	return out
 }
 
-// operatorHostsRefusal says why operator_hosts is refused where it is: a build
-// that does not offer the server scripts family knows no such key.
+// operatorHostsRefusal says why operator_hosts is refused where it is.
 func operatorHostsRefusal() string {
-	if !ServerScriptsOn() {
-		return `unknown key "operator_hosts"`
-	}
 	return "only a server side that declares the scripts family may ask for it"
 }
 
@@ -476,12 +468,8 @@ func (v *validator) sidePermissions(base string, side Side, scripts bool, p *Per
 			break
 		}
 		// A data-only server side asks for nothing: what it needs a script for,
-		// it cannot have. A build that does not offer the family refuses it as
-		// one that never had it.
-		why := "not allowed on the server side"
-		if ServerScriptsOn() {
-			why += " without the scripts family"
-		}
+		// it cannot have.
+		why := "not allowed on the server side without the scripts family"
 		for _, k := range []struct {
 			key   string
 			asked bool

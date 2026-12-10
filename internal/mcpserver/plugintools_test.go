@@ -311,3 +311,44 @@ func TestPluginKBAdapterRefusesTheSecretsTools(t *testing.T) {
 		t.Errorf("a plain service_get is refused as a secrets tool: %v", err)
 	}
 }
+
+// A read-only session refuses only a plugin's writing tool: its reading tool is
+// listed and runs, its writing tool is neither listed nor callable, the same
+// rule the core tools follow (toolWrites reads the registration, not the name).
+func TestReadOnlySessionRefusesOnlyThePluginsWritingTool(t *testing.T) {
+	multi := NewMultiKBServer("test")
+	for _, name := range []string{"kbx", "kby"} {
+		k := setupNamedTestKB(t, name)
+		name := name
+		multi.MountKB(name, func(s *Server) {
+			d := Deps{}
+			if name == "kbx" {
+				d.PluginTools = fakeTools("atlas_overview", `{}`)
+			}
+			RegisterKBTools(s, k, d)
+		})
+	}
+	if err := multi.EnableRoutedMount("test", nil); err != nil {
+		t.Fatal(err)
+	}
+	h := routedTokenStore("kbx", "kby").Middleware(multi.Handler())
+
+	listed := map[string]bool{}
+	for _, tl := range decodeToolList(t, routedPost(t, h, readOnlyPath, toolsListBody)) {
+		listed[tl.Name] = true
+	}
+	if !listed["acme_svc_lookup"] || listed["acme_svc_note"] {
+		t.Errorf("a read-only session lists lookup=%v note=%v, want lookup only", listed["acme_svc_lookup"], listed["acme_svc_note"])
+	}
+	if res := routedCallAt(t, h, readOnlyPath, "acme_svc_lookup", map[string]any{"kb": "kbx"}); res.IsError {
+		t.Errorf("the reading tool on a read-only session: %s", resultText(res))
+	}
+	res := routedCallAt(t, h, readOnlyPath, "acme_svc_note", map[string]any{"kb": "kbx"})
+	if !res.IsError || !strings.Contains(resultText(res), denyUnboundFolder) {
+		t.Errorf("the writing tool on a read-only session: %q", resultText(res))
+	}
+	// The read-write session still runs both.
+	if res := routedCallAt(t, h, RoutedMountPath, "acme_svc_note", map[string]any{"kb": "kbx"}); res.IsError {
+		t.Errorf("the writing tool on a read-write session: %s", resultText(res))
+	}
+}

@@ -88,7 +88,7 @@ func checkScripts(side core.Side, files []core.TreeFile) []string {
 // plugin without one, or whose server side is absent or has an unmet sdk (the
 // rule pluginProgram applies to the client side).
 func serverProgram(p core.Plugin) (*pluginserver.ScriptProgram, error) {
-	if !core.ServerScriptsOn() || !slices.Contains(p.Sides, core.SideServer) || p.Unsupported[core.SideServer] != "" {
+	if !slices.Contains(p.Sides, core.SideServer) || p.Unsupported[core.SideServer] != "" {
 		return nil, nil
 	}
 	return pluginserver.LoadScript(p.Files)
@@ -108,8 +108,8 @@ func serverRegistrationLines(name string, prog *pluginserver.ScriptProgram) []st
 // registers: the code Meridian runs, on the KBs the operator lists in the pin,
 // with the server side's permissions. With content it also prints server.star in
 // full (plugin vendor): the pinned digest is the operator's only consent, so the
-// operator reads what it covers. serverProgram is its one gate, so a build that
-// does not offer the family prints nothing. Everything a script supplies is
+// operator reads what it covers. serverProgram is its one gate, so a plugin
+// without a loadable server side prints nothing. Everything a script supplies is
 // escaped.
 func previewServerScript(w io.Writer, p core.Plugin, content bool) {
 	prog, err := serverProgram(p)

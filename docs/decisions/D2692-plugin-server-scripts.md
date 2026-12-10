@@ -10,7 +10,7 @@ amends: D1937, D1933
 - **The runtime.** It is `starcore`, as for the Surveyor's recipes, reached through `internal/pluginserver/script.go` (`LoadScript`, `CheckScript`). `pluginserver` itself imports no Starlark.
 - **Server permissions.** A server side with the family may ask for `kb`, `net`, `env` and `net_private`, plus `operator_hosts`: the hosts the operator lists in the pin. It never asks for `files`, since a server has no user home to grant. A data-only server side still asks for nothing, and `operator_hosts` belongs to no other side and not to schema 1.
 - **`plugin validate --json`.** It reports `server_scripts` and `server_registers` (the served tool names), and `plugin vendor` prints `server.star` in full.
-- **Dormant.** The family ships built but not offered. `core.ServerScriptsFamily` stays out of `builtinFamilies`, and every path reads `core.ServerScriptsOn()`. A shipped build behaves as one without the family: such a server side is unsupported, `server.star` is stored and never loaded, and the permissions are refused with the old text. The change that makes Meridian serve the tools adds the family to `builtinFamilies`, together with its documentation.
+- **Built dormant, then offered.** The family was built first and not offered: it stayed out of `builtinFamilies` and every path read `core.ServerScriptsOn()`, so a build behaved as one without the family. The change that made Meridian serve the tools added the family to `builtinFamilies` and removed the gates and `ServerScriptsOn`; a build now always offers it (`docs/plugins-server-scripts.md`).
 
 **Why.** D1937 kept the server side to data so that a KB behaves the same on every server (D746, D906). A server script does not change that, for three reasons:
 - the plugin never names a KB;
@@ -31,10 +31,6 @@ That is the condition this family is built under. The rest of the design follows
 
 **Consequences.**
 - **Changes in this change.** A server side is no longer data-only once the family is switched on, and D1937's "a server loads only data families" holds only for a server side without `scripts`.
-- **The guard of the dormant default.** `internal/pluginserver` must never register the family outside a test that checks the default (`TestServerScriptsAreNotOfferedYet`).
-- **What the switching change has to add:**
-  - the per-script size cap for `server.star`;
-  - the same step and heap limits for the top-level run at pin load as for a call;
-  - a permission diff on update that flags `operator_hosts` turning on;
-  - the docs, in `docs/plugins.md`.
+- **History of the dormant default.** The guard test `TestServerScriptsAreNotOfferedYet` and the test registrations of the family went with the switch.
+- **What the switching change had to add (done).** The per-script size cap and the step and heap limits of the top-level run already held in `starcore.LoadScript`, so it added tests; it added the permission diff on update (`operator_hosts` turning on, a server side gaining `kb`, `net`, `env` or the family) and the docs in `docs/plugins-server-scripts.md`.
 - **What any later change must preserve.** `operator_hosts` reaches only hosts the pin's `allow_hosts` lists, never a host the manifest alone names.

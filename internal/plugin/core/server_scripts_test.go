@@ -5,10 +5,6 @@ import (
 	"testing"
 )
 
-// The server scripts family is built but not offered yet (ServerScriptsFamily):
-// these tests switch it on for this package.
-func init() { RegisterFamily(ServerScriptsFamily) }
-
 // AC-plugin-services-3: the server side asks for kb, net, env, net_private and
 // operator_hosts only when it declares the scripts family, and never for files;
 // operator_hosts belongs to no other side.
@@ -89,32 +85,27 @@ func TestServerStarIsCheckedOnTheServerSide(t *testing.T) {
 	}
 }
 
-// A build without the server scripts family refuses operator_hosts with any
-// value, false included, with the text of any unknown key (#2670); the same
-// key with the family on says false is fine.
-func TestOperatorHostsIsUnknownWithoutTheFamily(t *testing.T) {
-	cases := map[string]string{
-		"server true":  v2With("components:\n  server:\n    permissions: {operator_hosts: true}\n"),
-		"server false": v2With("components:\n  server:\n    permissions: {operator_hosts: false}\n"),
-		"client false": v2With("components:\n  client:\n    permissions: {operator_hosts: false}\n"),
-		"schema 1":     validManifest + "permissions:\n  operator_hosts: false\n",
+// AC-PSS-29: a build offers the scripts family: a server side that declares
+// scripts: 1 is supported, operator_hosts is accepted on it and refused where
+// no script runs.
+func TestServerScriptsFamilyIsOffered(t *testing.T) {
+	if f, ok := FamilyOf(ServerScript); !ok || f.Side != SideServer || f.Name != "scripts" {
+		t.Fatalf("server.star belongs to %+v, %v", f, ok)
 	}
-	for name, in := range cases {
-		t.Run(name, func(t *testing.T) {
-			opts := v2Opts
-			if strings.HasPrefix(in, "schema: 1") {
-				opts = testOpts
-			}
-			WithoutFamily(t, SideServer, "scripts")
-			_, probs := ParseManifest([]byte(in), opts)
-			if !strings.Contains(strings.Join(probs, "\n"), `operator_hosts: unknown key "operator_hosts"`) {
-				t.Errorf("want the unknown-key refusal, got %v", probs)
-			}
-		})
+	if why := Supported(SideServer, "scripts", 1); why != "" {
+		t.Errorf("scripts 1 is not supported: %s", why)
 	}
-	// With the family on, a false on a script server is accepted.
-	ok := v2With("components:\n  server:\n    sdk: {scripts: 1}\n    permissions: {operator_hosts: false}\n")
+	ok := v2With("components:\n  server:\n    sdk: {scripts: 1}\n    permissions: {operator_hosts: true, net: [api.example.org]}\n")
 	if _, probs := ParseManifest([]byte(ok), v2Opts); len(probs) != 0 {
-		t.Errorf("family on, operator_hosts: false: %v", probs)
+		t.Errorf("operator_hosts on a script server: %v", probs)
+	}
+	for name, in := range map[string]string{
+		"data-only server": v2With("components:\n  server:\n    permissions: {operator_hosts: true}\n"),
+		"client":           v2With("components:\n  client:\n    permissions: {operator_hosts: true}\n"),
+	} {
+		_, probs := ParseManifest([]byte(in), v2Opts)
+		if !strings.Contains(strings.Join(probs, "\n"), "operator_hosts") {
+			t.Errorf("%s: operator_hosts accepted: %v", name, probs)
+		}
 	}
 }

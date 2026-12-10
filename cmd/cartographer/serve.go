@@ -649,6 +649,17 @@ func runServe(cfg *config.Config, reload *authReload) {
 		bs := bootstrapKBs(cfg, func(string) {})
 		// Bootstrap is over: give Ctrl-C back its default effect.
 		stopBoot()
+		// Over stdio one KB is served: a pin naming a name that is no KB of the
+		// config stops the start as over HTTP, and one naming another KB of the
+		// config warns that its tools are not served here.
+		unknown, _ := config.UnmountedPluginKBs(cfg.Plugins, bs.names, bs.skipped.Names())
+		if len(unknown) > 0 {
+			log.Fatalf("config: %s", strings.Join(unknown, "; "))
+		}
+		elsewhere, _ := config.UnmountedPluginKBs(cfg.Plugins, []string{bs.kbs[0].AuthName}, nil)
+		for _, l := range elsewhere {
+			log.Printf("WARN: %s (over stdio only %s is served)", l, bs.kbs[0].AuthName)
+		}
 		serveStdio(bs.kbs[0], bs.artifactSigners[0], bs.sqlIdxs, auditLog, latestVersion, cfg.FeedbackDestination(), stopSinks)
 	}
 }
@@ -923,11 +934,17 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		}
 		signerFor := func(n string) ed25519.PrivateKey { return signerByName[n] }
 		kbByName := func(n string) (*kb.KB, bool) { k, ok := byName[n]; return k, ok } // concept_transfer (D760)
-		// A plugin pin naming a KB that is not mounted stops the start: an
-		// operator who mistyped a KB would otherwise be served nothing in silence.
+		// A plugin pin naming a KB that is no KB of this server stops the start:
+		// an operator who mistyped a KB would otherwise be served nothing in
+		// silence. One that is configured but skipped (a clone being retried)
+		// only warns: stopping would restart the server in a loop.
 		if settingsCfg != nil {
-			if lines := config.UnmountedPluginKBs(settingsCfg.Plugins, names); len(lines) > 0 {
-				log.Fatalf("config: %s", strings.Join(lines, "; "))
+			unknown, pending := config.UnmountedPluginKBs(settingsCfg.Plugins, names, bs.skipped.Names())
+			for _, l := range pending {
+				log.Printf("WARN: %s", l)
+			}
+			if len(unknown) > 0 {
+				log.Fatalf("config: %s", strings.Join(unknown, "; "))
 			}
 		}
 		wireMounts(kbs, byName, names, settingsCfg) // cross-KB lookups (D772 aliases), before any KB serves

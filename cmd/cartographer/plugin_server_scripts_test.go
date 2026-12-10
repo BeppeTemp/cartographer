@@ -6,13 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 )
-
-// The server scripts family is built but not offered yet
-// (core.ServerScriptsFamily): these tests switch it on for this package.
-func init() { core.RegisterFamily(core.ServerScriptsFamily) }
 
 const serverScriptManifest = "schema: 2\nname: acme-svc\nversion: 0.1.0\ndisplay_name: Svc\ndescription: A service.\ncartographer: \">=0.29.0\"\ncomponents:\n  server:\n    sdk: {scripts: 1}\n    permissions: {kb: read}\n"
 
@@ -94,29 +88,6 @@ func TestPluginVendorShowsTheServerScript(t *testing.T) {
 	for _, want := range []string{"server.star (", "registers tools Meridian serves", "tool acme_svc_note (writes)", "--- server.star ---", "def note(args):", "may read KB content"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("vendor lacks %q:\n%s", want, out)
-		}
-	}
-}
-
-// A build without the server scripts family emits neither server_scripts nor
-// server_registers in `plugin validate --json`, on a plugin with a server side
-// and a server.star (#2670).
-func TestPluginValidateJSONHasNoServerFieldsWithoutTheFamily(t *testing.T) {
-	core.WithoutFamily(t, core.SideServer, "scripts")
-	pluginFixture(t)
-	dir := writeTree(t, map[string]string{"cartographer-plugin.yaml": strings.Replace(serverScriptManifest, "    permissions: {kb: read}\n", "", 1), "server.star": serverScriptTools})
-
-	code, out := runPlugin(t, "validate", dir, "--output", "json")
-	if code != 0 {
-		t.Fatalf("exit %d\n%s", code, out)
-	}
-	var doc map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(out), &doc); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	for _, k := range []string{"server_scripts", "server_registers"} {
-		if _, ok := doc[k]; ok {
-			t.Errorf("json carries %q in a build without the family:\n%s", k, out)
 		}
 	}
 }

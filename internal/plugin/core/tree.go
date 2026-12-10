@@ -231,7 +231,7 @@ func ReadTree(files []TreeFile, opts Options) (Plugin, []string) {
 	}
 	// The server side has one script, server.star, which registers the tools
 	// Meridian serves; a server side without it has nothing to check.
-	if len(problems) == 0 && ServerScriptsOn() && opts.CheckScripts != nil && opts.loads(SideServer) && p.Unsupported[SideServer] == "" {
+	if len(problems) == 0 && opts.CheckScripts != nil && opts.loads(SideServer) && p.Unsupported[SideServer] == "" {
 		if fs := serverScriptFiles(stored); len(fs) > 0 {
 			problems = append(problems, opts.CheckScripts(SideServer, fs)...)
 		}

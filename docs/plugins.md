@@ -99,6 +99,7 @@ has no row here):
 | server | `presets` | 1 | 0.29.0 | `presets/<name>/preset.yaml` and its templates: a map or journal contract |
 | server | `presets` | 2 | 0.30.0 | `presets/<name>/dashboards/<name>.yaml`, at most 32 per preset |
 | server | `roles` | 1 | 0.29.0 | `roles/<name>.yaml`: a role an `auth.roles` entry takes with `from:` |
+| server | `scripts` | 1 | 0.32.0 | `server.star`: tools Meridian serves on the KBs of a pin ([plugins-server-scripts](plugins-server-scripts.md)) |
 | atlas | `apps` | 1 | 0.29.0 | `apps/`: external-app entries in the Atlas rail |
 | atlas | `branding` | 1 | 0.29.0 | `branding/branding.yaml` and its images: the company name and logos |
 | atlas | `views` | 1 | 0.29.0 | `views/`: read-only views over a public API route |
@@ -134,7 +135,7 @@ The permissions a plugin manifest declares are validated here; nothing in this p
 | `permissions.kb` | `read` or `write`. |
 | `permissions.net` | At most 16 host patterns: an exact lowercase host or `*.suffix`, each of at least two labels, no scheme, port or path. An IP address in any spelling and a single-label host such as `localhost` are refused: a name whose last label starts with a digit is an address (dotted decimal, a decimal such as `2130706433`, hex or octal parts such as `0x7f.0x1` or `127.0x1`). A public suffix such as `*.github.io` is accepted: the user approves each permission. |
 | `permissions.files.read`, `permissions.files.write` | At most 16 globs each. A glob starts with one of `{home}`, `{xdg_config}`, `{app_data}`, `{local_app_data}`, `{documents}`, continues with `/` separators, holds no other placeholder and no `..`. A base directory other than `{documents}` must be followed by a path; an empty or `.` segment (`{home}/`, `{home}//x`, `{home}/./x`) is refused, and so is a segment with `~` or `:` (Windows short names and streams). Trailing dots and spaces of a segment are ignored when matching Cartographer's own state, as Windows ignores them. A glob that reaches Cartographer's own state is refused: the client config file, the `cartographer` config, state and cache directories (the plugin store is inside the cache one). A literal `cartographer` or `.cartographer*` segment is refused at any depth; a wildcard segment (`*`, `**`, `c*`) only while the segments before it still lead into a known location of that state (`{home}/*`, `{home}/.config/c*`, `{xdg_config}/*`, `{home}/Library/Application Support/*`), so `{xdg_config}/vendor-cli/**` and `{home}/.vendor-cli/*/y` pass. The rule is lexical and best effort (a custom `XDG_CONFIG_HOME` is invisible to it); the enforcer refuses the real state directories whatever the glob. Other sensitive paths, such as `.ssh` or a shell rc file, can be declared: the approval preview shows them and the enforcer limits them. |
-| `permissions.net_private` | Surveyor side only (refused on every other side and in schema 1). At most 16 exact host names in the `net` grammar without `*.`, each matched by a pattern of `net`. It names the hosts a Starlark recipe may reach on a private or loopback address (never link-local, where cloud metadata lives), and grants nothing alone: the Surveyor config must list the same host under `plugins.<name>.allow_private_hosts` ([Network and environment for scripts](#network-and-environment-for-scripts)). |
+| `permissions.net_private` | Surveyor side, and the server side with the scripts family (refused elsewhere and in schema 1; `operator_hosts` is the server's other key, see [plugins-server-scripts](plugins-server-scripts.md)). At most 16 exact host names in the `net` grammar without `*.`, each matched by a pattern of `net`. It names the hosts a Starlark recipe may reach on a private or loopback address (never link-local, where cloud metadata lives), and grants nothing alone: the Surveyor config must list the same host under `plugins.<name>.allow_private_hosts` ([Network and environment for scripts](#network-and-environment-for-scripts)). |
 | `permissions.env` | At most 16 names matching `^[A-Z][A-Z0-9_]*$`. `CARTOGRAPHER_*`, `LD_*`, `DYLD_*` and `XDG_*`, and `PATH`, `PATHEXT`, `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `SYSTEMROOT`, `COMSPEC`, `TMPDIR`, `TEMP` and `TMP`, are refused as pass-through names: the variables a loader or a shell resolves programs and files by. |
 
 ### Settings
@@ -285,11 +286,11 @@ unknown key under an entry, a non-scalar setting, `plugins` without `plugins_dir
 tree digest differs, or that is missing, modified, has no side of the component or whose side is unsupported here
 refuses the start with the plugin named; it is never loaded with a warning. A pin change takes a restart. Both
 components load only their own side, with `core.Options{RunningVersion, CheckScripts: star.Check}`; no client
-approval is consulted and nothing is written into the store. Why: `D1936`. The server entry's five server-script keys (`kbs` and the widening keys) are in `docs/deployment.md` §Pinned plugins.
+approval is consulted and nothing is written into the store. Why: `D1936`. The server entry's five server-script keys (`kbs` and the widening keys) are in `docs/deployment.md` §Configuration: flags, env, YAML.
 
 ### Server data: roles and presets
 
-A server plugin contributes **data**, never code, and only what a pinned digest approved. Two families, because a KB's
+A server plugin contributes data and, with the scripts family, one script ([plugins-server-scripts](plugins-server-scripts.md)), only what a pinned digest approved. Two data families, because a KB's
 behaviour is carried by the KB and must not differ per server (D746, D906):
 
 - **Roles** are used by Meridian's own authorization. A role of a plugin is a template: the operator's `auth.roles`
@@ -965,8 +966,7 @@ plugin lists tools, the provider's global MCP entry becomes the bridge at the ne
 folders (D1757 amends D737; sync.md §Workspace scope). The limits, by design:
 
 - A provider with an access profile (`clients.<provider>.access`) keeps the HTTP entry and sees no plugin tool.
-- A client connected by hand with a direct URL ([mcp-clients](mcp-clients.md)) never receives a plugin tool; the
-  server has no plugin tools of its own.
+- A client connected by hand with a direct URL ([mcp-clients](mcp-clients.md)) never receives a client plugin's tool; a server script's tools are Meridian's own ([plugins-server-scripts](plugins-server-scripts.md)).
 - A plugin tool is invisible until `sync` has switched the entry; a client restarts to load it.
 
 ## Tools in a session

@@ -51,7 +51,10 @@ type Request struct {
 
 // slot is the process-wide slot: a plugin call runs alone, because the heap
 // watchdog samples the whole process (a second script's allocations would
-// count against the first) and so a script never meets another's state.
+// count against the first) and so a script never meets another's state. It
+// serialises scripts only: the core tools of other callers run beside a script,
+// and their allocations count against its heap cap too (an approximation the
+// cap documents, starcore/limits.go).
 var slot = make(chan struct{}, 1)
 
 type slotHeld struct{}

@@ -91,3 +91,5 @@
 {"q": "which minor receives fixes: only the latest minor receives fixes", "want": ["using-cartographer/deprecation/supported-versions"]}
 {"q": "what does the check catalogue list?", "want": ["using-cartographer/lint/check-catalogue-d354"]}
 {"q": "when is a generated index stale?", "want": ["using-cartographer/lint/generated-indexes-d301"]}
+{"q": "what does the scripts family of a server plugin allow in its permissions?", "want": ["using-cartographer/plugins-server-scripts/permissions-of-the-server-side"]}
+{"q": "how may a server plugin script call KB tools as the caller?", "want": ["using-cartographer/plugins-server-scripts/kb-tools-for-scripts"]}
