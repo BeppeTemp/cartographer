@@ -83,6 +83,12 @@ type CallSpec struct {
 	// Perms.NetPrivate declares it too; the client never sets it.
 	PrivateHosts []string
 
+	// InsecureHTTP lets http.request use plain http to a host the effective
+	// net list allows (a server's allow_insecure_http). Without it plain http
+	// is for a loopback host only. The address checks and the refusal of an
+	// https-to-http redirect never change.
+	InsecureHTTP bool
+
 	// Replay, when set, answers http.request from recordings and never touches a
 	// network (replay.go). Only `plugin test` sets it; the Surveyor never does.
 	Replay *Replay
@@ -182,6 +188,7 @@ func (p *Script) Invoke(ctx context.Context, spec CallSpec) (res any, err error)
 	}
 	cc.net = newNetState(cc, spec.Version, net)
 	cc.net.private = spec.PrivateHosts
+	cc.net.insecure = spec.InsecureHTTP
 	cc.net.replay = spec.Replay
 	if spec.Ext != nil {
 		cc.Ext = spec.Ext(cc)

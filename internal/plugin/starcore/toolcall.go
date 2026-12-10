@@ -87,3 +87,24 @@ func ToolResultText(ctx context.Context, v starlark.Value) (string, error) {
 	}
 	return CapText(out.String())
 }
+
+// ToolArgFunc is CallSpec.Arg of a tool called with a JSON object: the
+// arguments validated against the tool's schema, handed to the impl as one dict.
+func ToolArgFunc(raw json.RawMessage) func(*Registration) (starlark.Tuple, error) {
+	return func(reg *Registration) (starlark.Tuple, error) {
+		args, err := ToolArguments(reg, raw)
+		if err != nil {
+			return nil, &CallError{Kind: Failed, Msg: err.Error()}
+		}
+		v, err := ToStarlark(args)
+		if err != nil {
+			return nil, &CallError{Kind: Failed, Msg: err.Error()}
+		}
+		return starlark.Tuple{v}, nil
+	}
+}
+
+// ToolResultFunc is CallSpec.Result of a tool: the text ToolResultText makes.
+func ToolResultFunc(ctx context.Context, v starlark.Value) (any, error) {
+	return ToolResultText(ctx, v)
+}
