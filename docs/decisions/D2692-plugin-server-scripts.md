@@ -3,7 +3,7 @@ topic: architecture
 amends: D1937, D1933
 ---
 
-# D-new-plugin-server-scripts — a plugin's server side may carry one script, server.star, built dormant until Meridian serves its tools
+# D2692 — a plugin's server side may carry one script, server.star, built dormant until Meridian serves its tools
 
 **Decision.**
 - **The family.** A schema 2 server side may declare a `scripts` family (`components.server.sdk.scripts: 1`). That family owns one root file, `server.star`. It has no `load()` and no `lib/`, and it registers `tool`s by the same `tool()` rule as the client (`starcore.ToolRegistrar`).

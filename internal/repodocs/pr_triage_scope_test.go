@@ -423,3 +423,44 @@ func TestPRTriageReadsThePreviousNameOfARenamedFile(t *testing.T) {
 		t.Errorf("a file renamed out of an invariant area is read by its previous name (exit %d)\n%s", code, out)
 	}
 }
+
+// A pull request is merged without the lander's numbering (D672): a D-new-*.md decision file it adds
+// is refused, one it renames away from is not (#2692).
+func TestPRTriageBlocksAnUnnumberedDecisionInAPR(t *testing.T) {
+	bash := bashOrSkip(t)
+	dir := t.TempDir()
+	fake := `#!/bin/sh
+case "$1 $2" in
+  "pr view") printf '{"title":"docs: a decision","author":{"login":"u"},"closingIssuesReferences":[],"statusCheckRollup":[],"body":"","headRefName":"b","labels":[],"assignees":[]}' ;;
+  "api --paginate") printf '%b' "$FILES" ;;
+  "api repos/{owner}/{repo}/pulls/7") printf 'MEMBER\tUser\n' ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The paths are built, not written whole: a whole path would read as a cited document (TestEveryCitedDocumentationPathExists).
+	dec := "docs/" + "decisions/"
+	cases := []struct {
+		files string
+		block bool
+	}{
+		{"4\t0\t" + dec + "D-new-x.md\n", true},
+		{"4\t0\t" + dec + "D7-x.md\n0\t0\t" + dec + "D-new-x.md\n", false},
+		{"4\t0\t" + dec + "D7-x.md\n", false},
+	}
+	for _, c := range cases {
+		cmd := exec.Command(bash, "scripts/pr-triage.sh", "7")
+		cmd.Dir = repoRoot(t)
+		cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "FILES="+c.files)
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("%q: pr-triage.sh: %v\n%s%s", c.files, err, out.String(), errb.String())
+		}
+		if got := strings.Contains(out.String(), "name it D7-<slug>.md"); got != c.block {
+			t.Errorf("%q: blocked = %v, want %v\n%s", c.files, got, c.block, out.String())
+		}
+	}
+}

@@ -341,6 +341,12 @@ fi
 # The acceptance criteria of the message, traced to the tests of the tree: branch mode only (a PR has no tree here), advisory and fail open as above.
 [ $# -ge 1 ] || TRIAGE_BODY=$body "$(dirname "$0")/ac-trace.sh" || echo "WARN: ac-trace.sh failed — the criteria check did not run"
 [ -n "$decision" ] && echo "Decision file: $decision"
+# A pull request is squash-merged by hand, not numbered by the lander: its decision file is D<pr number>-<slug>.md (D672).
+# Only a file the PR adds counts (a rename away from an unnumbered name lists it with 0 lines).
+if [ $# -ge 1 ] && awk -F'\t' '$1 > 0 && $3 ~ /^docs\/decisions\/D-new/ { f = 1 } END { exit !f }' <<<"$files"; then
+  blocked=1
+  echo "BLOCK: a decision file is named D-new-*.md — a pull request merges without the lander's numbering: name it D$PR-<slug>.md (D672)"
+fi
 # The line a fix names its origin on: a contributor's `Regression-of:`, a maintainer's
 # `Introduced-by:` that is not `unknown` (cartographer-review-pr §When a defect escapes).
 escape=$(tr -d '\r' <<<"$body" | grep -iE '^(regression-of|introduced-by):[[:space:]]*[^[:space:]]' |
