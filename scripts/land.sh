@@ -576,6 +576,17 @@ landed_on_main() {
   return 1
 }
 
+# slug_on_main <slug>: 0 when a commit on main carries exactly this Lander-Slug, whatever its tip:
+# the slug landed at some point. For a wait that never saw the queue entry (#2697), where no tip is
+# known; a later version of the slug would match too, which that wait cannot tell apart.
+slug_on_main() {
+  local c
+  for c in $(g log "$main_ref" --format=%H --fixed-strings --grep="Lander-Slug: $1"); do
+    [ "$(trailer Lander-Slug "$c")" = "$1" ] && return 0
+  done
+  return 1
+}
+
 # The title types a change is held under while the freeze is open: the rows of profiles.tsv with
 # `held` (feat, perf, refactor and `breaking`: a `!` title or a `BREAKING CHANGE` line). The file
 # is read once; one that is missing or has a row of another shape stops the lander (the freeze is
@@ -1580,8 +1591,11 @@ check_stale() {
 # Lander-Slug and the Lander-Tip of the queued commit it last saw, 1 with the reason of
 # `failed/<slug>` when it was rejected (the lander moves it there), or when ready/<slug> is gone and
 # nothing landed it. A failed/ ref counts only while ready/<slug> is not queued again and main does
-# not carry the change (main is read first: the lander removes a stale failed/ ref after the merge). It never
-# starts a lander and never writes to origin; a read of origin that keeps failing is exit 1.
+# not carry the change (main is read first: the lander removes a stale failed/ ref after the merge).
+# A wait that never saw ready/<slug> has no tip: failed/<slug> is stale when main carries the
+# version it rejected, and with no failed/ ref a commit on main with exactly that Lander-Slug counts
+# as landed (#2697). It never starts a lander and never writes to origin; a read of origin that
+# keeps failing is exit 1.
 wait_for() {
   local slug=$1 sha= tip= cur f why gone=0
   while :; do
@@ -1601,10 +1615,15 @@ wait_for() {
       if [ -n "$sha" ] && landed_on_main "$slug" "$sha"; then echo "land: $slug landed"; exit 0; fi
       f=$(g rev-parse -q --verify "refs/remotes/origin/failed/$slug" 2>/dev/null || true)
       if [ -n "$f" ]; then
+        # No sha was seen: failed/<slug> (on top of the rejected queued commit) is stale when main carries that very version (#2697).
+        if [ -z "$sha" ] && landed_on_main "$slug" "$f^"; then echo "land: $slug landed"; exit 0; fi
         why=$(g log -1 --format=%s "$f")
         echo "land: $slug rejected: ${why#lander: }"
         exit 1
       fi
+      # A wait that began after the merge never saw ready/<slug>: with no failed/ ref either, the slug on main decides (#2697).
+      # Ambiguous only when a new version is not queued yet: the old landing matches.
+      if [ -z "$sha" ] && slug_on_main "$slug"; then echo "land: $slug landed"; exit 0; fi
       # Its entry is deleted after the merge, and the fetch just made read both: a second look
       # settles a read of main that was one poll behind before it says the change vanished.
       if [ "$gone" = 1 ]; then
