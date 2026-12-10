@@ -515,6 +515,10 @@ func (v *validator) netPrivate(base string, p *Permissions) {
 	}
 }
 
+// HostProblem is why h is not a valid host pattern of a net list ("" when it
+// is): the grammar of a manifest net entry, for an operator's allow_hosts.
+func HostProblem(h string) string { return hostProblem(h) }
+
 // PrivateHostProblem checks one private-network host, of the manifest's
 // net_private or the Surveyor's allow_private_hosts: the grammar of a net host
 // without the *. wildcard, because a private grant names one machine.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -108,8 +109,31 @@ func pluginVendor(args []string) int {
 			fmt.Println("\natlas side: loaded by the server from its plugins pin")
 		}
 		fmt.Printf("\n# pin the %s side in the %s config:\nplugins_dir: %s\nplugins:\n  %s:\n    digest: %s\n", s, s, quoteYAML(dir), name, p.Digest)
+		if s == core.SideServer {
+			printServerPinKeys(os.Stdout, &p)
+		}
 	}
 	return 0
+}
+
+// printServerPinKeys prints the keys a server script plugin needs in its pin: kbs,
+// which is required, and one comment per widening its manifest allows. It
+// prints nothing for a plugin without server.star, or while the build does
+// not offer the family.
+func printServerPinKeys(w io.Writer, p *core.Plugin) {
+	if !hasServerScript(p) {
+		return
+	}
+	fmt.Fprintln(w, "    kbs: [<kb names>]  # required: the mounted KBs the tools of server.star are served on")
+	perms := p.Manifest.Components[core.SideServer].Permissions
+	if perms.OperatorHostsOn() {
+		fmt.Fprintln(w, "    # allow_hosts: [<hosts>]  # the hosts this plugin may reach besides its net list (operator_hosts)")
+	}
+	if perms != nil {
+		for _, h := range perms.NetPrivate {
+			fmt.Fprintf(w, "    # allow_private_hosts: [%s]  # lets the plugin reach this host when it resolves to a private address\n", quoteYAML(h))
+		}
+	}
 }
 
 // quoteYAML quotes a path for the config lines printed above.

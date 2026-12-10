@@ -285,7 +285,7 @@ unknown key under an entry, a non-scalar setting, `plugins` without `plugins_dir
 tree digest differs, or that is missing, modified, has no side of the component or whose side is unsupported here
 refuses the start with the plugin named; it is never loaded with a warning. A pin change takes a restart. Both
 components load only their own side, with `core.Options{RunningVersion, CheckScripts: star.Check}`; no client
-approval is consulted and nothing is written into the store. Why: `D1936`.
+approval is consulted and nothing is written into the store. Why: `D1936`. The server entry's five server-script keys (`kbs` and the widening keys) are in `docs/deployment.md` §Pinned plugins.
 
 ### Server data: roles and presets
 
