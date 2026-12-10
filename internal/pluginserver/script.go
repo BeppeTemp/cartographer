@@ -15,6 +15,10 @@ import (
 // host.
 const KindTool = "tool"
 
+// KindExport is a function the plugin offers to the server plugins that depend
+// on it; it is never served as a tool.
+const KindExport = "export"
+
 // ScriptProgram is a loaded server.star.
 type ScriptProgram struct{ *starcore.Script }
 
@@ -28,7 +32,7 @@ func LoadScript(files []core.TreeFile) (*ScriptProgram, error) {
 			own = append(own, f)
 		}
 	}
-	s, err := starcore.LoadScript(own, starcore.ToolOptions(core.ServerScript, KindTool))
+	s, err := starcore.LoadScript(own, starcore.ToolOptions(core.ServerScript, KindTool, KindExport))
 	if s == nil || err != nil {
 		return nil, err
 	}
@@ -52,6 +56,17 @@ func (p *ScriptProgram) Tools() []starcore.Registration {
 	var out []starcore.Registration
 	for _, r := range p.Sorted() {
 		if r.Kind == KindTool {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// Exports are the export registrations, in the order Sorted lists them.
+func (p *ScriptProgram) Exports() []starcore.Registration {
+	var out []starcore.Registration
+	for _, r := range p.Sorted() {
+		if r.Kind == KindExport {
 			out = append(out, r)
 		}
 	}

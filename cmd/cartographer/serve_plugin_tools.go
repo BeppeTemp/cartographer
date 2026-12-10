@@ -29,15 +29,84 @@ type servedPluginTool struct {
 // serverPluginTools are the tools of the pinned plugins, set once at start.
 var serverPluginTools []servedPluginTool
 
+// callKBKey carries the name of the KB a plugin tool is served on, from the
+// mount that registers it to the tool's run: the exports the script calls are
+// resolved on that KB.
+type callKBKey struct{}
+
 // pluginToolsFor are the tools served on the KB of a mount name.
 func pluginToolsFor(all []servedPluginTool, kbName string) []mcpserver.PluginTool {
 	var out []mcpserver.PluginTool
 	for _, t := range all {
 		if slices.Contains(t.kbs, kbName) {
-			out = append(out, t.tool)
+			tool, run := t.tool, t.tool.Run
+			tool.Run = func(ctx context.Context, args json.RawMessage, kb mcpserver.PluginKB) (string, error) {
+				return run(context.WithValue(ctx, callKBKey{}, kbName), args, kb)
+			}
+			out = append(out, tool)
 		}
 	}
 	return out
+}
+
+// serverPlugin is a pinned plugin with a server script: what an export call
+// runs, under the plugin's own pin.
+type serverPlugin struct {
+	p    *core.Plugin
+	prog *pluginserver.ScriptProgram
+	pin  config.PluginPin
+}
+
+// serverRegistry is the pinned plugins with a script, by name.
+type serverRegistry map[string]*serverPlugin
+
+// request is the request of one call of a registration of the plugin under its own
+// pin: its permissions, settings, hosts and timeout, never a caller's.
+func (sp *serverPlugin) request(tool string, kb mcpserver.PluginKB, args json.RawMessage) pluginserver.Request {
+	return pluginserver.Request{
+		Plugin: sp.p.Manifest.Name, Version: sp.p.Manifest.Version, Tool: tool, Params: args,
+		Permissions: sp.p.Manifest.Components[core.SideServer].Permissions,
+		Declared:    sp.p.Manifest.Settings, Values: sp.pin.Settings,
+		AllowHosts: sp.pin.AllowHosts, AllowPrivateHosts: sp.pin.AllowPrivateHosts, AllowInsecureHTTP: sp.pin.AllowInsecureHTTP, CallTimeout: sp.pin.CallTimeout,
+		KB: kb, Depends: sp.p.Manifest.Depends,
+		Log: pluginLog{plugin: sp.p.Manifest.Name},
+	}
+}
+
+// exportResolver is the starcore.PluginCaller of one server call: the same KB,
+// the same caller (kb is the call's own adapter), so a callee's write is gated
+// and audited as the caller's. The callee must be pinned on that KB.
+type exportResolver struct {
+	reg    serverRegistry
+	kbName string
+	kb     mcpserver.PluginKB
+}
+
+func (r exportResolver) Call(ctx context.Context, c starcore.PluginCall) (json.RawMessage, error) {
+	sp := r.reg[c.Dep]
+	switch {
+	case sp == nil:
+		return nil, fmt.Errorf("plugin %s is not a pinned and enabled server plugin with a script", c.Dep)
+	case !slices.Contains(sp.pin.KBs, r.kbName):
+		return nil, fmt.Errorf("plugin %s is not pinned on the KB of this call (%s): its pin lists %s", c.Dep, r.kbName, strings.Join(sp.pin.KBs, ", "))
+	}
+	if ok, err := core.RangeMet(c.Range, sp.p.Manifest.Version); err != nil || !ok {
+		return nil, fmt.Errorf("plugin %s %s does not meet %s, the range the caller depends on", c.Dep, sp.p.Manifest.Version, c.Range)
+	}
+	i := slices.IndexFunc(sp.prog.Exports(), func(e starcore.Registration) bool { return e.Name == c.Export })
+	if i < 0 {
+		return nil, fmt.Errorf("plugin %s has no export %q", c.Dep, c.Export)
+	}
+	req := sp.request(c.Export, r.kb, c.Args)
+	// The narrowing only grows; the slot the top-level call holds covers this
+	// one (RunExport), and a nested call starts its own heap watch, taken at
+	// each Invoke, sequentially under the caller's.
+	req.ReadOnlyKB, req.KBReadOnly, req.Chain, req.Plugins, req.PluginCalls = c.ReadOnly, c.KBReadOnly, c.Chain, r, c.Calls
+	text, err := sp.prog.RunExport(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(text), nil
 }
 
 // pluginTools builds the tools of the plugins' server scripts, sorted by served
@@ -46,6 +115,7 @@ func pluginToolsFor(all []servedPluginTool, kbName string) []mcpserver.PluginToo
 // schema that declares `kb` (the routed mount adds that argument).
 func pluginTools(cfg *config.Config, plugins []*core.Plugin) ([]servedPluginTool, error) {
 	var out []servedPluginTool
+	reg := serverRegistry{}
 	owner := map[string]string{}
 	for _, p := range plugins {
 		if !hasServerScript(p) {
@@ -59,6 +129,7 @@ func pluginTools(cfg *config.Config, plugins []*core.Plugin) ([]servedPluginTool
 		if prog == nil {
 			continue
 		}
+		reg[p.Manifest.Name] = &serverPlugin{p: p, prog: prog, pin: pin}
 		for _, r := range prog.Tools() {
 			name := core.ToolName(p.Manifest.Name, r.Name)
 			refuse := func(why string) error {
@@ -76,7 +147,7 @@ func pluginTools(cfg *config.Config, plugins []*core.Plugin) ([]servedPluginTool
 			}
 			owner[name] = p.Manifest.Name
 			out = append(out, servedPluginTool{
-				tool: mcpserver.PluginTool{Plugin: p.Manifest.Name, Name: r.Name, Description: r.Help, Params: r.Params, Writes: r.Writes, Run: pluginRun(p, prog, pin, r.Name)},
+				tool: mcpserver.PluginTool{Plugin: p.Manifest.Name, Name: r.Name, Description: r.Help, Params: r.Params, Writes: r.Writes, Run: pluginRun(reg[p.Manifest.Name], reg, r.Name)},
 				kbs:  pin.KBs,
 			})
 		}
@@ -99,16 +170,12 @@ func declaresKB(params []byte) bool {
 
 // pluginRun is the Run of a tool: the script under the pin's permissions, with
 // the KB of the call. A failure that is the host's is an internal error.
-func pluginRun(p *core.Plugin, prog *pluginserver.ScriptProgram, pin config.PluginPin, tool string) func(context.Context, json.RawMessage, mcpserver.PluginKB) (string, error) {
+func pluginRun(sp *serverPlugin, reg serverRegistry, tool string) func(context.Context, json.RawMessage, mcpserver.PluginKB) (string, error) {
 	return func(ctx context.Context, args json.RawMessage, kb mcpserver.PluginKB) (string, error) {
-		text, err := prog.RunTool(ctx, pluginserver.Request{
-			Plugin: p.Manifest.Name, Version: p.Manifest.Version, Tool: tool, Params: args,
-			Permissions: p.Manifest.Components[core.SideServer].Permissions,
-			Declared:    p.Manifest.Settings, Values: pin.Settings,
-			AllowHosts: pin.AllowHosts, AllowPrivateHosts: pin.AllowPrivateHosts, AllowInsecureHTTP: pin.AllowInsecureHTTP, CallTimeout: pin.CallTimeout,
-			KB:  kb,
-			Log: pluginLog{plugin: p.Manifest.Name},
-		})
+		kbName, _ := ctx.Value(callKBKey{}).(string)
+		req := sp.request(tool, kb, args)
+		req.Plugins = exportResolver{reg: reg, kbName: kbName, kb: kb}
+		text, err := sp.prog.RunTool(ctx, req)
 		var ce *starcore.CallError
 		if errors.As(err, &ce) && ce.Kind == starcore.Internal {
 			return "", &mcpserver.PluginInternalError{Msg: ce.Msg}

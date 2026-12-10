@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
@@ -94,11 +95,11 @@ func serverProgram(p core.Plugin) (*pluginserver.ScriptProgram, error) {
 	return pluginserver.LoadScript(p.Files)
 }
 
-// serverRegistrationLines are the tool lines of a server script with their
+// serverRegistrationLines are the tool and export lines of a server script with their
 // positions, under the names Meridian serves them by.
 func serverRegistrationLines(name string, prog *pluginserver.ScriptProgram) []string {
 	var out []string
-	for _, r := range prog.Tools() {
+	for _, r := range prog.Sorted() {
 		out = append(out, fmt.Sprintf("%s  (%s)", star.Line(r, name), r.Pos))
 	}
 	return out
@@ -131,6 +132,36 @@ func previewServerScript(w io.Writer, p core.Plugin, content bool) {
 	for _, f := range p.Files {
 		if content && f.Path == core.ServerScript {
 			printScriptFile(w, f)
+		}
+	}
+}
+
+// previewServerDependencies prints, for each depends name that has a tree in
+// the store being filled, the server exports of that tree and the permissions of
+// its server side, with the digest: a server export a script calls runs under
+// the dependency's own pin, on the same KB, never with this plugin's
+// permissions, so the operator who pins this plugin reads what it can reach.
+func previewServerDependencies(w io.Writer, p core.Plugin, store core.Store, opts core.Options) {
+	for _, dep := range slices.Sorted(maps.Keys(p.Manifest.Depends)) {
+		for _, digest := range store.Digests(dep) {
+			dp, err := store.Open(dep, digest, opts)
+			if err != nil || !slices.Contains(dp.Sides, core.SideServer) {
+				continue
+			}
+			prog, err := serverProgram(dp)
+			if err != nil || prog == nil {
+				continue
+			}
+			fmt.Fprintf(w, "dependency %s %s (digest %s): server exports it offers (they run with %s's own pin and permissions, never this plugin's):\n",
+				escapeControl(dep), escapeControl(dp.Manifest.Version), digest[:12], escapeControl(dep))
+			for _, x := range prog.Exports() {
+				l := x.Name
+				if x.Writes {
+					l += " (writes)"
+				}
+				fmt.Fprintf(w, "  export %s\n", escapeControl(l))
+			}
+			plugin.PreviewPermissions(w, "  server permissions of "+escapeControl(dep)+":", core.SideServer, dp.Manifest.Components[core.SideServer].Permissions)
 		}
 	}
 }

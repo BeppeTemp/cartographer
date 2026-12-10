@@ -79,6 +79,25 @@ func (s Store) dir(name, digest string) (string, error) {
 	return filepath.Join(s.Root, name, digest), nil
 }
 
+// Digests are the digests stored under name, sorted: what `plugin vendor` reads
+// to show the dependencies of a tree. A name that is not valid has none.
+func (s Store) Digests(name string) []string {
+	if checkName(name) != nil {
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Join(s.Root, name))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() && digestRe.MatchString(e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
 // Put stores files under name after validating them: ReadTree must report no
 // problem and the digest must be want. The tree is written to a temp directory,
 // read back through ReadTree, checked against want again (the bytes validated

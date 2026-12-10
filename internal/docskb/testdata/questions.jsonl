@@ -95,3 +95,4 @@
 {"q": "how may a server plugin script call KB tools as the caller?", "want": ["using-cartographer/plugins-server-scripts/kb-tools-for-scripts"]}
 {"q": "is a cycle or a deep chain of plugin calls refused?", "want": ["using-cartographer/plugins-exports/calling-one"]}
 {"q": "are the permissions and settings of the callee the caller's or its own?", "want": ["using-cartographer/plugins-exports/what-the-callee-runs-with"]}
+{"q": "which pin does a server callee run with, and on which KB?", "want": ["using-cartographer/plugins-exports/on-the-server"]}

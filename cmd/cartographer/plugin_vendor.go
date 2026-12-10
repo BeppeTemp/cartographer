@@ -89,6 +89,7 @@ func pluginVendor(args []string) int {
 		plugin.Preview(os.Stdout, p, plugin.PreviewInfo{Source: gitx.RedactRemoteURL(recorded), Ref: src.Ref, SHA: sha, Side: s}, opts)
 		if s == core.SideServer {
 			previewServerScript(os.Stdout, p, true)
+			previewServerDependencies(os.Stdout, p, core.Store{Root: dir}, opts)
 		}
 		fmt.Println()
 	}

@@ -3,7 +3,8 @@ package pluginserver
 // This file is the runtime host of a server tool call: it runs one tool that a
 // plugin's server.star registered, under the permissions the manifest declared
 // as the operator's pin narrowed or widened them, one call at a time per
-// process. Nothing calls it yet: serving the tools is a later change.
+// process. It runs a tool Meridian serves, and an export a tool of another
+// plugin calls through plugins.call.
 
 import (
 	"context"
@@ -44,6 +45,19 @@ type Request struct {
 	// that limit whatever this says.
 	KB         starcore.KBCaller
 	ReadOnlyKB bool
+	// KBReadOnly limits kb.call to read-only tools without the session being
+	// read-only: the narrowing an export inherits from a writes=False tool or
+	// export that called it.
+	KBReadOnly bool
+
+	// Depends are the manifest's depends, the plugins plugins.call may reach;
+	// Chain the plugin calls that led to this one; Plugins resolves them. Nil
+	// Plugins means plugins.call reaches none.
+	Depends map[string]string
+	Chain   []starcore.ChainFrame
+	// PluginCalls is the chain's plugins.call counter (starcore.PluginCall.Calls).
+	PluginCalls *int
+	Plugins     starcore.PluginCaller
 
 	// Log receives log.* and print; nil discards.
 	Log io.Writer
@@ -99,10 +113,24 @@ func (x *kbExt) KB() *starcore.KBState { return x.kb }
 // when there is one, is a *starcore.CallError. The wait for the slot counts in
 // the call's timeout: past it the call fails busy and no script ran.
 func (p *ScriptProgram) RunTool(ctx context.Context, req Request) (string, error) {
+	return p.run(ctx, KindTool, req)
+}
+
+// RunExport runs an export of the script for a plugin that depends on it and
+// returns its result as JSON. It is RunTool's call with the export's own
+// registration: the callee's permissions, settings, pin and KB access, and a
+// slot the caller already holds.
+func (p *ScriptProgram) RunExport(ctx context.Context, req Request) (string, error) {
+	return p.run(ctx, KindExport, req)
+}
+
+func (p *ScriptProgram) run(ctx context.Context, kind string, req Request) (string, error) {
 	timeout := req.CallTimeout
 	if timeout <= 0 {
 		timeout = starcore.ToolTimeout
 	}
+	// The pin's timeout is a ceiling: a nested call's context already carries
+	// the caller's deadline, and the earlier of the two wins.
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// A call that holds the slot and calls another script (an export) does not
@@ -117,26 +145,38 @@ func (p *ScriptProgram) RunTool(ctx context.Context, req Request) (string, error
 		}
 	}
 	var writes bool
-	for _, r := range p.Tools() {
+	regs := p.Tools()
+	if kind == KindExport {
+		regs = p.Exports()
+	}
+	for _, r := range regs {
 		if r.Name == req.Tool {
 			writes = r.Writes
 		}
 	}
+	// A registration that does not write reads only, whoever calls it; the
+	// narrowing of the caller is never cleared.
+	kbRO := req.KBReadOnly || !writes
 	spec := starcore.CallSpec{
-		Kind: KindTool, Name: req.Tool, Plugin: req.Plugin, Version: req.Version,
+		Kind: kind, Name: req.Tool, Plugin: req.Plugin, Version: req.Version,
 		Perms: EffectivePermissions(req.Permissions, req.AllowHosts), Declared: req.Declared, Values: req.Values,
 		LookupEnv: lookupEnv, PrivateHosts: req.AllowPrivateHosts, InsecureHTTP: req.AllowInsecureHTTP, HostSide: core.SideServer,
 		Log:    req.Log,
 		Steps:  starcore.MaxCallStepsTool, // the deadline is the context's, set above
 		Arg:    starcore.ToolArgFunc(req.Params),
 		Result: starcore.ToolResultFunc,
+		Plugins: &starcore.PluginsState{Caller: req.Plugins, Depends: req.Depends, Chain: req.Chain, Calls: req.PluginCalls,
+			ReadOnly: req.ReadOnlyKB, KBReadOnly: kbRO},
 		Ext: func(*starcore.CallCtx) any {
-			st := &starcore.KBState{Caller: req.KB, ReadOnly: req.ReadOnlyKB || !writes}
-			if !req.ReadOnlyKB && !writes {
-				st.Why = "this tool is registered writes=False"
+			st := &starcore.KBState{Caller: req.KB, ReadOnly: req.ReadOnlyKB || kbRO}
+			if !req.ReadOnlyKB && kbRO {
+				st.Why = "this " + kind + " is registered writes=False or was called by one"
 			}
 			return &kbExt{kb: st}
 		},
+	}
+	if kind == KindExport {
+		spec.Result = starcore.ExportResult
 	}
 	if specHook != nil {
 		specHook(&spec)
@@ -147,7 +187,7 @@ func (p *ScriptProgram) RunTool(ctx context.Context, req Request) (string, error
 	}
 	text, ok := out.(string)
 	if !ok {
-		return "", &starcore.CallError{Kind: starcore.Internal, Msg: fmt.Sprintf("a tool result is %T, not text", out)}
+		return "", &starcore.CallError{Kind: starcore.Internal, Msg: fmt.Sprintf("a result is %T, not text", out)}
 	}
 	return text, nil
 }
