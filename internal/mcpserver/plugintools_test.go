@@ -352,3 +352,29 @@ func TestReadOnlySessionRefusesOnlyThePluginsWritingTool(t *testing.T) {
 		t.Errorf("the writing tool on a read-write session: %s", resultText(res))
 	}
 }
+
+// AC-PSS-50: kb_status lists name, version and the served tool names of the
+// plugins serving on that KB, and has no plugins field on a KB with none.
+func TestKBStatusListsThePluginsServingOnTheKB(t *testing.T) {
+	with, without := New("test"), New("test")
+	tools := fakeTools("atlas_overview", `{}`)
+	for i := range tools {
+		tools[i].Version = "1.4.0"
+	}
+	RegisterKBTools(with, setupTestKB(t), Deps{PluginTools: tools})
+	RegisterKBTools(without, setupTestKB(t), Deps{})
+
+	var st struct {
+		Plugins []PluginInfo `json:"plugins"`
+	}
+	if err := json.Unmarshal([]byte(callOK(t, with, "kb_status", `{}`)), &st); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Plugins) != 1 || st.Plugins[0].Name != "acme-svc" || st.Plugins[0].Version != "1.4.0" ||
+		strings.Join(st.Plugins[0].Tools, ",") != "acme_svc_lookup,acme_svc_note" {
+		t.Errorf("plugins = %+v", st.Plugins)
+	}
+	if out := callOK(t, without, "kb_status", `{}`); strings.Contains(out, `"plugins"`) {
+		t.Errorf("a KB with no plugin reports the field: %s", out)
+	}
+}

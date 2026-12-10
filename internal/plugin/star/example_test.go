@@ -75,6 +75,7 @@ func TestExamplePluginRuns(t *testing.T) {
 	tool := base
 	tool.Kind, tool.Name, tool.Params, tool.ReadOnly = KindTool, "echo", []byte(`{"kb":"kb-a","text":"x"}`), true
 	tool.Host.KB = newFakeKB()
+	tool.Host.CoreTool = func(string) bool { return true }
 	res, err := prog.call(context.Background(), tool, callOpts{timeout: exampleBudget})
 	if err != nil || !strings.Contains(res.Text, `"echo": "x"`) {
 		t.Errorf("echo: %q, %v", res.Text, err)

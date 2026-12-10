@@ -233,7 +233,7 @@ func TestPluginPreviewListsTheDependencysExports(t *testing.T) {
 	for _, want := range []string{
 		"depends on bee >=1.0.0: installed 1.0.0, met",
 		"exports (they run with bee's own approved permissions, not this plugin's):",
-		"own", "write (writes)", "permissions of bee:", "may read environment variables: BEE_VAR", "may read and write KB content",
+		"own", "write (writes)", "\n    permissions of bee:", "\n      may read environment variables: BEE_VAR", "\n      may read and write KB content",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("preview lacks %q:\n%s", want, out)
@@ -270,5 +270,52 @@ func TestBridgeCalleeHonoursTheClientsKBSet(t *testing.T) {
 	user, _ := scriptedByName(cfg, "a-user")
 	if got := bridgeKBFor(cfg, user, probe); got != nil {
 		t.Errorf("a callee with no kb permission got %T", got)
+	}
+}
+
+// kb_status's plugins reach kb.call through the client's adapters: the MCP
+// adapter parses them, and the scoped adapter asks only about the client's KBs.
+func TestScopedKBServerPluginsAreHeldToTheClientsKBs(t *testing.T) {
+	probe := &listerKB{}
+	s := scopedKB{KBCaller: probe, allowed: []string{"kb-a"}}
+	if _, err := s.ServerPlugins(context.Background(), "kb-b"); err == nil || len(probe.asked) != 0 {
+		t.Errorf("a KB outside the set was asked about: %v %v", err, probe.asked)
+	}
+	got, err := s.ServerPlugins(context.Background(), "kb-a")
+	if err != nil || len(got) != 1 || got[0].Name != "acme-svc" || len(probe.asked) != 1 {
+		t.Errorf("%v %v %v", got, err, probe.asked)
+	}
+	if _, err := (scopedKB{KBCaller: &recordingKB{}, allowed: []string{"kb-a"}}).ServerPlugins(context.Background(), "kb-a"); err == nil {
+		t.Error("an adapter that cannot list answered")
+	}
+}
+
+type listerKB struct {
+	recordingKB
+	asked []string
+}
+
+func (l *listerKB) ServerPlugins(_ context.Context, kb string) ([]starcore.ServerPlugin, error) {
+	l.asked = append(l.asked, kb)
+	return []starcore.ServerPlugin{{Name: "acme-svc", Version: "1.0.0", Tools: []string{"acme_svc_x"}}}, nil
+}
+
+// Every KBCaller adapter a client plugin gets lists the served plugins, so the
+// closed server_depends check (starcore.KBState) never refuses for want of one.
+var (
+	_ starcore.ServerPluginLister = scopedKB{}
+	_ starcore.ServerPluginLister = (*star.MCPKB)(nil)
+)
+
+func TestClientKBAdaptersAreServerPluginListers(t *testing.T) {
+	cfg := mustCfg(t, installPair(t))
+	cfg.KnownKBs = []string{"k"}
+	bee, _ := scriptedByName(cfg, "bee")
+	for name, kb := range map[string]star.KBCaller{"cliKB": cliKB(cfg), "bee.kbFor": bee.kbFor(cfg), "bridge": bridgeKBFor(cfg, bee, star.NewMCPKB(nil))} {
+		if _, ok := kb.(starcore.ServerPluginLister); !ok {
+			if _, unreachable := kb.(unreachableKB); !unreachable {
+				t.Errorf("%s is %T: not a ServerPluginLister", name, kb)
+			}
+		}
 	}
 }

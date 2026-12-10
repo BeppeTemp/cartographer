@@ -168,7 +168,9 @@ func (p *ScriptProgram) run(ctx context.Context, kind string, req Request) (stri
 		Plugins: &starcore.PluginsState{Caller: req.Plugins, Depends: req.Depends, Chain: req.Chain, Calls: req.PluginCalls,
 			ReadOnly: req.ReadOnlyKB, KBReadOnly: kbRO},
 		Ext: func(*starcore.CallCtx) any {
-			st := &starcore.KBState{Caller: req.KB, ReadOnly: req.ReadOnlyKB || kbRO}
+			// A server script reaches core tools only (the adapter refuses a plugin's), so
+			// every name is a core tool for the server_depends check.
+			st := &starcore.KBState{Caller: req.KB, ReadOnly: req.ReadOnlyKB || kbRO, CoreTool: func(string) bool { return true }}
 			if !req.ReadOnlyKB && kbRO {
 				st.Why = "this " + kind + " is registered writes=False or was called by one"
 			}

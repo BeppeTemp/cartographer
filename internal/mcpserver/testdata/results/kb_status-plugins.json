@@ -1,0 +1,12 @@
+{
+  "plugins": [
+    {
+      "name": "acme-svc",
+      "tools": [
+        "acme_svc_lookup",
+        "acme_svc_note"
+      ],
+      "version": "1.4.0"
+    }
+  ]
+}

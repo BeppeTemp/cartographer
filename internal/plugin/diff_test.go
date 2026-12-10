@@ -126,3 +126,28 @@ func TestDiffServerPermissionLinesAreExactAndUnique(t *testing.T) {
 		t.Errorf("added lines\n got %q\nwant %q", got, want)
 	}
 }
+
+// AC-PSS-49: the preview and the update diff show server_depends.
+func TestServerDependsShowInThePreviewAndTheDiff(t *testing.T) {
+	old, probs := core.ReadTree(goodTree(), testOpts)
+	if len(probs) != 0 {
+		t.Fatal(probs)
+	}
+	next := old
+	next.Manifest.ServerDepends = map[string]string{"acme-svc": ">=1.0.0"}
+	var buf bytes.Buffer
+	DiffPrint(&buf, "p", Diff(old, next, core.ProviderEnv{}))
+	if !strings.Contains(buf.String(), "depends added: server plugin acme-svc >=1.0.0") {
+		t.Errorf("diff:\n%s", buf.String())
+	}
+	buf.Reset()
+	DiffPrint(&buf, "p", Diff(next, old, core.ProviderEnv{}))
+	if !strings.Contains(buf.String(), "depends removed: server plugin acme-svc >=1.0.0") {
+		t.Errorf("diff:\n%s", buf.String())
+	}
+	buf.Reset()
+	Preview(&buf, next, PreviewInfo{Have: func(string) (string, bool) { return "", false }}, testOpts)
+	if !strings.Contains(buf.String(), "needs server plugin acme-svc >=1.0.0") {
+		t.Errorf("preview:\n%s", buf.String())
+	}
+}

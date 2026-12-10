@@ -161,7 +161,11 @@ func previewServerDependencies(w io.Writer, p core.Plugin, store core.Store, opt
 				}
 				fmt.Fprintf(w, "  export %s\n", escapeControl(l))
 			}
-			plugin.PreviewPermissions(w, "  server permissions of "+escapeControl(dep)+":", core.SideServer, dp.Manifest.Components[core.SideServer].Permissions)
+			var buf strings.Builder
+			plugin.PreviewPermissions(&buf, "server permissions of "+escapeControl(dep)+":", core.SideServer, dp.Manifest.Components[core.SideServer].Permissions)
+			for _, l := range strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n") {
+				fmt.Fprintf(w, "  %s\n", l)
+			}
 		}
 	}
 }

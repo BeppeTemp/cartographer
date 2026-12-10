@@ -29,6 +29,9 @@ type Host struct {
 	// Plugins reaches the exports of the plugin's dependencies for
 	// plugins.call; nil means none is reachable.
 	Plugins starcore.PluginCaller
+	// CoreTool says whether a name is a core tool of the server; with a KB that
+	// can list the server plugins it turns on the server_depends check.
+	CoreTool func(string) bool
 }
 
 // Request is one call of a registered function.
@@ -58,7 +61,10 @@ type Request struct {
 	// Depends are the manifest's depends, the plugins plugins.call may reach,
 	// and Chain the plugin calls that led to this one (an export's callers).
 	Depends map[string]string
-	Chain   []starcore.ChainFrame
+	// ServerDepends are the manifest's server_depends: the server plugins
+	// whose tools kb.call may reach, checked at the call.
+	ServerDepends map[string]string
+	Chain         []starcore.ChainFrame
 	// PluginCalls is the call counter of the chain an export is called in
 	// (starcore.PluginCall.Calls); nil for a top-level call.
 	PluginCalls *int
@@ -130,7 +136,7 @@ func (p *Program) spec(req Request, steps uint64) starcore.CallSpec {
 		Ext: func(cc *starcore.CallCtx) any {
 			x := &clientExt{}
 			x.files = &filesState{cc: cc, host: req.Host, readOnly: req.ReadOnly}
-			x.kb = &starcore.KBState{Caller: req.Host.KB, ReadOnly: req.ReadOnly || req.KBReadOnly}
+			x.kb = &starcore.KBState{Caller: req.Host.KB, ReadOnly: req.ReadOnly || req.KBReadOnly, ServerDepends: req.ServerDepends, CoreTool: req.Host.CoreTool}
 			if !req.ReadOnly && req.KBReadOnly {
 				x.kb.Why = "this tool is registered writes=False"
 			}

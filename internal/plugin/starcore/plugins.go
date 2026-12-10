@@ -151,7 +151,8 @@ func pluginsCall(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tup
 		if errors.As(err, &ce) && (ce.Kind == Cancelled || ce.Kind == LimitExceeded) {
 			return nil, err
 		}
-		return nil, fmt.Errorf("plugins.call: %s", EscapeLines(err.Error()))
+		// A nested plugins.call already says so: say it once.
+		return nil, fmt.Errorf("plugins.call: %s", strings.TrimPrefix(EscapeLines(err.Error()), "plugins.call: "))
 	}
 	if len(out) > MaxResultBytes {
 		return nil, LimitErr("plugins.call: the result of %s.%s is over the %d byte cap", dep, export, MaxResultBytes)

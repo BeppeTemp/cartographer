@@ -173,7 +173,7 @@ func RegisterKBTools(s *Server, k *kb.KB, deps Deps) {
 	register(gitWrap(k, toolConflictResolve(k)))
 	cc := &conformanceCache{}
 	s.conformance = cc
-	register(toolKBStatus(k, misses, reads, s.version, s.knownLatestVersion, s.feedbackDestination, s.atlasKBURL, cc))
+	register(toolKBStatus(k, misses, reads, s.version, s.knownLatestVersion, s.feedbackDestination, s.atlasKBURL, cc, pluginsOnKB(deps.PluginTools)))
 	register(toolKBReview(k, cc))
 	register(toolWorkList(k, cc))
 	register(toolDashboardList(k))

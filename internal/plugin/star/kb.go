@@ -83,6 +83,29 @@ func (m *MCPKB) ReadOnly(ctx context.Context, tool string) (bool, error) {
 	return ro, nil
 }
 
+// ServerPlugins reads kb_status of the KB and returns the plugins it says serve
+// tools there; a server that predates the field reports none.
+func (m *MCPKB) ServerPlugins(ctx context.Context, kbName string) ([]starcore.ServerPlugin, error) {
+	raw, err := m.c.CallContext(ctx, "kb_status", map[string]any{"kb": kbName})
+	if err != nil {
+		return nil, err
+	}
+	var st struct {
+		Plugins []struct {
+			Name, Version string
+			Tools         []string
+		} `json:"plugins"`
+	}
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return nil, err
+	}
+	out := make([]starcore.ServerPlugin, len(st.Plugins))
+	for i, p := range st.Plugins {
+		out[i] = starcore.ServerPlugin{Name: p.Name, Version: p.Version, Tools: p.Tools}
+	}
+	return out, nil
+}
+
 // Call abandons the request when the call's context ends, so a write is not
 // left running after the script was told the call failed.
 func (m *MCPKB) Call(ctx context.Context, tool string, args map[string]any) (string, error) {

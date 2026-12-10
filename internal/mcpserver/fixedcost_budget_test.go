@@ -409,6 +409,8 @@ func agentProfileNames(t *testing.T) ([]string, int) {
 // AC-plugdash-9 (with TestReadOnlyToolsGolden and TestToolResultGolden): the longer
 // preset_list description fits the budgets.
 // AC-kb-inheritance-17
+// AC-PSS-51 (with TestKBStatusGoldenWithPlugins): the budget cells hold with kb_status
+// carrying a plugins field, which a plugin-less KB never gets.
 func TestFixedCallCostBudget(t *testing.T) {
 	t.Parallel()
 	one, nine := measureFixedCost(t, 1), measureFixedCost(t, 9)

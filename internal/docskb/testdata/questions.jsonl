@@ -96,3 +96,4 @@
 {"q": "is a cycle or a deep chain of plugin calls refused?", "want": ["using-cartographer/plugins-exports/calling-one"]}
 {"q": "are the permissions and settings of the callee the caller's or its own?", "want": ["using-cartographer/plugins-exports/what-the-callee-runs-with"]}
 {"q": "which pin does a server callee run with, and on which KB?", "want": ["using-cartographer/plugins-exports/on-the-server"]}
+{"q": "which call never reads kb_status for a core tool?", "want": ["using-cartographer/plugins-exports/server-plugins-tools-server-depends"]}
