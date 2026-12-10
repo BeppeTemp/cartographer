@@ -34,7 +34,7 @@ only the pages relevant to your task.
 | [concurrency.md](concurrency.md) | Single-writer boundary, git sync, `if_match` and conflict registry |
 | [transport-auth.md](transport-auth.md) | stdio / HTTP transport, static bearer tokens, per-KB scopes and statelessness |
 | [loop.md](loop.md) | Current read, write, validate and lint workflow |
-| [kb-relations.md](kb-relations.md) | `depends_on` in a KB's `settings.yaml`: declaration, remote guard, default-branch read |
+| [kb-relations.md](kb-relations.md) | `depends_on` and `contains` in a KB's `settings.yaml`: declaration, remote guard, default-branch read |
 | [kb-inheritance.md](kb-inheritance.md) | What a KB hands down to its descendants' readers: `descent` (`full` or `projected`) in `settings.yaml`, read from the default branch |
 | [interoperability.md](interoperability.md) | OKF boundaries and ownership of provider-specific compatibility documentation |
 | [cross-kb-links.md](cross-kb-links.md) | Cross-KB links: the mounts a KB reaches its siblings through, the `[[kb:<name>/<id>]]` syntax and its resolution |
