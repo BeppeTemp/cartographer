@@ -112,29 +112,9 @@ func kbCall(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, k
 		}
 	}
 
-	argv := map[string]any{}
-	if named != nil {
-		m, err := jsonArgs(c.Ctx, named)
-		if err != nil {
-			return nil, err
-		}
-		argv = m
-	}
-	if len(kwargs) > 0 {
-		kd := starlark.NewDict(len(kwargs))
-		for _, kv := range kwargs {
-			_ = kd.SetKey(kv[0], kv[1])
-		}
-		m, err := jsonArgs(c.Ctx, kd)
-		if err != nil {
-			return nil, err
-		}
-		for key, v := range m {
-			if _, dup := argv[key]; dup {
-				return nil, fmt.Errorf("kb.call: argument %q is given twice", key)
-			}
-			argv[key] = v
-		}
+	argv, err := callArguments(c.Ctx, "kb.call", named, kwargs)
+	if err != nil {
+		return nil, err
 	}
 
 	text, err := k.Caller.Call(c.Ctx, tool, argv)
@@ -155,24 +135,54 @@ func kbCall(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, k
 	return starlark.String(text), nil
 }
 
+// callArguments is the JSON object of a call made as f(name, {args}, **kwargs):
+// the dict and the keywords, each key a string and given once.
+func callArguments(ctx context.Context, fn string, named *starlark.Dict, kwargs []starlark.Tuple) (map[string]any, error) {
+	argv := map[string]any{}
+	if named != nil {
+		m, err := jsonArgs(ctx, fn, named)
+		if err != nil {
+			return nil, err
+		}
+		argv = m
+	}
+	if len(kwargs) > 0 {
+		kd := starlark.NewDict(len(kwargs))
+		for _, kv := range kwargs {
+			_ = kd.SetKey(kv[0], kv[1])
+		}
+		m, err := jsonArgs(ctx, fn, kd)
+		if err != nil {
+			return nil, err
+		}
+		for key, v := range m {
+			if _, dup := argv[key]; dup {
+				return nil, fmt.Errorf("%s: argument %q is given twice", fn, key)
+			}
+			argv[key] = v
+		}
+	}
+	return argv, nil
+}
+
 // jsonArgs turns a Starlark dict into a tool's arguments; keys must be strings.
-func jsonArgs(ctx context.Context, d *starlark.Dict) (map[string]any, error) {
+func jsonArgs(ctx context.Context, fn string, d *starlark.Dict) (map[string]any, error) {
 	for _, k := range d.Keys() {
 		if _, ok := k.(starlark.String); !ok {
-			return nil, fmt.Errorf("kb.call: argument names must be strings, not %s", k.Type())
+			return nil, fmt.Errorf("%s: argument names must be strings, not %s", fn, k.Type())
 		}
 	}
 	var buf bytes.Buffer
 	if err := EncodeJSON(ctx, &buf, d, 0); err != nil {
 		var ce *CallError
 		if errors.As(err, &ce) {
-			return nil, fmt.Errorf("kb.call: arguments: %s", ce.Msg)
+			return nil, fmt.Errorf("%s: arguments: %s", fn, ce.Msg)
 		}
 		return nil, err
 	}
 	var m map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &m); err != nil {
-		return nil, fmt.Errorf("kb.call: arguments: %v", err)
+		return nil, fmt.Errorf("%s: arguments: %v", fn, err)
 	}
 	return m, nil
 }

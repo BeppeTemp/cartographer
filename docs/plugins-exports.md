@@ -1,0 +1,53 @@
+# Plugins: exports and plugins.call
+
+A plugin may offer functions to the plugins that depend on it, and call theirs. The manifest, the store and the
+approval are in [plugins](plugins.md); `depends` is in its Manifest section. Why: `D2698`.
+
+## Offering a function
+
+`export(name, impl, description, params={...}, writes=False)` registers a function at load, by the rule of
+`tool()` (same name grammar, same `params` schema, same caps), as its own registration kind. An export is not a
+command, not an event and never served as a tool: only a plugin that lists this one under `depends` reaches it.
+`plugin validate` and the approval preview print it as `export <plugin> <name>`, with `(writes)` when registered so;
+`plugin update` shows one added or removed like any registration. `writes=False` (the default) says the function
+reads: it may only call read-only KB tools.
+
+## Calling one
+
+`plugins.call(dep, export, {args}, **kwargs)` exists in a call, never while the file loads, and returns the export's
+result as the JSON it was (a dict, a list, a string, a number, None). The runtime checks, in this order, and a refusal
+names the rule:
+
+1. `dep` is in this plugin's own `depends` (the manifest lists it, with a range): else denied, naming `depends`.
+2. `dep` is not this plugin, and is not a plugin already running in the chain (a cycle `A` to `B` to `A` is refused).
+3. The chain is at most 4 calls deep: five hops are refused.
+4. At most 50 `plugins.call` per top-level call, the calls the callees make included: one counter runs through the
+   whole chain.
+5. The arguments are JSON (string keys; no function, no set), and the result is JSON of at most 1 MiB.
+
+Then the host resolves the callee, which refuses with its own reason: the plugin is not installed, not enabled, not
+approved at its installed digest, its version does not meet the range, it has no such export, or the arguments fail the
+export's `params`.
+
+## What the callee runs with
+
+The callee runs its approved tree with **its own** manifest permissions, settings, environment and KB access: never
+the caller's, never the union of the two. A callee without `permissions.kb` cannot `kb.call` although its caller can,
+and one that cannot reach a host the caller lists cannot reach it on its behalf. Narrowing only grows: a read-only
+session, a `writes=False` tool or a `writes=False` export makes the callee read-only for the KB, and a callee never
+clears it for the next.
+
+A caller chooses the arguments, so it can hand a callee anything it read, including KB content. If the callee's
+permissions include `net` hosts, that data can leave to them: depend only on plugins whose permissions you accept.
+The preview shows the callee's permissions for this reason.
+
+Disabling or updating a dependency changes nothing of the caller's state or approval: the call to a dependency that
+is not active fails at that call, with the reason, and a pending update runs nothing (the approved digest does).
+`plugin install`, `approve`, `disable`, `update` and `remove` are unchanged.
+
+## What the approval shows
+
+The preview of the caller prints, under each `depends` line whose plugin is installed, its exports and the
+permissions those exports run with, and says they run with the dependency's own approved permissions, not the
+caller's. A dependency that is installed but not approved is said so: calls to it are refused until it is. When the
+dependency changes, approve the caller again and read the preview: it holds everything that runs on its behalf.

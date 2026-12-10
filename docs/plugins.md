@@ -829,7 +829,7 @@ The pure modules `json`, `math` and `time` are always there. A script runs in tw
   user approved is what runs. `plugin validate` runs the load and lists the registrations; the approval preview
   lists them with the script files in full.
 - **CALL** runs a registered function on demand, on a fresh thread, with the capability builtins the approved
-  manifest grants and nothing else.
+  manifest grants and nothing else; a plugin calls its `depends`' `export`s with `plugins.call` ([plugins-exports](plugins-exports.md)).
 
 Registration builtins, valid only while loading; a duplicate or invalid name is a load error:
 

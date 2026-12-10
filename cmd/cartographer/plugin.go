@@ -394,8 +394,35 @@ func pluginInstall(args []string) int {
 
 func pluginPreview(w io.Writer, p core.Plugin, e clientconfig.PluginEntry, cfg *clientconfig.Config) {
 	have := func(n string) (string, bool) { o, ok := cfg.Plugin(n); return o.Version, ok }
-	plugin.Preview(w, p, plugin.PreviewInfo{Source: gitx.RedactRemoteURL(e.Source), Ref: e.Ref, SHA: e.SHA, Side: core.SideClient, Have: have}, pluginOpts())
+	plugin.Preview(w, p, plugin.PreviewInfo{Source: gitx.RedactRemoteURL(e.Source), Ref: e.Ref, SHA: e.SHA, Side: core.SideClient, Have: have, Dep: depInfo(cfg)}, pluginOpts())
 	previewScripts(w, p)
+}
+
+// depInfo describes an installed dependency to the preview of its dependent:
+// the approved tree when it is active, else the installed one, with its exports.
+func depInfo(cfg *clientconfig.Config) func(string) (plugin.DepInfo, bool) {
+	return func(name string) (plugin.DepInfo, bool) {
+		e, ok := cfg.Plugin(name)
+		store, err := pluginStoreFn()
+		if !ok || err != nil {
+			return plugin.DepInfo{}, false
+		}
+		_, dp, tree := pluginView(store, name, e)
+		if tree == "" {
+			return plugin.DepInfo{}, false
+		}
+		d := plugin.DepInfo{Plugin: dp, Approved: tree == "approved"}
+		if prog, err := pluginProgram(dp); err == nil && prog != nil {
+			for _, x := range prog.Exports() {
+				l := x.Name
+				if x.Writes {
+					l += " (writes)"
+				}
+				d.Exports = append(d.Exports, l)
+			}
+		}
+		return d, true
+	}
 }
 
 // clientSideProblem is why the client cannot take a plugin, "" when it can: a

@@ -22,6 +22,20 @@ type PreviewInfo struct {
 	Side core.Side
 	// Have reports the version of a configured plugin, for `depends`.
 	Have func(name string) (string, bool)
+	// Dep describes an installed dependency for the exports a call of it runs;
+	// nil or false prints nothing under the dependency.
+	Dep func(name string) (DepInfo, bool)
+}
+
+// DepInfo is what the preview of a plugin shows of one dependency: the exports
+// the plugin may call and the permissions they run with.
+type DepInfo struct {
+	Plugin core.Plugin
+	// Exports are the dependency's export lines, with their writes marks.
+	Exports []string
+	// Approved is false when the dependency is installed but not approved: the
+	// calls to it are refused until it is.
+	Approved bool
 }
 
 // esc makes a plugin-supplied string safe to print on a terminal: a rune that
@@ -75,6 +89,11 @@ func Preview(w io.Writer, p core.Plugin, in PreviewInfo, opts core.Options) {
 			state = "installed " + esc(v) + map[bool]string{true: ", met", false: ", NOT met"}[RangeMetOK(m.Depends[n], v)]
 		}
 		fmt.Fprintf(w, "  depends on %s %s: %s\n", esc(n), esc(m.Depends[n]), state)
+		if in.Dep != nil {
+			if d, ok := in.Dep(n); ok {
+				previewDependency(w, n, d)
+			}
+		}
 	}
 
 	if isSchema2(p) {
@@ -110,6 +129,23 @@ func Preview(w io.Writer, p core.Plugin, in PreviewInfo, opts core.Options) {
 			fmt.Fprintf(w, "  %s\n", r)
 		}
 	}
+}
+
+// previewDependency prints what a call of the dependency runs: its exports,
+// with the permissions of the dependency itself, which are not the caller's.
+func previewDependency(w io.Writer, name string, d DepInfo) {
+	if !d.Approved {
+		fmt.Fprintf(w, "    %s is not approved here: a call of its exports is refused until it is\n", esc(name))
+	}
+	if len(d.Exports) == 0 {
+		fmt.Fprintf(w, "    %s exports nothing\n", esc(name))
+		return
+	}
+	fmt.Fprintf(w, "    exports (they run with %s's own approved permissions, not this plugin's):\n", esc(name))
+	for _, l := range d.Exports {
+		fmt.Fprintf(w, "      %s\n", esc(l))
+	}
+	previewPermissions(w, "    permissions of "+esc(name)+":", core.SideClient, d.Plugin.Manifest.Permissions)
 }
 
 // isSchema2 reports a plugin read from a schema 2 manifest.

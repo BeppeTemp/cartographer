@@ -82,6 +82,7 @@ func firePluginEvent(cfg *clientconfig.Config, event string, fields map[string]a
 			}
 			req := s.request(star.KindEvent, event, s.kbFor(cfg))
 			req.Event, req.Log = fields, errw
+			req.Host.Plugins = pluginCaller(cfg, func(t scripted) star.KBCaller { return t.kbFor(cfg) })
 			if _, err := callProgram(s.prog, context.Background(), req); err != nil {
 				fmt.Fprintf(errw, "warning: plugin %s: %s failed: %s\n", escapeControl(s.name), event, escapeText(err.Error()))
 			}

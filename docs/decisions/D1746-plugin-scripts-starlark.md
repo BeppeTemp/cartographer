@@ -1,6 +1,6 @@
 ---
 topic: architecture
-amended_by: D2697
+amended_by: D2697, D2698
 ---
 
 # D1746 — A plugin's script is Starlark, run by go.starlark.net behind one package
