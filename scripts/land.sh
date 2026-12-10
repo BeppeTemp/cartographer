@@ -1579,7 +1579,8 @@ check_stale() {
 # wait_for <slug>: follows one change through the queue and exits: 0 once a commit on main carries its
 # Lander-Slug and the Lander-Tip of the queued commit it last saw, 1 with the reason of
 # `failed/<slug>` when it was rejected (the lander moves it there), or when ready/<slug> is gone and
-# nothing landed it. A failed/ ref counts only while ready/<slug> is not queued again. It never
+# nothing landed it. A failed/ ref counts only while ready/<slug> is not queued again and main does
+# not carry the change (main is read first: the lander removes a stale failed/ ref after the merge). It never
 # starts a lander and never writes to origin; a read of origin that keeps failing is exit 1.
 wait_for() {
   local slug=$1 sha= tip= cur f why gone=0
@@ -1594,13 +1595,16 @@ wait_for() {
       if landed_on_main "$slug" "$cur"; then echo "land: $slug landed"; exit 0; fi
       gone=0
     else
+      # Main first: the lander deletes ready/<slug> and, in a later push, a failed/<slug> left by an
+      # earlier rejection, both after main was merged (#2689), so a stale failed/ ref is read only
+      # once main does not carry the change.
+      if [ -n "$sha" ] && landed_on_main "$slug" "$sha"; then echo "land: $slug landed"; exit 0; fi
       f=$(g rev-parse -q --verify "refs/remotes/origin/failed/$slug" 2>/dev/null || true)
       if [ -n "$f" ]; then
         why=$(g log -1 --format=%s "$f")
         echo "land: $slug rejected: ${why#lander: }"
         exit 1
       fi
-      if [ -n "$sha" ] && landed_on_main "$slug" "$sha"; then echo "land: $slug landed"; exit 0; fi
       # Its entry is deleted after the merge, and the fetch just made read both: a second look
       # settles a read of main that was one poll behind before it says the change vanished.
       if [ "$gone" = 1 ]; then
