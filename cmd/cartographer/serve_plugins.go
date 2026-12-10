@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 
@@ -121,7 +122,75 @@ func loadPinnedPlugins(cfg *config.Config) (server, atlas []*core.Plugin, err er
 		}
 		return nil, nil, err
 	}
+	if err := checkServerPins(cfg, server); err != nil {
+		return nil, nil, err
+	}
 	return server, atlas, nil
+}
+
+// hasServerScript reports whether a loaded plugin's server side runs a script:
+// the family is offered, the side loads and the tree holds server.star.
+func hasServerScript(p *core.Plugin) bool {
+	if !core.ServerScriptsOn() || p.Unsupported[core.SideServer] != "" {
+		return false
+	}
+	for _, f := range p.Files {
+		if f.Path == core.ServerScript {
+			return true
+		}
+	}
+	return false
+}
+
+// checkServerPins judges each pin of the server scripts keys against the tree
+// the digest approved: the operator can only narrow what the manifest declared,
+// and a misconfigured pin stops the start naming the key path, in the shape of
+// the other pin refusals. The first problem by plugin name is returned.
+func checkServerPins(cfg *config.Config, plugins []*core.Plugin) error {
+	sorted := append([]*core.Plugin(nil), plugins...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Manifest.Name < sorted[j].Manifest.Name })
+	for _, p := range sorted {
+		name := p.Manifest.Name
+		pin := cfg.Plugins[name]
+		if why := serverPinProblem(cfg, p, pin); why != "" {
+			return fmt.Errorf("config: plugins.%s (line %d, plugins_dir %s): %s", name, pin.Line, cfg.PluginsDir, why)
+		}
+	}
+	return nil
+}
+
+func serverPinProblem(cfg *config.Config, p *core.Plugin, pin config.PluginPin) string {
+	script := hasServerScript(p)
+	perms := p.Manifest.Components[core.SideServer].Permissions
+	switch {
+	case script && pin.KBs == nil:
+		return "kbs: required, the mounted KBs the server script's tools are served on"
+	case !script && pin.KBs != nil:
+		return "kbs: this plugin has no server.star, so it serves no tool"
+	case !script && pin.AllowInsecureHTTP:
+		return "allow_insecure_http: this plugin has no server.star"
+	case !script && pin.CallTimeout != 0:
+		return "call_timeout: this plugin has no server.star"
+	case len(pin.AllowHosts) > 0 && !perms.OperatorHostsOn():
+		return "allow_hosts: the plugin's server side does not declare operator_hosts: true"
+	}
+	for _, h := range pin.AllowPrivateHosts {
+		if perms == nil || !slices.Contains(perms.NetPrivate, h) {
+			return fmt.Sprintf("allow_private_hosts: %q is not listed under net_private in the plugin's server side", h)
+		}
+	}
+	if !script || perms == nil {
+		return ""
+	}
+	for _, e := range perms.Env {
+		switch {
+		case strings.HasPrefix(e, "CARTOGRAPHER_"):
+			return fmt.Sprintf("permissions.env: %q is a Cartographer variable and holds a token", e)
+		case slices.Contains(cfg.ReferencedEnv, e):
+			return fmt.Sprintf("permissions.env: %q is referenced by the server config as ${%s} and holds a token", e, e)
+		}
+	}
+	return ""
 }
 
 // logServerPlugins says one line per active plugin.

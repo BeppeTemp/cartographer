@@ -320,3 +320,32 @@ api:
 #     declares.
 #     Needs a restart
 #     settings: {}
+#
+#     Server scripts only: the mounted KBs the plugin's server.star tools are
+#     served on, one list of KB names. Required for a plugin whose server side has
+#     server.star (no KB, no tool); refused for one without it. A name that is no
+#     mounted KB stops the start. YAML only.
+#     Needs a restart
+#     kbs: []
+#
+#     Server scripts only: hosts the script may reach besides the manifest's net,
+#     in the grammar of a manifest net entry. Needs operator_hosts: true on the
+#     plugin's server side, else the start fails. YAML only.
+#     Values: host or *.suffix · needs a restart
+#     allow_hosts: []
+#
+#     Server scripts only: exact hosts that may resolve to a private or loopback
+#     address. Each must also be listed under net_private in the plugin's server
+#     side, else the start fails. YAML only.
+#     Values: exact host, at most 16 · needs a restart
+#     allow_private_hosts: []
+#
+#     Server scripts only: lets the script use http (not https) to hosts its
+#     effective net list already allows. YAML only.
+#     Needs a restart
+#     allow_insecure_http: false
+#
+#     Server scripts only: the deadline of one tool call, counted from the request
+#     and covering the wait for the one-call slot. YAML only.
+#     Values: 1s to 5m · needs a restart
+#     call_timeout: the tool timeout

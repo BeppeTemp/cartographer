@@ -62,6 +62,9 @@ type Config struct {
 	// server's only consent to run a plugin's server side. See PluginPins.
 	PluginsDir string
 	Plugins    map[string]PluginPin
+	// ReferencedEnv are the names of the environment variables the config reads
+	// as "${NAME}" (they hold tokens): a server plugin is never given one.
+	ReferencedEnv []string
 	// GitIdentities is the git identity ("Name <email>") the server commits as,
 	// one per KB name and "default" for every KB without an entry (D950). Read
 	// it through IdentityFor. Without an entry the server identity applies.
@@ -759,6 +762,9 @@ func Load(path string) (*Config, error) {
 	}
 	cfg.Auth.Tokens = raw.Auth.Tokens
 	for i := range cfg.Auth.Tokens {
+		if m := envRef.FindStringSubmatch(strings.TrimSpace(cfg.Auth.Tokens[i].Token)); m != nil {
+			cfg.ReferencedEnv = append(cfg.ReferencedEnv, m[1])
+		}
 		tok, err := expandEnvRef(cfg.Auth.Tokens[i].Token)
 		if err != nil {
 			return nil, fmt.Errorf("config: auth.tokens[%d].token: %w", i, err)

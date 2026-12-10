@@ -920,7 +920,14 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		}
 		signerFor := func(n string) ed25519.PrivateKey { return signerByName[n] }
 		kbByName := func(n string) (*kb.KB, bool) { k, ok := byName[n]; return k, ok } // concept_transfer (D760)
-		wireMounts(kbs, byName, names, settingsCfg)                                    // cross-KB lookups (D772 aliases), before any KB serves
+		// A plugin pin naming a KB that is not mounted stops the start: an
+		// operator who mistyped a KB would otherwise be served nothing in silence.
+		if settingsCfg != nil {
+			if lines := config.UnmountedPluginKBs(settingsCfg.Plugins, names); len(lines) > 0 {
+				log.Fatalf("config: %s", strings.Join(lines, "; "))
+			}
+		}
+		wireMounts(kbs, byName, names, settingsCfg) // cross-KB lookups (D772 aliases), before any KB serves
 		for i, k := range kbs {
 			k := k
 			name := names[i]

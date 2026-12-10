@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"gopkg.in/yaml.v3"
@@ -16,6 +17,18 @@ type PluginPin struct {
 	Digest   string
 	Enabled  bool
 	Settings map[string]any
+	// The keys below exist only for a plugin whose server side has server.star,
+	// and only while the build offers the server scripts family (they are an
+	// unknown key before). KBs are the mounted KBs the plugin's tools are served
+	// on; AllowHosts and AllowPrivateHosts widen what the manifest declared
+	// (operator_hosts, net_private) and never beyond it; AllowInsecureHTTP lets
+	// a script call http hosts its effective net list already allows;
+	// CallTimeout is zero for the default.
+	KBs               []string
+	AllowHosts        []string
+	AllowPrivateHosts []string
+	AllowInsecureHTTP bool
+	CallTimeout       time.Duration
 	// Line is the line of the entry in the file, for a refusal at start.
 	Line int
 }
@@ -26,11 +39,28 @@ type rawPluginPin struct {
 	Digest   string         `yaml:"digest"`
 	Enabled  *bool          `yaml:"enabled"`
 	Settings map[string]any `yaml:"settings"`
+
+	KBs               []string `yaml:"kbs"`
+	AllowHosts        []string `yaml:"allow_hosts"`
+	AllowPrivateHosts []string `yaml:"allow_private_hosts"`
+	AllowInsecureHTTP bool     `yaml:"allow_insecure_http"`
+	CallTimeout       string   `yaml:"call_timeout"`
 }
 
 // pluginPinKeys are the keys of an entry; any other is refused, because a
 // misspelled `digest` would otherwise pin nothing.
 var pluginPinKeys = map[string]bool{"digest": true, "enabled": true, "settings": true}
+
+// serverPinKeys are the keys that exist only with the server scripts family:
+// without it they are as unknown as a misspelling.
+var serverPinKeys = map[string]bool{"kbs": true, "allow_hosts": true, "allow_private_hosts": true, "allow_insecure_http": true, "call_timeout": true}
+
+// The bounds of call_timeout and of allow_private_hosts.
+const (
+	minCallTimeout  = time.Second
+	maxCallTimeout  = 5 * time.Minute
+	maxPrivateHosts = 16
+)
 
 // PluginPins is Plugins as the pins core.LoadPinned takes.
 func (c *Config) PluginPins() map[string]core.Pin {
@@ -64,7 +94,7 @@ func checkPluginKeys(data []byte) error {
 			}
 			ks, _ := mappingPairs(entries[j])
 			for _, ek := range ks {
-				if !pluginPinKeys[ek.Value] {
+				if !pluginPinKeys[ek.Value] && !(serverPinKeys[ek.Value] && core.ServerScriptsOn()) {
 					return fmt.Errorf("unknown key %q under plugins.%s (line %d, column %d)", ek.Value, nk.Value, ek.Line, ek.Column)
 				}
 			}
@@ -105,9 +135,99 @@ func pluginPins(dir string, raw map[string]rawPluginPin) (map[string]PluginPin, 
 				return nil, fmt.Errorf("plugins.%s.settings.%s: must be a scalar (string, number or boolean)", n, k)
 			}
 		}
+		if err := serverPinFields(n, r, &pin); err != nil {
+			return nil, err
+		}
 		out[n] = pin
 	}
 	return out, nil
+}
+
+// serverPinFields shape-checks the five server keys of an entry and copies them
+// into the pin; what depends on the manifest is judged at start.
+func serverPinFields(n string, r rawPluginPin, pin *PluginPin) error {
+	if r.KBs != nil {
+		if len(r.KBs) == 0 {
+			return fmt.Errorf("plugins.%s.kbs: lists no KB", n)
+		}
+		seen := map[string]bool{}
+		for _, k := range r.KBs {
+			switch {
+			case k == "":
+				return fmt.Errorf("plugins.%s.kbs: an empty KB name", n)
+			case seen[k]:
+				return fmt.Errorf("plugins.%s.kbs: %q is listed twice", n, k)
+			}
+			seen[k] = true
+		}
+		pin.KBs = r.KBs
+	}
+	seen := map[string]bool{}
+	for _, h := range r.AllowHosts {
+		if why := core.HostProblem(h); why != "" {
+			return fmt.Errorf("plugins.%s.allow_hosts: %q %s", n, h, why)
+		}
+		if seen[h] {
+			return fmt.Errorf("plugins.%s.allow_hosts: %q is listed twice", n, h)
+		}
+		seen[h] = true
+	}
+	pin.AllowHosts = r.AllowHosts
+	if len(r.AllowPrivateHosts) > maxPrivateHosts {
+		return fmt.Errorf("plugins.%s.allow_private_hosts: %d hosts, at most %d", n, len(r.AllowPrivateHosts), maxPrivateHosts)
+	}
+	seen = map[string]bool{}
+	for _, h := range r.AllowPrivateHosts {
+		if why := core.PrivateHostProblem(h); why != "" {
+			return fmt.Errorf("plugins.%s.allow_private_hosts: %q %s", n, h, why)
+		}
+		if seen[h] {
+			return fmt.Errorf("plugins.%s.allow_private_hosts: %q is listed twice", n, h)
+		}
+		seen[h] = true
+	}
+	pin.AllowPrivateHosts = r.AllowPrivateHosts
+	pin.AllowInsecureHTTP = r.AllowInsecureHTTP
+	if r.CallTimeout != "" {
+		d, err := time.ParseDuration(r.CallTimeout)
+		if err != nil {
+			return fmt.Errorf("plugins.%s.call_timeout: %q is not a duration such as 30s", n, r.CallTimeout)
+		}
+		if d < minCallTimeout || d > maxCallTimeout {
+			return fmt.Errorf("plugins.%s.call_timeout: %s is outside %s to %s", n, d, minCallTimeout, maxCallTimeout)
+		}
+		pin.CallTimeout = d
+	}
+	return nil
+}
+
+// UnmountedPluginKBs lists the pins whose kbs name a KB that is not mounted,
+// one line each, sorted by plugin. The mount names are known only after the
+// bootstrap (as for UnmountedComponentKBs), so the server calls it before it
+// serves; unlike a component, a plugin naming one stops the start.
+func UnmountedPluginKBs(pins map[string]PluginPin, mounted []string) []string {
+	have := make(map[string]bool, len(mounted))
+	for _, m := range mounted {
+		have[m] = true
+	}
+	names := make([]string, 0, len(pins))
+	for n := range pins {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var out []string
+	for _, n := range names {
+		p := pins[n]
+		if !p.Enabled {
+			continue
+		}
+		for _, k := range p.KBs {
+			if !have[k] {
+				out = append(out, fmt.Sprintf("plugins.%s.kbs (line %d): names %q, which is not a mounted KB", n, p.Line, k))
+			}
+		}
+	}
+	return out
 }
 
 // pluginLines is the line of every plugins.<name> key in the file.
