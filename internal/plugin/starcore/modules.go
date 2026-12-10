@@ -44,7 +44,6 @@ type CallCtx struct {
 
 	LookupEnv func(string) (string, bool)
 	net       *netState
-	kb        *KBAccess // CallSpec.KB: nil reaches no KB
 	// ext is the state the host's own modules keep for the call (Ext of the
 	// CallSpec): the runtime never reads it.
 	Ext any

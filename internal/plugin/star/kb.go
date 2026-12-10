@@ -3,14 +3,14 @@ package star
 import (
 	"context"
 	"encoding/json"
+	"github.com/BeppeTemp/cartographer/internal/plugin/starcore"
 	"sync"
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
-	"github.com/BeppeTemp/cartographer/internal/plugin/starcore"
 )
 
-// KBCaller is what kb.call reaches (starcore.KBCaller).
+// KBCaller is what kb.call reaches; it lives in starcore, the server uses it too.
 type KBCaller = starcore.KBCaller
 
 // ToolClient is the part of client.MCPClient that MCPKB uses.

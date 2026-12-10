@@ -114,26 +114,28 @@ func (p *Program) spec(req Request, steps uint64) starcore.CallSpec {
 		Result: func(ctx context.Context, v starlark.Value) (any, error) {
 			return result(ctx, req.Kind, v)
 		},
-		KB: kbAccess(req),
 		Ext: func(cc *starcore.CallCtx) any {
-			return &clientExt{files: &filesState{cc: cc, host: req.Host, readOnly: req.ReadOnly}}
+			x := &clientExt{}
+			x.files = &filesState{cc: cc, host: req.Host, readOnly: req.ReadOnly}
+			x.kb = &starcore.KBState{Caller: req.Host.KB, ReadOnly: req.ReadOnly || req.KBReadOnly}
+			if !req.ReadOnly && req.KBReadOnly {
+				x.kb.Why = "this tool is registered writes=False"
+			}
+			return x
 		},
 	}
 }
 
-// kbAccess is what kb.call reaches in the call of req.
-func kbAccess(req Request) *starcore.KBAccess {
-	k := &starcore.KBAccess{Caller: req.Host.KB, ReadOnly: req.ReadOnly || req.KBReadOnly}
-	if !req.ReadOnly && req.KBReadOnly {
-		k.Why = starcore.WritesFalseWhy
-	}
-	return k
+// clientExt is the state of the client-only modules in a call's callCtx.
+type clientExt struct {
+	files *filesState
+	kb    *starcore.KBState
 }
 
-// clientExt is the state of the client-only modules in a call's callCtx.
-type clientExt struct{ files *filesState }
-
 func filesOf(c *starcore.CallCtx) *filesState { return c.Ext.(*clientExt).files }
+
+// KB makes clientExt a starcore.KBHolder: kb.call finds its state here.
+func (x *clientExt) KB() *starcore.KBState { return x.kb }
 
 func timeout(kind string) time.Duration {
 	switch kind {
@@ -153,7 +155,15 @@ func argument(reg *Registration, req Request) (starlark.Tuple, error) {
 		v, _ := starcore.ToStarlark(req.Args)
 		return starlark.Tuple{v}, nil
 	case KindTool:
-		return starcore.ToolArg(reg, req.Params)
+		args, err := starcore.ToolArguments(reg, req.Params)
+		if err != nil {
+			return nil, &CallError{Kind: Failed, Msg: err.Error()}
+		}
+		v, err := starcore.ToStarlark(args)
+		if err != nil {
+			return nil, &CallError{Kind: Failed, Msg: err.Error()}
+		}
+		return starlark.Tuple{v}, nil
 	case KindEvent:
 		v, err := starcore.CtxStruct(req.Event)
 		if err != nil {
@@ -183,11 +193,14 @@ func result(ctx context.Context, kind string, v starlark.Value) (Result, error) 
 		}
 		return Result{}, &CallError{Kind: Failed, Msg: fmt.Sprintf("a command returns None, an int or a string, not %s", v.Type())}
 	}
-	text, err := starcore.ToolText(ctx, v)
-	return Result{Text: text}, err
+	text, err := starcore.ToolResultText(ctx, v)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Text: text}, nil
 }
 
-// textResult wraps a size-capped text as a Result.
+// textResult wraps a size-capped command text as a Result.
 func textResult(s string) (Result, error) {
 	s, err := starcore.CapText(s)
 	if err != nil {
