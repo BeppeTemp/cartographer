@@ -15,6 +15,8 @@ import (
 // `go list -deps` shows who links it (the confinement is a contract, like
 // purego in internal/tray). Every other package reaches scripts through Load,
 // Program and Check.
+// AC-PSS-3: the Starlark confinement and the boundaries tests hold with kb.call
+// in starcore.
 func TestStarlarkIsConfined(t *testing.T) {
 	root, err := filepath.Abs("../../..")
 	if err != nil {

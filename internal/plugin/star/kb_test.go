@@ -47,6 +47,8 @@ func newFakeKB() *fakeKB {
 	}
 }
 
+// AC-PSS-1: kb.call moved to starcore and every test of this package passes
+// with its old expectations; kbCallWith is the one door they all use.
 func kbCallWith(t *testing.T, kb KBCaller, mode string, readOnly bool, body string) (Result, error) {
 	t.Helper()
 	src := "def go(a):\n    " + strings.ReplaceAll(strings.TrimSpace(body), "\n", "\n    ") + "\ntool(\"go\", go, \"go\")\n"

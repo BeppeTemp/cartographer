@@ -13,9 +13,6 @@ import (
 	"go.starlark.net/starlarkstruct"
 )
 
-// The kb module: kb.call, shared by the client's plugin.star and the server's
-// server.star. Each host supplies its KBCaller; the read-only rule is here once.
-
 // KBCaller is what kb.call reaches: the KB's tools through one adapter per
 // surface (the command line and the bridge). Both must be built on the same
 // read-only decision, the server's own annotation: see MCPKB.
@@ -28,21 +25,27 @@ type KBCaller interface {
 	ReadOnly(ctx context.Context, tool string) (bool, error)
 }
 
-// KBAccess is the KB access of one call (CallSpec.KB): what kb.call reaches
-// and whether it is limited to read-only tools.
-type KBAccess struct {
+// KBState is the KB access of one call. The host builds it in its Ext, which
+// implements KBHolder; the client's is in internal/plugin/star, the server's
+// answers for the KB of the call.
+type KBState struct {
 	Caller   KBCaller
 	ReadOnly bool
 	// Why names what made the call read-only when it is not the session.
 	Why string
 }
 
-// KBModule is the predeclared names a host that offers kb.call adds
-// (Options.Extra): the client's plugin.star and the server's server.star.
-func KBModule() starlark.StringDict {
-	return starlark.StringDict{"kb": &starlarkstruct.Module{Name: "kb", Members: starlark.StringDict{
+// KBHolder is what a call's Ext implements for kb.call to find its state.
+type KBHolder interface {
+	KB() *KBState
+}
+
+// KBModule is the kb module: kb.call(tool, **args). A host adds it to
+// Options.Extra, with an Ext that is a KBHolder.
+func KBModule() *starlarkstruct.Module {
+	return &starlarkstruct.Module{Name: "kb", Members: starlark.StringDict{
 		"call": starlark.NewBuiltin("kb.call", kbCall),
-	}}}
+	}}
 }
 
 // kbCall is kb.call(tool, **args), or kb.call(tool, {args}). The gate is the
@@ -79,10 +82,11 @@ func kbCall(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, k
 	if mode != "read" && mode != "write" {
 		return nil, DeniedErr("kb.call needs permissions.kb in the manifest")
 	}
-	k := c.kb
-	if k == nil {
-		k = &KBAccess{}
+	h, ok := c.Ext.(KBHolder)
+	if !ok || h.KB() == nil {
+		return nil, errors.New("kb.call: no KB is reachable from here")
 	}
+	k := h.KB()
 	if k.ReadOnly {
 		mode = "read" // a read-only session is read whatever the manifest says
 	}
