@@ -207,3 +207,51 @@ func TestStagedAutoRepair_ScaffoldsFoldersAndFixesTheirPages(t *testing.T) {
 		t.Fatalf("page:\n%s", got)
 	}
 }
+
+func TestRepairExpandedMissingIndex_WritesTheStubOnlyWhenExplicit(t *testing.T) {
+	t.Parallel()
+	k, s := repairKB(t, 0)
+	driftWrite(t, k, "ops/Legacy-Dossier/a.md", "---\ntype: Note\ntitle: A\n---\n# A\n")
+	driftWrite(t, k, "ops/Legacy-Dossier/b.md", "---\ntype: Note\ntitle: B\n---\n# B\n")
+	before := commitCount(t, k)
+	dry := repairCall(t, s, `{"check":"expanded_missing_index"}`)
+	if dry["planned_total"].(float64) != 1 || commitCount(t, k) != before {
+		t.Fatalf("dry run = %v", dry)
+	}
+	if _, err := os.Stat(filepath.Join(k.DataRoot(), "ops", "Legacy-Dossier", "index.md")); err == nil {
+		t.Fatal("the dry run wrote the index")
+	}
+	out := repairApply(t, s, "expanded_missing_index")
+	if out["applied"].(float64) != 1 || commitCount(t, k) != before+1 {
+		t.Fatalf("out = %v", out)
+	}
+	raw, err := os.ReadFile(filepath.Join(k.DataRoot(), "ops", "Legacy-Dossier", "index.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "---\ntype: Index\ntitle: Legacy Dossier\n---\n# Legacy Dossier\n\n- [a](a.md)\n- [b](b.md)\n"
+	if string(raw) != want {
+		t.Fatalf("index.md:\n%s\nwant:\n%s", raw, want)
+	}
+	findings, err := lint.Run(k, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range findings {
+		if strings.HasPrefix(f.Path, "ops/Legacy-Dossier/") && (f.Check == "expanded_missing_index" || f.Check == "index_incomplete" || f.Check == "orphan") {
+			t.Errorf("the stub left a finding: %+v", f)
+		}
+	}
+	if again := repairApply(t, s, "expanded_missing_index"); again["applied"].(float64) != 0 {
+		t.Fatalf("not idempotent: %v", again)
+	}
+}
+
+// The unattended repair never writes an index: only an explicit kb_repair does.
+func TestRepairExpandedMissingIndex_IsNotAutoRepairSafe(t *testing.T) {
+	t.Parallel()
+	s, ok := lint.Spec("expanded_missing_index")
+	if !ok || s.AutoRepairSafe || len(s.FixKinds) != 1 || s.FixKinds[0] != lint.FixWriteIndexStub {
+		t.Fatalf("spec = %+v", s)
+	}
+}

@@ -538,6 +538,11 @@ func TestRun_ExpandedMissingIndex_Detected(t *testing.T) {
 	if !hasCheck(findings, "arch/sub-concept/index.md", "expanded_missing_index") {
 		t.Errorf("expected expanded_missing_index for arch/sub-concept, got: %v", findings)
 	}
+	for _, f := range findings {
+		if f.Check == "expanded_missing_index" && (f.Fix == nil || f.Fix.Kind != FixWriteIndexStub || f.Fix.Field != "arch/sub-concept") {
+			t.Errorf("expanded_missing_index fix = %+v", f.Fix)
+		}
+	}
 }
 
 func TestRun_ExpandedMissingIndex_WithIndex_Clean(t *testing.T) {

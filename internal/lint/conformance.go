@@ -80,6 +80,11 @@ const (
 	// FixUntrack: Field = a junk file git tracks (junk_file, #1377). The repair
 	// untracks it (git rm --cached) and leaves the working-tree file alone.
 	FixUntrack = "untrack"
+	// FixWriteIndexStub: Field = a folder directly under a Map that holds pages
+	// or assets and no index.md ("map/dir", expanded_missing_index). The repair
+	// writes a stub index listing its pages; it never overwrites, so it is
+	// applied only by an explicit kb_repair.
+	FixWriteIndexStub = "write_index_stub"
 	// FixRenameHeading and FixReorderSections (D352) are declared with the
 	// template checks, in template.go.
 )
