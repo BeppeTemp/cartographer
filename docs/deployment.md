@@ -1709,7 +1709,9 @@ shows a card with the time, one row per kind and the total. A concept the KB ret
 status instead of the kind of change, says what replaced it, why and where it was (D1146), and is counted in *Retired*.
 Below the hero the timeline groups the concepts by the day each one last changed, newest first, one row each on a rail
 in its Map's colour: time, title, Map, the kind of change when it is not a plain edit, the first recorded reason
-(upkeep reasons dropped when there is another) and the authors. Changing the window keeps the current answer on
+(upkeep reasons dropped when there is another) and the author of that time (`last_author`; every author of the window when
+the server sends none), with the window's earlier authors apart, muted, as "also" (when the newest change was the Surveyor's the
+row names no one as its author and the people are "also"). Changing the window keeps the current answer on
 screen, dimmed, until the new one arrives. A window with no change shows a quiet notice with a button to the next wider
 window in place of the hero, followed by *Earlier*: the newest 20 earlier changes on the same timeline, read in the same
 round as the window.

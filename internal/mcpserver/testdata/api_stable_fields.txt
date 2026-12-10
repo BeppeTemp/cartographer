@@ -64,6 +64,7 @@
 /kbs/{kb}/changes	$.concepts[].change	string
 /kbs/{kb}/changes	$.concepts[].id	string
 /kbs/{kb}/changes	$.concepts[].last_at	string
+/kbs/{kb}/changes	$.concepts[].last_author	string
 /kbs/{kb}/changes	$.concepts[].last_edit_at	string
 /kbs/{kb}/changes	$.concepts[].ops	array
 /kbs/{kb}/changes	$.concepts[].ops[]	string
@@ -150,6 +151,7 @@
 /kbs/{kb}/events	$event:changes.changes.concepts[].change	string
 /kbs/{kb}/events	$event:changes.changes.concepts[].id	string
 /kbs/{kb}/events	$event:changes.changes.concepts[].last_at	string
+/kbs/{kb}/events	$event:changes.changes.concepts[].last_author	string
 /kbs/{kb}/events	$event:changes.changes.concepts[].last_edit_at	string
 /kbs/{kb}/events	$event:changes.changes.concepts[].ops	array
 /kbs/{kb}/events	$event:changes.changes.concepts[].ops[]	string

@@ -6164,6 +6164,65 @@ func TestServer_Lint_CheckAndPagination(t *testing.T) {
 	}
 }
 
+// TestChangesSinceLastAuthor: a row of the Atlas timeline sits at the time of
+// the newest content change, so changes_since names the author of that
+// commit, not only every author of the window (#2700).
+func TestChangesSinceLastAuthor(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	if !gitx.IsRepo(k.Root) {
+		t.Skip("git not in PATH, skipping changes_since test")
+	}
+	base := time.Now().UTC().Truncate(time.Second).Add(5 * time.Minute)
+	if err := gitx.Commit(k.Root, "test: fixture", "Fixture", "fixture@example.test"); err != nil {
+		t.Fatalf("commit fixture: %v", err)
+	}
+	step := func(at time.Time, rel, content, subject, author string) {
+		t.Helper()
+		path := filepath.Join(k.Root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+		if err := gitx.Commit(k.Root, subject, author, author+"@example.test",
+			"GIT_AUTHOR_DATE="+at.Format(time.RFC3339), "GIT_COMMITTER_DATE="+at.Format(time.RFC3339)); err != nil {
+			t.Fatalf("commit %q: %v", subject, err)
+		}
+	}
+	// two people on one page: the newest edit is Bob's
+	step(base.Add(time.Minute), "data/who/two.md", "a\n", "concept_write: who/two", "Alice")
+	step(base.Add(2*time.Minute), "data/who/two.md", "b\n", "concept_patch: who/two", "Bob")
+	// upkeep only: the newest commit's author
+	step(base.Add(3*time.Minute), "data/who/upkept.md", "x\n", "auto-repair (background)", "Carol")
+	step(base.Add(4*time.Minute), "data/who/upkept.md", "y\n", "auto-repair (background)", "Dave")
+	// upkeep after an edit: the edit's author
+	step(base.Add(5*time.Minute), "data/who/after.md", "x\n", "concept_write: who/after", "Erin")
+	step(base.Add(6*time.Minute), "data/who/after.md", "y\n", "auto-repair (background)", "Frank")
+
+	tr, err := toolChangesSince(k).Handler(authLocalContext(), json.RawMessage(fmt.Sprintf(`{"since":%q}`, base.Format(time.RFC3339))))
+	if err != nil || tr.IsError {
+		t.Fatalf("changes_since: %+v %v", tr, err)
+	}
+	var result changesSinceResult
+	if err := json.Unmarshal([]byte(tr.Content[0].Text), &result); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	byID := map[string]changesSinceConcept{}
+	for _, c := range result.Concepts {
+		byID[c.ID] = c
+	}
+	for id, want := range map[string]string{"who/two": "Bob", "who/upkept": "Dave", "who/after": "Erin"} {
+		if got := byID[id].LastAuthor; got != want {
+			t.Errorf("%s last_author = %q, want %q (%+v)", id, got, want, byID[id])
+		}
+	}
+	if got := byID["who/two"].Authors; len(got) != 2 {
+		t.Errorf("authors stays the window's aggregate: %v", got)
+	}
+}
+
 // TestChangesSinceLastEditAt: the Atlas places a concept on the day its
 // content last changed, not on the day the background auto-repair last
 // touched it, so changes_since says when that was.

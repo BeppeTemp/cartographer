@@ -410,6 +410,8 @@ export interface ConceptChange {
   /** The newest change in the window that was not the server's upkeep:
    *  when the content last changed. Absent when only upkeep touched it. */
   last_edit_at?: string;
+  /** The author of the commit the row's time belongs to; absent on an older server. */
+  last_author?: string;
   /** Created inside the window, whatever its newest change was. */
   added?: boolean;
   authors?: string[];

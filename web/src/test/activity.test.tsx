@@ -139,6 +139,27 @@ describe("the Activity summary", () => {
     expect(entries()).toBe(4);
   });
 
+  it("shows only the author of the row's time, earlier authors apart", async () => {
+    renderActivity([
+      change("infra/alpha", { authors: ["agent-a", "bob-lee"], last_author: "bob-lee" }),
+      change("infra/beta", { authors: ["agent-a", "bob-lee"] }),
+      change("notes/gamma", { authors: ["surveyor/team-a/w-1", "bob-lee"], last_author: "surveyor/team-a/w-1" }),
+    ]);
+    await waitFor(() => expect(entries()).toBe(3));
+    const row = (id: string) => [...document.querySelectorAll(".timeline__entry")].find((r) => r.textContent?.includes(id))!;
+    const alpha = row("infra/alpha");
+    expect(alpha.querySelector(".timeline__authors:not(.timeline__authors--also)")).toHaveAttribute("aria-label", "By bob-lee");
+    expect(alpha.querySelector(".timeline__authors--also")).toHaveAttribute("aria-label", "Also changed earlier in the window by agent-a");
+    // An older server sends no last_author: every author, as before, and nothing apart.
+    const beta = row("infra/beta");
+    expect(beta.querySelector(".timeline__authors")).toHaveAttribute("aria-label", "By agent-a, bob-lee");
+    expect(beta.querySelector(".timeline__authors--also")).toBeNull();
+    // The newest change was the Surveyor's: nobody on this tab made it, the people are apart.
+    const gamma = row("notes/gamma");
+    expect(gamma.querySelector(".timeline__authors:not(.timeline__authors--also)")).toBeNull();
+    expect(gamma.querySelector(".timeline__authors--also")).toHaveAttribute("aria-label", "Also changed earlier in the window by bob-lee");
+  });
+
   it("is the people's tab: a change only the Surveyor made is not on it, a shared one shows its people", async () => {
     renderActivity([
       change("infra/alpha", { authors: ["surveyor/team-a/w-1"] }),
