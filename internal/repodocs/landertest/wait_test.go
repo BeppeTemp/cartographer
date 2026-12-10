@@ -94,6 +94,29 @@ func TestLanderWaitReportsTheEndOfAQueuedChange(t *testing.T) {
 			t.Errorf("--wait exits %d, want 0 and no stale reason:\n%s", rc, out)
 		}
 	})
+	// #2689: the lander merges main, deletes ready/<slug>, and only then, in another push, the
+	// failed/<slug> of an earlier rejection: a poll between reads a stale rejection unless main
+	// is checked first.
+	t.Run("a stale failed ref does not hide a change already on main", func(t *testing.T) {
+		e := newLandEnv(t)
+		const tip = "3333333333333333333333333333333333333333"
+		e.queue("x", "fix(kb): x\n\nLander-Tip: "+tip+"\n", nowDate(), map[string]string{"x.txt": "x\n"})
+		wait := e.startWait("x")
+		x := e.upGit("rev-parse", "ready/x")
+		stale := e.upGit("commit-tree", x+"^{tree}", "-p", x, "-m", "lander: old reason")
+		main := e.upGit("rev-parse", "main")
+		landed := e.upGit("commit-tree", main+"^{tree}", "-p", main, "-m", "fix(kb): x\n\nLander-Slug: x\nLander-Tip: "+tip)
+		// One transaction, so a poll sees either the queue as it was or the state in between.
+		cmd := exec.Command("git", "--git-dir="+e.up, "update-ref", "--stdin")
+		cmd.Dir, cmd.Env = e.tmp, e.env
+		cmd.Stdin = strings.NewReader("start\nupdate refs/heads/failed/x " + stale + "\nupdate refs/heads/main " + landed + "\ndelete refs/heads/ready/x\nprepare\ncommit\n")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("update-ref: %v\n%s", err, out)
+		}
+		if out, rc := wait(); rc != 0 || strings.Contains(out, "old reason") || !strings.Contains(out, "x landed") {
+			t.Errorf("--wait exits %d, want 0, `x landed` and no stale reason:\n%s", rc, out)
+		}
+	})
 	t.Run("the entry vanishes", func(t *testing.T) {
 		e := newLandEnv(t)
 		e.queue("x", "fix(kb): x\n", nowDate(), map[string]string{"x.txt": "x\n"})
