@@ -1,17 +1,13 @@
 package star
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"github.com/BeppeTemp/cartographer/internal/plugin/starcore"
 	"io"
-	"math"
 	"time"
 
-	"github.com/google/jsonschema-go/jsonschema"
 	"go.starlark.net/starlark"
 
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
@@ -118,26 +114,26 @@ func (p *Program) spec(req Request, steps uint64) starcore.CallSpec {
 		Result: func(ctx context.Context, v starlark.Value) (any, error) {
 			return result(ctx, req.Kind, v)
 		},
+		KB: kbAccess(req),
 		Ext: func(cc *starcore.CallCtx) any {
-			x := &clientExt{}
-			x.files = &filesState{cc: cc, host: req.Host, readOnly: req.ReadOnly}
-			x.kb = &kbState{cc: cc, caller: req.Host.KB, readOnly: req.ReadOnly || req.KBReadOnly}
-			if !req.ReadOnly && req.KBReadOnly {
-				x.kb.why = "this tool is registered writes=False"
-			}
-			return x
+			return &clientExt{files: &filesState{cc: cc, host: req.Host, readOnly: req.ReadOnly}}
 		},
 	}
 }
 
-// clientExt is the state of the client-only modules in a call's callCtx.
-type clientExt struct {
-	files *filesState
-	kb    *kbState
+// kbAccess is what kb.call reaches in the call of req.
+func kbAccess(req Request) *starcore.KBAccess {
+	k := &starcore.KBAccess{Caller: req.Host.KB, ReadOnly: req.ReadOnly || req.KBReadOnly}
+	if !req.ReadOnly && req.KBReadOnly {
+		k.Why = starcore.WritesFalseWhy
+	}
+	return k
 }
 
+// clientExt is the state of the client-only modules in a call's callCtx.
+type clientExt struct{ files *filesState }
+
 func filesOf(c *starcore.CallCtx) *filesState { return c.Ext.(*clientExt).files }
-func kbOf(c *starcore.CallCtx) *kbState       { return c.Ext.(*clientExt).kb }
 
 func timeout(kind string) time.Duration {
 	switch kind {
@@ -157,15 +153,7 @@ func argument(reg *Registration, req Request) (starlark.Tuple, error) {
 		v, _ := starcore.ToStarlark(req.Args)
 		return starlark.Tuple{v}, nil
 	case KindTool:
-		args, err := toolArguments(reg, req.Params)
-		if err != nil {
-			return nil, &CallError{Kind: Failed, Msg: err.Error()}
-		}
-		v, err := starcore.ToStarlark(args)
-		if err != nil {
-			return nil, &CallError{Kind: Failed, Msg: err.Error()}
-		}
-		return starlark.Tuple{v}, nil
+		return starcore.ToolArg(reg, req.Params)
 	case KindEvent:
 		v, err := starcore.CtxStruct(req.Event)
 		if err != nil {
@@ -174,62 +162,6 @@ func argument(reg *Registration, req Request) (starlark.Tuple, error) {
 		return starlark.Tuple{v}, nil
 	}
 	return nil, &CallError{Kind: Internal, Msg: fmt.Sprintf("unknown call kind %q", req.Kind)}
-}
-
-// toolArguments decodes the JSON object and validates it against the tool's
-// params schema; the error names the field.
-func toolArguments(reg *Registration, raw json.RawMessage) (map[string]any, error) {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var decoded map[string]any
-	if err := dec.Decode(&decoded); err != nil || decoded == nil {
-		return nil, errors.New("invalid arguments: expected a JSON object")
-	}
-	// The schema validates the very values the script receives.
-	args := normalize(decoded).(map[string]any)
-	var s jsonschema.Schema
-	if err := json.Unmarshal(reg.Params, &s); err != nil {
-		return nil, fmt.Errorf("invalid schema of tool %s: %w", reg.Name, err)
-	}
-	rs, err := s.Resolve(&jsonschema.ResolveOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("invalid schema of tool %s: %w", reg.Name, err)
-	}
-	if err := rs.Validate(args); err != nil {
-		return nil, fmt.Errorf("invalid arguments: %w", err)
-	}
-	return args, nil
-}
-
-// normalize turns every json.Number into an int64 when it is a whole number
-// that fits (1e2 included), else a float64: JSON has one number type and the
-// schema, like the script, must see the same value. A whole number beyond int64
-// (1e30) stays a float64, which the schema still accepts as an integer.
-func normalize(v any) any {
-	switch x := v.(type) {
-	case map[string]any:
-		for k, e := range x {
-			x[k] = normalize(e)
-		}
-	case []any:
-		for i, e := range x {
-			x[i] = normalize(e)
-		}
-	case json.Number:
-		if i, err := x.Int64(); err == nil {
-			return i
-		}
-		if f, err := x.Float64(); err == nil {
-			if f == math.Trunc(f) && math.Abs(f) < 1<<62 {
-				return int64(f)
-			}
-			return f
-		}
-	}
-	return v
 }
 
 func result(ctx context.Context, kind string, v starlark.Value) (Result, error) {
@@ -251,21 +183,8 @@ func result(ctx context.Context, kind string, v starlark.Value) (Result, error) 
 		}
 		return Result{}, &CallError{Kind: Failed, Msg: fmt.Sprintf("a command returns None, an int or a string, not %s", v.Type())}
 	}
-	switch x := v.(type) {
-	case starlark.NoneType:
-		return Result{Text: "ok"}, nil
-	case starlark.String:
-		return textResult(string(x))
-	}
-	var raw bytes.Buffer
-	if err := starcore.EncodeJSON(ctx, &raw, v, 0); err != nil {
-		return Result{}, err
-	}
-	var out bytes.Buffer
-	if err := json.Indent(&out, raw.Bytes(), "", "  "); err != nil {
-		return Result{}, &CallError{Kind: Internal, Msg: err.Error()}
-	}
-	return textResult(out.String())
+	text, err := starcore.ToolText(ctx, v)
+	return Result{Text: text}, err
 }
 
 // textResult wraps a size-capped text as a Result.

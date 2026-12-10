@@ -83,6 +83,10 @@ type CallSpec struct {
 	// Perms.NetPrivate declares it too; the client never sets it.
 	PrivateHosts []string
 
+	// KB is what kb.call reaches, for a host that offers it (KBModule); nil
+	// reaches no KB.
+	KB *KBAccess
+
 	// Replay, when set, answers http.request from recordings and never touches a
 	// network (replay.go). Only `plugin test` sets it; the Surveyor never does.
 	Replay *Replay
@@ -176,7 +180,7 @@ func (p *Script) Invoke(ctx context.Context, spec CallSpec) (res any, err error)
 	settings.open = true
 
 	logw := newCapped(spec.Log)
-	cc := &CallCtx{phase: phaseCall, Plugin: spec.Plugin, Log: logw, Ctx: ctx, Perms: spec.Perms, LookupEnv: spec.LookupEnv}
+	cc := &CallCtx{phase: phaseCall, Plugin: spec.Plugin, Log: logw, Ctx: ctx, Perms: spec.Perms, LookupEnv: spec.LookupEnv, kb: spec.KB}
 	if cc.LookupEnv == nil {
 		cc.LookupEnv = os.LookupEnv
 	}
