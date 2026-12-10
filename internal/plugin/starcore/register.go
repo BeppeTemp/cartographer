@@ -140,5 +140,7 @@ func ToolRegistrar(kind string) *starlark.Builtin {
 // tool(...): a server side's server.star. The host names the entry and the
 // kind, and links no Starlark itself (TestStarlarkIsConfined).
 func ToolOptions(entry, kind string) Options {
-	return Options{Entry: entry, Registrars: starlark.StringDict{"tool": ToolRegistrar(kind)}}
+	// kb is a name the script may use: calling it works only in a call, never
+	// while the script loads (CallPhase).
+	return Options{Entry: entry, Registrars: starlark.StringDict{"tool": ToolRegistrar(kind)}, Extra: starlark.StringDict{"kb": KBModule()}}
 }

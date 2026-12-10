@@ -32,6 +32,7 @@ type netState struct {
 	seams    seam.NetSeams
 	requests atomic.Int32
 	private  []string // CallSpec.PrivateHosts: the host's half of the private grant
+	insecure bool     // CallSpec.InsecureHTTP: plain http to a host the net list allows
 	replay   *Replay  // CallSpec.Replay: recorded answers instead of a network, for `plugin test`
 
 	mu         sync.Mutex
@@ -208,7 +209,7 @@ func (n *netState) checkURL(u *url.URL) error {
 	switch strings.ToLower(u.Scheme) {
 	case "https":
 	case "http":
-		if !client.IsLoopbackHost(host) {
+		if !client.IsLoopbackHost(host) && !n.insecure {
 			return DeniedErr("http.request: plain http is allowed only to a loopback host, not %q", host)
 		}
 	default:
