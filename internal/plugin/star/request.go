@@ -26,11 +26,14 @@ type Host struct {
 	// KB reaches the KB's tools for kb.call; nil means no KB is reachable
 	// (kb.call fails, saying so).
 	KB KBCaller
+	// Plugins reaches the exports of the plugin's dependencies for
+	// plugins.call; nil means none is reachable.
+	Plugins starcore.PluginCaller
 }
 
 // Request is one call of a registered function.
 type Request struct {
-	Kind   string // KindCommand, KindTool or KindEvent
+	Kind   string // KindCommand, KindTool, KindEvent or KindExport
 	Name   string // the command or tool name, or the event
 	Plugin string // the plugin's name, for the log prefix
 	// Version is the plugin's version, sent in http.request's User-Agent.
@@ -51,6 +54,14 @@ type Request struct {
 	// tool registered writes=False is advertised read-only to the client, so it
 	// must not write through the KB whatever the manifest grants.
 	KBReadOnly bool
+
+	// Depends are the manifest's depends, the plugins plugins.call may reach,
+	// and Chain the plugin calls that led to this one (an export's callers).
+	Depends map[string]string
+	Chain   []starcore.ChainFrame
+	// PluginCalls is the call counter of the chain an export is called in
+	// (starcore.PluginCall.Calls); nil for a top-level call.
+	PluginCalls *int
 
 	// Permissions are the manifest's, nil for none.
 	Permissions *core.Permissions
@@ -110,7 +121,9 @@ func (p *Program) spec(req Request, steps uint64) starcore.CallSpec {
 		PrintToStdout: req.Kind == KindCommand,
 		Timeout:       timeout(req.Kind),
 		Steps:         steps,
-		Arg:           func(reg *Registration) (starlark.Tuple, error) { return argument(reg, req) },
+		Plugins: &starcore.PluginsState{Caller: req.Host.Plugins, Depends: req.Depends, Chain: req.Chain, Calls: req.PluginCalls,
+			ReadOnly: req.ReadOnly, KBReadOnly: req.KBReadOnly},
+		Arg: func(reg *Registration) (starlark.Tuple, error) { return argument(reg, req) },
 		Result: func(ctx context.Context, v starlark.Value) (any, error) {
 			return result(ctx, req.Kind, v)
 		},
@@ -139,7 +152,7 @@ func (x *clientExt) KB() *starcore.KBState { return x.kb }
 
 func timeout(kind string) time.Duration {
 	switch kind {
-	case KindTool:
+	case KindTool, KindExport:
 		return ToolTimeout
 	case KindEvent:
 		return EventTimeout
@@ -154,7 +167,7 @@ func argument(reg *Registration, req Request) (starlark.Tuple, error) {
 	case KindCommand:
 		v, _ := starcore.ToStarlark(req.Args)
 		return starlark.Tuple{v}, nil
-	case KindTool:
+	case KindTool, KindExport:
 		args, err := starcore.ToolArguments(reg, req.Params)
 		if err != nil {
 			return nil, &CallError{Kind: Failed, Msg: err.Error()}
@@ -192,6 +205,13 @@ func result(ctx context.Context, kind string, v starlark.Value) (Result, error) 
 			return textResult(string(x))
 		}
 		return Result{}, &CallError{Kind: Failed, Msg: fmt.Sprintf("a command returns None, an int or a string, not %s", v.Type())}
+	}
+	if kind == KindExport {
+		j, err := starcore.ExportResult(ctx, v)
+		if err != nil {
+			return Result{}, err
+		}
+		return Result{Text: j.(string)}, nil
 	}
 	text, err := starcore.ToolResultText(ctx, v)
 	if err != nil {

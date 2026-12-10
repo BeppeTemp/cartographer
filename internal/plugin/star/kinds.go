@@ -24,6 +24,9 @@ const (
 	KindCommand = "command"
 	KindTool    = "tool"
 	KindEvent   = "event"
+	// KindExport is a function offered to the plugins that depend on this one
+	// (plugins.call); it is never a command, a served tool or an event.
+	KindExport = "export"
 )
 
 var (
@@ -40,13 +43,14 @@ func registrars() starlark.StringDict {
 	return starlark.StringDict{
 		"command": starlark.NewBuiltin("command", registerCommand),
 		"tool":    starcore.ToolRegistrar(KindTool),
+		"export":  starcore.ExportRegistrar(KindExport),
 		"on":      starlark.NewBuiltin("on", registerEvent),
 	}
 }
 
 // clientOptions are what a client adds to the runtime.
 func clientOptions() starcore.Options {
-	return starcore.Options{Registrars: registrars(), Extra: starlark.StringDict{"files": filesModule(), "kb": starcore.KBModule()}}
+	return starcore.Options{Registrars: registrars(), Extra: starlark.StringDict{"files": filesModule(), "kb": starcore.KBModule(), "plugins": starcore.PluginsModule()}}
 }
 
 // Program is a loaded plugin script for a client: the runtime's script and the
@@ -95,8 +99,25 @@ func Line(r Registration, plug string) string {
 			s += " (writes)"
 		}
 		return s
+	case KindExport:
+		s := fmt.Sprintf("export %s %s", plug, r.Name)
+		if r.Writes {
+			s += " (writes)"
+		}
+		return s
 	}
 	return "event " + r.Name
+}
+
+// Exports are the functions the plugin offers its dependents, by name.
+func (p *Program) Exports() []Registration {
+	var out []Registration
+	for _, r := range p.Sorted() {
+		if r.Kind == KindExport {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // Lines are the registrations in the order Sorted lists them.

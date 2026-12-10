@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"io"
+	"slices"
 	"sync"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
@@ -47,6 +48,9 @@ func bridgePluginTools(cfg *clientconfig.Config, warn io.Writer) []mcpbridge.Plu
 					req.Params, req.ReadOnly, req.Log = c.Params, c.ReadOnly, c.Log
 					// The client sees writes=False as readOnlyHint and may auto-approve it.
 					req.KBReadOnly = !r.Writes
+					// An export a tool calls keeps its own KB access, through
+					// the same shared adapter (the session's scope and token).
+					req.Host.Plugins = pluginCaller(cfg, func(t scripted) star.KBCaller { return bridgeKBFor(cfg, t, sharedKB(c.KB)) })
 					res, err := callProgram(s.prog, ctx, req)
 					if err != nil {
 						return "", err
@@ -57,4 +61,15 @@ func bridgePluginTools(cfg *clientconfig.Config, warn io.Writer) []mcpbridge.Plu
 		}
 	}
 	return out
+}
+
+// bridgeKBFor is the KB access of an export a bridge tool calls: the callee's
+// own (none without a kb permission, as t.kbFor gives it for a command or an
+// event), over the session's shared adapter, held to the KBs this client
+// serves the way scopedKB holds a command's.
+func bridgeKBFor(cfg *clientconfig.Config, t scripted, shared star.KBCaller) star.KBCaller {
+	if p := t.p.Manifest.Permissions; p == nil || p.KB == "" {
+		return nil
+	}
+	return scopedKB{KBCaller: shared, allowed: slices.Clone(cfg.KnownKBs)}
 }

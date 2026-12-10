@@ -93,3 +93,5 @@
 {"q": "when is a generated index stale?", "want": ["using-cartographer/lint/generated-indexes-d301"]}
 {"q": "what does the scripts family of a server plugin allow in its permissions?", "want": ["using-cartographer/plugins-server-scripts/permissions-of-the-server-side"]}
 {"q": "how may a server plugin script call KB tools as the caller?", "want": ["using-cartographer/plugins-server-scripts/kb-tools-for-scripts"]}
+{"q": "is a cycle or a deep chain of plugin calls refused?", "want": ["using-cartographer/plugins-exports/calling-one"]}
+{"q": "are the permissions and settings of the callee the caller's or its own?", "want": ["using-cartographer/plugins-exports/what-the-callee-runs-with"]}

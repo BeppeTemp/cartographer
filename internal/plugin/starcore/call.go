@@ -112,6 +112,9 @@ type CallSpec struct {
 	Arg func(reg *Registration) (starlark.Tuple, error)
 	// Result reads the value the impl returned; ctx carries the call's deadline.
 	Result func(ctx context.Context, v starlark.Value) (any, error)
+	// Plugins is the state of plugins.call for this call (a fresh one per
+	// call: it counts); nil for a host that offers none.
+	Plugins *PluginsState
 	// Ext builds the state of the modules the host adds (CallCtx.ext); nil for none.
 	Ext func(cc *CallCtx) any
 	// Same compares what two runs of the script registered; nil is sameRegistrations.
@@ -196,6 +199,10 @@ func (p *Script) Invoke(ctx context.Context, spec CallSpec) (res any, err error)
 	cc.net.insecure = spec.InsecureHTTP
 	cc.net.server = spec.HostSide == core.SideServer
 	cc.net.replay = spec.Replay
+	if spec.Plugins != nil {
+		spec.Plugins.self = ChainFrame{Plugin: spec.Plugin, Name: spec.Name}
+		cc.plugins = spec.Plugins
+	}
 	if spec.Ext != nil {
 		cc.Ext = spec.Ext(cc)
 	}

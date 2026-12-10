@@ -44,6 +44,8 @@ type CallCtx struct {
 
 	LookupEnv func(string) (string, bool)
 	net       *netState
+	// plugins is the state of plugins.call (CallSpec.Plugins), nil for none.
+	plugins *PluginsState
 	// ext is the state the host's own modules keep for the call (Ext of the
 	// CallSpec): the runtime never reads it.
 	Ext any

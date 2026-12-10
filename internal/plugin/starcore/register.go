@@ -106,33 +106,41 @@ var ToolNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
 // writes=False) builtin. A client's plugin.star and a server's server.star
 // register tools by the same rule; kind is the Registration.Kind its host gives
 // a tool.
-func ToolRegistrar(kind string) *starlark.Builtin {
-	return starlark.NewBuiltin("tool", func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-		reg, pos, err := Registering(thread, "tool")
+func ToolRegistrar(kind string) *starlark.Builtin { return registrar("tool", kind) }
+
+// ExportRegistrar is export(name, impl, description, params={...},
+// writes=False): a function the plugin offers to the plugins that depend on it
+// (plugins.call), registered by the rule of a tool and called with JSON. It is
+// never served as a tool.
+func ExportRegistrar(kind string) *starlark.Builtin { return registrar("export", kind) }
+
+func registrar(what, kind string) *starlark.Builtin {
+	return starlark.NewBuiltin(what, func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+		reg, pos, err := Registering(thread, what)
 		if err != nil {
 			return nil, err
 		}
 		var name, desc string
 		var impl, params starlark.Value = nil, starlark.None
 		var writes bool
-		if err := starlark.UnpackArgs("tool", args, kwargs, "name", &name, "impl", &impl, "description", &desc, "params?", &params, "writes?", &writes); err != nil {
+		if err := starlark.UnpackArgs(what, args, kwargs, "name", &name, "impl", &impl, "description", &desc, "params?", &params, "writes?", &writes); err != nil {
 			return nil, err
 		}
 		if !ToolNameRe.MatchString(name) {
-			return nil, fmt.Errorf("tool: name %q must match %s", name, ToolNameRe)
+			return nil, fmt.Errorf("%s: name %q must match %s", what, name, ToolNameRe)
 		}
-		fn, err := ImplFunc("tool", impl)
+		fn, err := ImplFunc(what, impl)
 		if err != nil {
 			return nil, err
 		}
-		if err := CheckText("tool", "description", desc); err != nil {
+		if err := CheckText(what, "description", desc); err != nil {
 			return nil, err
 		}
 		schema, err := ParamsSchema(thread, params)
 		if err != nil {
-			return nil, fmt.Errorf("tool %s: params: %w", name, err)
+			return nil, fmt.Errorf("%s %s: params: %w", what, name, err)
 		}
-		return starlark.None, reg.Add(Registration{Kind: kind, Name: name, Help: desc, Params: schema, Writes: writes, Pos: pos, Impl: fn}, "tool "+name)
+		return starlark.None, reg.Add(Registration{Kind: kind, Name: name, Help: desc, Params: schema, Writes: writes, Pos: pos, Impl: fn}, what+" "+name)
 	})
 }
 

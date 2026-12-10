@@ -82,7 +82,8 @@ func (s scripted) request(kind, name string, kb star.KBCaller) star.Request {
 	return star.Request{
 		Kind: kind, Name: name, Plugin: s.name, Version: s.p.Manifest.Version,
 		Permissions: s.p.Manifest.Permissions, Declared: s.p.Manifest.Settings, Values: s.entry.Settings,
-		Host: star.Host{KB: kb},
+		Depends: s.p.Manifest.Depends,
+		Host:    star.Host{KB: kb},
 	}
 }
 
@@ -255,6 +256,7 @@ func runScriptCommand(cfg *clientconfig.Config, s scripted, args []string) int {
 	defer stop()
 	req := s.request(star.KindCommand, cmds[i].Name, s.kbFor(cfg))
 	req.Args, req.Stdout, req.Log = args[1:], os.Stdout, os.Stderr
+	req.Host.Plugins = pluginCaller(cfg, func(t scripted) star.KBCaller { return t.kbFor(cfg) })
 	res, err := callProgram(s.prog, ctx, req)
 	if err != nil {
 		var ce *star.CallError
