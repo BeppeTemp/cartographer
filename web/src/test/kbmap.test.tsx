@@ -98,9 +98,9 @@ describe("KBMap", () => {
     expect(screen.queryByRole("checkbox")).toBeNull();
 
     // Each card says how its week went once the KB's lint and changes answer.
-    await waitFor(() => expect(root).toHaveTextContent("5 page changes this week"));
+    await waitFor(() => expect(root).toHaveTextContent("5 changes / 7d"));
     expect(root).toHaveTextContent("2 findings");
-    await waitFor(() => expect(child).toHaveTextContent("quiet this week"));
+    await waitFor(() => expect(child).toHaveTextContent("0 changes / 7d"));
     expect(child).not.toHaveTextContent("finding");
 
     // Opening a KB leaves the map for that KB's atlas: the state of the map is not kept.
@@ -110,13 +110,61 @@ describe("KBMap", () => {
     await waitFor(() => expect(screen.queryByRole("list", { name: "Hierarchy of core-kb" })).toBeNull());
   });
 
+  it("reserves the pulse rows before the answers, labels the bar, and scales only once all settled", async () => {
+    open("?kb=core-kb&panel=kbmap");
+    const fetchMock = stub(map, true, { "core-kb": { findings: 1, changes: 5 }, "kb-a": { findings: 0, changes: 1 } });
+    const inner = fetchMock.getMockImplementation()!;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes("/kbs/kb-a/changes")) await gate;
+      return inner(url);
+    });
+    render(<App />);
+    const tree = await screen.findByRole("list", { name: "Hierarchy of core-kb" });
+    const root = within(tree).getByRole("button", { name: /^core-kb/ });
+    const child = within(tree).getByRole("button", { name: /^kb-a/ });
+    // Before the answers: placeholder rows, no figure.
+    expect(root.querySelector(".kbmap__bar")).not.toBeNull();
+    expect(root.querySelector(".kbmap__pulse")).not.toBeNull();
+    expect(root).toHaveTextContent("–");
+    // One KB has answered, the other not: no bar is scaled yet.
+    await waitFor(() => expect(root).toHaveTextContent("5 changes / 7d"));
+    expect(root.querySelector(".kbmap__bar")).toHaveAttribute("data-state", "loading");
+    expect(root).toHaveTextContent("1 finding");
+    expect(root).not.toHaveTextContent("1 findings");
+    release();
+    await waitFor(() => expect(child).toHaveTextContent("1 change / 7d"));
+    expect(child).not.toHaveTextContent("1 changes");
+    const bar = root.querySelector(".kbmap__bar");
+    expect(bar).toHaveAttribute("data-state", "ready");
+    expect(bar).toHaveAttribute("role", "img");
+    expect(bar).toHaveAttribute("aria-label", "5 page changes in 7 days; log scale against the busiest KB (5)");
+    expect(root).toHaveTextContent("7-day activity");
+  });
+
+  it("shows a dash for a KB whose pulse cannot be read", async () => {
+    open("?kb=core-kb&panel=kbmap");
+    const fetchMock = stub(map, true, { "core-kb": { findings: 0, changes: 3 }, "kb-a": { findings: 0, changes: 0 } });
+    const inner = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes("/kbs/kb-a/changes") || url.includes("/kbs/kb-a/lint")) return json({ error: "x" }, 500);
+      return inner(url);
+    });
+    render(<App />);
+    const tree = await screen.findByRole("list", { name: "Hierarchy of core-kb" });
+    const child = within(tree).getByRole("button", { name: /^kb-a/ });
+    await waitFor(() => expect(child.querySelector(".kbmap__bar")).toHaveAttribute("data-state", "failed"));
+    expect(child.querySelector(".kbmap__week")).toHaveTextContent("–");
+  });
+
   it("keeps the week of a KB whose lint fails", async () => {
     open("?kb=core-kb&panel=kbmap");
     stub(map, true, { "core-kb": { findings: 0, changes: 3, fail: true }, "kb-a": { findings: 0, changes: 0 } });
     render(<App />);
     const tree = await screen.findByRole("list", { name: "Hierarchy of core-kb" });
     const root = within(tree).getByRole("button", { name: /^core-kb/ });
-    await waitFor(() => expect(root).toHaveTextContent("3 page changes this week"));
+    await waitFor(() => expect(root).toHaveTextContent("3 changes / 7d"));
     expect(root).not.toHaveTextContent("finding");
   });
 
