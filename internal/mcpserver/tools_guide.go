@@ -100,6 +100,7 @@ func referenceList(refs []string) string {
 // renderKBGuide is the guide of this one KB (D1097's renderer over its
 // gatherer), then the procedures and, for a whole-KB reader, the KB's skills.
 func renderKBGuide(ctx requestContext, k *kb.KB, bundle fs.FS, feedbackMode feedback.Mode) string {
+	ctx = withContainedByIndex(ctx)
 	name := kbName(k)
 	var sb strings.Builder
 	if g, ok := GuideKB(ctx, k, name); ok {
@@ -191,19 +192,26 @@ func kbSkillLines(k *kb.KB) []string {
 	return out
 }
 
-// readableServedKBs are the KBs of the connection's routed set the caller may
-// read, k first: what initialize decides the relations line of the guide from.
+// readableServedKBs are the KBs the relations line of the guide is decided
+// from, the one rule of initialize and kb_guide: the first
+// contract.MaxGuideKBs readable KBs of the routed set in name order, the ones
+// `initialize` gathers. A connection with no routed set serves k alone.
 func readableServedKBs(ctx context.Context, k *kb.KB) []*kb.KB {
-	out := []*kb.KB{k}
+	set := append([]string(nil), routedSetFrom(ctx)...)
 	m := k.Mounts()
-	if m == nil {
-		return out
+	if len(set) == 0 || m == nil {
+		return []*kb.KB{k}
 	}
-	for _, name := range routedSetFrom(ctx) {
+	sort.Strings(set)
+	var out []*kb.KB
+	for _, name := range set {
+		if len(out) >= contract.MaxGuideKBs {
+			break
+		}
 		if !auth.PrincipalFromContext(ctx).Policy.HasKBAccess(name, false) {
 			continue
 		}
-		if o, ok := m.Lookup(name); ok && o != k {
+		if o, ok := m.Lookup(name); ok {
 			out = append(out, o)
 		}
 	}

@@ -63,3 +63,40 @@ func TestGuideHierarchyIsBoundedAndAfterInheritedRules(t *testing.T) {
 		t.Errorf("%d hierarchy lines, want %d", n, maxHierarchyLines)
 	}
 }
+
+// #2739: a KB name has no length limit, so the hierarchy block is bounded in
+// bytes as well as in lines and names, the closing line included. The sweep of
+// name lengths crosses the edge where the lines alone fit but the closing line
+// would push the block past the cap.
+func TestGuideHierarchyIsBoundedInBytes(t *testing.T) {
+	sawClosing := false
+	for n := 1; n <= 150; n++ {
+		long := strings.Repeat("x", n)
+		var kbs []GuideKB
+		for i := 0; i < 8; i++ {
+			kbs = append(kbs, GuideKB{
+				Name:  fmt.Sprintf("kb-%02d-%s", i, long),
+				Under: []string{"root-" + long},
+				Holds: []string{"a-" + long},
+			})
+		}
+		var sb strings.Builder
+		writeHierarchy(&sb, kbs)
+		got := strings.TrimSuffix(sb.String(), "\n")
+		if len(got) > maxHierarchyBytes {
+			t.Fatalf("name length %d: block is %d bytes, cap %d:\n%s", n, len(got), maxHierarchyBytes, got)
+		}
+		if strings.Contains(got, "more KBs sit in a hierarchy") {
+			sawClosing = true
+		}
+		if got == "" {
+			continue
+		}
+		if shown := strings.Count(got, " sits under "); shown+strings.Count(got, "more KBs sit") == 0 {
+			t.Fatalf("name length %d: no line and no count:\n%s", n, got)
+		}
+	}
+	if !sawClosing {
+		t.Error("the sweep never reached the closing line")
+	}
+}

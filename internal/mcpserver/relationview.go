@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"sync"
 
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/lint"
@@ -75,6 +76,69 @@ func containedByFor(ctx context.Context, k *kb.KB) ([]string, []string, error) {
 		v, err := containsViewFor(ctx, other)
 		return v.Resolved, err
 	})
+}
+
+// containedByIndex is the reverse `contains` map of the mounted KBs for one
+// caller: child name -> sorted parents, the rule of containedByFor (a parent
+// counts only when the caller reads it whole). Built once per guide request,
+// so N guided KBs do one scan, not N.
+type containedByIndex map[string][]string
+
+// buildContainedByIndex scans every mounted KB once. As reverseEdgesFor does, a
+// KB whose `contains` cannot be read is skipped and logged server side, never
+// named to the caller: the guide's hierarchy may be short without a marker.
+// from is any mounted KB, it only gives the mounts. A request that is done
+// mid-scan returns its error and no index: a partial map would drop parents.
+func buildContainedByIndex(ctx context.Context, from *kb.KB) (containedByIndex, error) {
+	idx := containedByIndex{}
+	m := from.Mounts()
+	if m == nil {
+		return idx, nil
+	}
+	for _, n := range m.Names() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		other, ok := m.Lookup(n)
+		if !ok || !WholeVisible(ctx, other, false) {
+			continue
+		}
+		v, err := containsViewFor(ctx, other)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "cartographer: warn: guide: contains of %s not inspected: %v\n", n, err)
+			continue
+		}
+		for _, r := range v.Resolved {
+			if r != n {
+				idx[r] = append(idx[r], n)
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	for r := range idx {
+		sort.Strings(idx[r])
+	}
+	return idx, nil
+}
+
+// containedByIndexKey carries the lazy index of one guide request.
+type containedByIndexKey struct{}
+
+type lazyContainedBy struct {
+	once sync.Once
+	idx  containedByIndex
+	err  error
+}
+
+// withContainedByIndex makes hierarchyOf share one reverse map across the
+// calls made with the returned context (a context that has one keeps it).
+func withContainedByIndex(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(containedByIndexKey{}).(*lazyContainedBy); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, containedByIndexKey{}, &lazyContainedBy{})
 }
 
 // reverseEdgesFor is the scan behind dependentsFor and containedByFor: edges
@@ -202,7 +266,18 @@ func distinctCount(lists ...[]string) int {
 // cannot be inspected is skipped and not counted here: the guide's hierarchy
 // lines may be short without a marker, kb_status reports the partiality.
 func hierarchyOf(ctx context.Context, k *kb.KB) (under, holds []string) {
-	under, _, err := containedByFor(ctx, k)
+	var err error
+	if l, ok := ctx.Value(containedByIndexKey{}).(*lazyContainedBy); ok {
+		l.once.Do(func() { l.idx, l.err = buildContainedByIndex(ctx, k) })
+		if l.err == nil {
+			under = append([]string{}, l.idx[k.MountName()]...)
+		} else {
+			// The shared scan was cut: this KB falls back to its own scan.
+			under, _, err = containedByFor(ctx, k)
+		}
+	} else {
+		under, _, err = containedByFor(ctx, k)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: warn: guide: contained_by of %s not read: %v\n", kbName(k), err)
 		under = nil
