@@ -1,12 +1,14 @@
 package audit
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -880,6 +882,27 @@ func TestResultBytesKeepsOldHashesAndIsCovered(t *testing.T) {
 	}
 	if s, err := verifyLog(path, nil); err == nil && s.Valid == 4 {
 		t.Fatal("tampered result_bytes still verifies")
+	}
+}
+
+// #2716: a second writer says it waits, naming the lock file, before the wait.
+func TestSingleWriterLockSaysItWaits(t *testing.T) {
+	shortLockWait(t, 200*time.Millisecond)
+	path := filepath.Join(t.TempDir(), "audit.log")
+	first, err := OpenWithOptions(path, Options{SingleWriter: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	if _, err := OpenWithOptions(path, Options{SingleWriter: true}); !errors.Is(err, ErrLocked) {
+		t.Fatalf("second writer: err = %v, want ErrLocked", err)
+	}
+	out := buf.String()
+	if strings.Count(out, "waits") != 1 || !strings.Contains(out, writerLockPath(path)) || !strings.Contains(out, filepath.Dir(path)) {
+		t.Errorf("log lacks the one waiting line naming the lock and the directory:\n%s", out)
 	}
 }
 

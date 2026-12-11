@@ -573,7 +573,11 @@ func pluginList(args []string) int {
 			cs = append(cs, fmt.Sprintf("%s %d", pt, n))
 		}
 		sort.Strings(cs)
-		line := fmt.Sprintf("%-20s %-8s %-18s %-12.12s %s", r.Name, r.Version, r.State, r.Installed, r.Source)
+		digest := r.Installed
+		if r.Approved != "" {
+			digest = r.Approved // the tree that runs, not the pending one
+		}
+		line := fmt.Sprintf("%-20s %-8s %-18s %-12.12s %s", r.Name, r.Version, r.State, digest, r.Source)
 		if len(cs) > 0 {
 			line += "  [" + strings.Join(cs, ", ") + "]"
 		}

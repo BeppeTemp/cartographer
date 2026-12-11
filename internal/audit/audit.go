@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -332,6 +333,7 @@ func lockWriter(path string) (*os.File, error) {
 		return nil, fmt.Errorf("audit: open lock %s: %w", lp, err)
 	}
 	deadline := time.Now().Add(LockWait)
+	announced := false
 	for {
 		err := tryLockFile(f)
 		if err == nil {
@@ -340,6 +342,12 @@ func lockWriter(path string) (*os.File, error) {
 		if !isLockBusy(err) {
 			f.Close()
 			return nil, fmt.Errorf("audit: lock %s: %w", lp, err)
+		}
+		if !announced {
+			// A second serve on a data directory would otherwise sit silent for
+			// the whole wait (#2716). The lock records no pid, so none is named.
+			announced = true
+			log.Printf("audit log: another process holds %s (the audit log of %s); this one waits up to %s for it", lp, filepath.Dir(path), LockWait)
 		}
 		if !time.Now().Before(deadline) {
 			f.Close()

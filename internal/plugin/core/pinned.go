@@ -72,6 +72,8 @@ func LoadPinned(storeDir string, pins map[string]Pin, side Side, opts Options) (
 		switch {
 		case st == StatusNotFetched:
 			probs = append(probs, PinProblem{n, fmt.Sprintf("the digest %s does not match a vendored tree in the store: run `cartographer plugin vendor` and pin the digest it prints", pin.Digest)})
+		case st == StatusModified:
+			probs = append(probs, PinProblem{n, fmt.Sprintf("modified: the files under the store no longer match the digest %s: restore them, or run `cartographer plugin vendor` again and pin the digest it prints", pin.Digest)})
 		case st != StatusActive:
 			probs = append(probs, PinProblem{n, string(st)})
 		case !hasSide(p.Sides, side):

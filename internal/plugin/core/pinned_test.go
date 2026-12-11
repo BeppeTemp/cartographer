@@ -67,7 +67,9 @@ func TestLoadPinnedModified(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, pp := LoadPinned(s.Root, map[string]Pin{"team-forks": {true, d}}, SideClient, testOpts)
-	if len(pp) != 1 || pp[0].Reason != string(StatusModified) {
+	// #2716: the message names the remedy, not only the state.
+	if len(pp) != 1 || !strings.HasPrefix(pp[0].Reason, string(StatusModified)) ||
+		!strings.Contains(pp[0].Reason, "restore them") || !strings.Contains(pp[0].Reason, "cartographer plugin vendor") || !strings.Contains(pp[0].Reason, d) {
 		t.Errorf("%v", pp)
 	}
 }
