@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -124,10 +123,9 @@ func TestKBAttachFastForwardsAnAncestorRemote(t *testing.T) {
 	})
 }
 
-// A remote that already holds the branch was not created by this attach: its
-// head is the host's to name, so attach sets none (here the host's HEAD names a
-// branch the remote does not have).
-func TestKBAttachToAnExistingBranchSetsNoOriginHead(t *testing.T) {
+// A remote whose HEAD names a branch it lacks advertises no head: the attached
+// branch, its only one, is the head Cartographer knows (#2743).
+func TestKBAttachToADanglingHeadRemoteSetsTheAttachedBranch(t *testing.T) {
 	e := newAttachEnv(t)
 	bare := e.bare(t, "remote.git")
 	reauthorGit(t, bare, "symbolic-ref", "HEAD", "refs/heads/elsewhere")
@@ -135,8 +133,27 @@ func TestKBAttachToAnExistingBranchSetsNoOriginHead(t *testing.T) {
 	if _, errOut, code := e.run(bare); code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, errOut)
 	}
-	if out, err := exec.Command("git", "-C", e.root, "symbolic-ref", "refs/remotes/origin/HEAD").CombinedOutput(); err == nil {
-		t.Errorf("origin/HEAD set by an attach that created nothing: %s", out)
+	if got := reauthorGit(t, e.root, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/"+e.branch {
+		t.Errorf("origin/HEAD = %q, want the attached branch", got)
+	}
+}
+
+// A remote that already holds the branch: origin/HEAD is the host's HEAD, not the
+// KB's branch, on any git version (git before 2.48 never sets it on fetch, so
+// the fixture turns the automatic one off) (#2743).
+func TestKBAttachSetsOriginHeadFromTheRemote(t *testing.T) {
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "remote.origin.followRemoteHEAD")
+	t.Setenv("GIT_CONFIG_VALUE_0", "never")
+	e := newAttachEnv(t)
+	bare := e.bare(t, "remote.git")
+	reauthorGit(t, e.root, "push", "-q", bare, "HEAD:refs/heads/"+e.branch)
+	reauthorGit(t, bare, "symbolic-ref", "HEAD", "refs/heads/"+e.branch)
+	if _, errOut, code := e.run(bare); code != 0 {
+		t.Fatalf("code=%d stderr=%s", code, errOut)
+	}
+	if got := reauthorGit(t, e.root, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/"+e.branch {
+		t.Errorf("origin/HEAD = %q, want the remote's HEAD", got)
 	}
 }
 

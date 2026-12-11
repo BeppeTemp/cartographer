@@ -1735,6 +1735,39 @@ func SetRemoteHead(dir, remote, branch string, env ...string) error {
 	return nil
 }
 
+// SetRemoteHeadAuto points refs/remotes/<remote>/HEAD at the branch the remote
+// advertises as its HEAD ("git remote set-head --auto"), whatever the git
+// version: git >= 2.48 does it on fetch (remote.<name>.followRemoteHEAD), older
+// versions never do. It is for a KB created or attached on a remote that
+// already had branches, where the default is the host's, never the KB's own
+// branch. When the remote advertises none (an empty remote whose HEAD names no
+// branch yet, or a HEAD naming a branch it lacks) and created is not "",
+// created is the branch the caller pushed or adopted, and SetRemoteHead points
+// at it; any other failure (timeout, authentication) is returned as is. The error is for the
+// caller to log, as for SetRemoteHead.
+func SetRemoteHeadAuto(dir, remote, created string, env ...string) error {
+	if remote == "" {
+		remote = "origin"
+	}
+	out, err := runGitNet(dir, remote, FetchTimeout, env, "remote", "set-head", remote, "--auto")
+	if err == nil {
+		return nil
+	}
+	// Only "the remote advertises no HEAD" falls back: a timeout or an
+	// authentication error is the caller's to log, not to paper over.
+	if created != "" && strings.Contains(out, "Cannot determine remote HEAD") {
+		return SetRemoteHead(dir, remote, created, env...)
+	}
+	what := fmt.Sprintf("git remote set-head %s --auto", RedactRemoteURL(remote))
+	// A timeout carries no output (runGitNet leaves it unscrubbed: it can echo
+	// a credentialed URL); any other output is scrubbed like a push's.
+	var rte *RemoteTimeoutError
+	if errors.As(err, &rte) {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	return remoteErrorf("%s: %w: %s", what, err, remoteOut(strings.TrimSpace(scrubRepoOutput(dir, out))))
+}
+
 // Rebase state kinds returned by RebaseInProgress.
 const (
 	// RebaseStateNormal: a real rebase is in progress (a head-name or todo is

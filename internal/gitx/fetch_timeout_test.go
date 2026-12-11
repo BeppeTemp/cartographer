@@ -167,3 +167,29 @@ func TestNetworkCommands_SilentRemoteHonourTheirContext(t *testing.T) {
 		}
 	}
 }
+
+// A timeout of SetRemoteHeadAuto carries the timeout and no git output, which
+// can echo a credentialed URL.
+func TestSetRemoteHeadAuto_TimeoutCarriesNoOutput(t *testing.T) {
+	if !hasGit() {
+		t.Skip("git not in PATH")
+	}
+	dir := removeWhenFree(t)
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	if out, err := exec.Command("git", "-C", dir, "remote", "add", "origin", silentRemote(t)).CombinedOutput(); err != nil {
+		t.Fatalf("remote add: %v\n%s", err, out)
+	}
+	defer func(d time.Duration) { FetchTimeout = d }(FetchTimeout)
+	FetchTimeout = 500 * time.Millisecond
+
+	err := SetRemoteHeadAuto(dir, "origin", "main")
+	var rte *RemoteTimeoutError
+	if !errors.As(err, &rte) {
+		t.Fatalf("SetRemoteHeadAuto = %v, want a RemoteTimeoutError", err)
+	}
+	if want := "git remote set-head origin --auto: " + rte.Error(); err.Error() != want {
+		t.Errorf("error = %q, want only the timeout: %q", err.Error(), want)
+	}
+}

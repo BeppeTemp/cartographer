@@ -318,6 +318,11 @@ func TestCmdKBCreateOrphanBranch(t *testing.T) {
 		return seedForgeRemote(t, tmp, "main", []string{"README.md", "app.txt"}, 2)
 	}
 	t.Run("orphan branch", func(t *testing.T) {
+		// git before 2.48 never sets origin/HEAD on fetch: the fixture turns the
+		// automatic one off on any git, so the command's own is what is pinned (#2743).
+		t.Setenv("GIT_CONFIG_COUNT", "1")
+		t.Setenv("GIT_CONFIG_KEY_0", "remote.origin.followRemoteHEAD")
+		t.Setenv("GIT_CONFIG_VALUE_0", "never")
 		tmp := t.TempDir()
 		bare := history(t, tmp)
 		mainSHA := gitOut(t, bare, "rev-parse", "main")
@@ -657,6 +662,31 @@ func TestCmdKBCreateSetsOriginHead(t *testing.T) {
 	tmp := t.TempDir()
 	bare := filepath.Join(tmp, "alpha.git")
 	mustRunGit(t, "", "init", "--bare", bare)
+	dataDir := filepath.Join(tmp, "data")
+	var code int
+	withNoGuidance(t, func() {
+		code = cmdKBCreate([]string{"alpha", "--data", dataDir, "--remote", fileURL(bare)})
+	})
+	if code != 0 {
+		t.Fatalf("cmdKBCreate = %d", code)
+	}
+	if got := gitOut(t, filepath.Join(dataDir, "alpha"), "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/main" {
+		t.Errorf("origin/HEAD = %q, want refs/remotes/origin/main", got)
+	}
+}
+
+// A remote with a branch and a HEAD naming a missing one advertises no head:
+// kb create sets origin/HEAD at the branch it adopted, on any git (#2743).
+func TestCmdKBCreateDanglingHeadSetsAdoptedBranch(t *testing.T) {
+	if !hasGit() {
+		t.Skip("git not in PATH")
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "remote.origin.followRemoteHEAD")
+	t.Setenv("GIT_CONFIG_VALUE_0", "never")
+	tmp := t.TempDir()
+	bare := seedForgeRemote(t, tmp, "main", []string{"README.md"}, 1)
+	mustRunGit(t, bare, "symbolic-ref", "HEAD", "refs/heads/elsewhere")
 	dataDir := filepath.Join(tmp, "data")
 	var code int
 	withNoGuidance(t, func() {
