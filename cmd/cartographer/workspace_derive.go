@@ -99,6 +99,9 @@ func deriveWorkspaceBindings(cfg *clientconfig.Config, targets []string, dir str
 	for _, kb := range notes.Unavailable {
 		fmt.Fprintf(errw, "relations of %s unavailable on the server: lineage left as it was\n", escapeControl(kb))
 	}
+	for _, line := range notes.Partial {
+		fmt.Fprintln(errw, line)
+	}
 	for _, kb := range notes.Unlisted {
 		fmt.Fprintf(errw, "KB list unknown: lineage of %s left as it was\n", escapeControl(kb))
 	}
@@ -284,6 +287,11 @@ func computeLineage(cfg *clientconfig.Config, pre *prefetched, next *clientconfi
 			continue
 		}
 		fresh := lineageFromRelations(cfg, seed, rel)
+		for _, u := range fresh.Unresolved {
+			if u.Reason == clientconfig.LineageReasonPartial && !slices.Contains(old.Unresolved, u) {
+				notes.Partial = append(notes.Partial, fmt.Sprintf("left out of the lineage of %s: %s (this token reads it only in part); give the token a whole-KB grant on it to bind it", escapeControl(seed), escapeControl(u.Name)))
+			}
+		}
 		var missing []string
 		for _, k := range old.Closure {
 			if !slices.Contains(fresh.Closure, k) && slices.Contains(skipped, k) {
@@ -304,6 +312,7 @@ func computeLineage(cfg *clientconfig.Config, pre *prefetched, next *clientconfi
 		}
 	}
 	sort.Strings(notes.Held)
+	sort.Strings(notes.Partial)
 	sort.Strings(notes.Unavailable)
 	sort.Strings(notes.Unlisted)
 	next.Lineage = nil
@@ -318,6 +327,7 @@ type lineageNotes struct {
 	Held        []string // lineage KBs kept because the server could not mount them
 	Unavailable []string // seeds whose relations the server could not read
 	Unlisted    []string // seeds kept because the server's KB list is not known this run
+	Partial     []string // one line per lineage KB newly left out because the token reads it only in part
 	Predates    bool     // a seed answered with no relations: an older server
 }
 
@@ -338,6 +348,15 @@ func lineageFromRelations(cfg *clientconfig.Config, seed string, rel contract.Re
 	for _, k := range rel.Closure {
 		if len(l.Closure) == clientconfig.MaxLineageClosure {
 			break
+		}
+		if slices.Contains(rel.Partial, k) {
+			// Read only in part by this token: not bound, not pulled (its pull
+			// answers needs_whole_kb); kept as an unresolved relation so status
+			// and doctor say so (#2760).
+			if clientconfig.ValidKBName(k) && k != seed && len(l.Unresolved) < clientconfig.MaxLineageClosure && !clientconfig.HasUnresolved(l.Unresolved, k) {
+				l.Unresolved = append(l.Unresolved, clientconfig.LineageUnresolved{Name: k, Reason: clientconfig.LineageReasonPartial})
+			}
+			continue
 		}
 		if clientconfig.ValidKBName(k) && k != seed && slices.Contains(cfg.KnownKBs, k) && !slices.Contains(l.Closure, k) {
 			l.Closure = append(l.Closure, k)

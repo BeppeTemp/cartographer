@@ -27,6 +27,7 @@ type lineageServer struct {
 	skipped   []string
 	relations map[string]*contract.Relations // nil value: the field is absent (an older server)
 	errKB     map[string]bool
+	wholeKB   map[string]bool           // sync_pull answers needs_whole_kb
 	noRead    map[string]bool           // relations_unavailable: the server could not read them
 	registry  map[string]map[string]any // KB -> path_registry
 	pulls     map[string]int            // sync_pull calls per KB
@@ -64,7 +65,7 @@ type lineageServer struct {
 
 func newLineageServer(t *testing.T, mounted ...string) *lineageServer {
 	t.Helper()
-	s := &lineageServer{mounted: mounted, relations: map[string]*contract.Relations{}, errKB: map[string]bool{}, noRead: map[string]bool{}, registry: map[string]map[string]any{}, pulls: map[string]int{}, inheritance: map[string]map[string]any{}, inhUnavail: map[string]bool{}}
+	s := &lineageServer{mounted: mounted, relations: map[string]*contract.Relations{}, errKB: map[string]bool{}, wholeKB: map[string]bool{}, noRead: map[string]bool{}, registry: map[string]map[string]any{}, pulls: map[string]int{}, inheritance: map[string]map[string]any{}, inhUnavail: map[string]bool{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -91,7 +92,9 @@ func newLineageServer(t *testing.T, mounted ...string) *lineageServer {
 		kb := r.URL.Query().Get("kb")
 		text, isErr := "", false
 		s.pulls[kb]++
-		if s.errKB[kb] {
+		if s.wholeKB[kb] {
+			text, isErr = "forbidden: needs_whole_kb: the token is scoped to maps, journals or types and this call needs an unscoped grant", true
+		} else if s.errKB[kb] {
 			text, isErr = "relations unavailable", true
 		} else {
 			var m map[string]any
@@ -1064,5 +1067,64 @@ func TestTrackedDestinationKeepsLineageRegistryAndIssues(t *testing.T) {
 	}
 	if strings.Contains(readFileT(t, filepath.Join(repo, "CLAUDE.md")), home) {
 		t.Error("the tracked block names a path of this machine")
+	}
+}
+
+// A lineage KB the token reads only in part (relations.partial) is left out of
+// the binding: never pulled, no failed sync, said once; an explicit bind of the
+// same KB keeps its error (#2760).
+func TestSyncLineageLeavesOutPartialKB(t *testing.T) {
+	srv := newLineageServer(t, "client-kb", "core-kb")
+	rel := closureOf("core-kb")
+	rel.Partial = []string{"core-kb"}
+	srv.relations["client-kb"] = rel
+	srv.wholeKB["core-kb"] = true
+	e := newLineageEnv(t, srv, claudeBound("client-kb"))
+	for i := 0; i < 2; i++ {
+		stderr, err := e.sync(t, syncOptions{})
+		if err != nil {
+			t.Fatalf("sync %d: %v\n%s", i, err, stderr)
+		}
+		if got := strings.Count(stderr, "left out of the lineage of client-kb: core-kb"); got != 1-i {
+			t.Errorf("sync %d: the left-out notice appears %d times\n%s", i, got, stderr)
+		}
+	}
+	if n := srv.pulls["core-kb"]; n != 0 {
+		t.Errorf("core-kb was pulled %d times", n)
+	}
+	want := map[string]clientconfig.DerivedLineage{"client-kb": {
+		Unresolved: []clientconfig.LineageUnresolved{{Name: "core-kb", Reason: clientconfig.LineageReasonPartial}},
+	}}
+	if got := e.lineage(); !reflect.DeepEqual(got, want) {
+		t.Errorf("lineage = %+v, want %+v", got, want)
+	}
+
+	// Bound explicitly, the same KB is still pulled and its refusal is an error.
+	e2 := newLineageEnv(t, srv, claudeBound("client-kb", "core-kb"))
+	_, err := e2.sync(t, syncOptions{})
+	if err == nil {
+		t.Fatal("an explicit bind of a KB the token reads in part must still fail")
+	}
+	if !strings.Contains(err.Error(), "give the token a whole-KB grant on core-kb, or unbind it") {
+		t.Errorf("the failure names no remedy: %v", err)
+	}
+}
+
+// A name already unresolved for another reason that becomes partial is noticed.
+func TestSyncLineageNoticeWhenReasonBecomesPartial(t *testing.T) {
+	srv := newLineageServer(t, "client-kb", "core-kb")
+	rel := closureOf()
+	rel.Unresolved = []contract.RelationUnresolved{{Name: "core-kb", Reason: "not_mounted"}}
+	srv.relations["client-kb"] = rel
+	e := newLineageEnv(t, srv, claudeBound("client-kb"))
+	if _, err := e.sync(t, syncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	p := closureOf("core-kb")
+	p.Partial = []string{"core-kb"}
+	srv.set(func(s *lineageServer) { s.relations["client-kb"] = p })
+	stderr, err := e.sync(t, syncOptions{})
+	if err != nil || !strings.Contains(stderr, "left out of the lineage of client-kb: core-kb") {
+		t.Fatalf("err %v, stderr:\n%s", err, stderr)
 	}
 }

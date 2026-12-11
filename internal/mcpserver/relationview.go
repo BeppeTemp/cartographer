@@ -405,6 +405,15 @@ func pulledRelations(ctx context.Context, k *kb.KB) (contract.Relations, error) 
 	for _, u := range v.Unresolved {
 		out.Unresolved = append(out.Unresolved, contract.RelationUnresolved{Name: u.Name, Remote: u.Remote, Reason: u.Reason})
 	}
+	// A closure member the caller reads only in part is a leaf the caller already
+	// knows it holds a grant on (the same test that stopped the walk at it): the
+	// client leaves it out of its binding instead of failing its pull (#2760).
+	whole := wholeIn(ctx, k)
+	for _, n := range out.Closure {
+		if !whole(n) {
+			out.Partial = append(out.Partial, n)
+		}
+	}
 	return out, nil
 }
 

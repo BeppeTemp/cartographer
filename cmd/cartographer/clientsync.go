@@ -863,6 +863,17 @@ type kbPullFailure struct {
 	Err error
 }
 
+// withWholeGrantRemedy appends the remedy to a pull the server refused with
+// needs_whole_kb (the token reads the KB only in part): a KB bound explicitly
+// is pulled and fails, where one held by lineage is left out (#2760).
+func withWholeGrantRemedy(kb string, err error) error {
+	if err == nil || !strings.Contains(err.Error(), "needs_whole_kb") {
+		return err
+	}
+	k := escapeControl(kb)
+	return fmt.Errorf("%w; give the token a whole-KB grant on %s, or unbind it (`cartographer client unbind <provider> %s`)", err, k, k)
+}
+
 // fetchCandidatesPartial is fetchCandidates for a caller that can go on
 // without some KBs (#350): a named KB whose pull fails is recorded in the
 // returned failures, in target order, and the others are still returned. What
@@ -964,7 +975,7 @@ func pullCandidatesPartial(cfg *clientconfig.Config, health *client.Health, kbNa
 			if target.Name == "" {
 				return cs, failed, err
 			}
-			failed = append(failed, kbPullFailure{KB: target.Name, Err: err})
+			failed = append(failed, kbPullFailure{KB: target.Name, Err: withWholeGrantRemedy(target.Name, err)})
 			continue
 		}
 		if res.inheritanceUnavailable && target.Name != "" {

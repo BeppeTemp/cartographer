@@ -41,6 +41,8 @@ func lineageReasonText(reason string) string {
 		return "the relation closes a cycle"
 	case "too_deep":
 		return "the chain of relations is too deep"
+	case clientconfig.LineageReasonPartial:
+		return "this token reads the KB only in part (scoped to maps, journals or types), so it is left out of the binding; its rules and skills still arrive as inheritance through the KBs that depend on it, when its descent allows"
 	}
 	return escapeControl(reason)
 }
@@ -67,6 +69,9 @@ func markProjected(unresolved []lineageUnresolvedStatus, installed map[string]in
 func lineageReasonFix(reason string) string {
 	if reason == "not_mounted" {
 		return "mount it on the server or fix the relation in the KB's settings.yaml"
+	}
+	if reason == clientconfig.LineageReasonPartial {
+		return "give the token a whole-KB grant on it (the rest of the binding works without it)"
 	}
 	return "fix the relation in the KB's settings.yaml"
 }
