@@ -261,3 +261,72 @@ func TestGluedNoteMovesWithTheBlockAndSeparatedStays(t *testing.T) {
 		t.Errorf("a separated note must stay above its key, before the block:\n%s", got)
 	}
 }
+
+// realignTwice realigns in, then the result, and fails unless the second is a
+// no-op.
+func realignTwice(t *testing.T, in string) string {
+	t.Helper()
+	out, _, err := shapeSchema.Realign([]byte(in), Registry{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, rep, err := shapeSchema.Realign(out, Registry{})
+	if err != nil || string(again) != string(out) || !rep.Empty() {
+		t.Fatalf("second realign is not a no-op: %v %v\n--- first\n%s\n--- second\n%s", err, rep.Lines(), out, again)
+	}
+	return string(out)
+}
+
+// A key the file already has commented outside the block is not listed in the
+// block again (#2723).
+func TestCommentedKeyOutsideTheBlockIsNotAppended(t *testing.T) {
+	in := "# The name.\n# name: demo\n\nextra: 1\n"
+	out := realignTwice(t, in)
+	if n := strings.Count(out, "# name:"); n != 1 {
+		t.Errorf("%d copies of # name:\n%s", n, out)
+	}
+	if !strings.Contains(out, "# The name.\n# name: demo\n") {
+		t.Errorf("the person's copy changed:\n%s", out)
+	}
+}
+
+// A file that already holds both copies converges to the outside one, once.
+func TestBothCopiesConvergeToTheOutsideOne(t *testing.T) {
+	first, err := shapeSchema.Format(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := "# The name.\n# name: demo\n\nextra: 1\n\n" + string(first)
+	if !strings.Contains(in, "# name:") {
+		t.Fatal("fixture has no generated name")
+	}
+	out := realignTwice(t, in)
+	if n := strings.Count(out, "# name:"); n != 1 {
+		t.Errorf("%d copies of # name:\n%s", n, out)
+	}
+	if !strings.Contains(out, "# name: demo") {
+		t.Errorf("the outside copy was dropped:\n%s", out)
+	}
+}
+
+// A hand-edited block copy is kept, whatever the outside one says.
+func TestEditedBlockCopyIsKept(t *testing.T) {
+	in := "# name: demo\nextra: 1\n\n" + Marker + "\n\n# My own words.\n# name: mine\n"
+	out := realignTwice(t, in)
+	if !strings.Contains(out, "# My own words.\n# name: mine") || !strings.Contains(out, "# name: demo") {
+		t.Errorf("an edited block copy was dropped:\n%s", out)
+	}
+}
+
+// A nested commented line does not hide a root key of the same name.
+func TestNestedCommentedKeyDoesNotHideARootKey(t *testing.T) {
+	in := "auth:\n  mode: x\n  # name: nested\nextra: 1\n"
+	out := realignTwice(t, in)
+	if !strings.Contains(out, "# name:") {
+		t.Errorf("the root key name is not listed:\n%s", out)
+	}
+	in = "#   name: nested\nextra: 1\n"
+	if out = realignTwice(t, in); !strings.Contains(out, "# name: demo") {
+		t.Errorf("the root key name is not listed:\n%s", out)
+	}
+}

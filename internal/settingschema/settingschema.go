@@ -924,6 +924,13 @@ func applyBlock(doc, m *yaml.Node, t *node) {
 	for i := 0; i < len(m.Content); i += 2 {
 		present[m.Content[i].Value] = true
 	}
+	// A root key a person (or an earlier version) already wrote commented,
+	// outside the block, is not listed in the block again (#2723).
+	var outside map[string]bool
+	if isRoot {
+		outside = map[string]bool{}
+		commentedKeys(doc, outside)
+	}
 
 	// Read the block back into groups. A blank line ends a group; an indented
 	// comment line, or a bare "#", continues the one before it. What is not a
@@ -964,11 +971,16 @@ func applyBlock(doc, m *yaml.Node, t *node) {
 		if present[g.name] || seen[g.name] {
 			continue
 		}
+		// A copy of a key that is also commented outside the block, as the
+		// schema generates it, converges away; an edited copy stays.
+		if outside[g.name] && sameLines(append(append([]string(nil), g.desc...), g.body...), unsetLines(t.byName[g.name], 0)) {
+			continue
+		}
 		seen[g.name] = true
 		add(settle(t.byName[g.name], g))
 	}
 	for _, c := range t.kids {
-		if present[c.name] || seen[c.name] {
+		if present[c.name] || seen[c.name] || outside[c.name] {
 			continue
 		}
 		add(unsetLines(c, 0))
@@ -992,6 +1004,47 @@ func applyBlock(doc, m *yaml.Node, t *node) {
 	// block apart from the keys above it (the parser drops it, take rebuilds it).
 	last := m.Content[len(m.Content)-2]
 	last.FootComment = "\n" + joinComments(last.FootComment, block)
+}
+
+// commentedKeys collects into out the names of the keys the comments around the
+// root mapping open as "# key:" at the left margin, leaving out what follows an
+// available-settings divider (the block, not a person's text). The parser hands
+// a comment back without its indentation, so a comment inside a nested mapping
+// cannot be told from a root one: only the comments of the document, of the
+// root keys, of their values and of the items of a list are read, which can
+// miss a root comment that trails a nested mapping, never hide a key because of
+// a nested line.
+func commentedKeys(doc *yaml.Node, out map[string]bool) {
+	scan := func(n *yaml.Node) {
+		for _, c := range []string{n.HeadComment, n.LineComment, n.FootComment} {
+			user, _, _ := splitBlock(c)
+			for _, l := range strings.Split(user, "\n") {
+				if mm := entryRe.FindStringSubmatch(l); mm != nil && mm[1][0] >= 'a' && mm[1][0] <= 'z' {
+					out[mm[1]] = true
+				}
+			}
+		}
+	}
+	scan(doc)
+	m := docMapping(doc)
+	if m == nil {
+		return
+	}
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		scan(m.Content[i])
+		v := m.Content[i+1]
+		if v.Kind == yaml.AliasNode {
+			continue
+		}
+		scan(v)
+		if v.Kind == yaml.SequenceNode {
+			for _, it := range v.Content {
+				if it.Kind != yaml.AliasNode {
+					scan(it)
+				}
+			}
+		}
+	}
 }
 
 // trimBlank drops the blank lines at both ends of lines.
