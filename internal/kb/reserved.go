@@ -216,7 +216,24 @@ func (k *KB) pullRebase(remote, branch string) error {
 		k.realignCommitters(remote, branch)
 		return nil
 	}
-	if !errors.As(err, &rce) || !allReserved(rce.Files) {
+	if !errors.As(err, &rce) {
+		return err
+	}
+	if k.onlyUnpushedRealign(rce) {
+		if aerr := k.autoResolveReserved(rce); aerr != nil {
+			fmt.Fprintf(os.Stderr, "cartographer: take the remote %s over an unpushed realign: %v\n", SettingsFile, aerr)
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "cartographer: %s: the remote's version replaced an unpushed realign (#2728)\n", SettingsFile)
+		if k.SettingsRealign != nil {
+			if _, _, rerr := k.realignSettingsLocked(k.SettingsRealign, k.SettingsRealignReason); rerr != nil {
+				fmt.Fprintf(os.Stderr, "cartographer: realign %s again: %v\n", SettingsFile, rerr)
+			}
+		}
+		k.realignCommitters(remote, branch)
+		return nil
+	}
+	if !allReserved(rce.Files) {
 		return err
 	}
 	if aerr := k.autoResolveReserved(rce); aerr != nil {
@@ -226,6 +243,27 @@ func (k *KB) pullRebase(remote, branch string) error {
 	fmt.Fprintf(os.Stderr, "cartographer: auto-resolved reserved file conflict: %s\n", strings.Join(rce.Files, ", "))
 	k.realignCommitters(remote, branch)
 	return nil
+}
+
+// onlyUnpushedRealign reports whether the conflict is on settings.yaml alone
+// and every unpushed commit touching it is a realign commit (its subject): the
+// file is then derived, the remote's version wins and the realign runs again
+// (#2728). A hand edit among the unpushed commits keeps the artifact conflict.
+func (k *KB) onlyUnpushedRealign(rce *gitx.RebaseConflictError) bool {
+	if len(rce.Files) != 1 || rce.Files[0] != SettingsFile || k.SettingsRealign == nil ||
+		rce.LocalSHA == "" || rce.RemoteSHA == "" {
+		return false
+	}
+	subjects, err := gitx.SubjectsTouching(k.Root, rce.RemoteSHA, rce.LocalSHA, SettingsFile)
+	if err != nil || len(subjects) == 0 || subjects[0] == "" {
+		return false
+	}
+	for _, s := range subjects {
+		if s != settingsRealignSubject {
+			return false
+		}
+	}
+	return true
 }
 
 // realignNotLinear records the KBs whose "not a linear range" notice was

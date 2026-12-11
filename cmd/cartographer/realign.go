@@ -234,7 +234,9 @@ func realignKBSettings(k *kb.KB, name string) (refusal string) {
 			return fmt.Sprintf("%s: %s", kb.SettingsFile, m)
 		}
 	}
-	rep, sha, err := k.RealignSettings(config.RealignKBSettings, "cartographer "+version+" drops the settings it no longer has")
+	reason := "cartographer " + version + " drops the settings it no longer has"
+	k.SettingsRealign, k.SettingsRealignReason = config.RealignKBSettings, reason
+	rep, sha, err := k.RealignSettings(config.RealignKBSettings, reason)
 	if err != nil {
 		log.Printf("warning: KB %q: %s is not realigned: %v", name, kb.SettingsFile, err)
 		return ""

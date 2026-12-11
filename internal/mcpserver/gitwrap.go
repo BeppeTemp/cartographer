@@ -755,6 +755,13 @@ func openConflictsRefusal(ctx requestContext, k *kb.KB) string {
 // promises a tool only for what was registered (D1563).
 func conflictMessage(n int, reserved, other []string) string {
 	pathHint := "resolve with git_conflict_resolve (concept_id: the file path, strategy: ours|theirs)"
+	for _, f := range other {
+		if f == kb.SettingsFile {
+			// The one safe answer when the local side is the server's own realign.
+			pathHint += "; for " + kb.SettingsFile + ", theirs keeps the remote file and the server realigns it at the next write"
+			break
+		}
+	}
 	switch {
 	case n == 0 && len(reserved) == 0 && len(other) == 0:
 		return "git conflict detected but the conflicting files could not be identified, so nothing was registered; " +

@@ -27,41 +27,11 @@ func (k *KB) RealignSettings(realign func([]byte) ([]byte, settingschema.Report,
 		return rep, "", nil
 	}
 	err = k.WithGitLock(func() error {
-		if err := k.checkRebaseState(); err != nil {
-			return err
+		var lerr error
+		rep, sha, lerr = k.realignSettingsLocked(realign, reason)
+		if lerr != nil || sha == "" {
+			return lerr
 		}
-		path := filepath.Join(k.Root, SettingsFile)
-		fi, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if !fi.Mode().IsRegular() {
-			return fmt.Errorf("%s: not a regular file (D148)", SettingsFile)
-		}
-		if out, serr := gitx.StatusPaths(k.Root, SettingsFile); serr == nil && strings.TrimSpace(out) != "" {
-			return fmt.Errorf("%s has uncommitted changes: left as it is", SettingsFile)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		out, r, err := realign(data)
-		if err != nil || r.Empty() {
-			return err
-		}
-		if err := writeFileAtomic(path, out); err != nil {
-			return err
-		}
-		msg := "settings: realign settings.yaml\n\nReason: " + reason
-		if err := k.commitPathsLocked([]string{SettingsFile}, msg, "", ""); err != nil {
-			_ = writeFileAtomic(path, data) // the commit failed: the file is as it was
-			return err
-		}
-		rep = r
-		sha, _ = gitx.HeadSHA(k.Root)
 		// Pushed like any write: in the background when the debounce is on,
 		// inline otherwise. A failure leaves the commit safe locally.
 		if _, ok := k.hasRemote(); ok {
@@ -75,4 +45,49 @@ func (k *KB) RealignSettings(realign func([]byte) ([]byte, settingschema.Report,
 		return nil
 	})
 	return rep, sha, err
+}
+
+// settingsRealignSubject is the subject of the commit realignSettingsLocked
+// makes; pullRebase recognizes a realign commit by it (#2728).
+const settingsRealignSubject = "settings: realign settings.yaml"
+
+// realignSettingsLocked is RealignSettings without the lock and without the
+// push, for a caller that holds the git lock and pushes itself.
+func (k *KB) realignSettingsLocked(realign func([]byte) ([]byte, settingschema.Report, error), reason string) (rep settingschema.Report, sha string, err error) {
+	if err := k.checkRebaseState(); err != nil {
+		return rep, "", err
+	}
+	path := filepath.Join(k.Root, SettingsFile)
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return rep, "", nil
+	}
+	if err != nil {
+		return rep, "", err
+	}
+	if !fi.Mode().IsRegular() {
+		return rep, "", fmt.Errorf("%s: not a regular file (D148)", SettingsFile)
+	}
+	if out, serr := gitx.StatusPaths(k.Root, SettingsFile); serr == nil && strings.TrimSpace(out) != "" {
+		return rep, "", fmt.Errorf("%s has uncommitted changes: left as it is", SettingsFile)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return rep, "", err
+	}
+	out, r, err := realign(data)
+	if err != nil || r.Empty() {
+		return rep, "", err
+	}
+	if err := writeFileAtomic(path, out); err != nil {
+		return rep, "", err
+	}
+	msg := settingsRealignSubject + "\n\nReason: " + reason
+	if err := k.commitPathsLocked([]string{SettingsFile}, msg, "", ""); err != nil {
+		_ = writeFileAtomic(path, data) // the commit failed: the file is as it was
+		return rep, "", err
+	}
+	rep = r
+	sha, _ = gitx.HeadSHA(k.Root)
+	return rep, sha, nil
 }
