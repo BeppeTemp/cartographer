@@ -21,6 +21,5 @@ what are the colors of the brand palette?	internals-contributing/brand-index/pal
 how do I contribute a fix?	internals-contributing/contributing/fixes-without-a-plan-maintainers
 why is the MCP stdio transport hand-rolled instead of using an SDK?	decisions/d2-hand-rolled-mcp-stdio-transport-no-sdk
 why does Cartographer have graph retrieval tools like graph_context?	decisions/d242-graph-retrieval-tools
-why is a plugin script written in Starlark?	decisions/d1746-plugin-scripts-starlark
 how does a KB find the sibling KBs mounted on the same server?	internals-contributing/cross-kb-links
 does a mounted name beat a kb_aliases alias when a KB looks up a sibling?	internals-contributing/cross-kb-links

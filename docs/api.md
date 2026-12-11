@@ -111,4 +111,4 @@ Additive changes only, as the rules above allow:
 |---|---|
 | 0.29.0 | `/api/v1` and its eight stable routes |
 | 0.30.0 | `/kbs` rows gain `relations`, `relations_unavailable`, `relations_unavailable_reason`; `/concept` gains `cross` (the cross-KB links); `/changes` concepts gain `surveyor_runs`. New preview routes: `/kb-map`, `/kbs/{kb}/graph/external`, `/kbs/{kb}/diff`, `/kbs/{kb}/dashboards`, `/kbs/{kb}/dashboards/{name}` |
-| 0.32.0 | `/kbs` rows gain `contains` (the KBs a KB groups, same conditions as `relations`); `/kb-map` gains `contains` (`{from, to}` pairs); `relations_unavailable` now covers both |
+| 0.32.0 | `/kbs` rows gain `contains` (the KBs a KB groups, same conditions as `relations`); `/kb-map` gains `contains` (`{from, to}` pairs); `relations_unavailable` now covers both; `/changes` concepts gain `last_author` |

@@ -4,7 +4,7 @@ A KB that depends on others (`depends_on`, `docs/kb-relations.md`) is bound toge
 
 ## `descent`
 
-`descent` takes one of two values, `full` (the default, also when the key is absent) and `projected`. For now the key only declares the ancestor's consent: nothing reads it yet to hand anything to a reader who cannot read the ancestor.
+`descent` takes one of two values, `full` (the default, also when the key is absent) and `projected`.
 
 The consent belongs to the ancestor and is never implied: whoever declares `depends_on` on a KB must not, by that alone, show its rules to people who cannot read it. A value that is neither `full` nor `projected` is one `settings_findings` entry, the key is left out and reads as `full`.
 
