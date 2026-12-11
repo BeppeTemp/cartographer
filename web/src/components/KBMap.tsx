@@ -17,6 +17,27 @@ interface Props {
   onUnavailable?(): void;
 }
 
+const weekText = (n?: number) => (n === undefined ? "–" : `${n} ${n === 1 ? "change" : "changes"} / 7d`);
+const weekTitle = (n?: number) => (n === undefined ? "Page changes of the last 7 days: not available" : `${n} page ${n === 1 ? "change" : "changes"} in the last 7 days`);
+
+/** The 7-day activity bar and its caption: always drawn, a placeholder until every KB has answered. */
+function KBBar({ changes, answered, share, max }: { changes?: number; answered: boolean; share(n?: number): number; max: number }) {
+  const known = answered && changes !== undefined;
+  const label = known
+    ? `${changes} page ${changes === 1 ? "change" : "changes"} in 7 days; log scale against the busiest KB (${max})`
+    : answered
+      ? "7-day activity not available"
+      : "7-day activity loading";
+  return (
+    <span className="kbmap__activity">
+      <span className="kbmap__bar" role="img" aria-label={label} title={label} data-state={known ? "ready" : answered ? "failed" : "loading"}>
+        {known ? <span style={{ width: `${share(changes)}%` }} /> : !answered ? <span className="skeleton kbmap__bar-skeleton" /> : null}
+      </span>
+      <span className="kbmap__caption" aria-hidden="true">7-day activity</span>
+    </span>
+  );
+}
+
 // "relations" covers the dependencies and the contained KBs: one flag says either failed.
 function unavailableText(reason?: string): string {
   if (reason === "no_origin_head") return "the remote has not been fetched yet, sync first";
@@ -25,10 +46,12 @@ function unavailableText(reason?: string): string {
 }
 
 /**
- * The KB map, minimal shell: the KBs the caller can read as rows by layer
- * (core first), and the two layers behind a toggle each, as lists. The server
- * decides what is visible and what is counted; this draws it. The drawing
- * itself (layout, edge weight, colours) is left to a later design session.
+ * The KB map: one tree per hierarchy (a KB above the KBs under it), then the
+ * standalone KBs. The server decides what is visible and what is counted; this
+ * draws it. Every card has the same rows (name, pages, activity bar, week and
+ * findings, relations), so a late answer or an optional row never changes a
+ * card's height; the activity bars wait until every KB's figures have settled,
+ * so they do not rescale one by one.
  */
 export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
   const [map, setMap] = useState<KBMapData | null>(initial?.map ?? null);
@@ -47,7 +70,10 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
     for (const name of current) {
       fetchKBPulse(name, controller.signal)
         .then((p) => setPulse((prev) => ({ ...prev, [name]: p })))
-        .catch(() => undefined);
+        // A failed read settles the KB with no figures ("–"), so the bars are not held back for ever.
+        .catch(() => {
+          if (!controller.signal.aborted) setPulse((prev) => ({ ...prev, [name]: {} }));
+        });
     }
     return () => controller.abort();
   }, [names]);
@@ -145,6 +171,8 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
   });
   // The week's page changes, against the busiest KB on a log scale: which KBs are alive right now.
   const maxChanges = Math.max(1, ...Object.values(pulse).map((p) => p.changes ?? 0));
+  // Settled: every ready KB has answered (or failed); until then the bars are placeholders.
+  const settled = map.nodes.filter((n) => n.ready).every((n) => pulse[n.name] !== undefined);
   const share = (n?: number) => Math.round((100 * Math.log1p(n ?? 0)) / Math.log1p(maxChanges));
   const linksFrom = new Map<string, KBMapData["links"]>();
   for (const l of map.links) linksFrom.set(l.from, [...(linksFrom.get(l.from) ?? []), l]);
@@ -165,30 +193,25 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
         style={family.has(name) ? ({ "--kbmap-hue": `var(--hue-${family.get(name)})` } as CSSProperties) : undefined}
         onClick={() => onOpenKB(name)}
       >
-        <span className="kbmap__name">{name}</span>
+        <span className="kbmap__name" title={name}>{name}</span>
         <span className="kbmap__meta">
           {node?.concepts_total !== undefined ? `${node.concepts_total} pages` : ""}
           {node?.ready === false ? " · loading" : ""}
         </span>
-        {pulse[name]?.changes !== undefined && (
-          <span className="kbmap__bar" title={`${pulse[name].changes} page changes in the last 7 days`} aria-hidden="true">
-            <span style={{ width: `${share(pulse[name].changes)}%` }} />
+        <KBBar changes={pulse[name]?.changes} answered={settled && pulse[name] !== undefined} share={share} max={maxChanges} />
+        <span className="kbmap__pulse">
+          <span className="kbmap__week" title={weekTitle(pulse[name]?.changes)}>
+            {pulse[name] === undefined ? "–" : weekText(pulse[name].changes)}
           </span>
-        )}
-        {pulse[name] && (
-          <span className="kbmap__pulse">
-            {pulse[name].changes !== undefined && (
-              <span>{pulse[name].changes === 0 ? "quiet this week" : `${pulse[name].changes} page changes this week`}</span>
-            )}
-            {(pulse[name].findings ?? 0) > 0 && (
-              <span className="kbmap__findings">{`${pulse[name].findings} finding${pulse[name].findings === 1 ? "" : "s"}`}</span>
-            )}
-          </span>
-        )}
-        {elsewhere.length > 0 && (
-          <span className="kbmap__meta">{`${grouped ? "also contains" : "needed by"} ${elsewhere.join(", ")}`}</span>
-        )}
-        {others.length > 0 && <span className="kbmap__meta">{`${grouped ? "also in" : "also depends on"} ${others.join(", ")}`}</span>}
+          {(pulse[name]?.findings ?? 0) > 0 && (
+            <span className="kbmap__findings">{`${pulse[name]?.findings} finding${pulse[name]?.findings === 1 ? "" : "s"}`}</span>
+          )}
+        </span>
+        <span className="kbmap__foot">
+          {elsewhere.length > 0 && (
+            <span className="kbmap__meta">{`${grouped ? "also contains" : "needed by"} ${elsewhere.join(", ")}`}</span>
+          )}
+          {others.length > 0 && <span className="kbmap__meta">{`${grouped ? "also in" : "also depends on"} ${others.join(", ")}`}</span>}
         {grouped && (needs.get(name) ?? []).length > 0 && (
           <span className="kbmap__links">
             {(needs.get(name) ?? []).map((d) => (
@@ -203,6 +226,7 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
             ))}
           </span>
         )}
+        </span>
       </button>
     );
   };
