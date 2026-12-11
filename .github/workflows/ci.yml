@@ -152,6 +152,8 @@ jobs:
         github.event.pull_request.user.type != 'Bot' &&
         !startsWith(github.head_ref, 'release-please--')))
     runs-on: ubuntu-latest
+    # Above go test's -timeout 20m plus the build: the job must not die before the panic that names the hung test.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -218,6 +220,8 @@ jobs:
     needs: same-tree
     if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true' && (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(format(' {0} ', inputs.only), ' test-windows '))"
     runs-on: windows-latest
+    # Above go test's -timeout 20m plus the build and plan: the job must not die before the panic that names the hung test.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -260,6 +264,7 @@ jobs:
     needs: same-tree
     if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true' && (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(format(' {0} ', inputs.only), ' test-windows '))"
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - name: Disable Defender real-time scanning
         continue-on-error: true
@@ -340,6 +345,7 @@ jobs:
         github.event.pull_request.user.type != 'Bot' &&
         !startsWith(github.head_ref, 'release-please--')))
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -516,6 +522,7 @@ jobs:
     needs: same-tree
     if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true' && (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(format(' {0} ', inputs.only), ' docker '))"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

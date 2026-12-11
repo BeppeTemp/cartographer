@@ -1322,7 +1322,7 @@ passes, Windows and macOS included, about ten minutes with every leg in parallel
 other than green (failure, cancelled, skipped, timed out) ends the wait: the rest of the run is cancelled, the
 `--- FAIL:` lines of the failed jobs' logs, and the `FAIL<TAB><package>` line that ends each failed package, are printed for the lander, and the signoff fails with `the jobs <names>
 of ci.yml run <id> are red`; a job of the list missing from a finished run is red too, and a run still unfinished
-after `SIGNOFF_GATE_TRIES` polls (240, every `SIGNOFF_POLL` 15 s) is cancelled and red. The dispatch carries `full=false` and, with `SIGNOFF_ONLY` (the lander's, for a prefix gate), `only=<names>`; a red run writes the names of its failed jobs, from the run's API data and in `[a-z0-9-]` only, to `SIGNOFF_RED_FILE` (`TestSignoffDispatchesFullFalseAndTheOnlyJobs`, `TestHostedVerdictCountsTheAggregatorGreenOnceItsLegsAre`, `TestHostedVerdictWithOnlyReadsTheNamedJobsAlone`, `TestCIDispatchInputsSkipTheLegsTheVerdictNeverWaitsFor`).
+after `SIGNOFF_GATE_TRIES` polls (240, every `SIGNOFF_POLL` 15 s) is cancelled and red, and first prints one `signoff: job <name>: unfinished` line per job still queued or running (`TestSignoffUnfinishedJobsAreNamed`); the leg jobs of `ci.yml` have a `timeout-minutes` (`test` 30, `test-windows` shards 30, both above `go test -timeout 20m` plus the build so the timeout panic names the hung test; `install.ps1` 15, `web` legs 20, `docker` 15), well under that wait, so a hung leg ends as a timed-out job and not at GitHub's 360-minute default (`TestCILegJobsHaveATimeout`, #2701). The dispatch carries `full=false` and, with `SIGNOFF_ONLY` (the lander's, for a prefix gate), `only=<names>`; a red run writes the names of its failed jobs, from the run's API data and in `[a-z0-9-]` only, to `SIGNOFF_RED_FILE` (`TestSignoffDispatchesFullFalseAndTheOnlyJobs`, `TestHostedVerdictCountsTheAggregatorGreenOnceItsLegsAre`, `TestHostedVerdictWithOnlyReadsTheNamedJobsAlone`, `TestCIDispatchInputsSkipTheLegsTheVerdictNeverWaitsFor`).
 `TestSignoffHostedJobsCoverMainStatus` fails when `main-status` watches a job `HOSTED_JOBS` does not wait for. The
 run it follows is the first one with an id above the newest already listed for that branch and sha (an earlier
 attempt's finished run is never reused, and no clock is compared).
@@ -1342,7 +1342,7 @@ SIGNOFF_MAKE`) and for the deferred `web-perf`, whose make failure is a red gate
 the build host failed (exit N) before the gate finished: nothing pushed, nothing posted` (`the
 Windows machine` for that leg; `the hosted runners` for a hosted run with a job cancelled before
 it started and no failed job, which also prints a `signoff: job <name>: <conclusion>` line per
-non-green job, as does a red run) and exits 69 (EX_UNAVAILABLE), the code the lander reads (the log
+non-green job, as does a red run; a job cancelled with no step is `not acquired`, which the lander names no cause, while one cancelled after it ran steps, as GitHub reports a job ended by `timeout-minutes`, is a failed job and never `infra`; an unfinished run prints `unfinished` for the jobs it waits for only) and exits 69 (EX_UNAVAILABLE), the code the lander reads (the log
 holds the change's own test output, so a line in it proves nothing; 75 stays the wrapper's "machine
 unavailable, run the gate in CI"). A retry that lost its host never prints `confirmed on a targeted
 retry`; a 75 from the retry or from the deferred `web-perf` (both run after the gate started, so CI
@@ -1398,7 +1398,7 @@ failing lines in the body, a Go panic or `fatal error:` as `pkg.Test (panic)` or
 the `--- FAIL` line right before the `panic:`, else go test's `running tests:` entry, else the first `.TestX(` frame of the
 first goroutine; each name is cut to 60 characters, and listed once in the form it is printed in, so a test whose name a
 panic's entry cut is not named twice; the title is cut to 200 at a name boundary, `and N more`, since GitHub
-refuses one past 256; with no test named, the red jobs of the log's `signoff: job <name>: failure` lines (and `timed_out`) are the names, as `job.<name>` with the spaces, parentheses and `/` of a job's name made one `_`, and the body says `the red jobs:` after `none named in the log`, `failing_jobs` in `scripts/land.sh`, `TestLanderNamesTheRedJobsOfAFlakyGate`). Both flaky issues say, after a blank line, `To take it out of the gate while it is fixed, add it
+refuses one past 256; with no test named, the red jobs of the log's `signoff: job <name>: failure` lines (and `timed_out`, `cancelled`, `unfinished`) are the names, as `job.<name>` with the spaces, parentheses and `/` of a job's name made one `_`, and the body says `the red jobs:` after `none named in the log`, `failing_jobs` in `scripts/land.sh`, `TestLanderNamesTheRedJobsOfAFlakyGate`). Both flaky issues say, after a blank line, `To take it out of the gate while it is fixed, add it
 to test/quarantine.tsv with this issue's number.` (§Go tests), and end with a blank line and `Found-by: gate` (a red
 `main`'s `ci-red` issue ends with `Found-by: main-ci`). Every name, from the log or from a `signoff: flaky:` line, passes one filter (`safe_names` in
 `scripts/land.sh`) before it reaches a title, a body or a commit message, because the log holds the change's own

@@ -431,6 +431,7 @@ hosted() { # $1 = why the gate runs in CI, $2 = `fallback` when the build host w
       hosted_failures "$run"
       die "the jobs ${v#red } of ci.yml run $id are red: nothing posted" ;;
     *) gh run cancel "$id" -R "$slug" >/dev/null 2>&1 || true
+       hosted_unfinished "$run"
        die "the jobs of ci.yml run $id are unfinished after the wait: nothing posted" ;;
   esac
   # The run's own clock (the latest completedAt of its jobs - createdAt): a lander that slept
@@ -472,7 +473,10 @@ hosted() { # $1 = why the gate runs in CI, $2 = `fallback` when the build host w
 # needs [changes, same-tree, test, web-leg] and, on a dispatched run with no `only`, ci-gate.sh passes
 # exactly when `test` and `web-leg` succeed (a dispatched run has no same-tree skip, and no
 # `only`), so those legs all green is `gate` green; a failed leg is red here at once, whatever `gate`
-# is doing. With SIGNOFF_ONLY (the `only`
+# is doing. A job that completed `cancelled` with no step never got a runner (capacity: `infra` when
+# nothing else failed); one cancelled after it ran steps was stopped (GitHub reports a job ended by
+# `timeout-minutes` so) and counts as failed, so a hang is never hidden behind an infra retry. The JSON is
+# read before the signoff's own `gh run cancel`, which therefore cannot make a job look so. With SIGNOFF_ONLY (the `only`
 # variable) the jobs waited for are those named there and their legs, every one of which must succeed
 # (a skipped one is red: it tested nothing), and no other job of the run is read.
 hosted_verdict() {
@@ -496,7 +500,7 @@ hosted_verdict() {
     | (if $partial then [$w[] | . as $b | select([$j[] | select(named($b))] | length == 0)]
        else [$w[] | select(. as $n | [$j[].name] | index($n) | not)] end) as $missing
     | [$j[] | select(isdone and .conclusion == "cancelled" and ((.steps // []) | length) == 0) | .name] as $unacquired
-    | ([.jobs[] | select(isdone and (.conclusion == "failure" or .conclusion == "timed_out"))] | length) as $failed
+    | ([.jobs[] | select(isdone and (.conclusion == "failure" or .conclusion == "timed_out" or (.conclusion == "cancelled" and ((.steps // []) | length) > 0)))] | length) as $failed
     | (if $partial then [$j[] | select(isdone | not)]
        else [.jobs[] | select(. as $x | $w | any(. as $n | $x | .name == $n or isleg($n) or (.name | startswith($n + " ("))))
         | select(isdone | not)] end) as $pending
@@ -523,10 +527,32 @@ hosted_red_file() {
 
 # hosted_jobs <run JSON>: one `signoff: job <name>: <conclusion>` line per completed job that is
 # not green, so the gate log names the job even when no Go test failed (the lander's failing()
-# reads only `--- FAIL:` lines, these do not match).
+# reads only `--- FAIL:` lines, these do not match). A job cancelled with no step never got a runner:
+# it is `not acquired`, in the log for a human and no cause for the lander's failing_jobs.
 hosted_jobs() {
   printf '%s' "$1" | jq -r '.jobs[] | select(.status == "completed" and .conclusion != "success")
-    | "signoff: job \(.name | gsub("[^A-Za-z0-9 ._()/-]";"_")): \(.conclusion | tostring | gsub("[^A-Za-z0-9 ._()/-]";"_"))"' >&2 2>/dev/null || true
+    | (if .conclusion == "cancelled" and ((.steps // []) | length) == 0 then "not acquired" else (.conclusion | tostring) end) as $c
+    | "signoff: job \(.name | gsub("[^A-Za-z0-9 ._()/-]";"_")): \($c | gsub("[^A-Za-z0-9 ._()/-]";"_"))"' >&2 2>/dev/null || true
+}
+
+# hosted_unfinished <run JSON>: one `signoff: job <name>: unfinished` line per job the verdict waits for
+# (HOSTED_JOBS, or SIGNOFF_ONLY's names, and their legs: hosted_verdict's `$pending`) still queued or in
+# progress when the wait ran out, so a hung leg is named in the gate log (the lander's failing_jobs
+# reads it). $run is the JSON fetched before the `gh run cancel`, so a job the cancel stops is not listed.
+hosted_unfinished() {
+  printf '%s' "$1" | jq -r --arg want "$HOSTED_JOBS" --arg only "$only" '
+    def legpre($n): if $n == "gate" then ["test (", "web ("] elif $n == "test-windows" then ["test-windows ("] elif $n == "web" then ["web ("] else [] end;
+    def isleg($n): .name as $x | legpre($n) | any(. as $p | $x | startswith($p));
+    def named($b): .name == $b or (.name | startswith($b + " ("));
+    ($want | split(" ") | map(select(. != ""))) as $fw
+    | ($only | split(" ") | map(select(. != ""))) as $ow
+    | (($ow | length) > 0) as $partial
+    | (if $partial then $ow else $fw end) as $w
+    | .jobs[] | select(.status != "completed")
+    | select(if $partial then (. as $x | $w | any(. as $b | $x | named($b)))
+             else (. as $x | $w | any(. as $n | $x | .name == $n or isleg($n) or (.name | startswith($n + " ("))))
+             end)
+    | "signoff: job \(.name | gsub("[^A-Za-z0-9 ._()/-]";"_")): unfinished"' >&2 2>/dev/null || true
 }
 
 # hosted_failures <run JSON>: the `--- FAIL:` lines of the run's failed jobs, without the job,
