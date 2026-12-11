@@ -536,3 +536,30 @@ func TestUIAPI_LintHidesWholeGraphChecksFromANarrowedToken(t *testing.T) {
 		t.Fatalf("a narrowed reader learns about hidden concepts: %s", narrow)
 	}
 }
+
+// #2710: a hand-made folder with a reserved name is not a Map in the Atlas
+// either, as in map_list.
+func TestUIAPI_OverviewSkipsAReservedNameFolder(t *testing.T) {
+	t.Parallel()
+	multi := NewMultiKBServer("test")
+	k := uiFixtureKB(t, "docs")
+	if err := os.MkdirAll(filepath.Join(k.DataRoot(), "services"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	multi.MountKB("docs", func(s *Server) { RegisterKBTools(s, k, Deps{}) })
+	multi.EnableWeb(nil)
+	handler := auth.NewTokenStore(nil).Middleware(multi.Handler())
+	overview := decodeUI(t, getUI(t, handler, UIAPIPrefix+"/kbs/docs/overview", ""))
+	seen := 0
+	for _, raw := range overview["collections"].([]interface{}) {
+		switch raw.(map[string]interface{})["name"] {
+		case "services":
+			t.Fatal("reserved-name folder listed as a collection")
+		case "visible":
+			seen++
+		}
+	}
+	if seen != 1 {
+		t.Fatalf("visible collection not listed: %v", overview["collections"])
+	}
+}

@@ -320,3 +320,55 @@ func TestCheckTypeAgreesWithRun(t *testing.T) {
 		t.Fatal("fixture: the case variant is not reported")
 	}
 }
+
+// #2710: a hand-made folder with a reserved Map name is invisible to every
+// read, so lint names it once, with the reason and no fix.
+func TestReservedNameFolderIsReported(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"services/web.md": "---\ntype: Service\ntitle: Web\n---\n# Web\n",
+		"arch/a.md":       "---\ntype: Note\ntitle: A\n---\n# A\n",
+	}
+	f := findingsOf(driftRun(t, files), "unmapped_folder")
+	var got []Finding
+	for _, x := range f {
+		if x.Path == "services" {
+			got = append(got, x)
+		}
+	}
+	if len(got) != 1 || got[0].Fix != nil || !strings.Contains(got[0].Message, "reserved name: rename the folder") {
+		t.Fatalf("findings: %+v", f)
+	}
+}
+
+// #2710: the finding follows the scope, and a _map.md does not make the
+// folder a Map.
+func TestReservedNameFolderScopeAndDescriptor(t *testing.T) {
+	t.Parallel()
+	k := tempKB(t)
+	writeFile(t, k.DataRoot(), "services/_map.md", "---\ntype: Map\nkind: map\ntitle: S\n---\n# S\n")
+	writeFile(t, k.DataRoot(), "arch/a.md", "---\ntype: Note\ntitle: A\n---\n# A\n")
+	count := func(scope string) int {
+		t.Helper()
+		fs, err := Run(k, scope, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, f := range findingsOf(fs, "unmapped_folder") {
+			if f.Path == "services" {
+				n++
+			}
+		}
+		return n
+	}
+	if n := count(""); n != 1 {
+		t.Fatalf("whole run with a _map.md: %d findings, want 1", n)
+	}
+	if n := count("services"); n != 1 {
+		t.Fatalf("scope services: %d findings, want 1", n)
+	}
+	if n := count("arch"); n != 0 {
+		t.Fatalf("scope arch: %d findings, want 0", n)
+	}
+}

@@ -312,3 +312,19 @@ func TestConceptMove_RewriteLinksFalseIgnoresAnUnparsableLinker(t *testing.T) {
 		t.Errorf("a successful move left no target: %v", err)
 	}
 }
+
+// #2710: a reserved name is never an archive target, with map_create's refusal.
+func TestConceptArchive_RefusesAReservedTarget(t *testing.T) {
+	t.Parallel()
+	k, s := archiveFixture(t, "", "- [mover](mover.md)\n")
+	if err := os.MkdirAll(filepath.Join(k.DataRoot(), "services"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res := callTool(t, s, "concept_archive", archiveArgs(t, k, `,"to":"services"`))
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "reserved for service descriptors") {
+		t.Fatalf("want the reserved-name refusal, got %+v", res)
+	}
+	if _, err := k.ReadConcept("src/mover"); err != nil {
+		t.Errorf("source moved: %v", err)
+	}
+}
