@@ -229,6 +229,7 @@ var registry = []CheckSpec{
 	// The same for a cycle through settings.yaml contains: reported next to the
 	// relation findings, never at write.
 	{Name: "kb_contains_cycle", Level: LevelKB, Panel: true, Category: CategoryKB},
+	{Name: "kb_contains_unresolved", Level: LevelKB, Panel: true, Category: CategoryKB},
 
 	// kb_review kinds (D298): registered so the registry is the one list of
 	// names. They are not lint findings, except repeated_fact which a write

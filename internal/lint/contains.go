@@ -7,11 +7,13 @@ import (
 )
 
 // ContainsFindings reports the `contains` items of k that lead back to k:
-// kb_contains_cycle. Like RelationFindings it resolves with the admin's eye and
+// kb_contains_cycle, and the ones that do not resolve (not mounted, another
+// remote, no remote; a KB not mounted is no finding: a parent may group KBs
+// this server does not mount) or whose walk meets the node cap: kb_contains_unresolved,
+// with the texts of depends_on's. Like RelationFindings it resolves with the admin's eye and
 // is not part of Run (it depends on other KBs), and the finding's OtherKBs are
 // the KBs on the path, so a caller who does not read all of them is not shown
-// it. A contained KB that is not mounted, or has another remote, is no finding:
-// a parent may name KBs this server does not mount.
+// it.
 func ContainsFindings(k *kb.KB) ([]Finding, error) {
 	cycles, err := kb.ContainsCycles(kb.RelationEnv{Mounts: k.Mounts()}, k)
 	if err != nil {
@@ -30,6 +32,19 @@ func ContainsFindings(k *kb.KB) ([]Finding, error) {
 	var out []Finding
 	for _, u := range cycles {
 		f := Finding{Path: kb.SettingsFile}
+		switch u.Reason {
+		case kb.RelationTooDeep:
+			out = append(out, newFinding("kb_contains_unresolved", Finding{Path: kb.SettingsFile,
+				Message:  fmt.Sprintf("contains %q leads to a chain of contained KBs too long to follow", u.Name),
+				OtherKBs: viaOr(u, current(u.Name))}))
+			continue
+		case kb.RelationRemoteMismatch, kb.RelationNoRemote:
+			// Read the same as depends_on's: a caller learns only that no mounted KB matches.
+			out = append(out, newFinding("kb_contains_unresolved", Finding{Path: kb.SettingsFile,
+				Message:  fmt.Sprintf("contains %q (remote %s) matches no KB mounted on this server", u.Name, u.Remote),
+				OtherKBs: []string{current(u.Name)}}))
+			continue
+		}
 		if u.Reason == kb.RelationSelf {
 			f.Message = fmt.Sprintf("contains %q names this KB itself: remove the entry %q from `contains` in the settings.yaml of %s", u.Name, u.Name, self)
 		} else {

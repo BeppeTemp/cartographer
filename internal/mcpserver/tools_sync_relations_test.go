@@ -204,6 +204,9 @@ func assertRelationsUnavailable(t *testing.T, text string, wantArtifacts bool) {
 	if string(out["relations_unavailable"]) != "true" {
 		t.Errorf("relations_unavailable = %s", out["relations_unavailable"])
 	}
+	if r := string(out["relations_unavailable_reason"]); r != `"read_failed"` && r != `"no_origin_head"` {
+		t.Errorf("relations_unavailable_reason = %s, want a fixed reason like kb_status", r)
+	}
 	if !strings.Contains(string(out["issues"]), relationsUnavailableIssue) {
 		t.Errorf("issues = %s, want the fixed line", out["issues"])
 	}

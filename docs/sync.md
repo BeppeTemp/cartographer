@@ -1131,7 +1131,7 @@ A KB declares the KBs it depends on in `depends_on` of its `settings.yaml`
 (`docs/kb-relations.md`). `sync_pull` serves, per KB, the resolved view as
 `relations` (`declared`, `resolved`, `closure`, `unresolved`; see
 `docs/control-plane.md`): always present, with empty arrays when the KB declares none, so an
-absent field means a server that predates it, unless `relations_unavailable: true` is there: the relations could not be read (the artifacts are delivered all the same, and `issues` says so), which a client must not read as "no dependencies". It is outside `revision` and every signature. `sync` binds the closure (§Workspace scope).
+absent field means a server that predates it, unless `relations_unavailable: true` is there (with `relations_unavailable_reason`, `no_origin_head` or `read_failed`, as in `kb_status`): the relations could not be read (the artifacts are delivered all the same, and `issues` says so), which a client must not read as "no dependencies". It is outside `revision` and every signature. `sync` binds the closure (§Workspace scope).
 
 ## MCP servers (D69, D116)
 

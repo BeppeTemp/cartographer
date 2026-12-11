@@ -228,6 +228,7 @@ const LABELS: Record<string, string> = {
   kb_relation_unresolved: "Dependencies no mounted KB matches",
   kb_relation_cycle: "Dependency cycles",
   kb_contains_cycle: "Containment cycles",
+  kb_contains_unresolved: "Contained KBs no mounted KB matches",
   unused_placeholder: "Placeholders nobody uses",
 };
 
@@ -331,6 +332,7 @@ const HELP: Record<string, string> = {
   kb_relation_unresolved: "A KB this one declares it depends on (settings.yaml) that is not mounted here, or has another remote, or the KB itself.",
   kb_relation_cycle: "A declared dependency that depends back on this KB.",
   kb_contains_cycle: "A KB this one declares it contains (settings.yaml) that contains this KB back, or the KB itself.",
+  kb_contains_unresolved: "A KB this one declares it contains (settings.yaml) that has another remote or no remote here, or whose chain of contained KBs is too long to follow.",
   // KB files
   junk_file: "A system or editor file tracked in git (.DS_Store, backups).",
   symlinked_path: "A symlink under data/ or services/. Concepts and assets never follow it, so what it points to is invisible.",
@@ -370,6 +372,7 @@ const DECIDE: Record<string, string> = {
   kb_relation_unresolved: "Mount the KB on this server, correct the name or remote in depends_on, or remove the entry.",
   kb_relation_cycle: "Remove one of the dependencies on the cycle.",
   kb_contains_cycle: "Remove one of the contains entries on the cycle.",
+  kb_contains_unresolved: "Correct the name or remote in contains, or remove the entry.",
   skill_git_command: "Rewrite the step to use the tools.",
   stale_claim: "Check the page is still true, then set a new review date.",
   stale_open: "Close the work, update it, or say who it waits on.",

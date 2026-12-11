@@ -65,7 +65,15 @@ func TestContainsFindings(t *testing.T) {
 	z := containsNode(t, "z-kb")
 	mountAll(map[string]*kb.KB{"p-kb": p, "x-kb": x, "y-kb": y, "z-kb": z}, []string{"p-kb", "x-kb", "y-kb", "z-kb"}, nil)
 	if fs, err := ContainsFindings(p); err != nil || len(fs) != 0 {
-		t.Errorf("diamond: %+v, %v", fs, err)
+		t.Errorf("diamond + missing: %+v, %v", fs, err)
+	}
+
+	// Another remote is the same finding as a missing KB.
+	q := containsNode(t, "q-kb", "r-kb")
+	r := containsNode(t, "other-kb")
+	mountAll(map[string]*kb.KB{"q-kb": q, "r-kb": r}, []string{"q-kb", "r-kb"}, nil)
+	if fs, err := ContainsFindings(q); err != nil || len(fs) != 1 || fs[0].Check != "kb_contains_unresolved" {
+		t.Errorf("remote_mismatch: %+v, %v", fs, err)
 	}
 }
 
