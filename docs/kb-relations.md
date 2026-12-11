@@ -51,8 +51,12 @@ resolved with `relationViewFor`, and its name is listed when its `resolved` hold
 caller does not read whole is never inspected, so it answers like an unmounted one; a read failure of
 any inspected KB is `relations_unavailable` with a reason, never "no relations". A KB with no declared
 `depends_on`, no `contains`, no dependent and no container has no `relations` key. `contains` (the KBs this one groups, resolved like a dependency) and `contained_by` (the mounted KBs the caller reads whole whose resolved `contains` holds this KB, found by the same scan; a KB under two parents lists both) are in the same field; it lists a `contains` cycle as it is and judges nothing, and the grouping still changes no sync, binding, closure or inheritance. The field is built per request. The operating
-guide (`initialize`, `kb_guide`) adds one fixed line pointing at it when a served KB declares a
-`depends_on` or a `contains`.
+guide (`initialize`, `kb_guide`) adds, on every connection kind (routed or per-KB, read-only or writable), one fixed line
+naming `depends_on`, `dependents`, `contains` and `contained_by` when a served KB declares a `depends_on` or a `contains`
+or sits under a KB the caller reads. It also says where each KB sits, in the front of the guide, after the rule
+pointers and inherited rules: `"kb-a" sits under "root-kb"; it contains "kb-c"` (one line per KB with a readable parent or children,
+at most 6 lines, then one line counting the other KBs, and 8 names a list). Only KBs the caller can read are named, by the rule of `contained_by` and `contains`
+above: a reader of one child sees no parent name.
 
 ## Contained KBs: `contains`
 

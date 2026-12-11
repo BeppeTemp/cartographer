@@ -54,6 +54,7 @@ func GuideKB(ctx context.Context, k *kb.KB, name string) (g contract.GuideKB, ok
 		g.Curated, g.SkipPreamble = contract.KBCuratedInstructions(k.Root)
 	}
 	g.Inherited = inheritedGuides(ctx, k)
+	g.Under, g.Holds = hierarchyOf(ctx, k)
 	return g, true
 }
 
@@ -109,6 +110,7 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 	var kbs []contract.GuideKB
 	var names []string
 	var served []*kb.KB
+	under := map[*kb.KB][]string{}
 	if routed {
 		// The set the connection serves, as a routed call carries it: an
 		// ancestor outside it is named, never pointed to.
@@ -130,6 +132,7 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 			kbs = append(kbs, g)
 			names = append(names, e.name)
 			served = append(served, e.k)
+			under[e.k] = g.Under
 		}
 	}
 	if len(kbs) == 0 {
@@ -141,7 +144,7 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 	if !readOnly && !writesAnyKB(ctx, names) {
 		readOnly = true
 	}
-	return contract.RenderGuide(kbs, contract.GuideOptions{Routed: routed, ReadOnly: readOnly, CrossLinks: len(names) >= 2, More: more, Relations: anyDeclaresRelations(ctx, served), Procedures: procedureLines(s.guideBundle), Feedback: string(s.feedbackDestination().Mode())})
+	return contract.RenderGuide(kbs, contract.GuideOptions{Routed: routed, ReadOnly: readOnly, CrossLinks: len(names) >= 2, More: more, Relations: anyDeclaresRelations(ctx, served, under), Procedures: procedureLines(s.guideBundle), Feedback: string(s.feedbackDestination().Mode())})
 }
 
 // entryInstructions is what a provisioned connection receives first

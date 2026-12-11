@@ -159,14 +159,47 @@ func relationsStatusFor(ctx context.Context, k *kb.KB) (statusRelations, bool, e
 	return out, len(v.Declared) > 0 || len(deps) > 0 || len(cv.Declared) > 0 || len(parents) > 0, nil
 }
 
+// hierarchyOf is the KBs that contain k and the KBs k contains, as the caller
+// reads them (the rule of kb_status's `contained_by` and `contains`: a parent
+// only when the caller reads it whole, a child on any read grant; one the
+// caller cannot read is never named). `contains` is k's own settings.yaml, a
+// whole-KB file, so a partial reader of k learns no children. A failed read
+// logs and yields nothing: a handshake never fails for it.
+func hierarchyOf(ctx context.Context, k *kb.KB) (under, holds []string) {
+	under, err := containedByFor(ctx, k)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cartographer: warn: guide: contained_by of %s not read: %v\n", kbName(k), err)
+		under = nil
+	}
+	if WholeVisible(ctx, k, false) {
+		cv, err := containsViewFor(ctx, k)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "cartographer: warn: guide: contains of %s not read: %v\n", kbName(k), err)
+		} else {
+			holds = append(holds, cv.Resolved...)
+		}
+	}
+	return under, holds
+}
+
 // anyDeclaresRelations says whether one of ks declares a `depends_on` or a `contains`: the flag
 // of GuideOptions.Relations, shared by initialize and kb_guide so they agree. An
 // error counts as false (a handshake never fails for this); the cause is logged.
 //
 // Only a KB the caller reads whole counts: its settings.yaml is a whole-KB file,
 // so a partial reader's flag must not depend on it.
-func anyDeclaresRelations(ctx context.Context, ks []*kb.KB) bool {
+//
+// under holds the parents already gathered by GuideKB for some of ks (hierarchyOf
+// is not run twice for a KB); a KB not in it is asked here.
+func anyDeclaresRelations(ctx context.Context, ks []*kb.KB, under map[*kb.KB][]string) bool {
 	for _, k := range ks {
+		parents, known := under[k]
+		if !known {
+			parents, _ = hierarchyOf(ctx, k)
+		}
+		if len(parents) > 0 {
+			return true
+		}
 		if !WholeVisible(ctx, k, false) {
 			continue
 		}
