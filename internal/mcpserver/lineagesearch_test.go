@@ -36,7 +36,7 @@ func TestLineageForTable(t *testing.T) {
 	}{
 		{"admin", lineageAdmin(), []string{"kb-c", "kb-b", "kb-a"}, nil},
 		{"reads all whole", principal(rd("kb-a"), rd("kb-b"), rd("kb-c")), []string{"kb-c", "kb-b", "kb-a"}, nil},
-		{"b by one map", principal(rd("kb-a"), auth.Permission{KB: "kb-b", Maps: []string{"ops"}}, rd("kb-c")), []string{"kb-c", "kb-b", "kb-a"}, nil},
+		{"b by one map", principal(rd("kb-a"), auth.Permission{KB: "kb-b", Maps: []string{"ops"}}, rd("kb-c")), []string{"kb-c", "kb-b"}, nil},
 		{"c and a, no grant on b", principal(rd("kb-a"), rd("kb-c")), []string{"kb-c"}, nil},
 		{"c only", principal(rd("kb-c")), []string{"kb-c"}, nil},
 		{"c by one map", principal(auth.Permission{KB: "kb-c", Maps: []string{"ops"}}, rd("kb-b"), rd("kb-a")), []string{"kb-c"}, nil},

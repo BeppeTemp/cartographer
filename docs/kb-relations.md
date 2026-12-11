@@ -37,7 +37,9 @@ excluded) by **current** mount name. An unresolved item has one reason: `not_mou
 `self` (the declaration names the KB itself by mount name or by its own origin), `cycle` or
 `too_deep` (a walk would pass 64 KBs). A direct edge to `T` is a `cycle` when the KB is reachable
 from `T`: in `a` to `b` to `a` the edge is a cycle in the view of each, and both closures are
-empty; a cycle that does not pass through the KB marks none of its edges. A KB the caller cannot
+empty; a cycle that does not pass through the KB marks none of its edges.
+
+`settings.yaml` is a whole-KB file, so the relations of a KB are read only when the caller reads that KB whole (`Expand` of `kb.RelationEnv`). A KB the caller reads only in part is the end of the walk: nothing it depends on enters `closure`, a cycle or the lineage of a search, and its origin is not compared (no `remote_mismatch` or `no_remote` for it). A caller who reads the KB itself in part sees it declare nothing. A KB the caller cannot
 read is never entered and answers exactly like one that is not mounted (`not_mounted`), so its own
 relations never reach the closure. A git failure reading any entered KB's `settings.yaml`, or its
 origin, is an error and no view, never a reason.

@@ -48,9 +48,15 @@ type Chain struct {
 // KB the caller cannot read lets its descendants' readers receive; nil reads
 // KB.Descent, the settings.yaml of the default branch. A KB-kind layer may wrap
 // it. An error is never read as `full`.
+//
+// Whole says whether the caller reads that KB whole (nil: Readable): a KB it
+// reads only in part is a leaf of the walk of the full entries, its
+// settings.yaml is not read, and it is never received as `projected` by being
+// readable: like an unreadable one, only its descent can project it.
 type ChainEnv struct {
 	Mounts    Mounts
 	Readable  func(name string) bool
+	Whole     func(name string) bool
 	DescentOf func(k *KB) (Descent, error)
 }
 
@@ -64,17 +70,25 @@ type ChainEnv struct {
 // is mounted and what state it is in, and one broken KB would block every
 // descendant.
 func AncestorChain(env ChainEnv, self *KB) (Chain, error) {
-	seen, err := Lineage(RelationEnv{Mounts: env.Mounts, Readable: env.Readable}, self)
+	whole := env.Whole
+	if whole == nil {
+		whole = env.Readable
+	}
+	seen, err := Lineage(RelationEnv{Mounts: env.Mounts, Readable: env.Readable, Expand: whole}, self)
 	if err != nil {
 		return Chain{}, err
 	}
-	all, err := Lineage(RelationEnv{Mounts: env.Mounts, Readable: env.candidate()}, self)
+	all, err := Lineage(RelationEnv{Mounts: env.Mounts, Readable: env.candidate(whole)}, self)
 	if err != nil {
 		return Chain{}, err
 	}
 	full := make(map[string]bool, len(seen))
 	for _, a := range seen {
-		full[a.Name] = true
+		// A KB read only in part is in the walk as a leaf but is not full: like
+		// an unreadable one, only its own descent projects it.
+		if whole == nil || whole(a.Name) {
+			full[a.Name] = true
+		}
 	}
 	descentOf := env.DescentOf
 	if descentOf == nil {
@@ -100,7 +114,7 @@ func AncestorChain(env ChainEnv, self *KB) (Chain, error) {
 			switch {
 			case full[a.Name]:
 				mode[a.Name] = ModeFull
-			case env.Readable != nil && env.Readable(a.Name):
+			case whole != nil && whole(a.Name):
 				mode[a.Name] = ModeProjected
 			default:
 				k, ok := env.Mounts.Lookup(a.Name)
@@ -171,13 +185,13 @@ func AncestorChain(env ChainEnv, self *KB) (Chain, error) {
 // projection: every KB the caller reads, and every other KB whose own git reads
 // answer. A KB the caller cannot read and whose git does not answer is walked
 // as not mounted, so its error never reaches the caller (see AncestorChain).
-func (env ChainEnv) candidate() func(string) bool {
+func (env ChainEnv) candidate(whole func(string) bool) func(string) bool {
 	if env.Readable == nil {
 		return nil
 	}
 	healthy := map[string]bool{}
 	return func(name string) bool {
-		if env.Readable(name) {
+		if whole(name) {
 			return true
 		}
 		if ok, done := healthy[name]; done {

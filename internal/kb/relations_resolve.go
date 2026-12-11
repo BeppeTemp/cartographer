@@ -48,10 +48,15 @@ func (v RelationView) Visited() []string { return append([]string(nil), v.visite
 
 // RelationEnv is what a resolution runs against. Mounts is the KB's own set
 // (nil: nothing is mounted); Readable takes a current mount name and says
-// whether the caller may know of that KB (nil: every KB).
+// whether the caller may know of that KB (nil: every KB). Expand says whether
+// the relations of the KB with that current mount name may be read: a KB the
+// caller knows of but reads only in part is a leaf of the walk, its
+// settings.yaml is never read and nothing it declares is learned (nil: every
+// entered KB is expanded). The KB the resolution starts from is not asked.
 type RelationEnv struct {
 	Mounts   Mounts
 	Readable func(name string) bool
+	Expand   func(name string) bool
 }
 
 type relationEdge struct {
@@ -79,6 +84,11 @@ func (env RelationEnv) edge(node *KB, rel Relation) (relationEdge, string, error
 	t, ok := env.Mounts.Lookup(rel.Name)
 	if !ok || (env.Readable != nil && !env.Readable(cur)) {
 		return relationEdge{}, RelationNotMounted, nil
+	}
+	if env.Expand != nil && !env.Expand(cur) {
+		// A KB the caller reads only in part is a leaf: its origin is not
+		// compared, so no remote_mismatch or no_remote says anything about it.
+		return relationEdge{target: t, name: cur}, "", nil
 	}
 	origin, ok, err := t.NormalizedOriginErr()
 	if err != nil {
@@ -118,6 +128,9 @@ func (env RelationEnv) walk(self *KB, start relationEdge, entered map[string]boo
 		res.order = append(res.order, e.name)
 		stack = append(stack, e.name)
 		defer func() { stack = stack[:len(stack)-1] }()
+		if env.Expand != nil && !env.Expand(e.name) {
+			return nil
+		}
 		rels, err := e.target.Relations()
 		if err != nil {
 			return err
