@@ -1,12 +1,14 @@
 package surveyor
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -622,11 +624,9 @@ func TestPollRecordsWhyAFeedWasNotPolled(t *testing.T) {
 		cfg    Config
 		code   string
 	}{
-		"unknown recipe": {func(e *pollEnv) { e.feed()["recipe"] = "nope" }, Config{}, "recipe_unknown"},
-		"no recipe":      {func(e *pollEnv) { delete(e.feed(), "recipe") }, Config{}, "recipe_unknown"},
-		"host":           {func(e *pollEnv) { e.feed()["locator"] = "https://evil.example.org/x" }, Config{}, "host_not_allowed"},
-		"no host list":   {func(e *pollEnv) {}, Config{GitAllowHosts: []string{"other.example.com"}}, "host_not_allowed"},
-		"no plan":        {func(e *pollEnv) { delete(e.k.pages, "ingest/plan") }, Config{}, "no_ingest_plan"},
+		"host":         {func(e *pollEnv) { e.feed()["locator"] = "https://evil.example.org/x" }, Config{}, "host_not_allowed"},
+		"no host list": {func(e *pollEnv) {}, Config{GitAllowHosts: []string{"other.example.com"}}, "host_not_allowed"},
+		"no plan":      {func(e *pollEnv) { delete(e.k.pages, "ingest/plan") }, Config{}, "no_ingest_plan"},
 		"two plans": {func(e *pollEnv) {
 			e.k.put("ingest/plan2", map[string]any{"type": "IngestPlan", "sources": []string{"sources/feed"}}, "")
 		}, Config{}, "ambiguous_ingest_plan"},
@@ -661,6 +661,86 @@ func TestPollRecordsWhyAFeedWasNotPolled(t *testing.T) {
 				t.Fatal("a failed feed is due again at once")
 			}
 		})
+	}
+}
+
+// Two perimeters serve one KB: the Source of a recipe only one of them knows is
+// left alone by the other (no feed_error, no feed_checked_at, no commit), so the
+// owner's poll is neither delayed nor made to look broken (#2722).
+func TestPollLeavesASourceOfAnUnknownRecipeAlone(t *testing.T) {
+	cfg := Config{GitAllowHosts: []string{"git.example.com"}, ExecRecipes: []recipe.ExecConfig{{
+		Name: "acme-wiki/feed", Command: os.Args[0], Args: []string{execHelperFlag, "fetch", os.DevNull},
+		Timeout: 20 * time.Second, MaxOutput: 1 << 20, MaxContent: 1 << 10,
+	}}}
+	for name, set := range map[string]func(fm map[string]any){
+		"unknown recipe": func(fm map[string]any) {
+			fm["recipe"] = "acme-wiki/feed"
+			fm["locator"] = "wiki:space/ops"
+			delete(fm, "feed_include")
+		},
+		"no recipe": func(fm map[string]any) { delete(fm, "recipe") },
+		"unknown recipe and a bad interval": func(fm map[string]any) {
+			fm["recipe"] = "acme-wiki/feed"
+			fm["feed_interval"] = "not-a-duration"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newPollEnv(t, Config{})
+			set(e.feed())
+			before := fmt.Sprint(e.feed())
+			var logged bytes.Buffer
+			log.SetOutput(&logged)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+			e.clock = e.clock.Add(25 * time.Hour)
+			it, res, err := e.pollNow(e.in) // the perimeter that does not know it
+			if err != nil || it != nil || res.Commits != 0 {
+				t.Fatalf("item %v, %+v, %v", it, res, err)
+			}
+			if fmt.Sprint(e.feed()) != before {
+				t.Fatalf("the Source was written: %v", e.feed())
+			}
+			// The operator's signal: one line, not one per poll.
+			e.clock = e.clock.Add(25 * time.Hour)
+			e.pollNow(e.in)
+			if n := strings.Count(logged.String(), "poll leaves kb-a/sources/feed alone"); n != 1 {
+				t.Fatalf("%d log lines:\n%s", n, logged.String())
+			}
+			if name == "unknown recipe" {
+				// The owner's poll is due as it was, and does not see an error.
+				owner := e.instance(cfg)
+				it, _, err := e.pollNow(owner)
+				if err != nil || it == nil {
+					t.Fatalf("the owner's poll: %v, %v", it, err)
+				}
+				if fe, _ := e.feed()["feed_error"].(string); strings.HasPrefix(fe, "recipe_unknown") {
+					t.Fatalf("feed_error %q", fe)
+				}
+			}
+		})
+	}
+}
+
+// The recipe name is the author's: its log line quotes it, and the memory of
+// what was logged is one entry per Source, not one per name tried.
+func TestPollUnknownRecipeLogIsQuotedAndBounded(t *testing.T) {
+	e := newPollEnv(t, Config{})
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	for i, name := range []string{"evil\x1b[2Jname", "other/one", "other/one", "third/one"} {
+		e.feed()["recipe"] = name
+		e.clock = e.clock.Add(25 * time.Hour)
+		e.pollNow(e.in)
+		_ = i
+	}
+	if strings.Contains(logged.String(), "\x1b") {
+		t.Fatalf("a raw escape in the log: %q", logged.String())
+	}
+	if n := strings.Count(logged.String(), "poll leaves"); n != 3 {
+		t.Fatalf("%d log lines (a repeat is silent, a rename logs again):\n%s", n, logged.String())
+	}
+	if n := len(e.in.unknownSeen); n != 1 {
+		t.Fatalf("%d entries for one Source", n)
 	}
 }
 

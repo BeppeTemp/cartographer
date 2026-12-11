@@ -116,10 +116,10 @@ The cursor is never written in prose (a log line saying "indexed up to …" is n
 `source_register` needs a token that writes the whole KB.
 
 **Limit: a Surveyor on the same KB.** The Surveyor's poll task takes every `source_shape: feed` Source of
-the KBs it serves, and nothing marks a feed as the agent's. One with no `recipe` the Surveyor knows gets
-`feed_error: recipe_unknown` and a new `feed_checked_at` (written once, then again each time the line is
-cleared), which reads as a broken feed and moves the hash the agent's next `if_match` expects. Keep
-agent-held feeds in a KB that no poll task serves, or leave that `feed_error` in place.
+the KBs it serves, and nothing marks a feed as the agent's. One with no `recipe` the Surveyor knows is
+left alone: the Surveyor writes nothing to it and logs one line, so the agent's next `if_match` stays valid.
+Keep agent-held feeds in a KB that no poll task serves all the same, as a Surveyor that gains a recipe of
+that name would poll them.
 
 ## Keep an old KB aligned with the current standard
 

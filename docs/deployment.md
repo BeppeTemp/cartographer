@@ -973,9 +973,9 @@ nothing. A new unit costs one model call with no tools (plan, feed and entry as 
 a `content` data block with its first 6 KiB, cut with a `[truncated n bytes]` marker; the answer is JSON the Surveyor validates and retries once), made before the Source is registered, so a failed call leaves no Source without
 its unit; a changed document reuses the previous unit's fields with no call. The cursor advances only after every entry is handled; a spent grant leaves it, and the next poll
 skips the finished entries. Removed entries are counted, never acted on. A feed that cannot be polled gets
-`feed_error: <code>: <detail>` (`bad_field`, `recipe_unknown`, `recipe_shape`, `host_not_allowed`, `no_ingest_plan`,
+`feed_error: <code>: <detail>` (`bad_field`, `recipe_shape`, `host_not_allowed`, `no_ingest_plan`,
 `ambiguous_ingest_plan`, `list_failed`, `fetch_failed`, `protocol_error`, `cursor_invalid`, `unit_refused`, `grant_exhausted`,
-`model_failed`) with the values of the connectors' credential variables replaced by `***`, and is retried at its interval.
+`model_failed`) with the values of the connectors' credential variables replaced by `***`, and is retried at its interval. A Source whose `recipe` this Surveyor does not know, or that names none, is not such a feed (none is valid: a feed kept by an agent has no recipe, and no Surveyor owns it): it may be another perimeter's, and a stamp would delay that perimeter's poll and make its Source look broken, so it is left alone, never written, with one `poll leaves <kb>/<id> alone` log line per Source and process; `source test --source <id>` still reports `recipe_unknown`.
 `model_failed` is a model call that failed (the API's error, one line, with the entry): the Source also gets
 `feed_retry_after`, 15 minutes later, and the feed is polled again then if its interval is longer; a second failure of
 the same streak waits the interval. A 401 or 403 is written too, with no early retry, and still turns the profile off

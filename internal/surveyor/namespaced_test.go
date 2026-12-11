@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,7 +13,8 @@ import (
 
 // A Source naming "<plugin>/<recipe>" reaches the recipe registered under that
 // whole string; the unprefixed name of the same recipe, and a plugin that is not
-// pinned, are recipe_unknown (a KB never selects code).
+// pinned, are not known to the Surveyor (a KB never selects code): it leaves the
+// Source alone, writing nothing.
 func TestPollResolvesAQualifiedRecipeName(t *testing.T) {
 	cfg := Config{GitAllowHosts: []string{"git.example.com"}, ExecRecipes: []recipe.ExecConfig{{
 		Name: "acme-wiki/feed", Command: os.Args[0], Args: []string{execHelperFlag, "fetch", os.DevNull},
@@ -22,9 +22,9 @@ func TestPollResolvesAQualifiedRecipeName(t *testing.T) {
 	}}}
 	for name, tc := range map[string]struct{ recipe, code string }{
 		"qualified":         {"acme-wiki/feed", ""},
-		"local part alone":  {"feed", "recipe_unknown"},
-		"unknown plugin":    {"other-plugin/feed", "recipe_unknown"},
-		"unknown in plugin": {"acme-wiki/nope", "recipe_unknown"},
+		"local part alone":  {"feed", "unknown"},
+		"unknown plugin":    {"other-plugin/feed", "unknown"},
+		"unknown in plugin": {"acme-wiki/nope", "unknown"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newPollEnv(t, Config{})
@@ -37,7 +37,7 @@ func TestPollResolvesAQualifiedRecipeName(t *testing.T) {
 			}
 			fe, _ := e.feed()["feed_error"].(string)
 			if tc.code != "" {
-				if !strings.HasPrefix(fe, tc.code+": ") || len(e.k.units()) != 0 {
+				if fe != "" || e.feed()["feed_checked_at"] != nil || len(e.k.units()) != 0 {
 					t.Fatalf("feed_error %q, units %v", fe, e.k.units())
 				}
 				return

@@ -633,7 +633,7 @@ func TestIngestSkillPointsToTheUseCaseRecipes(t *testing.T) {
 	for _, c := range []struct{ where, text, want string }{
 		{"SKILL.md", string(skill), "use-cases, Keep a feed with an agent"},
 		{"SKILL.md", string(skill), "feed_cursor"},
-		{"SKILL.md", string(skill), "recipe_unknown"},
+		{"SKILL.md", string(skill), "leaves a feed whose recipe it does not know alone"},
 		{"SKILL.md", string(skill), "references/source-kinds.md`, binary original"},
 		{"references/source-kinds.md", string(kinds), "use-cases, Ingest a binary original"},
 	} {
