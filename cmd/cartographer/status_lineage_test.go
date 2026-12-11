@@ -373,3 +373,39 @@ func TestStatusUnresolvedRelationToProjectedAncestor(t *testing.T) {
 		t.Errorf("a reason other than not_mounted lost its own sentence, want %q:\n%s", want, text)
 	}
 }
+
+// A lineage KB the token reads only in part: status and doctor name the reason
+// and the remedy, and a server-sent partial_grant reason is not accepted.
+func TestStatusDoctorPartialGrant(t *testing.T) {
+	e, _ := workspaceLineageEnv(t)
+	r := closureOf("core-kb", "part-kb")
+	r.Partial = []string{"part-kb"}
+	e.srv.set(func(s *lineageServer) { s.mounted = append(s.mounted, "part-kb"); s.relations["client-kb"] = r })
+	cfg0, err := clientconfig.Load(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg0.KnownKBs = append(cfg0.KnownKBs, "part-kb")
+	if err := clientconfig.Save(e.dir, cfg0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.syncOut(t, syncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_, text, _ := statusOf(t, e)
+	const want = "relation client-kb -> part-kb not followed: this token reads the KB only in part"
+	if !strings.Contains(text, want) {
+		t.Errorf("status lacks %q:\n%s", want, text)
+	}
+	cfg, err := clientconfig.Load(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := checkLineage(e.dir, cfg)
+	if len(fs) != 1 || !strings.Contains(fs[0].Message, want) || !strings.Contains(fs[0].Fix, "whole-KB grant") {
+		t.Fatalf("doctor findings = %+v", fs)
+	}
+	if clientconfig.ValidLineageReason(clientconfig.LineageReasonPartial) {
+		t.Error("partial_grant is the client's own reason: the server may not send it")
+	}
+}

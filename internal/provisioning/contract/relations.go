@@ -28,4 +28,9 @@ type Relations struct {
 	Resolved   []string             `json:"resolved"`
 	Closure    []string             `json:"closure"`
 	Unresolved []RelationUnresolved `json:"unresolved"`
+	// Partial names the members of Closure the caller reads only in part
+	// (scoped to maps, journals or types): a leaf of the closure, which the
+	// client neither binds nor pulls, since sync_pull of it answers
+	// needs_whole_kb. Absent when there is none, and from an older server.
+	Partial []string `json:"partial,omitempty"`
 }

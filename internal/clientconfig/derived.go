@@ -68,8 +68,20 @@ const (
 // it could not resolve (kb-relations); anything else is not kept.
 var lineageReasons = []string{"not_mounted", "remote_mismatch", "no_remote", "self", "cycle", "too_deep"}
 
-// ValidLineageReason reports whether reason is one the server may give.
+// LineageReasonPartial is the client's own reason for a closure member the token
+// reads only in part (`relations.partial`): left out of the binding, not failed.
+const LineageReasonPartial = "partial_grant"
+
+// ValidLineageReason reports whether reason is one the server may give. The
+// client-owned LineageReasonPartial is not: a server that sends it in
+// `unresolved` is treated like any unknown reason.
 func ValidLineageReason(reason string) bool { return containsString(lineageReasons, reason) }
+
+// validStoredLineageReason is ValidLineageReason plus the client-owned reason, for
+// stored data (what this client wrote itself).
+func validStoredLineageReason(reason string) bool {
+	return reason == LineageReasonPartial || ValidLineageReason(reason)
+}
 
 // LineageUnresolved is a relation of a seed KB the server could not resolve.
 // Reason is the server's closed set (not_mounted, remote_mismatch, no_remote,
@@ -186,7 +198,7 @@ func cleanLineage(in map[string]DerivedLineage) map[string]DerivedLineage {
 			if len(c.Unresolved) == MaxLineageClosure {
 				break
 			}
-			if validKBName(u.Name) && ValidLineageReason(u.Reason) && !hasUnresolved(c.Unresolved, u.Name) {
+			if validKBName(u.Name) && validStoredLineageReason(u.Reason) && !hasUnresolved(c.Unresolved, u.Name) {
 				c.Unresolved = append(c.Unresolved, u)
 			}
 		}

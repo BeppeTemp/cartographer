@@ -145,6 +145,35 @@ func TestSyncPullRelations(t *testing.T) {
 	}
 }
 
+// A closure member the caller reads only in part stays named, is a leaf, and is
+// marked `partial` so the client leaves it out of its binding (#2760).
+func TestSyncPullRelationsMarksPartialClosureMember(t *testing.T) {
+	t.Parallel()
+	f := newRelFixture(t, []string{"client-kb-1", "core-kb", "base-kb"}, map[string][][2]string{
+		"client-kb-1": {{"core-kb", "core-kb"}},
+		"core-kb":     {{"base-kb", "base-kb"}},
+	})
+	ctx := auth.ContextWithPrincipal(context.Background(), auth.Principal{ID: "u", Policy: auth.Policy{Permissions: []auth.Permission{
+		{KB: "client-kb-1"}, {KB: "core-kb", Maps: []string{"ops"}}, {KB: "base-kb"},
+	}}})
+	raw, text, isErr := f.pullRelations(t, ctx, "client-kb-1")
+	if isErr {
+		t.Fatal(text)
+	}
+	var got contract.Relations
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Closure, []string{"core-kb"}) || !reflect.DeepEqual(got.Partial, []string{"core-kb"}) {
+		t.Errorf("closure %v partial %v, want [core-kb] and [core-kb]", got.Closure, got.Partial)
+	}
+	// A whole reader gets no mark.
+	raw, _, _ = f.pullRelations(t, adminCtx, "client-kb-1")
+	if strings.Contains(string(raw), "partial") {
+		t.Errorf("a whole reader got a partial mark: %s", raw)
+	}
+}
+
 // AC-kbrel-13
 func TestSyncPullRelationsUnreadableEqualsUnmounted(t *testing.T) {
 	t.Parallel()
