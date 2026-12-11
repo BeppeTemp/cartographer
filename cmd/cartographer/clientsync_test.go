@@ -1473,6 +1473,135 @@ func TestSyncWritesNothingWhenEveryProviderNeedsAFailedKB(t *testing.T) {
 	}
 }
 
+// #2711: a client config saved with a UTF-8 BOM (some Windows editors) is
+// merged with its BOM kept, so an idle sync reports no MCP entry write and
+// leaves the bytes alone.
+func TestSync_BOMConfigIdleSyncIsQuiet(t *testing.T) {
+	srv := prefixAwareMCPServer(t, map[string]string{"one": ""}, "sync_pull", func(kb string) string {
+		return syncPullPayload(t, kb, "solo")
+	})
+	defer srv.Close()
+
+	dir := t.TempDir()
+	cfg := &clientconfig.Config{
+		ServerURL: srv.URL + "/mcp", ServerName: "cartographer",
+		Agents: []string{"claude"}, KnownKBs: []string{"one"},
+	}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, ".claude.json")
+	bom := []byte("\xef\xbb\xbf")
+	if err := os.WriteFile(cfgPath, append(bom, []byte("{\"other\": 1}\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The first sync adds the entry.
+	withStdout(t, func() {
+		if _, err := runSync(dir, cfg, syncOptions{}); err != nil {
+			t.Fatalf("first sync: %v", err)
+		}
+	})
+	first, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(first, bom) {
+		t.Fatalf("BOM lost after the first sync: %q", first[:min(8, len(first))])
+	}
+	for i := 0; i < 2; i++ {
+		out := withStdout(t, func() {
+			if _, err := runSync(dir, cfg, syncOptions{}); err != nil {
+				t.Fatalf("idle sync %d: %v", i, err)
+			}
+		})
+		if strings.Contains(out, "wrote MCP entry") {
+			t.Errorf("idle sync %d reports an MCP entry write:\n%s", i, out)
+		}
+		got, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, first) {
+			t.Errorf("idle sync %d changed the config bytes", i)
+		}
+	}
+	out := withStdout(t, func() {
+		if _, err := runSync(dir, cfg, syncOptions{DryRun: true}); err != nil {
+			t.Fatalf("dry-run sync: %v", err)
+		}
+	})
+	if strings.Contains(out, "would write MCP entry") {
+		t.Errorf("idle dry-run reports an MCP entry write:\n%s", out)
+	}
+}
+
+// #2711: a Codex config.toml saved with a UTF-8 BOM (some Windows editors) is
+// merged with its BOM kept, so an idle sync reports no MCP entry write and
+// leaves the bytes alone.
+func TestSync_BOMCodexTOMLIdleSyncIsQuiet(t *testing.T) {
+	srv := prefixAwareMCPServer(t, map[string]string{"one": ""}, "sync_pull", func(kb string) string {
+		return syncPullPayload(t, kb, "solo")
+	})
+	defer srv.Close()
+
+	dir := t.TempDir()
+	cfg := &clientconfig.Config{
+		ServerURL: srv.URL + "/mcp", ServerName: "cartographer",
+		Agents: []string{"codex"}, KnownKBs: []string{"one"},
+	}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bom := []byte("\xef\xbb\xbf")
+	if err := os.WriteFile(cfgPath, append(bom, []byte("model = \"x\"\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The first sync adds the entry.
+	withStdout(t, func() {
+		if _, err := runSync(dir, cfg, syncOptions{}); err != nil {
+			t.Fatalf("first sync: %v", err)
+		}
+	})
+	first, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(first, bom) {
+		t.Fatalf("BOM lost after the first sync: %q", first[:min(8, len(first))])
+	}
+	for i := 0; i < 2; i++ {
+		out := withStdout(t, func() {
+			if _, err := runSync(dir, cfg, syncOptions{}); err != nil {
+				t.Fatalf("idle sync %d: %v", i, err)
+			}
+		})
+		if strings.Contains(out, "wrote MCP entry") {
+			t.Errorf("idle sync %d reports an MCP entry write:\n%s", i, out)
+		}
+		got, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, first) {
+			t.Errorf("idle sync %d changed the config bytes", i)
+		}
+	}
+	out := withStdout(t, func() {
+		if _, err := runSync(dir, cfg, syncOptions{DryRun: true}); err != nil {
+			t.Fatalf("dry-run sync: %v", err)
+		}
+	})
+	if strings.Contains(out, "would write MCP entry") {
+		t.Errorf("idle dry-run reports an MCP entry write:\n%s", out)
+	}
+}
+
 // #1169: sync reports "wrote MCP entry" only when the entry is actually written
 // or modified, never when the configuration file is byte-identical.
 func TestSync_UnchangedFileDoesNotReportMCPEntryWrite(t *testing.T) {
