@@ -460,34 +460,59 @@ const maxHierarchyNames = 8
 // 4096 bytes a host keeps.
 const maxHierarchyLines = 6
 
+// maxHierarchyBytes caps the block in bytes, the closing line included (the
+// blank separator is not counted): a KB name has no length limit, so the line
+// and name counts alone do not bound it. A line that would pass the cap is not
+// written and counts in the closing line.
+const maxHierarchyBytes = 800
+
+// hierarchyMoreLine is the closing line of the block.
+func hierarchyMoreLine(n int) string {
+	return fmt.Sprintf("%d more KBs sit in a hierarchy: read them with `kb_status` `relations`.\n", n)
+}
+
 // writeHierarchy says, per KB that has a readable parent or readable children,
 // where it sits: `"kb" sits under "p"; it contains "a", "b"`, at most
 // maxHierarchyLines lines, then one line counting the other KBs. The names are
 // the caller's own (GuideKB filters them), so no unreadable KB is named.
 func writeHierarchy(sb *strings.Builder, kbs []GuideKB) {
-	lines, more := 0, 0
+	var cands []string
 	for _, k := range kbs {
 		if len(k.Under) == 0 && len(k.Holds) == 0 {
 			continue
 		}
-		if lines == maxHierarchyLines {
+		var line strings.Builder
+		fmt.Fprintf(&line, "%q", k.Name)
+		if len(k.Under) > 0 {
+			line.WriteString(" sits under " + quotedList(k.Under))
+			if len(k.Holds) > 0 {
+				line.WriteString("; it contains " + quotedList(k.Holds))
+			}
+		} else {
+			line.WriteString(" contains " + quotedList(k.Holds))
+		}
+		line.WriteString(".\n")
+		cands = append(cands, line.String())
+	}
+	// The closing line is reserved whenever it will be written: a KB was
+	// already dropped, or one follows this line.
+	reserve := len(hierarchyMoreLine(len(cands)))
+	lines, more, size := 0, 0, 0
+	for i, line := range cands {
+		need := size + len(line)
+		if more > 0 || i < len(cands)-1 {
+			need += reserve
+		}
+		if lines == maxHierarchyLines || need > maxHierarchyBytes {
 			more++
 			continue
 		}
+		size += len(line)
 		lines++
-		fmt.Fprintf(sb, "%q", k.Name)
-		if len(k.Under) > 0 {
-			sb.WriteString(" sits under " + quotedList(k.Under))
-			if len(k.Holds) > 0 {
-				sb.WriteString("; it contains " + quotedList(k.Holds))
-			}
-		} else {
-			sb.WriteString(" contains " + quotedList(k.Holds))
-		}
-		sb.WriteString(".\n")
+		sb.WriteString(line)
 	}
 	if more > 0 {
-		fmt.Fprintf(sb, "%d more KBs sit in a hierarchy: read them with `kb_status` `relations`.\n", more)
+		sb.WriteString(hierarchyMoreLine(more))
 	}
 	if lines > 0 {
 		sb.WriteString("\n")

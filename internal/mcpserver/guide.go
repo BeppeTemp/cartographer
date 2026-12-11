@@ -118,7 +118,10 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 	}
 	// Only the first contract.MaxGuideKBs readable KBs are gathered (their maps
 	// and instructions.md are read); the others are counted through the access
-	// check alone, so a start with 300 KBs does 50 reads, not 300.
+	// check alone, so a start with 300 KBs gathers 50, not 300. The reverse
+	// `contains` map is built once for the request (one scan of the mounts), not
+	// once per guided KB.
+	ctx = withContainedByIndex(ctx)
 	more := 0
 	for _, e := range entries {
 		if len(kbs) >= contract.MaxGuideKBs {

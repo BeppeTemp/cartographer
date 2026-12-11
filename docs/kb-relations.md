@@ -55,7 +55,7 @@ guide (`initialize`, `kb_guide`) adds, on every connection kind (routed or per-K
 naming `depends_on`, `dependents`, `contains` and `contained_by` when a served KB declares a `depends_on` or a `contains`
 or sits under a KB the caller reads. It also says where each KB sits, in the front of the guide, after the rule
 pointers and inherited rules: `"kb-a" sits under "root-kb"; it contains "kb-c"` (one line per KB with a readable parent or children,
-at most 6 lines, then one line counting the other KBs, and 8 names a list). Only KBs the caller can read are named, by the rule of `contained_by` and `contains`
+at most 6 lines and 800 bytes for the block, a line that would pass the cap counted with the other KBs on the closing line, and 8 names a list). The relations line is decided by one rule on `initialize` and `kb_guide`: from the first 50 readable KBs of the routed set in name order (the ones `initialize` guides), so a relation among KBs past them shows it on neither surface. The reverse `contains` scan behind the `sits under` lines runs once per request, not once per guided KB. Only KBs the caller can read are named, by the rule of `contained_by` and `contains`
 above: a reader of one child sees no parent name.
 
 ## Contained KBs: `contains`
