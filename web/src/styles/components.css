@@ -5026,6 +5026,65 @@ a.rail__panel { text-decoration: none; }
   overflow-x: auto;
 }
 
+/*
+ * A tree that scrolls shows it: a thin scrollbar that stays drawn (an overlay scrollbar
+ * hides until the first scroll) and a fade on the side with more cards. KBMap sets
+ * `data-more` (start | end | both) from the scroll position and the sizes; a tree that
+ * fits has neither. The scrollbar is styled with the WebKit pseudo-elements, which
+ * keep it always visible; where they are unsupported the global thin scrollbar stays.
+ */
+.kbmap__forest > .kbmap__tree::-webkit-scrollbar {
+  height: 8px;
+}
+.kbmap__forest > .kbmap__tree::-webkit-scrollbar-track {
+  background: transparent;
+}
+.kbmap__forest > .kbmap__tree::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 4px;
+}
+.kbmap__forest > .kbmap__tree::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+/* The global `*` rule sets the standard scrollbar properties, which turn the WebKit pseudo-elements off: reset them here. */
+@supports selector(::-webkit-scrollbar) {
+  .kbmap__forest > .kbmap__tree {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+}
+/*
+ * The fade is two sticky flex items (zero net width: the margin cancels the basis) painted over
+ * the cards with the panel's own colour, so the scrollbar and the cards' focus rings stay crisp.
+ */
+.kbmap__forest > .kbmap__tree::before,
+.kbmap__forest > .kbmap__tree::after {
+  content: "";
+  display: none;
+  flex: 0 0 40px;
+  align-self: stretch;
+  /* Reaches over the panel's padding: top, bottom and the sticky inset are measured inside it. */
+  margin-block: calc(-1 * var(--space-4));
+  position: sticky;
+  z-index: 2;
+  pointer-events: none;
+}
+.kbmap__forest > .kbmap__tree::before {
+  left: calc(-1 * var(--space-4));
+  margin-right: -40px;
+  background: linear-gradient(to right, var(--kbmap-panel), transparent);
+}
+.kbmap__forest > .kbmap__tree::after {
+  order: 1;
+  right: calc(-1 * var(--space-4));
+  margin-left: -40px;
+  background: linear-gradient(to left, var(--kbmap-panel), transparent);
+}
+.kbmap__forest > .kbmap__tree:is([data-more="start"], [data-more="both"])::before,
+.kbmap__forest > .kbmap__tree:is([data-more="end"], [data-more="both"])::after {
+  display: block;
+}
+
 .kbmap__tree,
 .kbmap__children {
   list-style: none;
@@ -5038,7 +5097,8 @@ a.rail__panel { text-decoration: none; }
   padding: var(--space-4);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-panel);
-  background: color-mix(in srgb, var(--kbmap-hue, var(--surface-1)) 6%, var(--surface-0));
+  --kbmap-panel: color-mix(in srgb, var(--kbmap-hue, var(--surface-1)) 6%, var(--surface-0));
+  background: var(--kbmap-panel);
 }
 
 .kbmap__children {

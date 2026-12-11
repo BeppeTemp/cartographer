@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import { ApiError, fetchKBMap, fetchKBPulse } from "../api/client";
 import { currentSource, pollIntervalMs } from "../api/static";
 import type { KBMap as KBMapData } from "../api/types";
@@ -77,6 +77,35 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
     }
     return () => controller.abort();
   }, [names]);
+
+  // A tree panel that scrolls sideways says so: `data-more` names the sides that hold more cards
+  // ("start", "end" or "both"; absent when everything fits), and the CSS draws a scrollbar and an edge fade from it.
+  const forest = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = forest.current;
+    if (!root) return;
+    const panels = [...root.querySelectorAll<HTMLElement>(":scope > .kbmap__tree")];
+    const update = (el: HTMLElement) => {
+      const start = el.scrollLeft > 1;
+      const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      const more = start && end ? "both" : start ? "start" : end ? "end" : "";
+      if (more) el.setAttribute("data-more", more);
+      else el.removeAttribute("data-more");
+    };
+    const cleanups = panels.map((el) => {
+      const onScroll = () => update(el);
+      el.addEventListener("scroll", onScroll, { passive: true });
+      const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => update(el));
+      observer?.observe(el);
+      if (el.firstElementChild) observer?.observe(el.firstElementChild);
+      update(el);
+      return () => {
+        el.removeEventListener("scroll", onScroll);
+        observer?.disconnect();
+      };
+    });
+    return () => cleanups.forEach((c) => c());
+  }, [map]);
 
   // The answer carries an ETag, so a poll that finds nothing new is a 304.
   useEffect(() => {
@@ -255,7 +284,7 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
       />
       {roots.length > 0 && (
         <PageSection title="Hierarchies" id="kbmap-trees" count={roots.length}>
-          <div className="kbmap__forest">
+          <div className="kbmap__forest" ref={forest}>
             {roots.map((root) => (
               <ul
                 key={root}

@@ -1,5 +1,5 @@
 import { expect, LOCAL_URL, test, withPanelsOpen } from "./support";
-import type { Page } from "@playwright/test";
+import { chromium, type Page } from "@playwright/test";
 
 // The KB map draws a hierarchy wider than most windows: every KB of a tree stays
 // reachable at any width (visible, or inside the tree panel's own scroll), and no
@@ -160,4 +160,70 @@ test.describe("dark theme", () => {
       await page.screenshot({ path: `${process.env.KBMAP_SHOTS}/dark-real-case-${width}.png` });
     });
   }
+});
+
+// A tree that scrolls sideways says so: a scrollbar that stays drawn and an edge fade on the side with more cards.
+test.describe("scroll affordance", () => {
+  test.use({ colorScheme: "dark" });
+  const affordance = (tree: import("@playwright/test").Locator) =>
+    tree.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        scrolls: el.scrollWidth > el.clientWidth + 1,
+        more: el.getAttribute("data-more"),
+        fade: ["::before", "::after"].map((p) => getComputedStyle(el, p).display !== "none"),
+        // The scrollbar takes room: the content box is shorter than the border box by its height.
+        bar: el.offsetHeight - el.clientHeight - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth),
+      };
+    });
+
+  test("a tree wider than its panel shows a scrollbar and a fade that follow the scroll (1280px)", async ({ baseURL }) => {
+    // Playwright's headless Chromium hides every scrollbar (`--hide-scrollbars`): this one runs with them drawn.
+    const browser = await chromium.launch({ channel: "chromium", ignoreDefaultArgs: ["--hide-scrollbars"] });
+    const context = await browser.newContext({ colorScheme: "dark", reducedMotion: "reduce", baseURL });
+    const page = await context.newPage();
+    // The config's trace applies to this context too (kept on failure); the browser is closed whatever happens.
+    try {
+      await withPanelsOpen(page);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await stubMap(page, SHAPES["real-case"]!);
+      await page.goto(`${LOCAL_URL}/ui/?kb=atlas&panel=kbmap`);
+      const tree = page.getByRole("list", { name: "Hierarchy of hub" });
+      await expect(tree.getByText("no changes").first()).toBeVisible();
+      const shots = process.env.KBMAP_SHOTS ? `${process.env.KBMAP_SHOTS}/scroll` : "";
+      const at = async (name: string) => {
+        if (shots) await page.screenshot({ path: `${shots}/${name}.png` });
+      };
+      const start = await affordance(tree);
+      expect(start.scrolls).toBe(true);
+      expect(start.more).toBe("end");
+      expect(start.fade).toEqual([false, true]);
+      expect(start.bar, "a scrollbar is drawn").toBeGreaterThan(0);
+      await at("1280-dark-left");
+
+      await tree.evaluate((el) => { el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2; });
+      await expect(tree).toHaveAttribute("data-more", "both");
+      expect((await affordance(tree)).fade).toEqual([true, true]);
+      await at("1280-dark-middle");
+
+      await tree.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+      await expect(tree).toHaveAttribute("data-more", "start");
+      await at("1280-dark-right");
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test("a tree that fits shows neither (2560px)", async ({ page }) => {
+    await page.setViewportSize({ width: 2560, height: 900 });
+    await stubMap(page, SHAPES["real-case"]!);
+    await page.goto(`${LOCAL_URL}/ui/?kb=atlas&panel=kbmap`);
+    const tree = page.getByRole("list", { name: "Hierarchy of hub" });
+    await expect(tree.getByText("no changes").first()).toBeVisible();
+    const fit = await affordance(tree);
+    expect(fit.scrolls).toBe(false);
+    expect(fit.more).toBeNull();
+    expect(fit.fade).toEqual([false, false]);
+    expect(fit.bar).toBeLessThanOrEqual(0);
+  });
 });
