@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/kb"
@@ -45,6 +46,10 @@ func TestContainsFindings(t *testing.T) {
 	}
 	if !reflect.DeepEqual(fs[0].OtherKBs, []string{"b-kb", "c-kb"}) {
 		t.Errorf("OtherKBs = %v, want the path b-kb, c-kb", fs[0].OtherKBs)
+	}
+
+	if m := fs[0].Message; !strings.Contains(m, `remove the entry "b-kb" from `+"`contains`"+` in the settings.yaml of a-kb`) {
+		t.Errorf("the cycle message does not name the entry and the KB that holds it: %q", m)
 	}
 
 	self := containsNode(t, "s-kb", "s-kb")

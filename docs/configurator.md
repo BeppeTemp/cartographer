@@ -40,8 +40,12 @@ keeps exit 0 for in-sync, 1 for drift and 2 for configuration or operational
 errors. For each connected provider whose managed instructions block is over 16 KiB (about 4k
 tokens, bytes/4, approximate; [D1182](decisions/D1182-the-managed-block-is-brief-by-default.md)) `status`
 prints `[<provider>] instructions block <size> KiB (~<n>k tokens, approximate) over 16 KiB: <the three
-largest KBs>` and `sync` prints the same line after its report; JSON carries it additively as
-`instructions_blocks` (path, bytes, approx tokens, threshold, over, largest KBs) on each provider, schema
+largest KBs>; <the remedy>` and `sync` prints the same line after its report. The remedy follows the heaviest
+cause in the block, never a fixed list: the curated text of the named KBs (`block: full` or `rules: locked`:
+drop it from that KB's `instructions.md`, `kb_guide` serves it), their skill lists (trim the skills those KBs
+offer), or else the routing sentences of the many KBs bound there (bind fewer KBs to that folder or provider,
+e.g. `connect --workspace <repo> --kb <kb>`); JSON carries it additively as
+`instructions_blocks` (path, bytes, approx tokens, threshold, over, largest KBs, regions, curated and skills bytes, the KBs holding them) on each provider, schema
 unchanged. It informs and changes neither the state nor the exit code, and a block that was not written
 is not measured. `service status` retains 0 running, 3 stopped (on every platform, a Windows task left `Disabled` or `Ready` by `stop` included) and 4 not installed. When the OS refuses the health probe's connection (`EPERM`/`EACCES`, `WSAEACCES`: an agent's sandbox without network access) the check is skipped, not failed: `health: not checked (the connection to <addr> was denied by the OS: is this command running in a sandbox without network access?)`, JSON `health_checked: false` with `health_skip_reason: connection_denied` (#2165; `no_health_listener` when TLS is on and `tls.health_addr` is off). The commands that would act on a missing server take no action on a denied probe and say so: `connect` does not offer the service install, `upgrade-repair` and `service restart --wait` do not restart, `setup` stops before changing anything, `doctor` reports the server as not checked, and the cron start and the Windows install refuse as for a busy address.
 

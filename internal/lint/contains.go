@@ -23,13 +23,17 @@ func ContainsFindings(k *kb.KB) ([]Finding, error) {
 		}
 		return name
 	}
+	self := k.MountName()
+	if self == "" {
+		self = "this KB"
+	}
 	var out []Finding
 	for _, u := range cycles {
 		f := Finding{Path: kb.SettingsFile}
 		if u.Reason == kb.RelationSelf {
-			f.Message = fmt.Sprintf("contains %q names this KB itself", u.Name)
+			f.Message = fmt.Sprintf("contains %q names this KB itself: remove the entry %q from `contains` in the settings.yaml of %s", u.Name, u.Name, self)
 		} else {
-			f.Message = fmt.Sprintf("contains %q contains back this KB: a containment cycle", u.Name)
+			f.Message = fmt.Sprintf("contains %q contains back this KB: a containment cycle; remove the entry %q from `contains` in the settings.yaml of %s (or the entry that names %s in a KB on the path)", u.Name, u.Name, self, self)
 			f.OtherKBs = viaOr(u, current(u.Name))
 		}
 		out = append(out, newFinding("kb_contains_cycle", f))

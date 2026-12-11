@@ -458,10 +458,39 @@ func printShadowedInstructionsLine(p providerStatus) {
 func instructionsSizeLine(provider string, b instructionsBlockStatus) string {
 	parts := make([]string, len(b.Largest))
 	for i, k := range b.Largest {
-		parts[i] = fmt.Sprintf("%s %.1f KiB", k.KB, float64(k.Bytes)/1024)
+		parts[i] = fmt.Sprintf("%s %.1f KiB", escapeControl(k.KB), float64(k.Bytes)/1024)
 	}
-	return fmt.Sprintf("[%s] instructions block %.1f KiB (~%.1fk tokens, approximate) over %d KiB: %s; keep curated text out of the block (drop `block: full`) or trim the skill list",
-		provider, float64(b.Bytes)/1024, float64(b.ApproxTokens)/1000, b.Threshold/1024, strings.Join(parts, ", "))
+	return fmt.Sprintf("[%s] instructions block %.1f KiB (~%.1fk tokens, approximate) over %d KiB: %s; %s",
+		provider, float64(b.Bytes)/1024, float64(b.ApproxTokens)/1000, b.Threshold/1024, strings.Join(parts, ", "), instructionsSizeRemedy(b))
+}
+
+// kbNamesCapped lists up to three KB names and counts the rest.
+func kbNamesCapped(names []string) string {
+	esc := make([]string, 0, 3)
+	for _, n := range names[:min(3, len(names))] {
+		esc = append(esc, escapeControl(n))
+	}
+	if len(names) <= 3 {
+		return strings.Join(esc, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(esc, ", "), len(names)-3)
+}
+
+// instructionsSizeRemedy names the one step that applies to the block's actual
+// cause: the heaviest of the curated texts (`block: full`, `rules: locked`), the
+// skill lists and what is left, the routing sentences of the KBs bound there.
+func instructionsSizeRemedy(b instructionsBlockStatus) string {
+	rest := b.Bytes - b.CuratedBytes - b.SkillsBytes
+	switch {
+	case b.CuratedBytes > 0 && b.CuratedBytes >= b.SkillsBytes && b.CuratedBytes >= rest:
+		return fmt.Sprintf("the curated text of %s weighs %.1f KiB of it: drop `block: full` (or `rules: locked`) from that KB's instructions.md, `kb_guide` serves it on demand",
+			kbNamesCapped(b.Curated), float64(b.CuratedBytes)/1024)
+	case b.SkillsBytes > 0 && b.SkillsBytes >= rest:
+		return fmt.Sprintf("the skill lists of %s weigh %.1f KiB of it: trim the skills those KBs offer",
+			kbNamesCapped(b.Skilled), float64(b.SkillsBytes)/1024)
+	}
+	return fmt.Sprintf("the rest of the block (routing sentences and maps of the %d KBs bound here) is the largest part at %.1f KiB: bind fewer KBs to this folder or provider (`cartographer connect --workspace <repo> --kb <kb>,...`)",
+		b.Regions, float64(rest)/1024)
 }
 
 // printInstructionsSizeLines prints the size warning of each over-threshold

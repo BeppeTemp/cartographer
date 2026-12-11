@@ -80,4 +80,6 @@ nothing".
 A `contains` entry that names the KB itself, or whose chain of contained KBs leads back to it, is
 the lint finding `kb_contains_cycle` (listed in `docs/lint.md` with the other checks no write can avoid), appended and shown like the relation findings:
 never at write, never in the history, and only to a caller who reads every KB on the path. It
-stops nothing; a contained KB that is not mounted is no finding.
+stops nothing; a contained KB that is not mounted is no finding. The message names the step: remove
+the entry from `contains` in the `settings.yaml` of the KB the lint runs on (or the entry that names
+it in a KB on the path).
