@@ -267,7 +267,7 @@ An alternative never weakens a rule: a delegated session never deletes a concept
      `| entry title | outcome | lessons in |`;
    - `gate_check` the changed concepts.
    A `lint` finding `digest_missing` is the signal that this digest is missing for a journal quarter
-   (archived entries no `digest` of the journal links): write it as above.
+   (archived entries no `digest` of the journal links): write it as above. An entry the Surveyor doctor's `archive` rule archived raises it too, until you write the quarter's Digest: the rule cannot.
    `kind: "lesson_unpromoted"`: an entry already archived that no live page links. Same procedure
    (carry the facts with a dated link back); an entry with nothing to carry gets the header line
    `> Archived YYYY-MM-DD: no durable lessons.` - that wording is the kind's only exemption, so
