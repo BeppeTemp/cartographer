@@ -51,6 +51,42 @@ func TestInitRule(t *testing.T) {
 	}
 }
 
+// initRecPQ has the shape of a post-quantum age recipient (age-keygen 1.4).
+var initRecPQ = "age1pq1" + strings.Repeat("q", 1952)
+
+func TestValidRecipientPostQuantum(t *testing.T) {
+	t.Parallel()
+	if !ValidRecipient(initRecPQ) || !ValidRecipient(initRecA) {
+		t.Fatal("post-quantum or classic recipient refused")
+	}
+	for _, bad := range []string{"age1pq1", "age1pq1" + strings.Repeat("q", 58), "age1pq1" + strings.Repeat("q", 1951) + "b", initRecPQ + "q" + strings.Repeat("q", 100)} {
+		if ValidRecipient(bad) {
+			t.Fatalf("accepted %.20q (len %d)", bad, len(bad))
+		}
+	}
+	root := t.TempDir()
+	if st, _, err := InitRule(root, initRecPQ, false); err != nil || st != RuleCreated {
+		t.Fatalf("pq rule: %q %v", st, err)
+	}
+	if rec, _, _ := RuleRecipients(root, "secrets/x.sops.yaml"); !slices.Equal(rec, []string{initRecPQ}) {
+		t.Fatalf("recipients: %v", rec)
+	}
+}
+
+// TestValidRecipientPostQuantumLengthBounds pins both ends of the length
+// window (the whole string, 1900 to 2000 characters).
+func TestValidRecipientPostQuantumLengthBounds(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		n  int
+		ok bool
+	}{{1899, false}, {1900, true}, {2000, true}, {2001, false}} {
+		if got := ValidRecipient("age1pq1" + strings.Repeat("q", c.n-len("age1pq1"))); got != c.ok {
+			t.Fatalf("length %d: got %v, want %v", c.n, got, c.ok)
+		}
+	}
+}
+
 func TestInitRuleRefusals(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

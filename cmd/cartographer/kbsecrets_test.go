@@ -121,6 +121,18 @@ func TestKBSecretsInitFullRunAndRerun(t *testing.T) {
 	}
 }
 
+func TestKBSecretsInitAcceptsPostQuantumRecipient(t *testing.T) {
+	e := newSecretsEnv(t)
+	pq := "age1pq1" + strings.Repeat("q", 1952)
+	code, out, errOut := e.run(pq, e.keyFile(t, "pq.txt", pq), false)
+	if code != 0 || !strings.Contains(out, "rule: created") {
+		t.Fatalf("code %d out %q err %q", code, out, errOut)
+	}
+	if rule, _ := os.ReadFile(filepath.Join(e.k.Root, ".sops.yaml")); !strings.Contains(string(rule), pq) {
+		t.Fatalf(".sops.yaml: %q", rule)
+	}
+}
+
 func TestKBSecretsInitRefusesDifferentRuleAndKeyWithoutForce(t *testing.T) {
 	e := newSecretsEnv(t)
 	if code, _, errOut := e.run(secretsRecipA, e.keyFile(t, "a.txt", secretsRecipA), false); code != 0 {

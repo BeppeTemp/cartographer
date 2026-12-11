@@ -300,6 +300,13 @@ nothing to open to. Everything before stays the core's: the `rw` scope, `secrets
 refused before any hook is asked), redaction unless `reveal: true` and its audit; the completion
 event records the resolver hooks asked (`secret_resolver`), never the key nor the value.
 
+### Post-quantum age keys
+
+`age-keygen` 1.4 and later makes a post-quantum identity by default, whose recipient starts with
+`age1pq1`; `cartographer kb secrets init` accepts it like a classic `age1…` one. The `sops` the
+server runs must support age post-quantum recipients (sops 3.13.3 or later is known
+to work); a team on an older `sops` generates a classic key with `age-keygen -pq=false -o <file>`.
+
 ### The operator/Cartographer boundary
 
 The encryption flow is split, and the split is where onboarding actually fails

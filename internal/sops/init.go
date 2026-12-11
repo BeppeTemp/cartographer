@@ -34,11 +34,24 @@ func (e *RuleExistsError) Error() string {
 
 func (e *RuleExistsError) Unwrap() error { return ErrRuleExists }
 
-// agePublicKey is the shape of an age public key: "age1" and 58 bech32 characters.
-var agePublicKey = regexp.MustCompile(`^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$`)
+// agePublicKey is the shape of a classic age public key: "age1" and 58 bech32
+// characters. A post-quantum one (age-keygen 1.4 makes it by default) is
+// "age1pq1" and about 1950 bech32 characters, 1959 in all; its length bounds
+// are loose on purpose, sops is the one that parses the key, and are checked
+// apart as a regexp repeat is capped at 1000.
+var (
+	agePublicKey   = regexp.MustCompile(`^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$`)
+	agePQPublicKey = regexp.MustCompile(`^age1pq1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$`)
+)
 
-// ValidRecipient reports whether s has the shape of an age public key.
-func ValidRecipient(s string) bool { return agePublicKey.MatchString(s) }
+// ValidRecipient reports whether s has the shape of an age public key, classic
+// or post-quantum.
+func ValidRecipient(s string) bool {
+	if agePublicKey.MatchString(s) {
+		return true
+	}
+	return len(s) >= 1900 && len(s) <= 2000 && agePQPublicKey.MatchString(s)
+}
 
 // InitRule writes the root .sops.yaml of a KB with the one creation rule
 // Cartographer documents (secrets/*.sops.yaml encrypted to recipient). It is the
