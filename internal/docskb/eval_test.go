@@ -99,7 +99,7 @@ func intersects(got, want []string) bool {
 // it: the test fails unless the two are equal, so a line cannot be added without raising
 // this number in review, and a line removed lowers it. A new question, or one that loses
 // its full match, is fixed in the docs wording.
-const maxFallbackOnly = 22
+const maxFallbackOnly = 21
 
 // loadFallbackOnly reads the allow-list: `<question><TAB><page>` lines, the question as in
 // questions.jsonl and the page the wanted id the fallback finds for it. The exemption is

@@ -228,8 +228,8 @@ written once, not per KB, with a bullet that routes a question about how Cartogr
 `concept_read` and a bullet saying `kb_guide` returns the full guide, each KB's own directives and the
 skills with descriptions on demand), the D75 WP4 local-paths table and the subagent sentence below. The
 KB's own `instructions.md`, its scope sentence and the skill descriptions are **not** in the block: they
-come from `kb_guide` ([`control-plane.md`](control-plane.md)). The routing sentence that names every KB of
-the connection is the same text in the guide and in the block; its routed `kb` clause is kept short (D1246).
+come from `kb_guide` ([`control-plane.md`](control-plane.md)). The routing sentence that names the KBs of
+the connection, up to 50 (`MaxGuideKBs`), is the same text in the guide and in the block; its routed `kb` clause is kept short (D1246).
 
 **A KB opts its curated text into the block with `<!-- cartographer: block: full -->`** on the leading
 lines of its `instructions.md` (D1182): that KB's region then also carries the scope sentence and the

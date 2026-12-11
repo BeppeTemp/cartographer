@@ -72,11 +72,11 @@ components:
 - A tree folder or file of a registered family whose side does not declare that family is a problem
   (`skills/: declare sdk.artifacts under components.client`). Under schema 2 a top-level entry no family claims is stored, digested and reported in `Plugin.Unknown` (`entry <name>`), never loaded; under schema 1 it stays the error it was.
 - Families (`core.Families`): client `artifacts` (`skills/`, `agents/`, `hooks/`), `providers` (`providers/`), `scripts`
-  (`plugin.star`, `lib/`); server `presets` (`presets/`) and `roles` (`roles/`); surveyor `recipes` (`recipes/`, and the root file `surveyor.star`, stored with the family; the Surveyor runs the Starlark recipes it registers) and `connectors` (`connectors/`); atlas `views` (`views/`), `apps` (`apps/`) and `branding` (`branding/`). A name belongs to one family only. The client
-  families load on the client; the server families `roles/` and `presets/` are loaded by `internal/pluginserver` (the server side of the plugin package, which may reach the data plane to
-  judge what it reads; `internal/plugin` is client-only and `internal/pluginserver` imports `internal/plugin/core`) and are data only; the atlas families `views/` and `apps/` are loaded by `internal/atlasext` (below) and `branding/` by `internal/pluginserver`, all data only; the Surveyor families `recipes/` and `connectors/` are loaded by `internal/surveyor` (below).
+  (`plugin.star`, `lib/`); server `presets` (`presets/`), `roles` (`roles/`) and `scripts` (`server.star`); surveyor `recipes` (`recipes/`, and the root file `surveyor.star`, stored with the family; the Surveyor runs the Starlark recipes it registers) and `connectors` (`connectors/`); atlas `views` (`views/`), `apps` (`apps/`) and `branding` (`branding/`). A name belongs to one family only. The client
+  families load on the client; the server families `roles/`, `presets/` and `server.star` are loaded by `internal/pluginserver` (the server side of the plugin package, which may reach the data plane to
+  judge what it reads; `internal/plugin` is client-only and `internal/pluginserver` imports `internal/plugin/core`); `roles/` and `presets/` are data only, `server.star` is a script (`plugins-server-scripts.md`); the atlas families `views/` and `apps/` are loaded by `internal/atlasext` (below) and `branding/` by `internal/pluginserver`, all data only; the Surveyor families `recipes/` and `connectors/` are loaded by `internal/surveyor` (below).
 - Permissions per side: the client may ask for everything schema 1 allows; the Surveyor for `net` and `env` (`kb` and `files` are
-  `components.surveyor.permissions.<key>: not allowed on the surveyor side`); the server and the Atlas for nothing.
+  `components.surveyor.permissions.<key>: not allowed on the surveyor side`); the Atlas for nothing; the server for nothing unless it declares the `scripts` family, then `kb`, `net`, `env`, `net_private` and `operator_hosts` (`plugins-server-scripts.md` §Permissions of the server side).
   `Manifest.Permissions` is always the client side's.
 
 ### SDK levels: what each one added
