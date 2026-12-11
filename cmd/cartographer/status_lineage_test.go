@@ -334,3 +334,42 @@ func TestLastChangeStillBoundHidesAnItemOfAnUnconfiguredProvider(t *testing.T) {
 		t.Errorf("an item of a provider no longer configured is shown: %+v", got)
 	}
 }
+
+// A relation to a projected ancestor reads as what it is: the ancestor is not
+// readable here, but its skills marked `inherit: true` are installed, so the
+// line says so and names no fix. A target with nothing installed keeps the
+// plain reason.
+func TestStatusUnresolvedRelationToProjectedAncestor(t *testing.T) {
+	e := projectedEnv(t, projectedSkill("kb-a", "inh", "# inh from kb-a"), "kb-b")
+	setHome(t, e.dir)
+	rel := closureOf()
+	rel.Unresolved = []contract.RelationUnresolved{{Name: "kb-a", Reason: "not_mounted"}, {Name: "kb-z", Reason: "not_mounted"}}
+	e.srv.set(func(s *lineageServer) { s.relations["kb-b"] = rel })
+	if _, err := e.sync(t, syncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(e.skillFile(t, "inh"), "from kb-a") {
+		t.Fatal("the projected skill must be installed")
+	}
+	_, text, js := statusOf(t, e)
+	if want := "relation kb-b -> kb-a not followed: it is a projected ancestor this token cannot read"; !strings.Contains(text, want) {
+		t.Errorf("status lacks %q:\n%s", want, text)
+	}
+	if want := "relation kb-b -> kb-z not followed: no mounted KB readable with this token matches"; !strings.Contains(text, want) {
+		t.Errorf("a target with nothing installed lost its reason, want %q:\n%s", want, text)
+	}
+	if !strings.Contains(js, `"projected": true`) && !strings.Contains(js, `"projected":true`) {
+		t.Errorf("json lacks projected:\n%s", js)
+	}
+	// Only not_mounted is read as projected: another reason keeps its own sentence.
+	cyc := closureOf()
+	cyc.Unresolved = []contract.RelationUnresolved{{Name: "kb-a", Reason: "cycle"}}
+	e.srv.set(func(s *lineageServer) { s.relations["kb-b"] = cyc })
+	if _, err := e.sync(t, syncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_, text, _ = statusOf(t, e)
+	if want := "relation kb-b -> kb-a not followed: the relation closes a cycle"; !strings.Contains(text, want) || strings.Contains(text, "projected ancestor") {
+		t.Errorf("a reason other than not_mounted lost its own sentence, want %q:\n%s", want, text)
+	}
+}

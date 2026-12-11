@@ -215,6 +215,15 @@ type instructionsBlockStatus struct {
 	Threshold    int                        `json:"threshold"`
 	Over         bool                       `json:"over"`
 	Largest      []provisioning.KBBlockSize `json:"largest,omitempty"`
+	// Regions is how many KB regions the block holds; CuratedBytes and
+	// SkillsBytes what their curated texts and skill lists weigh in all, and
+	// Curated and Skilled the KBs that hold them, largest first. They say which
+	// remedy of the size warning applies.
+	Regions      int      `json:"regions,omitempty"`
+	CuratedBytes int      `json:"curated_bytes,omitempty"`
+	SkillsBytes  int      `json:"skills_bytes,omitempty"`
+	Curated      []string `json:"curated,omitempty"`
+	Skilled      []string `json:"skilled,omitempty"`
 }
 
 // snapshotInstructionsBlocks measures, for provider, the block of every
@@ -247,10 +256,30 @@ func snapshotInstructionsBlocks(lockFile provisioning.LockFile, provider, dir st
 			if len(largest) > 3 {
 				largest = largest[:3]
 			}
-			out = append(out, instructionsBlockStatus{
+			st := instructionsBlockStatus{
 				Path: path, Bytes: size.Bytes, ApproxTokens: size.ApproxTokens(),
 				Threshold: provisioning.InstructionsBlockWarnBytes, Over: size.Over(), Largest: largest,
-			})
+				Regions: len(size.KBs),
+			}
+			byCurated := slices.Clone(size.KBs)
+			slices.SortStableFunc(byCurated, func(a, b provisioning.KBBlockSize) int { return b.CuratedBytes - a.CuratedBytes })
+			bySkills := slices.Clone(size.KBs)
+			slices.SortStableFunc(bySkills, func(a, b provisioning.KBBlockSize) int { return b.SkillsBytes - a.SkillsBytes })
+			for _, k := range byCurated {
+				if k.CuratedBytes > 0 {
+					st.Curated = append(st.Curated, k.KB)
+				}
+			}
+			for _, k := range bySkills {
+				if k.SkillsBytes > 0 {
+					st.Skilled = append(st.Skilled, k.KB)
+				}
+			}
+			for _, k := range size.KBs {
+				st.CuratedBytes += k.CuratedBytes
+				st.SkillsBytes += k.SkillsBytes
+			}
+			out = append(out, st)
 		}
 	}
 	return out
@@ -883,6 +912,11 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 		}
 		reasons = append(reasons, lineageDrift(cfg, p.Name, rels)...)
 		p.KBCounts = countBySource(lock)
+		p.LineageUnresolved = markProjected(p.LineageUnresolved, p.KBCounts)
+		for i := range p.Workspaces {
+			wl := lockFile.Workspaces[p.Workspaces[i].Path].Providers[p.Name]
+			p.Workspaces[i].LineageUnresolved = markProjected(p.Workspaces[i].LineageUnresolved, countBySource(wl))
+		}
 		p.Diverged = snapshotDiverged(append(provisioning.VerifyManaged(lock, configurator.Provider(p.Name), provisioning.LockBaseDir(lock, dir)), wsDiverged...))
 		p.Diverged = append(p.Diverged, snapshotStaleBridge(cfg, p.Name, dir, routedPath)...)
 		p.Diverged = append(p.Diverged, snapshotMissingMCP(cfg, p.Name, dir, routedPath, withRetainedKBs(s.KBs, cfg.HeldKBs))...)

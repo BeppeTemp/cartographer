@@ -18,6 +18,10 @@ type lineageUnresolvedStatus struct {
 	KB     string `json:"kb"`
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
+	// Projected is set when the KB not followed is a projected ancestor of the
+	// seed: this token cannot read it, yet its rules and the skills it marked
+	// `inherit: true` are installed here. Read from the lock, never stored.
+	Projected bool `json:"projected,omitempty"`
 }
 
 // lineageReasonText is the sentence for a reason of the server's closed set. One
@@ -39,6 +43,24 @@ func lineageReasonText(reason string) string {
 		return "the chain of relations is too deep"
 	}
 	return escapeControl(reason)
+}
+
+// projectedReasonText is the sentence for an unresolved relation whose target is
+// a projected ancestor (kb-inheritance): it is not bound as a KB here, and that
+// is the intended state, so nothing is to be fixed.
+const projectedReasonText = "it is a projected ancestor this token cannot read; its rules and the skills it marked `inherit: true` are installed here through the KBs that depend on it, nothing to fix"
+
+// markProjected sets Projected on each relation whose target has artifacts in
+// installed and whose reason is not_mounted (a lock's counts by source, `kb:<name>`).
+func markProjected(unresolved []lineageUnresolvedStatus, installed map[string]int) []lineageUnresolvedStatus {
+	if len(unresolved) == 0 || len(installed) == 0 {
+		return unresolved
+	}
+	out := slices.Clone(unresolved)
+	for i := range out {
+		out[i].Projected = out[i].Reason == "not_mounted" && installed["kb:"+out[i].Name] > 0
+	}
+	return out
 }
 
 // lineageReasonFix is the fix a reason implies; none says the KB exists.
@@ -66,6 +88,10 @@ func printLineageLines(lineage map[string][]string, unresolved []lineageUnresolv
 		fmt.Printf("    lineage: %s (from %s)\n", escapeControl(k), escapeControl(strings.Join(lineage[k], ", ")))
 	}
 	for _, u := range unresolved {
+		if u.Projected {
+			fmt.Printf("    relation %s -> %s not followed: %s\n", escapeControl(u.KB), escapeControl(u.Name), projectedReasonText)
+			continue
+		}
 		fmt.Printf("    relation %s -> %s not followed: %s\n", escapeControl(u.KB), escapeControl(u.Name), lineageReasonText(u.Reason))
 	}
 }

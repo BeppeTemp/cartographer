@@ -4,6 +4,8 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
 // InstructionsBlockWarnBytes is the size above which `status` and `sync` warn
@@ -16,6 +18,12 @@ const InstructionsBlockWarnBytes = 16 * 1024
 type KBBlockSize struct {
 	KB    string `json:"kb"`
 	Bytes int    `json:"bytes"`
+	// CuratedBytes is the part of the region that is the KB's curated
+	// instructions.md (`block: full` or `rules: locked`); SkillsBytes the
+	// "Skills: ..." line. The rest is the routing sentence and the maps. They
+	// say which remedy applies to an over-size block.
+	CuratedBytes int `json:"curated_bytes,omitempty"`
+	SkillsBytes  int `json:"skills_bytes,omitempty"`
 }
 
 // InstructionsBlockSize is what MeasureInstructionsBlock found in a steering
@@ -78,9 +86,30 @@ func MeasureInstructionsBlock(path string) InstructionsBlockSize {
 			rest = line[nl:]
 			continue
 		}
-		size.KBs = append(size.KBs, KBBlockSize{KB: name, Bytes: e + len(end)})
+		size.KBs = append(size.KBs, regionSize(name, line[:e+len(end)]))
 		rest = line[e+len(end):]
 	}
 	sort.SliceStable(size.KBs, func(a, b int) bool { return size.KBs[a].Bytes > size.KBs[b].Bytes })
 	return size
+}
+
+// regionSize measures one KB region and splits it into its curated text, its
+// skill list and the rest. The curated text starts at the scope sentence that
+// generateKBInstructions writes before it, so the skill list is looked for only
+// above that point.
+func regionSize(name, region string) KBBlockSize {
+	out := KBBlockSize{KB: name, Bytes: len(region)}
+	head := region
+	if i := strings.Index(region, "\n"+contract.ScopeSentencePrefix); i >= 0 {
+		out.CuratedBytes = len(region) - i
+		head = region[:i]
+	}
+	if i := strings.Index(head, "\nSkills: "); i >= 0 {
+		line := head[i+1:]
+		if nl := strings.IndexByte(line, '\n'); nl >= 0 {
+			line = line[:nl+1]
+		}
+		out.SkillsBytes = len(line)
+	}
+	return out
 }
