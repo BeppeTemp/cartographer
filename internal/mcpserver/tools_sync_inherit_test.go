@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -203,6 +204,55 @@ func TestSyncPullProjectionDiscloses(t *testing.T) {
 	_, gone := absent.pull(t, ctx, "kb-self")
 	if full != gone {
 		t.Fatalf("descent: full differs from kb-a absent:\n%s\n%s", full, gone)
+	}
+}
+
+// One projected ancestor reached through two carrier KBs (kb-self and kb-b)
+// is one artifact: the same content hash and signature, which is what the
+// client's "same ancestor from two carriers" check requires.
+func TestSyncPullProjectedAncestorIsCarrierIndependent(t *testing.T) {
+	t.Parallel()
+	f := projectedFixture(t)
+	commitFile(t, f.byName["kb-a"], "instructions.md", "<!-- cartographer: rules: locked -->\nAlways be kind.\n")
+	ctx := readsOnly("kb-self", "kb-b")
+	instr := func(carrier string) (string, string, string) {
+		p, text := f.pull(t, ctx, carrier)
+		for _, an := range p.Inheritance.Ancestors {
+			if an.Name != "kb-a" {
+				continue
+			}
+			for _, art := range an.Artifacts {
+				if art.Kind != "instructions" {
+					continue
+				}
+				if art.Signature == nil {
+					t.Fatalf("%s: unsigned", carrier)
+				}
+				var content string
+				for _, fl := range art.Files {
+					raw, err := base64.StdEncoding.DecodeString(fl.ContentB64)
+					if err != nil {
+						t.Fatal(err)
+					}
+					content += string(raw)
+				}
+				return art.ContentHash, art.Signature.Value, content
+			}
+		}
+		t.Fatalf("%s: no projected instructions of kb-a: %s", carrier, text)
+		return "", "", ""
+	}
+	h1, s1, c1 := instr("kb-self")
+	h2, s2, c2 := instr("kb-b")
+	if h1 != h2 || s1 != s2 {
+		t.Fatalf("kb-a's instructions differ by carrier:\n%s\n%s", c1, c2)
+	}
+	// The fixture's roots share one base name, which is what the server takes
+	// for a KB's name, so the text is pinned whole: the ancestor is named, a
+	// carrier never is.
+	const want = "KB is an ancestor KB: its rules and the skills it marks as inheritable reach you through the KBs that depend on it (kb_guide)."
+	if !strings.Contains(c1, want) || strings.Contains(c1, "ancestor of the") {
+		t.Errorf("the projected text names a carrier:\n%s", c1)
 	}
 }
 
