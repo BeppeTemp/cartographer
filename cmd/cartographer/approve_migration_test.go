@@ -379,3 +379,32 @@ func TestPreviewPreApprovalInstalls_SilentWhenTheMigrationWouldNotRun(t *testing
 		})
 	}
 }
+
+// #2706: an agent held for its providers: block says why in sync, as status
+// does, and names the command, in the real run and in the dry run alike.
+func TestSyncSaysWhyAnAgentWithProvidersWaits(t *testing.T) {
+	content := []byte("---\nname: scout\ndescription: d\nproviders:\n  claude:\n    model: x\n---\nbody\n")
+	files := []contract.ArtifactFile{{Path: "scout.md", Content: content}}
+	agent := contract.Artifact{Kind: "agent", Name: "scout", Source: "kb:one", ContentHash: provisioning.ContentHashFiles(files), Files: files}
+	for _, dry := range []bool{false, true} {
+		srv := prefixAwareMCPServer(t, map[string]string{"one": ""}, "sync_pull", func(kb string) string {
+			return pulledHookPayload(t, kb, agent)
+		})
+		dir := t.TempDir()
+		cfg := &clientconfig.Config{ServerURL: srv.URL + "/mcp", ServerName: "cartographer", Agents: []string{"claude"}, KnownKBs: []string{"one"}}
+		if err := clientconfig.Save(dir, cfg); err != nil {
+			t.Fatal(err)
+		}
+		out := withStdout(t, func() {
+			if _, err := runSync(dir, cfg, syncOptions{DryRun: dry}); err != nil {
+				t.Fatalf("sync (dry=%v): %v", dry, err)
+			}
+		})
+		srv.Close()
+		for _, want := range []string{"needs_approval: agent/scout", "held for approval: " + provisioning.ProvidersReason, "review and approve: cartographer approve agent scout --kb one"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("dry=%v: missing %q:\n%s", dry, want, out)
+			}
+		}
+	}
+}

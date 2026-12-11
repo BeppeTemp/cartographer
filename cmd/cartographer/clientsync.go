@@ -1849,6 +1849,16 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 			// (D906, D1141): the rest of what a KB ships is installed.
 			needsMCPApproval = true
 			fmt.Fprintf(wr, "[%s] needs_approval: %s/%s [%s]\n", p, escapeControl(na.Kind), escapeControl(na.Name), escapeControl(na.Source))
+			// An agent held for what it declares (a providers: block) says why,
+			// as status does, and the command that releases it (#2706).
+			if reason := heldAgentReason(na); reason != "" {
+				fmt.Fprintf(wr, "[%s]   held for approval: %s\n", p, escapeControl(reason))
+				cmd := approveHint(na.Kind, na.Name, strings.TrimPrefix(na.Source, "kb:"))
+				if cmd == "" {
+					cmd = noApproveCommand
+				}
+				fmt.Fprintf(wr, "[%s]   review and approve: %s\n", p, cmd)
+			}
 		}
 		// An approved artifact whose placeholders resolve elsewhere than they did
 		// at approval: what is installed stays, and the new approval says yes.
