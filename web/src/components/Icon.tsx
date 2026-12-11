@@ -13,6 +13,7 @@ export type IconName =
   | "artifacts"
   | "key"
   | "paths"
+  | "extension"
   | "maps"
   | "sources"
   | "services"
@@ -60,6 +61,8 @@ const PATHS: Record<IconName, string> = {
   key: "M10.5 12.5a4 4 0 1 1 1.5-1.5 M11 12l8.5 8.5 M16 17l2-2 M13.5 14.5l1.5-1.5",
   // Two links of a chain: a name tied to a place on this machine.
   paths: "M10 14a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1 1 M14 10a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1-1",
+  // A puzzle piece: what a plugin adds to the Atlas.
+  extension: "M4.5 8h4V6.5a1.8 1.8 0 1 1 3.6 0V8H16v4h1.5a1.8 1.8 0 1 1 0 3.6H16V20H4.5z",
   // Folders side by side: the Maps and their contracts.
   maps: "M3.5 7.5h6l2 2h9v9h-17z M3.5 7.5v-2h6l2 2",
   // A page with lines and a corner folded: a source document.

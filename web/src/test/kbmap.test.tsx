@@ -100,7 +100,7 @@ describe("KBMap", () => {
     // Each card says how its week went once the KB's lint and changes answer.
     await waitFor(() => expect(root).toHaveTextContent("5 changes / 7d"));
     expect(root).toHaveTextContent("2 findings");
-    await waitFor(() => expect(child).toHaveTextContent("0 changes / 7d"));
+    await waitFor(() => expect(child).toHaveTextContent("no changes"));
     expect(child).not.toHaveTextContent("finding");
 
     // Opening a KB leaves the map for that KB's atlas: the state of the map is not kept.
@@ -108,6 +108,16 @@ describe("KBMap", () => {
     expect(window.location.search).toContain("kb=kb-a");
     expect(window.location.search).not.toContain("panel=");
     await waitFor(() => expect(screen.queryByRole("list", { name: "Hierarchy of core-kb" })).toBeNull());
+  });
+
+  it("sizes a hierarchy by its leaves and says a quiet week in words", async () => {
+    open("?kb=core-kb&panel=kbmap");
+    stub(map, true, { "core-kb": { findings: 0, changes: 0 }, "kb-a": { findings: 0, changes: 0 } });
+    render(<App />);
+    const tree = await screen.findByRole("list", { name: "Hierarchy of core-kb" });
+    // One chain of two KBs: one leaf, which the CSS divides the panel's width by.
+    expect(tree.style.getPropertyValue("--kbmap-leaves")).toBe("1");
+    await waitFor(() => expect(tree).toHaveTextContent("no changes"));
   });
 
   it("reserves the pulse rows before the answers, labels the bar, and scales only once all settled", async () => {

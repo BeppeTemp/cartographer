@@ -4465,7 +4465,6 @@ code.mapcontract__label {
 
 /* --- Plugin extensions (D1938): a rail group and four fixed renderers --- */
 
-.rail__ext,
 .rail__ext-list,
 .ext-kv,
 .ext-list,
@@ -4478,12 +4477,16 @@ code.mapcontract__label {
   font-size: var(--text-sm);
 }
 
-.rail__ext .rail__title {
-  margin: var(--space-2) 0 0;
-  padding-inline: var(--space-3);
+/* The plugins' section: after the core panels (their rule is its separator above),
+   headed like MAPS and JOURNALS, with a rule of its own below. Collapsed: no heading, the rules stay. */
+.rail__ext {
+  display: block;
+  padding: var(--space-3) 0;
+  border-block-end: 1px solid var(--border-subtle);
 }
 
 .rail--collapsed .rail__ext .rail__title { display: none; }
+.rail--collapsed .rail__ext { padding-block-start: var(--space-3); }
 a.rail__panel { text-decoration: none; }
 
 .ext-table {
@@ -5002,11 +5005,25 @@ a.rail__panel { text-decoration: none; }
   align-items: stretch;
 }
 
+/* The KB map takes the whole main area, not the reading column. */
+.page.kbmap {
+  padding-inline: var(--page-gutter);
+}
+
+/*
+ * A hierarchy is a size container: its ideal width is one full card per leaf, it
+ * shrinks to the row, its cards shrink with it (128px at least), and a tree that
+ * still does not fit scrolls inside its own panel. `safe center` never clips the left.
+ */
 .kbmap__forest > .kbmap__tree {
-  flex: 1 1 auto;
+  flex: var(--kbmap-leaves, 1) 1 calc(var(--kbmap-leaves, 1) * 228px + 2 * var(--space-4));
+  min-width: 0;
+  max-width: 100%;
+  container-type: inline-size;
   display: flex;
-  justify-content: center;
+  justify-content: safe center;
   align-items: flex-start;
+  overflow-x: auto;
 }
 
 .kbmap__tree,
@@ -5028,6 +5045,8 @@ a.rail__panel { text-decoration: none; }
   display: flex;
   padding-top: var(--space-6);
   position: relative;
+  /* Cancels the parent's inline padding, so the gutters of nested levels do not add up and the width is one slot per leaf. */
+  margin-inline: calc(-1 * var(--space-1));
 }
 
 /* Connectors: a vertical from the parent, a horizontal across the children, a vertical into each child. */
@@ -5045,12 +5064,15 @@ a.rail__panel { text-decoration: none; }
   flex-direction: column;
   align-items: center;
   position: relative;
-  padding-inline: var(--space-2);
+  padding-inline: var(--space-1);
 }
 
 /* Every card in a tree has the same width, so a parent does not stretch over its children. */
 .kbmap__node > .kbmap__card {
-  width: 220px;
+  /* A tree card is as tall as its rows: the fixed height is the grid's, which reserves a late row's room. */
+  height: auto;
+  width: clamp(128px, calc(100cqw / var(--kbmap-leaves, 1) - 2 * var(--space-1) - 1px), 220px);
+  min-width: 0;
 }
 
 .kbmap__children > .kbmap__node::before {
@@ -5213,6 +5235,8 @@ a.rail__panel { text-decoration: none; }
   white-space: nowrap;
   font-weight: 600;
   font-size: var(--text-base);
+  /* One line height whatever the size (a root's name is larger): every card is the same height. */
+  line-height: 1.5rem;
 }
 
 .kbmap__meta {

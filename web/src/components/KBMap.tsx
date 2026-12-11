@@ -17,21 +17,21 @@ interface Props {
   onUnavailable?(): void;
 }
 
-const weekText = (n?: number) => (n === undefined ? "–" : `${n} ${n === 1 ? "change" : "changes"} / 7d`);
-const weekTitle = (n?: number) => (n === undefined ? "Page changes of the last 7 days: not available" : `${n} page ${n === 1 ? "change" : "changes"} in the last 7 days`);
+const weekText = (n?: number) => (n === undefined ? "–" : n === 0 ? "no changes" : `${n} ${n === 1 ? "change" : "changes"} / 7d`);
+const weekTitle = (n?: number) => (n === undefined ? "Page changes of the last 7 days: not available" : (n === 0 ? "No page changes in the last 7 days" : `${n} page ${n === 1 ? "change" : "changes"} in the last 7 days`));
 
 /** The 7-day activity bar and its caption: always drawn, a placeholder until every KB has answered. */
 function KBBar({ changes, answered, share, max }: { changes?: number; answered: boolean; share(n?: number): number; max: number }) {
   const known = answered && changes !== undefined;
   const label = known
-    ? `${changes} page ${changes === 1 ? "change" : "changes"} in 7 days; log scale against the busiest KB (${max})`
+    ? `${changes === 0 ? "no" : changes} page ${changes === 1 ? "change" : "changes"} in 7 days; log scale against the busiest KB (${max})`
     : answered
       ? "7-day activity not available"
       : "7-day activity loading";
   return (
     <span className="kbmap__activity">
       <span className="kbmap__bar" role="img" aria-label={label} title={label} data-state={known ? "ready" : answered ? "failed" : "loading"}>
-        {known ? <span style={{ width: `${share(changes)}%` }} /> : !answered ? <span className="skeleton kbmap__bar-skeleton" /> : null}
+        {known ? (changes ?? 0) > 0 && <span style={{ width: `${share(changes)}%` }} /> : !answered ? <span className="skeleton kbmap__bar-skeleton" /> : null}
       </span>
       <span className="kbmap__caption" aria-hidden="true">7-day activity</span>
     </span>
@@ -231,6 +231,11 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
     );
   };
 
+  // Leaves of a hierarchy: the widest level never has more nodes, so they size the cards.
+  const leavesOf = (name: string): number => {
+    const kids = childrenOf.get(name) ?? [];
+    return kids.length === 0 ? 1 : kids.reduce((sum, k) => sum + leavesOf(k), 0);
+  };
   const tree = (name: string, depth: number): ReactElement => {
     const kids = childrenOf.get(name) ?? [];
     return (
@@ -242,7 +247,7 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
   };
 
   return (
-    <Page label="KB map">
+    <Page label="KB map" className="kbmap">
       <PageHeader
         eyebrow="KB map"
         title={`${map.nodes.length} Knowledge Bases`}
@@ -256,7 +261,7 @@ export function KBMap({ initial, onOpenKB, onLoaded, onUnavailable }: Props) {
                 key={root}
                 className="kbmap__tree"
                 aria-label={`Hierarchy of ${root}`}
-                style={{ "--kbmap-hue": `var(--hue-${family.get(root)})` } as CSSProperties}
+                style={{ "--kbmap-hue": `var(--hue-${family.get(root)})`, "--kbmap-leaves": leavesOf(root) } as CSSProperties}
               >
                 {tree(root, 0)}
               </ul>
