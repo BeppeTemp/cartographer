@@ -195,3 +195,24 @@ func TestDescendantsCappedLikeTheLintWalk(t *testing.T) {
 		t.Fatalf("len = %d, want %d", len(got), relationNodeCap)
 	}
 }
+
+// #2754: a contained KB that cannot be read is left out, with nothing under it;
+// its healthy siblings and theirs stay.
+func TestDescendantsSkipsAChildThatCannotBeRead(t *testing.T) {
+	t.Parallel()
+	f := newFleet()
+	f.add("top", con(t, "top", "good", "bad"))
+	f.add("good", con(t, "good", "leaf"))
+	f.add("leaf", con(t, "leaf"))
+	f.add("bad", con(t, "bad", "under"))
+	f.add("under", con(t, "under"))
+	bad := f.byName["bad"].Root
+	if err := os.Rename(filepath.Join(bad, ".git"), filepath.Join(bad, ".git-away")); err != nil {
+		t.Fatal(err)
+	}
+	got := descSummary(descendantsOf(t, f.mount(nil), f.byName["top"], nil, nil))
+	want := [][2]any{{"good", 1}, {"leaf", 2}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+}

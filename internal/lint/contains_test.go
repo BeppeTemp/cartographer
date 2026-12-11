@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -86,5 +87,27 @@ func TestContainsCycleNeverBlocksAWrite(t *testing.T) {
 	}
 	if s.OnWrite || s.AvoidableAtWrite || len(s.FixKinds) > 0 || s.Level != LevelKB || s.Category != CategoryKB || !s.Panel {
 		t.Errorf("%+v must be a KB-level panel check no write gate or repair sees", s)
+	}
+}
+
+// #2754: the too_deep text says what to do, and an unreadable item says so.
+func TestContainsTooDeepNamesARemedy(t *testing.T) {
+	t.Parallel()
+	const n = 70
+	nodes := map[string]*kb.KB{}
+	names := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		name := fmt.Sprintf("c%02d-kb", i)
+		names = append(names, name)
+		if i+1 < n {
+			nodes[name] = containsNode(t, name, fmt.Sprintf("c%02d-kb", i+1))
+		} else {
+			nodes[name] = containsNode(t, name)
+		}
+	}
+	mountAll(nodes, names, nil)
+	fs, err := ContainsFindings(nodes[names[0]])
+	if err != nil || len(fs) != 1 || !strings.Contains(fs[0].Message, "shorten the chain or split the tree") {
+		t.Fatalf("%+v, %v", fs, err)
 	}
 }

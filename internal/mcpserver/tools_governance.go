@@ -1007,13 +1007,11 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 			// The KBs this one depends on and those that depend on it, for a caller
 			// who reads it whole. Built per call, outside every cache above.
 			if WholeVisible(ctx, k, false) {
-				if rel, any, rerr := relationsStatusFor(ctx, k); rerr != nil {
+				if rel, rerr := relationsStatusFor(ctx, k); rerr != nil {
 					result["relations_unavailable"] = true
 					result["relations_unavailable_reason"] = relationsReasonFor(rerr)
 				} else {
-					if any {
-						result["relations"] = rel
-					}
+					result["relations"] = rel
 					// A sibling that could not be inspected leaves the lists possibly
 					// short: say so with a count, never a name (D2743).
 					if rel.Skipped > 0 {

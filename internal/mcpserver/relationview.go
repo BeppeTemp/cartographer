@@ -62,6 +62,9 @@ func containsViewFor(ctx context.Context, k *kb.KB) (kb.ContainsView, error) {
 	return kb.ResolveContains(kb.RelationEnv{
 		Mounts:   k.Mounts(),
 		Readable: func(n string) bool { return kbRosterVisible(ctx, n) },
+		// A target the caller reads only in part is a leaf: its origin is not
+		// read, so it never yields read_failed, remote_mismatch or no_remote.
+		Expand: wholeIn(ctx, k),
 	}, k)
 }
 
@@ -233,25 +236,25 @@ type statusRelations struct {
 }
 
 // relationsStatusFor builds kb_status's `relations` for a caller who reads k
-// whole. The bool is false for a KB with no declared relation and no
-// dependent: the handler then emits nothing. An error is returned, never an
-// empty value.
-func relationsStatusFor(ctx context.Context, k *kb.KB) (statusRelations, bool, error) {
+// whole. The value is always emitted, empty arrays for a KB with nothing to
+// show, so a skipped sibling never makes the key absent (#2754). An error is
+// returned, never an empty value.
+func relationsStatusFor(ctx context.Context, k *kb.KB) (statusRelations, error) {
 	v, err := relationViewFor(ctx, k)
 	if err != nil {
-		return statusRelations{}, false, err
+		return statusRelations{}, err
 	}
 	deps, skippedDeps, err := dependentsFor(ctx, k)
 	if err != nil {
-		return statusRelations{}, false, err
+		return statusRelations{}, err
 	}
 	cv, err := containsViewFor(ctx, k)
 	if err != nil {
-		return statusRelations{}, false, err
+		return statusRelations{}, err
 	}
 	parents, skippedParents, err := containedByFor(ctx, k)
 	if err != nil {
-		return statusRelations{}, false, err
+		return statusRelations{}, err
 	}
 	skipped := distinctCount(skippedDeps, skippedParents)
 	out := statusRelations{
@@ -267,7 +270,7 @@ func relationsStatusFor(ctx context.Context, k *kb.KB) (statusRelations, bool, e
 		Dependents: deps,
 		Skipped:    skipped,
 	}
-	return out, len(v.Declared) > 0 || len(deps) > 0 || len(cv.Declared) > 0 || len(parents) > 0, nil
+	return out, nil
 }
 
 // distinctCount is the number of distinct names across the lists: a sibling

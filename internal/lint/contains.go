@@ -35,8 +35,13 @@ func ContainsFindings(k *kb.KB) ([]Finding, error) {
 		switch u.Reason {
 		case kb.RelationTooDeep:
 			out = append(out, newFinding("kb_contains_unresolved", Finding{Path: kb.SettingsFile,
-				Message:  fmt.Sprintf("contains %q leads to a chain of contained KBs too long to follow", u.Name),
+				Message:  fmt.Sprintf("contains %q leads to a chain of contained KBs too long to follow: shorten the chain or split the tree", u.Name),
 				OtherKBs: viaOr(u, current(u.Name))}))
+			continue
+		case kb.RelationReadFailed:
+			out = append(out, newFinding("kb_contains_unresolved", Finding{Path: kb.SettingsFile,
+				Message:  fmt.Sprintf("contains %q could not be read (its clone is damaged or unreadable): the rest of `contains` still resolves", u.Name),
+				OtherKBs: []string{current(u.Name)}}))
 			continue
 		case kb.RelationRemoteMismatch, kb.RelationNoRemote:
 			// Read the same as depends_on's: a caller learns only that no mounted KB matches.

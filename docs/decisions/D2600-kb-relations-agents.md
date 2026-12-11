@@ -1,5 +1,6 @@
 ---
 topic: control-plane
+amended_by: D2757
 ---
 
 # D2600 — kb_status tells an agent which KBs a KB depends on and which depend on it

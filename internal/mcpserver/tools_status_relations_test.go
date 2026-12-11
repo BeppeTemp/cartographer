@@ -56,12 +56,14 @@ func TestKBStatusRelations(t *testing.T) {
 }
 
 // AC-kb-relations-agents-2
-func TestKBStatusRelationsAbsentWhenNone(t *testing.T) {
+func TestKBStatusRelationsEmptyWhenNone(t *testing.T) {
 	t.Parallel()
 	f := newRelFixture(t, []string{"lone-kb", "other-kb"}, nil)
 	body, text := f.statusOf(t, adminCtx, "lone-kb")
-	if _, ok := body["relations"]; ok {
-		t.Errorf("relations present: %s", text)
+	// #2754: present with empty arrays, never an absent key.
+	want := `{"depends_on":{"resolved":[],"unresolved":[]},"dependents":[],"contains":{"resolved":[],"unresolved":[]},"contained_by":[]}`
+	if string(body["relations"]) != want {
+		t.Errorf("relations = %s", body["relations"])
 	}
 	if _, ok := body["relations_unavailable"]; ok {
 		t.Errorf("relations_unavailable present: %s", text)
@@ -324,12 +326,9 @@ func TestKBStatusRelationsContains(t *testing.T) {
 	}}})
 	alone := newRelFixture(t, []string{"child-kb"}, nil)
 	x, _ := f.statusOf(t, own, "child-kb")
-	if _, ok := x["relations"]; ok {
-		t.Errorf("child-kb told of a parent it cannot read: %s", x["relations"])
-	}
 	y, _ := alone.statusOf(t, own, "child-kb")
-	if _, ok := y["relations"]; ok {
-		t.Errorf("lone child has relations")
+	if string(x["relations"]) != string(y["relations"]) {
+		t.Errorf("child-kb told of a parent it cannot read: %s, alone: %s", x["relations"], y["relations"])
 	}
 	// A child with a relation of its own and a parent the caller may not read:
 	// the answer is the one of a server where that parent is not mounted.
@@ -369,8 +368,8 @@ func TestRelationsFromContainsAlone(t *testing.T) {
 		t.Error("contains alone: relations missing")
 	}
 	body, _ = none.statusOf(t, adminCtx, "child-kb")
-	if _, ok := body["relations"]; ok {
-		t.Error("no relation of any kind: relations present")
+	if r := relationsOf(t, body); len(r.ContainedBy) != 0 || len(r.Dependents) != 0 {
+		t.Error("no relation of any kind: relations not empty")
 	}
 	writer := withRoutedSet(principal(auth.Permission{KB: "group-kb", Write: true}, auth.Permission{KB: "child-kb", Write: true}), names)
 	if g := renderKBGuide(writer, f.byName["child-kb"], nil, feedback.Mode("")); !strings.Contains(g, marker) {
@@ -498,5 +497,53 @@ func TestReverseEdgesSkippedAreDistinctAcrossScans(t *testing.T) {
 	_, s3, _ := reverseEdgesFor(adminCtx, k, failing("b-kb"))
 	if got := distinctCount(s2, s3); got != 2 {
 		t.Errorf("different siblings per scan = %d, want 2 (max would say 1)", got)
+	}
+}
+
+// #2754: a contained KB that cannot be read leaves the healthy sibling's
+// kb_status whole: `relations` is present, its parent still lists it in
+// contained_by, and the parent's own contains says read_failed for the other.
+func TestKBStatusRelationsUnreadableSiblingChildKeepsHealthyOnes(t *testing.T) {
+	t.Parallel()
+	f := newRelFixture(t, []string{"root-kb", "kb-h", "kb-x"}, nil)
+	f.declareContains(t, "root-kb", "kb-h", "kb-x")
+	if err := os.RemoveAll(filepath.Join(f.byName["kb-x"].Root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	body, text := f.statusOf(t, adminCtx, "kb-h")
+	if _, ok := body["relations"]; !ok {
+		t.Fatalf("relations absent: %s", text)
+	}
+	r := relationsOf(t, body)
+	if len(r.ContainedBy) != 1 || r.ContainedBy[0] != "root-kb" {
+		t.Errorf("contained_by = %v: %s", r.ContainedBy, text)
+	}
+	if strings.Contains(text, "kb-x") {
+		t.Errorf("the skipped KB is named: %s", text)
+	}
+	pb, ptext := f.statusOf(t, adminCtx, "root-kb")
+	pr := relationsOf(t, pb)
+	if len(pr.Contains.Resolved) != 1 || pr.Contains.Resolved[0] != "kb-h" ||
+		len(pr.Contains.Unresolved) != 1 || pr.Contains.Unresolved[0].Reason != "read_failed" {
+		t.Errorf("parent contains = %s", ptext)
+	}
+}
+
+// A contained KB the caller reads only in part is not compared by origin: even
+// with an unreadable clone it is a resolved leaf, never read_failed.
+func TestKBStatusRelationsContainsPartialChildIsNotCompared(t *testing.T) {
+	t.Parallel()
+	f := newRelFixture(t, []string{"group-kb", "child-kb"}, nil)
+	f.declareContains(t, "group-kb", "child-kb")
+	if err := os.RemoveAll(filepath.Join(f.byName["child-kb"].Root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	ctx := auth.ContextWithPrincipal(context.Background(), auth.Principal{ID: "u", Policy: auth.Policy{Permissions: []auth.Permission{
+		{KB: "group-kb"}, {KB: "child-kb", Maps: []string{"ops"}},
+	}}})
+	body, text := f.statusOf(t, ctx, "group-kb")
+	r := relationsOf(t, body)
+	if len(r.Contains.Resolved) != 1 || r.Contains.Resolved[0] != "child-kb" || len(r.Contains.Unresolved) != 0 {
+		t.Errorf("contains = %s", text)
 	}
 }

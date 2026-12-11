@@ -134,8 +134,13 @@ func TestResolveContainsGitFailureIsAnError(t *testing.T) {
 	if err := os.Rename(filepath.Join(f.byName["b"].Root, ".git"), filepath.Join(f.byName["b"].Root, ".git-away")); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := ResolveContains(RelationEnv{Mounts: m}, f.byName["parent"]); err == nil {
-		t.Fatalf("a target's origin failure gave a view: %+v", v)
+	// ... is isolated: the item is unresolved with read_failed, no error (#2754).
+	v, err := ResolveContains(RelationEnv{Mounts: m}, f.byName["parent"])
+	if err != nil {
+		t.Fatalf("a target's origin failure failed the parent: %v", err)
+	}
+	if got := containsReasons(v); got["b"] != RelationReadFailed || len(v.Resolved) != 0 {
+		t.Fatalf("view = %+v", v)
 	}
 	// The parent's own settings.
 	g := newFleet()
@@ -253,5 +258,41 @@ func TestContainsReachReportsUnresolvedAndCap(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Reason != RelationTooDeep || len(got[0].Via) != relationNodeCap {
 		t.Fatalf("cap: %+v", got)
+	}
+}
+
+// #2754: one unreadable child leaves the healthy sibling resolved, in the
+// resolver, the lint walk and the descendants.
+func TestContainsOneUnreadableItemIsIsolated(t *testing.T) {
+	t.Parallel()
+	f := newFleet()
+	f.add("parent", conKB(t, "parent", [][2]string{{"good", "good"}, {"bad", "bad"}}))
+	f.add("good", conKB(t, "good", nil))
+	f.add("bad", conKB(t, "bad", nil))
+	m := f.mount(nil)
+	if err := os.Rename(filepath.Join(f.byName["bad"].Root, ".git"), filepath.Join(f.byName["bad"].Root, ".git-away")); err != nil {
+		t.Fatal(err)
+	}
+	env := RelationEnv{Mounts: m}
+	v, err := ResolveContains(env, f.byName["parent"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(v.Resolved, []string{"good"}) || containsReasons(v)["bad"] != RelationReadFailed {
+		t.Fatalf("view = %+v", v)
+	}
+	out, _, err := ContainsReach(env, f.byName["parent"])
+	if err != nil {
+		t.Fatalf("lint walk: %v", err)
+	}
+	if len(out) != 1 || out[0].Name != "bad" || out[0].Reason != RelationReadFailed {
+		t.Fatalf("reach = %+v", out)
+	}
+	d, err := Descendants(DescendantEnv{RelationEnv: env}, f.byName["parent"])
+	if err != nil {
+		t.Fatalf("descendants: %v", err)
+	}
+	if got := descSummary(d); !reflect.DeepEqual(got, [][2]any{{"good", 1}}) {
+		t.Fatalf("descendants = %v", got)
 	}
 }
