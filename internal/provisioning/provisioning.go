@@ -3594,9 +3594,15 @@ func artifactAuthorized(a contract.Artifact, opts ApplyOptions) bool {
 // heldArtifact is what NeedsApproval reports for a: the artifact the operator
 // approves. For a skill derived from an agent that is the agent, so the command
 // sync prints (`approve agent <name>`) finds it in the server's manifest.
+//
+// An agent keeps its Files (json:"-", never written): sync reads them to say
+// why it waits (#2706), so do not restore `o.Files = nil` for it.
 func heldArtifact(a contract.Artifact) contract.Artifact {
 	o, _ := a.Origin()
-	o.Files = nil
+	if o.Kind != "agent" {
+		// An agent keeps its files: sync reads them to say why it waits (#2706).
+		o.Files = nil
+	}
 	return o
 }
 
