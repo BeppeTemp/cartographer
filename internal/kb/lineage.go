@@ -41,6 +41,9 @@ func Lineage(env RelationEnv, self *KB) ([]Ancestor, error) {
 	}
 	// edgesOf lists the resolved targets of node that stay in the closure.
 	edgesOf := func(node *KB) ([]relationEdge, error) {
+		if node != self && env.Expand != nil && !env.Expand(node.MountName()) {
+			return nil, nil // a leaf: its settings.yaml is not the caller's to read
+		}
 		rels, err := node.Relations()
 		if err != nil {
 			return nil, err

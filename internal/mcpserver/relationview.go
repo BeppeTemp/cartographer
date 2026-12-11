@@ -16,16 +16,41 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
+// wholeIn is the Expand of every resolution that reads a KB's settings.yaml
+// (depends_on, lineage, inheritance): the relations of a KB are read only when
+// the caller reads it whole (WholeVisible), because settings.yaml is a
+// whole-KB file. A KB the caller reads in part stays in the view as a name it
+// already knows (the declaration that reaches it is the caller's own) and is a
+// leaf: what it depends on is never read. n is a current mount name.
+func wholeIn(ctx context.Context, k *kb.KB) func(string) bool {
+	return func(n string) bool {
+		m := k.Mounts()
+		if m == nil {
+			return false
+		}
+		t, ok := m.Lookup(n)
+		return ok && WholeVisible(ctx, t, false)
+	}
+}
+
 // relationViewFor is the one function every surface calls to show a KB's
 // dependencies to a caller. A target the caller may not read at all
 // (kbRosterVisible, D1096: any read grant) answers exactly like one that is not
-// mounted, so the view cannot be used to probe for a KB. It is not
+// mounted, so the view cannot be used to probe for a KB; one it reads only in
+// part is a leaf (wholeIn), so the view cannot be used to read its
+// settings.yaml. It is not
 // uiKBVisible, which decides whether a KB row is listed, not whether a name may
 // be spoken. An error is returned, never an empty view.
 func relationViewFor(ctx context.Context, k *kb.KB) (kb.RelationView, error) {
+	if !WholeVisible(ctx, k, false) {
+		// k's own settings.yaml is a whole-KB file too: a partial reader of k
+		// gets the view of a KB that declares nothing.
+		return kb.RelationView{Declared: []kb.Relation{}, Resolved: []string{}, Closure: []string{}, Unresolved: []kb.RelationUnresolved{}}, nil
+	}
 	return kb.ResolveRelations(kb.RelationEnv{
 		Mounts:   k.Mounts(),
 		Readable: func(n string) bool { return kbRosterVisible(ctx, n) },
+		Expand:   wholeIn(ctx, k),
 	}, k)
 }
 

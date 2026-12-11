@@ -65,6 +65,7 @@ func ancestorsReach(ctx requestContext, k *kb.KB) reachCandidates {
 	ancestors, err := kb.Lineage(kb.RelationEnv{
 		Mounts:   k.Mounts(),
 		Readable: func(n string) bool { return kbRosterVisible(ctx, n) },
+		Expand:   wholeIn(ctx, k),
 	}, k)
 	if err != nil {
 		// The cause stays in the log, as for the other readers of relations.
