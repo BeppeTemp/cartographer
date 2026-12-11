@@ -3181,6 +3181,16 @@ func OldestUnpushedAt(dir, remote, branch string) (at time.Time, ok bool, err er
 	return time.Unix(sec, 0).UTC(), true, nil
 }
 
+// SubjectsTouching lists the subjects of the commits in <from>..<to> that
+// touch path, newest first. A commit that does not touch it is not listed.
+func SubjectsTouching(dir, from, to, path string) ([]string, error) {
+	out, err := runGit(dir, "log", "--format=%s", from+".."+to, "--", path)
+	if err != nil {
+		return nil, fmt.Errorf("git log %s..%s: %w: %s", from, to, err, out)
+	}
+	return strings.Split(strings.TrimSpace(out), "\n"), nil
+}
+
 // Quarantine is a throwaway object directory layered over the repository's own
 // (GIT_OBJECT_DIRECTORY plus an alternate pointing at the real one): git reads
 // everything the repository holds but writes its new objects into the

@@ -348,7 +348,12 @@ A git merge conflict is recorded in the conflict registry: a rebase conflict is 
   `instructions.md`, `settings.yaml`, `paths.yaml`) is registered with
   `kind: artifact` and its path as `concept_id`, whether or not a concept also
   conflicted, with `ours` or `theirs` (D1563). The write's error names the files
-  and never promises a tool for something that was not registered.
+  and never promises a tool for something that was not registered. The one
+  automatic exception is `settings.yaml` when every unpushed commit touching it
+  is the server's own realign commit (subject `settings: realign settings.yaml`):
+  the pull takes the remote's file, realigns it again on top and no conflict is
+  registered (`D2732`); a hand edit keeps the conflict,
+  whose refusal then says `theirs` keeps the remote file.
 
 No message hands the agent a git command. For conflicting concept files the
 server records local/remote SHAs in

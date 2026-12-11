@@ -76,6 +76,17 @@ func TestConflictMessage_NeverPromisesAToolForNothing(t *testing.T) {
 	}
 }
 
+// #2728: the refusal for settings.yaml names the one safe answer.
+func TestConflictMessage_SettingsNamesTheirs(t *testing.T) {
+	t.Parallel()
+	if m := conflictMessage(0, nil, []string{"settings.yaml"}); !strings.Contains(m, "theirs keeps the remote file and the server realigns it") {
+		t.Fatalf("message = %q", m)
+	}
+	if m := conflictMessage(0, nil, []string{"skills/x/SKILL.md"}); strings.Contains(m, "realigns") {
+		t.Fatalf("message = %q", m)
+	}
+}
+
 // An artifact conflict is never offered edit, which it refuses too.
 func TestReservedStrategyError_ArtifactHintOmitsEdit(t *testing.T) {
 	t.Parallel()

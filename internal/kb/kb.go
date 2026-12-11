@@ -21,6 +21,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/okf"
+	"github.com/BeppeTemp/cartographer/internal/settingschema"
 )
 
 // Policy is the per-KB settings the server resolves from the config and the
@@ -164,9 +165,16 @@ type KB struct {
 	// file changed. It stores a new Policy snapshot (D775), so it may run
 	// at any time.
 	SettingsReload func(*KB)
-	settingsMu     sync.RWMutex
-	settingsInfo   SettingsInfo
-	settingsStamp  string
+	// SettingsRealign and SettingsRealignReason are the realignment serve ran
+	// at start (RealignSettings). A pull that finds an unpushed realign
+	// commit in conflict with a remote edit of settings.yaml takes the remote
+	// file and runs it again on top (#2728). Nil: no realign, the conflict is
+	// registered as for any artifact.
+	SettingsRealign       func([]byte) ([]byte, settingschema.Report, error)
+	SettingsRealignReason string
+	settingsMu            sync.RWMutex
+	settingsInfo          SettingsInfo
+	settingsStamp         string
 
 	// relMemo is the memory of Relations and NormalizedOrigin.
 	relMemo relationsMemo

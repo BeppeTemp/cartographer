@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,5 +210,72 @@ func TestRealignSettingsDoesNotPushToTheDefaultBranchBeforeResolvingIt(t *testin
 	}
 	if got := gitHere(t, bare, "rev-parse", branch); got != pushed {
 		t.Errorf("the realignment commit reached %s, but settings.yaml sends writes to dev", branch)
+	}
+}
+
+// #2728: an unpushed realign commit that conflicts with a remote edit of
+// settings.yaml is replaced by the remote's file, and the realign runs again.
+func TestSyncIn_UnpushedRealignRebasesOntoARemoteSettingsEdit(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	base := "usage_stale_days: 30\ngit_profile: local\n"
+	k, other, branch := reservedSyncKB(t, true, map[string]string{SettingsFile: base})
+	k.SettingsRealign, k.SettingsRealignReason = realignBytes, "test run"
+	realignUnpushed(t, k)
+	colleaguePush(t, other, branch, map[string]string{SettingsFile: base + "contains:\n  - kb-a\n"})
+
+	if _, err := k.SyncIn(); err != nil {
+		t.Fatalf("SyncIn: %v", err)
+	}
+	got := readRel(t, k.Root, SettingsFile)
+	if !strings.Contains(got, "contains:") || strings.Contains(got, "git_profile:") {
+		t.Fatalf("settings.yaml after the pull:\n%s", got)
+	}
+	if cs, _ := k.ListConflicts(); len(cs) != 0 {
+		t.Fatalf("registry = %+v, want empty", cs)
+	}
+	if subject := tgit(t, k.Root, "log", "-1", "--format=%s"); subject != settingsRealignSubject {
+		t.Fatalf("HEAD subject = %q, want a fresh realign", subject)
+	}
+	if err := k.SyncOut(); err != nil {
+		t.Fatalf("SyncOut: %v", err)
+	}
+}
+
+// A hand edit of settings.yaml among the unpushed commits keeps the conflict.
+func TestSyncIn_UnpushedHandEditOfSettingsStaysAConflict(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	base := "usage_stale_days: 30\ngit_profile: local\n"
+	k, other, branch := reservedSyncKB(t, true, map[string]string{SettingsFile: base})
+	k.SettingsRealign, k.SettingsRealignReason = realignBytes, "test run"
+	localCommit(t, k, map[string]string{SettingsFile: "usage_stale_days: 7\ngit_profile: local\n"})
+	realignUnpushed(t, k)
+	colleaguePush(t, other, branch, map[string]string{SettingsFile: base + "contains:\n  - kb-a\n"})
+
+	_, err := k.SyncIn()
+	var rce *gitx.RebaseConflictError
+	if !errors.As(err, &rce) || strings.Join(rce.Files, ",") != SettingsFile {
+		t.Fatalf("SyncIn err = %v, want a conflict on settings.yaml", err)
+	}
+}
+
+// realignUnpushed makes the realign commit without pushing it, as a push the
+// remote rejected leaves it.
+func realignUnpushed(t *testing.T, k *KB) {
+	t.Helper()
+	err := k.WithGitLock(func() error {
+		_, sha, err := k.realignSettingsLocked(realignBytes, "test run")
+		if err == nil && sha == "" {
+			err = errors.New("nothing realigned")
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
