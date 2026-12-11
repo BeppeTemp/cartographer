@@ -236,6 +236,10 @@ type GuideKB struct {
 	// something of (kb-inheritance): a readable one as a pointer to its own
 	// guide, a projected one with its rules.
 	Inherited []InheritedGuide
+	// Under are the KBs that contain this one and Holds the KBs it contains,
+	// only those the caller can read (kb_status's `contained_by` and
+	// `contains`): one line in the front of the guide says where the KB sits.
+	Under, Holds []string
 }
 
 // InheritedGuide is one ancestor in a KB's guide.
@@ -270,8 +274,9 @@ type GuideOptions struct {
 	// decides it (initialize and kb_guide must agree), never len(kbs): kb_guide
 	// renders one KB of a connection that serves several.
 	CrossLinks bool
-	// Relations is true when a served KB declares a `depends_on`: the guide then
-	// says where to read the relations. Like CrossLinks, initialize and kb_guide
+	// Relations is true when a served KB declares a `depends_on` or a `contains`,
+	// or is contained by a KB the caller reads: the guide then
+	// says where to read the relations, on every connection kind. Like CrossLinks, initialize and kb_guide
 	// must agree on it, so the caller decides it from the served KBs.
 	Relations bool
 	// More is the number of readable KBs past MaxGuideKBs that kbs does not
@@ -320,14 +325,17 @@ func RenderGuide(kbs []GuideKB, opts GuideOptions) string {
 	if opts.More > 0 {
 		sb.WriteString(MoreKBsSentence(opts.More))
 	}
+	// The rules the KBs inherit come first: the hierarchy is recoverable with
+	// `kb_status`, the rules are not (and the block is capped).
 	writeInherited(&sb, kbs, opts.Routed)
+	writeHierarchy(&sb, kbs)
 	if !allOptOut {
 		sb.WriteString(GuideOperational(opts.ReadOnly, opts.Procedures, opts.Feedback))
 		if opts.CrossLinks && !opts.ReadOnly {
 			sb.WriteString(crossLinkBullet)
-			if opts.Relations {
-				sb.WriteString(relationsBullet)
-			}
+		}
+		if opts.Relations {
+			sb.WriteString(relationsBullet)
 		}
 	}
 	for _, k := range kbs {
@@ -441,7 +449,69 @@ const crossLinkBullet = "- link a page of another mounted KB with `[[kb:<name>/<
 
 // relationsBullet is the guide line that points at kb_status `relations`. Fixed
 // text, no KB name (so it needs no per-caller filtering), at most 200 bytes.
-const relationsBullet = "- `kb_status` `relations` lists the KBs this one depends on and those that depend on it: the first candidates for a `[[kb:<name>/<id>]]` link\n"
+const relationsBullet = "- `kb_status` `relations` lists `depends_on`, `dependents`, `contains` and `contained_by`: the first candidates for a `[[kb:<name>/<id>]]` link\n"
+
+// maxHierarchyNames caps the KBs one hierarchy line names: the front of the
+// guide is the part a host that cuts `initialize.instructions` keeps.
+const maxHierarchyNames = 8
+
+// maxHierarchyLines caps the hierarchy block: past it one line counts the rest,
+// so 50 guided KBs in a tree never push the operational bullets out of the
+// 4096 bytes a host keeps.
+const maxHierarchyLines = 6
+
+// writeHierarchy says, per KB that has a readable parent or readable children,
+// where it sits: `"kb" sits under "p"; it contains "a", "b"`, at most
+// maxHierarchyLines lines, then one line counting the other KBs. The names are
+// the caller's own (GuideKB filters them), so no unreadable KB is named.
+func writeHierarchy(sb *strings.Builder, kbs []GuideKB) {
+	lines, more := 0, 0
+	for _, k := range kbs {
+		if len(k.Under) == 0 && len(k.Holds) == 0 {
+			continue
+		}
+		if lines == maxHierarchyLines {
+			more++
+			continue
+		}
+		lines++
+		fmt.Fprintf(sb, "%q", k.Name)
+		if len(k.Under) > 0 {
+			sb.WriteString(" sits under " + quotedList(k.Under))
+			if len(k.Holds) > 0 {
+				sb.WriteString("; it contains " + quotedList(k.Holds))
+			}
+		} else {
+			sb.WriteString(" contains " + quotedList(k.Holds))
+		}
+		sb.WriteString(".\n")
+	}
+	if more > 0 {
+		fmt.Fprintf(sb, "%d more KBs sit in a hierarchy: read them with `kb_status` `relations`.\n", more)
+	}
+	if lines > 0 {
+		sb.WriteString("\n")
+	}
+}
+
+// quotedList is names quoted and comma-separated, past maxHierarchyNames the
+// rest counted.
+func quotedList(names []string) string {
+	more := 0
+	if len(names) > maxHierarchyNames {
+		more = len(names) - maxHierarchyNames
+		names = names[:maxHierarchyNames]
+	}
+	q := make([]string, len(names))
+	for i, n := range names {
+		q[i] = fmt.Sprintf("%q", n)
+	}
+	out := strings.Join(q, ", ")
+	if more > 0 {
+		out += fmt.Sprintf(" and %d more", more)
+	}
+	return out
+}
 
 // procedureBullets renders the procedures list: a heading line, then one line
 // per procedure. Nothing when none is served (never a dangling reference).

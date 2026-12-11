@@ -112,7 +112,7 @@ func renderKBGuide(ctx requestContext, k *kb.KB, bundle fs.FS, feedbackMode feed
 			Routed:     len(routedSetFrom(ctx)) >= 2,
 			ReadOnly:   !writesAnyKB(ctx, []string{name}),
 			CrossLinks: readableServed(ctx) >= 2,
-			Relations:  anyDeclaresRelations(ctx, readableServedKBs(ctx, k)),
+			Relations:  anyDeclaresRelations(ctx, readableServedKBs(ctx, k), map[*kb.KB][]string{k: g.Under}),
 			Procedures: procedureLines(bundle),
 			Feedback:   string(feedbackMode),
 		}))

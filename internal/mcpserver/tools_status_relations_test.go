@@ -212,24 +212,24 @@ func TestGuideRelationsSentence(t *testing.T) {
 	if g := initGuide(hidden, w2, three...); strings.Contains(g, marker) {
 		t.Errorf("initialize: an unreadable KB's dependency set the line")
 	}
-	// Absent: nothing declared, one KB, read-only.
+	// Absent: nothing declared. A one-KB or read-only connection carries it too.
 	if g := kbGuide(none, writer, "app-kb"); strings.Contains(g, marker) {
 		t.Errorf("kb_guide: sentence with no declared dependency")
 	}
 	if g := initGuide(none, writer, names...); strings.Contains(g, marker) {
 		t.Errorf("initialize: sentence with no declared dependency")
 	}
-	if g := kbGuide(declaring, withRoutedSet(writer, []string{"app-kb"}), "app-kb"); strings.Contains(g, marker) {
-		t.Errorf("kb_guide: sentence on a one-KB connection")
+	if g := kbGuide(declaring, withRoutedSet(writer, []string{"app-kb"}), "app-kb"); !strings.Contains(g, marker) {
+		t.Errorf("kb_guide: no sentence on a one-KB connection")
 	}
-	if g := initGuide(declaring, writer, "app-kb"); strings.Contains(g, marker) {
-		t.Errorf("initialize: sentence on a one-KB connection")
+	if g := initGuide(declaring, writer, "app-kb"); !strings.Contains(g, marker) {
+		t.Errorf("initialize: no sentence on a one-KB connection")
 	}
-	if g := kbGuide(declaring, reader, "app-kb"); strings.Contains(g, marker) {
-		t.Errorf("kb_guide: sentence on a read-only connection")
+	if g := kbGuide(declaring, reader, "app-kb"); !strings.Contains(g, marker) {
+		t.Errorf("kb_guide: no sentence on a read-only connection")
 	}
-	if g := initGuide(declaring, reader, names...); strings.Contains(g, marker) {
-		t.Errorf("initialize: sentence on a read-only connection")
+	if g := initGuide(declaring, reader, names...); !strings.Contains(g, marker) {
+		t.Errorf("initialize: no sentence on a read-only connection")
 	}
 }
 
