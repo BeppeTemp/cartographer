@@ -261,6 +261,9 @@ func runDoctor(dir, only string) doctorReport {
 		findings = append(findings, checkUnknownKeys(dir)...)
 		findings = append(findings, checkTriggerCoverage(dir, providers)...)
 		findings = append(findings, checkSymlinkedDestinations(dir, providers)...)
+		// projected: sources of the projected ancestors' skills; nil when the
+		// candidates were not pulled (offline), so the residue check keeps reporting.
+		var projected map[string]bool
 		if !foreign {
 			findings = append(findings, checkCapabilities(dir, cfg, facts, healthErr)...)
 			findings = append(findings, checkSkippedKBs(dir, facts, healthErr)...)
@@ -271,6 +274,7 @@ func runDoctor(dir, only string) doctorReport {
 			if cands, ok := doctorKBCandidates(cfg, providers, facts); ok {
 				findings = append(findings, kbCollisionFindings(dir, cfg, providers, cands)...)
 				findings = append(findings, checkWorkspaceShadows(cfg, providers, cands)...)
+				projected = projectedSources(cands)
 			}
 		}
 		findings = append(findings, checkWorkspaceProjections(dir, cfg, providers)...)
@@ -278,7 +282,7 @@ func runDoctor(dir, only string) doctorReport {
 		findings = append(findings, checkTray()...)
 		findings = append(findings, checkSteeringPatterns(dir, providers)...)
 		if lockErr == nil {
-			findings = append(findings, checkUnboundResidues(dir, cfg, providers, lockFile)...)
+			findings = append(findings, checkUnboundResidues(dir, cfg, providers, lockFile, projected)...)
 		}
 	}
 
@@ -1100,7 +1104,11 @@ func noLocalServiceFor(rawURL string) bool {
 // An empty Source is NOT a finding: every lockfile written before D170 has one,
 // and unknown provenance is not wrong provenance. Reporting those would flag
 // every existing machine on upgrade.
-func checkUnboundResidues(dir string, cfg *clientconfig.Config, providers []string, lockFile provisioning.LockFile) []doctorFinding {
+//
+// A skill of a projected ancestor (descent: projected) is installed without a
+// binding by design (docs/kb-inheritance.md): projected holds those sources and
+// is nil when the server did not answer, so offline the skill is still reported.
+func checkUnboundResidues(dir string, cfg *clientconfig.Config, providers []string, lockFile provisioning.LockFile, projected map[string]bool) []doctorFinding {
 	var out []doctorFinding
 	for _, p := range providers {
 		bound, explicit := cfg.BoundKBs(p)
@@ -1123,6 +1131,9 @@ func checkUnboundResidues(dir string, cfg *clientconfig.Config, providers []stri
 				continue
 			}
 			if mf.Kind == "instructions" && transversal[mf.Source] {
+				continue
+			}
+			if mf.Kind == "skill" && projected[mf.Source] {
 				continue
 			}
 			key := mf.Kind + "\x00" + mf.Name
@@ -1190,6 +1201,20 @@ func doctorKBCandidates(cfg *clientconfig.Config, providers []string, facts serv
 		return candidateSet{}, false
 	}
 	return candidates, true
+}
+
+// projectedSources names the sources ("kb:<name>") of the artifacts the
+// candidates carry as projected ancestors' skills.
+func projectedSources(cs candidateSet) map[string]bool {
+	out := make(map[string]bool)
+	for _, arts := range cs.Projected {
+		for _, a := range arts {
+			if a.Kind == "skill" {
+				out[a.Source] = true
+			}
+		}
+	}
+	return out
 }
 
 func kbCollisionFindings(dir string, cfg *clientconfig.Config, providers []string, candidates candidateSet) []doctorFinding {
