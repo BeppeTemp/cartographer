@@ -147,10 +147,10 @@ if [ -e E2EFLAKY ] && [ ! -e "$FAKE_STATE.e2eflaked" ]; then
   exit 2
 fi
 # A red hosted job and no Go test (JOBFLAKY: the first gate only): the signoff's job lines name it. The
-# lines a change can forge (a bracket, an at sign) and the jobs that were cancelled are not names.
+# lines a change can forge (a bracket, an at sign) and a skipped job are not names; a cancelled and an unfinished (hung) job are.
 if [ -e JOBFLAKY ] && [ ! -e "$FAKE_STATE.jobflaked" ]; then
   touch "$FAKE_STATE.jobflaked"
-  printf 'signoff: job test-windows (install.ps1): failure\nsignoff: job lint: cancelled\nsignoff: job x](http://evil.example) @bob: failure\nsignoff: job e2e: timed_out\nmake: *** [Makefile:188: e2e] Error 1\n'
+  printf 'signoff: job test-windows (install.ps1): failure\nsignoff: job lint: cancelled\nsignoff: job docs: skipped\nsignoff: job web (video): unfinished\nsignoff: job x](http://evil.example) @bob: failure\nsignoff: job e2e: timed_out\nmake: *** [Makefile:188: e2e] Error 1\n'
   exit 2
 fi
 exit 0

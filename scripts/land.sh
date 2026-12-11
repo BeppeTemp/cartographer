@@ -1296,13 +1296,14 @@ failing() { # $1 = gate log; vitest and Playwright colour their lines
 # prints (hosted_jobs), one `job.<name>` per line, at most 10. A line of the log is attacker text, so a
 # job name must be in the charset hosted_jobs writes ([A-Za-z0-9 ._()/-]) to count, and a run of spaces,
 # parentheses and `/` becomes one `_` before safe_names cuts and defuses it: `test-windows (install.ps1)`
-# is `job.test-windows_install.ps1`. Only `failure` and `timed_out`: a cancelled or skipped job is no
-# cause. $2 = lines: one name per line (as failing()).
+# is `job.test-windows_install.ps1`. `failure`, `timed_out`, `cancelled` and `unfinished` (a hung job the
+# signoff gave up on): the signoff cancels the rest of a run only after it printed these lines, from the
+# JSON it read before, so its own cancel never lists a job. A skipped job is no cause. $2 = lines: one name per line (as failing()).
 failing_jobs() { # $1 = gate log
   local out
   out=$(sed "s/$(printf '\033')\[[0-9;]*m//g" "$1" | tr -d '\r' | LC_ALL=C awk '
-    /^signoff: job .*: (failure|timed_out)$/ {
-      n = $0; sub(/^signoff: job /, "", n); sub(/: (failure|timed_out)$/, "", n)
+    /^signoff: job .*: (failure|timed_out|cancelled|unfinished)$/ {
+      n = $0; sub(/^signoff: job /, "", n); sub(/: (failure|timed_out|cancelled|unfinished)$/, "", n)
       if (n !~ /^[A-Za-z0-9 ._()\/-]+$/) next
       gsub(/[ ()\/]+/, "_", n); sub(/^_/, "", n); sub(/_$/, "", n)
       if (n != "") print "job." n

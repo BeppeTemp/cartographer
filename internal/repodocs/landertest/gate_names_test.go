@@ -813,13 +813,13 @@ func TestLanderNamesTheRedJobsOfAFlakyGate(t *testing.T) {
 		t.Fatalf("land failed\n%s", out)
 	}
 	gh := e.log()
-	if !strings.Contains(gh, "--title flaky: job.test-windows_install.ps1 job.e2e failed once and passed on a re-run") {
+	if !strings.Contains(gh, "--title flaky: job.test-windows_install.ps1 job.lint job.web_video job.e2e failed once and passed on a re-run") {
 		t.Errorf("the issue title must name both red jobs:\n%s", gh)
 	}
-	if !strings.Contains(gh, "Failing tests: none named in the log; the red jobs: job.test-windows_install.ps1 job.e2e.") {
+	if !strings.Contains(gh, "Failing tests: none named in the log; the red jobs: job.test-windows_install.ps1 job.lint job.web_video job.e2e.") {
 		t.Errorf("the issue body must name the red jobs:\n%s", gh)
 	}
-	for _, not := range []string{"job.lint", "evil", "bob", "the gate of a train"} {
+	for _, not := range []string{"job.docs", "evil", "bob", "the gate of a train"} {
 		if strings.Contains(gh, not) {
 			t.Errorf("the issue holds %q, which is no red job's name:\n%s", not, gh)
 		}

@@ -1341,6 +1341,30 @@ func TestSignoffHostedWaitsForTheLogOfAFailedJob(t *testing.T) {
 	}
 }
 
+// A hung leg (#2701): the wait runs out with a job still in progress or queued. The run stays red
+// (a hang is not infrastructure) but the gate log names each unfinished job, which the lander's
+// failing_jobs turns into the flaky issue's names; a completed green job is not named.
+func TestSignoffUnfinishedJobsAreNamed(t *testing.T) {
+	hung := hostedRun("in_progress", "in_progress ", map[string]string{"gate": "completed success", "test-macos": "queued", "docker": "completed success"})
+	hung = strings.Replace(hung, `"jobs":[`, `"jobs":[{"databaseId":300,"name":"forge","status":"in_progress","conclusion":""},`, 1)
+	e := newSignoffEnv(t)
+	e.branch(e.work, "feat/x", "x.txt")
+	out, rc := e.signoffArgs(e.work, nil, `FAKE_GH_DISPATCHED=[{"databaseId":7}]`, "FAKE_GH_JOBS="+hung, "SIGNOFF_GATE_TRIES=3", "SIGNOFF_GATE=hosted")
+	if rc != 1 || !strings.Contains(out, "are unfinished after the wait") {
+		t.Fatalf("a hung run is red (rc=%d):\n%s", rc, out)
+	}
+	for _, l := range []string{"signoff: job test-macos: unfinished\n", "signoff: job web: unfinished\n"} {
+		if !strings.Contains(out, l) {
+			t.Errorf("the log lacks %q:\n%s", l, out)
+		}
+	}
+	for _, not := range []string{"job gate:", "job docker:", "job forge:"} {
+		if strings.Contains(out, not) {
+			t.Errorf("a finished job is named (%q):\n%s", not, out)
+		}
+	}
+}
+
 // A hosted run whose only non-green jobs were cancelled before any runner took them is the
 // runners' capacity, not a red gate (#2313): the signoff cancels the rest, names the jobs and
 // exits 69 with the infrastructure line the lander matches, posting nothing. A failed job, or a
@@ -1356,10 +1380,10 @@ func TestSignoffHostedRunnerCapacityIsInfrastructure(t *testing.T) {
 		code       int // the exit code: 69 infrastructure, 1 red
 		lines      []string
 	}{
-		{"never started, nothing else", unacquired, 69, []string{"signoff: job test-macos: cancelled"}},
-		{"a failed job plus a cancelled one", failedAndCancelled, 1, []string{"signoff: job test-macos: cancelled", "signoff: job web: failure"}},
+		{"never started, nothing else", unacquired, 69, []string{"signoff: job test-macos: not acquired"}},
+		{"a failed job plus a capacity cancel", failedAndCancelled, 1, []string{"signoff: job test-macos: not acquired", "signoff: job web: failure"}},
 		{"cancelled after it started", startedCancelled, 1, []string{"signoff: job test-macos: cancelled"}},
-		{"a timed out job plus a cancelled one", timedOut, 1, []string{"signoff: job docker: timed_out", "signoff: job test-macos: cancelled"}},
+		{"a timed out job plus a capacity cancel", timedOut, 1, []string{"signoff: job docker: timed_out", "signoff: job test-macos: not acquired"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newSignoffEnv(t)
@@ -1409,6 +1433,12 @@ func TestHostedVerdictInfraWaitsForRunningJobs(t *testing.T) {
 	}
 	if v := verdict(hostedRun("completed", "completed success", cancelled)); v != "infra test-macos" {
 		t.Errorf("a capacity cancel alone is infra, got %q", v)
+	}
+	// A job ended by timeout-minutes (cancelled after it ran steps) is a failure: not hidden behind an
+	// infra retry by a capacity cancel beside it (#2701).
+	hung := map[string]string{"test-macos": "completed cancelled unstarted", "docker": "completed cancelled"}
+	if v := verdict(hostedRun("completed", "completed success", hung)); !strings.HasPrefix(v, "red ") {
+		t.Errorf("a started-then-cancelled job beside a capacity cancel is red, got %q", v)
 	}
 	failed := map[string]string{"test-macos": "completed cancelled unstarted", "web": "completed failure"}
 	if v := verdict(hostedRun("in_progress", "in_progress ", failed)); !strings.HasPrefix(v, "red ") {

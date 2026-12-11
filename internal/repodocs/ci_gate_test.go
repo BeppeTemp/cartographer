@@ -524,3 +524,24 @@ func TestCIDispatchInputsSkipTheLegsTheVerdictNeverWaitsFor(t *testing.T) {
 		t.Error("the gate job must hand `only` to scripts/ci-gate.sh")
 	}
 }
+
+// A gate leg that hangs must end as a completed, non-green job the signoff's verdict reports at once,
+// not run out GitHub's 360-minute default while the signoff's own wait gives up (#2701): each leg
+// job carries a timeout-minutes below that wait (60 min) and above its normal duration. The Go legs
+// stay above go test's -timeout 20m plus the build, or the job dies before the panic that names the hung test.
+func TestCILegJobsHaveATimeout(t *testing.T) {
+	var wf struct {
+		Jobs map[string]struct {
+			Timeout int `yaml:"timeout-minutes"`
+		} `yaml:"jobs"`
+	}
+	raw := readFile(t, repoRoot(t), ".github/workflows/ci.yml")
+	if err := yaml.Unmarshal([]byte(raw), &wf); err != nil {
+		t.Fatal(err)
+	}
+	for job, want := range map[string]int{"test": 30, "test-windows-shard": 30, "test-windows-install": 15, "web-leg": 20, "docker": 15} {
+		if got := wf.Jobs[job].Timeout; got != want {
+			t.Errorf("ci.yml job %s: timeout-minutes = %d, want %d", job, got, want)
+		}
+	}
+}
