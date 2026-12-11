@@ -62,6 +62,18 @@
       "max": 60373
     }
   },
+  "relations": {
+    "depends_on": {
+      "resolved": [],
+      "unresolved": []
+    },
+    "dependents": [],
+    "contains": {
+      "resolved": [],
+      "unresolved": []
+    },
+    "contained_by": []
+  },
   "remote_url": "",
   "review": {
     "by_kind": {

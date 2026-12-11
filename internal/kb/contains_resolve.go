@@ -4,7 +4,7 @@ import "sort"
 
 // ContainsView is what a caller learns of the KBs one KB declares in `contains`:
 // the direct children only. There is no closure and no walk (a grouping binds
-// nothing), so the reasons are not_mounted, remote_mismatch, no_remote and self.
+// nothing), so the reasons are not_mounted, remote_mismatch, no_remote, self and read_failed.
 // Arrays are never nil. Resolved carries the current mount name of each target
 // (an alias is followed); Declared and Unresolved carry the name as written.
 type ContainsView struct {
@@ -29,6 +29,9 @@ func ResolveContains(env RelationEnv, self *KB) (ContainsView, error) {
 	seen := map[string]bool{}
 	for _, r := range declared {
 		e, reason, err := env.edge(self, r)
+		if isTargetReadError(err) {
+			reason, err = RelationReadFailed, nil
+		}
 		if err != nil {
 			return ContainsView{}, err
 		}
@@ -79,6 +82,9 @@ func ContainsReach(env RelationEnv, self *KB) ([]RelationUnresolved, []string, e
 			looked[r.Name] = true
 		}
 		e, reason, err := env.edge(self, r)
+		if isTargetReadError(err) {
+			reason, err = RelationReadFailed, nil
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -143,6 +149,9 @@ func (env RelationEnv) containsPathBack(self *KB, start relationEdge, entered ma
 		}
 		for _, r := range items {
 			next, reason, err := env.edge(e.target, r)
+			if isTargetReadError(err) {
+				continue // one unreadable item ends only its own branch (#2754)
+			}
 			if err != nil {
 				return err
 			}

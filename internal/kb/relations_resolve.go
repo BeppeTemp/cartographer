@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"errors"
 	"slices"
 	"sort"
 )
@@ -14,7 +15,23 @@ const (
 	RelationSelf           = "self"
 	RelationCycle          = "cycle"
 	RelationTooDeep        = "too_deep"
+	// RelationReadFailed is a contained KB whose origin could not be read (a
+	// damaged clone): only `contains` says it, so one such child leaves its
+	// parent and its siblings resolved (#2754).
+	RelationReadFailed = "read_failed"
 )
+
+// targetReadError marks an error reading a target's origin, as opposed to the
+// node's own: the `contains` resolvers isolate it per item.
+type targetReadError struct{ err error }
+
+func (e *targetReadError) Error() string { return e.err.Error() }
+func (e *targetReadError) Unwrap() error { return e.err }
+
+func isTargetReadError(err error) bool {
+	var t *targetReadError
+	return errors.As(err, &t)
+}
 
 // relationNodeCap bounds the KBs one resolution looks at (a defence, not a
 // feature): the rest is unresolved with reason too_deep.
@@ -92,7 +109,7 @@ func (env RelationEnv) edge(node *KB, rel Relation) (relationEdge, string, error
 	}
 	origin, ok, err := t.NormalizedOriginErr()
 	if err != nil {
-		return relationEdge{}, "", err
+		return relationEdge{}, "", &targetReadError{err}
 	}
 	if !ok {
 		return relationEdge{}, RelationNoRemote, nil

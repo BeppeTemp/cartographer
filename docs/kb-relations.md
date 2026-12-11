@@ -51,8 +51,7 @@ origin, is an error and no view, never a reason.
 server-side edge to read, so they are found by a scan: each other mounted KB the caller reads whole is
 resolved with `relationViewFor`, and its name is listed when its `resolved` holds this KB. A KB the
 caller does not read whole is never inspected, so it answers like an unmounted one; a read failure of
-this KB's own settings is `relations_unavailable` with a reason, never "no relations". A sibling that cannot be inspected is skipped, as `AncestorChain` does: the answer keeps the other relations and carries `relations_partial: true` with `relations_skipped` (a count, never a name), meaning `dependents` and `contained_by` may be short (D2743); the count is of distinct siblings across both scans. The guide's `sits under` lines are isolated the same way but carry no marker: they may be short, and `kb_status` is where partiality is reported. A KB with no declared
-`depends_on`, no `contains`, no dependent and no container has no `relations` key. `contains` (`{resolved, unresolved}` like `depends_on`: the KBs this one groups, resolved like a dependency, and each declared item that does not resolve with its reason) and `contained_by` (the mounted KBs the caller reads whole whose resolved `contains` holds this KB, found by the same scan; a KB under two parents lists both) are in the same field; it lists a `contains` cycle as it is and judges nothing, and the grouping still changes no sync, binding, closure or inheritance. The field is built per request. The operating
+this KB's own settings is `relations_unavailable` with a reason, never "no relations". A sibling that cannot be inspected is skipped, as `AncestorChain` does: the answer keeps the other relations and carries `relations_partial: true` with `relations_skipped` (a count, never a name), meaning `dependents` and `contained_by` may be short (D2743); the count is of distinct siblings across both scans. The guide's `sits under` lines are isolated the same way but carry no marker: they may be short, and `kb_status` is where partiality is reported. A KB with nothing to show still carries `relations`, with empty arrays (never an absent key, #2754). `contains` (`{resolved, unresolved}` like `depends_on`: the KBs this one groups, resolved like a dependency, and each declared item that does not resolve with its reason) and `contained_by` (the mounted KBs the caller reads whole whose resolved `contains` holds this KB, found by the same scan; a KB under two parents lists both) are in the same field; it lists a `contains` cycle as it is and judges nothing, and the grouping still changes no sync, binding, closure or inheritance. The field is built per request. The operating
 guide (`initialize`, `kb_guide`) adds, on every connection kind (routed or per-KB, read-only or writable), one fixed line
 naming `depends_on`, `dependents`, `contains` and `contained_by` when a served KB declares a `depends_on` or a `contains`
 or sits under a KB the caller reads. It also says where each KB sits, in the front of the guide, after the rule
@@ -76,11 +75,11 @@ allowed, and a child cannot refuse being contained.
 
 `kb.ResolveContains` gives a caller the direct children, by the rules of an edge above:
 `declared` and `unresolved` as written, `resolved` by current mount name (sorted, a target reached by
-two declared names once). The reasons are `not_mounted`, `remote_mismatch`, `no_remote` and
-`self`; there is no closure, no `cycle` and no `too_deep`. A KB the caller cannot read answers
+two declared names once). The reasons are `not_mounted`, `remote_mismatch`, `no_remote`,
+`self` and `read_failed`; there is no closure, no `cycle` and no `too_deep`. A KB the caller cannot read answers
 exactly like one that is not mounted, and its own settings are never read. A git failure reading
-the parent's `settings.yaml` or a target's origin is an error and no view, never "contains
-nothing".
+the parent's `settings.yaml` is an error and no view, never "contains
+nothing"; one that reads a target's origin is isolated to that item (`read_failed`, #2754): the others resolve, the parent is not skipped by the reverse scan of `contained_by`, and `kb.ContainsReach` (lint) and `kb.Descendants` follow the same rule (the lint says the item could not be read; a subtree search skips a contained KB that cannot be read and what is under it, and keeps its siblings). A target the caller reads only in part is a leaf whose origin is not read, so it never yields `read_failed`.
 
 A `contains` entry that does not resolve because of another remote (`remote_mismatch`, `no_remote`) is the
 lint finding `kb_contains_unresolved`, with the text of `depends_on`'s (a contained KB that is not mounted is no finding: a parent may group KBs this server does not mount); so is one whose walk meets
