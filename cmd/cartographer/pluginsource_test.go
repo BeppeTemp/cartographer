@@ -24,7 +24,7 @@ func TestCheckUnboundResiduesPluginSource(t *testing.T) {
 			cfg.Clients = map[string]clientconfig.ClientBinding{"claude": {KBs: []string{"bound"}}}
 		}
 		var msgs []string
-		for _, f := range checkUnboundResidues(dir, cfg, []string{"claude"}, lockFile) {
+		for _, f := range checkUnboundResidues(dir, cfg, []string{"claude"}, lockFile, nil) {
 			msgs = append(msgs, f.Message)
 		}
 		joined := strings.Join(msgs, "\n")

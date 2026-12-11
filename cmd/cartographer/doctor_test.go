@@ -22,6 +22,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/safewrite"
 	"github.com/BeppeTemp/cartographer/internal/service"
 )
@@ -736,7 +737,7 @@ func TestCheckUnboundResidues(t *testing.T) {
 	t.Run("explicit binding reports only the unbound source", func(t *testing.T) {
 		cfg := &clientconfig.Config{Agents: []string{"claude"}, KnownKBs: []string{"bound"},
 			Clients: map[string]clientconfig.ClientBinding{"claude": {KBs: []string{"bound"}}}}
-		findings := checkUnboundResidues(dir, cfg, []string{"claude"}, lockFile)
+		findings := checkUnboundResidues(dir, cfg, []string{"claude"}, lockFile, nil)
 		if len(findings) != 1 {
 			t.Fatalf("findings = %+v, want exactly the kb:gone one", findings)
 		}
@@ -764,15 +765,34 @@ func TestCheckUnboundResidues(t *testing.T) {
 			Workspaces: map[string][]clientconfig.WorkspaceBinding{"claude": {{Path: t.TempDir(), KBs: []string{"kb-b"}}}},
 			KBOptions:  map[string]clientconfig.KBOption{"kb-a": {Transversal: true}},
 		}
-		findings := checkUnboundResidues(dir, cfg, []string{"claude"}, lf)
+		findings := checkUnboundResidues(dir, cfg, []string{"claude"}, lf, nil)
 		if len(findings) != 1 || !strings.Contains(findings[0].Message, "skill/s") {
 			t.Fatalf("findings = %+v, want only the skill of kb:kb-a", findings)
 		}
 	})
 
+	// #2715: a projected ancestor's inherited skill is installed without a
+	// binding by design; offline (nil) it is still reported.
+	t.Run("a projected ancestor's skill is no residue, a plain unbound one is", func(t *testing.T) {
+		cfg := &clientconfig.Config{Agents: []string{"claude"}, KnownKBs: []string{"bound"},
+			Clients: map[string]clientconfig.ClientBinding{"claude": {KBs: []string{"bound"}}}}
+		projected := map[string]bool{"kb:gone": true}
+		if findings := checkUnboundResidues(dir, cfg, []string{"claude"}, lockFile, projected); len(findings) != 0 {
+			t.Errorf("findings = %+v, want none for a projected source", findings)
+		}
+		other := map[string]bool{"kb:elsewhere": true}
+		if findings := checkUnboundResidues(dir, cfg, []string{"claude"}, lockFile, other); len(findings) != 1 {
+			t.Errorf("findings = %+v, want the plain unbound kb:gone", findings)
+		}
+		cs := candidateSet{Projected: map[string][]contract.Artifact{"leaf": {{Kind: "skill", Name: "s", Source: "kb:gone"}, {Kind: "agent", Name: "a", Source: "kb:other"}}}}
+		if got := projectedSources(cs); !got["kb:gone"] || got["kb:other"] {
+			t.Errorf("projectedSources = %v, want only the skill's source", got)
+		}
+	})
+
 	t.Run("a provider on the default binding is never a residue", func(t *testing.T) {
 		cfg := &clientconfig.Config{Agents: []string{"claude"}, KnownKBs: []string{"bound"}}
-		if findings := checkUnboundResidues(dir, cfg, []string{"claude"}, lockFile); len(findings) != 0 {
+		if findings := checkUnboundResidues(dir, cfg, []string{"claude"}, lockFile, nil); len(findings) != 0 {
 			t.Errorf("findings = %+v, want none for a default binding", findings)
 		}
 	})
