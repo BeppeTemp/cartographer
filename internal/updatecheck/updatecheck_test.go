@@ -562,10 +562,19 @@ func TestCheckCancelledContextWritesNoFailureMarker(t *testing.T) {
 }
 
 func TestCheckOneDeadlineForTheWholeLookup(t *testing.T) {
-	// Every page answers at 0.6 of the Timeout; four requests would pass a
-	// per-request bound but not one deadline for the lookup.
+	// Every page answers at 0.6 of the Timeout: three pages fit a per-request
+	// bound (and reach the server), but not one deadline for the lookup, which
+	// expires while the second answers, so the third is never asked. The test
+	// counts requests rather than reading the wall clock: an elapsed-time
+	// margin flaked on a loaded runner, and the count does not depend on load.
+	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(Timeout * 6 / 10)
+		hits.Add(1)
+		select {
+		case <-time.After(Timeout * 6 / 10):
+		case <-r.Context().Done():
+			return
+		}
 		parts := make([]string, 0, ReleasesPerPage)
 		for i := 0; i < ReleasesPerPage; i++ {
 			parts = append(parts, `{"tag_name":"v0.40.0-rc.20261111.1"}`)
@@ -575,9 +584,8 @@ func TestCheckOneDeadlineForTheWholeLookup(t *testing.T) {
 	t.Cleanup(srv.Close)
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	o := Options{CacheFile: filepath.Join(t.TempDir(), CacheFileName), APIURL: srv.URL, Now: func() time.Time { return now }, Getenv: func(string) string { return "" }}
-	start := time.Now()
 	_, err := Check(context.Background(), "v0.16.1", o)
-	if err == nil || time.Since(start) > Timeout+Timeout/2 {
-		t.Fatalf("err %v after %v", err, time.Since(start))
+	if err == nil || hits.Load() > 2 {
+		t.Fatalf("err %v after %d requests, want an error after at most 2", err, hits.Load())
 	}
 }
