@@ -574,14 +574,17 @@ func attachOrigin(path, remote, kbName, readme, authorName, authorEmail string, 
 		writePushRefusalHintsFor(os.Stderr, err, remote, authorName, authorEmail, fallbackIdentity)
 		return originResult{code: 1, branch: branch}
 	}
-	// The branch just pushed is the remote's default (an empty remote, or the
-	// forge's own default adopted above), never an orphan branch beside another
-	// default (D1412): origin/HEAD is set now so a sibling's relations read is
-	// available on its first call.
-	if !orphan {
-		if err := gitx.SetRemoteHead(path, "origin", branch); err != nil {
-			fmt.Fprintln(os.Stderr, "Warning: origin/HEAD not set:", err)
-		}
+	// origin/HEAD is set now so a sibling's relations read is available on its
+	// first call (D1412, D2735), from the remote's advertised HEAD whatever the
+	// git version: an orphan branch is never the default. A remote that
+	// advertises none (empty, or a HEAD naming a missing branch) gets the
+	// branch this command pushed or adopted, never an orphan one.
+	fallback := branch
+	if orphan {
+		fallback = ""
+	}
+	if err := gitx.SetRemoteHeadAuto(path, "origin", fallback); err != nil {
+		fmt.Fprintln(os.Stderr, "Warning: origin/HEAD not set:", err)
 	}
 	return originResult{branch: branch, adopted: adopted, replacedReadme: replaced, orphan: orphan, configPath: configPath}
 }
