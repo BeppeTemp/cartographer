@@ -292,8 +292,10 @@ func coldStartSection() string {
 }
 
 // RenderGuide renders the operating guide the server sends in `initialize`
-// (D1097): per KB its routing paragraph, then the client-neutral operational
-// bullets once, then each KB's curated directives behind the scope sentence. It
+// (D1097): per KB its routing paragraph, then what the KBs inherit (pointers
+// and projected rules, D2731), then the client-neutral
+// operational bullets once, then each KB's curated directives behind the scope
+// sentence. It
 // leaves out what only makes sense with a Cartographer client (the update
 // notice, `cartographer kb reauthor`, the ops skill, the git-in-the-clone rule;
 // see generateKBInstructions). Pure: no I/O, no clock; KBs are rendered in the
@@ -318,6 +320,7 @@ func RenderGuide(kbs []GuideKB, opts GuideOptions) string {
 	if opts.More > 0 {
 		sb.WriteString(MoreKBsSentence(opts.More))
 	}
+	writeInherited(&sb, kbs, opts.Routed)
 	if !allOptOut {
 		sb.WriteString(GuideOperational(opts.ReadOnly, opts.Procedures, opts.Feedback))
 		if opts.CrossLinks && !opts.ReadOnly {
@@ -336,47 +339,99 @@ func RenderGuide(kbs []GuideKB, opts GuideOptions) string {
 		sb.WriteString(k.Curated)
 		sb.WriteString("\n")
 	}
-	for _, k := range kbs {
-		writeInherited(&sb, k, opts.Routed)
-	}
 	return sb.String()
 }
 
-// writeInherited renders the ancestors of k after its own rules: the locked
-// ones first, then the nearest in the order given (the chain's). A readable
-// ancestor is a line pointing to its guide; a projected one brings its rules,
-// attributed, since the caller can read nothing of it.
-func writeInherited(sb *strings.Builder, k GuideKB, routed bool) {
-	if len(k.Inherited) == 0 {
-		return
-	}
-	ordered := make([]InheritedGuide, 0, len(k.Inherited))
+// inheritedEntry is one ancestor of the connection's KBs with the dependents
+// that reach it, in the order they were met.
+type inheritedEntry struct {
+	InheritedGuide
+	dependents []string
+}
+
+// inheritedEntries folds the ancestors of every KB into one entry per ancestor
+// and kind (a pointer or a projection), locked ones first, then in the order
+// met (the chain's).
+func inheritedEntries(kbs []GuideKB) []inheritedEntry {
+	var out []inheritedEntry
 	for _, locked := range []bool{true, false} {
-		for _, a := range k.Inherited {
-			if a.Locked == locked {
-				ordered = append(ordered, a)
+		for _, k := range kbs {
+			for _, a := range k.Inherited {
+				if a.Locked != locked || (a.Projected && a.Curated == "") {
+					continue
+				}
+				found := false
+				for i := range out {
+					if out[i].Name == a.Name && out[i].Projected == a.Projected {
+						out[i].dependents = append(out[i].dependents, k.Name)
+						found = true
+						break
+					}
+				}
+				if !found {
+					out = append(out, inheritedEntry{InheritedGuide: a, dependents: []string{k.Name}})
+				}
 			}
 		}
 	}
-	for _, a := range ordered {
-		if !a.Projected {
-			if routed && a.Served {
-				fmt.Fprintf(sb, "\nThe %q KB, which %q depends on, has rules of its own: read them with `kb_guide` `kb: %s`.\n", a.Name, k.Name, a.Name)
-			} else {
-				fmt.Fprintf(sb, "\nThe %q KB, which %q depends on, has rules of its own.\n", a.Name, k.Name)
-			}
+	return out
+}
+
+// dependentsPhrase names the dependents of an ancestor: `"a" depends on` or
+// `"a", "b" depend on`.
+func dependentsPhrase(names []string) string {
+	q := make([]string, len(names))
+	for i, n := range names {
+		q[i] = fmt.Sprintf("%q", n)
+	}
+	verb := "depends"
+	if len(names) > 1 {
+		verb = "depend"
+	}
+	return strings.Join(q, ", ") + " " + verb + " on"
+}
+
+// writeInherited renders what the KBs inherit, right after the routing
+// paragraphs and before the operational section (D2731): an
+// agent whose host cuts `initialize.instructions` (4096 characters in Claude
+// Code) must keep what it cannot recover itself. A readable ancestor is one
+// line pointing to its guide, once however many KBs depend on it; a projected
+// one brings its rules, attributed, once, since the caller can read nothing of
+// it and `kb_guide` cannot return it. The KBs' own curated bodies come last.
+func writeInherited(sb *strings.Builder, kbs []GuideKB, routed bool) {
+	entries := inheritedEntries(kbs)
+	pointers := false
+	for _, a := range entries {
+		if a.Projected {
 			continue
 		}
-		if a.Curated == "" {
-			continue
+		pointers = true
+		who := dependentsPhrase(a.dependents)
+		if routed && a.Served {
+			fmt.Fprintf(sb, "The %q KB, which %s, has rules of its own: read them with `kb_guide` `kb: %s`.\n", a.Name, who, a.Name)
+		} else {
+			fmt.Fprintf(sb, "The %q KB, which %s, has rules of its own.\n", a.Name, who)
 		}
-		hold := "where they conflict with %q's own, the nearer KB wins"
-		if a.Locked {
-			hold = "they are locked: none of their keyed directives can be overridden, and where they conflict with %q's own prose, they hold"
-		}
-		fmt.Fprintf(sb, "\nThe following directives are the %q KB's, which %q depends on and you cannot read; "+hold+".\n\n", a.Name, k.Name, k.Name)
-		sb.WriteString(a.Curated)
+	}
+	if pointers {
 		sb.WriteString("\n")
+	}
+	for _, a := range entries {
+		if !a.Projected {
+			continue
+		}
+		hold := "where they conflict with the own rules of %s, the nearer KB wins"
+		if a.Locked {
+			hold = "they are locked: none of their keyed directives can be overridden, and where they conflict with the own prose of %s, they hold"
+		}
+		names := make([]string, len(a.dependents))
+		for i, n := range a.dependents {
+			names[i] = fmt.Sprintf("%q", n)
+		}
+		list := strings.Join(names, ", ")
+		fmt.Fprintf(sb, "The following directives are the %q KB's, which %s depends on and you cannot read; "+hold+".\n\n", a.Name, list, list)
+		sb.WriteString(strings.TrimRight(a.Curated, "\n"))
+		sb.WriteString("\n\n")
 	}
 }
 
