@@ -1017,7 +1017,7 @@ deploying a Surveyor for a perimeter, with its budgets, window, KBs, profiles an
 Nothing else changes: Meridian runs no model, `serve` never starts or links the Surveyor, `connect`/`sync`
 install no scheduler, and every write is a revertible commit with a `Reason` trailer.
 
-**The `doctor` task (D1261, D1436).** `kind: doctor` (one entry) keeps a KB in order on its own. Put it after the ingest kinds: it works with what they leave. It needs no `doctor_suggested`: the signal is that a repair or a review item is waiting. A degraded KB is skipped, and a KB with nothing to do costs no model call and is read again after an hour. `tasks[].doctor_allow` says how far a run goes:
+**The `doctor` task (D1261, D1436).** `kind: doctor` (one entry) keeps a KB in order on its own. Put it after the ingest kinds: it works with what they leave. It needs no `doctor_suggested`: the signal is that a repair or a review item is waiting. A degraded KB is skipped, and a KB with nothing to do costs no model call and is read again after an hour. `tasks[].doctor_allow` says how far a run goes: The Surveyor's own log (stderr, never the KB's log, which carries no model text) says what each item came to: one line per item with the steps, the writes, the writes that did not land and the model's last sentence (clipped to one line, control characters escaped); a refused or failed write names the findings of the write gate (path, check, message) or the guard's reason; a failed read names the item, the tool and the error; and a KB with nothing to do logs `doctor: nothing for [<words>] on <kb> (<n> review items need other words or a session)` once per rest.
 
 | Word | What a run may do |
 |---|---|
