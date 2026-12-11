@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -175,5 +176,22 @@ func TestDescendantsNoGitPerCall(t *testing.T) {
 	}
 	if got := RelationsGitReads(); got != reads {
 		t.Fatalf("git reads moved from %d to %d", reads, got)
+	}
+}
+
+// The walk stops at the same cap as the lint walk.
+func TestDescendantsCappedLikeTheLintWalk(t *testing.T) {
+	t.Parallel()
+	f := newFleet()
+	var kids []string
+	for i := 0; i < relationNodeCap+5; i++ {
+		c := fmt.Sprintf("kb-%03d", i)
+		kids = append(kids, c)
+		f.add(c, con(t, c))
+	}
+	f.add("top", con(t, "top", kids...))
+	got := descendantsOf(t, f.mount(nil), f.byName["top"], nil, nil)
+	if len(got) != relationNodeCap {
+		t.Fatalf("len = %d, want %d", len(got), relationNodeCap)
 	}
 }

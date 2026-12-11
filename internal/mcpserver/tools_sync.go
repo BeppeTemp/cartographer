@@ -297,6 +297,7 @@ func toolSyncPull(k *kb.KB, bundleFS fs.FS, routedMount bool, signer ed25519.Pri
 				// The issue line is fixed; the cause goes to the log (gitx has scrubbed it).
 				fmt.Fprintf(os.Stderr, "cartographer: warn: sync_pull %s: relations unavailable: %v\n", kbName, rerr)
 				result["relations_unavailable"] = true
+				result["relations_unavailable_reason"] = relationsReasonFor(rerr)
 				relationIssues = append(relationIssues, relationsUnavailableIssue)
 			} else {
 				result["relations"] = relations

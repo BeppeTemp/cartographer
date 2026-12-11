@@ -65,7 +65,10 @@ groups, as `{name, remote}` items with the shape, the validation, the remote gua
 (`contains[<i>]`) of `depends_on`, read from the remote's default branch only (`KB.Contains`, the
 same memoized read as `KB.Relations`). It is a grouping and nothing else: a contained KB is never
 fetched, bound or added to a routed set because of it, and nothing descends along it
-(inheritance, kinds, glossary, lineage and the closure above follow `depends_on` only); sync_pull's
+(inheritance, kinds, lineage and the closure above follow `depends_on` only; the one reader of
+`contains` is `search` with `subtree: true`, which walks the descendants (`kb.Descendants`, at most
+64 KBs) and, for a descendant the caller reads whole, expands the query with its glossary, as
+`lineage` does for an ancestor: docs/control-plane.md §Searching a lineage or a subtree); sync_pull's
 `relations` and the provisioning contract do not carry it. A KB contained by two parents is
 allowed, and a child cannot refuse being contained.
 
@@ -77,9 +80,11 @@ exactly like one that is not mounted, and its own settings are never read. A git
 the parent's `settings.yaml` or a target's origin is an error and no view, never "contains
 nothing".
 
-A `contains` entry that names the KB itself, or whose chain of contained KBs leads back to it, is
+A `contains` entry that does not resolve because of another remote (`remote_mismatch`, `no_remote`) is the
+lint finding `kb_contains_unresolved`, with the text of `depends_on`'s (a contained KB that is not mounted is no finding: a parent may group KBs this server does not mount); so is one whose walk meets
+the 64-KB node cap (the cap of `kb.Descendants` as well). A `contains` entry that names the KB itself, or whose chain of contained KBs leads back to it, is
 the lint finding `kb_contains_cycle` (listed in `docs/lint.md` with the other checks no write can avoid), appended and shown like the relation findings:
 never at write, never in the history, and only to a caller who reads every KB on the path. It
-stops nothing; a contained KB that is not mounted is no finding. The message names the step: remove
+stops nothing. The message names the step: remove
 the entry from `contains` in the `settings.yaml` of the KB the lint runs on (or the entry that names
 it in a KB on the path).

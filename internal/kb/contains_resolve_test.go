@@ -205,7 +205,7 @@ func TestContainsCyclesShapes(t *testing.T) {
 	if got := cycles(g, "a"); len(got) != 1 || got[0].Reason != RelationSelf {
 		t.Fatalf("self: %+v", got)
 	}
-	// diamond (two parents of one KB) and a missing child: no cycle
+	// diamond (two parents of one KB) and a missing child: no cycle, and not_mounted is no finding
 	h := newFleet()
 	h.add("a", conKB(t, "a", [][2]string{{"b", "b"}, {"c", "c"}, {"gone", "gone"}}))
 	h.add("b", conKB(t, "b", [][2]string{{"d", "d"}}))
@@ -213,5 +213,45 @@ func TestContainsCyclesShapes(t *testing.T) {
 	h.add("d", conKB(t, "d", nil))
 	if got := cycles(h, "a"); len(got) != 0 {
 		t.Fatalf("diamond: %+v", got)
+	}
+}
+
+// A non-self unresolved item is reported with its reason, like a dependency;
+// a walk that meets the node cap says too_deep.
+func TestContainsReachReportsUnresolvedAndCap(t *testing.T) {
+	t.Parallel()
+	f := newFleet()
+	f.add("a", conKB(t, "a", [][2]string{{"gone", "gone"}, {"b", "other"}}))
+	f.add("b", conKB(t, "b", nil))
+	got, _, err := ContainsReach(RelationEnv{Mounts: f.mount(nil)}, f.byName["a"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	reasons := map[string]string{}
+	for _, u := range got {
+		reasons[u.Name] = u.Reason
+	}
+	if _, ok := reasons["gone"]; ok || reasons["b"] != RelationRemoteMismatch {
+		t.Fatalf("reasons = %v", reasons)
+	}
+
+	// a chain longer than the cap
+	g := newFleet()
+	n := relationNodeCap + 3
+	for i := 0; i < n; i++ {
+		var kids [][2]string
+		if i+1 < n {
+			c := fmt.Sprintf("n%d", i+1)
+			kids = [][2]string{{c, c}}
+		}
+		name := fmt.Sprintf("n%d", i)
+		g.add(name, conKB(t, name, kids))
+	}
+	got, _, err = ContainsReach(RelationEnv{Mounts: g.mount(nil)}, g.byName["n0"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Reason != RelationTooDeep || len(got[0].Via) != relationNodeCap {
+		t.Fatalf("cap: %+v", got)
 	}
 }

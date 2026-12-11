@@ -49,10 +49,12 @@ func ResolveContains(env RelationEnv, self *KB) (ContainsView, error) {
 // self, for the lint: a RelationSelf entry for an item naming self, a
 // RelationCycle entry (Via: the path from the target, target first) for an item
 // whose chain of contained KBs reaches self. It follows resolved `contains`
-// edges only, depth-first, looking at no more than relationNodeCap KBs (the
-// rest is not followed, and no finding is made of it). Any other unresolved
-// item is no finding: a parent may name KBs this server does not mount. A KB
-// contained by two parents is no cycle.
+// edges only, depth-first, looking at no more than relationNodeCap KBs: an item
+// whose walk meets the cap is reported with RelationTooDeep (Via: every KB the
+// walk entered). remote_mismatch and no_remote are reported as they are, like
+// a dependency; not_mounted is no finding (a parent may name KBs this server
+// does not mount). A KB contained by two
+// parents is no cycle.
 func ContainsCycles(env RelationEnv, self *KB) ([]RelationUnresolved, error) {
 	out, _, err := ContainsReach(env, self)
 	return out, err
@@ -85,14 +87,24 @@ func ContainsReach(env RelationEnv, self *KB) ([]RelationUnresolved, []string, e
 			continue
 		}
 		if reason != "" {
+			if reason != RelationNotMounted {
+				out = append(out, RelationUnresolved{Name: r.Name, Remote: r.Remote, Reason: reason})
+			}
 			continue
 		}
-		path, err := env.containsPathBack(self, e, entered)
+		path, capped, err := env.containsPathBack(self, e, entered)
 		if err != nil {
 			return nil, nil, err
 		}
 		if path != nil {
 			out = append(out, RelationUnresolved{Name: r.Name, Remote: r.Remote, Reason: RelationCycle, Via: path})
+		} else if capped {
+			via := make([]string, 0, len(entered))
+			for n := range entered {
+				via = append(via, n)
+			}
+			sort.Strings(via)
+			out = append(out, RelationUnresolved{Name: r.Name, Remote: r.Remote, Reason: RelationTooDeep, Via: via})
 		}
 	}
 	for n := range entered {
@@ -107,15 +119,18 @@ func ContainsReach(env RelationEnv, self *KB) ([]RelationUnresolved, []string, e
 }
 
 // containsPathBack walks the contained KBs from start and returns the first
-// path (start first) that reaches self, nil when none does. entered is the
-// budget shared by the walks of one call.
-func (env RelationEnv) containsPathBack(self *KB, start relationEdge, entered map[string]bool) ([]string, error) {
+// path (start first) that reaches self, nil when none does, and whether the
+// node cap stopped the walk from entering a KB. entered is the budget shared by
+// the walks of one call.
+func (env RelationEnv) containsPathBack(self *KB, start relationEdge, entered map[string]bool) ([]string, bool, error) {
+	capped := false
 	seen := map[string]bool{}
 	var stack []string
 	var found []string
 	var visit func(e relationEdge) error
 	visit = func(e relationEdge) error {
 		if !entered[e.name] && len(entered) >= relationNodeCap {
+			capped = true
 			return nil
 		}
 		seen[e.name] = true
@@ -145,5 +160,5 @@ func (env RelationEnv) containsPathBack(self *KB, start relationEdge, entered ma
 		return nil
 	}
 	err := visit(start)
-	return found, err
+	return found, capped, err
 }

@@ -23,7 +23,7 @@ type DescendantEnv struct {
 }
 
 // Descendants lists the KBs self groups, directly or not, in order of distance
-// then name, for the caller env describes. The edges are exactly
+// then name, at most relationNodeCap of them, for the caller env describes. The edges are exactly
 // ResolveContains(env.RelationEnv, node).Resolved of each entered node, called
 // once per node and never reimplemented, so an alias is followed and an
 // unreadable KB is indistinguishable from an unmounted one (with
@@ -44,9 +44,8 @@ func Descendants(env DescendantEnv, self *KB) ([]Descendant, error) {
 	}
 	selfName := self.MountName()
 	visited := map[string]bool{selfName: true}
-	// No node cap, unlike ContainsReach (relationNodeCap): by plan decision 5 the
-	// walk is bounded by the mounted KBs through visited; the 16-KB cap belongs
-	// to the scope change that consumes this list. Do not add one here.
+	// The same cap as the lint walk (ContainsReach): at most relationNodeCap
+	// KBs are returned, the farthest left out; the lint says so (kb_contains_unresolved).
 	level := []*KB{self}
 	for depth := 1; len(level) > 0; depth++ {
 		next := map[string]*KB{}
@@ -76,6 +75,9 @@ func Descendants(env DescendantEnv, self *KB) ([]Descendant, error) {
 		sort.Strings(names)
 		level = level[:0:0]
 		for _, n := range names {
+			if len(out) >= relationNodeCap {
+				return out, nil
+			}
 			visited[n] = true
 			out = append(out, Descendant{Name: n, Depth: depth})
 			level = append(level, next[n])
