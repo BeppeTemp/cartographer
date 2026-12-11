@@ -124,10 +124,17 @@ describe("KBMap", () => {
     open("?kb=core-kb&panel=kbmap");
     const fetchMock = stub(map, true, { "core-kb": { findings: 1, changes: 5 }, "kb-a": { findings: 0, changes: 1 } });
     const inner = fetchMock.getMockImplementation()!;
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>((r) => (release = r));
+    // Deferred answers: the test, not the scheduler, decides when each KB's pulse arrives.
+    const deferred = () => {
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((r) => (release = r));
+      return { gate, release };
+    };
+    const rootGate = deferred();
+    const childGate = deferred();
     fetchMock.mockImplementation(async (url: string) => {
-      if (url.includes("/kbs/kb-a/changes")) await gate;
+      if (/\/kbs\/core-kb\/(changes|lint)\?/.test(url)) await rootGate.gate;
+      if (/\/kbs\/kb-a\/(changes|lint)\?/.test(url)) await childGate.gate;
       return inner(url);
     });
     render(<App />);
@@ -138,12 +145,13 @@ describe("KBMap", () => {
     expect(root.querySelector(".kbmap__bar")).not.toBeNull();
     expect(root.querySelector(".kbmap__pulse")).not.toBeNull();
     expect(root).toHaveTextContent("–");
+    rootGate.release();
     // One KB has answered, the other not: no bar is scaled yet.
     await waitFor(() => expect(root).toHaveTextContent("5 changes / 7d"));
     expect(root.querySelector(".kbmap__bar")).toHaveAttribute("data-state", "loading");
     expect(root).toHaveTextContent("1 finding");
     expect(root).not.toHaveTextContent("1 findings");
-    release();
+    childGate.release();
     await waitFor(() => expect(child).toHaveTextContent("1 change / 7d"));
     expect(child).not.toHaveTextContent("1 changes");
     const bar = root.querySelector(".kbmap__bar");
