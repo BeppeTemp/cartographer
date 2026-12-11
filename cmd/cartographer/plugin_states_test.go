@@ -38,7 +38,7 @@ func tamperApproved(t *testing.T, home, name string) {
 
 // #2197 item 1: list shows the active version, the pending one apart.
 func TestPluginListShowsTheActiveVersionAndTheUpdateApart(t *testing.T) {
-	pluginFixture(t)
+	home := pluginFixture(t)
 	dir := writePlugin(t, "team-forks", nil)
 	runPlugin(t, "install", dir, "--yes")
 	manifest := "schema: 1\nname: team-forks\nversion: 1.1.0\ndisplay_name: Team forks\ndescription: Skills for the team.\ncartographer: \">=0.28.0\"\n"
@@ -49,6 +49,11 @@ func TestPluginListShowsTheActiveVersionAndTheUpdateApart(t *testing.T) {
 	_, out := runPlugin(t, "list")
 	if !strings.Contains(out, "update available: 1.1.0") || strings.Contains(out, "team-forks          1.1.0") {
 		t.Errorf("list must show the active version and the pending one apart:\n%s", out)
+	}
+	// #2716: the digest column is the approved tree's, not the pending one's.
+	e := loadEntry(t, home, "team-forks")
+	if e.Approved == e.Installed || !strings.Contains(out, e.Approved[:12]) || strings.Contains(out, e.Installed[:12]) {
+		t.Errorf("list must show the approved digest %.12s, not the pending %.12s:\n%s", e.Approved, e.Installed, out)
 	}
 	_, js := runPlugin(t, "list", "--output", "json")
 	if !strings.Contains(js, `"pending_version": "1.1.0"`) && !strings.Contains(js, `"pending_version":"1.1.0"`) {
