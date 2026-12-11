@@ -96,15 +96,14 @@ func TestKBStatusRelationsUnreadableEqualsUnmounted(t *testing.T) {
 	}
 }
 
-// AC-kb-relations-agents-4
+// AC-kb-relations-agents-4: the KB's own failure is unavailable, never an empty relations.
 func TestKBStatusRelationsUnavailableNotEmpty(t *testing.T) {
 	t.Parallel()
 	f := newRelFixture(t, []string{"app-kb", "user-kb"}, map[string][][2]string{
-		"user-kb": {{"app-kb", "app-kb"}},
+		"app-kb": {{"user-kb", "user-kb"}},
 	})
-	// user-kb is inspected for dependents of app-kb: its settings cannot be read.
-	f.byName["user-kb"].NormalizedOrigin()
-	if err := os.RemoveAll(filepath.Join(f.byName["user-kb"].Root, ".git")); err != nil {
+	f.byName["app-kb"].NormalizedOrigin()
+	if err := os.RemoveAll(filepath.Join(f.byName["app-kb"].Root, ".git")); err != nil {
 		t.Fatal(err)
 	}
 	body, text := f.statusOf(t, adminCtx, "app-kb")
@@ -113,6 +112,34 @@ func TestKBStatusRelationsUnavailableNotEmpty(t *testing.T) {
 	}
 	if string(body["relations_unavailable"]) != "true" || string(body["relations_unavailable_reason"]) != `"read_failed"` {
 		t.Errorf("unavailable = %s reason = %s", body["relations_unavailable"], body["relations_unavailable_reason"])
+	}
+}
+
+// A sibling whose settings cannot be read is skipped in the reverse scan: the
+// KB's own relations stay available, relations_partial says the lists may be
+// short with a count and no name (#2738).
+func TestKBStatusRelationsSiblingFailureIsPartial(t *testing.T) {
+	t.Parallel()
+	f := newRelFixture(t, []string{"app-kb", "user-kb", "good-kb"}, map[string][][2]string{
+		"user-kb": {{"app-kb", "app-kb"}},
+		"good-kb": {{"app-kb", "app-kb"}},
+	})
+	f.byName["user-kb"].NormalizedOrigin()
+	if err := os.RemoveAll(filepath.Join(f.byName["user-kb"].Root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	body, text := f.statusOf(t, adminCtx, "app-kb")
+	if _, ok := body["relations_unavailable"]; ok {
+		t.Fatalf("a sibling made the relations unavailable: %s", text)
+	}
+	if string(body["relations_partial"]) != "true" || string(body["relations_skipped"]) != "1" {
+		t.Errorf("partial = %s skipped = %s", body["relations_partial"], body["relations_skipped"])
+	}
+	if !strings.Contains(string(body["relations"]), `"dependents":["good-kb"]`) {
+		t.Errorf("the healthy sibling is lost: %s", body["relations"])
+	}
+	if strings.Contains(text, "user-kb") {
+		t.Errorf("the skipped KB is named: %s", text)
 	}
 }
 
@@ -394,9 +421,20 @@ func TestKBStatusRelationsContainsUnresolved(t *testing.T) {
 func TestKBStatusRelationsAfterAKBIsCreatedOnAnEmptyRemote(t *testing.T) {
 	t.Parallel()
 	f := newRelFixture(t, []string{"app-kb", "new-kb"}, map[string][][2]string{"app-kb": {{"core-kb", "core-kb"}}}, "new-kb")
-	body, _ := f.statusOf(t, adminCtx, "app-kb")
-	if _, ok := body["relations_unavailable"]; !ok {
-		t.Fatalf("the precondition failed: a KB with no origin/HEAD does not make the sibling's relations unavailable: %s", body["relations"])
+	// The window: new-kb cannot be inspected. It leaves app-kb's own relations
+	// available and the answer says, with a count, that the lists may be short.
+	body, text := f.statusOf(t, adminCtx, "app-kb")
+	if _, ok := body["relations_unavailable"]; ok {
+		t.Fatalf("a sibling that cannot be inspected made the relations unavailable: %s", text)
+	}
+	if _, ok := body["relations"]; !ok {
+		t.Fatalf("relations missing in the window: %s", text)
+	}
+	if string(body["relations_partial"]) != "true" || string(body["relations_skipped"]) != "1" {
+		t.Errorf("relations_partial = %s skipped = %s", body["relations_partial"], body["relations_skipped"])
+	}
+	if strings.Contains(text, "new-kb") {
+		t.Errorf("the skipped KB is named: %s", text)
 	}
 	// new-kb gets a real, empty remote and its first sync pushes the branch.
 	k := f.byName["new-kb"]
@@ -406,11 +444,59 @@ func TestKBStatusRelationsAfterAKBIsCreatedOnAnEmptyRemote(t *testing.T) {
 	if err := k.SyncOut(); err != nil {
 		t.Fatalf("SyncOut: %v", err)
 	}
-	body, text := f.statusOf(t, adminCtx, "app-kb")
+	body, text = f.statusOf(t, adminCtx, "app-kb")
 	if _, ok := body["relations_unavailable"]; ok {
 		t.Errorf("relations unavailable after the first push: %s", text)
 	}
+	if _, ok := body["relations_partial"]; ok {
+		t.Errorf("relations_partial after the first push: %s", text)
+	}
 	if _, ok := body["relations"]; !ok {
 		t.Errorf("relations missing: %s", text)
+	}
+}
+
+// The guide's `sits under` is isolated per sibling like kb_status: a KB that
+// cannot be inspected does not drop the parent the others declare (#2738).
+func TestHierarchyOfSkipsASiblingThatCannotBeInspected(t *testing.T) {
+	t.Parallel()
+	f := newRelFixture(t, []string{"group-kb", "child-kb", "broken-kb"}, nil)
+	f.declareContains(t, "group-kb", "child-kb")
+	f.byName["broken-kb"].NormalizedOrigin()
+	if err := os.RemoveAll(filepath.Join(f.byName["broken-kb"].Root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	under, _ := hierarchyOf(adminCtx, f.byName["child-kb"])
+	if len(under) != 1 || under[0] != "group-kb" {
+		t.Errorf("under = %v, want [group-kb]", under)
+	}
+}
+
+// Two siblings failing different scans are two skipped KBs; one failing both is one.
+func TestReverseEdgesSkippedAreDistinctAcrossScans(t *testing.T) {
+	t.Parallel()
+	f := newRelFixture(t, []string{"app-kb", "a-kb", "b-kb"}, nil)
+	k := f.byName["app-kb"]
+	failing := func(bad ...string) func(*kb.KB) ([]string, error) {
+		return func(o *kb.KB) ([]string, error) {
+			for _, n := range bad {
+				if o.MountName() == n {
+					return nil, os.ErrNotExist
+				}
+			}
+			return nil, nil
+		}
+	}
+	_, s1, err := reverseEdgesFor(adminCtx, k, failing("a-kb", "b-kb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, s2, _ := reverseEdgesFor(adminCtx, k, failing("a-kb"))
+	if got := distinctCount(s1, s2); got != 2 {
+		t.Errorf("same siblings in both scans = %d, want 2", got)
+	}
+	_, s3, _ := reverseEdgesFor(adminCtx, k, failing("b-kb"))
+	if got := distinctCount(s2, s3); got != 2 {
+		t.Errorf("different siblings per scan = %d, want 2 (max would say 1)", got)
 	}
 }

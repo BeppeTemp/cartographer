@@ -58,8 +58,10 @@ func relationViewsFor(ctx context.Context, k *kb.KB) (kb.RelationView, kb.Contai
 // the caller sees it: only a KB the caller reads whole is inspected (its
 // settings.yaml is a whole-KB file, so a partial reader learns nothing from it),
 // and one that is unreadable or unmounted leaves no trace. A KB that cannot be
-// inspected is an error, never a skip: a failed read is not "no dependents".
-func dependentsFor(ctx context.Context, k *kb.KB) ([]string, error) {
+// inspected is skipped and named in the second result (server side), never fatal: another
+// KB's failure must not make this KB's relations unavailable, and the count
+// says the list may be short without naming a KB.
+func dependentsFor(ctx context.Context, k *kb.KB) ([]string, []string, error) {
 	return reverseEdgesFor(ctx, k, func(other *kb.KB) ([]string, error) {
 		v, err := relationViewFor(ctx, other)
 		return v.Resolved, err
@@ -68,7 +70,7 @@ func dependentsFor(ctx context.Context, k *kb.KB) ([]string, error) {
 
 // containedByFor is dependentsFor for `contains`: the mounted KBs the caller
 // reads whole whose resolved `contains` holds k, same scan and same rules.
-func containedByFor(ctx context.Context, k *kb.KB) ([]string, error) {
+func containedByFor(ctx context.Context, k *kb.KB) ([]string, []string, error) {
 	return reverseEdgesFor(ctx, k, func(other *kb.KB) ([]string, error) {
 		v, err := containsViewFor(ctx, other)
 		return v.Resolved, err
@@ -76,12 +78,15 @@ func containedByFor(ctx context.Context, k *kb.KB) ([]string, error) {
 }
 
 // reverseEdgesFor is the scan behind dependentsFor and containedByFor: edges
-// reads the resolved targets of one inspected KB.
-func reverseEdgesFor(ctx context.Context, k *kb.KB, edges func(*kb.KB) ([]string, error)) ([]string, error) {
-	out := []string{}
+// reads the resolved targets of one inspected KB. A sibling whose read fails is
+// skipped, as AncestorChain does, and recorded by name in skipped (server side only): the cause goes to the
+// server log, never its name to the caller. The error result is kept for a
+// future failure of the scan itself.
+func reverseEdgesFor(ctx context.Context, k *kb.KB, edges func(*kb.KB) ([]string, error)) (out []string, skipped []string, err error) {
+	out = []string{}
 	m := k.Mounts()
 	if m == nil {
-		return out, nil
+		return out, nil, nil
 	}
 	self := k.MountName()
 	for _, n := range m.Names() {
@@ -92,9 +97,11 @@ func reverseEdgesFor(ctx context.Context, k *kb.KB, edges func(*kb.KB) ([]string
 		if !ok || !WholeVisible(ctx, other, false) {
 			continue
 		}
-		resolved, err := edges(other)
-		if err != nil {
-			return nil, err
+		resolved, eerr := edges(other)
+		if eerr != nil {
+			fmt.Fprintf(os.Stderr, "cartographer: warn: relations of %s: %s not inspected: %v\n", kbName(k), n, eerr)
+			skipped = append(skipped, n)
+			continue
 		}
 		for _, r := range resolved {
 			if r == self {
@@ -104,7 +111,7 @@ func reverseEdgesFor(ctx context.Context, k *kb.KB, edges func(*kb.KB) ([]string
 		}
 	}
 	sort.Strings(out)
-	return out, nil
+	return out, skipped, nil
 }
 
 // statusDependsOn is the `depends_on` member of kb_status's `relations`.
@@ -131,6 +138,9 @@ type statusRelations struct {
 	// binding, closure or inheritance, and the field does not judge a cycle.
 	Contains    statusContains `json:"contains"`
 	ContainedBy []string       `json:"contained_by"`
+	// Skipped counts the mounted KBs the reverse scan could not inspect: not a
+	// wire field, kb_status says it as relations_partial (D2743).
+	Skipped int `json:"-"`
 }
 
 // relationsStatusFor builds kb_status's `relations` for a caller who reads k
@@ -142,7 +152,7 @@ func relationsStatusFor(ctx context.Context, k *kb.KB) (statusRelations, bool, e
 	if err != nil {
 		return statusRelations{}, false, err
 	}
-	deps, err := dependentsFor(ctx, k)
+	deps, skippedDeps, err := dependentsFor(ctx, k)
 	if err != nil {
 		return statusRelations{}, false, err
 	}
@@ -150,10 +160,11 @@ func relationsStatusFor(ctx context.Context, k *kb.KB) (statusRelations, bool, e
 	if err != nil {
 		return statusRelations{}, false, err
 	}
-	parents, err := containedByFor(ctx, k)
+	parents, skippedParents, err := containedByFor(ctx, k)
 	if err != nil {
 		return statusRelations{}, false, err
 	}
+	skipped := distinctCount(skippedDeps, skippedParents)
 	out := statusRelations{
 		Contains: statusContains{
 			Resolved:   append([]string{}, cv.Resolved...),
@@ -165,8 +176,21 @@ func relationsStatusFor(ctx context.Context, k *kb.KB) (statusRelations, bool, e
 			Unresolved: append([]kb.RelationUnresolved{}, v.Unresolved...),
 		},
 		Dependents: deps,
+		Skipped:    skipped,
 	}
 	return out, len(v.Declared) > 0 || len(deps) > 0 || len(cv.Declared) > 0 || len(parents) > 0, nil
+}
+
+// distinctCount is the number of distinct names across the lists: a sibling
+// that fails both scans counts once, two siblings failing one scan each twice.
+func distinctCount(lists ...[]string) int {
+	seen := map[string]struct{}{}
+	for _, l := range lists {
+		for _, n := range l {
+			seen[n] = struct{}{}
+		}
+	}
+	return len(seen)
 }
 
 // hierarchyOf is the KBs that contain k and the KBs k contains, as the caller
@@ -174,9 +198,11 @@ func relationsStatusFor(ctx context.Context, k *kb.KB) (statusRelations, bool, e
 // only when the caller reads it whole, a child on any read grant; one the
 // caller cannot read is never named). `contains` is k's own settings.yaml, a
 // whole-KB file, so a partial reader of k learns no children. A failed read
-// logs and yields nothing: a handshake never fails for it.
+// logs and yields nothing: a handshake never fails for it. A sibling that
+// cannot be inspected is skipped and not counted here: the guide's hierarchy
+// lines may be short without a marker, kb_status reports the partiality.
 func hierarchyOf(ctx context.Context, k *kb.KB) (under, holds []string) {
-	under, err := containedByFor(ctx, k)
+	under, _, err := containedByFor(ctx, k)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: warn: guide: contained_by of %s not read: %v\n", kbName(k), err)
 		under = nil

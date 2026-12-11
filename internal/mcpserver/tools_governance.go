@@ -1010,8 +1010,16 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 				if rel, any, rerr := relationsStatusFor(ctx, k); rerr != nil {
 					result["relations_unavailable"] = true
 					result["relations_unavailable_reason"] = relationsReasonFor(rerr)
-				} else if any {
-					result["relations"] = rel
+				} else {
+					if any {
+						result["relations"] = rel
+					}
+					// A sibling that could not be inspected leaves the lists possibly
+					// short: say so with a count, never a name (D2743).
+					if rel.Skipped > 0 {
+						result["relations_partial"] = true
+						result["relations_skipped"] = rel.Skipped
+					}
 				}
 			}
 			if len(gaps) > 0 {
