@@ -11,6 +11,17 @@ import (
 	"time"
 )
 
+// widenIdentTimeouts gives each real git call of the identity readers 30s: the
+// 2s default is right for a write path and too short for a loaded runner
+// (#2733). The tests that stand in a slow git set their own value after it.
+func widenIdentTimeouts(t *testing.T) {
+	t.Helper()
+	oldGlobal, oldTree := globalIdentCallTimeout, workTreeIdentCallTimeout
+	globalIdentCallTimeout = 30 * time.Second
+	workTreeIdentCallTimeout = 30 * time.Second
+	t.Cleanup(func() { globalIdentCallTimeout, workTreeIdentCallTimeout = oldGlobal, oldTree })
+}
+
 // TestWorkTreeIdentFollowsTheRepository: the identity is the one git applies
 // in that repository, an includeIf gitdir: one included; outside any work
 // tree there is none, though a global identity exists, and GIT_DIR in the
@@ -19,6 +30,7 @@ func TestWorkTreeIdentFollowsTheRepository(t *testing.T) {
 	if !hasGit() {
 		t.Skip("git not in PATH, skipping gitx tests")
 	}
+	widenIdentTimeouts(t)
 	home := isolateGitIdentity(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -109,6 +121,7 @@ func TestWorkTreeIdentNeverGuesses(t *testing.T) {
 	if !hasGit() {
 		t.Skip("git not in PATH, skipping gitx tests")
 	}
+	widenIdentTimeouts(t)
 	home := isolateGitIdentity(t)
 	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = Name Only\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -131,6 +144,7 @@ func TestGlobalIdentNeverCarriesAPerFolderIdentity(t *testing.T) {
 	if !hasGit() {
 		t.Skip("git not in PATH, skipping gitx tests")
 	}
+	widenIdentTimeouts(t)
 	home := isolateGitIdentity(t)
 	t.Setenv("GIT_CONFIG_GLOBAL", "")
 	os.Unsetenv("GIT_CONFIG_GLOBAL")
