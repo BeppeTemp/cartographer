@@ -42,7 +42,7 @@ func pulledInheritance(ctx requestContext, k *kb.KB, kbName string, routed bool,
 			signer = signerFor(e.Name)
 		}
 		opts := buildOptions(e.Name, routed, signer)
-		opts.Projected, opts.Descendant = true, kbName
+		opts.Projected = true
 		m, err := contract.BuildManifest(nil, map[string]string{e.Name: ak.Root}, opts)
 		if err != nil {
 			return kb.Chain{}, nil, fmt.Errorf("project %s: %w", e.Name, err)
