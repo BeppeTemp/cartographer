@@ -37,6 +37,13 @@ type operatorTextRig struct {
 // ?kbs=kb-old,kb-b,gone yields unknown (gone), renamed (kb-old) and unbound (kb-c).
 func newOperatorTextRig(t *testing.T) operatorTextRig {
 	t.Helper()
+	return newOperatorTextRigFor(t, "kb-a", "kb-b", "kb-c")
+}
+
+// newOperatorTextRigFor is the rig with a token that reads only tokenKBs; the
+// three KBs stay mounted.
+func newOperatorTextRigFor(t *testing.T, tokenKBs ...string) operatorTextRig {
+	t.Helper()
 	multi := NewMultiKBServer("test")
 	var rig operatorTextRig
 	for _, name := range []string{"kb-a", "kb-b", "kb-c"} {
@@ -50,7 +57,7 @@ func newOperatorTextRig(t *testing.T) operatorTextRig {
 	if err := multi.EnableRoutedMount("test", nil); err != nil {
 		t.Fatalf("EnableRoutedMount: %v", err)
 	}
-	rig.handler = routedTokenStore("kb-a", "kb-b", "kb-c").Middleware(multi.Handler())
+	rig.handler = routedTokenStore(tokenKBs...).Middleware(multi.Handler())
 	return rig
 }
 
@@ -176,4 +183,34 @@ func TestGenericRefusalsKeepTheirFacts(t *testing.T) {
 			t.Errorf("%s = %.300s, want %q", what, got[what], want)
 		}
 	}
+}
+
+// A generic connection that names a KB it cannot read gets the text of a name
+// that does not exist, byte for byte but for the name: no operator, no restart,
+// nothing that says the KB exists.
+func TestGenericNotAvailableIsNeutralForAnUnreadableKB(t *testing.T) {
+	t.Parallel()
+	path := RoutedMountPath + "?kbs=kb-old,kb-b,gone"
+	missing := newOperatorTextRig(t).everyText(t, path)["refusal/not-available"]
+	want := fmt.Sprintf("kb %q is not available on this connection — allowed: %s. Use one of the allowed KBs.", "nope", allowedOf(t, missing))
+	if missing != want {
+		t.Errorf("generic not-available text = %q, want %q", missing, want)
+	}
+	// kb-c is mounted but the token holds no grant on it.
+	rig := newOperatorTextRigFor(t, "kb-a", "kb-b")
+	unreadable := aliasCall(t, rig.handler, path, "concept_read", map[string]any{"kb": "kb-c", "id": "x"}).Content[0].Text
+	if got := strings.Replace(unreadable, `"kb-c"`, `"nope"`, 1); got != missing {
+		t.Errorf("an unreadable KB is told %q, a missing one %q", unreadable, missing)
+	}
+}
+
+// allowedOf returns the allowed list of a not-available text.
+func allowedOf(t *testing.T, text string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(text, "allowed: ")
+	if !ok {
+		t.Fatalf("no allowed list in %q", text)
+	}
+	list, _, _ := strings.Cut(rest, ". Use one")
+	return list
 }

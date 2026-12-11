@@ -1025,7 +1025,7 @@ func crossLinkFindings(k *kb.KB, relPath, body string, emit func(Finding)) {
 		name := m.Canonical(live[i].KB)
 		emit(newFinding("broken_cross_kb_link", Finding{
 			Path:     relPath,
-			Message:  fmt.Sprintf("broken cross-KB link to %s:%s", name, live[i].ID),
+			Message:  fmt.Sprintf("broken cross-KB link to %s:%s: create the page in %s, or remove or correct the link", name, live[i].ID, name),
 			OtherKBs: []string{name},
 		}))
 	}
