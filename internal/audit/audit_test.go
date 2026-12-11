@@ -971,24 +971,55 @@ func shortLockWait(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { LockWait = old })
 }
 
+// announceWriter closes announced when the lock wait's log line is written.
+type announceWriter struct {
+	announced chan struct{}
+	once      *sync.Once
+}
+
+func (w announceWriter) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), "waits up to") {
+		w.once.Do(func() { close(w.announced) })
+	}
+	return len(p), nil
+}
+
 // A writer started while its predecessor is still exiting waits for the lock;
 // one that stays held past the wait is refused.
 func TestSingleWriterLockWaitsForTheExitingHolder(t *testing.T) {
-	shortLockWait(t, 5*time.Second)
+	// The wait is far above any load: the holder is released by an event (the
+	// waiter's own log line), never by a sleep racing the cap (#2757).
+	shortLockWait(t, time.Minute)
 	path := filepath.Join(t.TempDir(), "audit.log")
 	first, err := OpenWithOptions(path, Options{SingleWriter: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		first.Close()
-	}()
-	second, err := OpenWithOptions(path, Options{SingleWriter: true})
-	if err != nil {
-		t.Fatalf("open while the holder exits: %v", err)
+	announced := make(chan struct{})
+	log.SetOutput(announceWriter{announced: announced, once: new(sync.Once)})
+	defer log.SetOutput(os.Stderr)
+	type result struct {
+		l   *Log
+		err error
 	}
-	second.Close()
+	done := make(chan result, 1)
+	go func() {
+		l, err := OpenWithOptions(path, Options{SingleWriter: true})
+		done <- result{l, err}
+	}()
+	select {
+	case <-announced:
+	case r := <-done:
+		t.Fatalf("opened before the holder left: %v", r.err)
+	case <-time.After(time.Minute):
+		t.Fatal("the waiter never announced that it waits")
+	}
+	first.Close()
+	r := <-done
+	if r.err != nil {
+		t.Fatalf("open while the holder exits: %v", r.err)
+	}
+	r.l.Close()
 
 	held, err := OpenWithOptions(path, Options{SingleWriter: true})
 	if err != nil {
