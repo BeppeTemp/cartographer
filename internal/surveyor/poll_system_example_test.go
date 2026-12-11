@@ -216,3 +216,35 @@ func TestSystemPollWithTheExampleKubernetesLister(t *testing.T) {
 		t.Errorf("removal units %d, team-c units %v (%v)", rm, s.unitsOf("namespace/team-c"), s.feed()["feed_error"])
 	}
 }
+
+// The example's instructions ask only for writes the ingest guard admits: its targets,
+// and a new gap beside a gap target. A write to an unnamed gap is refused (#2721).
+func TestExampleVerdictInstructionsAskOnlyForAdmittedWrites(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "examples", "system-recipes", "prometheus-verdicts", "instructions.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(strings.Fields(string(b)), " ")
+	for _, want := range []string{
+		"and the group's existing gap pages `gaps/verdict-<group>-<line>`",
+		"only when a `gaps/` page is a target",
+		"leave the gap to the next unit",
+		"Never ask for a write to a page that is neither",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("instructions.md lacks %q", want)
+		}
+	}
+	gap := map[string]any{"type": "Contradiction"}
+	service := &ingestTools{inner: newIKB(), targets: []string{"services/api"}}
+	if service.mayWrite("gaps/verdict-api-error-ratio", gap, true) {
+		t.Error("a new gap is admitted with no gap among the targets: the instructions must not ask for it")
+	}
+	if !service.mayWrite("services/api", map[string]any{"type": "Service"}, false) {
+		t.Error("the service page is a target")
+	}
+	withGap := &ingestTools{inner: newIKB(), targets: []string{"services/api", "gaps/verdict-api-latency"}}
+	if !withGap.mayWrite("gaps/verdict-api-latency", map[string]any{}, false) || !withGap.mayWrite("gaps/verdict-api-error-ratio", gap, true) {
+		t.Error("a gap target and a new gap beside it are admitted")
+	}
+}
