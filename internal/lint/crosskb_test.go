@@ -53,7 +53,7 @@ func TestBrokenCrossKBLink(t *testing.T) {
 		"ScopedCheck": func() []Finding { return ScopedCheck(a, ids("p", "q", "bad")) },
 	} {
 		got := run()
-		if m := messageOf(got, "p.md", "broken_cross_kb_link"); m != "broken cross-KB link to kb-b:ops/gone" {
+		if m := messageOf(got, "p.md", "broken_cross_kb_link"); m != "broken cross-KB link to kb-b:ops/gone: create the page in kb-b, or remove or correct the link" {
 			t.Errorf("%s: p = %q", name, m)
 		}
 		if hasCheck(got, "q.md", "broken_cross_kb_link") {

@@ -692,8 +692,7 @@ func (m *MultiKBServer) routedHandler(toolName string, set []string, sink *Serve
 			}
 			if !operator {
 				return refuse("", errorResult(fmt.Sprintf("kb %q is not available on this connection — allowed: %s. "+
-					"A KB created after the server started is served only once the server's operator restarts the server; "+
-					"the integration then reconnects or re-synchronizes its tool list.", kbName, allowed)))
+					"Use one of the allowed KBs.", kbName, allowed)))
 			}
 			return refuse("", errorResult(fmt.Sprintf("kb %q is not available on this connection — allowed: %s"+
 				"; a KB created after the server started is mounted only by a server restart (cartographer service restart), "+
