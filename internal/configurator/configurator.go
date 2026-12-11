@@ -358,7 +358,7 @@ func Apply(results []*EmitResult, baseDir string, dryRun bool) ([]string, error)
 			// A file that is not TOML is refused as the JSON ones are: Codex
 			// cannot read it, and a block appended to it would hide that (#2195).
 			if raw, err := os.ReadFile(fullPath); err == nil {
-				if synErr := CheckTOMLSyntax(string(raw)); synErr != nil {
+				if synErr := CheckTOMLSyntax(string(stripBOM(raw))); synErr != nil {
 					return written, unusableTOML(fullPath, synErr)
 				}
 			}

@@ -22,6 +22,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/execbit"
 	"github.com/BeppeTemp/cartographer/internal/gitx"
+	"github.com/BeppeTemp/cartographer/internal/jsonorder"
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/safewrite"
@@ -1019,7 +1020,10 @@ func isEntryUnchangedIn(provider string, d configurator.Descriptor, entries []mc
 		return false
 	}
 	var existing, emit map[string]any
-	if json.Unmarshal(data, &existing) != nil || json.Unmarshal(r.Content, &emit) != nil {
+	// A byte order mark a Windows editor saved is not part of the JSON; the
+	// writer keeps it, so the comparison must not trip on it (#2711).
+	body, _ := jsonorder.StripBOM(data)
+	if json.Unmarshal(body, &existing) != nil || json.Unmarshal(r.Content, &emit) != nil {
 		return false
 	}
 	if r.MCPShapeUnknown {
