@@ -170,7 +170,7 @@ server that mounts it; and it is read **only from the default branch**: the work
 is ignored, so a change of `branch` committed on any other branch has no effect until it reaches
 the default one. A failure to read that file is never read as "no `branch`": a git error is a sync error, and a file that does not parse but carries a top-level `branch:` key refuses writes until it is fixed on the default branch (a parse error without the key is ignored). Without the key, Cartographer asks the remote on every sync (`git ls-remote --symref`, and
 re-points `origin/HEAD` at the answer, since the one `git clone` wrote is never
-refreshed by a fetch); when the remote's `HEAD` names a branch it does not have —
+refreshed by a fetch; where Cartographer itself creates the default branch, the first push of `kb create --remote`, `kb attach` or an empty remote, it sets `origin/HEAD` at once, D2735); when the remote's `HEAD` names a branch it does not have —
 a self-hosted bare repository initialised with `master` and then pushed `main` —
 the canonical branch is `main` if the remote has it, and unknown otherwise. Cartographer never
 deletes or force-pushes a branch on the remote and never checks out a different branch in the
