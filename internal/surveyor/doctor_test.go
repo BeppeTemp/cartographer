@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
+	"github.com/BeppeTemp/cartographer/internal/kb"
 )
 
 // doctorKB is a scripted KB: kb_status answers from st, kb_review from items, and
@@ -841,5 +842,36 @@ func TestDoctorSaysWhenThereIsNothingToDo(t *testing.T) {
 	want := "doctor: nothing for [repair] on kb-a (1 review items need other words or a session)"
 	if !strings.Contains(logged.String(), want) {
 		t.Errorf("log lacks %q:\n%s", want, logged.String())
+	}
+}
+
+// The archive header the harvest instruction prescribes must resolve from the
+// entry's own folder: a Markdown link to a bare id resolves relative to it and
+// the write gate refuses it as broken_link (#2718).
+func TestDoctorHarvestHeaderLinkResolvesFromTheEntryFolder(t *testing.T) {
+	_, rest, ok := strings.Cut(doctorHarvest, "`> Archived <today>: lessons in ")
+	if !ok {
+		t.Fatal("the harvest instruction no longer prescribes a lessons header")
+	}
+	form, _, _ := strings.Cut(rest, "`")
+	header := "> Archived 2026-01-02: lessons in " + strings.ReplaceAll(form, "id", "infra/x")
+	got := kb.ExtractLinks(header+"\n", "notes/entry.md")
+	if len(got) != 1 || string(got[0]) != "infra/x" {
+		t.Errorf("header %q resolves to %v, want [infra/x]", header, got)
+	}
+}
+
+// The dated back-link the harvest instruction prescribes sits in a live page of
+// another folder: it must resolve to the entry from there (#2718).
+func TestDoctorHarvestBackLinkResolvesFromTheLivePageFolder(t *testing.T) {
+	_, rest, ok := strings.Cut(doctorHarvest, "in the form `")
+	if !ok {
+		t.Fatal("the harvest instruction no longer names the back-link form")
+	}
+	form, _, _ := strings.Cut(rest, "`")
+	line := "- fact (" + strings.ReplaceAll(form, "entry-id", "journal/entry") + ")\n"
+	got := kb.ExtractLinks(line, "infra/live.md")
+	if len(got) != 1 || string(got[0]) != "journal/entry" {
+		t.Errorf("back-link %q resolves to %v, want [journal/entry]", line, got)
 	}
 }

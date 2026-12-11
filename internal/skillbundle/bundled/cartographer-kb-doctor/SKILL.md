@@ -257,9 +257,10 @@ An alternative never weakens a rule: a delegated session never deletes a concept
      evidence lists the sections that look durable);
    - for each outbound link to a live concept (a map, not a journal) the fact belongs to, add it as
      a line under an existing section, or under `## Lessons from incidents` (or the KB's own heading
-     for this), with a dated link back: `- <fact> ([YYYY-MM-DD - title](journal/entry))`;
+     for this), with a dated wiki-link back: `- <fact> (YYYY-MM-DD: [[journal/entry]])` (the id from the KB root: a
+     Markdown link resolves from the live page's folder and the gate refuses it as broken);
    - `concept_patch` the entry to `status: archived` and add at the top of its body
-     `> Archived YYYY-MM-DD: lessons in [page](id), [page](id).` (or `> Archived YYYY-MM-DD: no
+     `> Archived YYYY-MM-DD: lessons in [[id]], [[id]].` (or `> Archived YYYY-MM-DD: no
      durable lessons.`);
    - create or update the quarterly digest `<journal>/archive-<year>-q<quarter>` (type `digest`, which
      `digest_missing` requires - `map_update` `concept_types` adds it to a strict map - status
