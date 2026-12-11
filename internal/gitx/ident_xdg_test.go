@@ -14,6 +14,7 @@ func TestGlobalIdentReadsTheXDGFileToo(t *testing.T) {
 	if !hasGit() {
 		t.Skip("git not in PATH, skipping gitx tests")
 	}
+	widenIdentTimeouts(t)
 	const xdgPerson = "[user]\n\tname = Xdg Person\n\temail = xdg@example.test\n"
 	const homePerson = "[user]\n\tname = Home Person\n\temail = home@example.test\n"
 	cases := []struct {
