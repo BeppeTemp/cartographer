@@ -38,7 +38,7 @@ A directive of a brief KB (no `block: full`) is not compared: its curated text i
 
 ## The guide
 
-`initialize` and `kb_guide` carry what a KB inherits to a connection that has no managed block (`GuideKB` reads `chainFor`, the one chain every surface uses). After the KB's own rules, an ancestor the caller reads is one line (with `kb_guide` `kb: <name>` on a routed connection), and an ancestor it cannot read but that projects is its curated `instructions.md` behind a sentence naming it, the KB that depends on it and that the caller cannot read it, locked ones first. An unreadable ancestor that does not project is not in the chain, so the guide is byte-identical to its absence; a chain that cannot be read adds nothing and never fails a handshake.
+`initialize` and `kb_guide` carry what a KB inherits to a connection that has no managed block (`GuideKB` reads `chainFor`, the one chain every surface uses). Right after the routing paragraphs, before the operational section and the KBs' own rules (a host cuts the text at 4096 characters, D2731), an ancestor the caller reads is one line, once however many KBs depend on it, naming its dependents (with `kb_guide` `kb: <name>` on a routed connection), and an ancestor it cannot read but that projects is its curated `instructions.md` behind a sentence naming it, the KBs that depend on it and that the caller cannot read it, locked ones first. An unreadable ancestor that does not project is not in the chain, so the guide is byte-identical to its absence; a chain that cannot be read adds nothing and never fails a handshake.
 
 ## The budget
 

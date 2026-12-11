@@ -379,3 +379,78 @@ func TestRenderGuide_CapBudget(t *testing.T) {
 		t.Errorf("a guide of 3 KBs carries the sentence:\n%s", one)
 	}
 }
+
+// D-new-guide-rules-first: what a KB inherits comes before the operational
+// section and the KBs' own curated text, so the 4096-character cut of a host
+// (Claude Code) falls inside text kb_guide returns anyway.
+func TestRenderGuide_InheritedRulesFirst(t *testing.T) {
+	long := strings.Repeat("Own rule of this KB, long on purpose.\n", 60)
+	base := contract.InheritedGuide{Name: "base-kb", Served: true}
+	org := contract.InheritedGuide{Name: "org-kb", Projected: true, Curated: "Org rule: cite the page.\n"}
+	kbs := []contract.GuideKB{
+		{Name: "kb-a", Archives: []string{"notes"}, Curated: long, Inherited: []contract.InheritedGuide{base, org}},
+		{Name: "kb-b", Archives: []string{"notes"}, Curated: long, Inherited: []contract.InheritedGuide{base, org}},
+		{Name: "kb-c", Archives: []string{"notes"}, Curated: long, Inherited: []contract.InheritedGuide{base}},
+	}
+	g := contract.RenderGuide(kbs, contract.GuideOptions{Routed: true, Procedures: guideProcs()})
+	if n := strings.Count(g, "has rules of its own"); n != 1 {
+		t.Errorf("one pointer per ancestor however many KBs depend on it, got %d:\n%s", n, g)
+	}
+	if !strings.Contains(g, `"kb-a", "kb-b", "kb-c" depend on, has rules of its own: read them with `+"`kb_guide` `kb: base-kb`") {
+		t.Errorf("the pointer names every dependent:\n%s", g)
+	}
+	if strings.Count(g, "Org rule: cite the page.") != 1 {
+		t.Errorf("a projected ancestor's rules appear once:\n%s", g)
+	}
+	head := g
+	if len(head) > 4096 {
+		head = head[:4096]
+	}
+	for _, want := range []string{"has rules of its own", "Org rule: cite the page.", "Operational instructions:"} {
+		if !strings.Contains(head, want) {
+			t.Errorf("%q is past the first 4096 bytes:\n%s", want, g)
+		}
+	}
+	ptr, proj, ops, own := strings.Index(g, "has rules of its own"), strings.Index(g, "Org rule"), strings.Index(g, "Operational instructions:"), strings.Index(g, "Own rule of this KB")
+	if !(ptr < proj && proj < ops && ops < own) {
+		t.Errorf("order must be pointers, projected rules, operational, own bodies (%d %d %d %d)", ptr, proj, ops, own)
+	}
+	if !strings.HasSuffix(g, long+"\n") {
+		t.Errorf("the own bodies end the guide")
+	}
+}
+
+// The order holds past the cap (More) and on a connection without a `kb`
+// argument (not routed, where a pointer names the ancestor without kb_guide).
+func TestRenderGuide_InheritedRulesFirstVariants(t *testing.T) {
+	base := contract.InheritedGuide{Name: "base-kb", Served: true}
+	org := contract.InheritedGuide{Name: "org-kb", Projected: true, Curated: "Org rule: cite the page.\n"}
+	kbs := []contract.GuideKB{
+		{Name: "kb-a", Archives: []string{"notes"}, Curated: "Own rule of kb-a.\n", Inherited: []contract.InheritedGuide{base, org}},
+	}
+	index := func(t *testing.T, g, s string) int {
+		t.Helper()
+		i := strings.Index(g, s)
+		if i < 0 {
+			t.Fatalf("%q missing:\n%s", s, g)
+		}
+		return i
+	}
+	t.Run("more", func(t *testing.T) {
+		g := contract.RenderGuide(kbs, contract.GuideOptions{Routed: true, More: 7, Procedures: guideProcs()})
+		more, ptr, proj, ops, own := index(t, g, "7 more KBs are mounted"), index(t, g, "has rules of its own"), index(t, g, "Org rule"), index(t, g, "Operational instructions:"), index(t, g, "Own rule of kb-a")
+		if !(more < ptr && ptr < proj && proj < ops && ops < own) {
+			t.Errorf("order must be more-sentence, pointers, projected, operational, own (%d %d %d %d %d):\n%s", more, ptr, proj, ops, own, g)
+		}
+	})
+	t.Run("not routed", func(t *testing.T) {
+		g := contract.RenderGuide(kbs, contract.GuideOptions{Procedures: guideProcs()})
+		if strings.Contains(g, "kb_guide` `kb:") {
+			t.Errorf("a connection without a kb argument is not told to pass one:\n%s", g)
+		}
+		ptr, proj, ops, own := index(t, g, `The "base-kb" KB, which "kb-a" depends on, has rules of its own.`), index(t, g, "Org rule"), index(t, g, "Operational instructions:"), index(t, g, "Own rule of kb-a")
+		if !(ptr < proj && proj < ops && ops < own) {
+			t.Errorf("order must be pointers, projected, operational, own (%d %d %d %d):\n%s", ptr, proj, ops, own, g)
+		}
+	})
+}

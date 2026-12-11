@@ -1,6 +1,7 @@
 ---
 topic: control-plane
 amends: D1097, D1110, D1183
+amended_by: D2731
 ---
 
 # D2685 — The agent's start names at most 50 KBs; the rest is on demand
