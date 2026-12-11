@@ -165,7 +165,7 @@ A feed only this client can read (a mailbox, a chat reached through its own conn
 - One Source for the feed: `source_register` with `source_shape: feed` and the feed as `locator`; its `feed_cursor` records how far you have read.
 - One Source per message: locator `<feed locator>#<message id>` (the feed's own id, never subject or position), no `sha256`; a message seen twice returns `duplicate: true`.
 - The cursor moves last: after every listed message is handled, `concept_patch` the feed Source's `feed_cursor` with the `if_match` read at the start; `stale_write` means another run moved it: stop.
-- Never write the cursor in prose. A Surveyor serving the same KB marks such a feed `feed_error: recipe_unknown`: keep agent-held feeds in a KB no poll task serves.
+- Never write the cursor in prose. A Surveyor serving the same KB leaves a feed whose recipe it does not know alone (it logs a line): keep agent-held feeds in a KB no poll task serves.
 - docs: use-cases, Keep a feed with an agent.
 
 ## Reference

@@ -94,8 +94,8 @@ One `source_register` call: `title`, `source_kind`, `locator`, `source_shape`, `
 one. `duplicate: true` means the Source exists: patch it instead. Only when the operator wants globs or an interval
 other than the defaults: `concept_read`, then `concept_patch` with `if_match` for `feed_include` and
 `feed_interval`. Run the test again with `--source <id>` (and `--kb` when the config names several): the stored
-Source must list as before. `source_register` needs its journal to exist: the default is `sources`, fixed; for another journal pass `map`. Tell the operator that until the config is deployed the poll writes
-`feed_error: recipe_unknown` for this Source, which is harmless.
+Source must list as before. `source_register` needs its journal to exist: the default is `sources`, fixed; for another journal pass `map`. Tell the operator that until the config is deployed the Surveyor leaves this Source alone
+(it logs one line, writes nothing), which is harmless.
 
 ## 8. Extend the plan
 

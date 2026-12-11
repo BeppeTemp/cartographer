@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"slices"
 	"sort"
@@ -113,6 +114,10 @@ type pollInstance struct {
 	// kept here, in memory like the ingest skip set; a restart polls once more.
 	mu      sync.Mutex
 	checked map[string]time.Time
+	// unknownSeen is the recipe last logged for each "kb\x00id" skipped for a
+	// recipe this Surveyor does not know: one line per change, and bounded by the
+	// number of Sources, not by the names an author tries.
+	unknownSeen map[string]string
 }
 
 // noteChecked records a poll of the feed that wrote nothing; the key is the KB
@@ -289,6 +294,16 @@ func (in *pollInstance) Next(_ context.Context, kb string, tools ToolCaller) (*W
 			}
 			f, perr := feed.Parse(ent, in.def, in.min)
 			f.CheckedAt = in.checkedAt(kb, r.ID, f.CheckedAt)
+			// The raw field, not f.Recipe: feed.Parse returns a zero Feed on a bad
+			// feed_interval, and a Source of another perimeter stays its owner's.
+			rawRecipe, _ := ent.Fields["recipe"].(string)
+			if !in.knowsRecipe(rawRecipe) {
+				// Another perimeter's Source, or a typo: either way this Surveyor
+				// writes nothing, a feed_error and a feed_checked_at stamped here
+				// would delay the owner's poll and make its Source look broken.
+				in.noteUnknownRecipe(kb, r.ID, rawRecipe)
+				continue
+			}
 			due := perr == nil && f.Due(now)
 			if perr != nil {
 				// A feed that does not parse is recorded as bad_field, at most once
@@ -310,6 +325,33 @@ func (in *pollInstance) Next(_ context.Context, kb string, tools ToolCaller) (*W
 		return nil, nil
 	}
 	return &WorkItem{Key: best.f.ID, Data: *best}, nil
+}
+
+func (in *pollInstance) knowsRecipe(name string) bool {
+	_, ok := in.reg.Get(name)
+	return ok
+}
+
+// noteUnknownRecipe is the operator's signal for a Source left alone: one log
+// line per Source and recipe and process. `cartographer surveyor source test`
+// still reports recipe_unknown for it.
+func (in *pollInstance) noteUnknownRecipe(kb, id, recipe string) {
+	key := kb + "\x00" + id
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if last, ok := in.unknownSeen[key]; ok && last == recipe {
+		return
+	}
+	if in.unknownSeen == nil {
+		in.unknownSeen = map[string]string{}
+	}
+	in.unknownSeen[key] = recipe
+	// %q: the name is the author's, an escape sequence in it must not reach a terminal.
+	what := fmt.Sprintf("recipe %q is not known to this Surveyor (another perimeter's, or a misspelled name)", oneLineClip(recipe, 80))
+	if recipe == "" {
+		what = "it names no recipe (a feed kept by an agent, or a Source missing its recipe)"
+	}
+	log.Printf("surveyor: poll leaves %s/%s alone: %s", kb, id, what)
 }
 
 // pollRun is one feed's run and its counters.

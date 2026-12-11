@@ -137,12 +137,36 @@ func TestSourceTestReportsWhatThePollWouldWrite(t *testing.T) {
 			if err != nil || rep.Failure == nil {
 				t.Fatalf("%v %+v", err, rep)
 			}
+			if name == "recipe unknown" {
+				// The poll leaves such a Source alone (#2722): nothing is written,
+				// while the dry run still says recipe_unknown.
+				if rep.Failure.Code != codeRecipeUnknown {
+					t.Errorf("dry run said %+v", rep.Failure)
+				}
+				before := fmt.Sprint(e.feed())
+				if it, res, err := e.poll(); err != nil || it != nil || res.Commits != 0 || fmt.Sprint(e.feed()) != before {
+					t.Errorf("the poll touched the Source: %v %+v %v", it, res, err)
+				}
+				return
+			}
 			e.mustPoll()
 			got, _ := e.feed()["feed_error"].(string)
 			if !strings.HasPrefix(got, rep.Failure.Code+": ") || !strings.Contains(got, rep.Failure.Detail) {
 				t.Errorf("poll wrote %q, dry run said %+v", got, rep.Failure)
 			}
 		})
+	}
+}
+
+// A recipe this Surveyor does not know is not written by the poll (it is another
+// perimeter's, #2722): the dry run is where the operator still sees recipe_unknown.
+func TestSourceTestStillReportsAnUnknownRecipe(t *testing.T) {
+	e := newPollEnv(t, Config{})
+	delete(e.feed(), "recipe") // an agent-held feed has none: the dry run says so too
+	rep, err := SourceTest(context.Background(), &Config{GitAllowHosts: []string{"git.example.com"}},
+		SourceTestInput{Source: "sources/feed", Tools: e.k, Clone: e.in.clone})
+	if err != nil || rep.Failure == nil || rep.Failure.Code != codeRecipeUnknown {
+		t.Fatalf("%v %+v", err, rep)
 	}
 }
 
