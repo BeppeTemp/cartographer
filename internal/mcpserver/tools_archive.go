@@ -69,6 +69,9 @@ func toolConceptArchive(k *kb.KB) Tool {
 			if status != "deprecated" && status != kb.StatusArchived {
 				return errorResult(fmt.Sprintf("concept_archive: status must be deprecated or archived, got %q", status)), nil
 			}
+			if isReservedFolder(to) {
+				return errorResult("concept_archive: " + kb.ReservedMapError(to).Error()), nil
+			}
 			archives, err := k.ListArchives()
 			if err != nil {
 				return errorResult(fmt.Sprintf("concept_archive: list maps: %v", relPathErr(err, k.Root))), nil

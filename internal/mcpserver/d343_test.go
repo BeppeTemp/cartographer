@@ -358,3 +358,41 @@ func TestWholeKBToolOnAKBOutsideTheTokenScope(t *testing.T) {
 		}
 	}
 }
+
+// #2710: a hand-made folder with a reserved name is not a Map.
+func TestMapListSkipsAReservedNameFolder(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	k.AuthName = "docs"
+	s := New("test")
+	RegisterKBTools(s, k, Deps{})
+	if err := os.MkdirAll(filepath.Join(k.DataRoot(), "services"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out := callOK(t, s, "map_list", `{}`); strings.Contains(out, `"name":"services"`) || strings.Contains(out, `"name": "services"`) {
+		t.Fatalf("map_list lists the reserved folder: %s", out)
+	}
+}
+
+// #2710: atlas_overview does not list a reserved-name folder, even one that
+// carries a _map.md.
+func TestAtlasOverviewSkipsAReservedNameFolder(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	k.AuthName = "docs"
+	s := New("test")
+	RegisterKBTools(s, k, Deps{})
+	dir := filepath.Join(k.DataRoot(), "services")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "_map.md"), []byte("---\ntype: Map\nkind: map\ntitle: S\n---\n# S\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := callOK(t, s, "atlas_overview", `{}`); strings.Contains(out, "**services**") {
+		t.Fatalf("atlas_overview lists the reserved folder: %s", out)
+	}
+	if out := callOK(t, s, "map_list", `{}`); strings.Contains(out, `"name":"services"`) || strings.Contains(out, `"name": "services"`) {
+		t.Fatalf("map_list lists it: %s", out)
+	}
+}

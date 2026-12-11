@@ -316,6 +316,9 @@ func (m *MultiKBServer) uiOverview(w http.ResponseWriter, r *http.Request, srv *
 	collections := []uiCollectionRow{}
 	counts := archiveCounts(res.Entries)
 	for _, name := range archives {
+		if isReservedFolder(name) {
+			continue
+		}
 		kind := uiArchiveKind(k, name)
 		if !VisibleCollection(ctx, k, name, kind) {
 			continue

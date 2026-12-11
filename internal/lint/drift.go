@@ -219,7 +219,20 @@ func unmappedFolderFindings(k *kb.KB, archives []string, concepts map[okf.Concep
 	}
 	var out []Finding
 	for _, name := range archives {
-		if !withConcepts[name] || !scopeMatches(name) || slices.Contains(okf.ReservedMapNames, name) {
+		if slices.Contains(okf.ReservedMapNames, name) {
+			// A hand-made folder (a clone, an import) with a reserved name is
+			// invisible to every read, concept_list and lint included (#2710):
+			// say so once, whatever it holds. No fix: its pages need a person's
+			// concept_move.
+			if scopeMatches(name) {
+				out = append(out, newFinding("unmapped_folder", Finding{
+					Path:    name,
+					Message: fmt.Sprintf("folder %q has a reserved name (reserved names: %s): its pages are invisible to concept_list and lint and map_list does not list it — reserved name: rename the folder, e.g. with concept_move of its pages", name, strings.Join(okf.ReservedMapNames, ", ")),
+				}))
+			}
+			continue
+		}
+		if !withConcepts[name] || !scopeMatches(name) {
 			continue
 		}
 		if _, err := k.ReadRaw(name + "/_map.md"); err == nil {

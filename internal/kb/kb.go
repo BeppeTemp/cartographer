@@ -711,6 +711,10 @@ func reservedMapError(name string) error {
 		okf.ErrInvalidPath, name, ServicesNamespace, strings.Join(okf.ReservedMapNames, ", "), ServicesNamespace)
 }
 
+// ReservedMapError is reservedMapError for callers outside the package
+// (concept_archive refuses a reserved target with map_create's message).
+func ReservedMapError(name string) error { return reservedMapError(name) }
+
 func isReservedMapName(name string) bool {
 	for _, r := range okf.ReservedMapNames {
 		if name == r {

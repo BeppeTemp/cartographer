@@ -58,6 +58,9 @@ func toolAtlasOverview(k *kb.KB) Tool {
 			} else {
 				counts := visibleMapCounts(ctx, k)
 				for _, a := range archives {
+					if isReservedFolder(a) {
+						continue
+					}
 					kind := "map"
 					if meta, err := k.ReadArchiveMeta(a); err == nil {
 						if v, ok := meta.Get("kind"); ok {
@@ -1184,6 +1187,12 @@ func visibleMapCounts(ctx requestContext, k *kb.KB) map[string]int {
 
 // --- map_list ---
 
+// isReservedFolder reports a data/ folder named like a reserved Map: never a
+// Map, so neither map_list nor the Atlas lists it; lint reports it (#2710).
+func isReservedFolder(name string) bool {
+	return slices.Contains(okf.ReservedMapNames, name)
+}
+
 func toolMapList(k *kb.KB) Tool {
 	return Tool{
 		Name:        "map_list",
@@ -1250,6 +1259,9 @@ func toolMapList(k *kb.KB) Tool {
 			// Empty is `[]`, never null or prose (D1327).
 			infos := []mapInfo{}
 			for _, name := range archives {
+				if isReservedFolder(name) {
+					continue
+				}
 				kind := "map"
 				if meta, err := k.ReadArchiveMeta(name); err == nil {
 					if v, ok := meta.Get("kind"); ok {
