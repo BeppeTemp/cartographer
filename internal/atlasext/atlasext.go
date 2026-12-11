@@ -42,15 +42,15 @@ const (
 	maxColumns                = 8
 	maxQuery                  = 8
 	defaultLimit, maxLimit    = 100, 200
-	defaultViewIcon           = "list"
-	defaultAppIcon            = "paths"
+	defaultViewIcon           = "extension"
+	defaultAppIcon            = "extension"
 	sampleKB                  = "kb-a"
 	dataOnly                  = "data only: nothing runs"
 )
 
 // Icons are the Atlas icons a declaration may name; TestIconsExistInTheAtlas
 // keeps them equal to web/src/components/Icon.tsx.
-var Icons = []string{"list", "sources", "services", "artifacts", "key", "paths", "eye", "lock", "alert", "person"}
+var Icons = []string{"extension", "list", "sources", "services", "artifacts", "key", "paths", "eye", "lock", "alert", "person"}
 
 var (
 	nameRe     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)

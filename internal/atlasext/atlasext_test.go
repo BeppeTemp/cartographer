@@ -181,3 +181,22 @@ func TestIconsExistInTheAtlas(t *testing.T) {
 		}
 	}
 }
+
+// A view or an app that declares no icon draws the neutral extension glyph, not a
+// link or a list; a declared one is kept, and `extension` itself is declarable.
+func TestUndeclaredIconIsTheExtensionGlyph(t *testing.T) {
+	v, probs := ParseView([]byte(strings.Replace(goodView, "icon: sources\n", "", 1)))
+	if len(probs) != 0 || v.Icon != "extension" {
+		t.Errorf("view: %v %q", probs, v.Icon)
+	}
+	a, probs := ParseApp([]byte(goodApp))
+	if len(probs) != 0 || a.Icon != "extension" {
+		t.Errorf("app: %v %q", probs, a.Icon)
+	}
+	if v, _ := ParseView([]byte(goodView)); v.Icon != "sources" {
+		t.Errorf("a declared icon is kept: %q", v.Icon)
+	}
+	if _, probs := ParseApp([]byte(goodApp + "icon: extension\n")); len(probs) != 0 {
+		t.Errorf("extension is declarable: %v", probs)
+	}
+}

@@ -209,3 +209,43 @@ describe("a failed read of the extensions", () => {
     expect(window.location.search).toContain("panel=ext");
   });
 });
+
+describe("the Extensions rail section", () => {
+  it("sits after every core panel, Settings included, and is no part of their list", async () => {
+    open("?kb=kb-a");
+    stubApi({ "/extensions": () => json(ext({ views: [view()], apps: [app] })) });
+    render(<App />);
+    const rail = await screen.findByRole("navigation", { name: "Atlas navigation" });
+    const section = await within(rail).findByRole("region", { name: "Extensions" });
+    const settings = within(rail).getByRole("button", { name: "Settings" });
+    const core = settings.closest("ul.rail__panels")!;
+    // The core panels are one group, Settings last in it; the plugin entries are not in it.
+    expect(core.contains(section)).toBe(false);
+    expect(core.contains(within(rail).getByRole("button", { name: "Source ledger" }))).toBe(false);
+    expect(within(core as HTMLElement).getByRole("button", { name: "Atlas" })).toBeInTheDocument();
+    // The section follows the core panels and comes before the Maps' scroll area.
+    expect(core.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const scroll = rail.querySelector(".rail__scroll");
+    if (scroll) expect(section.compareDocumentPosition(scroll) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Headed like MAPS and JOURNALS.
+    expect(within(section).getByRole("heading", { name: "Extensions" })).toHaveClass("rail__title");
+  });
+
+  it("draws the icon a plugin declares, else one neutral extension icon (not a link)", async () => {
+    open("?kb=kb-a");
+    stubApi({
+      "/extensions": () => json(ext({ views: [view({ icon: "health" }), view({ name: "two", title: "Two", icon: "no-such" })], apps: [{ ...app, icon: "" }] })),
+    });
+    render(<App />);
+    const rail = await screen.findByRole("navigation", { name: "Atlas navigation" });
+    const path = (el: HTMLElement) => el.querySelector("svg path, svg")?.outerHTML ?? "";
+    const declared = path(await within(rail).findByRole("button", { name: "Source ledger" }));
+    const fallback = path(within(rail).getByRole("button", { name: "Two" }));
+    const appIcon = path(within(rail).getByRole("link", { name: /Board/ }));
+    const health = path(within(rail).getByRole("button", { name: /^Health/ }));
+    expect(declared).toBe(health);
+    expect(fallback).not.toBe(health);
+    // An app with no icon of its own gets the same neutral one, not the chain of links.
+    expect(appIcon).toBe(fallback);
+  });
+});

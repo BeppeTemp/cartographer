@@ -164,49 +164,6 @@ export function LeftRail({
             </button>
           </li>
         )}
-        {extensions && extensions.views.length + extensions.apps.length > 0 && (
-          <li className="rail__ext">
-            <h2 className="rail__title">Extensions</h2>
-            <ul className="rail__ext-list">
-              {extensions.views.map((v) => {
-                const id = `${v.plugin}/${v.name}`;
-                return (
-                  <li key={id}>
-                    <button
-                      type="button"
-                      className="rail__panel"
-                      aria-label={v.title}
-                      title={collapsed ? v.title : undefined}
-                      aria-current={panel === "ext" && activeExt === id ? "page" : undefined}
-                      onClick={() => onExtension?.(id)}
-                    >
-                      <RailGlyph name={v.icon} fallback="list" label={v.title} />
-                    </button>
-                  </li>
-                );
-              })}
-              {extensions.apps.map((a) => {
-                const host = appHost(a.url);
-                return (
-                  host && (
-                    <li key={`${a.plugin}/${a.name}`}>
-                      <a
-                        className="rail__panel"
-                        href={a.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={`${a.title}, opens ${host} in a new tab`}
-                        title={collapsed ? a.title : undefined}
-                      >
-                        <RailGlyph name={a.icon} fallback="paths" label={a.title} />
-                      </a>
-                    </li>
-                  )
-                );
-              })}
-            </ul>
-          </li>
-        )}
         <li>
           <button
             type="button"
@@ -223,6 +180,50 @@ export function LeftRail({
           </button>
         </li>
       </ul>
+
+      {extensions && extensions.views.length + extensions.apps.length > 0 && (
+        <section className="rail__ext" aria-label="Extensions">
+          <h2 className="rail__title">Extensions</h2>
+          <ul className="rail__ext-list">
+            {extensions.views.map((v) => {
+              const id = `${v.plugin}/${v.name}`;
+              return (
+                <li key={id}>
+                  <button
+                    type="button"
+                    className="rail__panel"
+                    aria-label={v.title}
+                    title={collapsed ? v.title : undefined}
+                    aria-current={panel === "ext" && activeExt === id ? "page" : undefined}
+                    onClick={() => onExtension?.(id)}
+                  >
+                    <RailGlyph name={v.icon} fallback="extension" label={v.title} />
+                  </button>
+                </li>
+              );
+            })}
+            {extensions.apps.map((a) => {
+              const host = appHost(a.url);
+              return (
+                host && (
+                  <li key={`${a.plugin}/${a.name}`}>
+                    <a
+                      className="rail__panel"
+                      href={a.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`${a.title}, opens ${host} in a new tab`}
+                      title={collapsed ? a.title : undefined}
+                    >
+                      <RailGlyph name={a.icon} fallback="extension" label={a.title} />
+                    </a>
+                  </li>
+                )
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {!collapsed && (
         <div
