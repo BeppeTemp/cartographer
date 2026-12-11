@@ -5,6 +5,7 @@ package configurator_test
 // pre-existing user content preserved byte-for-byte outside the block.
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -744,5 +745,31 @@ func TestCodexTableStringValue_MissingKey_ReturnsFalse(t *testing.T) {
 	body := "[[hooks.PreToolUse.hooks]]\ntype = \"command\"\n"
 	if _, ok := configurator.CodexTableStringValue(body, "command"); ok {
 		t.Errorf("expected ok=false when the key is absent")
+	}
+}
+
+// A config.toml that is not TOML is refused by Remove as Apply refuses it, with
+// the file named and left as it was: "not found" would hide it (#2712).
+func TestRemoveCodex_RefusesAnInvalidTOML(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("[[[broken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &configurator.ServerConfig{Name: "cartographer", URL: "https://mcp.example.test/mcp"}
+	for _, dry := range []bool{false, true} {
+		removed, err := configurator.Remove(cfg, configurator.ProviderCodex, dir, dry)
+		if removed || !errors.Is(err, configurator.ErrUnusableConfig) {
+			t.Fatalf("Remove(dry=%v) = %v, %v, want an ErrUnusableConfig refusal", dry, removed, err)
+		}
+		if got := configurator.UnusableConfigPath(err); got != path {
+			t.Errorf("refusal names %q, want %q", got, path)
+		}
+	}
+	if b, _ := os.ReadFile(path); string(b) != "[[[broken\n" {
+		t.Errorf("the file was changed: %q", b)
 	}
 }

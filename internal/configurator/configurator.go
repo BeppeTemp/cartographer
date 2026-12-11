@@ -359,7 +359,7 @@ func Apply(results []*EmitResult, baseDir string, dryRun bool) ([]string, error)
 			// cannot read it, and a block appended to it would hide that (#2195).
 			if raw, err := os.ReadFile(fullPath); err == nil {
 				if synErr := CheckTOMLSyntax(string(raw)); synErr != nil {
-					return written, newUnusableConfig(fullPath, fmt.Sprintf("existing file %s is not valid TOML: %v; fix it, or move it aside so that cartographer writes a new one (it is not deleted for you: it may hold more than our entry)", fullPath, synErr))
+					return written, unusableTOML(fullPath, synErr)
 				}
 			}
 			// Codex's rewrite can leave one marker of the block alone, far from
@@ -698,6 +698,13 @@ func removeEntryOnce(cfg *ServerConfig, provider Provider, baseDir, relPath stri
 	// that needs no change stays a clean disconnect. A dry run refuses too
 	// when it would have changed something.
 	if filepath.Ext(fullPath) == ".toml" {
+		// A file that is not TOML is refused here as on connect and sync: saying
+		// "not found" about a file we could not read would hide it (#2712).
+		if raw, err := os.ReadFile(fullPath); err == nil {
+			if synErr := CheckTOMLSyntax(string(raw)); synErr != nil {
+				return false, unusableTOML(fullPath, synErr)
+			}
+		}
 		if provider == ProviderCodex && !dryRun {
 			// Both files or neither: a refusal on the legacy file must not
 			// leave the block already removed from config.toml.
@@ -1417,6 +1424,11 @@ func UnusableConfigPath(err error) string {
 		return u.Path
 	}
 	return ""
+}
+
+// unusableTOML is the refusal for a client config file that is not TOML.
+func unusableTOML(path string, err error) error {
+	return newUnusableConfig(path, fmt.Sprintf("existing file %s is not valid TOML: %v; fix it, or move it aside so that cartographer writes a new one (it is not deleted for you: it may hold more than our entry)", path, err))
 }
 
 // unusableJSON is the refusal for a client config file that cannot be edited

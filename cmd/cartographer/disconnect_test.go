@@ -1147,3 +1147,28 @@ func TestCmdDisconnect_AnUnparsableConfigIsNotToldAsASymlink(t *testing.T) {
 		}
 	}
 }
+
+// A Codex config.toml that is not TOML is not "entry not found": the provider
+// stays connected, the file is named and the exit is non-zero (#2712).
+func TestCmdDisconnect_AnUnparsableCodexTOMLIsNamed(t *testing.T) {
+	dir := setupDisconnectFixture(t, "codex")
+	setHome(t, dir)
+	broken := filepath.Join(dir, ".codex", "config.toml")
+	if err := os.WriteFile(broken, []byte("[[[broken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var code int
+	var out string
+	errOut := withStderr(t, func() { out = withStdout(t, func() { code = cmdDisconnect([]string{"codex"}) }) })
+	if code != 1 {
+		t.Fatalf("disconnect = %d, want 1", code)
+	}
+	if strings.Contains(out, "not found") {
+		t.Errorf("stdout calls the entry not found:\n%s", out)
+	}
+	for _, want := range []string{"kept connected", broken, "move it aside"} {
+		if !strings.Contains(out+errOut, want) {
+			t.Errorf("output lacks %q:\n%s\n%s", want, out, errOut)
+		}
+	}
+}

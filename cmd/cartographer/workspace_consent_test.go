@@ -209,8 +209,13 @@ func TestWorkspaceAcceptAndReject(t *testing.T) {
 	if code := cmdWorkspaceAccept([]string{t.TempDir()}); code != 2 {
 		t.Errorf("accepting a path that is not pending = %d, want 2", code)
 	}
-	if code := cmdWorkspaceAccept(nil); code != 2 {
-		t.Errorf("accept with nothing = %d, want 2", code)
+	var noArg int
+	errOut := withStderr(t, func() { noArg = cmdWorkspaceAccept(nil) })
+	if noArg != 2 {
+		t.Errorf("accept with nothing = %d, want 2", noArg)
+	}
+	if !strings.Contains(errOut, "workspace accept <path>") || strings.Contains(errOut, "workspace bind") {
+		t.Errorf("accept with nothing prints:\n%s\nwant its own usage, not bind's", errOut)
 	}
 
 	withStdout(t, func() { code = cmdWorkspaceAccept([]string{"--all-pending"}) })
