@@ -455,3 +455,35 @@ func BenchmarkLineageSearch(b *testing.B) {
 		})
 	}
 }
+
+// A row of the related block of a lineage search names its KB, as a hit does;
+// a search of one KB leaves it out (#2708).
+func TestSearchLineageRelatedRowsNameTheirKB(t *testing.T) {
+	lsBackends(t, func(t *testing.T, mk func(*testing.T) Deps) {
+		pages := lsWith(map[string][]lsPage{"kb-c": {{"ops/c-link", "see [one](c-one.md)"}}})
+		f := newLSRig(t, mk, lsChain, pages)
+		related := func(args string) []map[string]any {
+			var out struct {
+				Related []map[string]any `json:"related"`
+			}
+			if err := json.Unmarshal([]byte(lsText(t, lsSearch(t, f, lineageAdmin(), args))), &out); err != nil {
+				t.Fatal(err)
+			}
+			return out.Related
+		}
+		rows := related(`{"query":"wombat","lineage":true,"limit":1}`)
+		if len(rows) == 0 {
+			t.Fatal("no related row: the fixture must produce one")
+		}
+		for _, r := range rows {
+			if r["kb"] != "kb-c" {
+				t.Fatalf("related row without its kb: %v", r)
+			}
+		}
+		for _, r := range related(`{"query":"wombat","limit":1}`) {
+			if _, has := r["kb"]; has {
+				t.Fatalf("a single-KB search names a kb in related: %v", r)
+			}
+		}
+	})
+}

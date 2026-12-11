@@ -11,7 +11,7 @@
         "idempotentHint": false,
         "readOnlyHint": true
       },
-      "description": "Keyword search over concepts; returns IDs, best first (all terms preferred, then OR fallback). A hit with read: \"whole\" is read whole. Glossary aliases match too (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true also searches the KBs this one depends on; subtree: true the KBs it groups.",
+      "description": "Keyword search over concepts; returns IDs, best first (all terms preferred, then OR fallback). read: \"whole\" = read it whole. Glossary aliases match (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true adds the KBs this one depends on; subtree: true those it groups.",
       "inputSchema": {
         "properties": {
           "include_archived": {
@@ -55,7 +55,7 @@
         "idempotentHint": false,
         "readOnlyHint": true
       },
-      "description": "Reads a concept: content_hash, frontmatter (parsed; frontmatter_raw only if it does not parse), body. with_content: true returns content (exact bytes) instead of body. section returns one section; outline: true only the headings; match greps lines.",
+      "description": "Reads a concept: content_hash, frontmatter (parsed; else frontmatter_raw), body. with_content: true returns content (exact bytes) instead of body. section: one section; outline: true: headings only; match greps lines.",
       "inputSchema": {
         "properties": {
           "context": {
@@ -100,7 +100,7 @@
         "idempotentHint": false,
         "readOnlyHint": true
       },
-      "description": "Reads a folder's index.md (root if empty). with_hash: {path, content, content_hash} (if_match for index_patch). Over 60 KB: outline, unless full or with_hash; outline: true forces it.",
+      "description": "Reads a folder's index.md (root if empty). with_hash: {path, content, content_hash} (if_match for index_patch). Over 60 KB: outline unless full/with_hash; outline: true forces.",
       "inputSchema": {
         "properties": {
           "full": {
@@ -129,7 +129,7 @@
         "idempotentHint": false,
         "readOnlyHint": true
       },
-      "description": "The concepts around a question or given concepts, ranked over links both ways: one call instead of chaining search, concept_read and graph_neighbors.",
+      "description": "The concepts around a question or given concepts, ranked over links both ways: replaces chaining search, concept_read, graph_neighbors.",
       "inputSchema": {
         "properties": {
           "ids": {
@@ -155,7 +155,7 @@
         "idempotentHint": false,
         "readOnlyHint": true
       },
-      "description": "Neighbors within depth hops (default 1), nearest first: out = linked from it, in = linking to it, both.",
+      "description": "Neighbors within depth hops (1), nearest first: out = linked from it, in = linking to it, both. limit 200, max 1000; truncated gives total.",
       "inputSchema": {
         "properties": {
           "depth": {
@@ -188,7 +188,7 @@
         "idempotentHint": false,
         "readOnlyHint": true
       },
-      "description": "Exhaustive inventory (id, title, type, status; fields adds keys, content_hash too) under a scope prefix, sorted by id; empty = all. filters apply before limit/offset. For curated navigation use index_get.",
+      "description": "Inventory (id, title, type, status; fields adds keys, content_hash too) under a scope prefix, by id; empty = all. filters apply before limit (500, max 1000); truncated gives total and next_offset, pass it as offset. Curated: index_get.",
       "inputSchema": {
         "properties": {
           "fields": {

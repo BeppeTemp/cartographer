@@ -28,6 +28,9 @@ type relatedHit struct {
 	Title string `json:"title,omitempty"`
 	Via   string `json:"via,omitempty"`
 	Bytes int64  `json:"bytes"`
+	// KB names the KB the row belongs to: set only by a lineage or subtree
+	// search, as a hit's kb is, so the same id in two KBs is told apart.
+	KB string `json:"kb,omitempty"`
 }
 
 // relatedLimit is the block size a `related` argument asks for: absent is the
