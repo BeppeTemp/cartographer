@@ -96,7 +96,7 @@ func toolAtlasOverview(k *kb.KB) Tool {
 func toolIndexGet(k *kb.KB) Tool {
 	return Tool{
 		Name:        "index_get",
-		Description: "Reads a folder's index.md (root if empty). with_hash: {path, content, content_hash} (if_match for index_patch). Over 60 KB: outline, unless full or with_hash; outline: true forces it.",
+		Description: "Reads a folder's index.md (root if empty). with_hash: {path, content, content_hash} (if_match for index_patch). Over 60 KB: outline unless full/with_hash; outline: true forces.",
 		ReadOnly:    true,
 		InputSchema: json.RawMessage(`{
 			"type": "object",
@@ -210,7 +210,7 @@ func toolConceptRead(k *kb.KB, reads *readAccessLog) Tool {
 	return Tool{
 		Name:        "concept_read",
 		AlwaysLoad:  true,
-		Description: "Reads a concept: content_hash, frontmatter (parsed; frontmatter_raw only if it does not parse), body. with_content: true returns content (exact bytes) instead of body. section returns one section; outline: true only the headings; match greps lines.",
+		Description: "Reads a concept: content_hash, frontmatter (parsed; else frontmatter_raw), body. with_content: true returns content (exact bytes) instead of body. section: one section; outline: true: headings only; match greps lines.",
 		ReadOnly:    true,
 		InputSchema: json.RawMessage(`{
 			"type": "object",
@@ -1454,7 +1454,7 @@ func parseConceptListTimestamp(value string) (time.Time, error) {
 func toolConceptList(k *kb.KB) Tool {
 	return Tool{
 		Name:        "concept_list",
-		Description: "Exhaustive inventory (id, title, type, status; fields adds keys, content_hash too) under a scope prefix, sorted by id; empty = all. filters apply before limit/offset. For curated navigation use index_get.",
+		Description: "Inventory (id, title, type, status; fields adds keys, content_hash too) under a scope prefix, by id; empty = all. filters apply before limit (500, max 1000); truncated gives total and next_offset, pass it as offset. Curated: index_get.",
 		ReadOnly:    true,
 		InputSchema: json.RawMessage(`{
 			"type": "object",
@@ -1622,7 +1622,7 @@ const (
 func toolGraphNeighbors(k *kb.KB) Tool {
 	return Tool{
 		Name:        "graph_neighbors",
-		Description: "Neighbors within depth hops (default 1), nearest first: out = linked from it, in = linking to it, both.",
+		Description: "Neighbors within depth hops (1), nearest first: out = linked from it, in = linking to it, both. limit 200, max 1000; truncated gives total.",
 		ReadOnly:    true,
 		InputSchema: json.RawMessage(`{
 			"type": "object",

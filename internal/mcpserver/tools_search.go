@@ -132,7 +132,7 @@ func toolSearch(k *kb.KB, rec *searchReconciler, misses *searchMissLog, reads *r
 	if deps.SQLIndex != nil {
 		description = "Keyword search over concepts (SQLite FTS5, substring matching); returns IDs, best first."
 	}
-	description += " A hit with read: \"whole\" is read whole. Glossary aliases match too (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true also searches the KBs this one depends on; subtree: true the KBs it groups."
+	description += " read: \"whole\" = read it whole. Glossary aliases match (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true adds the KBs this one depends on; subtree: true those it groups."
 
 	return Tool{
 		Name:        "search",
@@ -306,6 +306,12 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 	}
 	if !archivedFallback {
 		if block := relatedBlock(ctx, k, seeds, relatedLimit(params.Related)); len(block) > 0 {
+			if lin != nil && len(lin.Lineage.Searched) > 0 {
+				// The block follows the named KB's graph (the first searched).
+				for i := range block {
+					block[i].KB = lin.Lineage.Searched[0]
+				}
+			}
 			result["related"] = block
 		}
 	}

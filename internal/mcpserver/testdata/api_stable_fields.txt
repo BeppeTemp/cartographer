@@ -252,3 +252,4 @@
 /whoami	$.permissions[].types	array
 /whoami	$.permissions[].types[]	string
 /whoami	$.permissions[].write	boolean
+/kbs/{kb}/search	$.related[].kb	string

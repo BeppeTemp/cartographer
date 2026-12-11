@@ -795,6 +795,9 @@
           "id": {
             "type": "string"
           },
+          "kb": {
+            "type": "string"
+          },
           "title": {
             "type": "string"
           },
