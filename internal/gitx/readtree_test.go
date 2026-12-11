@@ -206,14 +206,29 @@ func TestFetchErrorRemedyBranch(t *testing.T) {
 	}
 }
 
+// The fetch of a silent remote ends on FetchTimeout when the caller gave no
+// deadline. The test reads no clock: without the deadline the fetch never
+// returns, so it waits for the call itself and the generous safety only turns
+// that hang into a failure; a loaded runner slowing git or the kill cannot
+// change the outcome (#2744: the earlier 10 s bound counted git init and the
+// kill into the elapsed time).
 func TestFetchTreeDefaultDeadline(t *testing.T) {
 	old := FetchTimeout
 	FetchTimeout = 300 * time.Millisecond
 	defer func() { FetchTimeout = old }()
 	tmp := removeWhenFree(t)
-	start := time.Now()
-	_, _, err := FetchTree(context.Background(), silentRemote(t), "", tmp, lim)
-	if err == nil || !errors.Is(err, ErrCloneTimeout) || time.Since(start) > 10*time.Second {
-		t.Errorf("silent remote: %v after %v", err, time.Since(start))
+	remote := silentRemote(t)
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := FetchTree(context.Background(), remote, "", tmp, lim)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrCloneTimeout) {
+			t.Errorf("silent remote: %v", err)
+		}
+	case <-time.After(2 * time.Minute):
+		t.Fatal("FetchTree on a silent remote did not end: no default deadline")
 	}
 }
