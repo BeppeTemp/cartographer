@@ -41,7 +41,7 @@ func TestKBStatusRelations(t *testing.T) {
 		"user-kb-2": {{"app-kb", "app-kb"}},
 	})
 	body, text := f.statusOf(t, adminCtx, "app-kb")
-	want := `{"depends_on":{"resolved":["core-kb"],"unresolved":[{"name":"other-kb","remote":"git.example.com/org/other-kb","reason":"not_mounted"}]},"dependents":["user-kb","user-kb-2"],"contains":[],"contained_by":[]}`
+	want := `{"depends_on":{"resolved":["core-kb"],"unresolved":[{"name":"other-kb","remote":"git.example.com/org/other-kb","reason":"not_mounted"}]},"dependents":["user-kb","user-kb-2"],"contains":{"resolved":[],"unresolved":[]},"contained_by":[]}`
 	if string(body["relations"]) != want {
 		t.Errorf("relations = %s\nwant %s", body["relations"], want)
 	}
@@ -50,7 +50,7 @@ func TestKBStatusRelations(t *testing.T) {
 	}
 	// Only dependents: depends_on arrays are empty, never null.
 	body, _ = f.statusOf(t, adminCtx, "core-kb")
-	if string(body["relations"]) != `{"depends_on":{"resolved":[],"unresolved":[]},"dependents":["app-kb"],"contains":[],"contained_by":[]}` {
+	if string(body["relations"]) != `{"depends_on":{"resolved":[],"unresolved":[]},"dependents":["app-kb"],"contains":{"resolved":[],"unresolved":[]},"contained_by":[]}` {
 		t.Errorf("core-kb relations = %s", body["relations"])
 	}
 }
@@ -270,13 +270,13 @@ func TestKBStatusRelationsContains(t *testing.T) {
 	f.declareContains(t, "group-kb-2", "child-kb")
 	g, _ := f.statusOf(t, adminCtx, "group-kb")
 	r := relationsOf(t, g)
-	if strings.Join(r.Contains, ",") != "child-kb,child-kb-2" || len(r.ContainedBy) != 0 {
+	if strings.Join(r.Contains.Resolved, ",") != "child-kb,child-kb-2" || len(r.Contains.Unresolved) != 1 || r.Contains.Unresolved[0].Name != "gone-kb" || r.Contains.Unresolved[0].Reason != "not_mounted" || len(r.ContainedBy) != 0 {
 		t.Errorf("group-kb relations = %s", g["relations"])
 	}
 	// A KB under two parents lists both, sorted.
 	c, _ := f.statusOf(t, adminCtx, "child-kb")
 	r = relationsOf(t, c)
-	if strings.Join(r.ContainedBy, ",") != "group-kb,group-kb-2" || r.Contains == nil || len(r.Contains) != 0 {
+	if strings.Join(r.ContainedBy, ",") != "group-kb,group-kb-2" || r.Contains.Resolved == nil || len(r.Contains.Resolved) != 0 || r.Contains.Unresolved == nil {
 		t.Errorf("child-kb relations = %s", c["relations"])
 	}
 	// A child the caller may not read at all answers like an unmounted one (a
@@ -324,7 +324,7 @@ func TestKBStatusRelationsContains(t *testing.T) {
 	cyc.declareContains(t, "b-kb", "a-kb")
 	ca, _ := cyc.statusOf(t, adminCtx, "a-kb")
 	r = relationsOf(t, ca)
-	if strings.Join(r.Contains, ",") != "b-kb" || strings.Join(r.ContainedBy, ",") != "b-kb" {
+	if strings.Join(r.Contains.Resolved, ",") != "b-kb" || strings.Join(r.ContainedBy, ",") != "b-kb" {
 		t.Errorf("cycle relations = %s", ca["relations"])
 	}
 }
@@ -351,5 +351,66 @@ func TestRelationsFromContainsAlone(t *testing.T) {
 	}
 	if g := renderKBGuide(writer, none.byName["child-kb"], nil, feedback.Mode("")); strings.Contains(g, marker) {
 		t.Error("guide has the sentence with none of the four")
+	}
+}
+
+// A declared child that does not resolve is shown with its reason, as depends_on
+// does (D-new-kb-status-contains-shape): not_mounted and remote_mismatch.
+func TestKBStatusRelationsContainsUnresolved(t *testing.T) {
+	t.Parallel()
+	f := newRelFixture(t, []string{"group-kb", "child-kb"}, nil)
+	f.declareContains(t, "group-kb", "child-kb", "gone-kb")
+	k := f.byName["group-kb"]
+	p := filepath.Join(k.Root, kb.SettingsFile)
+	old, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// child-kb is mounted, but its remote is another repository.
+	mismatch := strings.Replace(string(old), "git.example.com/org/child-kb", "git.example.com/org/elsewhere", 1)
+	if mismatch == string(old) {
+		t.Fatal("remote not found in the settings")
+	}
+	if err := os.WriteFile(p, []byte(mismatch), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	relGit(t, k, "add", kb.SettingsFile)
+	relGit(t, k, "commit", "-q", "-m", "mismatch")
+	relGit(t, k, "update-ref", "refs/remotes/origin/main", "HEAD")
+	g, text := f.statusOf(t, adminCtx, "group-kb")
+	r := relationsOf(t, g)
+	got := map[string]string{}
+	for _, u := range r.Contains.Unresolved {
+		got[u.Name] = u.Reason
+	}
+	if len(r.Contains.Resolved) != 0 || got["gone-kb"] != "not_mounted" || got["child-kb"] != "remote_mismatch" {
+		t.Errorf("contains = %s", text)
+	}
+}
+
+// The symptom of the issue: a KB created on an empty remote has no origin/HEAD,
+// and a sibling's kb_status answered relations_unavailable (no_origin_head).
+// Once the new KB's first push has run, the sibling's first call is available.
+func TestKBStatusRelationsAfterAKBIsCreatedOnAnEmptyRemote(t *testing.T) {
+	t.Parallel()
+	f := newRelFixture(t, []string{"app-kb", "new-kb"}, map[string][][2]string{"app-kb": {{"core-kb", "core-kb"}}}, "new-kb")
+	body, _ := f.statusOf(t, adminCtx, "app-kb")
+	if _, ok := body["relations_unavailable"]; !ok {
+		t.Fatalf("the precondition failed: a KB with no origin/HEAD does not make the sibling's relations unavailable: %s", body["relations"])
+	}
+	// new-kb gets a real, empty remote and its first sync pushes the branch.
+	k := f.byName["new-kb"]
+	bare := filepath.Join(t.TempDir(), "new-kb.git")
+	relGit(t, k, "init", "-q", "--bare", bare)
+	relGit(t, k, "remote", "set-url", "origin", bare)
+	if err := k.SyncOut(); err != nil {
+		t.Fatalf("SyncOut: %v", err)
+	}
+	body, text := f.statusOf(t, adminCtx, "app-kb")
+	if _, ok := body["relations_unavailable"]; ok {
+		t.Errorf("relations unavailable after the first push: %s", text)
+	}
+	if _, ok := body["relations"]; !ok {
+		t.Errorf("relations missing: %s", text)
 	}
 }

@@ -160,6 +160,14 @@ func runKBAttach(name, dataDir, configPath, remote string, out, errOut io.Writer
 		fmt.Fprintf(errOut, "Hint: the KB was left as it was, without an origin. If the commits carry an author the remote refuses, re-author them first: cartographer kb reauthor %s\n", name)
 		return 1
 	}
+	// Only when this push created the remote's first branch: a remote that
+	// already held the branch keeps the head its host chose (LsRemote above
+	// learnt it).
+	if !refs.HasRefs {
+		if err := gitx.SetRemoteHead(root, "origin", branch, env...); err != nil {
+			fmt.Fprintln(errOut, "Warning: origin/HEAD not set:", err)
+		}
+	}
 	attached = true
 
 	fmt.Fprintf(out, "KB %q: origin set to %s, pushed %s\n", name, shown, branch)
