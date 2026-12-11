@@ -59,7 +59,9 @@ Make bands wide and windows long: the lister keeps no state, so a band that flap
 
 The lister has no memory and neither does a unit, so the review is a task of `kind: prompt`
 ([deployment.md](../../../docs/deployment.md) §Prompt tasks). `instructions.md` has every worsened line recorded in a
-dated gap `gaps/verdict-<group>-<line>`; `system-review.md`, weekly, closes those whose newest line ends in `-> ok`,
+dated gap `gaps/verdict-<group>-<line>` (the ownership table names the group's existing gaps as targets with the
+service page, because the ingest guard admits only targets and a new gap beside one of them; with no gap among the
+targets the line is recorded on the service page); `system-review.md`, weekly, closes those whose newest line ends in `-> ok`,
 and raises as a new gap what no single line shows: a threshold that flaps, a state nobody acted on, several groups
 that moved together. It proposes no threshold and no fix, and it has no tool on the system.
 
