@@ -147,7 +147,9 @@ func TestKBStatus_UIURLOnlyForALocalCaller(t *testing.T) {
 		obj, _ := routedKBStatusConnection(t, fromPeer(h, c.peer, c.headers...), RoutedMountPath, "kb-a")
 		if !c.present {
 			raw, _ := json.Marshal(obj)
-			if _, ok := obj["ui_url"]; ok || strings.Contains(string(raw), "39273") {
+			if _, ok := obj["ui_url"]; ok || strings.Contains(string(raw), ":39273") || strings.Contains(string(raw), "/ui/?kb=") {
+				// ":39273" is the URL form of the port (a host, then a colon): a bare
+				// "39273" also matches inside a SHA or hash the answer carries (#2730).
 				t.Errorf("%s: the answer carries ui_url or the port: %v", c.name, obj["ui_url"])
 			}
 			continue
