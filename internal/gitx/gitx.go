@@ -1715,6 +1715,26 @@ func PushSetUpstream(dir, remote, branch string, env ...string) error {
 	return nil
 }
 
+// SetRemoteHead points refs/remotes/<remote>/HEAD at branch ("git remote
+// set-head"), local only, no network. It is for the one caller that knows the
+// remote's default branch without asking: Cartographer has just created it by
+// the first push to an empty remote (PushSetUpstream), so there is no guess.
+// The error (the remote-tracking ref is missing, git failed) is returned for
+// the caller to log: the operation it follows never fails because of it, since
+// the next sync's LsRemote learns the head anyway.
+func SetRemoteHead(dir, remote, branch string, env ...string) error {
+	if remote == "" {
+		remote = "origin"
+	}
+	if !RemoteBranchExists(dir, remote, branch) {
+		return fmt.Errorf("git remote set-head %s %s: no remote-tracking ref", remote, branch)
+	}
+	if out, err := runGitEnv(dir, env, "remote", "set-head", remote, branch); err != nil {
+		return fmt.Errorf("git remote set-head %s %s: %w: %s", remote, branch, err, strings.TrimSpace(out))
+	}
+	return nil
+}
+
 // Rebase state kinds returned by RebaseInProgress.
 const (
 	// RebaseStateNormal: a real rebase is in progress (a head-name or todo is

@@ -113,6 +113,13 @@ type statusDependsOn struct {
 	Unresolved []kb.RelationUnresolved `json:"unresolved"`
 }
 
+// statusContains is the `contains` member of kb_status's `relations`: the shape
+// of statusDependsOn (D2735).
+type statusContains struct {
+	Resolved   []string                `json:"resolved"`
+	Unresolved []kb.RelationUnresolved `json:"unresolved"`
+}
+
 // statusRelations is the `relations` field of kb_status. It is computed per
 // request for the caller and must never enter a cached body (the lint stamp,
 // the conformance cache): what it names depends on the caller's rights on
@@ -122,8 +129,8 @@ type statusRelations struct {
 	Dependents []string        `json:"dependents"`
 	// Contains and ContainedBy are the grouping edges; they change no sync,
 	// binding, closure or inheritance, and the field does not judge a cycle.
-	Contains    []string `json:"contains"`
-	ContainedBy []string `json:"contained_by"`
+	Contains    statusContains `json:"contains"`
+	ContainedBy []string       `json:"contained_by"`
 }
 
 // relationsStatusFor builds kb_status's `relations` for a caller who reads k
@@ -148,7 +155,10 @@ func relationsStatusFor(ctx context.Context, k *kb.KB) (statusRelations, bool, e
 		return statusRelations{}, false, err
 	}
 	out := statusRelations{
-		Contains:    append([]string{}, cv.Resolved...),
+		Contains: statusContains{
+			Resolved:   append([]string{}, cv.Resolved...),
+			Unresolved: append([]kb.RelationUnresolved{}, cv.Unresolved...),
+		},
 		ContainedBy: parents,
 		DependsOn: statusDependsOn{
 			Resolved:   append([]string{}, v.Resolved...),

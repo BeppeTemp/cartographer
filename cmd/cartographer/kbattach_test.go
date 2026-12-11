@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -83,6 +84,10 @@ func TestKBAttachPushesToAnEmptyRemote(t *testing.T) {
 	if got := reauthorGit(t, e.root, "rev-parse", "--abbrev-ref", e.branch+"@{upstream}"); got != "origin/"+e.branch {
 		t.Errorf("upstream = %q", got)
 	}
+	// The attach created the remote's first branch: origin/HEAD is known at once.
+	if got := reauthorGit(t, e.root, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/"+e.branch {
+		t.Errorf("origin/HEAD = %q", got)
+	}
 	k, err := kb.Open(e.root)
 	if err != nil {
 		t.Fatal(err)
@@ -117,6 +122,22 @@ func TestKBAttachFastForwardsAnAncestorRemote(t *testing.T) {
 			t.Error("the remote did not fast-forward")
 		}
 	})
+}
+
+// A remote that already holds the branch was not created by this attach: its
+// head is the host's to name, so attach sets none (here the host's HEAD names a
+// branch the remote does not have).
+func TestKBAttachToAnExistingBranchSetsNoOriginHead(t *testing.T) {
+	e := newAttachEnv(t)
+	bare := e.bare(t, "remote.git")
+	reauthorGit(t, bare, "symbolic-ref", "HEAD", "refs/heads/elsewhere")
+	reauthorGit(t, e.root, "push", "-q", bare, "HEAD:refs/heads/"+e.branch)
+	if _, errOut, code := e.run(bare); code != 0 {
+		t.Fatalf("code=%d stderr=%s", code, errOut)
+	}
+	if out, err := exec.Command("git", "-C", e.root, "symbolic-ref", "refs/remotes/origin/HEAD").CombinedOutput(); err == nil {
+		t.Errorf("origin/HEAD set by an attach that created nothing: %s", out)
+	}
 }
 
 func TestKBAttachRefusalsLeaveTheKBAsItWas(t *testing.T) {

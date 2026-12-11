@@ -765,7 +765,7 @@ func (k *KB) pushLocal(remote, branch string) (pushErr error, diverged *BranchDi
 	}
 	switch {
 	case !refs.HasRefs && branch == gitx.DefaultBranch:
-		return gitx.PushSetUpstream(k.Root, remote, branch, k.GitEnv...), nil
+		return k.pushFirst(remote, branch), nil
 	case !refs.HasRefs:
 		return nil, &BranchDivergedError{Root: k.Root, Branch: branch, RemoteEmpty: true}
 	case canonical != "" && branch != canonical:
@@ -794,7 +794,24 @@ func (k *KB) pushConfigured(remote, branch, configured string) (pushErr error, d
 	if refs.HasBranch(branch) {
 		return gitx.Push(k.Root, remote, branch, k.GitEnv...), nil
 	}
+	if !refs.HasRefs {
+		return k.pushFirst(remote, branch), nil
+	}
 	return gitx.PushSetUpstream(k.Root, remote, branch, k.GitEnv...), nil
+}
+
+// pushFirst is the first push to an empty remote: the branch it creates is the
+// remote's default, so origin/HEAD is set to it at once (D2735).
+// Without it a sibling KB's relations read answers no_origin_head until a later
+// sync's ls-remote.
+func (k *KB) pushFirst(remote, branch string) error {
+	if err := gitx.PushSetUpstream(k.Root, remote, branch, k.GitEnv...); err != nil {
+		return err
+	}
+	if err := gitx.SetRemoteHead(k.Root, remote, branch, k.GitEnv...); err != nil {
+		fmt.Fprintf(os.Stderr, "cartographer: warn: origin/HEAD of %s not set: %v\n", filepath.Base(k.Root), err)
+	}
+	return nil
 }
 
 // ErrProtectedBranch is the error of a push the remote refused because the

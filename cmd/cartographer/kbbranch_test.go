@@ -354,6 +354,10 @@ func TestCmdKBCreateOrphanBranch(t *testing.T) {
 		if got := gitOut(t, path, "symbolic-ref", "--short", "HEAD"); got != "kb" {
 			t.Errorf("clone on %q, want kb", got)
 		}
+		// The orphan branch is no default: origin/HEAD stays on the remote's own.
+		if got := gitOut(t, path, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/main" {
+			t.Errorf("origin/HEAD = %q, want refs/remotes/origin/main", got)
+		}
 		cfg, err := config.Load(cfgPath)
 		if err != nil {
 			t.Fatal(err)
@@ -640,5 +644,28 @@ func TestCmdKBCloneForgeInitHint(t *testing.T) {
 		if code != 1 || !strings.Contains(errOut, "kb create") {
 			t.Errorf("%v: code %d, stderr:\n%s", extra, code, errOut)
 		}
+	}
+}
+
+// A KB created on an empty remote knows the remote's default branch at once
+// (refs/remotes/origin/HEAD), so a sibling's relations read is available on
+// the first call and not after a later sync (D-new-kb-status-contains-shape).
+func TestCmdKBCreateSetsOriginHead(t *testing.T) {
+	if !hasGit() {
+		t.Skip("git not in PATH")
+	}
+	tmp := t.TempDir()
+	bare := filepath.Join(tmp, "alpha.git")
+	mustRunGit(t, "", "init", "--bare", bare)
+	dataDir := filepath.Join(tmp, "data")
+	var code int
+	withNoGuidance(t, func() {
+		code = cmdKBCreate([]string{"alpha", "--data", dataDir, "--remote", fileURL(bare)})
+	})
+	if code != 0 {
+		t.Fatalf("cmdKBCreate = %d", code)
+	}
+	if got := gitOut(t, filepath.Join(dataDir, "alpha"), "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/main" {
+		t.Errorf("origin/HEAD = %q, want refs/remotes/origin/main", got)
 	}
 }

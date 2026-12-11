@@ -193,6 +193,11 @@ func TestSyncOut_EmptyRemoteFirstPushCreatesMain(t *testing.T) {
 	if up := gitHere(t, k.Root, "rev-parse", "--abbrev-ref", "main@{upstream}"); up != "origin/main" {
 		t.Fatalf("upstream = %q, want origin/main", up)
 	}
+	// The branch just created is the remote's default: origin/HEAD is known at
+	// once, not at a later sync's ls-remote (a sibling's relations read needs it).
+	if head := gitHere(t, k.Root, "symbolic-ref", "refs/remotes/origin/HEAD"); head != "refs/remotes/origin/main" {
+		t.Fatalf("origin/HEAD = %q, want refs/remotes/origin/main", head)
+	}
 }
 
 // WP3: the first push to an empty remote only ever creates main.

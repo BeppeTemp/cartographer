@@ -137,6 +137,10 @@ func TestBranchOverride_EmptyRemote(t *testing.T) {
 	if heads := remoteHeads(t, bare); heads != "refs/heads/mine" {
 		t.Fatalf("remote heads = %q, want mine only", heads)
 	}
+	// pushConfigured created the remote's first branch: origin/HEAD follows it.
+	if head := gitHere(t, k.Root, "symbolic-ref", "refs/remotes/origin/HEAD"); head != "refs/remotes/origin/mine" {
+		t.Fatalf("origin/HEAD = %q, want refs/remotes/origin/mine", head)
+	}
 	if s := k.GitStatusSnapshot(); s.BranchSource != "server" || s.State != "clean" {
 		t.Fatalf("status = %+v", s)
 	}
