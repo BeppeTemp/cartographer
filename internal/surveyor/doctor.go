@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
 )
@@ -206,11 +207,19 @@ func (g *doctorGuard) unwrap() ToolCaller { return g.inner }
 
 func (g *doctorGuard) CallTool(name string, args any) (client.ToolOutput, error) {
 	if isRead(name) {
-		return g.inner.CallTool(name, args)
+		out, err := g.inner.CallTool(name, args)
+		if err != nil || out.IsError {
+			why := out.Text
+			if err != nil {
+				why = err.Error()
+			}
+			log.Printf("surveyor: doctor: %s: %s read failed: %s", g.key, name, oneLineClip(why, 120))
+		}
+		return out, err
 	}
 	refuse := func(text string) (client.ToolOutput, error) {
 		g.denied++
-		log.Printf("surveyor: doctor: %s: %s refused: %s", g.key, name, oneLineClip(text, 120))
+		log.Printf("surveyor: doctor: %s: %s refused: %s", g.key, name, refusalLine(text))
 		return client.ToolOutput{IsError: true, Text: "refused: " + text}, nil
 	}
 	if !slices.Contains(g.rule.tools(), name) {
@@ -243,7 +252,7 @@ func (g *doctorGuard) CallTool(name string, args any) (client.ToolOutput, error)
 			why = err.Error()
 		}
 		g.denied++
-		log.Printf("surveyor: doctor: %s: %s failed: %s", g.key, name, oneLineClip(why, 120))
+		log.Printf("surveyor: doctor: %s: %s failed: %s", g.key, name, refusalLine(why))
 		if g.refused++; g.refused >= maxRefusedWrites {
 			return out, errDoctorRefused
 		}
@@ -252,6 +261,50 @@ func (g *doctorGuard) CallTool(name string, args any) (client.ToolOutput, error)
 	g.refused = 0
 	g.applied++
 	return out, nil
+}
+
+// gateFinding is the fields of a write gate finding the log keeps.
+type gateFinding struct {
+	Path    string `json:"path"`
+	Check   string `json:"check"`
+	Message string `json:"message"`
+}
+
+// refusalLine is a refusal's text for the log on one line. The write gate opens
+// with a preamble longer than the clip and then lists its findings as a JSON
+// array: the line names each one (path, check, message) and drops the preamble,
+// or the reason a write was refused never reaches the log. Any other text is
+// clipped as it is.
+func refusalLine(text string) string {
+	const clip = 240
+	if strings.HasPrefix(text, "write_gate: refused") {
+		if i := strings.Index(text, "\n["); i >= 0 {
+			var found []gateFinding
+			if json.NewDecoder(strings.NewReader(text[i+1:])).Decode(&found) == nil && len(found) > 0 {
+				parts := make([]string, 0, len(found))
+				for _, f := range found {
+					parts = append(parts, f.Path+" "+f.Check+": "+f.Message)
+				}
+				return "write_gate: " + escapeControl(oneLineClip(strings.Join(parts, "; "), clip))
+			}
+		}
+	}
+	return escapeControl(oneLineClip(text, clip))
+}
+
+// escapeControl replaces the control characters of a text that is not ours (a
+// model's sentence, a server's quote of a page) with their escape, so a line of
+// the log cannot be forged or move a terminal.
+func escapeControl(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			fmt.Fprintf(&b, "\\u%04x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // doctorArgs decodes the arguments of a write; why is the refusal.
@@ -687,6 +740,22 @@ func reviewItems(tools ToolCaller, kind string) ([]doctorItem, error) {
 	return all, nil
 }
 
+// reviewTotal is how many items kb_review lists in all, for the line that says a
+// run had nothing to do; 0 when it cannot be read.
+func reviewTotal(tools ToolCaller) int {
+	res, err := tools.CallTool("kb_review", map[string]any{"limit": 1})
+	if err != nil || res.IsError {
+		return 0
+	}
+	var page struct {
+		Total int `json:"total"`
+	}
+	if client.DecodeResult(res.Text, &page) != nil {
+		return 0
+	}
+	return page.Total
+}
+
 // queue is what this run may work on, at no token cost: the items of the rules
 // this task allows, in the rules' order and the server's rank, without those
 // already examined.
@@ -764,9 +833,22 @@ func (d *doctorInstance) Next(_ context.Context, kb string, tools ToolCaller) (*
 	}
 	if len(items) == 0 {
 		d.rest(kb)
+		log.Printf("surveyor: doctor: nothing for [%s] on %s (%d review items need other words or a session)", strings.Join(d.allow, ","), kb, reviewTotal(tools))
 		return nil, nil
 	}
 	return &WorkItem{Key: "doctor"}, nil
+}
+
+// finalSaid is the model's last sentence for the item's log line: it says why an
+// item was left, which a model that gave up cannot be told from. It goes to the
+// Surveyor's own log only, clipped, on one line and with control characters
+// escaped; the KB's log stays free of model text.
+func finalSaid(final string) string {
+	final = oneLineClip(final, 160)
+	if final == "" {
+		return ", no final answer"
+	}
+	return ", said \"" + escapeControl(final) + "\""
 }
 
 // doctorSystem is the instructions of one item. Nothing read from a KB is ever
@@ -864,7 +946,7 @@ func (d *doctorInstance) Run(ctx context.Context, _ *WorkItem, rt Runtime) (Resu
 		agent := NewAgent(rt.Model, guard, NewAllowlist(it.rule.tools()...), lim)
 		out, err := agent.Run(ctx, Task{System: doctorSystem(it), User: d.prompt(it)})
 		res.measure(out)
-		log.Printf("surveyor: doctor: %s on %s: %v, %d steps, %d writes, %d did not land", guard.key, rt.KB, out.Reason, out.Steps, guard.applied-before, guard.denied)
+		log.Printf("surveyor: doctor: %s on %s: %v, %d steps, %d writes, %d did not land%s", guard.key, rt.KB, out.Reason, out.Steps, guard.applied-before, guard.denied, finalSaid(out.Final))
 		if err != nil {
 			runErr = err
 			if errors.Is(err, ErrModelAuth) || errors.Is(err, errDoctorRefused) || ctx.Err() != nil {

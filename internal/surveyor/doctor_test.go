@@ -18,20 +18,22 @@ import (
 // doctorKB is a scripted KB: kb_status answers from st, kb_review from items, and
 // log_append and concept_patch record what reached the server.
 type doctorKB struct {
-	st       doctorStatus
-	items    []doctorItem
-	log      string // the log_tail answer
-	entries  []map[string]any
-	patches  []map[string]any
-	calls    []string
-	failing  bool // every write answers a refusal
-	repairs  []map[string]any
-	maps     []map[string]any // map_update and index_patch arguments
-	pages    map[string]string
-	perPage  int // kb_review items per page, 0 for one page
-	links    map[string][]string
-	nbrLimit any    // the limit the last graph_neighbors call carried
-	writes   string // a link each concept_patch adds to the graph, as a server would
+	st        doctorStatus
+	items     []doctorItem
+	log       string // the log_tail answer
+	entries   []map[string]any
+	patches   []map[string]any
+	calls     []string
+	failing   bool // every write answers a refusal
+	repairs   []map[string]any
+	maps      []map[string]any // map_update and index_patch arguments
+	pages     map[string]string
+	perPage   int // kb_review items per page, 0 for one page
+	links     map[string][]string
+	nbrLimit  any    // the limit the last graph_neighbors call carried
+	failText  string // the text of a refused concept_patch, "forbidden" if empty
+	readFails bool   // concept_read answers an error
+	writes    string // a link each concept_patch adds to the graph, as a server would
 }
 
 func (k *doctorKB) ListTools() ([]client.ToolInfo, error) {
@@ -57,7 +59,10 @@ func (k *doctorKB) CallTool(name string, args any) (client.ToolOutput, error) {
 				items = append(items, it)
 			}
 		}
-		page := map[string]any{"items": items}
+		page := map[string]any{"items": items, "total": len(items)}
+		if m["kind"] == nil {
+			page["total"] = len(k.items)
+		}
 		if offset, _ := m["offset"].(float64); k.perPage > 0 {
 			from := min(int(offset), len(items))
 			to := min(from+k.perPage, len(items))
@@ -71,6 +76,9 @@ func (k *doctorKB) CallTool(name string, args any) (client.ToolOutput, error) {
 	case "log_tail":
 		return client.ToolOutput{Text: k.log}, nil
 	case "concept_read":
+		if k.readFails {
+			return client.ToolOutput{IsError: true, Text: "not_found: no such concept"}, nil
+		}
 		if text, ok := k.pages[fmt.Sprint(m["id"])]; ok {
 			return client.ToolOutput{Text: text}, nil
 		}
@@ -89,6 +97,9 @@ func (k *doctorKB) CallTool(name string, args any) (client.ToolOutput, error) {
 		k.maps = append(k.maps, m)
 	case "concept_patch":
 		if k.failing {
+			if k.failText != "" {
+				return client.ToolOutput{IsError: true, Text: k.failText}, nil
+			}
 			return client.ToolOutput{IsError: true, Text: "forbidden"}, nil
 		}
 		k.patches = append(k.patches, m)
@@ -741,5 +752,94 @@ func TestLinkTargetsAsksForTheMaximumNeighborLimit(t *testing.T) {
 	}
 	if k.nbrLimit != float64(1000) {
 		t.Fatalf("limit %v, want 1000", k.nbrLimit)
+	}
+}
+
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return &logged
+}
+
+// The write gate's preamble is longer than the clip: the log names the findings.
+func TestRefusalLineNamesTheGateFindings(t *testing.T) {
+	text := "write_gate: refused, nothing was written. This call introduced 1 finding(s) a write can avoid (D907):\n" +
+		`[{"path":"notes/2026-01-01-a","check":"orphan","message":"no page links here","fix":"link it"}]` + "\nFix each one as its message and fix say, then retry."
+	got := refusalLine(text)
+	for _, want := range []string{"notes/2026-01-01-a", "orphan", "no page links here"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("line lacks %q: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "\n") || strings.Contains(got, "D907") {
+		t.Errorf("not one line, or the preamble is kept: %q", got)
+	}
+}
+
+func TestDoctorLogsTheGateFindingsOfAFailedWrite(t *testing.T) {
+	logged := captureLog(t)
+	k, d := dueKB(item("status_reclassify", "a"))
+	k.failing = true
+	k.failText = "write_gate: refused, nothing was written. This call introduced 1 finding(s) a write can avoid (D907):\n" +
+		`[{"path":"a","check":"broken_link","message":"links to nowhere"}]` + "\nadvice"
+	m := &doctorScript{turns: []Response{patchTurn("1", `{"id":"a","if_match":"h","frontmatter":{"status":"done"}}`), {Stop: StopEnd}}}
+	if _, err := doctorRun(d, k, m, 100_000); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logged.String(), "a broken_link: links to nowhere") {
+		t.Errorf("log lacks the finding:\n%s", logged.String())
+	}
+}
+
+// The model's last sentence reaches the Surveyor's log only, on one line, clipped and escaped.
+func TestDoctorLogsTheModelsFinalSentence(t *testing.T) {
+	logged := captureLog(t)
+	k, d := dueKB(item("status_reclassify", "a"))
+	m := &doctorScript{turns: []Response{{Stop: StopEnd, Text: "Left: still\nopen.\x1b[31m " + strings.Repeat("x", 400)}}}
+	if _, err := doctorRun(d, k, m, 100_000); err != nil {
+		t.Fatal(err)
+	}
+	out := logged.String()
+	if !strings.Contains(out, `said "Left: still open.\u001b[31m xxx`) {
+		t.Errorf("final sentence missing or not escaped:\n%s", out)
+	}
+	if strings.Count(out, "\n") != 1 || strings.Contains(out, "\x1b") || len(out) > 600 {
+		t.Errorf("not one clipped line: %q", out)
+	}
+	for _, e := range k.entries {
+		if strings.Contains(fmt.Sprint(e), "Left:") {
+			t.Errorf("model text reached the KB log: %v", e)
+		}
+	}
+}
+
+func TestDoctorLogsAFailedRead(t *testing.T) {
+	logged := captureLog(t)
+	k, d := dueKB(item("status_reclassify", "a"))
+	m := &doctorScript{turns: []Response{
+		{Stop: StopToolUse, ToolCalls: []ToolCall{toolCall("1", "concept_read", `{"id":"gone"}`)}},
+		{Stop: StopEnd},
+	}}
+	k.readFails = true
+	if _, err := doctorRun(d, k, m, 100_000); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logged.String(), "concept_read read failed: not_found") || !strings.Contains(logged.String(), "status_reclassify-") {
+		t.Errorf("log lacks the failed read:\n%s", logged.String())
+	}
+}
+
+func TestDoctorSaysWhenThereIsNothingToDo(t *testing.T) {
+	logged := captureLog(t)
+	k, d := dueKB(item("duplicate_candidate", "a", "b"))
+	d.allow = []string{"repair"}
+	if w, err := d.Next(context.Background(), "kb-a", k); w != nil || err != nil {
+		t.Fatalf("%v %v", w, err)
+	}
+	want := "doctor: nothing for [repair] on kb-a (1 review items need other words or a session)"
+	if !strings.Contains(logged.String(), want) {
+		t.Errorf("log lacks %q:\n%s", want, logged.String())
 	}
 }
