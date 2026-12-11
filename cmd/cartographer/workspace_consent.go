@@ -92,6 +92,11 @@ func flagsFirst(args []string, valued ...string) []string {
 	return append(flags, pos...)
 }
 
+// workspaceAcceptUsage is the usage of `workspace accept` alone: a usage error
+// of this subcommand names its own forms, not the whole family (#2712).
+const workspaceAcceptUsage = `usage: cartographer workspace accept <path> [--kb <name>[,<name>...]]
+       cartographer workspace accept --all-pending`
+
 func cmdWorkspaceAccept(args []string) int {
 	args = flagsFirst(args, "kb")
 	fs := flag.NewFlagSet("workspace accept", flag.ContinueOnError)
@@ -99,12 +104,12 @@ func cmdWorkspaceAccept(args []string) int {
 	all := fs.Bool("all-pending", false, "accept every pending repository")
 	kbFlag := fs.String("kb", "", "accept only these declaring KBs (comma separated)")
 	if err := fs.Parse(args); err != nil {
-		fmt.Fprintln(os.Stderr, workspaceUsage)
+		fmt.Fprintln(os.Stderr, workspaceAcceptUsage)
 		return 2
 	}
 	rest := fs.Args()
 	if (*all && len(rest) != 0) || (!*all && len(rest) != 1) || (*all && *kbFlag != "") {
-		fmt.Fprintln(os.Stderr, workspaceUsage)
+		fmt.Fprintln(os.Stderr, workspaceAcceptUsage)
 		return 2
 	}
 	dir, cfg, release, err := loadWorkspaceConfigLocked()
