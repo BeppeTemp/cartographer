@@ -1,5 +1,6 @@
 ---
 topic: architecture
+amends: D1956
 ---
 
 # D2736 — a Surveyor leaves alone a Source whose recipe it does not know

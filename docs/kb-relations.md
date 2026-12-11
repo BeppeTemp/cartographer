@@ -12,7 +12,7 @@ case in owner and name is significant. Like `branch`, it is read **only from the
 committed on the remote's default branch** (`KB.Relations`), so
 a working branch cannot widen a binding. The default branch is the one the clone records in
 `refs/remotes/origin/HEAD`, not the branch writes go to (which `branch` or `kbs[].branch` can set to a
-working branch); a KB with a remote whose default branch is not known yet (before the first sync) has
+working branch); a KB with a remote whose default branch is not known yet (a clone made by `git clone` of an existing remote before its first sync; one Cartographer creates, by `kb create --remote`, `kb attach` or the first push to an empty remote, sets `origin/HEAD` at once, D2735) has
 no readable relations and the read is an error (`kb.ErrRelationsRefUnknown`; the findings stay out without a warning in the server log), never `HEAD`, which can be a working branch. A KB with
 no remote reads `HEAD`, having no other branch; the working copy's value is parsed and shown only. The
 read is memoized on the ref's commit and answered from memory for a few seconds, so a change on

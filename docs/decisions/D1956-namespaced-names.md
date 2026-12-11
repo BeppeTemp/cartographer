@@ -1,5 +1,6 @@
 ---
 topic: architecture
+amended_by: D2736
 ---
 
 # D1956 — recipes and connectors from a plugin are named `<plugin>/<name>`
