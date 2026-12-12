@@ -374,6 +374,15 @@ func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.M
 		return fmt.Errorf("cannot read the artifact files: %w", err)
 	}
 	fmt.Fprintf(w, "Approve %s %s from KB %s\nhash: %s\n", escapeControl(a.Kind), name, source, shortHash(a.ContentHash))
+	// An MCP server a skill or agent declares may start a shell with a command
+	// string (R133a): one line per server, as the descriptor's preview has.
+	for _, f := range files {
+		if (a.Kind == "skill" && f.Path == "SKILL.md") || a.Kind == "agent" {
+			for _, h := range contract.FrontmatterMCPShellCommands(f.Content) {
+				fmt.Fprintf(w, "shell: %s: %s %s (a command string is run by a shell)\n", escapeControl(h.Server), escapeControl(h.Interpreter), escapeControl(h.Flag))
+			}
+		}
+	}
 	printApprovalContent(w, a, files)
 	printApprovalFilesDiff(w, prev, contract.ApprovalItems(a.Kind, files))
 	printPlaceholderTargets(w, placeholders)

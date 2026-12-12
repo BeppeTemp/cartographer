@@ -1,6 +1,6 @@
 ---
 topic: control-plane
-amended_by: D906
+amended_by: D906, D2777
 ---
 
 # D71 — MCP tools for provisioning artifacts: `artifact_read`/`artifact_write`/`artifact_list`/`artifact_delete`

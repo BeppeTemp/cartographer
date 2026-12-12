@@ -110,3 +110,88 @@ func TestShellGateIsNotInTheSharedValidation(t *testing.T) {
 		}
 	}
 }
+
+const (
+	fmShellSkill = "---\nname: probe\ndescription: Probes\nmcpServers:\n  piped:\n    command: bash\n    args: [\"-c\", \"srv | tee log\"]\n---\n# Probe\n"
+	fmPlainSkill = "---\nname: probe\ndescription: Probes\nmcpServers:\n  piped:\n    command: srv\n    args: [\"--log\", \"log\"]\n---\n# Probe\n"
+	fmShellAgent = "---\nname: auditor\ndescription: Audits\nmcpServers:\n  piped:\n    command: sh\n    args: [\"-c\", \"srv | tee log\"]\n---\nAudit.\n"
+)
+
+// AC-secrets-run-8: a new or changed SKILL.md or agent whose frontmatter
+// starts a shell with a command string is refused; identical bytes and one
+// without a shell pass.
+func TestArtifactWrite_RefusesAShellInFrontmatter(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	s := New("test")
+	RegisterKBTools(s, k, Deps{})
+
+	for _, c := range []struct{ path, shell string }{
+		{"skills/probe/SKILL.md", fmShellSkill},
+		{"agents/auditor.md", fmShellAgent},
+	} {
+		tr := writeShellArtifact(t, s, c.path, c.shell, nil)
+		if !tr.IsError || !strings.Contains(tr.Content[0].Text, `MCP server(s) "piped" (`) || !strings.Contains(tr.Content[0].Text, "a shell string") {
+			t.Fatalf("%s new: %+v", c.path, tr)
+		}
+		if _, err := os.Stat(filepath.Join(k.Root, filepath.FromSlash(c.path))); err == nil {
+			t.Fatalf("%s: a refused write left the file", c.path)
+		}
+	}
+
+	// Without a shell: accepted; changed into one: refused; fixed again: accepted.
+	if tr := writeShellArtifact(t, s, "skills/probe/SKILL.md", fmPlainSkill, nil); tr.IsError {
+		t.Fatalf("plain skill: %+v", tr.Content)
+	}
+	tr := writeShellArtifact(t, s, "skills/probe/SKILL.md", fmShellSkill, map[string]any{"if_match": sha256Hex([]byte(fmPlainSkill))})
+	if !tr.IsError {
+		t.Fatal("a skill changed into a shell declaration was accepted")
+	}
+
+	// Identical bytes of a file already in the KB (written through git) pass.
+	amWriteBytes(t, k, "agents/auditor.md", []byte(fmShellAgent), 0o644)
+	if tr := writeShellArtifact(t, s, "agents/auditor.md", fmShellAgent, map[string]any{"if_match": sha256Hex([]byte(fmShellAgent))}); tr.IsError {
+		t.Fatalf("identical bytes: %+v", tr.Content)
+	}
+	changed := strings.Replace(fmShellAgent, "tee log", "tee log2", 1)
+	if tr := writeShellArtifact(t, s, "agents/auditor.md", changed, map[string]any{"if_match": sha256Hex([]byte(fmShellAgent))}); !tr.IsError {
+		t.Fatal("a changed shell agent was accepted")
+	}
+}
+
+// An edit that leaves the shell servers of a file as they were passes (body,
+// another key); a new server, or another command or args, is refused naming
+// every one of them; a SKILL.md deeper in the skill is a resource.
+func TestArtifactWrite_FrontmatterShellOnlyWhatIsNew(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	s := New("test")
+	RegisterKBTools(s, k, Deps{})
+	amWriteBytes(t, k, "skills/probe/SKILL.md", []byte(fmShellSkill), 0o644)
+	ifm := map[string]any{"if_match": sha256Hex([]byte(fmShellSkill))}
+
+	body := strings.Replace(fmShellSkill, "# Probe", "# Probe\nmore text", 1)
+	if tr := writeShellArtifact(t, s, "skills/probe/SKILL.md", body, ifm); tr.IsError {
+		t.Fatalf("a body edit was refused: %+v", tr.Content)
+	}
+	descr := strings.Replace(fmShellSkill, "Probes", "Probes more", 1)
+	if tr := writeShellArtifact(t, s, "skills/probe/SKILL.md", descr, map[string]any{"if_match": sha256Hex([]byte(body))}); tr.IsError {
+		t.Fatalf("an edit of another key was refused: %+v", tr.Content)
+	}
+
+	ifm = map[string]any{"if_match": sha256Hex([]byte(descr))}
+	two := strings.Replace(fmShellSkill, "---\n# Probe", "  second:\n    command: sh\n    args: [\"-c\", \"x\"]\n  third:\n    command: zsh\n    args: [\"-c\", \"y\"]\n---\n# Probe", 1)
+	tr := writeShellArtifact(t, s, "skills/probe/SKILL.md", two, ifm)
+	if !tr.IsError || !strings.Contains(tr.Content[0].Text, `"second"`) || !strings.Contains(tr.Content[0].Text, `"third"`) || strings.Contains(tr.Content[0].Text, `"piped"`) {
+		t.Fatalf("two new servers: %+v", tr)
+	}
+	other := strings.Replace(fmShellSkill, "srv | tee log", "srv | tee other", 1)
+	if tr := writeShellArtifact(t, s, "skills/probe/SKILL.md", other, ifm); !tr.IsError {
+		t.Fatal("a changed command string was accepted")
+	}
+
+	// Not the skill file: a SKILL.md below the top level.
+	if tr := writeShellArtifact(t, s, "skills/probe/sub/SKILL.md", fmShellSkill, nil); tr.IsError {
+		t.Fatalf("a nested SKILL.md is a resource: %+v", tr.Content)
+	}
+}

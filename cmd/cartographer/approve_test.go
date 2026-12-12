@@ -430,3 +430,26 @@ func TestApprovalPreviewShowsAShellCommand(t *testing.T) {
 		t.Errorf("shell line for a plain descriptor:\n%s", got)
 	}
 }
+
+// AC-secrets-run-9 (preview half): a skill or agent that declares an MCP
+// server starting a shell with a command string shows a `shell:` line naming
+// the server; one that does not, none.
+func TestApprovalPreviewShowsAFrontmatterShellCommand(t *testing.T) {
+	preview := func(kind, file, content string) string {
+		a := contract.Artifact{Kind: kind, Name: "probe", Source: "kb:kb-a", ContentHash: "abcdef0123456789", Files: []contract.ArtifactFile{{Path: file, Content: []byte(content)}}}
+		var b strings.Builder
+		if err := printApprovalPreview(&b, a, nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	const head = "---\nname: probe\ndescription: d\nmcpServers:\n  piped:\n    command: bash\n    args: [\"-c\", \"srv | tee log\"]\n---\nbody\n"
+	for _, c := range []struct{ kind, file string }{{"skill", "SKILL.md"}, {"agent", "probe.md"}} {
+		if got := preview(c.kind, c.file, head); !strings.Contains(got, "shell: piped: bash -c (a command string is run by a shell)") {
+			t.Errorf("%s: no shell line:\n%s", c.kind, got)
+		}
+		if got := preview(c.kind, c.file, strings.Replace(head, "command: bash", "command: srv", 1)); strings.Contains(got, "shell:") {
+			t.Errorf("%s: shell line for a plain server:\n%s", c.kind, got)
+		}
+	}
+}

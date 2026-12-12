@@ -116,8 +116,8 @@ var observations = []ObservationSpec{
 	},
 	{
 		Name: "mcp_shell_command", Category: CategoryArtifacts,
-		Why:    "an existing descriptor may need a pipeline or a redirection that only a shell gives it",
-		Closes: "command and args no longer name a shell interpreter with a command-string flag",
+		Why:    "an existing descriptor, skill or agent may need a pipeline or a redirection that only a shell gives it",
+		Closes: "command and args no longer name a shell interpreter with a command-string flag, in the descriptor or in the frontmatter `mcpServers` of the skill or agent",
 		Advice: "give the program and its arguments separately (command + args); keep the shell only after reading the approval line `shell:` and the string it runs",
 	},
 }
