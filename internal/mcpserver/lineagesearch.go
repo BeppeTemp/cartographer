@@ -2,11 +2,12 @@ package mcpserver
 
 import (
 	"github.com/BeppeTemp/cartographer/internal/kb"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
 // lineageSearchMaxKBs caps the KBs one lineage search reads, the named one
 // included: the farthest are left out and the answer says so (Truncated).
-const lineageSearchMaxKBs = 16
+const lineageSearchMaxKBs = contract.SearchMaxKBs
 
 // wideLeftOutMax is how many KBs past the cap a wide search names.
 const wideLeftOutMax = 20
