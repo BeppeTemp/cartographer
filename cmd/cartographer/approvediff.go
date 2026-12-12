@@ -20,7 +20,7 @@ func printApprovalDiff(w io.Writer, prev *clientconfig.MCPApproval, stands bool,
 		return
 	}
 	when := prev.ApprovedAt.Format("2006-01-02")
-	// The approval also binds where each ${secret:} reference points; the
+	// The approval also binds where each ${secret:} reference points (a ${keychain:} one is bound by the content hash); the
 	// descriptor text can stay the same while a target moves (D2491).
 	binding := contract.SecretBinding(targets)
 	if stands {

@@ -164,7 +164,7 @@ type Launch struct {
 }
 
 // Pieces returns every value the launch substituted into the descriptor, each
-// ${VAR} and ${secret:...} alone: the composed "Bearer abc" hides abc only if
+// ${VAR}, ${secret:...} and ${keychain:...} alone: the composed "Bearer abc" hides abc only if
 // abc is scrubbed too. A caller that prints a child's or a server's text uses
 // them to scrub it; they are never printed themselves.
 func (l Launch) Pieces() []string { return append([]string(nil), l.pieces...) }
@@ -263,6 +263,14 @@ func Resolve(ctx context.Context, d Deps, ref string) (*Launch, error) {
 	if want, ok := d.Approved(kb, slug); !ok || (want != hash && !approvalHashStands(d, kb, slug, data)) {
 		return nil, fmt.Errorf("mcp %s: not approved, or the descriptor changed since you approved it; run `cartographer sync`, then %s", ref, approveCommand(kb, slug))
 	}
+	// A machine with no keychain reader fails before any value is read.
+	if len(spec.KeychainRefList()) > 0 {
+		if _, own := d.(KeychainReader); !own {
+			if err := keychainSupported(); err != nil {
+				return nil, fmt.Errorf("mcp %s: %w", ref, err)
+			}
+		}
+	}
 	// Before any secret is read: a launch that is refused fetches nothing.
 	if spec, err = expandPlaceholders(ctx, d, kb, slug, ref, spec); err != nil {
 		return nil, err
@@ -359,6 +367,16 @@ type resolver struct {
 	bound map[string]string
 }
 
+// keychainReader is the Deps' own reader when it has one, else the OS keychain.
+// Any Deps with a Read(ctx, string, string) (string, error) method is taken as
+// the reader, whatever else it is for.
+func (r *resolver) keychainReader() KeychainReader {
+	if kr, ok := r.d.(KeychainReader); ok {
+		return kr
+	}
+	return osKeychain{}
+}
+
 // call runs a tool and scrubs the values resolved so far from its error.
 func (r *resolver) call(ctx context.Context, tool string, args map[string]any) (string, error) {
 	args["kb"] = r.kb
@@ -399,8 +417,8 @@ func (r *resolver) readDescriptor(ctx context.Context, slug string) ([]byte, err
 	return []byte(a.Content), nil
 }
 
-// expandRef spots one ${VAR} or ${secret:...} in a value.
-var expandRef = regexp.MustCompile(`\$\{(secret:[^}]*|[A-Za-z_][A-Za-z0-9_]*)\}`)
+// expandRef spots one ${VAR}, ${secret:...} or ${keychain:...} in a value.
+var expandRef = regexp.MustCompile(`\$\{(secret:[^}]*|keychain:[^}]*|[A-Za-z_][A-Za-z0-9_]*)\}`)
 
 // expand replaces every ${VAR} from the launcher's environment and every
 // ${secret:c#N} through one secret_resolve call each. A substituted value is
@@ -421,6 +439,20 @@ func (r *resolver) expand(ctx context.Context, v string) (string, error) {
 			if err != nil {
 				return "", err
 			}
+			r.pieces = append(r.pieces, val)
+			b.WriteString(val)
+			continue
+		}
+		if strings.HasPrefix(tok, "keychain:") {
+			refs := contract.KeychainRefs(v[m[0]:m[1]])
+			if len(refs) != 1 {
+				return "", errors.New("malformed keychain reference")
+			}
+			val, err := r.keychainReader().Read(ctx, refs[0].Service, refs[0].Account)
+			if err != nil {
+				return "", err
+			}
+			r.secrets = append(r.secrets, val)
 			r.pieces = append(r.pieces, val)
 			b.WriteString(val)
 			continue

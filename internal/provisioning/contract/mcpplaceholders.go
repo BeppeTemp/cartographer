@@ -13,7 +13,7 @@ import (
 // env_literal values. They are resolved on the client after the descriptor is
 // parsed, on the parsed strings and never on the JSON bytes, so a resolved path
 // that needs JSON escaping stays correct. url, headers and env (the
-// ${secret:...} and ${VAR} references) are never expanded.
+// ${secret:...}, ${keychain:...} and ${VAR} references) are never expanded.
 
 // expandMCPString replaces the resolvable placeholders of s. The escaped form
 // {{\repo:...}} is unescaped and the documentation metasyntax stays verbatim,

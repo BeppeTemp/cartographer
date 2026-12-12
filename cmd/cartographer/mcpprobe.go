@@ -40,7 +40,7 @@ const mcpProbeUsage = `usage: cartographer mcp probe [--json] [--timeout <durati
 Diagnoses one approved MCP descriptor without a client: the ${VAR} references
 unset in this shell, and for an http descriptor whether DNS, TCP and TLS reach
 the server and what a failure is. When those pass it starts the descriptor the
-way a client would (resolving ${VAR} and ${secret:...} as mcp exec does), runs
+way a client would (resolving ${VAR}, ${secret:...} and ${keychain:...} as mcp exec does), runs
 initialize and tools/list and prints the server and the tools. --timeout bounds
 the session (default 20s). Values are never printed.
 
