@@ -666,7 +666,7 @@ func TestBridgeQueryCarriesTransversal(t *testing.T) {
 	bind(t, cfg, ws, "kb-b")
 	b := &Bridge{Cfg: cfg, Provider: "claude", Dir: ws, Token: testToken}
 	got, err := b.endpoint(Resolve(cfg, "claude", ws))
-	if err != nil || !strings.HasSuffix(got, "/mcp/routed?kbs=kb-a,kb-b&readonly=kb-a&provisioned=1") {
+	if err != nil || !strings.HasSuffix(got, "/mcp/routed?kbs=kb-a,kb-b&readonly=kb-a&reach=kb-a&provisioned=1") {
 		t.Errorf("endpoint = %q err=%v", got, err)
 	}
 }

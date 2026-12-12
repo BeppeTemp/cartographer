@@ -754,6 +754,10 @@ func (m *MultiKBServer) Handler() http.Handler {
 			// names are redundant there (decision 3), so they are not applied.
 			if access == "" {
 				ctx = withRoutedReadOnly(ctx, ro)
+				// reach=: only the names this request also set read-only (the
+				// same resolution as readonly=, against ro), so a name outside
+				// the set or still writable here is dropped without a trace.
+				ctx = withRoutedReach(ctx, m.readOnlyIn(ro, q[ReachParam]))
 			}
 			if provisioned {
 				ctx = withProvisioned(ctx)

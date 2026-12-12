@@ -142,8 +142,13 @@ func sentInInitialize(ctx context.Context, k *kb.KB, name string) bool {
 	// The rendered set as connectionGuide builds it: a name the mounts no
 	// longer resolve is skipped there, so it does not take a place here.
 	m := k.Mounts()
+	// A reach KB was named on one line, its paragraph not sent (guideReach).
+	reach := guideReach(ctx, set)
 	var readable []string
 	for _, n := range set {
+		if containsString(reach, n) {
+			continue
+		}
 		if !auth.PrincipalFromContext(ctx).Policy.HasKBAccess(n, false) {
 			continue
 		}
@@ -203,10 +208,14 @@ func readableServedKBs(ctx context.Context, k *kb.KB) []*kb.KB {
 		return []*kb.KB{k}
 	}
 	sort.Strings(set)
+	reach := guideReach(ctx, set)
 	var out []*kb.KB
 	for _, name := range set {
 		if len(out) >= contract.MaxGuideKBs {
 			break
+		}
+		if containsString(reach, name) {
+			continue
 		}
 		if !auth.PrincipalFromContext(ctx).Policy.HasKBAccess(name, false) {
 			continue

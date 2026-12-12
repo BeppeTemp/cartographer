@@ -67,8 +67,25 @@ const kbsReadOnlyInstructions = "This connection is read-only: its KBs are read-
 
 // readOnlyKBsSentence is the per-handshake sentence of a connection where only
 // some KBs are read-only (#1409): the names come from the request context.
-func readOnlyKBsSentence(names []string) string {
-	return "Read-only on this connection: " + strings.Join(names, ", ") + "; the others are writable."
+//
+// reach are the names among them that the session only reaches (?reach=): they
+// are read-only too, so the sentence names the others and says the reached ones
+// are read-only, or "the others are writable" would be false for them. Without
+// reach names the text is the one without the parameter.
+func readOnlyKBsSentence(names, reach []string) string {
+	var own []string
+	for _, n := range names {
+		if !containsString(reach, n) {
+			own = append(own, n)
+		}
+	}
+	switch {
+	case len(reach) == 0 || len(own) == len(names):
+		return "Read-only on this connection: " + strings.Join(names, ", ") + "; the others are writable."
+	case len(own) == 0:
+		return "The KBs reached read-only are read-only here; the others are writable."
+	}
+	return "Read-only on this connection: " + strings.Join(own, ", ") + " and the KBs reached read-only; the others are writable."
 }
 
 func (s *Server) sessionInstructions() string {

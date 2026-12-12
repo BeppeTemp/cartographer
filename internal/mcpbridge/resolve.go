@@ -62,6 +62,14 @@ type Scope struct {
 	// names them, sorted. They are in KBs and in ReadOnlyKBs: read-only, never
 	// a write tool. For Describe and logs.
 	Subtree []string
+	// Reach are the KBs of this session that it only reaches read-only, the
+	// ones it does not bind: Transversal and Subtree, sorted, and never one the
+	// folder binds by hand or holds by lineage. They go to the server as
+	// reach=, text only (the guide names them on one line instead of a
+	// paragraph each). Empty unless at least one KB of the set is not a reach
+	// KB (the line needs an anchor), for an All scope (the set is not known
+	// here) and for a ReadOnly one (access=read).
+	Reach []string
 	// Isolated is true for a binding set `isolated` (or a roots session where
 	// one resolved binding is): the session holds the binding's own KBs only,
 	// asks the server for isolation (isolated=1) and serves no tool until it
@@ -84,9 +92,35 @@ type Scope struct {
 // None reports whether the session must be served without any KB.
 func (s Scope) None() bool { return !s.All && len(s.KBs) == 0 }
 
+// mcpserverReachParam mirrors mcpserver.ReachParam (this package does not
+// import the server; the bridge test pins the value).
+const mcpserverReachParam = "reach"
+
+// withReach sets Reach on a scope that has just been built: the transversal
+// and subtree KBs the set carries, when the set also holds a KB of its own.
+func (s Scope) withReach() Scope {
+	s.Reach = nil
+	if s.All || s.ReadOnly || s.Err != nil || len(s.KBs) == 0 {
+		return s
+	}
+	var reach []string
+	for _, n := range append(append([]string(nil), s.Transversal...), s.Subtree...) {
+		if containsName(s.KBs, n) && containsName(s.ReadOnlyKBs, n) && !containsName(reach, n) {
+			reach = append(reach, n)
+		}
+	}
+	if len(reach) == 0 || len(withoutNames(s.KBs, reach)) == 0 {
+		return s
+	}
+	sort.Strings(reach)
+	s.Reach = reach
+	return s
+}
+
 // Query is the query string for the routed endpoint: ?kbs= for a restricted
 // scope, plus access=read for a read-only one, else readonly=<names> for the KBs
-// set read-only (#1409; after access=, never with it). It is "" only for an All
+// set read-only (#1409; after access=, never with it), then reach=<names> for
+// the ones of them the session only reaches (never with access=read). It is "" only for an All
 // scope that is not read-only and has no read-only KB. An All scope sends no
 // kbs=, but still sends readonly=. kbs is never sent empty for a restricted scope:
 // callers check None first, because an empty kbs means every KB at the server.
@@ -107,6 +141,13 @@ func (s Scope) Query() string {
 			escaped[i] = url.QueryEscape(n)
 		}
 		parts = append(parts, "readonly="+strings.Join(escaped, ","))
+	}
+	if len(s.Reach) > 0 && !s.ReadOnly {
+		escaped := make([]string, len(s.Reach))
+		for i, n := range s.Reach {
+			escaped[i] = url.QueryEscape(n)
+		}
+		parts = append(parts, mcpserverReachParam+"="+strings.Join(escaped, ","))
 	}
 	if s.asksIsolation() {
 		parts = append(parts, "isolated=1")
@@ -149,7 +190,7 @@ func Resolve(cfg *clientconfig.Config, provider, dir string) Scope {
 			Subtree:     sub,
 			Source:      "workspace " + w.Path,
 			Binding:     &w,
-		}
+		}.withReach()
 	}
 	if cfg.BridgeIsHTTPEquivalent(provider) {
 		return pluginOnlyScope(cfg, provider)
@@ -197,7 +238,7 @@ func providerScope(cfg *clientconfig.Config, provider string) Scope {
 	kbs := clientconfig.RoutedBinding(cfg.KnownKBs, bound)
 	roKBs := intersect(cfg.ReadOnlyKBs(), kbs)
 	kbs, roKBs, added := withTransversal(cfg, provider, kbs, roKBs, nil)
-	return Scope{KBs: kbs, ReadOnly: ro, ReadOnlyKBs: readOnlyUnless(ro, roKBs), Transversal: added, Unbound: true, AccessOrigin: origin, Source: "provider binding"}
+	return Scope{KBs: kbs, ReadOnly: ro, ReadOnlyKBs: readOnlyUnless(ro, roKBs), Transversal: added, Unbound: true, AccessOrigin: origin, Source: "provider binding"}.withReach()
 }
 
 // ResolveRoots is the fallback for a client that declares MCP roots while the
@@ -275,7 +316,7 @@ func ResolveRoots(cfg *clientconfig.Config, provider string, roots []string) (Sc
 	}
 	kbs, ro, added := withTransversal(cfg, provider, kbs, ro, everyExclude)
 	kbs, ro, sub := withSubtree(cfg, kbs, ro, subtree)
-	return Scope{KBs: kbs, ReadOnlyKBs: ro, Transversal: added, Subtree: sub, Source: "roots", Dirs: dirs}, true
+	return Scope{KBs: kbs, ReadOnlyKBs: ro, Transversal: added, Subtree: sub, Source: "roots", Dirs: dirs}.withReach(), true
 }
 
 // ownNames is the sorted names of set.
