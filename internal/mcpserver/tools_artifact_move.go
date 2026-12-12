@@ -492,7 +492,7 @@ func planArtifactMove(src, dst *kb.KB, paths []string) (*artifactMovePlan, *Tool
 				return refuse("%s does not validate and would not in %s either: %v", rel, dstName, err)
 			}
 			// The file is new in the target: the write gate's shell rule applies.
-			if err := refuseNewShellDescriptor(fi, data, nil, false); err != nil {
+			if err := refuseNewShellDescriptor(fi, rel, data, nil, false); err != nil {
 				return refuse("%s: %v", rel, err)
 			}
 		}
