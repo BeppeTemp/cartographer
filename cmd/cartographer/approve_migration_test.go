@@ -474,7 +474,7 @@ func TestFillApprovalHashes_NoBurstAndOnlyTheHashChanges(t *testing.T) {
 		if !strings.HasPrefix(got.ApprovalHash, "v1:") {
 			t.Errorf("%s: approval_hash = %q", name, got.ApprovalHash)
 		}
-		got.ApprovalHash = ""
+		got.ApprovalHash, got.Files = "", nil
 		if !reflect.DeepEqual(got, was) {
 			t.Errorf("%s: another field changed: %+v vs %+v", name, got, was)
 		}
@@ -622,6 +622,9 @@ func TestCmdApprove_RecordsTheApprovalHashWithTheContentHash(t *testing.T) {
 	got := cfg.MCPApprovals["kb-a"]["hook/guard"]
 	if got.ContentHash != arts[0].ContentHash || got.ApprovalHash != contract.ApprovalHashFiles("hook", arts[0].Files) || !strings.HasPrefix(got.ApprovalHash, "v1:") {
 		t.Errorf("single form: %+v", got)
+	}
+	if len(got.Files) != 2 {
+		t.Errorf("single form stored no file list: %+v", got.Files)
 	}
 	// A server-sent value is never what is recorded.
 	arts[0].ApprovalHash = "v1:" + strings.Repeat("b", 64)

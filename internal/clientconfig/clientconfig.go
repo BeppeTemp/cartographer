@@ -247,6 +247,31 @@ type MCPApproval struct {
 	// approval binds when the content hash has since changed. Empty for an
 	// approval recorded before it existed, which stands on ContentHash alone.
 	ApprovalHash string `yaml:"approval_hash,omitempty" json:"approval_hash,omitempty"`
+	// Files is the list of what the approval of a skill, agent or hook covered
+	// (contract.ApprovalItems: path, part, execute bit, SHA-256, never a file's
+	// content), kept so a re-approval can name the files that changed. It is only
+	// a source of printed text and the gate never reads it. An older client
+	// ignores it and drops it on its next save.
+	Files []ApprovedFile `yaml:"files,omitempty" json:"files,omitempty"`
+}
+
+// ApprovedFile is one item of MCPApproval.Files.
+type ApprovedFile struct {
+	Path   string `yaml:"path" json:"path"`
+	Part   string `yaml:"part" json:"part"`
+	Exec   bool   `yaml:"exec,omitempty" json:"exec,omitempty"`
+	SHA256 string `yaml:"sha256" json:"sha256"`
+}
+
+// SetApprovalFiles stores the per-file list of an approval that exists, after
+// ApproveBound or when a sync migrates it. It never touches another field.
+func (c *Config) SetApprovalFiles(sourceKB, name string, files []ApprovedFile) {
+	a, ok := c.MCPApprovals[sourceKB][name]
+	if !ok {
+		return
+	}
+	a.Files = files
+	c.MCPApprovals[sourceKB][name] = a
 }
 
 // ClientBinding is one provider's per-client declaration. An entry carrying an

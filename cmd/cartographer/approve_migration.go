@@ -83,6 +83,26 @@ func recordedApprovalHash(a contract.Artifact) string {
 	return contract.ApprovalHashFiles(a.Kind, a.Files)
 }
 
+// approvedFilesOf is the per-file list an approval of a records (digests, never
+// content): the approval items of a skill, agent or hook, recomputed from the
+// files in hand. nil for any other kind and when the list is empty or longer than
+// an artifact may be.
+func approvedFilesOf(a contract.Artifact) []clientconfig.ApprovedFile {
+	a, _ = a.Origin()
+	if a.Kind != "skill" && a.Kind != "agent" && a.Kind != "hook" {
+		return nil
+	}
+	items := contract.ApprovalItems(a.Kind, a.Files)
+	if len(items) > contract.ArtifactMaxFiles {
+		return nil
+	}
+	var out []clientconfig.ApprovedFile
+	for _, it := range items {
+		out = append(out, clientconfig.ApprovedFile{Path: it.Path, Part: it.Part, Exec: it.Exec, SHA256: it.SHA256})
+	}
+	return out
+}
+
 // fillApprovalHashes is the lazy migration to the approval hash (D2772):
 // an approval stored with no approval hash, or under a scheme other than the
 // current one, that still stands on the artifact the manifests serve (its content
@@ -100,6 +120,7 @@ func fillApprovalHashes(cfg *clientconfig.Config, manifests map[string]contract.
 	// filled is, per approval key, the hash every manifest copy of the artifact
 	// recomputes; "" marks a key whose copies disagree or cannot be hashed.
 	filled := map[string]string{}
+	filledFiles := map[string][]clientconfig.ApprovedFile{}
 	for _, m := range manifests {
 		for _, a := range m.Artifacts {
 			source, ok := approvalSource(a)
@@ -115,6 +136,7 @@ func fillApprovalHashes(cfg *clientconfig.Config, manifests map[string]contract.
 			hash := ""
 			if provisioning.StoredApprovalStands(o, entry.ContentHash, entry.ApprovalHash) {
 				hash = recordedApprovalHash(o)
+				filledFiles[key] = approvedFilesOf(o)
 			}
 			if prev, seen := filled[key]; seen && prev != hash {
 				hash = ""
@@ -130,6 +152,7 @@ func fillApprovalHashes(cfg *clientconfig.Config, manifests map[string]contract.
 			continue
 		}
 		entry.ApprovalHash = hash
+		entry.Files = filledFiles[key] // the list of what the hash covers, digests only
 		cfg.MCPApprovals[source][name] = entry
 		changed = true
 	}

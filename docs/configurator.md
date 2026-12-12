@@ -1799,6 +1799,16 @@ that could not pull every KB, a `--dry-run`, an unreadable machine file and an a
 The preview adds `note: this file refers to <path>, which is not covered by the approval` when a shown file names a
 Markdown file of the artifact that the approval hash leaves out (an edit of it is not asked again).
 
+**Per-file list of an approval.** The approval of a skill, agent or hook also stores, in the machine file, the list of
+what it covered: each item's path, part (`file` or `frontmatter`), execute bit and SHA-256, never a file's content (the
+descriptor text stays MCP-only). `approve` and `approve --pending` write it, and the sync that migrates an approval to
+the approval hash writes it with the hash. A later approval of the same artifact prints, after the files, `changed since
+your approval:` with `changed`, `added` and `removed` paths, `exec bit <path>: no -> yes`, `frontmatter <path>`, and
+`unchanged: <n> file(s)`; an approval with no usable list (an older client's, or one whose list fails validation: too
+long, an invalid path, an unknown part or a digest that is not 64 lowercase hex, dropped whole) prints
+`previous approval has no stored file list` instead. The list only feeds that text: the gate never reads it, and an older
+client ignores the field (`files`, additive in `.cartographer-machine.json`) and drops it at its next save.
+
 **One-time migration (D1166).** The first `sync` of a client configuration that has never run it approves,
 by itself, a hook, skill or agent that needs approval, has no approval recorded and is already installed
 with the same content hash the KB serves now (the lockfile entry says so), and prints one line per artifact:
