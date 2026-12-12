@@ -13,6 +13,11 @@ instances instead.
 
 A cross-KB rewrite (`concept_move`, `concept_archive`: the links other KBs hold to a moved page) is a sequence of single-KB tool calls made after the origin has committed and released its lock: each KB's `cross_link_rewrite` takes only that KB's lock inside its own git wrapper, and the next starts after the previous returned, so no code of the rewrite ever holds two KB locks and it cannot deadlock with `concept_transfer`'s two-lock order. The origin is never undone because of another KB: a KB whose rewrite failed is listed in the result and keeps `broken_cross_kb_link` until `cross_link_rewrite` is called there (idempotent); a crash between the origin's commit and the follow-ups leaves the same state, with no journal.
 
+A preview (`concept_batch` with `dry_run: true`, `Tool.Previews`) runs under the same lock and the
+same write gate, but skips the pull and the commit of external changes, refuses a tree that is not
+clean, and restores `HEAD` instead of committing: no commit, no push, no `log.md` line, no search
+index change. Its audit pair is `read_only` with the resource `dry_run`. The previewed pages are on disk, and visible to readers that take no lock, until the restore.
+
 `concept_batch` (D125) runs its whole multi-concept transaction under this
 same single per-KB lock — it does not acquire a second one. Every operation
 is validated and its content materialized in memory before the first byte is

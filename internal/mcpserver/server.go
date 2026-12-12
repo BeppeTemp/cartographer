@@ -58,6 +58,15 @@ type Tool struct {
 	// WritesNothing, when set, reports that this call of a committing tool
 	// writes nothing (kb_repair in dry run), so the write veto skips it.
 	WritesNothing func(args json.RawMessage) bool
+	// Previews, when set, reports that this call of a gitWrapped tool is a
+	// preview (concept_batch dry_run): gitWrap runs it up to the write gate and
+	// restores the tree to HEAD instead of committing. It is the opposite of
+	// WritesNothing: the call does write the tree and is judged by the write
+	// veto (callWrites ignores it), so never set WritesNothing for a preview,
+	// which would hide it from the hooks. The restore stays in gitWrap, under
+	// the KB lock; a handler never restores, and no hook runs under the lock
+	// (TestNoHookUnderTheLock).
+	Previews func(args json.RawMessage) bool
 	// AcceptsKB is set on a routed tool: its handler strips and resolves `kb`
 	// even when the schema does not declare it (a one-KB URL), so the
 	// unknown-argument check lets it through (#1279).

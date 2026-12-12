@@ -3028,7 +3028,9 @@ func StagedChangesEnv(dir string, env []string) ([]FileChange, error) {
 // like ResetHardTo: the caller holds the KB lock and has checked the tree was
 // clean before the write it undoes (D350). Ignored files are kept.
 func DiscardChanges(dir string) error {
-	if out, err := runGit(dir, "reset", "--hard", "HEAD"); err != nil {
+	// noEOL: a reset rewrites the modified files, and with core.autocrlf=true
+	// (the Git for Windows default) it would write CRLF over the server's LF.
+	if out, err := runGit(dir, append(noEOL, "reset", "--hard", "HEAD")...); err != nil {
 		return fmt.Errorf("git reset --hard HEAD: %w: %s%s", err, out, indexLockHint(dir, out))
 	}
 	if out, err := runGit(dir, "clean", "-fd"); err != nil {

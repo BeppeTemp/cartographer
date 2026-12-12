@@ -114,7 +114,9 @@ var fixedCostToolsListBudget = map[string]map[int]int{
 	// sentence of description (measured +88 bytes at 1 KB: 33672 on the main it lands on; 9 KBs 42904).
 	// AC-search-hit-fields-12: 33800 since D-new-search-hit-fields: search gains the `with_hash` argument
 	// and one clause of description (measured +77 bytes at 1 KB on the session-search base: 33749; 9 KBs 42981).
-	"agent": {1: 33800, 9: 43300},
+	// 34000 since D-new-batch-dry-run: concept_batch gains `dry_run` and `plan_hash`, with a short
+	// description each (measured on the search-hit-fields cell: 33987 bytes, 9 KBs 43219).
+	"agent": {1: 34000, 9: 43300},
 	// Measured on v0.27.0 (#1206): 1 KB 13065 bytes, 9 KBs 15895.
 	// 14550 and 19950 since D-new-secret-list: secret_list is a read tool (the
 	// same +241 and +429 bytes).

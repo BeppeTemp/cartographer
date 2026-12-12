@@ -357,8 +357,9 @@ func (s *Server) callToolChecked(ctx context.Context, name string, args json.Raw
 	// The write veto: after the core authorization, outside the KB lock (see
 	// vetoWrite). A routed view leaves it to the target KB's server, so a routed
 	// write calls the hooks once; with no hook configured this is a no-op.
+	preview := tool.Previews != nil && tool.Previews(args)
 	if !refusalsOnly && hookReg.Len() > 0 && s.toolWrites(name) && callWrites(tool, args) {
-		extra, err := s.vetoWrite(ctx, hookReg, hookKB, name, args, resources)
+		extra, err := s.vetoWrite(ctx, hookReg, hookKB, name, args, resources, preview)
 		if err != nil {
 			s.auditDeniedWith("", who, name, args, extra)
 			return errorResult(err.Error()), nil
@@ -369,7 +370,12 @@ func (s *Server) callToolChecked(ctx context.Context, name string, args json.Raw
 	var rejected ToolResult
 	ok := true
 	if !refusalsOnly {
-		call, rejected, ok = s.beginAuditCall(ctx, who, name, tool.ReadOnly, resources)
+		if preview {
+			// Only a real dry run adds the resource: never through the
+			// veto's target, which was built before this point.
+			resources = withAuditResources(resources, map[string]string{"dry_run": "true"})
+		}
+		call, rejected, ok = s.beginAuditCall(ctx, who, name, tool.ReadOnly || preview, resources)
 	}
 	if !ok {
 		// Required mode, attempt-phase append failed: reject before the tool
