@@ -224,7 +224,13 @@ An unknown key anywhere under `auth` (a token's `scope:` for `scopes:`, `role:` 
 
 `kbs[]` (YAML) is additive to `CARTOGRAPHER_KB_REMOTES` (append, not replace) — all listed KBs get
 mounted — and every entry has a `remote`: a KB without one is a folder under `data`, which is discovered
-(there is no `kbs[].path`). The `--kb` flag and `CARTOGRAPHER_KB` mount one more folder from the command
+(there is no `kbs[].path`). A folder is a KB when it holds `data/index.md` and is not a code repository
+holding only the skeleton of one: a discovered folder or remote clone whose root has a code manifest
+(`go.mod`, `package.json`, `Cargo.toml`, `pyproject.toml`, ...) and neither `instructions.md` nor
+`settings.yaml`, and whose `data/` has no concept page, is skipped with the reason `foreign_tree` (in the log and
+in `/health` `skipped_kbs`; fatal over stdio). `kbs[].allow_foreign: true` serves it anyway, server file only;
+an entry with a `name`, no remote and that key is the override of the discovered folder of that name. The check is
+an accident guard, not a security boundary (D2774). The `--kb` flag and `CARTOGRAPHER_KB` mount one more folder from the command
 line, for development and tests: it is not a key of the YAML file, and a folder mounted that way syncs
 only when it has a git remote, like any other KB. Scalar fields (`http`, `data`, tokens, ...) follow flag > env > YAML
 precedence: the last explicitly set level wins.

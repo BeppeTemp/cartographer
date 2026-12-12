@@ -303,6 +303,25 @@ type kbMount struct {
 	// who writes kbs: [{path: ...}] with no options also has a zero Spec, and
 	// that KB is configured — it chose the defaults.
 	Discovered bool
+	// Judged marks a mount whose tree is checked for being a foreign code
+	// repository (kb.CheckForeignTree): a discovered folder and a remote clone.
+	// A --kb folder is the operator's explicit choice and is never judged.
+	Judged bool
+}
+
+// foreignSkeletonReason is the refusal of a Judged mount that is a code
+// repository holding only the skeleton of a KB, "" when it is to be mounted
+// (not foreign, has pages, or allowed by kbs[].allow_foreign). The reason names
+// the manifest and no path: it is shown to clients.
+func foreignSkeletonReason(cfg *config.Config, m kbMount) string {
+	if !m.Judged || cfg.AllowForeign(m.Name) {
+		return ""
+	}
+	v := kb.CheckForeignTree(m.Path)
+	if !v.Foreign || !v.ScaffoldOnly {
+		return ""
+	}
+	return fmt.Sprintf("foreign_tree: a code repository (%s) with only the skeleton of a KB; set kbs[].allow_foreign: true to serve it", strings.Join(v.Manifests, ", "))
 }
 
 // mountRootKey is the identity of a mounted directory: absolute, symlinks
@@ -385,7 +404,7 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 				retries = append(retries, cloneRetry{spec: spec, name: name})
 				continue
 			}
-			mounts = append(mounts, kbMount{Path: dest, Name: name, Spec: spec})
+			mounts = append(mounts, kbMount{Path: dest, Name: name, Spec: spec, Judged: true})
 			continue
 		}
 		if spec.Path != "" {
@@ -408,7 +427,7 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 			if mounted[mountRootKey(p)] {
 				continue
 			}
-			mounts = append(mounts, kbMount{Path: p, Name: filepath.Base(p), Discovered: true})
+			mounts = append(mounts, kbMount{Path: p, Name: filepath.Base(p), Discovered: true, Judged: true})
 		}
 	}
 
@@ -445,6 +464,17 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 		// handle open in sqlIdxs.
 		if first, ok := seenRoots[mountRootKey(m.Path)]; ok {
 			log.Printf("warning: KB %q (%s) is the same directory as KB %q — mounting it once", m.Name, m.Path, first)
+			continue
+		}
+		// The foreign check runs BEFORE openMountedKB: kb.Open writes into
+		// .git/info/exclude of whatever it opens, which would touch the code
+		// repository this check exists to leave alone.
+		if reason := foreignSkeletonReason(cfg, m); reason != "" {
+			if cfg.HTTP == "" {
+				log.Fatalf("KB %q (%s): %s", m.Name, m.Path, reason)
+			}
+			log.Printf("ERROR: KB %q (%s) is skipped: %s", m.Name, m.Path, reason)
+			skipped.Set(mcpserver.SkippedKB{Name: m.Name, Reason: reason})
 			continue
 		}
 		var k *kb.KB

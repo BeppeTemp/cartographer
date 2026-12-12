@@ -369,6 +369,12 @@ type KBSpec struct {
 	// settings view shows it. "" means no override. YAML only: the
 	// CARTOGRAPHER_KB_REMOTES form has no per-entry option.
 	BranchOverride string `yaml:"-"`
+	// AllowForeign is `allow_foreign` of this kbs[] entry in the server file:
+	// serve mounts the tree even when it is a code repository that holds only
+	// the skeleton of a KB (kb.CheckForeignTree). A remote-less entry that sets
+	// it is the override of the discovered folder of that name. Server file only:
+	// a KB cannot vouch for itself (D906).
+	AllowForeign bool `yaml:"-"`
 
 	// Name overrides the KB name that would otherwise be derived from the
 	// basename of Remote/Path (see cmd/cartographer.resolveKBName). If set,
@@ -503,6 +509,8 @@ type rawKB struct {
 	Remote string `yaml:"remote"`
 	Name   string `yaml:"name"`
 	Branch string `yaml:"branch"`
+	// AllowForeign: see KBSpec.AllowForeign.
+	AllowForeign bool `yaml:"allow_foreign"`
 }
 
 // rawWeb mirrors the `web:` block. Enabled is a pointer because the zero value
@@ -715,7 +723,7 @@ func Load(path string) (*Config, error) {
 				return nil, fmt.Errorf("config: kbs[%d].branch: %w", i, err)
 			}
 		}
-		specs = append(specs, KBSpec{Remote: r.Remote, Name: r.Name, BranchOverride: override})
+		specs = append(specs, KBSpec{Remote: r.Remote, Name: r.Name, BranchOverride: override, AllowForeign: r.AllowForeign})
 	}
 	cfg.markFile(data, specs)
 	cfg.noteRetired(data, specs)

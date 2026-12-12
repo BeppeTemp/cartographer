@@ -86,7 +86,7 @@ const RemotePathPrefixesKey = "remote_path_prefixes"
 // settingsServerOnly are the kbs[] keys bound to one machine; a KB that names
 // one gets a finding that says so rather than "unknown key".
 var settingsServerOnly = map[string]bool{
-	"remote": true, "name": true,
+	"remote": true, "name": true, "allow_foreign": true,
 }
 
 // SettingsRetired is the registry of the keys a settings.yaml used to carry and

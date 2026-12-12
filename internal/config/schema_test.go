@@ -173,7 +173,7 @@ func TestExampleLoadsAsDefaultsPlusExplicitValues(t *testing.T) {
 	want.HTTP = ":39273"
 	want.Data = "/data"
 	want.CredentialsDir = "/etc/cartographer/credentials"
-	want.KBs = []KBSpec{{Remote: "https://git.example.com/user/kb-a.git", Name: "kb-a", BranchOverride: "try-cartographer"}}
+	want.KBs = []KBSpec{{Remote: "https://git.example.com/user/kb-a.git", Name: "kb-a", BranchOverride: "try-cartographer", AllowForeign: true}}
 	want.Origins = got.Origins // origins are covered in origin_test.go
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Load(example) = %+v\nwant %+v", got, want)

@@ -24,3 +24,14 @@ code signals: a KB repository legitimately has them.
 symlinked `.md` under `data/` counts as a page (the walk follows no symlink). Anyone
 who can write the repository can defeat it. A code repository whose manifest is not in
 the table is a residual false negative; the table is extended by a one-line change.
+
+**Mount.** `bootstrapKBs` runs the check on a discovered folder and on a remote clone,
+before `openMountedKB`, and skips a foreign tree with no concept page: reason
+`foreign_tree`, logged and listed in `/health` `skipped_kbs` (the reason names the
+manifest, never a path); over stdio it is fatal. A `--kb`/`CARTOGRAPHER_KB` folder is the
+operator's explicit choice and is never judged. `kbs[].allow_foreign: true` in the
+server file overrides the refusal; a `kbs[]` entry with a `name`, no remote and that key
+is the override of the discovered folder of that name (any other remote-less entry is
+still warned about). The key is the server file's only: a KB's `settings.yaml` naming it
+is a server-only finding, since a KB cannot vouch for itself (D906). A foreign tree with
+pages is mounted as before.

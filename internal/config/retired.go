@@ -28,10 +28,25 @@ func (c *Config) noteRetired(data []byte, specs []KBSpec) {
 		}
 	}
 	for i, spec := range specs {
-		if spec.Remote == "" {
+		if spec.Remote == "" && spec.AllowForeign && spec.Name == "" {
+			c.Warnings = append(c.Warnings, fmt.Sprintf("kbs[%d]: allow_foreign needs a name (or a remote) to say which KB it applies to, so the entry is ignored", i))
+		}
+		if spec.Remote == "" && !spec.AllowForeign {
 			c.Warnings = append(c.Warnings, fmt.Sprintf("kbs[%d]: no remote, so there is nothing to clone and the entry is ignored; a KB that is a folder under data is discovered without one", i))
 		}
 	}
+}
+
+// AllowForeign reports whether the kbs[] entry that mounts under name sets
+// allow_foreign: true. An entry with no remote and a name is the override of the
+// discovered folder of that name; an entry with a remote matches its resolved name.
+func (c *Config) AllowForeign(name string) bool {
+	for _, s := range c.KBs {
+		if s.AllowForeign && s.Path == "" && s.MountName() == name {
+			return true
+		}
+	}
+	return false
 }
 
 // UnknownKeys lists the keys of a server config.yaml that no table describes
