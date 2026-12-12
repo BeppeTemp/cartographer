@@ -49,6 +49,88 @@ func printApprovalDiff(w io.Writer, prev *clientconfig.MCPApproval, stands bool,
 	}
 }
 
+// usableApprovedFiles is the stored list of an approval, or false when it is
+// absent or any entry cannot be trusted as printed text: longer than an artifact
+// may be, a path that is not a valid artifact file path, an unknown part, or a
+// digest that is not 64 lowercase hex characters. A bad list is dropped whole,
+// never truncated, so a diff never shows a partial truth.
+func usableApprovedFiles(prev *clientconfig.MCPApproval) ([]clientconfig.ApprovedFile, bool) {
+	if prev == nil || len(prev.Files) == 0 || len(prev.Files) > contract.ArtifactMaxFiles {
+		return nil, false
+	}
+	for _, f := range prev.Files {
+		if !contract.ValidArtifactFilePath(f.Path) {
+			return nil, false
+		}
+		switch f.Part {
+		case contract.ApprovalPartFile, contract.ApprovalPartFrontmatter:
+		default:
+			return nil, false
+		}
+		if _, ok := contract.ApprovalHashScheme("v:" + f.SHA256); !ok {
+			return nil, false
+		}
+	}
+	return prev.Files, true
+}
+
+// printApprovalFilesDiff names what changed since the last approval of a skill,
+// agent or hook, from the stored list of digests and the items of the files in
+// hand: changed, added and removed paths, an execute bit that flipped, a
+// frontmatter that changed, and how many files did not. A previous approval with
+// no usable list gets a note instead; a first approval prints nothing. The list
+// only decides printed text, never what an approval authorizes.
+func printApprovalFilesDiff(w io.Writer, prev *clientconfig.MCPApproval, items []contract.ApprovalItem) {
+	if prev == nil || len(items) == 0 {
+		return
+	}
+	old, ok := usableApprovedFiles(prev)
+	if !ok {
+		fmt.Fprintln(w, "previous approval has no stored file list")
+		return
+	}
+	type key struct{ path, part string }
+	was := map[key]clientconfig.ApprovedFile{}
+	for _, f := range old {
+		was[key{f.Path, f.Part}] = f
+	}
+	var lines []string
+	unchanged := 0
+	seen := map[key]bool{}
+	for _, it := range items {
+		k := key{it.Path, it.Part}
+		seen[k] = true
+		p, had := was[k]
+		switch {
+		case !had:
+			lines = append(lines, fmt.Sprintf("  added    %s", escapeControl(it.Path)))
+		case p.SHA256 != it.SHA256 || p.Exec != it.Exec:
+			if p.SHA256 != it.SHA256 && it.Part == contract.ApprovalPartFrontmatter {
+				lines = append(lines, fmt.Sprintf("  frontmatter  %s", escapeControl(it.Path)))
+			} else if p.SHA256 != it.SHA256 {
+				lines = append(lines, fmt.Sprintf("  changed  %s", escapeControl(it.Path)))
+			}
+			if p.Exec != it.Exec {
+				lines = append(lines, fmt.Sprintf("  exec bit %s: %s -> %s", escapeControl(it.Path), yesNo(p.Exec), yesNo(it.Exec)))
+			}
+		default:
+			unchanged++
+		}
+	}
+	for _, f := range old {
+		if !seen[key{f.Path, f.Part}] {
+			lines = append(lines, fmt.Sprintf("  removed  %s", escapeControl(f.Path)))
+		}
+	}
+	if len(lines) > 0 {
+		fmt.Fprintln(w, "changed since your approval:")
+		for _, l := range lines {
+			fmt.Fprintln(w, l)
+		}
+	}
+	fmt.Fprintf(w, "unchanged: %d file(s)\n", unchanged)
+}
+
 // prettyJSON indents a descriptor so the diff is per field; text that is not
 // JSON is compared as it is.
 func prettyJSON(b []byte) []string {

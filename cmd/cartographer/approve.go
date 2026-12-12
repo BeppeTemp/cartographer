@@ -181,7 +181,12 @@ func cmdApprove(args []string) int {
 	// Reloaded under the lock: the preview and the prompt above can take as
 	// long as the operator does, and a sync may have saved meanwhile (D172).
 	if err := withClientConfig(dir, func(c *clientconfig.Config) error {
-		return c.ApproveBound(source, approvalEntryName(kind, name), a.ContentHash, recordedApprovalHash(a), content, contract.SecretBinding(targets), contract.PlaceholderBinding(placeholders), placeholders, time.Now())
+		entry := approvalEntryName(kind, name)
+		if err := c.ApproveBound(source, entry, a.ContentHash, recordedApprovalHash(a), content, contract.SecretBinding(targets), contract.PlaceholderBinding(placeholders), placeholders, time.Now()); err != nil {
+			return err
+		}
+		c.SetApprovalFiles(source, entry, approvedFilesOf(a))
+		return nil
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
@@ -365,6 +370,7 @@ func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.M
 	}
 	fmt.Fprintf(w, "Approve %s %s from KB %s\nhash: %s\n", escapeControl(a.Kind), name, source, shortHash(a.ContentHash))
 	printApprovalContent(w, a, files)
+	printApprovalFilesDiff(w, prev, contract.ApprovalItems(a.Kind, files))
 	printPlaceholderTargets(w, placeholders)
 	printPlaceholderDiff(w, prev, placeholders)
 	return nil
@@ -568,9 +574,11 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 	now := time.Now()
 	if err := withClientConfig(dir, func(c *clientconfig.Config) error {
 		for i, a := range pending {
-			if err := c.ApproveBound(strings.TrimPrefix(a.Source, "kb:"), provisioning.ApprovalName(a), a.ContentHash, recordedApprovalHash(a), "", "", contract.PlaceholderBinding(placeholders[i]), placeholders[i], now); err != nil {
+			source, name := strings.TrimPrefix(a.Source, "kb:"), provisioning.ApprovalName(a)
+			if err := c.ApproveBound(source, name, a.ContentHash, recordedApprovalHash(a), "", "", contract.PlaceholderBinding(placeholders[i]), placeholders[i], now); err != nil {
 				return err
 			}
+			c.SetApprovalFiles(source, name, approvedFilesOf(a))
 		}
 		return nil
 	}); err != nil {
