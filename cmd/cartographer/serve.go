@@ -547,6 +547,7 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 	}
 
 	log.Printf("cartographer %s — %d KB(s) mounted", version, len(kbs))
+	logSharedAgeKeys(kbs, kbNames)
 
 	phase("indexing")
 	// Open per-KB SQLite search index (best-effort; falls back to in-memory).

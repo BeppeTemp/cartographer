@@ -349,6 +349,16 @@ perform it.
 - On offboarding, update recipients and rotate the real upstream credentials;
   encrypted historical values remain in git.
 - Keep at least one tested offline recovery key.
+- One key per KB: a leaked age identity opens every KB that shares it. The
+  server start log says when it happens: a `note:` for KBs on `default.age`
+  (allowed, D905) and a `warning:` for distinct `<kb>.age` files that hold the
+  same identity; only KBs with sops files count, and nothing is refused. To
+  give a KB its own key: `age-keygen -o <kb>.age` into the credentials
+  directory, `cartographer kb secrets init <kb> --recipient <public key>
+  --key-file <file> --force`, then `sops updatekeys` on each file under
+  `secrets/`, then remove the old recipient. No command rotates a key. The
+  absence of a warning is not isolation: two key files whose `.sops.yaml`
+  rules name both recipients open each other's secrets.
 
 SOPS is encrypted storage, not a dynamic secret manager: it does not issue
 short-lived credentials or rotate services automatically.
