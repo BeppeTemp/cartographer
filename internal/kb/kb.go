@@ -178,6 +178,8 @@ type KB struct {
 
 	// relMemo is the memory of Relations and NormalizedOrigin.
 	relMemo relationsMemo
+	// relSnap is the last answer of git, readable without waiting (PeekRelations).
+	relSnap relationsSnap
 
 	// OnSyncIn, if set, runs after a successful SyncIn that changed HEAD.
 	// mcpserver uses it to reconcile derived indexes with pulled KB files.

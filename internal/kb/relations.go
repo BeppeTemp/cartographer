@@ -260,6 +260,168 @@ type relationsMemo struct {
 	originAt   time.Time
 }
 
+// relationsSnapFailures is how many consecutive failed reads of a KB make it
+// read as unknown again: one transient failure keeps the last good answer.
+// Failures are counted in time, not in attempts: one is counted only when the
+// last counted one is at least relationsMaxAge old, so concurrent readers
+// meeting one git error make one failure, and a persistent one (the default
+// branch unknown, a broken repository) still leaves the KB out in time.
+const relationsSnapFailures = 2
+
+// countFailure says whether a failure now is a new one, and records it if so.
+func countFailure(last *time.Time) bool {
+	now := time.Now()
+	if !last.IsZero() && now.Sub(*last) < relationsMaxAge {
+		return false
+	}
+	*last = now
+	return true
+}
+
+// relationsSnap is the last answer of git about a KB, kept apart from relMemo
+// (whose mutex is held across a git read) so that PeekRelations never waits.
+// readAt and originAt are the time of the last attempt, successful or not.
+type relationsSnap struct {
+	mu           sync.Mutex
+	read         relationsRead
+	readAt       time.Time
+	haveRead     bool
+	readFails    int
+	readFailAt   time.Time // the last failure that was counted
+	origin       string
+	originOK     bool
+	originAt     time.Time
+	haveOrigin   bool
+	originFails  int
+	originFailAt time.Time
+	warmed       bool // a read was ever attempted: a writer then refreshes it
+	refreshing   atomic.Bool
+	wg           sync.WaitGroup
+}
+
+func (k *KB) snapRead(r relationsRead, ok bool) {
+	s := &k.relSnap
+	s.mu.Lock()
+	s.warmed, s.readAt = true, time.Now()
+	if ok {
+		s.read, s.haveRead, s.readFails, s.readFailAt = r.copy(), true, 0, time.Time{}
+	} else if countFailure(&s.readFailAt) {
+		if s.readFails++; s.readFails >= relationsSnapFailures {
+			s.haveRead = false
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (k *KB) snapOrigin(origin string, originOK, ok bool) {
+	s := &k.relSnap
+	s.mu.Lock()
+	s.warmed, s.originAt = true, time.Now()
+	if ok {
+		s.origin, s.originOK, s.haveOrigin, s.originFails, s.originFailAt = origin, originOK, true, 0, time.Time{}
+	} else if countFailure(&s.originFailAt) {
+		if s.originFails++; s.originFails >= relationsSnapFailures {
+			s.haveOrigin = false
+		}
+	}
+	s.mu.Unlock()
+}
+
+// RelationsPeek is what PeekRelations returns.
+type RelationsPeek struct {
+	Relations []Relation
+	Descent   Descent
+	Origin    string
+	OriginOK  bool
+}
+
+// PeekRelations answers from memory only: the last known settings.yaml and
+// origin of the KB, whatever their age. It starts no git read and waits for
+// none. It answers false only for a KB never read since it was mounted, or one
+// whose last relationsSnapFailures reads all failed. When the answer is older
+// than relationsMaxAge a refresh starts off the caller's path (one at a time
+// per KB), so a later call finds it new; a writer refreshes it itself
+// (relationsChanged).
+func (k *KB) PeekRelations() (RelationsPeek, bool) {
+	s := &k.relSnap
+	s.mu.Lock()
+	now := time.Now()
+	have := s.haveRead && s.haveOrigin
+	stale := !have || now.Sub(s.readAt) >= relationsMaxAge || now.Sub(s.originAt) >= relationsMaxAge
+	var out RelationsPeek
+	if have {
+		r := s.read.copy()
+		out = RelationsPeek{Relations: r.rels, Descent: r.descent, Origin: s.origin, OriginOK: s.originOK}
+	}
+	s.mu.Unlock()
+	if stale {
+		k.RefreshRelationsAsync()
+	}
+	return out, have
+}
+
+// RefreshRelationsAsync re-reads settings.yaml and the origin in the
+// background, at most one refresh per KB at a time; it is also how a KB is
+// warmed when it is mounted.
+func (k *KB) RefreshRelationsAsync() {
+	if !k.relSnap.refreshing.CompareAndSwap(false, true) {
+		return
+	}
+	k.relSnap.wg.Add(1)
+	go func() {
+		defer k.relSnap.wg.Done()
+		defer k.relSnap.refreshing.Store(false)
+		k.WarmRelations()
+	}()
+}
+
+// WaitRelationsRefresh returns when no background refresh of this KB is
+// running: for a test before it removes the KB's directory.
+func (k *KB) WaitRelationsRefresh() { k.relSnap.wg.Wait() }
+
+// WarmRelations reads settings.yaml and the origin now, so that PeekRelations
+// has them. Errors are left to the readers that need them.
+func (k *KB) WarmRelations() {
+	_, _ = k.relationsMemoized()
+	_, _, _ = k.NormalizedOriginErr()
+}
+
+// relationsChanged is what WithGitLock calls once its function is done, still
+// holding the KB's in-process git lock (k.mu; the file lock is no part of it).
+// If the KB was never read there is nothing to refresh: the memo is forgotten.
+// Otherwise one rev-parse of the ref the snapshot was read on says whether it
+// moved (a commit that reached it, a pull, a rebase): if not, nothing about
+// settings.yaml changed, the memo stays valid and only the origin is read
+// again; if it did, or the ref cannot be resolved, the snapshot is read again
+// there and then, so the next request sees the new settings. The one who changes
+// the KB pays for it, never a caller who names it.
+func (k *KB) relationsChanged() {
+	k.relSnap.mu.Lock()
+	warmed := k.relSnap.warmed
+	k.relSnap.mu.Unlock()
+	if !warmed {
+		k.forgetRelationsValidation()
+		return
+	}
+	m := &k.relMemo
+	m.mu.Lock()
+	moved := true
+	if m.have && m.ref != "" {
+		if sha, err := gitx.HeadSHAAt(k.Root, m.ref); err == nil && sha == m.sha {
+			moved = false
+			m.checkedAt = time.Now()
+			m.originAt = time.Time{}
+		}
+	}
+	m.mu.Unlock()
+	if moved {
+		k.forgetRelationsValidation()
+		k.WarmRelations()
+		return
+	}
+	_, _, _ = k.NormalizedOriginErr()
+}
+
 // forgetRelationsValidation makes the next Relations and NormalizedOrigin look
 // at git again: every write goes through WithGitLock, which calls it when the
 // write ends.
@@ -340,11 +502,13 @@ func (k *KB) relationsMemoized() (relationsRead, error) {
 	defer m.mu.Unlock()
 	now := time.Now()
 	if m.have && now.Sub(m.checkedAt) < relationsMaxAge {
+		k.snapRead(m.read, true)
 		return m.read.copy(), nil
 	}
 	ref, err := k.relationsRef()
 	if err != nil {
 		m.have = false
+		k.snapRead(relationsRead{}, false)
 		return relationsRead{}, err
 	}
 	relationsGitReads.Add(1)
@@ -352,18 +516,22 @@ func (k *KB) relationsMemoized() (relationsRead, error) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: resolve %s: %v\n", ref, err)
 		m.have = false
+		k.snapRead(relationsRead{}, false)
 		return relationsRead{}, fmt.Errorf("could not read %s on %s: %s", SettingsFile, ref, gitFailure(err))
 	}
 	if m.have && m.ref == ref && m.sha == sha {
 		m.checkedAt = now
+		k.snapRead(m.read, true)
 		return m.read.copy(), nil
 	}
 	read, err := k.relationsReadAt(sha)
 	if err != nil {
 		m.have = false
+		k.snapRead(relationsRead{}, false)
 		return relationsRead{}, err
 	}
 	m.have, m.read, m.ref, m.sha, m.checkedAt = true, read, ref, sha, now
+	k.snapRead(read, true)
 	return read.copy(), nil
 }
 
@@ -390,12 +558,14 @@ func (k *KB) NormalizedOriginErr() (origin string, ok bool, err error) {
 	defer m.mu.Unlock()
 	now := time.Now()
 	if m.originHave && now.Sub(m.originAt) < relationsMaxAge {
+		k.snapOrigin(m.origin, m.originOK, true)
 		return m.origin, m.originOK, nil
 	}
 	relationsGitReads.Add(1)
 	raw, exists, err := gitx.RemoteURLIfConfigured(k.Root, "origin")
 	if err != nil {
 		m.originHave = false
+		k.snapOrigin("", false, false)
 		fmt.Fprintf(os.Stderr, "cartographer: read the origin of %s: %v\n", filepath.Base(k.Root), err)
 		return "", false, fmt.Errorf("could not read the origin of the KB: %s", gitFailure(err))
 	}
@@ -406,5 +576,6 @@ func (k *KB) NormalizedOriginErr() (origin string, ok bool, err error) {
 		}
 	}
 	m.originHave, m.originAt = true, now
+	k.snapOrigin(m.origin, m.originOK, true)
 	return m.origin, m.originOK, nil
 }

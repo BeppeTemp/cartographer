@@ -53,6 +53,14 @@ func (f *relFleet) mount(aliases map[string]string) Mounts {
 	return m
 }
 
+// warm reads what a request reads an unreadable KB from (PeekRelations).
+func (f *relFleet) warm() *relFleet {
+	for _, k := range f.byName {
+		k.WarmRelations()
+	}
+	return f
+}
+
 func newFleet() *relFleet { return &relFleet{byName: map[string]*KB{}} }
 
 func resolve(t *testing.T, m Mounts, k *KB, readable func(string) bool) RelationView {

@@ -30,6 +30,7 @@ func relWholeRig(t *testing.T) *relFixture {
 	relGit(t, b, "add", kb.SettingsFile)
 	relGit(t, b, "commit", "-q", "-m", "descent")
 	relGit(t, b, "update-ref", "refs/remotes/origin/main", "HEAD")
+	rereadRelations(t, b)
 	return f
 }
 
@@ -232,6 +233,7 @@ func TestChainForPartialAncestorBehindAWholeOneIsNotFull(t *testing.T) {
 	relGit(t, a, "add", kb.SettingsFile)
 	relGit(t, a, "commit", "-q", "-m", "descent")
 	relGit(t, a, "update-ref", "refs/remotes/origin/main", "HEAD")
+	rereadRelations(t, a)
 	self := f.byName["kb-self"]
 	partial, err := chainFor(principal(wholeGrant("kb-self"), wholeGrant("kb-b"), mapGrant("kb-a")), self)
 	if err != nil {

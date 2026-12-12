@@ -715,6 +715,9 @@ func wireMounts(kbs []*kb.KB, byName map[string]*kb.KB, names []string, cfg *con
 	m := kb.NewMounts(byName, names, aliasMap)
 	for _, k := range kbs {
 		k.SetMounts(m)
+		// Warm the memory a request reads a KB it cannot read whole from
+		// (KB.PeekRelations), off this path, one refresh per KB.
+		k.RefreshRelationsAsync()
 	}
 }
 
