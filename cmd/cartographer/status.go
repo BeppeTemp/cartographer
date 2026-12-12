@@ -473,7 +473,8 @@ func kbNamesCapped(names []string) string {
 // cause: the heaviest of the curated texts (`block: full`, `rules: locked`), the
 // skill lists and what is left, the routing sentences of the KBs bound there.
 func instructionsSizeRemedy(b instructionsBlockStatus) string {
-	rest := b.Bytes - b.CuratedBytes - b.SkillsBytes
+	// The reach line is not something to unbind: it leaves the part compared.
+	rest := b.Bytes - b.CuratedBytes - b.SkillsBytes - b.ReachBytes
 	switch {
 	case b.CuratedBytes > 0 && b.CuratedBytes >= b.SkillsBytes && b.CuratedBytes >= rest:
 		return fmt.Sprintf("the curated text of %s weighs %.1f KiB of it: drop `block: full` (or `rules: locked`) from that KB's instructions.md, `kb_guide` serves it on demand",
@@ -482,8 +483,12 @@ func instructionsSizeRemedy(b instructionsBlockStatus) string {
 		return fmt.Sprintf("the skill lists of %s weigh %.1f KiB of it: trim the skills those KBs offer",
 			kbNamesCapped(b.Skilled), float64(b.SkillsBytes)/1024)
 	}
-	return fmt.Sprintf("the rest of the block (routing sentences and maps of the %d KBs bound here) is the largest part at %.1f KiB: bind fewer KBs to this folder or provider (`cartographer connect --workspace <repo> --kb <kb>,...`)",
-		b.Regions, float64(rest)/1024)
+	reach := ""
+	if b.ReachKBs > 0 {
+		reach = fmt.Sprintf(", plus one line of %d bytes for the %d KBs reached read-only", b.ReachBytes, b.ReachKBs)
+	}
+	return fmt.Sprintf("the rest of the block (routing sentences and maps of the %d KBs bound here%s) is the largest part at %.1f KiB: bind fewer KBs to this folder or provider (`cartographer connect --workspace <repo> --kb <kb>,...`)",
+		b.Regions, reach, float64(rest)/1024)
 }
 
 // printInstructionsSizeLines prints the size warning of each over-threshold

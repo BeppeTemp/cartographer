@@ -8,6 +8,7 @@ modifies files a user did not ask about.
 
 ## What you must not get wrong
 
+- **A reach KB is never named in a tracked file's block.** The reach line (`ApplyOptions.ReachKBs`) lists KBs the person did not bind; `reachKBs()` in `cmd/cartographer/workspace.go` is the one decision for sync and status and is empty when `withholdLocalPaths` is true, and `reachKBsOf` is the belt here.
 - **Never write to a path without `Lstat`ing every component first.**
   `os.WriteFile` on a symlinked path opens the *target* with `O_WRONLY|O_TRUNC`:
   it does not replace the link, so a symlinked client directory diverts the write

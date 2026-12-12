@@ -143,23 +143,48 @@ func TestRoutedReach_IgnoredNamesAndSharedView(t *testing.T) {
 		t.Errorf("a name not read-only here, or unknown, is no reach KB:\n%s", got)
 	}
 	got = f.instructions(t, tokAdmin, RoutedMountPath+ro+"&reach=kb-old")
-	if !strings.Contains(got, "1 KBs are readable here") || !strings.Contains(got, `"kb-r01"`) {
+	if !strings.Contains(got, "1 KB is readable here") || !strings.Contains(got, `"kb-r01"`) {
 		t.Errorf("a renamed name is applied to its target:\n%s", got)
 	}
-	// The view is the one of the read-only names, never of reach.
-	ctx := f.ctx(t, tokAdmin)
-	a, _, _, _, err := f.multi.routedForReadOnly(ctx, nil, "", []string{strings.Join(reach, ",")}, false)
-	if err != nil {
-		t.Fatal(err)
+	// The view is the one of the read-only names, never of reach: requests that
+	// differ only in reach land on one cached view. A reach name in the cache
+	// key would add views and fail here.
+	views := func() int {
+		f.multi.routedMu.Lock()
+		defer f.multi.routedMu.Unlock()
+		return len(f.multi.routedViews)
 	}
-	b, _, _, _, err := f.multi.routedForReadOnly(ctx, nil, "", []string{strings.Join(reach, ",")}, false)
-	if err != nil || a != b {
-		t.Errorf("one view expected, got %p and %p (err %v)", a, b, err)
+	if rr := f.post(t, tokAdmin, RoutedMountPath+ro, initializeBody); rr.Code != 200 {
+		t.Fatalf("%s: status %d", ro, rr.Code)
+	}
+	before := views()
+	for _, q := range []string{ro + "&reach=kb-r00", ro + "&reach=kb-r00,kb-r01", ro + "&reach=nope", reachQuery(reach)} {
+		if rr := f.post(t, tokAdmin, RoutedMountPath+q, initializeBody); rr.Code != 200 {
+			t.Fatalf("%s: status %d", q, rr.Code)
+		}
+		if n := views(); n != before {
+			t.Fatalf("%s: %d views cached, want %d: reach entered the view key", q, n, before)
+		}
 	}
 	if rr := f.post(t, tokAdmin, RoutedMountPath+ro+"&reach=kb-r00", initializeBody); rr.Header().Get(ReadonlyHeader) == "" {
 		t.Error("the readonly confirmation must not depend on reach")
 	}
-	if len(routedReach(ctx)) != 0 {
+	if len(routedReach(f.ctx(t, tokAdmin))) != 0 {
 		t.Error("reach rides the request, never the principal's context")
+	}
+}
+
+// A reach set whose only anchor KB is not mounted has no anchor the guide can
+// render: the guide is the legacy one, never "" (guideReach).
+func TestGuideReach_UnmountedAnchor(t *testing.T) {
+	t.Parallel()
+	f, _ := reachFixture(t, 1, nil)
+	ctx := withRoutedReach(f.ctx(t, tokAdmin), []string{"kb-r00"})
+	set := []string{"kb-a", "kb-r00"}
+	if got := guideReach(ctx, set, func(n string) bool { return n != "kb-a" }); got != nil {
+		t.Errorf("the anchor is unmounted, want no reach KB, got %v", got)
+	}
+	if got := guideReach(ctx, set, nil); len(got) != 1 || got[0] != "kb-r00" {
+		t.Errorf("a mounted anchor keeps the line: %v", got)
 	}
 }

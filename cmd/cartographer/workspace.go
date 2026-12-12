@@ -107,6 +107,45 @@ type syncProjection struct {
 	// KB, no projected ancestor skill, and its override line names its own
 	// KBs (folderOverride).
 	Isolated bool
+	// ReachCandidates are the KBs a session in this folder reads read-only
+	// without the binding carrying them: the binding's subtree KBs and the
+	// transversal and trade KBs of the provider the binding does not exclude.
+	// reachKBs narrows them; nothing else reads this field.
+	ReachCandidates []string
+}
+
+// reachKBs are the KBs the folder's instructions block names on its one reach
+// line (provisioning.ApplyOptions.ReachKBs): the one decision sync and status
+// both ask, so the hash they judge agrees (the same trap as WithholdKBs). A
+// reach KB is not bound by hand and not held by lineage (those keep their
+// region); the line needs an anchor, so there is none without a bound KB; and a
+// tracked file never gets it (the line names KBs the person did not bind: area
+// rule, as for the exclude line), nor does the user-level block or an isolated
+// folder. Sorted.
+func (p syncProjection) reachKBs() []string {
+	if p.Workspace == "" || p.Scope != contract.ScopeProject || p.Isolated || p.Unreadable != "" || len(p.KBs) == 0 || withholdLocalPaths(p) {
+		return nil
+	}
+	lineage := p.lineageKBs()
+	var out []string
+	for _, kb := range p.ReachCandidates {
+		if !slices.Contains(p.KBs, kb) && !slices.Contains(lineage, kb) && !slices.Contains(out, kb) {
+			out = append(out, kb)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// reachCandidatesFor is the ReachCandidates of w: its subtree KBs the server
+// mounts (the bridge's rule) and the transversal KBs of provider it does not
+// exclude (the trade KBs are among them, Config.TransversalKBs).
+func reachCandidatesFor(cfg *clientconfig.Config, provider string, w clientconfig.WorkspaceBinding) []string {
+	if w.Isolated {
+		return nil
+	}
+	out := append([]string(nil), cfg.TransversalKBsFor(provider, &w)...)
+	return append(out, clientconfig.RoutedBinding(cfg.KnownKBs, w.SubtreeKBs)...)
 }
 
 // heldCarried are the KBs of held that this projection carries: its own KBs,
@@ -283,6 +322,8 @@ func projectionsFor(cfg *clientconfig.Config, provider, clientBaseDir string) ([
 			DeclaredTradeKBs: cfg.DeclaredTradeKBsFor(provider, &w),
 			OverrideKBs:      cfg.ExcludedTradeOrTransversal(provider, w),
 			Isolated:         w.Isolated,
+
+			ReachCandidates: reachCandidatesFor(cfg, provider, w),
 		}
 		if unreadable != "" {
 			// Nothing in it can be read: no git, no worktree listing. Its

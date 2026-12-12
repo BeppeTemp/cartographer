@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
 // blockFile writes a managed block with one region per (name, size) into
@@ -157,5 +158,46 @@ func TestInstructionsSizeRemedyFollowsTheCause(t *testing.T) {
 	line := instructionsSizeLine("codex", measure(many...))
 	if !strings.Contains(line, "the rest of the block") || !strings.Contains(line, "120 KBs bound here") || !strings.Contains(line, "bind fewer KBs") || !strings.Contains(line, "--workspace") || strings.Contains(line, "curated text of") || strings.Contains(line, "skill lists of") {
 		t.Errorf("many KBs cause: %q", line)
+	}
+}
+
+// AC-compact-reach-12: the measure of a block with a reach line reports the
+// regions bound and the KBs of the line apart, and the warning text counts only
+// the regions as "bound here"; a block with none is unchanged.
+func TestInstructionsBlocks_ReachLineIsCountedApart(t *testing.T) {
+	home := t.TempDir()
+	lf := blockFile(t, home, map[string]int{"kb-a": 6000, "kb-b": 6000, "kb-c": 6000}, true)
+	path := filepath.Join(home, "AGENTS.md")
+	plain, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshotInstructionsBlocks(lf, "codex", home)[0]; got.ReachKBs != 0 || got.ReachBytes != 0 || got.Regions != 3 {
+		t.Fatalf("a block with no line: %+v", got)
+	}
+	line := strings.TrimRight(contract.ReachSentence([]string{"kb-r1", "kb-r2", "kb-r3", "kb-r4"}, 4), "\n")
+	withLine := strings.Replace(string(plain), "<!-- cartographer:instructions:end -->", line+"\n\n<!-- cartographer:instructions:end -->", 1)
+	if err := os.WriteFile(path, []byte(withLine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := snapshotInstructionsBlocks(lf, "codex", home)
+	if len(got) != 1 {
+		t.Fatalf("snapshot: %+v", got)
+	}
+	b := got[0]
+	if b.Regions != 3 || b.ReachKBs != 4 || b.ReachBytes != len(line) || !b.Over {
+		t.Fatalf("regions, reach KBs and line bytes apart: %+v", b)
+	}
+	text := instructionsSizeLine("codex", b)
+	if !strings.Contains(text, "of the 3 KBs bound here, plus one line of") || !strings.Contains(text, "for the 4 KBs reached read-only") {
+		t.Errorf("the warning counts the regions as bound and names the line apart: %s", text)
+	}
+	// A line inside a region (a KB's own text) is not the reach line.
+	inRegion := strings.Replace(string(plain), "xxxxxxxxxx", "x\n"+line+"\nxxxxxxxx", 1)
+	if err := os.WriteFile(path, []byte(inRegion), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshotInstructionsBlocks(lf, "codex", home)[0]; got.ReachKBs != 0 {
+		t.Errorf("a region's own text is no reach line: %+v", got)
 	}
 }

@@ -78,7 +78,7 @@ const (
 // ReachPrefixPattern matches the start of a ReachSentence and captures the
 // number of KBs it stands for: the size report finds the line in a block by
 // it, so the wording of the first words is a contract with that reader.
-var ReachPrefixPattern = regexp.MustCompile(`(\d+) KBs are readable here, read-only`)
+var ReachPrefixPattern = regexp.MustCompile(`(\d+) KBs? (?:is|are) readable here, read-only`)
 
 // ReachSentence is the one line that stands for the KBs a session reads
 // read-only without binding them (a reach KB has no routing paragraph and no
@@ -119,7 +119,11 @@ func ReachSentence(names []string, total int) string {
 	if rest := total - len(quoted); rest > 0 && len(quoted) > 0 {
 		list += fmt.Sprintf(" and %d more", rest)
 	}
+	// One KB reads in the singular; ReachPrefixPattern matches both forms.
 	head := fmt.Sprintf("%d KBs are readable here, read-only, with no routing paragraph", total)
+	if total == 1 {
+		head = "1 KB is readable here, read-only, with no routing paragraph"
+	}
 	if list != "" {
 		head += ": " + list
 	}

@@ -3,6 +3,7 @@ package provisioning
 import (
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
@@ -33,6 +34,10 @@ type InstructionsBlockSize struct {
 	Bytes int
 	// KBs are the `cartographer:kb:<name>` regions, largest first.
 	KBs []KBBlockSize
+	// ReachKBs is the number of KBs the block's reach line stands for (read from
+	// the line, which is no region) and ReachBytes the line's size: they are
+	// counted apart from KBs, which holds only the regions, the KBs bound here.
+	ReachKBs, ReachBytes int
 }
 
 // ApproxTokens is the block's size in tokens, bytes/4 rounded: an estimate, to
@@ -63,6 +68,8 @@ func MeasureInstructionsBlock(path string) InstructionsBlockSize {
 	block := content[i : i+j+len(instructionsBlockEnd)]
 	size := InstructionsBlockSize{Bytes: len(block)}
 	rest := block
+	// outside is the block without its KB regions: where the reach line is.
+	var outside strings.Builder
 	for {
 		b := strings.Index(rest, "<!-- cartographer:kb:")
 		if b < 0 {
@@ -76,18 +83,28 @@ func MeasureInstructionsBlock(path string) InstructionsBlockSize {
 		marker := line[:nl]
 		const suffix = ":begin -->"
 		if !strings.HasSuffix(marker, suffix) {
+			outside.WriteString(rest[:b+len("<!-- cartographer:kb:")])
 			rest = rest[b+len("<!-- cartographer:kb:"):]
 			continue
 		}
 		name := strings.TrimSuffix(strings.TrimPrefix(marker, "<!-- cartographer:kb:"), suffix)
 		end := kbSectionEnd(name)
 		e := strings.Index(line, end)
+		outside.WriteString(rest[:b])
 		if e < 0 {
 			rest = line[nl:]
 			continue
 		}
 		size.KBs = append(size.KBs, regionSize(name, line[:e+len(end)]))
 		rest = line[e+len(end):]
+	}
+	outside.WriteString(rest)
+	for _, l := range strings.Split(outside.String(), "\n") {
+		if loc := contract.ReachPrefixPattern.FindStringSubmatchIndex(l); loc != nil && loc[0] == 0 {
+			size.ReachKBs, _ = strconv.Atoi(l[loc[2]:loc[3]])
+			size.ReachBytes = len(l)
+			break
+		}
 	}
 	sort.SliceStable(size.KBs, func(a, b int) bool { return size.KBs[a].Bytes > size.KBs[b].Bytes })
 	return size

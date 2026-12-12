@@ -155,7 +155,7 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 	// writable check read the same KBs as before.
 	var reach []string
 	if routed {
-		reach = guideReach(ctx, s.connKBs)
+		reach = guideReach(ctx, s.connKBs, func(n string) bool { return s.connKB(n) != nil })
 	}
 	var reached []string
 	for _, e := range entries {

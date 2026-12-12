@@ -31,6 +31,10 @@ type InstructionsParts struct {
 	Paths    string // the "Local paths" section
 	Env      string // client environment section, per client
 	CLI      string // cli sentence, per client
+	// Reach are the KBs the folder only reaches read-only, sorted: one line
+	// (contract.ReachSentence) after the KB regions, never a region of their
+	// own. A restricted block carries none.
+	Reach []string
 	// WithheldKBs are the KBs this provider's block leaves out and Restricted
 	// says it withholds this machine's paths or lineage KBs (the file is tracked
 	// by git): the merge keeps the most restrictive sharer's choice.
@@ -62,6 +66,9 @@ func (p InstructionsParts) Render() string {
 	}
 	if more > 0 {
 		texts = append(texts, strings.TrimRight(contract.MoreKBsSentence(more), "\n"))
+	}
+	if len(p.Reach) > 0 {
+		texts = append(texts, strings.TrimRight(contract.ReachSentence(p.Reach, len(p.Reach)), "\n"))
 	}
 	body := strings.Join(texts, "\n\n")
 	if p.Shared != "" {
@@ -135,6 +142,18 @@ func MergeInstructionsParts(all []InstructionsParts) InstructionsParts {
 		}
 	}
 	out.Sections = OrderSections(out.Sections, out.Ancestors)
+	// The reach KBs of the sharers, united; a KB any sharer has as a region is
+	// bound, so not reach. A restricted block names none (a tracked file).
+	if !out.Restricted {
+		for _, p := range all {
+			for _, kb := range p.Reach {
+				if !containsString(out.Reach, kb) && !hasSection(out.Sections, kb) {
+					out.Reach = append(out.Reach, kb)
+				}
+			}
+		}
+		sort.Strings(out.Reach)
+	}
 	if !OverridesDiffer(all) {
 		out.Override = all[0].Override
 	}
@@ -150,6 +169,16 @@ func MergeInstructionsParts(all []InstructionsParts) InstructionsParts {
 	out.Env = perClient(keep, len(all), func(p InstructionsParts) string { return p.Env })
 	out.CLI = perClient(keep, len(all), func(p InstructionsParts) string { return p.CLI })
 	return out
+}
+
+// hasSection reports whether secs holds the region of kb.
+func hasSection(secs []InstructionsSection, kb string) bool {
+	for _, s := range secs {
+		if s.Name == kb {
+			return true
+		}
+	}
+	return false
 }
 
 // ExcludeOverrideLine is the folder's override line for the trade and

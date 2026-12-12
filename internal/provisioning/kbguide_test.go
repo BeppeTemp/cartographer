@@ -472,7 +472,7 @@ func TestReachSentence(t *testing.T) {
 	}
 	t.Run("one name", func(t *testing.T) {
 		got := line(1, 6)
-		if !strings.HasPrefix(got, `1 KBs are readable here, read-only, with no routing paragraph: "000000". `) || !strings.HasSuffix(got, "\n\n") {
+		if !strings.HasPrefix(got, `1 KB is readable here, read-only, with no routing paragraph: "000000". `) || !strings.HasSuffix(got, "\n\n") {
 			t.Errorf("unexpected line: %q", got)
 		}
 		if strings.Contains(got, " more.") {
@@ -502,7 +502,7 @@ func TestReachSentence(t *testing.T) {
 			t.Errorf("%d bytes, over %d", len(got), contract.MaxReachSentenceBytes)
 		}
 		huge := contract.ReachSentence([]string{strings.Repeat("y", 400)}, 1)
-		if strings.Contains(huge, "yyy") || len(huge) > contract.MaxReachSentenceBytes || !strings.HasPrefix(huge, "1 KBs are readable here, read-only, with no routing paragraph. ") {
+		if strings.Contains(huge, "yyy") || len(huge) > contract.MaxReachSentenceBytes || !strings.HasPrefix(huge, "1 KB is readable here, read-only, with no routing paragraph. ") {
 			t.Errorf("a name past the budget is counted, never cut: %q", huge)
 		}
 	})
@@ -534,6 +534,19 @@ func TestReachSentence(t *testing.T) {
 		m := contract.ReachPrefixPattern.FindStringSubmatch("x\n" + line(12, 3))
 		if len(m) != 2 || m[1] != "12" {
 			t.Errorf("the pattern reads the count of the line: %v", m)
+		}
+		// Both forms of the prefix, the singular too, at the start of a line.
+		for _, c := range []struct {
+			text string
+			n    string
+		}{{line(1, 1), "1"}, {line(2, 2), "2"}} {
+			m := contract.ReachPrefixPattern.FindStringSubmatchIndex(c.text)
+			if m == nil || m[0] != 0 || c.text[m[2]:m[3]] != c.n {
+				t.Errorf("the pattern must match %q at its start with count %s: %v", c.text[:30], c.n, m)
+			}
+		}
+		if strings.Contains(line(1, 1), "1 KBs") {
+			t.Error("one KB reads in the singular")
 		}
 	})
 }
