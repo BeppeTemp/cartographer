@@ -46,6 +46,8 @@ origin, is an error and no view, never a reason.
 
 ## Seen by an agent
 
+An **isolated** routed session (`?isolated=1`, D2768) names no related KB outside its set in anything the server generates: the guide's relations line and `sits under`/`contains` lines are decided from the restricted views, `kb_status` `relations` lists only in-set names (an unresolved name outside the set is dropped, not told apart from an unmounted one) and `relations_partial` counts none, cross-link edges to a KB outside the set are left out, and a history trailer naming one is redacted. The text of a page a user wrote is returned as written: a `[[kb:other/id]]` in a body is not rewritten.
+
 `kb_status` carries `relations` for a caller who reads the KB whole: `depends_on` (`resolved`, and
 `unresolved` with its reason, the same list the `/kbs` rows give) and `dependents`. Dependents have no
 server-side edge to read, so they are found by a scan: each other mounted KB the caller reads whole is

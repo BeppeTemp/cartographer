@@ -202,6 +202,9 @@ func inheritedGuides(ctx context.Context, k *kb.KB) []contract.InheritedGuide {
 	var out []contract.InheritedGuide
 	served := routedSetFrom(ctx)
 	for _, e := range chain.Ancestors {
+		if isolatedOutside(ctx, e.Name) {
+			continue
+		}
 		g := contract.InheritedGuide{Name: e.Name, Served: containsString(served, e.Name)}
 		if e.Mode == kb.ModeProjected {
 			ak, ok := k.Mounts().Lookup(e.Name)
