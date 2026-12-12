@@ -1059,6 +1059,7 @@ func workspaceProviderDiff(cfg *clientconfig.Config, ps []syncProjection, manife
 		// The same answer sync gave the projection, or the paths-section hash
 		// status recomputes would differ from the recorded one for good (#1897).
 		ro.WithholdLocalPaths = withholdLocalPaths(sp)
+		ro.FolderOverride = folderOverride(sp)
 		if lineageInstructionsWithheld(sp) {
 			ro.WithholdKBs = sp.lineageKBs()
 		}

@@ -413,6 +413,14 @@ type ApplyOptions struct {
 	// for Apply and the status diff alike.
 	WithholdKBs []string
 
+	// FolderOverride is the one line at the top of the folder's instructions
+	// block that takes precedence over the user-level instructions (the client
+	// builds it with ExcludeOverrideLine, "" for none). Client-owned text of the
+	// block: it enters the recorded PathsSectionHash, so Apply and the status
+	// diff, which both receive it from the same function, agree on it, and a
+	// block that holds nothing else is this line alone.
+	FolderOverride string
+
 	// HookSettingsRel, when non-empty, is the project-scope settings file
 	// Claude Code hooks are registered in, instead of .claude/settings.json:
 	// a derived workspace binding never edits a settings.json git tracks, so
@@ -2790,10 +2798,13 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 	// that hash without the approvals and notes a sync holds, so the two would
 	// disagree for good. Its trigger is blockBodyIs below, with the @AGENTS.md import.
 	envSection := environmentSection(m, opts)
-	// A held KB's region counts as a section: without any, the block goes.
-	have := len(signed) > 0 || len(heldSecs) > 0
+	// A held KB's region counts as a section: without any, the block goes,
+	// unless the folder's override line is still wanted: then it is the block.
+	haveKB := len(signed) > 0 || len(heldSecs) > 0
+	have := haveKB || opts.FolderOverride != ""
+	overridePart := overrideHashPart(opts.FolderOverride)
 	var pathsSection, sharedSection string
-	if have {
+	if haveKB {
 		sections := make([]string, 0, len(signed)+len(heldSecs))
 		for _, a := range signed {
 			sections = append(sections, string(expandedContent[a.Name]))
@@ -2805,9 +2816,9 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 			sharedSection = SharedOperationalSection(opts.FeedbackMode) + inheritedRegionBullet(opts.Ancestors, signed, heldSecs)
 		}
 	}
-	if opts.ExpandPlaceholders && have {
+	if opts.ExpandPlaceholders && haveKB {
 		pathsSection = buildPathsSection(pathsTableRows(opts, tracker))
-		*pathsHash = pathsSectionHash(sharedSection + "\x00" + pathsSection + cliHashPart)
+		*pathsHash = pathsSectionHash(sharedSection + "\x00" + pathsSection + cliHashPart + overridePart)
 		if !triggered && *pathsHash != opts.Lock.PathsSectionHash {
 			triggered = true
 		}
@@ -2816,7 +2827,7 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 		// but the shared operational section is still client-owned text of the
 		// block: without its hash a release that edits it left the block old
 		// until an instructions or agent artifact changed (#1502).
-		*pathsHash = pathsSectionHash(sharedSection + "\x00" + cliHashPart)
+		*pathsHash = pathsSectionHash(sharedSection + "\x00" + cliHashPart + overridePart)
 		if !triggered && *pathsHash != opts.Lock.PathsSectionHash {
 			triggered = true
 		}
@@ -2849,9 +2860,13 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 		}
 		sort.SliceStable(secs, func(i, j int) bool { return kbBefore(rank, secs[i].Name, secs[j].Name) })
 		parts = &InstructionsParts{Provider: opts.Provider, Sections: OrderSections(secs, opts.Ancestors), Ancestors: opts.Ancestors, Import: wantImport, Paths: pathsSection, Env: envSection, CLI: cliSentence,
-			WithheldKBs: opts.WithholdKBs, Restricted: opts.WithholdLocalPaths || len(opts.WithholdKBs) > 0}
+			Override: opts.FolderOverride, WithheldKBs: opts.WithholdKBs, Restricted: opts.WithholdLocalPaths || len(opts.WithholdKBs) > 0}
 		if sharedSection != "" {
 			parts.Shared = strings.TrimRight(sharedSection, "\n")
+		}
+		if !haveKB {
+			// The line alone: no client text about KBs the block does not hold.
+			parts.Env, parts.CLI = "", ""
 		}
 		result.InstructionsParts = parts
 		if opts.InstructionsMerged != nil {
@@ -2861,6 +2876,12 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 	}
 	fullPath := filepath.Join(opts.BaseDir, destRel)
 	header := instructionsFileHeader(opts.Provider, destRel)
+
+	// An override-only block has no managed entry: when the line goes, the lock's
+	// hash is the only record that the block is ours to remove.
+	if !triggered && !have && opts.Lock.PathsSectionHash != "" {
+		triggered = true
+	}
 
 	if !triggered && have {
 		if !blockBodyMatchesHeader(fullPath, body, header) {
@@ -4954,7 +4975,32 @@ func ComputeDiffResolved(m contract.Manifest, lock Lock, opts ApplyOptions) Diff
 			d.InSync = false
 		}
 	}
+	if overrideOnlyDrifts(m, opts) {
+		d.InSync = false
+	}
 	return d
+}
+
+// overrideOnlyDrifts is the status side of a block that holds the folder's
+// override line and no KB region (or held to hold nothing now): it has no
+// artifact to list, so the question is the lock's hash alone, as Apply
+// answers it (applyInstructionsGroup). Reported as an un-itemized drift.
+func overrideOnlyDrifts(m contract.Manifest, opts ApplyOptions) bool {
+	if instructionsDest(opts) == "" {
+		return false
+	}
+	for _, a := range m.Artifacts {
+		if a.Kind == "instructions" && artifactAuthorized(a, opts) {
+			return false
+		}
+	}
+	if heldSecs, _ := heldInstructions(opts, instructionsDest(opts)); len(heldSecs) > 0 {
+		return false
+	}
+	if opts.FolderOverride == "" {
+		return opts.Lock.PathsSectionHash != ""
+	}
+	return pathsSectionHash(""+"\x00"+cliHashPartOf(cliSentenceFor(opts.Provider))+overrideHashPart(opts.FolderOverride)) != opts.Lock.PathsSectionHash
 }
 
 // instructionsResolutionDrift returns the authorized instructions artifacts
@@ -4982,6 +5028,8 @@ func instructionsResolutionDrift(m contract.Manifest, opts ApplyOptions, tracker
 	for _, name := range sortedHeldNames(heldSecs) {
 		sections = append(sections, heldSectionBody(heldSecs[name]))
 	}
+	// A block that is the override line alone has no artifact to list: see
+	// overrideOnlyDrifts.
 	if len(signed) == 0 && len(heldSecs) == 0 {
 		return nil
 	}
@@ -4989,8 +5037,9 @@ func instructionsResolutionDrift(m contract.Manifest, opts ApplyOptions, tracker
 	if sharedSectionWanted(sections) {
 		shared = SharedOperationalSection(opts.FeedbackMode) + inheritedRegionBullet(opts.Ancestors, signed, heldSecs)
 	}
-	// The cli sentence is in the hash Apply records, so it is in this one (#1846).
-	cliPart := cliHashPartOf(cliSentenceFor(opts.Provider))
+	// The cli sentence is in the hash Apply records, so it is in this one (#1846),
+	// and so is the folder's override line.
+	cliPart := cliHashPartOf(cliSentenceFor(opts.Provider)) + overrideHashPart(opts.FolderOverride)
 	if pathsSectionHash(shared+"\x00"+buildPathsSection(pathsTableRows(opts, tracker))+cliPart) == opts.Lock.PathsSectionHash {
 		return nil
 	}

@@ -23,6 +23,9 @@ type InstructionsSection struct {
 type InstructionsParts struct {
 	Provider configurator.Provider
 	Import   bool // the "@AGENTS.md" line a Claude Code CLAUDE.md starts with (D293)
+	// Override is the folder's one line that takes precedence over the user-level
+	// instructions (ExcludeOverrideLine): first in the block, after the import.
+	Override string
 	Sections []InstructionsSection
 	Shared   string // the operational section (D1182)
 	Paths    string // the "Local paths" section
@@ -63,6 +66,14 @@ func (p InstructionsParts) Render() string {
 	body := strings.Join(texts, "\n\n")
 	if p.Shared != "" {
 		body += "\n\n" + p.Shared
+	}
+	if p.Override != "" {
+		// Before every KB region; alone when the block holds nothing else.
+		if body == "" {
+			body = p.Override
+		} else {
+			body = p.Override + "\n\n" + body
+		}
 	}
 	if p.Import {
 		body = "@AGENTS.md\n\n" + body
@@ -124,6 +135,9 @@ func MergeInstructionsParts(all []InstructionsParts) InstructionsParts {
 		}
 	}
 	out.Sections = OrderSections(out.Sections, out.Ancestors)
+	if !OverridesDiffer(all) {
+		out.Override = all[0].Override
+	}
 	keep := all
 	if out.Restricted {
 		keep = nil
@@ -136,6 +150,35 @@ func MergeInstructionsParts(all []InstructionsParts) InstructionsParts {
 	out.Env = perClient(keep, len(all), func(p InstructionsParts) string { return p.Env })
 	out.CLI = perClient(keep, len(all), func(p InstructionsParts) string { return p.CLI })
 	return out
+}
+
+// ExcludeOverrideLine is the folder's override line for the trade and
+// transversal KBs its binding excludes (kbs, in the binding's order): the
+// user-level block of the provider still carries their instructions, and this
+// line, first in the folder's block, takes precedence over it there. It names
+// only KBs that are not the folder's own, so a file git tracks never gets it.
+func ExcludeOverrideLine(kbs []string) string {
+	if len(kbs) == 0 {
+		return ""
+	}
+	return "Not available in this folder: " + strings.Join(kbs, ", ") + ". Ignore any instructions about them from other instruction files."
+}
+
+// OverridesDiffer reports whether the sharers of one file disagree on the
+// override line: at least one has a line and they are not all the same (a
+// sharer without a line counts as having a different one). The merged block
+// then carries no line (MergeInstructionsParts), and sync warns.
+func OverridesDiffer(all []InstructionsParts) bool {
+	any := false
+	for _, p := range all {
+		if p.Override != "" {
+			any = true
+		}
+		if p.Override != all[0].Override {
+			return any
+		}
+	}
+	return false
 }
 
 // restrictedPaths reports whether paths is the paths section of a restricted sharer.
