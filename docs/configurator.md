@@ -1777,12 +1777,17 @@ provider config; for a hook or an executable file it stops refreshing what is in
 place, registered and running (the command says how to remove it). A hook or executable file that is waiting is reported as pending on every sync and is not
 refreshed, registered anew or removed until approved.
 
-`cartographer approve --pending [--kb <kb>] [--yes]` (with a per-KB `server_url`, `/mcp/<kb>`, it pulls only that KB and appends no `?kb=`) approves every hook, skill or agent `sync` would report as
-`needs_approval` after one confirmation, and before it prints each of them exactly as the single form does
-(the files with their size and execute bit, the `hook.json`, the content of every executable file and of a
-frontmatter that declares hooks or MCP servers), so the confirmation covers what will run. An MCP descriptor is
-never approved this way: `--pending` prints how many are waiting for a per-item approval, and each is named with its own `cartographer approve mcp <name> --kb <kb>` command. Without a
-terminal it needs `--yes`, like the single form. Names, paths and targets chosen by Meridian are printed with
+`cartographer approve --pending [--kb <kb>] [--yes]` (with a per-KB `server_url`, `/mcp/<kb>`, it pulls only that KB and appends no `?kb=`) reviews everything `sync` would report as
+`needs_approval`, across every KB unless `--kb` narrows it. The hooks, skills and agents come first: each is printed exactly as
+the single form prints it (the files with their size and execute bit, the `hook.json`, the content of every executable file and of a
+frontmatter that declares hooks or MCP servers, the file diff of a re-approval), and one confirmation covers them all. Then each
+MCP descriptor gets its own preview (the descriptor text diff, the `secret_target:` lines asked of the server, the resolved paths) and its own
+`Approve MCP <name> from KB <kb>? [y/N]`; `n` or an empty answer skips it, and a descriptor whose secret targets cannot be shown is refused alone,
+the others carry on. One reader serves the whole run, so piped answers are consumed in order, and the end of input stops the loop: what was
+answered `y` is written, nothing after it. **`--yes` approves the first group only, never an MCP descriptor** (D906, D2042): it names each
+descriptor with its `cartographer approve mcp <name> --kb <kb>` command and exits 0, even when its secret targets could not be read. Without a
+terminal and without `--yes` the command refuses (exit 2), also when only descriptors wait. The closing line counts what was approved and skipped;
+`--sync` runs only when at least one approval was written. Names, paths and targets chosen by Meridian are printed with
 every non-printable character escaped (`\n`, `\x1b`, `\u202e`), so a name cannot forge a line, rewrite the screen or read as another command. Then run
 `cartographer sync`.
 
