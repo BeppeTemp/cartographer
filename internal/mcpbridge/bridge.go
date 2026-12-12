@@ -73,8 +73,16 @@ type Bridge struct {
 	// Guide leaves the "provisioned" marker (D1097) out of the routed URL, so
 	// the server's initialize answer carries the operating guide. For a caller
 	// that has no managed instructions block and wants initialize.instructions
-	// (`cartographer call --instructions`); only `call` sets it.
+	// (`cartographer call --instructions`); `call` sets it, and `mcp` in a
+	// fixed-scope run (no managed block exists there).
 	Guide bool
+	// Fixed is the scope of a run with no client config (FixedScope): when set,
+	// currentScope returns it, Resolve and ResolveRoots are never called and a
+	// roots/list answer never replaces it.
+	Fixed *Scope
+	// Narrow is the --kb of a run with a client config: the resolved scope is
+	// restricted to these names (Scope.Narrow), after Resolve and after roots.
+	Narrow []string
 
 	outMu sync.Mutex
 	logMu sync.Mutex // logf is called from the read loop and from plugin calls
@@ -129,11 +137,34 @@ func (b *Bridge) currentScope() Scope {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.scope == nil {
-		s := Resolve(b.Cfg, b.Provider, b.Dir)
+		var s Scope
+		if b.Fixed != nil {
+			s = *b.Fixed
+		} else {
+			s = b.narrowed(Resolve(b.Cfg, b.Provider, b.Dir))
+		}
 		b.scope = &s
 		b.logf("scope for %s: %s", b.Dir, s.Describe())
 	}
 	return *b.scope
+}
+
+// narrowed applies Narrow to a resolved scope. A refusal becomes Scope.Err,
+// which the bridge serves as "no KB": the commands check --kb once before they
+// start (usage error), so this is only reached when roots change the scope.
+func (b *Bridge) narrowed(s Scope) Scope {
+	if len(b.Narrow) == 0 {
+		return s
+	}
+	var known []string
+	if b.Cfg != nil {
+		known = b.Cfg.KnownKBs
+	}
+	n, err := s.Narrow(b.Narrow, known)
+	if err != nil {
+		return Scope{Source: s.Source, Err: err}
+	}
+	return n
 }
 
 func (b *Bridge) logf(format string, args ...any) {
@@ -332,7 +363,8 @@ func (b *Bridge) askRoots(ctx context.Context, lines <-chan line, stash [][]byte
 				for _, r := range res.Roots {
 					uris = append(uris, r.URI)
 				}
-				if s, ok := ResolveRoots(b.Cfg, b.Provider, uris); ok {
+				if s, ok := ResolveRoots(b.Cfg, b.Provider, uris); ok && b.Fixed == nil {
+					s = b.narrowed(s)
 					b.mu.Lock()
 					b.scope = &s
 					b.mu.Unlock()
