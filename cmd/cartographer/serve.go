@@ -146,7 +146,10 @@ func cmdServe(args []string) int {
 		APIEnabled:  apiEnabledFlag,
 		UpdateCheck: updateCheckFlag,
 	}
-	cfg, err := loadServeConfig(fs, overrides, *configFlag)
+	// The strict resolution of every token_file seeds tokenFiles with the value
+	// each path had at start: the reload (below) keeps it when the file is bad.
+	tokenFiles := config.NewTokenFileState()
+	cfg, err := loadServeConfigState(fs, overrides, *configFlag, false, tokenFiles)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -185,7 +188,7 @@ func cmdServe(args []string) int {
 	runServe(cfg, &authReload{
 		Path: configPath,
 		Load: func() (config.AuthConfig, error) {
-			c, err := loadServeConfigAt(fs, overrides, *configFlag, true)
+			c, err := loadServeConfigState(fs, overrides, *configFlag, true, tokenFiles)
 			if err != nil {
 				return config.AuthConfig{}, err
 			}
@@ -214,6 +217,14 @@ func loadServeConfig(fs *flag.FlagSet, overrides config.FlagOverrides, configFla
 // drops it, authReloader.dropExpired). A reload also drops a token of an
 // unpinned plugin instead of refusing the file.
 func loadServeConfigAt(fs *flag.FlagSet, overrides config.FlagOverrides, configFlagVal string, reload bool) (*config.Config, error) {
+	return loadServeConfigState(fs, overrides, configFlagVal, reload, config.NewTokenFileState())
+}
+
+// loadServeConfigState is loadServeConfigAt with the token_file state of the
+// caller (see config.ResolveTokenFiles): a start resolves every file strictly,
+// for every transport and every auth.mode, and records what it read; a reload
+// keeps, per entry, the previous token of a file that is bad now.
+func loadServeConfigState(fs *flag.FlagSet, overrides config.FlagOverrides, configFlagVal string, reload bool, tokenFiles *config.TokenFileState) (*config.Config, error) {
 	configPath := envFallback(configFlagVal, "CARTOGRAPHER_CONFIG")
 
 	var cfg *config.Config
@@ -270,6 +281,19 @@ func loadServeConfigAt(fs *flag.FlagSet, overrides config.FlagOverrides, configF
 	} else if err := config.PluginTokensPinned(cfg.Auth.Tokens, cfg.Plugins); err != nil {
 		return nil, fmt.Errorf("config: auth: %w", err)
 	}
+	if err := config.ValidateTokenFileNames(cfg.Auth.Tokens, cfg.CredentialsPath()); err != nil {
+		return nil, fmt.Errorf("config: auth: %w", err)
+	}
+	resolved, results, err := config.ResolveTokenFiles(cfg.Auth.Tokens, tokenFiles, !reload)
+	if err != nil {
+		return nil, fmt.Errorf("config: auth: %w", err)
+	}
+	cfg.Auth.Tokens = resolved
+	for _, r := range results {
+		if r.Kept {
+			log.Printf("auth reload: token_file of %s kept the previous token: %s", tokenFileLabel(r), r.Class)
+		}
+	}
 	if err := config.ValidateAuthAt(cfg.Auth, time.Time{}); err != nil {
 		return nil, fmt.Errorf("config: auth: %w", err)
 	}
@@ -283,6 +307,15 @@ func loadServeConfigAt(fs *flag.FlagSet, overrides config.FlagOverrides, configF
 	}
 
 	return cfg, nil
+}
+
+// tokenFileLabel names a kept token_file entry in a log line: its id (a token
+// file always has one), never the path or a value.
+func tokenFileLabel(r config.TokenFileResult) string {
+	if r.ID != "" {
+		return r.ID
+	}
+	return fmt.Sprintf("#%d", r.Index)
 }
 
 // kbMount pairs a resolved filesystem path and resolved name with the

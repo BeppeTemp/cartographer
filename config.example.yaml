@@ -54,9 +54,12 @@ auth:
   # auth.proxy_identity) and plugin (the name of a plugin pinned in plugins: the
   # token is that plugin's service identity, plugin:<name>/<id>, kind client,
   # never secrets and no artifact writes unless a role rule says artifacts: rw).
-  # A token may be written ${NAME} to read it from the environment. A running
-  # server picks up a changed list without a restart, at the next poll of the
-  # file or on SIGHUP (auth.reload_interval).
+  # A token may be written ${NAME} to read it from the environment, or given as
+  # token_file: an absolute path whose content is the token (needs an id,
+  # exclusive with token, at most 4096 bytes, no inner whitespace; a missing or
+  # invalid file stops the start; YAML only, the environment and flag forms
+  # cannot carry it). A running server picks up a changed list without a
+  # restart, at the next poll of the file or on SIGHUP (auth.reload_interval).
   # Env CARTOGRAPHER_TOKENS · flag --tokens ·
   # secret: keep it out of version control
   # tokens:

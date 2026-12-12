@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -299,8 +300,13 @@ func expandEnvRef(v string) (string, error) {
 // TokenSpec is a bearer token with optional per-KB scopes ("kb:<name>:r|rw").
 // Empty Scopes means full access to every KB (admin).
 type TokenSpec struct {
-	Token  string   `yaml:"token"`
-	Scopes []string `yaml:"scopes,omitempty"`
+	Token string `yaml:"token"`
+	// TokenFile is an absolute path whose content is the token, read at start
+	// and on a reload (token_file). Exclusive with Token, it needs an ID (the
+	// principal must not change with the value), YAML only: the environment and
+	// flag forms cannot carry it.
+	TokenFile string   `yaml:"token_file,omitempty"`
+	Scopes    []string `yaml:"scopes,omitempty"`
 	// Roles references AuthConfig.Roles by name (D118). Roles and scopes may
 	// be combined: the resulting permissions are unioned.
 	Roles []string `yaml:"roles,omitempty"`
@@ -774,7 +780,28 @@ func Load(path string) (*Config, error) {
 		cfg.Auth.Mode = m
 	}
 	cfg.Auth.Tokens = raw.Auth.Tokens
+	seenTokenFile := map[string]int{}
 	for i := range cfg.Auth.Tokens {
+		if tf := cfg.Auth.Tokens[i].TokenFile; tf != "" {
+			// Diagnostics name the entry, never the path's content or a value.
+			t := cfg.Auth.Tokens[i]
+			where := tokenFileWhere(i, t.ID)
+			switch {
+			case strings.TrimSpace(t.Token) != "":
+				return nil, fmt.Errorf("config: %s: token and token_file are exclusive", where)
+			case t.ID == "":
+				return nil, fmt.Errorf("config: auth.tokens[%d]: token_file needs an id (the principal must not change when the file is rotated)", i)
+			case !filepath.IsAbs(tf):
+				return nil, fmt.Errorf("config: %s: token_file must be an absolute path", where)
+			}
+			clean := filepath.Clean(tf)
+			if j, dup := seenTokenFile[clean]; dup {
+				return nil, fmt.Errorf("config: auth.tokens[%d] and auth.tokens[%d] name the same token_file", j, i)
+			}
+			seenTokenFile[clean] = i
+			cfg.Auth.Tokens[i].TokenFile = clean
+			continue
+		}
 		if m := envRef.FindStringSubmatch(strings.TrimSpace(cfg.Auth.Tokens[i].Token)); m != nil {
 			cfg.ReferencedEnv = append(cfg.ReferencedEnv, m[1])
 		}
