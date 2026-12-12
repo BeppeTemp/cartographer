@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,7 +15,13 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/config"
+	"github.com/BeppeTemp/cartographer/internal/hooks"
+	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 )
+
+// tokenFilePoll is config.TokenFilePollInterval; a variable so a test can run
+// the poll fast.
+var tokenFilePoll = config.TokenFilePollInterval
 
 // authReload is what serve hands serveHTTP to reload auth on a running server:
 // the loader that repeats startup's configuration resolution, and the config
@@ -25,18 +32,60 @@ type authReload struct {
 	// Addr is the listen address, set by serveHTTP: it cannot change on a
 	// reload, so the admin-exposure line (adminExposureLine) uses this one.
 	Addr string
+	// Files is the token_file state Load resolves against (serve creates it at
+	// start): the reloader watches its paths. Nil: no token files.
+	Files *config.TokenFileState
+	// Started is the auth configuration the server started with: the base a
+	// rotation of token files is applied to when the configuration file cannot
+	// be loaded (see rotateOnly).
+	Started config.AuthConfig
+	// Health receives the secret files kept on their previous value (nil: not
+	// reported).
+	Health *authReloadHealth
 }
 
-// start runs the reloader for the life of the server: SIGHUP, and the poll of
-// the file every interval (zero: no poll). The returned function stops it.
+// authReloadHealth is the holder between the reloader, which writes it after
+// every reload, and /health, which reads it (mcpserver.AuthReloadHealth).
+type authReloadHealth struct {
+	mu sync.Mutex
+	h  mcpserver.AuthReloadHealth
+}
+
+func (a *authReloadHealth) set(h mcpserver.AuthReloadHealth) {
+	a.mu.Lock()
+	a.h = h
+	a.mu.Unlock()
+}
+
+func (a *authReloadHealth) get() mcpserver.AuthReloadHealth {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return mcpserver.AuthReloadHealth{TokenFiles: append([]string(nil), a.h.TokenFiles...), HookCredentials: append([]string(nil), a.h.HookCredentials...)}
+}
+
+// start runs the reloader for the life of the server: SIGHUP, the poll of the
+// config file every interval, and the poll of the token files and hook
+// credential files every config.TokenFilePollInterval; interval zero stops both
+// polls (SIGHUP still reloads). The returned function stops it.
 func (a *authReload) start(store *auth.TokenStore, started []auth.ScopedToken, proxy *auth.ProxyConfig, mode string, interval time.Duration) func() {
 	r := newAuthReloader(store, a.Load, a.Path, started, proxy, mode)
 	r.addr = a.Addr
+	r.files, r.hooks, r.health = a.Files, serverHooks, a.Health
+	base := a.Started
+	r.last = &base
+	r.rebase()
+	r.afterReload("start", false)
 	var tick <-chan time.Time
 	stopTick := func() {}
 	if interval > 0 && a.Path != "" {
 		t := time.NewTicker(interval)
 		tick, stopTick = t.C, t.Stop
+	}
+	if interval > 0 {
+		t := time.NewTicker(tokenFilePoll)
+		r.fileTick = t.C
+		prev := stopTick
+		stopTick = func() { prev(); t.Stop() }
 	}
 	sig, stopSig := watchReloadSignal()
 	stop := make(chan struct{})
@@ -80,6 +129,26 @@ type authReloader struct {
 	refused  [sha256.Size]byte
 	missing  bool
 	other    [sha256.Size]byte
+
+	// The secret files: token_file paths (files) and the hooks' credential
+	// files (hooks) are digested through their paths on every poll, so a swap of
+	// a projected volume is a change whatever happened to inodes and mtimes.
+	// fileHash is then the digest of the config bytes and of the files, fileOnly
+	// the config's alone (to name what changed) and filesSeen the files' alone
+	// (an unreadable config does not block the pickup of a rotated file).
+	files     *config.TokenFileState
+	hooks     *hooks.Registry
+	health    *authReloadHealth
+	fileTick  <-chan time.Time
+	fileOnly  [sha256.Size]byte
+	filesSeen [sha256.Size]byte
+	// keptTokens (id -> class) and hookKey are the states last logged, so a bad
+	// file is logged once per state and again only after recovery.
+	keptTokens map[string]string
+	hookKey    string
+	// last is the configuration last loaded (or started with), before the
+	// expired tokens were dropped: the base of rotateOnly.
+	last *config.AuthConfig
 }
 
 // newAuthReloader records the state of the tokens and of the file the server
@@ -87,8 +156,63 @@ type authReloader struct {
 func newAuthReloader(store *auth.TokenStore, load func() (config.AuthConfig, error), path string, started []auth.ScopedToken, proxy *auth.ProxyConfig, mode string) *authReloader {
 	r := &authReloader{store: store, load: load, path: path, now: time.Now, mode: mode, tokens: tokenFingerprints(started), proxy: proxyFingerprint(proxy)}
 	r.admins = tokenFingerprints(adminTokens(started, r.now()))
-	r.fileHash, r.other, _ = readConfigHashes(path)
+	r.rebase()
 	return r
+}
+
+// rebase records the config bytes and the watched files as they are now as the
+// state in force.
+func (r *authReloader) rebase() {
+	file, other, _ := readConfigHashes(r.path)
+	files := r.filesDigest()
+	r.fileOnly, r.filesSeen, r.other = file, files, other
+	r.fileHash = combineDigests(file, files)
+}
+
+func combineDigests(a, b [sha256.Size]byte) [sha256.Size]byte {
+	return sha256.Sum256(append(a[:], b[:]...))
+}
+
+// watchedFiles is the token_file paths of the configuration last resolved and
+// the hooks' credential files.
+func (r *authReloader) watchedFiles() []string {
+	var paths []string
+	if r.files != nil {
+		paths = append(paths, r.files.Paths()...)
+	}
+	return append(paths, r.hooks.CredentialFiles()...)
+}
+
+// filesDigest digests the bytes of every watched file read through its path
+// (bounded, regular files only: hooks.ReadBoundedFile); a file that cannot be
+// read contributes its class, so "still missing" is no change and a file that
+// reappears is. Never a mtime, an inode or an inotify watch.
+func (r *authReloader) filesDigest() [sha256.Size]byte {
+	h := sha256.New()
+	tokenPaths := map[string]bool{}
+	if r.files != nil {
+		for _, p := range r.files.Paths() {
+			tokenPaths[p] = true
+		}
+	}
+	for _, p := range r.watchedFiles() {
+		h.Write([]byte(p))
+		h.Write([]byte{0})
+		max := int64(hooks.CredentialMaxBytes)
+		if tokenPaths[p] {
+			max = config.TokenFileMaxBytes
+		}
+		b, err := hooks.ReadBoundedFile(p, max)
+		if err != nil {
+			h.Write([]byte("!" + err.Error()))
+		} else {
+			h.Write(b)
+		}
+		h.Write([]byte{0})
+	}
+	var out [sha256.Size]byte
+	copy(out[:], h.Sum(nil))
+	return out
 }
 
 // run reloads on every tick (when the poll is on) and on every signal until
@@ -100,34 +224,48 @@ func (r *authReloader) run(tick <-chan time.Time, sig <-chan struct{}, stop <-ch
 			return
 		case <-tick:
 			r.poll()
+		case <-r.fileTick:
+			r.poll()
 		case <-sig:
 			r.Reload("SIGHUP")
 		}
 	}
 }
 
-// poll reloads when the config file bytes changed since the last look. An
-// unreadable or missing file keeps the store and is logged once per change of
-// state, not once per tick.
+// poll reloads when the config file bytes or a watched secret file changed
+// since the last look. An unreadable or missing config file keeps the store and
+// is logged once per change of state, not once per tick; it does not block the
+// pickup of a rotated token file.
 func (r *authReloader) poll() {
-	if r.path == "" {
-		return
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	file, other, err := readConfigHashes(r.path)
-	if err != nil {
+	broken := r.path != "" && err != nil
+	if broken {
 		if !r.missing {
 			log.Printf("auth reload: config file unreadable, keeping the tokens in force: %v", err)
 			r.missing = true
 		}
+	} else {
+		r.missing = false
+	}
+	files := r.filesDigest()
+	filesChanged := files != r.filesSeen
+	r.filesSeen = files
+	key := combineDigests(file, files)
+	if broken {
+		if !filesChanged {
+			return
+		}
+	} else if key == r.fileHash {
 		return
 	}
-	r.missing = false
-	if file == r.fileHash {
-		return
+	why := "config file changed"
+	if broken || file == r.fileOnly {
+		why = "secret file changed"
 	}
-	r.reloadLocked("config file changed", file, other, false)
+	r.fileOnly = file
+	r.reloadLocked(why, key, other, false)
 }
 
 // Reload applies the configuration now (the SIGHUP path), refused content
@@ -136,7 +274,9 @@ func (r *authReloader) Reload(why string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	file, other, _ := readConfigHashes(r.path)
-	r.reloadLocked(why, file, other, true)
+	files := r.filesDigest()
+	r.fileOnly, r.filesSeen = file, files
+	r.reloadLocked(why, combineDigests(file, files), other, true)
 }
 
 // refuse logs a refusal and keeps the tokens in force. The poll retries a
@@ -149,11 +289,98 @@ func (r *authReloader) refuse(file [sha256.Size]byte, force bool, why, msg strin
 	r.refused = file
 }
 
+// reloadLocked applies the tokens, then rereads the hooks' credentials and
+// reports what kept its previous value; the second part runs whatever became of
+// the first (a refused or unchanged token swap included).
 func (r *authReloader) reloadLocked(why string, file, other [sha256.Size]byte, force bool) {
+	r.reloadTokens(why, file, other, force)
+	r.afterReload(why, force)
+}
+
+// afterReload logs, once per state (always on a forced reload), the token files
+// and hook credentials that kept their previous value, and again only after
+// they recover, then refreshes the health holder. No value, no path: the id or
+// hook name and the class.
+func (r *authReloader) afterReload(why string, force bool) {
+	kept := map[string]string{}
+	if r.files != nil {
+		for _, res := range r.files.Results() {
+			if !res.Kept {
+				continue
+			}
+			id := res.ID
+			if id == "" {
+				id = fmt.Sprintf("#%d", res.Index)
+			}
+			kept[id] = res.Class
+		}
+	}
+	ids := make([]string, 0, len(kept))
+	for id, class := range kept {
+		ids = append(ids, id)
+		if force || r.keptTokens[id] != class {
+			log.Printf("auth reload (%s): token_file for %s kept the previous token: %s", why, id, class)
+		}
+	}
+	configured := map[string]bool{}
+	if r.last != nil {
+		for i, t := range r.last.Tokens {
+			if t.TokenFile == "" {
+				continue
+			}
+			id := t.ID
+			if id == "" {
+				id = fmt.Sprintf("#%d", i)
+			}
+			configured[id] = true
+		}
+	}
+	for id := range r.keptTokens {
+		if _, still := kept[id]; still {
+			continue
+		}
+		if configured[id] {
+			log.Printf("auth reload (%s): token_file for %s is valid again", why, id)
+		} else {
+			log.Printf("auth reload (%s): token_file for %s is no longer configured", why, id)
+		}
+	}
+	r.keptTokens = kept
+	sort.Strings(ids)
+
+	err := r.hooks.ReloadCredentials()
+	degraded := r.hooks.DegradedCredentials()
+	key := strings.Join(degraded, "\x00")
+	switch {
+	case err != nil && (force || key != r.hookKey):
+		log.Printf("auth reload (%s): hook credentials kept the previous value: %v", why, err)
+	case err == nil && r.hookKey != "":
+		log.Printf("auth reload (%s): hook credentials are valid again", why)
+	}
+	r.hookKey = key
+
+	if r.health != nil {
+		r.health.set(mcpserver.AuthReloadHealth{TokenFiles: ids, HookCredentials: degraded})
+	}
+}
+
+func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, force bool) {
 	cfg, err := r.load()
 	if err != nil {
-		r.refuse(file, force, why, "%v", err)
-		return
+		// A configuration that cannot be loaded (a half-saved edit, a file
+		// gone) must not hold back the rotation of a token file: the files are
+		// resolved again against the configuration in force.
+		rotated, ok := r.rotateOnly()
+		if !ok {
+			r.refuse(file, force, why, "%v", err)
+			return
+		}
+		r.refuse(file, force, why, "%v (the token files were re-resolved against the configuration in force)", err)
+		cfg = rotated
+	} else {
+		last := cfg
+		last.Tokens = append([]config.TokenSpec(nil), cfg.Tokens...)
+		r.last = &last
 	}
 	on, err := resolveAuth(cfg)
 	if err != nil {
@@ -208,6 +435,30 @@ func (r *authReloader) reloadLocked(why string, file, other [sha256.Size]byte, f
 		}
 	}
 	r.admins = admins
+}
+
+// rotateOnly is the configuration in force with its token files read again
+// (keep mode: a bad file keeps its previous token); false when there is none or
+// it names no token file.
+func (r *authReloader) rotateOnly() (config.AuthConfig, bool) {
+	if r.last == nil || r.files == nil || len(config.TokenFilePaths(r.last.Tokens)) == 0 {
+		return config.AuthConfig{}, false
+	}
+	c := *r.last
+	toks, _, commit, err := config.ResolveTokenFilesCandidate(c.Tokens, r.files, false)
+	if err != nil {
+		return config.AuthConfig{}, false
+	}
+	c.Tokens = toks
+	// The normal load refuses a value equal to another entry's token; a
+	// rotation must not get past what a restart would refuse. The class is
+	// logged by the caller's refusal, never a value.
+	if err := config.ValidateAuthAt(c, time.Time{}); err != nil {
+		log.Printf("auth reload: the rotated token files make the configuration in force invalid (%v), keeping the tokens in force", err)
+		return config.AuthConfig{}, false
+	}
+	commit()
+	return c, true
 }
 
 // dropExpired removes the tokens already past expires_at, logging each id.

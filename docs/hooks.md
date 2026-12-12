@@ -18,6 +18,8 @@ One transport: a `POST` of a JSON object to the entry's `url`, with these header
 | `Cartographer-Request-Id` | 32 hex characters, also in the body |
 | `Authorization` | `Bearer <the content of the entry's credential file>` (trimmed; a regular file of at most 4096 bytes, not empty: anything else refuses the start, naming the hook) |
 
+A credential file is reread on the auth reload (`SIGHUP`, the 10-second poll of the file, a reload of the configuration; `transport-auth.md` §Reloading tokens and roles without a restart), so a rotated Secret takes effect at the next call with no restart. A file that is bad then (missing, not a regular file, over the cap, empty) keeps that hook's previous credential, is logged once with the hook name and the class, and is listed in the admin `/health` `auth_reload.hook_credentials`; the other hooks still take their new credential. The reload runs only with authentication on.
+
 Every request body carries `version`, `hook` (`<plugin>/<name>`), `request_id`, `time` (the server
 clock, UTC, RFC 3339) and, when the point concerns one KB, `kb`; the point adds its own fields.
 Every response is a JSON object with `version` and the point's fields. The call is bounded by the

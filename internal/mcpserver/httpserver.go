@@ -340,6 +340,9 @@ type MultiKBServer struct {
 	streams streamHub
 	// latestVersion is the /health source of a newer release (D254).
 	latestVersion func() string
+	// authReloadHealth is the /health source of the secret files the auth
+	// reloader keeps on a previous value (authreloadhealth.go).
+	authReloadHealth func() AuthReloadHealth
 	// feedback is handed to every server the multi-KB server builds.
 	feedback feedback.Destination
 	// apiAudit records the API reads that are not KB-scoped (apiaudit.go).
@@ -595,6 +598,13 @@ func (m *MultiKBServer) Handler() http.Handler {
 				if m.latestVersion != nil {
 					if latest := m.latestVersion(); latest != "" {
 						result["latest_version"] = latest
+					}
+				}
+				// Admin only: the names of the degraded files are operational
+				// detail. Absent when healthy; ready and status never move.
+				if p := auth.PrincipalFromContext(r.Context()); p.ID != "" && p.Policy.Admin && m.authReloadHealth != nil {
+					if h := m.authReloadHealth(); h.Degraded() {
+						result["auth_reload"] = h
 					}
 				}
 			}

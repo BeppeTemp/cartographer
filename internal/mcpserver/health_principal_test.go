@@ -112,3 +112,37 @@ func TestHealth_AuthOffBodyIsUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// AC-token-files-11 (the server half): auth_reload is for an admin caller only,
+// only while something is degraded, and never moves status or ready.
+func TestHealth_AuthReloadIsAdminOnlyAndOnlyWhenDegraded(t *testing.T) {
+	t.Parallel()
+	f := newViewFixture(t, nil, "kb-a", "work-kb")
+	var cur AuthReloadHealth
+	f.multi.SetAuthReloadHealth(func() AuthReloadHealth { return cur })
+
+	for _, bearer := range []string{"", "not-a-token", tokRO, tokAdmin} {
+		if _, body := healthAs(t, f.handler, bearer); body["auth_reload"] != nil {
+			t.Errorf("bearer %q: auth_reload present while healthy: %v", bearer, body["auth_reload"])
+		}
+	}
+	cur = AuthReloadHealth{TokenFiles: []string{"ci"}, HookCredentials: []string{"acme/review"}}
+	for _, bearer := range []string{"", "not-a-token", tokRO, tokNone} {
+		raw, body := healthAs(t, f.handler, bearer)
+		if body["auth_reload"] != nil || strings.Contains(raw, "acme/review") {
+			t.Errorf("bearer %q: auth_reload leaked to a non-admin: %s", bearer, raw)
+		}
+	}
+	_, body := healthAs(t, f.handler, tokAdmin)
+	got, _ := body["auth_reload"].(map[string]any)
+	if got == nil || !reflect.DeepEqual(got["token_files"], []any{"ci"}) || !reflect.DeepEqual(got["hook_credentials"], []any{"acme/review"}) {
+		t.Fatalf("admin auth_reload = %v", body["auth_reload"])
+	}
+	if body["status"] != "ok" || body["ready"] != true {
+		t.Errorf("a degraded rotation moved status or ready: %v", body)
+	}
+	cur = AuthReloadHealth{}
+	if _, body := healthAs(t, f.handler, tokAdmin); body["auth_reload"] != nil {
+		t.Errorf("auth_reload stays after recovery: %v", body["auth_reload"])
+	}
+}

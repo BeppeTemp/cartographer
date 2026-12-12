@@ -88,18 +88,26 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 {{- fail "meridian.tokens.existingSecret and meridian.config.auth.tokens are mutually exclusive: the CARTOGRAPHER_TOKENS environment variable replaces every token the YAML declares. Use one source" -}}
 {{- end -}}
 {{- if not (or $fromSecret $yamlTokens) -}}
-{{- fail "no token source: set meridian.tokens.existingSecret.name (a Secret whose key holds the whole CARTOGRAPHER_TOKENS string, `kubectl create secret generic <name> --from-literal=tokens=<token>`) or declare meridian.config.auth.tokens as ${NAME} references with meridian.extraEnvFrom. An environment CARTOGRAPHER_TOKENS replaces YAML tokens, so the two sources are exclusive" -}}
+{{- fail "no token source: set meridian.tokens.existingSecret.name (a Secret whose key holds the whole CARTOGRAPHER_TOKENS string, `kubectl create secret generic <name> --from-literal=tokens=<token>`) or declare meridian.config.auth.tokens as ${NAME} references with meridian.extraEnvFrom, or as token_file entries. An environment CARTOGRAPHER_TOKENS replaces YAML tokens, so the two sources are exclusive" -}}
 {{- end -}}
 {{- if $yamlTokens -}}
-{{- if not $s.extraEnvFrom -}}
-{{- fail "meridian.config.auth.tokens needs meridian.extraEnvFrom: a token is a ${NAME} reference read from the environment, and the variable comes from an existing Secret listed there (a literal would be rendered into a ConfigMap)" -}}
-{{- end -}}
+{{- $needsEnv := false -}}
 {{- range $yamlTokens -}}
+{{- if and (kindIs "map" .) (hasKey . "token_file") -}}
+{{- if hasKey . "token" -}}
+{{- fail "meridian.config.auth.tokens: token and token_file are exclusive in one entry (token_file reads the token from a file, token is a ${NAME} reference)" -}}
+{{- end -}}
+{{- else -}}
+{{- $needsEnv = true -}}
 {{- $t := . -}}
 {{- if kindIs "map" . -}}{{- $t = .token -}}{{- end -}}
 {{- if not (include "cartographer.isTokenRef" $t) -}}
-{{- fail "every meridian.config.auth.tokens entry must be a whole-value ${NAME} reference (a bare string or the `token:` field): a literal token would be rendered into a ConfigMap. Put the secret in an existing Secret and list it in meridian.extraEnvFrom" -}}
+{{- fail "every meridian.config.auth.tokens entry must be a whole-value ${NAME} reference (a bare string or the `token:` field) or a `token_file:` path: a literal token would be rendered into a ConfigMap. Put the secret in an existing Secret and list it in meridian.extraEnvFrom, or mount it as a file" -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and $needsEnv (not $s.extraEnvFrom) -}}
+{{- fail "meridian.config.auth.tokens needs meridian.extraEnvFrom: a token is a ${NAME} reference read from the environment, and the variable comes from an existing Secret listed there (a literal would be rendered into a ConfigMap); only a `token_file:` entry needs no environment" -}}
 {{- end -}}
 {{- end -}}
 {{- if and $s.credentials.enabled (not $s.credentials.existingSecret.name) -}}

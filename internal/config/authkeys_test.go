@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -214,6 +215,9 @@ func TestLoadRefusesMisspelledAuthSection(t *testing.T) {
 	}
 }
 
+// tokenFileLine matches a token_file key of a documented example, up to its value.
+var tokenFileLine = regexp.MustCompile(`(token_file:\s*)/\S+`)
+
 func TestShippedAuthExamplesLoad(t *testing.T) {
 	t.Setenv("CARTOGRAPHER_TOKEN", "example-token")
 	if _, err := Load(filepath.Join("..", "..", "config.example.yaml")); err != nil {
@@ -231,6 +235,18 @@ func TestShippedAuthExamplesLoad(t *testing.T) {
 		}
 		n++
 		body = strings.NewReplacer("[...]", "[]").Replace(body)
+		// The documented token_file is a POSIX path (/etc/...), which is not
+		// absolute on Windows, where the validator rightly refuses it, and the
+		// file must exist to load. The example is loaded with each value replaced
+		// by a token file of the temp dir; single quotes keep the backslashes of a
+		// Windows path literal in YAML.
+		body = tokenFileLine.ReplaceAllStringFunc(body, func(m string) string {
+			f := filepath.Join(t.TempDir(), "example.auth-token")
+			if err := os.WriteFile(f, []byte("example-token\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return tokenFileLine.ReplaceAllString(m, "${1}'"+f+"'")
+		})
 		if _, err := loadAuthYAML(t, body); err != nil {
 			t.Errorf("docs/deployment.md auth example %d does not load: %v\n%s", n, err, body)
 		}

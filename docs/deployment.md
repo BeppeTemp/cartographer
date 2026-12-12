@@ -218,7 +218,7 @@ and flag. Notes the example cannot carry: `data` is a directory whose subfolders
 paths already mounted explicitly (`kbs[]`, including remote KBs cloned into it) are excluded from discovery, so
 there is no double mount; the credentials directory defaults to `<data>/credentials`; `auth.tokens` is better
 given by `CARTOGRAPHER_TOKENS` because it is a secret; `kbs[].name` fixes the KB's name (D53).
-A token entry may carry its secret in a file instead: `token_file: <absolute path>`, exclusive with `token` and needing an `id` (the principal must not change with the value). The content is read at start, a symlink is followed, surrounding whitespace is trimmed (a trailing newline is normal), then it must be non-empty UTF-8, at most 4096 bytes, with no inner whitespace or control character. A file that is missing, not a regular file, or invalid stops the start (every transport and every `auth.mode`), naming the entry and the class (`unreadable`, `not_regular`, `empty`, `too_long`, `bad_format`) and never the content. A relative path, two entries naming one path, or a file inside the credentials directory whose base name does not end `.auth-token` (it would be read as a git credential) are start errors too. `token_file` is YAML only: `CARTOGRAPHER_TOKENS` and `--tokens` cannot carry it and replace the whole list, entries with `token_file` included. A reload of the configuration (SIGHUP or the poll of the file) rereads the files: one that is bad then keeps that entry's previous token, and a path new in the reloaded file must be valid or the reload is refused.
+A token entry may carry its secret in a file instead: `token_file: <absolute path>`, exclusive with `token` and needing an `id` (the principal must not change with the value). The content is read at start, a symlink is followed, surrounding whitespace is trimmed (a trailing newline is normal), then it must be non-empty UTF-8, at most 4096 bytes, with no inner whitespace or control character. A file that is missing, not a regular file, or invalid stops the start (every transport and every `auth.mode`), naming the entry and the class (`unreadable`, `not_regular`, `empty`, `too_long`, `bad_format`) and never the content. A relative path, two entries naming one path, or a file inside the credentials directory whose base name does not end `.auth-token` (it would be read as a git credential) are start errors too. `token_file` is YAML only: `CARTOGRAPHER_TOKENS` and `--tokens` cannot carry it and replace the whole list, entries with `token_file` included. A running server rereads the files on `SIGHUP`, on a reload of the configuration and every 10 seconds (`transport-auth.md` §Reloading tokens and roles without a restart): a file that is bad then keeps that entry's previous token, and a path new in the reloaded file must be valid or the reload is refused. Emptying or deleting a token file does not revoke the token (the previous value stays in force, logged and shown in `/health`): to revoke it, remove the entry from the configuration. While `auth.reload_interval` is not `0`, the same 10-second poll also notices an edit of the configuration file.
 `components[]` (the Surveyors the server expects, an alarm when one is silent, → `control-plane.md` §Component contract) is YAML only: a list of mappings has no environment or flag form, and the Helm chart does not render it yet.
 
 An unknown key anywhere under `auth` (a token's `scope:` for `scopes:`, `role:` for `roles:`, a rule's `map:` for `maps:`) stops Meridian at startup, naming the key and its line, and so does a top-level `Auth:`, a root `tokens:`/`roles:` or any unknown top-level key that mentions `auth` or `token` or is within two edits of `auth` (`auht:`, `authentication:`, `token:`): a dropped key would otherwise change who may do what. A token that declares a scope list which comes out empty (`scopes: []`, `roles: []`, `tok|`) is refused too, and so is a rule whose `maps`, `journals` or `types` is written but empty (`maps: []`, a bare `maps:`): only an omitted key means all. The admin token is the one that writes no `scopes` and no `roles` at all.
@@ -289,6 +289,7 @@ About the age identities (`<kb>.age`, `default.age`): the server logs a note for
 | `<kb>.age`, else `default.age` | age identity that decrypts the KB's SOPS secrets | secrets report a missing key |
 | `<kb>.signing`, no default | artifact signing seed, 64 hex characters (§Provisioning artifact signing) | unsigned artifacts |
 | `audit.key` | audit log signing seed, 64 hex characters | generated at the first start |
+| `<id>.auth-token` (any name ending `.auth-token`) | the token of an `auth.tokens` entry whose `token_file` names it | the start stops naming the entry |
 | `tls.crt`, `tls.key` | certificate chain and private key (PEM) of the TLS listener, `tls.enabled`; the names of a Kubernetes `kubernetes.io/tls` secret | with `tls.enabled` on, the start stops naming the expected path |
 
 `tls.crt` and `tls.key` are read at start and again while the server runs: the files are polled every
@@ -298,6 +299,19 @@ the certificate in force and logs one line per distinct content, never key mater
 certificate, open connections keep theirs. A non-atomic replace of `tls.crt` and `tls.key` (one file copied before the other) may log one transient "refused" line, fixed at the next poll. A certificate past its `NotAfter` or before its `NotBefore` is served with a
 warning, at start and on reload, as expired tokens are (D2110), and one expiring within 14 days is warned about; a
 missing or mismatched pair at start stops the server before any port is bound, and it never falls back to clear.
+
+A token file in this directory must end `.auth-token`, because a file named `default.token` or `<kb>.ssh` would be read as a git credential. On Kubernetes the token is a key of the credentials Secret: with `meridian.tokens.existingSecret` unset (`CARTOGRAPHER_TOKENS` would replace `auth.tokens`, `token_file` entries included), the Secret key `ci.auth-token` is mounted at `/etc/cartographer-credentials/ci.auth-token` and the config says
+
+```yaml
+auth:
+  mode: "on"
+  tokens:
+    - id: ci
+      token_file: /etc/cartographer-credentials/ci.auth-token
+      scopes: [kb:kb-a:rw]
+```
+
+Updating the Secret rotates the token with no restart: the kubelet swaps the mounted file (the `..data` link) and the server rereads it within 10 seconds, `SIGHUP` doing it at once. The old token stops working and the new one is accepted from the same reload; a file that is bad meanwhile leaves the previous token in force, logs once and shows in the admin `/health` as `auth_reload.token_files`. Deleting or emptying the key does not revoke the token for the same reason: remove the entry from the configuration. The hooks' credential files of the same directory are reread with it. `deploy/helm/cartographer/ci/meridian-token-file-values.yaml` is the chart form.
 
 `default.token`, `default.ssh` and `default.age` are offered to every KB that has no file of its own,
 whatever its remote host: a KB whose remote is on another host than the others should get its own

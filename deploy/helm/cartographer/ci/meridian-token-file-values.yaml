@@ -1,0 +1,16 @@
+# A token read from a file (token_file): the token is the key ci.auth-token of the credentials
+# Secret, mounted at /etc/cartographer-credentials. tokens.existingSecret stays unset, because
+# CARTOGRAPHER_TOKENS would replace auth.tokens, token_file entries included.
+meridian:
+  credentials:
+    enabled: true
+    existingSecret:
+      name: cartographer-credentials
+  config:
+    auth:
+      mode: "on"
+      tokens:
+        - id: ci
+          token_file: /etc/cartographer-credentials/ci.auth-token
+    kbs:
+      - remote: https://git.example.com/user/kb-a.git

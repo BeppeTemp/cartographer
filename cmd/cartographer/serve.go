@@ -186,7 +186,8 @@ func cmdServe(args []string) int {
 
 	configPath := envFallback(*configFlag, "CARTOGRAPHER_CONFIG")
 	runServe(cfg, &authReload{
-		Path: configPath,
+		Path:  configPath,
+		Files: tokenFiles,
 		Load: func() (config.AuthConfig, error) {
 			c, err := loadServeConfigState(fs, overrides, *configFlag, true, tokenFiles)
 			if err != nil {
@@ -284,16 +285,11 @@ func loadServeConfigState(fs *flag.FlagSet, overrides config.FlagOverrides, conf
 	if err := config.ValidateTokenFileNames(cfg.Auth.Tokens, cfg.CredentialsPath()); err != nil {
 		return nil, fmt.Errorf("config: auth: %w", err)
 	}
-	resolved, results, err := config.ResolveTokenFiles(cfg.Auth.Tokens, tokenFiles, !reload)
+	resolved, _, commitFiles, err := config.ResolveTokenFilesCandidate(cfg.Auth.Tokens, tokenFiles, !reload)
 	if err != nil {
 		return nil, fmt.Errorf("config: auth: %w", err)
 	}
 	cfg.Auth.Tokens = resolved
-	for _, r := range results {
-		if r.Kept {
-			log.Printf("auth reload: token_file of %s kept the previous token: %s", tokenFileLabel(r), r.Class)
-		}
-	}
 	if err := config.ValidateAuthAt(cfg.Auth, time.Time{}); err != nil {
 		return nil, fmt.Errorf("config: auth: %w", err)
 	}
@@ -306,16 +302,10 @@ func loadServeConfigState(fs *flag.FlagSet, overrides config.FlagOverrides, conf
 		return nil, err
 	}
 
+	// The token file state follows the configuration only once it is accepted:
+	// a refused reload leaves the values and paths in force as they were.
+	commitFiles()
 	return cfg, nil
-}
-
-// tokenFileLabel names a kept token_file entry in a log line: its id (a token
-// file always has one), never the path or a value.
-func tokenFileLabel(r config.TokenFileResult) string {
-	if r.ID != "" {
-		return r.ID
-	}
-	return fmt.Sprintf("#%d", r.Index)
 }
 
 // kbMount pairs a resolved filesystem path and resolved name with the
@@ -829,6 +819,7 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 	}
 
 	var store *auth.TokenStore
+	var reloadHealth *authReloadHealth
 	if authOn {
 		// RequireAuth carries the decision explicitly (D179). Without it the
 		// middleware re-derived enforcement from the token count, which is not
@@ -850,7 +841,11 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		if reload != nil {
 			reload.Addr = addr
 			// Tokens and roles are applied to the running store when the config
-			// file changes or on SIGHUP; stopped with the server.
+			// file changes or on SIGHUP; stopped with the server. What a bad
+			// secret file kept on its previous value is reported to /health.
+			reloadHealth = &authReloadHealth{}
+			reload.Health = reloadHealth
+			reload.Started = authCfg
 			defer reload.start(store, scoped, proxy, authCfg.Mode, authCfg.ReloadInterval)()
 		}
 	} else {
@@ -969,6 +964,9 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		multi := mcpserver.NewMultiKBServer(version)
 		multi.SetAPIAuditLog(auditLog) // the API reads not tied to a KB, with or without a KB mounted
 		multi.SetLatestVersionSource(latestVersion)
+		if reloadHealth != nil {
+			multi.SetAuthReloadHealth(reloadHealth.get)
+		}
 		multi.SetSkippedKBs(bs.skipped)
 		multi.SetFeedback(settingsCfg.FeedbackDestination()) // before MountKB: every server and routed view inherits it
 		multi.SetSettings(settingsCfg, string(updateChannelFn()))

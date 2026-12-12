@@ -46,6 +46,7 @@ Each has a values file in `ci/`, rendered and checked by `make helm-check` in th
 | Kubernetes full: credentials, existing claim, Ingress with TLS, probe token | `ci/meridian-full-values.yaml` |
 | Partitioned: one release per Meridian, each with its KBs | `ci/partitioned-a-values.yaml`, `ci/partitioned-b-values.yaml` |
 | YAML tokens (source b) and the role a Surveyor token needs | `ci/meridian-yaml-tokens-values.yaml` |
+| A token read from a file of the credentials Secret (`token_file`) | `ci/meridian-token-file-values.yaml` |
 | Surveyor scheduled, as a CronJob | `ci/surveyor-scheduled-values.yaml` |
 | Surveyor with an exec recipe, a derived image and a service account | `ci/surveyor-exec-values.yaml` |
 | Surveyors only, against an external Meridian over HTTPS | `ci/surveyor-only-values.yaml` |
@@ -62,10 +63,12 @@ read once, so a change restarts the pod. The mount is read-only, so Meridian nev
 removed key is ignored with a log line, and `helm upgrade` is the realignment. `kb clone` and `kb rename`
 run inside the pod cannot persist into the ConfigMap: declare KBs in `meridian.config.kbs`.
 
+A token can be read from a file instead of the config: put it as the key `<id>.auth-token` of the credentials Secret (the only extra mount the chart has) and write `token_file: /etc/cartographer-credentials/<id>.auth-token` with the `id` under `meridian.config.auth.tokens` (`ci/meridian-token-file-values.yaml`). Leave `meridian.tokens.existingSecret` unset: it sets `CARTOGRAPHER_TOKENS`, which replaces `auth.tokens` and with it every `token_file` entry. The base name must end `.auth-token` (inside the credentials directory a file named `default.token` would be read as a git credential). Rotating the Secret rotates the token within about 10 seconds plus the kubelet's sync delay, with no restart (`docs/deployment.md` §Credentials directory).
+
 **Tokens**, exactly one source. (a) `meridian.tokens.existingSecret`: the key holds the whole
 `CARTOGRAPHER_TOKENS` string, and `meridian.config.auth.tokens` must be empty, because the variable
 replaces every YAML token. (b) `meridian.config.auth.tokens`, each `token` the whole-value reference
-`${NAME}`, with `meridian.extraEnvFrom` naming the Secrets that hold `NAME`. A literal token is refused: it
+`${NAME}`, with `meridian.extraEnvFrom` naming the Secrets that hold `NAME` (an entry with `token_file:` instead needs no `extraEnvFrom`, and is exclusive with `token`). A literal token is refused: it
 would be rendered into a ConfigMap. A Surveyor token needs source (b): it must declare `kind: surveyor`, and the flat `CARTOGRAPHER_TOKENS` string of `existingSecret` cannot carry a kind.
 
 **Readiness.** The default is an `exec` that reads the body of `/health` (`"ready":true`), because
