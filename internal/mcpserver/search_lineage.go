@@ -16,6 +16,9 @@ type searchQuery struct {
 	// Subtree is set when the call asked for `subtree`: the block then names
 	// the descendants and the notes speak of both directions.
 	Subtree bool
+	// Wide is set when the call asked for `wide`: only the truncation note
+	// differs from a subtree call.
+	Wide bool
 
 	// onPass, set by a test, is called before each pass with the name of the
 	// KB it is about to read.
@@ -32,10 +35,13 @@ type lineageOutOfScope struct {
 // lineageBlock is the `lineage` field of the answer. Lists are [] when empty
 // (D1327); the booleans appear only when true.
 type lineageBlock struct {
-	Searched    []string            `json:"searched"`
-	OutOfScope  []lineageOutOfScope `json:"out_of_scope"`
-	Truncated   bool                `json:"truncated,omitempty"`
-	Unavailable bool                `json:"unavailable,omitempty"`
+	Searched   []string            `json:"searched"`
+	OutOfScope []lineageOutOfScope `json:"out_of_scope"`
+	Truncated  bool                `json:"truncated,omitempty"`
+	// LeftOut and LeftOutMore are set by a wide search past the cap.
+	LeftOut     []string `json:"left_out,omitempty"`
+	LeftOutMore int      `json:"left_out_more,omitempty"`
+	Unavailable bool     `json:"unavailable,omitempty"`
 	// Subtree is the names of Searched that are descendants: present only for
 	// a call with `subtree`, [] when none (D1327).
 	Subtree *[]string `json:"subtree,omitempty"`
@@ -68,7 +74,7 @@ type lineageAnswer struct {
 // records nothing: no miss, no surfaced stamp, no audit, no refresh.
 func searchLineage(ctx requestContext, k *kb.KB, plan lineagePlan, q searchQuery) (lineageAnswer, error) {
 	ans := lineageAnswer{Kept: map[string][]string{}}
-	ans.Lineage = lineageBlock{Searched: append([]string{}, plan.Searched...), OutOfScope: []lineageOutOfScope{}, Truncated: plan.Truncated, Unavailable: plan.Unavailable}
+	ans.Lineage = lineageBlock{Searched: append([]string{}, plan.Searched...), OutOfScope: []lineageOutOfScope{}, Truncated: plan.Truncated, LeftOut: plan.LeftOut, LeftOutMore: plan.LeftOutMore, Unavailable: plan.Unavailable}
 	for _, n := range plan.OutOfScope {
 		ans.Lineage.OutOfScope = append(ans.Lineage.OutOfScope, lineageOutOfScope{KB: n, Hint: bindHint(ctx, n)})
 	}
@@ -79,6 +85,9 @@ func searchLineage(ctx requestContext, k *kb.KB, plan lineagePlan, q searchQuery
 		ans.Lineage.Subtree = &d
 		unavailableNote = "the KBs this one depends on or groups could not be read: the answer may leave some out"
 		truncatedNote = "this KB reaches more KBs than one search reads: the farthest were not searched"
+		if q.Wide {
+			truncatedNote = "this connection has more KBs than one search reads: the rest were not searched (see left_out)"
+		}
 	}
 	if plan.Unavailable {
 		ans.Notes = append(ans.Notes, unavailableNote)

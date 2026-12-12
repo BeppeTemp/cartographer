@@ -610,8 +610,8 @@ Two properties are load-bearing:
 - **A KB's glossary is shared with any reader of part of the KB**, as its
   instructions are: the variants a `search` of the named KB reports in
   `expanded_to` come from `glossary.yaml` and are shown to a caller narrowed to
-  a map or a type. A lineage search (`lineage: true`) does not extend this to
-  an ancestor: the glossary of an ancestor the caller does not read whole is
+  a map or a type. A lineage search (`lineage: true`) and a `wide` search do not extend this to
+  another KB: the glossary of a KB the caller does not read whole is
   neither used nor reported.
 
 Writes are re-authorized under the git lock immediately before mutating, so a

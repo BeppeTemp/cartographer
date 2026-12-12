@@ -1,6 +1,7 @@
 ---
 topic: control-plane
 amends: D247, D322, D781
+amended_by: D2778
 ---
 
 # D2587 — `search` reads a KB and its ancestors with an opt-in `lineage`

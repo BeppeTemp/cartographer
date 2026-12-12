@@ -95,10 +95,12 @@ func TestEntryInstructions_Budget(t *testing.T) {
 // codemode.inlineBudget) the entry tools must stay short. Bytes of the compact
 // input schema as listed on a one-KB read-min mount; the cap is the measured
 // value plus at most 10 %, raised only with a decision.
+// AC-session-search-11 (with the fixed per-call cells and TestRoutedReadMin_Golden)
 func TestEntryTools_SchemaSizeCap(t *testing.T) {
 	t.Parallel()
 	// search: 270 grew to 290 with the typed `subtree` argument (D-new-subtree-search).
-	caps := map[string]int{"atlas_overview": 70, "search": 290, "concept_read": 526, "graph_context": 163}
+	// 290 grew to 348 with the typed `wide` argument (316 measured, D-new-session-search).
+	caps := map[string]int{"atlas_overview": 70, "search": 348, "concept_read": 526, "graph_context": 163}
 	handler := newRoutedTestHandler(t, "kb-a")
 	var resp struct {
 		Result struct {

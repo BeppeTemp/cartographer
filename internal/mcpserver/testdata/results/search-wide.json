@@ -1,0 +1,65 @@
+{
+  "count": 6,
+  "lineage": {
+    "searched": [
+      "kb-a",
+      "kb-b",
+      "kb-c",
+      "kb-d",
+      "kb-e",
+      "kb-f"
+    ],
+    "out_of_scope": [],
+    "subtree": [
+      "kb-b",
+      "kb-c",
+      "kb-d"
+    ]
+  },
+  "mode": "keyword",
+  "query": "quokka wombat",
+  "results": [
+    {
+      "id": "ops/kb-a-one",
+      "kb": "kb-a",
+      "score": 0.046209812037329684,
+      "snippet": "quokka wombat kba",
+      "bytes": 37
+    },
+    {
+      "id": "ops/kb-b-one",
+      "kb": "kb-b",
+      "score": 0.046209812037329684,
+      "snippet": "quokka wombat kbb",
+      "bytes": 37
+    },
+    {
+      "id": "ops/kb-c-one",
+      "kb": "kb-c",
+      "score": 0.046209812037329684,
+      "snippet": "quokka wombat kbc",
+      "bytes": 37
+    },
+    {
+      "id": "ops/kb-d-one",
+      "kb": "kb-d",
+      "score": 0.046209812037329684,
+      "snippet": "quokka wombat kbd",
+      "bytes": 37
+    },
+    {
+      "id": "ops/kb-e-one",
+      "kb": "kb-e",
+      "score": 0.046209812037329684,
+      "snippet": "quokka wombat kbe",
+      "bytes": 37
+    },
+    {
+      "id": "ops/kb-f-one",
+      "kb": "kb-f",
+      "score": 0.046209812037329684,
+      "snippet": "quokka wombat kbf",
+      "bytes": 37
+    }
+  ]
+}
