@@ -6,12 +6,16 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"sort"
+	"text/tabwriter"
 	"time"
 
 	"crypto/ed25519"
 
 	"github.com/BeppeTemp/cartographer/internal/audit"
+	"github.com/BeppeTemp/cartographer/internal/config"
 )
 
 // cmdAudit is the operator entry point to the compliance log (D119). It is
@@ -29,6 +33,8 @@ func cmdAudit(args []string) int {
 		return cmdAuditVerify(rest)
 	case "export":
 		return cmdAuditExport(rest)
+	case "last-use":
+		return cmdAuditLastUse(rest)
 	case "help", "-h", "--help":
 		printAuditUsage(os.Stdout)
 		return 0
@@ -40,11 +46,14 @@ func cmdAudit(args []string) int {
 }
 
 func printAuditUsage(w *os.File) {
-	fmt.Fprintln(w, "Usage: cartographer audit <verify|export> --log <path> [flags]")
+	fmt.Fprintln(w, "Usage: cartographer audit <verify|export|last-use> --log <path> [flags]")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "  verify   Validate the hash chain across the active log, the archived")
 	fmt.Fprintln(w, "           segments and the signed checkpoint index.")
 	fmt.Fprintln(w, "  export   Write the verified entries as JSON for an external reviewer.")
+	fmt.Fprintln(w, "  last-use Print the last audited request of each principal id in the retained")
+	fmt.Fprintln(w, "           log (no chain check; --config adds the configured ids never seen,")
+	fmt.Fprintln(w, "           --json prints it as JSON).")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Flags:")
 	fmt.Fprintln(w, "  --log <path>         Active audit log (required)")
@@ -54,6 +63,8 @@ func printAuditUsage(w *os.File) {
 	fmt.Fprintln(w, "                       checkpoint, first signed entry or --signed-since)")
 	fmt.Fprintln(w, "  --signed-since <t>   RFC3339 time from which every entry must be signed (needs --public-key)")
 	fmt.Fprintln(w, "  --out <path>         export only: output file (default stdout)")
+	fmt.Fprintln(w, "  --config <path>      last-use only: the server config.yaml, to list its token ids never seen")
+	fmt.Fprintln(w, "  --json               last-use only: print JSON")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Exit codes: 0 verified; 1 chain broken or unreadable; 2 bad usage; 3 chain intact but")
 	fmt.Fprintln(w, "attempts never completed (the server stopped during a write; the next start closes them).")
@@ -214,4 +225,93 @@ func runAuditVerify(f auditFlags) (audit.Summary, int) {
 		return audit.Summary{}, 1
 	}
 	return summary, 0
+}
+
+// lastUseRow is one principal in the output of `audit last-use`.
+type lastUseRow struct {
+	ID      string `json:"id"`
+	LastUse string `json:"last_use,omitempty"` // RFC 3339, UTC; absent for an id the log never shows
+}
+
+// cmdAuditLastUse prints when each principal id last made an audited request,
+// from the retained log. Like its siblings it is offline: it reads the files,
+// writes none, and does not verify the chain (`audit verify` does). "never"
+// means not within the retained log, whose oldest timestamp is printed first.
+func cmdAuditLastUse(args []string) int {
+	fs := flag.NewFlagSet("audit last-use", flag.ExitOnError)
+	var f auditFlags
+	bindAuditFlags(fs, &f, false)
+	cfgPath := fs.String("config", "", "Server config.yaml: also list its configured token ids the log never shows")
+	asJSON := fs.Bool("json", false, "Print JSON")
+	fs.Parse(args)
+	return runAuditLastUse(os.Stdout, os.Stderr, f, *cfgPath, *asJSON)
+}
+
+func runAuditLastUse(stdout, stderr io.Writer, f auditFlags, cfgPath string, asJSON bool) int {
+	if f.log == "" {
+		fmt.Fprintln(stderr, "Error: --log is required")
+		return 2
+	}
+	var configured []string
+	if cfgPath != "" {
+		data, err := os.ReadFile(cfgPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "Error: %v\n", err)
+			return 1
+		}
+		cfg, err := config.AuthTokensFromYAML(data)
+		if err != nil {
+			fmt.Fprintf(stderr, "Error: %v\n", err)
+			return 1
+		}
+		for _, t := range cfg.Tokens {
+			if t.ID != "" { // a token without an id shows in the log under an id derived from its value
+				configured = append(configured, t.ID)
+			}
+		}
+	}
+	uses, since, err := audit.LastUseFiles(f.log, f.archive)
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
+	}
+	rows := make([]lastUseRow, 0, len(uses)+len(configured))
+	for id, u := range uses {
+		rows = append(rows, lastUseRow{ID: id, LastUse: u.Last.UTC().Format(time.RFC3339)})
+	}
+	for _, id := range configured {
+		if _, seen := uses[id]; !seen {
+			rows = append(rows, lastUseRow{ID: id})
+			uses[id] = audit.Use{} // a configured id listed twice prints once
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	sinceText := ""
+	if !since.IsZero() {
+		sinceText = since.UTC().Format(time.RFC3339)
+	}
+	if asJSON {
+		out, err := json.MarshalIndent(map[string]any{"since": sinceText, "tokens": rows}, "", "  ")
+		if err != nil {
+			fmt.Fprintf(stderr, "Error: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "%s\n", out)
+		return 0
+	}
+	if sinceText == "" {
+		sinceText = "(no entry)"
+	}
+	fmt.Fprintf(stdout, "retained audit since %s\n", sinceText)
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tLAST USE (UTC, RFC 3339)")
+	for _, r := range rows {
+		last := r.LastUse
+		if last == "" {
+			last = "never"
+		}
+		fmt.Fprintf(tw, "%s\t%s\n", r.ID, last)
+	}
+	tw.Flush()
+	return 0
 }
