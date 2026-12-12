@@ -71,9 +71,12 @@ func ClientModes(arts []Artifact, opts ProjectOptions) map[string][]ClientMode {
 			m := ClientMode{Provider: d.Provider}
 			switch reason, isSkipped := skipped[id]; {
 			case isSkipped:
-				if external(reason, inKB) {
+				switch {
+				case machineUnknown(reason):
+					m.Mode, m.Reason = ModeUnverified, "depends on the client's machine"
+				case external(reason, inKB):
 					m.Mode, m.Reason = ModeUnverified, "depends on another KB"
-				} else {
+				default:
 					m.Mode, m.Reason = ModeSkipped, reason
 				}
 			case derived[id]:
@@ -94,6 +97,12 @@ func ClientModes(arts []Artifact, opts ProjectOptions) map[string][]ClientMode {
 		}
 	}
 	return out
+}
+
+// machineUnknown reports whether a skip reason, anywhere in its chain, is an
+// `env:` or `os:` requirement this side could not judge.
+func machineUnknown(reason string) bool {
+	return strings.Contains(reason, "("+MachineUnknownCause+")")
 }
 
 // external reports whether a skip reason is only that a required artifact is

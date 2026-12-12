@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/okf"
@@ -16,7 +17,9 @@ import (
 // on a client (D1656): `<kind>:<name>` for another artifact (skill, agent or
 // hook), or a capability id of the capability table. Carriers: the `requires`
 // frontmatter key of SKILL.md and of agents/<name>.md (a list), the `requires`
-// array of hook.json. A hook has no frontmatter and ParseHookSpec is lenient,
+// array of hook.json. Two more forms describe the client's machine, not another
+// artifact: `env:NAME` (the variable is set and non-empty where sync runs) and
+// `os:<darwin|linux|windows>` (at most one per list: entries are ANDed). A hook has no frontmatter and ParseHookSpec is lenient,
 // so a typo there is ignored on the client: ValidateRequires, run by the write
 // gate and by lint, is the only guard.
 
@@ -30,12 +33,27 @@ const MaxRequires = 32
 // RequiresKey is the key of the frontmatter and of hook.json.
 const RequiresKey = "requires"
 
+// Prefixes of the machine requirements.
+const (
+	requiresEnvPrefix = "env:"
+	requiresOSPrefix  = "os:"
+)
+
+// RequiredOSes are the values `os:` takes, the names of runtime.GOOS.
+var RequiredOSes = []string{"darwin", "linux", "windows"}
+
+// IsMachineRequirement reports whether a requires entry is an `env:` or `os:`
+// one, evaluated against the client's Machine.
+func IsMachineRequirement(e string) bool {
+	return strings.HasPrefix(e, requiresEnvPrefix) || strings.HasPrefix(e, requiresOSPrefix)
+}
+
 // requirableKinds are the artifact kinds a `requires` entry may name.
 var requirableKinds = map[string]bool{"skill": true, "agent": true, "hook": true}
 
 // ValidateRequires checks one `requires` list of the artifact kind/name (name
 // "" skips the self-reference check). It rejects, naming the entry: an empty
-// or duplicate entry, a negated (`!`) form, an unknown kind, an `mcp:` or
+// or duplicate entry, a bad `env:` name, an unknown or second `os:`, a negated (`!`) form, an unknown kind, an `mcp:` or
 // `instructions:` reference, an invalid artifact name, a self-reference, an
 // unknown capability id, and a list over MaxRequires. A capability id is
 // checked against the id set, never its status: the status depends on the
@@ -46,6 +64,7 @@ func ValidateRequires(kind, name string, entries []string) error {
 		return fmt.Errorf("requires has %d entries, at most %d are allowed", len(entries), MaxRequires)
 	}
 	seen := map[string]bool{}
+	osEntry := ""
 	for _, e := range entries {
 		if strings.TrimSpace(e) == "" {
 			return fmt.Errorf("requires has an empty entry")
@@ -56,6 +75,22 @@ func ValidateRequires(kind, name string, entries []string) error {
 		seen[e] = true
 		if strings.HasPrefix(e, "!") {
 			return fmt.Errorf("requires entry %q: a negated requirement is not supported", e)
+		}
+		switch {
+		case strings.HasPrefix(e, requiresEnvPrefix):
+			if !envNamePattern.MatchString(strings.TrimPrefix(e, requiresEnvPrefix)) {
+				return fmt.Errorf("requires entry %q: %q is not a valid variable name", e, strings.TrimPrefix(e, requiresEnvPrefix))
+			}
+			continue
+		case strings.HasPrefix(e, requiresOSPrefix):
+			if !slices.Contains(RequiredOSes, strings.TrimPrefix(e, requiresOSPrefix)) {
+				return fmt.Errorf("requires entry %q: unknown operating system (darwin, linux or windows)", e)
+			}
+			if osEntry != "" {
+				return fmt.Errorf("requires entry %q: only one os: entry is allowed, %q is already there (entries are ANDed, so two systems could never both hold)", e, osEntry)
+			}
+			osEntry = e
+			continue
 		}
 		k, n, isRef := strings.Cut(e, ":")
 		if !isRef {
@@ -68,7 +103,7 @@ func ValidateRequires(kind, name string, entries []string) error {
 		case k == "mcp" || k == "instructions":
 			return fmt.Errorf("requires entry %q: %s cannot be required, only skill, agent or hook", e, k)
 		case !requirableKinds[k]:
-			return fmt.Errorf("requires entry %q: unknown kind %q (skill, agent or hook)", e, k)
+			return fmt.Errorf("requires entry %q: unknown kind %q (skill, agent, hook, env or os)", e, k)
 		case !ValidArtifactName(n):
 			return fmt.Errorf("requires entry %q: %q is not a valid artifact name", e, n)
 		case name != "" && k == kind && n == name:

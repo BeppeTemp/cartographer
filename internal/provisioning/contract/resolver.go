@@ -63,6 +63,28 @@ type resolveEntry struct {
 // maxCauseDepth caps the nesting of a rendered cause chain.
 const maxCauseDepth = 8
 
+// machineUnmet judges an `env:` or `os:` entry on m: ok is true when it holds,
+// otherwise cause says why not. A nil m is unknown, so unmet.
+func machineUnmet(m *Machine, req string) (cause string, ok bool) {
+	switch {
+	case strings.HasPrefix(req, requiresEnvPrefix):
+		if m == nil || m.Env == nil {
+			return MachineUnknownCause, false
+		}
+		if v, set := m.Env(strings.TrimPrefix(req, requiresEnvPrefix)); !set || v == "" {
+			return "it is not set on this machine", false
+		}
+	case strings.HasPrefix(req, requiresOSPrefix):
+		if m == nil {
+			return MachineUnknownCause, false
+		}
+		if m.GOOS != strings.TrimPrefix(req, requiresOSPrefix) {
+			return "this machine is " + m.GOOS, false
+		}
+	}
+	return "", true
+}
+
 func (e *resolveEntry) reason(depth int) string {
 	if e.final != "" {
 		return e.final
@@ -214,6 +236,13 @@ func ResolveProjections(inputs []ProjectionInput, opts ProjectOptions) map[strin
 					continue
 				}
 				for _, req := range e.reqs {
+					if IsMachineRequirement(req) {
+						if cause, ok := machineUnmet(opts.Machine, req); !ok {
+							batch = append(batch, removal{e, r, "requires " + req, cause, nil})
+							break
+						}
+						continue
+					}
 					if kind, name, isRef := strings.Cut(req, ":"); isRef {
 						if !present(idx, kind, name) {
 							via, cause := missing(idx, kind, name)

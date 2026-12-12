@@ -195,7 +195,7 @@ func ProjectOwnedArtifactPaths(provider configurator.Provider, m contract.Manife
 	// The shared hook file is owned only once a hook is registered in it: the
 	// projection carries one, or the lock records one. Before that it is the
 	// user's, and excluding it would hide it.
-	projected, _ := ProjectManifest(m, provider, contract.ScopeProject, contract.ProjectOptions{})
+	projected, _ := ProjectManifest(m, provider, contract.ScopeProject, contract.ProjectOptions{Machine: LocalMachine()})
 	if contract.DestDirScoped("hook", "x", provider, contract.ScopeProject) != "" && hasHook(projected, lock) {
 		for _, rel := range projectSharedHookFiles[provider] {
 			add(rel)

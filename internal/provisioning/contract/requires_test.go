@@ -7,6 +7,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/okf"
 )
 
+// AC-secrets-run-19: env: and os: entries.
 func TestValidateRequires(t *testing.T) {
 	many := make([]string, MaxRequires+1)
 	for i := range many {
@@ -34,6 +35,19 @@ func TestValidateRequires(t *testing.T) {
 		{"unknown capability", []string{"agent.teleport"}, "known capability"},
 		{"unknown hook event", []string{"hook.Nope"}, "known capability"},
 		{"over cap", many, "at most"},
+		{"env", []string{"env:HOME", "env:_x1"}, ""},
+		{"os", []string{"os:darwin"}, ""},
+		{"os linux and env", []string{"os:linux", "env:TOKEN", "skill:a"}, ""},
+		{"os windows", []string{"os:windows"}, ""},
+		{"env empty name", []string{"env:"}, "not a valid variable name"},
+		{"env bad name", []string{"env:1X"}, "not a valid variable name"},
+		{"env with equals", []string{"env:A=b"}, "not a valid variable name"},
+		{"env duplicate", []string{"env:A", "env:A"}, "duplicated"},
+		{"os unknown", []string{"os:plan9"}, "unknown operating system"},
+		{"os empty", []string{"os:"}, "unknown operating system"},
+		{"os capitalised", []string{"os:Linux"}, "unknown operating system"},
+		{"second os", []string{"os:linux", "os:darwin"}, `"os:darwin": only one os: entry`},
+		{"negated env", []string{"!env:A"}, "negated"},
 	}
 	for _, c := range cases {
 		err := ValidateRequires("skill", "me", c.entries)

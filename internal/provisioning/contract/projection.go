@@ -44,7 +44,25 @@ func (a Artifact) Origin() (Artifact, bool) {
 type ProjectOptions struct {
 	BundleFS fs.FS
 	KBRoots  map[string]string
+	// Machine is the client's own environment and system, for the `env:` and
+	// `os:` entries of `requires`. nil means "this side does not know the
+	// machine" and such an entry is then unmet (MachineUnknownCause), never
+	// met: the server links this package and must not judge a client's machine.
+	Machine *Machine
 }
+
+// Machine is what a client says about itself. Only client code builds one
+// (provisioning.LocalMachine); this package reads neither the environment nor
+// the OS.
+type Machine struct {
+	// Env looks a variable up as os.LookupEnv does.
+	Env  func(name string) (string, bool)
+	GOOS string
+}
+
+// MachineUnknownCause is the cause of an `env:` or `os:` requirement judged by
+// a side that does not know the machine.
+const MachineUnknownCause = "not evaluated here"
 
 const // NoteDegraded: an agent installs as a skill on this client.
 NoteDegraded = "degraded"
