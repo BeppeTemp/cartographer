@@ -270,6 +270,7 @@ func runDoctor(dir, only string) doctorReport {
 			findings = append(findings, checkSkippedKBs(dir, facts, healthErr)...)
 			findings = append(findings, checkPushLag(dir, facts, healthErr)...)
 			findings = append(findings, checkPushAccess(cfg, facts, healthErr)...)
+			findings = append(findings, checkSharedAgeKeys(cfg, facts, healthErr)...)
 			// facts.health is set whenever /health answered, even when the listing
 			// is malformed (enumerateKBs then returns facts with an error).
 			if cands, ok := doctorKBCandidates(cfg, providers, facts); ok {
