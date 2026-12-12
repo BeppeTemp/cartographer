@@ -1,5 +1,6 @@
 ---
 topic: control-plane
+amended_by: D2778
 ---
 
 # D2597 — `search` reads the KBs a KB groups with a second boolean, `subtree`

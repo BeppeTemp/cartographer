@@ -8,6 +8,9 @@ import (
 // included: the farthest are left out and the answer says so (Truncated).
 const lineageSearchMaxKBs = 16
 
+// wideLeftOutMax is how many KBs past the cap a wide search names.
+const wideLeftOutMax = 20
+
 // lineagePlan is which KBs a lineage search reads for one caller, and what the
 // answer may say about the rest.
 type lineagePlan struct {
@@ -22,6 +25,10 @@ type lineagePlan struct {
 	Descendants []string
 	// Truncated is true when the cap left an ancestor out.
 	Truncated bool
+	// LeftOut names the first wideLeftOutMax KBs a wide search did not read
+	// for the cap, in search order, and LeftOutMore counts the rest.
+	LeftOut     []string
+	LeftOutMore int
 	// Unavailable is true when the lineage could not be read: Searched is
 	// then the named KB alone, which is not "the KB has no ancestors".
 	Unavailable bool

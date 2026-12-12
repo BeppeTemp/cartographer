@@ -69,7 +69,7 @@ groups, as `{name, remote}` items with the shape, the validation, the remote gua
 same memoized read as `KB.Relations`). It is a grouping and nothing else: a contained KB is never
 fetched, bound or added to a routed set because of it, and nothing descends along it
 (inheritance, kinds, lineage and the closure above follow `depends_on` only; the one reader of
-`contains` is `search` with `subtree: true`, which walks the descendants (`kb.Descendants`, at most
+`contains` is `search` with `subtree: true` (and `wide: true`, through the same walk), which walks the descendants (`kb.Descendants`, at most
 64 KBs) and, for a descendant the caller reads whole, expands the query with its glossary, as
 `lineage` does for an ancestor: docs/control-plane.md §Searching a lineage or a subtree); sync_pull's
 `relations` and the provisioning contract do not carry it: `sync_pull` answers the descendants in a separate `descendants` field, only when the call asks for it, and a workspace binding that opts in with `subtree` serves them read-only (sync.md §Workspace scope); `contains` still binds nothing. A KB contained by two parents is

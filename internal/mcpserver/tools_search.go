@@ -30,7 +30,8 @@ var searchInputSchema = json.RawMessage(`{
 		"include_archived": {"type": "boolean"},
 		"related": {"type": "integer"},
 		"lineage": {"type": "boolean"},
-		"subtree": {"type": "boolean"}
+		"subtree": {"type": "boolean"},
+		"wide": {"type": "boolean"}
 	}
 }`)
 
@@ -132,7 +133,7 @@ func toolSearch(k *kb.KB, rec *searchReconciler, misses *searchMissLog, reads *r
 	if deps.SQLIndex != nil {
 		description = "Keyword search over concepts (SQLite FTS5, substring matching); returns IDs, best first."
 	}
-	description += " read: \"whole\" = read it whole. Glossary aliases match (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true adds the KBs this one depends on; subtree: true those it groups."
+	description += " read: \"whole\" = read it whole. Glossary aliases match (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true adds the KBs this one depends on; subtree: true those it groups; wide: true searches every KB of this connection you can read."
 
 	return Tool{
 		Name:        "search",
@@ -171,6 +172,9 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 		// Subtree also searches the KBs this one groups (its `contains`,
 		// transitively), merged in the same answer, alone or with Lineage.
 		Subtree bool `json:"subtree"`
+		// Wide searches every KB of the connection the caller reads, after
+		// the related ones; lineage and subtree add nothing to it.
+		Wide bool `json:"wide"`
 		// Mode and UseSemantic are declared only to reject them: semantic and
 		// hybrid search are gone (D135), and a stale caller must fail loudly
 		// instead of silently receiving keyword results it did not ask for.
@@ -191,9 +195,11 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 	}
 
 	// A scope is an id prefix of one KB: it has no meaning across several.
-	if (params.Lineage || params.Subtree) && params.Scope != "" {
+	if (params.Lineage || params.Subtree || params.Wide) && params.Scope != "" {
 		arg := "lineage"
-		if params.Subtree {
+		if params.Wide {
+			arg = "wide"
+		} else if params.Subtree {
 			arg = "subtree"
 		}
 		return errorResult("'scope' cannot be combined with '" + arg + "': a scope is an id prefix of one KB"), nil
@@ -216,12 +222,18 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 	var mode string
 	var expandedTo []string
 	archivedFallback := false
-	if params.Lineage || params.Subtree {
-		plan, err := reachFor(ctx, k, params.Lineage, params.Subtree)
+	if params.Lineage || params.Subtree || params.Wide {
+		var plan lineagePlan
+		var err error
+		if params.Wide {
+			plan, err = wideFor(ctx, k)
+		} else {
+			plan, err = reachFor(ctx, k, params.Lineage, params.Subtree)
+		}
 		if err != nil {
 			return ToolResult{}, err
 		}
-		ans, err := searchLineage(ctx, k, plan, searchQuery{Query: params.Query, Limit: limit, IncludeArchived: params.IncludeArchived, Subtree: params.Subtree})
+		ans, err := searchLineage(ctx, k, plan, searchQuery{Query: params.Query, Limit: limit, IncludeArchived: params.IncludeArchived, Subtree: params.Subtree || params.Wide, Wide: params.Wide})
 		if err != nil {
 			return ToolResult{}, err
 		}

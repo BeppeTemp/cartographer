@@ -176,6 +176,15 @@ func reachFor(ctx requestContext, k *kb.KB, up, down bool) (lineagePlan, error) 
 	case !up && !down:
 		return lineagePlan{Searched: []string{reachSelf(k)}, OutOfScope: []string{}}, nil
 	}
+	merged, out, unavailable := bothSidesReach(ctx, k)
+	return planFrom(reachSelf(k), merged, out, unavailable), nil
+}
+
+// bothSidesReach is the ordered, uncapped list of the KBs a search reads
+// around k on both sides, the sorted names of the readable ones outside the
+// routed set, and whether either walk failed. reachFor caps it; wideFor
+// appends the rest of the routed set to it before capping.
+func bothSidesReach(ctx requestContext, k *kb.KB) (merged []reachKB, outOfScope []string, unavailable bool) {
 	a, d := ancestorsReach(ctx, k), descendantsReach(ctx, k)
 	all := append(append([]reachKB{}, a.KBs...), d.KBs...)
 	sort.SliceStable(all, func(i, j int) bool {
@@ -188,7 +197,7 @@ func reachFor(ctx requestContext, k *kb.KB, up, down bool) (lineagePlan, error) 
 		return all[i].Name < all[j].Name
 	})
 	seen := map[string]bool{reachSelf(k): true}
-	merged := all[:0:0]
+	merged = all[:0:0]
 	at := map[string]int{}
 	for _, r := range all {
 		if !seen[r.Name] {
@@ -208,5 +217,67 @@ func reachFor(ctx requestContext, k *kb.KB, up, down bool) (lineagePlan, error) 
 		out = append(out, n)
 	}
 	sort.Strings(out)
-	return planFrom(reachSelf(k), merged, out, a.Unavailable || d.Unavailable), nil
+	return merged, out, a.Unavailable || d.Unavailable
+}
+
+// wideFor is the plan of a search with `wide`: k, then the KBs related to it by
+// distance as reachFor orders both sides, then every other KB of the
+// connection's routed set the caller reads, by name; one list, capped at
+// lineageSearchMaxKBs with the KBs past the cap named in LeftOut.
+//
+// TRAP (D214): Searched is never "the whole set": the cap, not the routed set,
+// bounds a call, and a routed connection with no ?kbs= has every KB its token
+// reads as its set. LeftOut and LeftOutMore name only KBs of the set that the
+// caller reads (kbRosterVisible) and that are mounted here, so naming them
+// leaks nothing; a set KB the caller cannot read is in neither list.
+//
+// A connection with no routed set (a per-KB endpoint) gets the combined
+// lineage+subtree plan: related KBs only, never an unrelated mounted KB.
+func wideFor(ctx requestContext, k *kb.KB) (lineagePlan, error) {
+	set := routedSetFrom(ctx)
+	if set == nil {
+		return reachFor(ctx, k, true, true)
+	}
+	// A failed relation walk only degrades the order of the related KBs here:
+	// the rest of the set is read all the same, so Unavailable stays false.
+	related, outOfScope, _ := bothSidesReach(ctx, k)
+	self := reachSelf(k)
+	seen := map[string]bool{self: true}
+	for _, r := range related {
+		seen[r.Name] = true
+	}
+	names := append([]string{}, set...)
+	sort.Strings(names)
+	all := related
+	m := k.Mounts()
+	for _, n := range names {
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		if m == nil || !kbRosterVisible(ctx, n) {
+			continue
+		}
+		if t, ok := m.Lookup(n); !ok || searchStateFor(t) == nil {
+			continue
+		}
+		all = append(all, reachKB{Name: n})
+	}
+	plan := lineagePlan{Searched: []string{self}, OutOfScope: outOfScope}
+	for _, r := range all {
+		if len(plan.Searched) >= lineageSearchMaxKBs {
+			plan.Truncated = true
+			if len(plan.LeftOut) < wideLeftOutMax {
+				plan.LeftOut = append(plan.LeftOut, r.Name)
+			} else {
+				plan.LeftOutMore++
+			}
+			continue
+		}
+		plan.Searched = append(plan.Searched, r.Name)
+		if r.Down {
+			plan.Descendants = append(plan.Descendants, r.Name)
+		}
+	}
+	return plan, nil
 }
