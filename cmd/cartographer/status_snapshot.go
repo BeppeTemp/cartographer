@@ -229,6 +229,10 @@ type instructionsBlockStatus struct {
 	SkillsBytes  int      `json:"skills_bytes,omitempty"`
 	Curated      []string `json:"curated,omitempty"`
 	Skilled      []string `json:"skilled,omitempty"`
+	// ReachKBs and ReachBytes are the KBs the block's one reach line stands for
+	// and its size: counted apart from Regions, never something to unbind.
+	ReachKBs   int `json:"reach_kbs,omitempty"`
+	ReachBytes int `json:"reach_bytes,omitempty"`
 }
 
 // snapshotInstructionsBlocks measures, for provider, the block of every
@@ -264,7 +268,7 @@ func snapshotInstructionsBlocks(lockFile provisioning.LockFile, provider, dir st
 			st := instructionsBlockStatus{
 				Path: path, Bytes: size.Bytes, ApproxTokens: size.ApproxTokens(),
 				Threshold: provisioning.InstructionsBlockWarnBytes, Over: size.Over(), Largest: largest,
-				Regions: len(size.KBs),
+				Regions: len(size.KBs), ReachKBs: size.ReachKBs, ReachBytes: size.ReachBytes,
 			}
 			byCurated := slices.Clone(size.KBs)
 			slices.SortStableFunc(byCurated, func(a, b provisioning.KBBlockSize) int { return b.CuratedBytes - a.CuratedBytes })
@@ -1090,6 +1094,7 @@ func workspaceProviderDiff(cfg *clientconfig.Config, ps []syncProjection, manife
 		// status recomputes would differ from the recorded one for good (#1897).
 		ro.WithholdLocalPaths = withholdLocalPaths(sp)
 		ro.FolderOverride = folderOverride(sp)
+		ro.ReachKBs = sp.reachKBs()
 		if lineageInstructionsWithheld(sp) {
 			ro.WithholdKBs = sp.lineageKBs()
 		}

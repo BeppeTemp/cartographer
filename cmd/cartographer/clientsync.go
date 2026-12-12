@@ -1586,6 +1586,7 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 		}
 		opts.WithholdLocalPaths = withholdLocalPaths(p)
 		opts.FolderOverride = folderOverride(p)
+		opts.ReachKBs = p.reachKBs()
 		if lineageInstructionsWithheld(p) {
 			opts.WithholdKBs = p.lineageKBs()
 		}

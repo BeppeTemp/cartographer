@@ -608,3 +608,106 @@ func TestBlock_CapsTheKBsAtFifty(t *testing.T) {
 		t.Errorf("a second apply must leave the block alone (written %d)", len(res2.Written))
 	}
 }
+
+func applyBlockReach(t *testing.T, m contract.Manifest, base string, lock provisioning.Lock, reach []string) (provisioning.AppliedResult, string) {
+	t.Helper()
+	res, err := provisioning.Apply(m, provisioning.ApplyOptions{
+		Provider: configurator.ProviderClaudeCode, BaseDir: base, Lock: lock, ExpandPlaceholders: true, ReachKBs: reach,
+	})
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	data, _ := os.ReadFile(filepath.Join(base, ".claude", "CLAUDE.md"))
+	return res, string(data)
+}
+
+func reachNamesOf(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("reach-kb-%03d", i)
+	}
+	return out
+}
+
+// AC-compact-reach-8: a block with one bound KB and 12 reach names (12
+// characters) is at most the size of the block of the one KB alone plus 700
+// bytes and at most 5120 bytes; with no reach names it is the block it was.
+func TestBlock_ReachLineIsOneBoundedLine(t *testing.T) {
+	m := sharedKBs(t, 1, nil)
+	_, alone := applyBlockReach(t, m, t.TempDir(), provisioning.Lock{}, nil)
+	_, plain := applyBlock(t, m, t.TempDir(), provisioning.Lock{})
+	if alone != plain {
+		t.Error("with no ReachKBs the block must be byte for byte what it was")
+	}
+	reach := reachNamesOf(12)
+	_, with := applyBlockReach(t, m, t.TempDir(), provisioning.Lock{}, reach)
+	t.Logf("one KB: %d bytes, with 12 reach names: %d bytes", len(alone), len(with))
+	if len(with) > len(alone)+contract.MaxReachSentenceBytes {
+		t.Errorf("the block grew by %d bytes, over %d", len(with)-len(alone), contract.MaxReachSentenceBytes)
+	}
+	// The 5120 bound holds when the one-KB block is under 4400 bytes (measured on
+	// the base: see the decision); past that only the delta is bound.
+	if len(alone) <= 4400 && len(with) > 5120 {
+		t.Errorf("the block is %d bytes, over 5120", len(with))
+	}
+	line := contract.ReachSentence(reach, len(reach))
+	if strings.Count(with, strings.TrimRight(line, "\n")) != 1 {
+		t.Fatalf("the block must carry the reach line once:\n%s", with)
+	}
+	last := strings.LastIndex(with, "cartographer:kb:kb-1:end")
+	at, shared := strings.Index(with, "12 KBs are readable here"), strings.Index(with, "Operational instructions:")
+	if !(last < at && at < shared) {
+		t.Errorf("the line follows the regions and precedes the shared section (%d %d %d)", last, at, shared)
+	}
+	if strings.Count(with, ":begin -->\n") != 1 {
+		t.Errorf("a reach KB has no region:\n%s", with)
+	}
+	// Restricted (a file git tracks): never the line, even if the caller sent it.
+	_, tracked := applyBlockWith(t, m, provisioning.ApplyOptions{
+		Provider: configurator.ProviderClaudeCode, BaseDir: t.TempDir(), ExpandPlaceholders: true, ReachKBs: reach, WithholdLocalPaths: true,
+	})
+	if strings.Contains(tracked, "KBs are readable here") {
+		t.Errorf("a restricted block names reach KBs:\n%s", tracked)
+	}
+}
+
+func applyBlockWith(t *testing.T, m contract.Manifest, opts provisioning.ApplyOptions) (provisioning.AppliedResult, string) {
+	t.Helper()
+	res, err := provisioning.Apply(m, opts)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	data, _ := os.ReadFile(filepath.Join(opts.BaseDir, ".claude", "CLAUDE.md"))
+	return res, string(data)
+}
+
+// AC-compact-reach-9: a second Apply of a block with the line writes nothing,
+// and a change of the reach set rewrites it once and then writes nothing.
+func TestBlock_ReachLineConverges(t *testing.T) {
+	m := sharedKBs(t, 2, nil)
+	base := t.TempDir()
+	r1, c1 := applyBlockReach(t, m, base, provisioning.Lock{}, reachNamesOf(3))
+	if len(r1.Written) == 0 || !strings.Contains(c1, "3 KBs are readable here") {
+		t.Fatalf("the first apply writes the line:\n%s", c1)
+	}
+	r2, c2 := applyBlockReach(t, m, base, r1.NewLock, reachNamesOf(3))
+	if len(r2.Written) != 0 || c2 != c1 {
+		t.Errorf("a second apply must write nothing: %+v", r2.Written)
+	}
+	r3, c3 := applyBlockReach(t, m, base, r2.NewLock, reachNamesOf(4))
+	if len(r3.Written) == 0 || !strings.Contains(c3, "4 KBs are readable here") {
+		t.Fatalf("a changed reach set rewrites the block:\n%s", c3)
+	}
+	r4, c4 := applyBlockReach(t, m, base, r3.NewLock, reachNamesOf(4))
+	if len(r4.Written) != 0 || c4 != c3 {
+		t.Errorf("then it converges: %+v", r4.Written)
+	}
+	// The line going away rewrites once too.
+	r5, c5 := applyBlockReach(t, m, base, r4.NewLock, nil)
+	if len(r5.Written) == 0 || strings.Contains(c5, "KBs are readable here") {
+		t.Errorf("no reach KB, no line:\n%s", c5)
+	}
+	if r6, _ := applyBlockReach(t, m, base, r5.NewLock, nil); len(r6.Written) != 0 {
+		t.Errorf("and it converges: %+v", r6.Written)
+	}
+}

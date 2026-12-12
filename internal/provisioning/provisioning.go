@@ -413,6 +413,15 @@ type ApplyOptions struct {
 	// for Apply and the status diff alike.
 	WithholdKBs []string
 
+	// ReachKBs are the KBs the folder only reaches read-only (its subtree, trade
+	// and transversal KBs it does not bind), sorted: the block names them on one
+	// line after its KB regions (contract.ReachSentence), never as a region. The
+	// client sets it from one function (reachKBs of the projection) for Apply and
+	// the status diff alike, and never for the user-level block or a file git
+	// tracks. It is client-owned text: it enters the recorded PathsSectionHash
+	// only when present, so a block without it keeps its hash.
+	ReachKBs []string
+
 	// FolderOverride is the one line at the top of the folder's instructions
 	// block that takes precedence over the user-level instructions (the client
 	// builds it with ExcludeOverrideLine, "" for none). Client-owned text of the
@@ -2802,7 +2811,13 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 	// unless the folder's override line is still wanted: then it is the block.
 	haveKB := len(signed) > 0 || len(heldSecs) > 0
 	have := haveKB || opts.FolderOverride != ""
-	overridePart := overrideHashPart(opts.FolderOverride)
+	// The reach line (D2779) is client-owned text of the same kind
+	// as the cli sentence, folded in the same way; it needs a KB region to hang on.
+	reach := reachKBsOf(opts)
+	if !haveKB {
+		reach = nil
+	}
+	overridePart := reachHashPartOf(reach) + overrideHashPart(opts.FolderOverride)
 	var pathsSection, sharedSection string
 	if haveKB {
 		sections := make([]string, 0, len(signed)+len(heldSecs))
@@ -2860,7 +2875,7 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 		}
 		sort.SliceStable(secs, func(i, j int) bool { return kbBefore(rank, secs[i].Name, secs[j].Name) })
 		parts = &InstructionsParts{Provider: opts.Provider, Sections: OrderSections(secs, opts.Ancestors), Ancestors: opts.Ancestors, Import: wantImport, Paths: pathsSection, Env: envSection, CLI: cliSentence,
-			Override: opts.FolderOverride, WithheldKBs: opts.WithholdKBs, Restricted: opts.WithholdLocalPaths || len(opts.WithholdKBs) > 0}
+			Override: opts.FolderOverride, WithheldKBs: opts.WithholdKBs, Restricted: opts.WithholdLocalPaths || len(opts.WithholdKBs) > 0, Reach: reach}
 		if sharedSection != "" {
 			parts.Shared = strings.TrimRight(sharedSection, "\n")
 		}
@@ -5038,7 +5053,7 @@ func instructionsResolutionDrift(m contract.Manifest, opts ApplyOptions, tracker
 	}
 	// The cli sentence is in the hash Apply records, so it is in this one (#1846),
 	// and so is the folder's override line.
-	cliPart := cliHashPartOf(cliSentenceFor(opts.Provider)) + overrideHashPart(opts.FolderOverride)
+	cliPart := cliHashPartOf(cliSentenceFor(opts.Provider)) + reachHashPartOf(reachKBsOf(opts)) + overrideHashPart(opts.FolderOverride)
 	if pathsSectionHash(shared+"\x00"+buildPathsSection(pathsTableRows(opts, tracker))+cliPart) == opts.Lock.PathsSectionHash {
 		return nil
 	}
@@ -5219,6 +5234,29 @@ func cliHashPartOf(sentence string) string {
 		return ""
 	}
 	return "\x00cli\x00" + sentence
+}
+
+// reachKBsOf are the KBs the block of opts names on its reach line: opts.ReachKBs,
+// sorted and without repeats, and none for a restricted block (a file git
+// tracks, whose KB list the person alone writes): the client already sends none
+// there, and this is the belt (AGENTS.md: a reach KB is never named in a
+// tracked file's block).
+func reachKBsOf(opts ApplyOptions) []string {
+	if opts.WithholdLocalPaths || len(opts.WithholdKBs) > 0 || len(opts.ReachKBs) == 0 {
+		return nil
+	}
+	out := slices.Clone(opts.ReachKBs)
+	sort.Strings(out)
+	return slices.Compact(out)
+}
+
+// reachHashPartOf is what the reach line adds to the recorded paths-section
+// hash: nothing without reach KBs, so a block that has none keeps its hash.
+func reachHashPartOf(reach []string) string {
+	if len(reach) == 0 {
+		return ""
+	}
+	return "\x00reach\x00" + contract.ReachSentence(reach, len(reach))
 }
 
 // ResolutionHold is one artifact held back because its placeholders resolve

@@ -143,7 +143,7 @@ func sentInInitialize(ctx context.Context, k *kb.KB, name string) bool {
 	// longer resolve is skipped there, so it does not take a place here.
 	m := k.Mounts()
 	// A reach KB was named on one line, its paragraph not sent (guideReach).
-	reach := guideReach(ctx, set)
+	reach := guideReach(ctx, set, mountedIn(m, name))
 	var readable []string
 	for _, n := range set {
 		if containsString(reach, n) {
@@ -208,7 +208,7 @@ func readableServedKBs(ctx context.Context, k *kb.KB) []*kb.KB {
 		return []*kb.KB{k}
 	}
 	sort.Strings(set)
-	reach := guideReach(ctx, set)
+	reach := guideReach(ctx, set, mountedIn(m, ""))
 	var out []*kb.KB
 	for _, name := range set {
 		if len(out) >= contract.MaxGuideKBs {
@@ -237,4 +237,16 @@ func readableServed(ctx context.Context) int {
 		}
 	}
 	return n
+}
+
+// mountedIn is guideReach's mounted check over a mount table: a name resolves
+// when the table does, or when it is self (the KB the call is about).
+func mountedIn(m interface{ Lookup(string) (*kb.KB, bool) }, self string) func(string) bool {
+	if m == nil {
+		return nil
+	}
+	return func(n string) bool {
+		_, ok := m.Lookup(n)
+		return ok || (self != "" && n == self)
+	}
 }

@@ -65,8 +65,14 @@ func TestSyncStoresSubtreeAndPullsNothingOfIt(t *testing.T) {
 	if pulls != 0 || repoSkill(repo, "desc-kb") {
 		t.Errorf("a subtree KB was pulled (%d) or installed (%v)", pulls, repoSkill(repo, "desc-kb"))
 	}
-	if in := readFileT(t, repo+"/CLAUDE.md") + readFileT(t, repo+"/AGENTS.md"); strings.Contains(in, "desc-kb") {
-		t.Errorf("an instructions file names the subtree KB:\n%s", in)
+	// The instructions never get a region or a section for it; since
+	// compact-reach the one reach line may name it (an untracked file).
+	in := readFileT(t, repo+"/CLAUDE.md") + readFileT(t, repo+"/AGENTS.md")
+	if strings.Contains(in, "cartographer:kb:desc-kb") || strings.Contains(in, "desc-kb section") {
+		t.Errorf("an instructions file carries a region of the subtree KB:\n%s", in)
+	}
+	if strings.Contains(in, "desc-kb") && !strings.Contains(in, `1 KB is readable here, read-only, with no routing paragraph: "desc-kb".`) {
+		t.Errorf("the subtree KB is named outside the reach line:\n%s", in)
 	}
 }
 
