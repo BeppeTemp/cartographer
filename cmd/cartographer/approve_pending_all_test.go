@@ -180,3 +180,38 @@ func TestCmdApprovePending_DeclineWritesNothingAndKBNarrows(t *testing.T) {
 		t.Errorf("approvals = %+v", cfg.MCPApprovals)
 	}
 }
+
+func TestCmdApprovePending_InputEndedAtBatchNamesTheUnreviewedDescriptors(t *testing.T) {
+	home, _ := twoKBFixture(t, true)
+	withStdin(t, "") // end of input at the batch prompt
+	var code int
+	out := withStdout(t, func() { code = cmdApprove([]string{"--pending"}) })
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if want := "2 MCP descriptor(s) left unreviewed; run `cartographer approve --pending` to resume"; !strings.Contains(out, want) {
+		t.Errorf("missing %q:\n%s", want, out)
+	}
+	cfg, _ := clientconfig.Load(home)
+	if len(cfg.MCPApprovals) != 0 {
+		t.Errorf("approvals = %+v", cfg.MCPApprovals)
+	}
+}
+
+func TestCmdApprovePending_EveryDescriptorFailingExitsOne(t *testing.T) {
+	home, _ := twoKBFixture(t, true)
+	approvalSecretTargets = func(contract.Artifact) (map[string]string, error) { return nil, errors.New("cannot bind") }
+	withStdin(t, "n\n") // decline the batch; both descriptors are refused unread
+	var code int
+	out := withStdout(t, func() { code = cmdApprove([]string{"--pending"}) })
+	if code != 1 {
+		t.Fatalf("exit %d, want 1:\n%s", code, out)
+	}
+	if !strings.Contains(out, "nothing approved: 2 MCP descriptor(s) could not be reviewed") {
+		t.Errorf("no closing line:\n%s", out)
+	}
+	cfg, _ := clientconfig.Load(home)
+	if len(cfg.MCPApprovals) != 0 {
+		t.Errorf("approvals = %+v", cfg.MCPApprovals)
+	}
+}

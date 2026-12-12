@@ -91,3 +91,15 @@ func TestStatusJSONKeepsKeysAndAddsPendingApprovals(t *testing.T) {
 		}
 	}
 }
+
+func TestPendingApprovalProvidersIsNeverNull(t *testing.T) {
+	s := newPendingSet()
+	s.add("", "kb:kb-a", "hook", "guard", "needs_approval", "", nil)
+	b, err := json.Marshal(s.list())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"providers":[]`) {
+		t.Errorf("json = %s", b)
+	}
+}

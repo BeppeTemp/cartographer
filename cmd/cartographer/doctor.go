@@ -256,6 +256,7 @@ func runDoctor(dir, only string) doctorReport {
 		findings = append(findings, checkServerAt(dir, cfg, providers, facts, healthErr, foreignAddr, held)...)
 		if !foreign && healthErr == nil {
 			findings = append(findings, checkMCPVariables(cfg, approveManifestAll)...)
+			findings = append(findings, checkMCPSecretBindings(cfg, approveManifestAll)...)
 		}
 		findings = append(findings, checkWSL()...)
 		findings = append(findings, checkPathBinaries()...)

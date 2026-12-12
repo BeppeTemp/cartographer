@@ -30,9 +30,9 @@ type pendingApproval struct {
 	// State is the trust status reports for it: needs_approval or approval_stale.
 	State string `json:"state"`
 
-	// heldReason is the extra reason of an agent held for what it declares;
-	// changes the placeholders an approved artifact cites that now resolve
-	// elsewhere. Only the human output reads them.
+	// heldReason is the extra reason of an agent held for what it declares.
+	// changes lists the placeholders an approved artifact cites that now
+	// resolve elsewhere. Only the human output reads them.
 	heldReason string
 	changes    []string
 }
@@ -54,7 +54,7 @@ func (s *pendingSet) add(provider, source, kind, name, state, heldReason string,
 	k := pendingKey{source, kind, name}
 	p := s.byKey[k]
 	if p == nil {
-		p = &pendingApproval{Source: source, Kind: kind, Name: name, State: state}
+		p = &pendingApproval{Source: source, Kind: kind, Name: name, State: state, Providers: []string{}}
 		p.KB, _ = approvalSource(contract.Artifact{Source: source})
 		p.Command = approveCommand(statusArtifact{Kind: kind, Name: name, Source: source})
 		s.byKey[k] = p

@@ -59,6 +59,7 @@ var docsNonTools = map[string]bool{
 	"source_fetch":       true, // the ingest surveyor's own tool (D1260), never in the server's list
 	"index_entry":        true, // concept_write/concept_new/concept_batch parameter (D714, D1099), not a tool
 	"secret_resolver":    true, // hooks[].point value (D1957), not a tool
+	"secret_binding":     true, // field of a stored MCP approval (doctor check mcp-secret-binding), not a tool
 	"commit_count":       true, // changes_since result field, not a tool
 	"commit_sha":         true, // audit entry field (GET /kbs/{kb}/audit), not a tool
 	"kb_path":            true, // GET /kbs/{kb}/artifacts kinds field (D864), not a tool
