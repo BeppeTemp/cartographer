@@ -41,6 +41,7 @@ const (
 	denySecretsRestr     = "secrets_restricted"
 	denyDeniedByHook     = "denied_by_hook"
 	denyHookUnavailable  = "hook_unavailable"
+	denyDraftsOnly       = "drafts_only"
 )
 
 var denyHints = map[string]string{
@@ -57,6 +58,7 @@ var denyHints = map[string]string{
 	denySecretsRestr:     "the token holds no authority over this KB's secrets (a rule with secrets: none, or write rules scoped to maps, journals or types only), which withholds the secret tools, secret resolution and the concept fields that point at a secret",
 	denyDeniedByHook:     "a hook the operator configured refused this write",
 	denyHookUnavailable:  "a hook the operator configured could not be reached and its failure policy is fail_closed: retry later or ask the operator",
+	denyDraftsOnly:       "the token's rule for this KB carries writes: drafts, which allows creating, changing and deleting only pages whose status is draft, and never changing a status",
 	denyReadOnlyKB:       "this KB is read-only on this connection: its access is read on the client (knowledge_bases access: read), or it is a transversal KB and this session's folder is not bound to it (knowledge_bases transversal, D2410); the other KBs of the connection stay writable",
 	denyReadOnlyProfile:  "this connection was opened read-only (access=read-min): connect without it to write",
 	denyUnboundFolder: "this session is read-only because the folder it was started in is bound to no KB: " +
@@ -233,10 +235,13 @@ func authorizeShaped(policy auth.Policy, k *kb.KB, name, tool string, args json.
 		if policy.WithholdsSecrets(name) && templateHoldsSecretFields(k, stringField(raw, "template")) {
 			return deny(denySecretsRestr)
 		}
-		if !allowedID(policy, k, name, id, true, proposedType) {
-			return deny(denyOutsideScope)
+		// The page the template makes carries the template's status: a
+		// drafts-only rule admits it only when that is the literal draft.
+		fm := map[string]any{}
+		if v, present := templateStatus(k, stringField(raw, "template")); present {
+			fm["status"] = v
 		}
-		return nil
+		return writeDenial(allowedWrite(policy, k, name, id, writeIntent{proposedType: proposedType, status: statusFullWrite, fm: fm}), deny(denyOutsideScope))
 	}
 	// concept_archive is a move to <to>/<last segment> with links always
 	// rewritten (D344): whole-KB write, then the single pair must pass.
@@ -336,8 +341,21 @@ func authorizeShaped(policy auth.Policy, k *kb.KB, name, tool string, args json.
 			}
 			id := stringField(opFields, "id")
 			proposedType := frontmatterType(opFields["frontmatter"])
-			if !allowedID(policy, k, name, id, true, proposedType) {
-				return deny(denyOutsideScope, "an operation is outside the maps, journals or types the token grants")
+			intent := writeIntent{proposedType: proposedType}
+			switch stringField(opFields, "op") {
+			case "delete":
+				intent.status = statusUntouched
+			case "patch":
+				intent.status = statusPatch
+				intent.mentionsStatus = patchMentionsStatus(opFields)
+			default:
+				// "write", and an unknown op as the strictest: the handler
+				// rejects the unknown one anyway.
+				intent.status = statusFullWrite
+				intent.fm = frontmatterMap(opFields["frontmatter"])
+			}
+			if err := writeDenial(allowedWrite(policy, k, name, id, intent), deny(denyOutsideScope, "an operation is outside the maps, journals or types the token grants")); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -427,7 +445,22 @@ func authorizeShaped(policy auth.Policy, k *kb.KB, name, tool string, args json.
 	}
 	if id != "" {
 		proposedType := frontmatterType(raw["frontmatter"])
-		if !allowedID(policy, k, name, id, write, proposedType) {
+		if write && draftsWriteTools[tool] {
+			intent := writeIntent{proposedType: proposedType}
+			switch tool {
+			case "concept_patch":
+				intent.status = statusPatch
+				intent.mentionsStatus = patchMentionsStatus(raw)
+			case "concept_delete":
+				intent.status = statusUntouched
+			default: // concept_write
+				intent.status = statusFullWrite
+				intent.fm = frontmatterMap(raw["frontmatter"])
+			}
+			if err := writeDenial(allowedWrite(policy, k, name, id, intent), errors.New(genericNotFound)); err != nil {
+				return err
+			}
+		} else if !allowedID(policy, k, name, id, write, proposedType) {
 			return errors.New(genericNotFound)
 		}
 		if !write && !conceptExists(k, id) {
@@ -552,24 +585,8 @@ func frontmatterType(raw json.RawMessage) string {
 // template with an unreadable, missing, or dynamically substituted type is
 // denied to scoped callers rather than being authorized as an untyped create.
 func templateType(k *kb.KB, slug string) (string, bool) {
-	if slug == "" || strings.Contains(slug, "/") || strings.Contains(slug, "\\") {
-		return "", false
-	}
-	path, err := k.ResolveRootPath("templates/" + slug + ".md")
-	if err != nil {
-		return "", false
-	}
-	contentBytes, err := os.ReadFile(path)
-	if err != nil {
-		return "", false
-	}
-	content := string(contentBytes)
-	fmRaw, _, ok := okf.SplitFrontmatter(content)
+	fm, ok := templateFrontmatter(k, slug)
 	if !ok {
-		return "", false
-	}
-	fm, err := okf.ParseFrontmatter(fmRaw)
-	if err != nil {
 		return "", false
 	}
 	t, present := fm.Get("type")
@@ -578,6 +595,41 @@ func templateType(k *kb.KB, slug string) (string, bool) {
 	}
 	typeName, ok := t.(string)
 	return typeName, ok && typeName != "" && !strings.Contains(typeName, "{{")
+}
+
+// templateFrontmatter parses the frontmatter of templates/<slug>.md.
+func templateFrontmatter(k *kb.KB, slug string) (*okf.Frontmatter, bool) {
+	if slug == "" || strings.Contains(slug, "/") || strings.Contains(slug, "\\") {
+		return nil, false
+	}
+	path, err := k.ResolveRootPath("templates/" + slug + ".md")
+	if err != nil {
+		return nil, false
+	}
+	contentBytes, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	fmRaw, _, ok := okf.SplitFrontmatter(string(contentBytes))
+	if !ok {
+		return nil, false
+	}
+	fm, err := okf.ParseFrontmatter(fmRaw)
+	if err != nil {
+		return nil, false
+	}
+	return fm, true
+}
+
+// templateStatus is the status value the template's frontmatter holds, read as
+// the type is: a status that is not the literal string draft is never accepted
+// by a drafts-only rule, so a placeholder in it (vars) cannot set one.
+func templateStatus(k *kb.KB, slug string) (any, bool) {
+	fm, ok := templateFrontmatter(k, slug)
+	if !ok {
+		return nil, false
+	}
+	return fm.Get("status")
 }
 
 // kbRosterVisible reports whether the caller may see the /clients roster rows
@@ -900,6 +952,188 @@ func allowedID(policy auth.Policy, k *kb.KB, name, id string, write bool, propos
 		}
 	}
 	return policy.Allows(name, mapName, journalName, oldType, write)
+}
+
+// draftsWriteTools is the explicit list of tools a drafts-only rule (writes:
+// drafts) admits, through allowedWrite. Every other write tool keeps allowedID,
+// which ignores such a rule, and is therefore closed to a token that holds
+// nothing else: a surface exposed outside is admitted by a list, never by
+// "everything except" (AGENTS.md).
+var draftsWriteTools = map[string]bool{
+	"concept_new":    true,
+	"concept_write":  true,
+	"concept_patch":  true,
+	"concept_batch":  true,
+	"concept_delete": true,
+}
+
+// writeVerdict is the answer of allowedWrite.
+type writeVerdict int
+
+const (
+	writeAllowed    writeVerdict = iota
+	writeOutside                 // outside the perimeter a rule grants: the caller answers as allowedID's denial
+	writeDraftsOnly              // inside the perimeter, the drafts-only rule is what fails
+)
+
+// statusIntent says what a write does to the page's status.
+type statusIntent int
+
+const (
+	statusUntouched statusIntent = iota // delete, move
+	statusFullWrite                     // the whole frontmatter is replaced: fm is what it proposes
+	statusPatch                         // a merge: mentionsStatus says whether it names a status key
+)
+
+// writeIntent is what a write proposes, for allowedWrite.
+type writeIntent struct {
+	proposedType   string
+	status         statusIntent
+	fm             map[string]any // statusFullWrite: the proposed frontmatter
+	mentionsStatus bool           // statusPatch
+}
+
+// allowedWrite is allowedID for a write with the status-aware match: a rule with
+// DraftsOnly admits the write only when the stored page is a draft (or does not
+// exist) and the write cannot change a status. The status of the stored page
+// comes from the facets, read now: reauthorizeUnderLock calls this again after
+// the sync, so the second answer sees the pulled page.
+func allowedWrite(policy auth.Policy, k *kb.KB, name, id string, w writeIntent) writeVerdict {
+	if okf.ValidateID(id) != nil {
+		return writeOutside
+	}
+	mapName, journalName, oldType := conceptClass(k, id)
+	var draftOK, draftDone bool
+	test := func(typ string) writeVerdict {
+		unrestricted, draftsOnly := policy.WriteMatch(name, mapName, journalName, typ)
+		if unrestricted {
+			return writeAllowed
+		}
+		if !draftsOnly {
+			return writeOutside
+		}
+		if !draftDone {
+			draftOK, draftDone = draftsAllow(k, id, w), true
+		}
+		if draftOK {
+			return writeAllowed
+		}
+		return writeDraftsOnly
+	}
+	if w.proposedType == "" {
+		return test(oldType)
+	}
+	v := test(w.proposedType)
+	if !conceptExists(k, id) {
+		return v
+	}
+	// Both the proposed and the stored type must pass; outside outranks a
+	// drafts-only refusal, so a page outside the perimeter stays not found.
+	v2 := test(oldType)
+	if v == writeOutside || v2 == writeOutside {
+		return writeOutside
+	}
+	if v == writeDraftsOnly || v2 == writeDraftsOnly {
+		return writeDraftsOnly
+	}
+	return writeAllowed
+}
+
+// draftsAllow decides a drafts-only rule: the page does not exist, or its stored
+// status is exactly draft (a page with no status, another one, a status that is
+// not a string or a frontmatter that does not parse is not a draft), and the
+// write leaves the status alone or proposes draft.
+func draftsAllow(k *kb.KB, id string, w writeIntent) bool {
+	conceptID, err := okf.PathToID(id + ".md")
+	if err != nil {
+		return false
+	}
+	// Absence is decided by ReadConcept, never by the facets (zero value on any
+	// error): an unreadable page exists and cannot be shown to be a draft.
+	if _, err := k.ReadConcept(conceptID); err != nil {
+		if !errors.Is(err, okf.ErrNotFound) {
+			return false
+		}
+	} else if f := k.ConceptFacets(conceptID); !f.Parsed || f.Status != "draft" {
+		return false
+	}
+	switch w.status {
+	case statusFullWrite:
+		return proposesDraft(w.fm)
+	case statusPatch:
+		return !w.mentionsStatus
+	}
+	return true
+}
+
+// proposesDraft: the frontmatter carries status as the string draft and no
+// other key that reads as status once trimmed and case-folded.
+func proposesDraft(fm map[string]any) bool {
+	if s, ok := fm["status"].(string); !ok || s != "draft" {
+		return false
+	}
+	for key := range fm {
+		if key != "status" && strings.EqualFold(strings.TrimSpace(key), "status") {
+			return false
+		}
+	}
+	return true
+}
+
+// patchMentionsStatus reports whether a patch names a status key in frontmatter,
+// frontmatter_append, frontmatter_remove or unset, whatever the value: the gate
+// cannot simulate applyPatchFrontmatter, so a mention is refused (fail-closed).
+// A field that does not decode is a mention too.
+func patchMentionsStatus(raw map[string]json.RawMessage) bool {
+	isStatus := func(key string) bool { return strings.EqualFold(strings.TrimSpace(key), "status") }
+	for _, field := range []string{"frontmatter", "frontmatter_append", "frontmatter_remove"} {
+		b := raw[field]
+		if len(b) == 0 {
+			continue
+		}
+		var m map[string]json.RawMessage
+		if json.Unmarshal(b, &m) != nil {
+			return true
+		}
+		for key := range m {
+			if isStatus(key) {
+				return true
+			}
+		}
+	}
+	if b := raw["unset"]; len(b) > 0 {
+		var keys []string
+		if json.Unmarshal(b, &keys) != nil {
+			return true
+		}
+		for _, key := range keys {
+			if isStatus(key) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// frontmatterMap decodes a proposed frontmatter object; nil when absent or not one.
+func frontmatterMap(raw json.RawMessage) map[string]any {
+	var m map[string]any
+	if len(raw) == 0 || json.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+	return m
+}
+
+// writeDenial turns a verdict into the denial; outside is what the call site
+// answers for a page outside the perimeter (not found, or outside_scope).
+func writeDenial(v writeVerdict, outside error) error {
+	switch v {
+	case writeAllowed:
+		return nil
+	case writeDraftsOnly:
+		return deny(denyDraftsOnly)
+	}
+	return outside
 }
 
 func conceptClass(k *kb.KB, id string) (mapName, journalName, typ string) {
