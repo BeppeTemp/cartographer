@@ -401,3 +401,39 @@ func validateEnvLiteral(serverName string, spec MCPServerSpec) error {
 	}
 	return nil
 }
+
+// MCPApprovalHash is the part of an MCP descriptor an approval binds: the parsed
+// MCPServerSpec with the cosmetic Requires label cleared, serialised in the
+// struct's fixed field order (maps by sorted key). The client and the launcher
+// act on the parsed value, so whitespace and requires edits are free and every
+// other edit is not: a generic sorted-keys JSON form would let a key-case
+// reorder change the endpoint under one hash (Go matches struct keys
+// case-insensitively, the later wins). A descriptor that does not parse hashes
+// its raw bytes under a distinct tag, so the two forms never collide.
+func MCPApprovalHash(name string, data []byte) string {
+	spec, err := ParseMCPServerSpec(name, data)
+	if err != nil {
+		return hashTagged("raw", data)
+	}
+	return hashMCPSpec(spec)
+}
+
+// hashMCPSpec hashes a parsed spec. The reflect test of mcpspec_test.go fails
+// when an exported field other than Requires is added without joining the
+// hash: it joins automatically through the struct marshalling.
+func hashMCPSpec(spec MCPServerSpec) string {
+	spec.Requires = ""
+	b, err := json.Marshal(spec)
+	if err != nil {
+		// Strings and string maps always marshal; fall back to the cheapest safe form.
+		return hashTagged("raw", []byte(fmt.Sprintf("%#v", spec)))
+	}
+	return hashTagged("spec", b)
+}
+
+func hashTagged(tag string, data []byte) string {
+	h := sha256.New()
+	h.Write([]byte("cartographer:mcp-approval:v1\x00" + tag + "\x00"))
+	writeHashField(h, data)
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
