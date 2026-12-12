@@ -394,6 +394,16 @@ func buildPathsSection(resolved map[string]string) string {
 	return placeholderParagraph
 }
 
+// overrideHashPart is the folder's override line as the tail of the hashed
+// section: nothing without a line, so a block that has none keeps the hash it
+// had before the line existed.
+func overrideHashPart(line string) string {
+	if line == "" {
+		return ""
+	}
+	return "\x00override\x00" + line
+}
+
 // pathsSectionHash is what the lock records of the rendered section (D262),
 // so a table that changed with no artifact change — a concept started citing
 // a key, a `paths:` entry was added — still rewrites the block. Its input is

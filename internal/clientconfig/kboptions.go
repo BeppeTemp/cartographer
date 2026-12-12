@@ -256,6 +256,20 @@ func (c *Config) DeclaredTradeKBsFor(provider string, w *WorkspaceBinding) []str
 	return withoutExcluded(c.DeclaredTradeKBs(provider), w.Exclude)
 }
 
+// ExcludedTradeOrTransversal are the entries of w.Exclude (in its order) that
+// are, on this machine, a declared trade or transversal KB of provider: what the
+// folder's override line names. Never a lineage name, never a name that matches
+// nothing.
+func (c *Config) ExcludedTradeOrTransversal(provider string, w WorkspaceBinding) []string {
+	var out []string
+	for _, x := range w.Exclude {
+		if (containsString(c.DeclaredTradeKBs(provider), x) || containsString(c.DeclaredTransversalKBs(provider), x)) && !containsString(out, x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
 // ExcludeMatches reports, for each entry of w.Exclude, whether it matches
 // something this binding could receive: a KB of the stored closure of its own
 // KBs (before Exclude is applied), a declared trade KB or a declared

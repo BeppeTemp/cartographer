@@ -100,6 +100,9 @@ type syncProjection struct {
 	// included (Config.DeclaredTradeKBs): a held trade KB is not in TradeKBs
 	// (nothing is pulled for it) but its files in the folder stay (heldCarried).
 	DeclaredTradeKBs []string
+	// OverrideKBs are the trade and transversal KBs the binding excludes: the
+	// names of the folder's override line (folderOverride).
+	OverrideKBs []string
 }
 
 // heldCarried are the KBs of held that this projection carries: its own KBs,
@@ -157,6 +160,29 @@ func withholdLocalPaths(p syncProjection) bool {
 		Scope:           p.Scope,
 		InstructionsRel: p.InstructionsRel,
 	})
+}
+
+// folderOverride is the override line of a folder's instructions block (""
+// for none), decided once for a projection: sync (materializeForProviders) and
+// status (workspaceProviderDiff) both ask it, so the hash they judge agrees.
+// The exclude line names a KB that is not the folder's own, which a file git
+// tracks must not carry (area rule): it is left out there. A derived binding
+// has no exclude.
+func folderOverride(p syncProjection) string {
+	if len(p.OverrideKBs) == 0 || p.Derived || p.Unreadable != "" || withholdLocalPaths(p) {
+		return ""
+	}
+	return provisioning.ExcludeOverrideLine(p.OverrideKBs)
+}
+
+// warnOverrideOmitted says, once per folder, that the exclude line is left out
+// of an instructions file git tracks.
+func warnOverrideOmitted(w io.Writer, projections []syncProjection) {
+	for _, p := range projections {
+		if len(p.OverrideKBs) > 0 && !p.Derived && p.Unreadable == "" && !p.Worktree && withholdLocalPaths(p) {
+			fmt.Fprintf(w, "note: the instructions file of %s is tracked by git, so the line naming the excluded KBs (%s) is left out of it\n", p.Label(), strings.Join(p.OverrideKBs, ", "))
+		}
+	}
 }
 
 // linkedWorktrees lists a bound folder's linked git worktrees; a variable so a
@@ -243,6 +269,7 @@ func projectionsFor(cfg *clientconfig.Config, provider, clientBaseDir string) ([
 			TradeKBs: cfg.TradeKBsFor(provider, &w),
 
 			DeclaredTradeKBs: cfg.DeclaredTradeKBsFor(provider, &w),
+			OverrideKBs:      cfg.ExcludedTradeOrTransversal(provider, w),
 		}
 		if unreadable != "" {
 			// Nothing in it can be read: no git, no worktree listing. Its

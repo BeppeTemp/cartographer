@@ -1500,6 +1500,7 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 			opts.HookSettingsRel = p.HookSettingsRel
 		}
 		opts.WithholdLocalPaths = withholdLocalPaths(p)
+		opts.FolderOverride = folderOverride(p)
 		if lineageInstructionsWithheld(p) {
 			opts.WithholdKBs = p.lineageKBs()
 		}
@@ -1516,6 +1517,7 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 		opts.Unplaced = provisioning.UnplacedArtifacts(manifests[projectionKey(p)], configurator.Provider(p.Provider), p.Scope)
 		return applyPlan{previous, opts, projected, degraded, skipped, held, heldKBEntries}
 	}
+	warnOverrideOmitted(portability.Streams.err(), projections)
 	sharedParts := sharedInstructions(projections, skippedProjections, plan, portability.Streams.err())
 	var appliedSoFar []string
 	for _, p := range projections {
@@ -2450,6 +2452,14 @@ func sharedInstructions(projections []syncProjection, skipped map[string]bool, p
 			continue
 		}
 		merged := provisioning.MergeInstructionsParts(parts)
+		if provisioning.OverridesDiffer(parts) {
+			var who []string
+			for _, p := range parts {
+				who = append(who, string(p.Provider))
+			}
+			sort.Strings(who)
+			fmt.Fprintf(stderr, "warning: %s is shared by providers with different exclude settings (%s); the override line is left out of it\n", real, strings.Join(who, ", "))
+		}
 		for _, m := range ms {
 			out[m.key] = &merged
 		}
