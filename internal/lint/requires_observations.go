@@ -57,7 +57,7 @@ func kbArtifactRequires(k *kb.KB, skills []skill.Skill) []artifactRequires {
 	for _, name := range kbAgentNames(k) {
 		rel := "agents/" + name + ".md"
 		var entries []string
-		if data, err := os.ReadFile(filepath.Join(k.Root, filepath.FromSlash(rel))); err == nil {
+		if data, ok := readKBArtifactFile(k, rel); ok {
 			fmRaw, _, _ := okf.SplitFrontmatter(string(data))
 			if fm, err := okf.ParseFrontmatter(fmRaw); err == nil && fm != nil {
 				entries, _, _ = contract.RequiresFromFrontmatter(fm)
@@ -74,7 +74,7 @@ func kbArtifactRequires(k *kb.KB, skills []skill.Skill) []artifactRequires {
 		var spec struct {
 			Requires []string `json:"requires"`
 		}
-		if data, err := os.ReadFile(filepath.Join(k.Root, filepath.FromSlash(rel))); err == nil {
+		if data, ok := readKBArtifactFile(k, rel); ok {
 			_ = json.Unmarshal(data, &spec) // a wrong type is requires_invalid's
 		}
 		out = append(out, artifactRequires{kind: "hook", name: e.Name(), path: rel, entries: spec.Requires})
@@ -84,11 +84,23 @@ func kbArtifactRequires(k *kb.KB, skills []skill.Skill) []artifactRequires {
 }
 
 func skillFileText(k *kb.KB, s skill.Skill) string {
-	data, err := os.ReadFile(filepath.Join(k.Root, filepath.FromSlash(skillFile(s))))
-	if err != nil {
+	data, ok := readKBArtifactFile(k, skillFile(s))
+	if !ok {
 		return ""
 	}
 	return string(data)
+}
+
+// readKBArtifactFile reads an artifact file of the KB (a path relative to its
+// root) for a detector that runs server-side. A symlink, a FIFO, a device or a
+// file over the artifact size cap is not read: the author of a KB must not make
+// kb_review follow a link to a host file or allocate without bound.
+func readKBArtifactFile(k *kb.KB, rel string) ([]byte, bool) {
+	data, _, err := contract.ReadFileCapped(filepath.Join(k.Root, filepath.FromSlash(rel)))
+	if err != nil || data == nil {
+		return nil, false
+	}
+	return data, true
 }
 
 func kbAgentNames(k *kb.KB) []string {

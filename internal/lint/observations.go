@@ -108,6 +108,12 @@ var observations = []ObservationSpec{
 		Closes: "the script no longer names the server's config file or credentials directory",
 		Advice: "a skill runs on the user's machine, where the server's files are not and should not be: take a value through secret_resolve by name, or ${secret:...} of an MCP descriptor; leave it when the skill administers a local server on purpose",
 	},
+	{
+		Name: "agent_tools_foreign_vocabulary", Category: CategoryArtifacts,
+		Why:    "the agent may be written for one client of that vocabulary, and the top-level list may be intended as it is",
+		Closes: "the top-level tools names no other client's tools, or the agent lists its native names in providers.<client>",
+		Advice: "write the Claude Code name in tools, or move the other client's list to providers.<client> copied verbatim; leave it when the agent is not meant for Claude Code",
+	},
 }
 
 var observationIndex = func() map[string]ObservationSpec {
@@ -213,6 +219,7 @@ func observationFindings(k *kb.KB, concepts []*reviewConcept, contracts map[stri
 	skills, _ := loadSkills(k)
 	found = append(found, requiresObservations(k, skills)...)
 	found = append(found, skillReadsServerConfig(k, skills)...)
+	found = append(found, agentToolsObservations(k)...)
 	mentionFiles := make([]MentionFile, 0, len(concepts))
 	for _, c := range concepts {
 		if c.content != "" {

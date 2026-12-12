@@ -110,6 +110,7 @@ frontmatter skips it on those clients instead
 ([D283](decisions/D283-a-dropped-tools-allow-list-is-reported-and-can-opt-out.md)).
 Kiro is the exception: it drops `tools` too, but an agent without a tools list has none there,
 so each `sync` warns instead per agent that has no `providers.kiro` block (#1826).
+An agent whose top-level `tools` names another client's tools (`run_command`, `execute_bash`) is listed by the `agent_tools_foreign_vocabulary` observation of `kb_review` ([lint.md](lint.md) §Observations): Claude Code does not know those names, so the list belongs in `providers.<client>`.
 
 An agent can name the clients it is for with `clients: [claude, kiro]` in its frontmatter (default: every client; names are `claude` and the clients with a `providers:` entry, lower case; `artifact_write` refuses an unknown name, a scalar or an empty list). A client not listed does not receive the agent, prunes it if an earlier sync wrote it, and the agent does not claim the path of a tracked file there (a repository that tracks `.claude/agents/x.md` can mirror it to Kiro with a Kiro-only KB agent `x`).
 

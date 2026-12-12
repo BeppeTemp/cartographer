@@ -80,8 +80,8 @@ func hookRequiresFindings(k *kb.KB) []Finding {
 			continue
 		}
 		rel := "hooks/" + e.Name() + "/hook.json"
-		data, err := os.ReadFile(filepath.Join(k.Root, filepath.FromSlash(rel)))
-		if err != nil {
+		data, ok := readKBArtifactFile(k, rel)
+		if !ok {
 			continue // hook_invalid reports a missing hook.json
 		}
 		if err := contract.ValidateHookRequires(e.Name(), data); err != nil {
@@ -109,8 +109,8 @@ func mcpRequiresFindings(k *kb.KB) []Finding {
 			continue
 		}
 		rel := "mcp/" + e.Name()
-		data, err := os.ReadFile(filepath.Join(k.Root, filepath.FromSlash(rel)))
-		if err != nil {
+		data, ok := readKBArtifactFile(k, rel)
+		if !ok {
 			continue
 		}
 		if mcpHasRequires(data) {
