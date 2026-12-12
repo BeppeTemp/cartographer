@@ -8,6 +8,14 @@
 
 KB histories with commits authored as `cartographer <cartographer@localhost>` may need a manual author rewrite before a forge with author push rules accepts the first push.
 
+## [0.32.1](https://github.com/BeppeTemp/cartographer/compare/v0.32.0...v0.32.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **client:** reconnect keeps the KBs the binding had and disconnects nothing when it cannot rebuild ([81b2851](https://github.com/BeppeTemp/cartographer/commit/81b2851c587081aa8e4e8b3e61e6e773194fbe01)), closes [#2763](https://github.com/BeppeTemp/cartographer/issues/2763)
+* **mcp:** the ancestor walk decides a KB the caller cannot read from memory ([df90aff](https://github.com/BeppeTemp/cartographer/commit/df90aff2c196e92795f47463a14146008b975499))
+
 ## [0.32.0](https://github.com/BeppeTemp/cartographer/compare/v0.31.0...v0.32.0) (2026-12-11)
 
 
