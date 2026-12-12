@@ -34,3 +34,15 @@ type Relations struct {
 	// needs_whole_kb. Absent when there is none, and from an older server.
 	Partial []string `json:"partial,omitempty"`
 }
+
+// Descendants is sync_pull's per-KB `descendants` field, answered only when the
+// request asks for it (`descendants: true`): the KBs the pulled KB groups
+// through `contains`, directly or not, that the caller reads. Names are
+// current mount names, nearest first then by name; the array is empty (never
+// null) when there is none, so "none" differs from an older server's absence.
+// Truncated is true when the server's cap was reached. Like Relations it is
+// unsigned data outside `revision`.
+type Descendants struct {
+	Names     []string `json:"names"`
+	Truncated bool     `json:"truncated,omitempty"`
+}
