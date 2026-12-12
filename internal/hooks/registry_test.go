@@ -307,3 +307,109 @@ func TestUnknownHookDeniesAndNilRegistryIsEmpty(t *testing.T) {
 		t.Fatalf("a nil registry answers an empty outcome: %+v", out)
 	}
 }
+
+// twoHooks builds a registry of two hooks, each with its own credential file.
+func twoHooks(t *testing.T, urlA, urlB string) *Registry {
+	t.Helper()
+	dir := t.TempDir()
+	for _, n := range []string{"a.token", "b.token"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("first-"+n+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hs := []Hook{
+		{Name: "acme/a", Point: PointWriteVeto, Plugin: "acme", URL: urlA, Credential: "a.token", FailurePolicy: FailClosed},
+		{Name: "acme/b", Point: PointWriteVeto, Plugin: "acme", URL: urlB, Credential: "b.token", FailurePolicy: FailClosed},
+	}
+	r, err := NewRegistry(hs, Options{CredentialsDir: dir, Approved: func(string, string) bool { return true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// AC-token-files-5
+func TestReloadCredentialsIsPerHook(t *testing.T) {
+	var seenA, seenB atomic.Value
+	sa, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		seenA.Store(r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(`{"version":1}`))
+	})
+	sb, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		seenB.Store(r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(`{"version":1}`))
+	})
+	r := twoHooks(t, sa.URL, sb.URL)
+	if err := os.WriteFile(filepath.Join(r.dir, "a.token"), []byte("rotated-a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, "b.token"), []byte(" \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := r.ReloadCredentials()
+	if err == nil || !strings.Contains(err.Error(), `"acme/b"`) || strings.Contains(err.Error(), `"acme/a"`) {
+		t.Fatalf("the error must name only the failed hook: %v", err)
+	}
+	if got := r.DegradedCredentials(); len(got) != 1 || got[0] != "acme/b" {
+		t.Fatalf("degraded = %v", got)
+	}
+	r.Decide(context.Background(), "acme/a", Request{})
+	r.Decide(context.Background(), "acme/b", Request{})
+	if seenA.Load() != "Bearer rotated-a" || seenB.Load() != "Bearer first-b.token" {
+		t.Fatalf("a = %v, b = %v", seenA.Load(), seenB.Load())
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, "b.token"), []byte("rotated-b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ReloadCredentials(); err != nil || len(r.DegradedCredentials()) != 0 {
+		t.Fatalf("recovery: %v %v", err, r.DegradedCredentials())
+	}
+	r.Decide(context.Background(), "acme/b", Request{})
+	if seenB.Load() != "Bearer rotated-b" {
+		t.Fatalf("b = %v", seenB.Load())
+	}
+	// A directory or an over-long file is a failure of that hook, never read whole.
+	if err := os.Remove(filepath.Join(r.dir, "b.token")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(r.dir, "b.token"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ReloadCredentials(); err == nil || !strings.Contains(err.Error(), "not_regular") {
+		t.Fatalf("a directory: %v", err)
+	}
+	if got := r.CredentialFiles(); len(got) != 2 || got[0] != filepath.Join(r.dir, "a.token") {
+		t.Fatalf("CredentialFiles = %v", got)
+	}
+}
+
+// AC-token-files-6
+func TestNewRegistryStillRefusesABadCredentialAtStart(t *testing.T) {
+	dir := t.TempDir()
+	h := Hook{Name: "acme/review", Point: PointWriteVeto, Plugin: "acme", URL: "https://hooks.example.com/v", Credential: "c.token", FailurePolicy: FailClosed}
+	o := Options{CredentialsDir: dir, Approved: func(string, string) bool { return true }}
+	if _, err := NewRegistry([]Hook{h}, o); err == nil || !strings.Contains(err.Error(), `"acme/review"`) {
+		t.Fatalf("missing: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "c.token"), []byte("sekret-content"+strings.Repeat(" ", 5000)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := NewRegistry([]Hook{h}, o)
+	if err == nil || strings.Contains(err.Error(), "sekret-content") || !strings.Contains(err.Error(), "too_long") {
+		t.Fatalf("over the cap: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "c.token"), []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewRegistry([]Hook{h}, o); err == nil || !strings.Contains(err.Error(), "empty") {
+		t.Fatalf("empty: %v", err)
+	}
+}
+
+// AC-token-files-7
+func TestReloadCredentialsOnANilRegistry(t *testing.T) {
+	var r *Registry
+	if err := r.ReloadCredentials(); err != nil || r.CredentialFiles() != nil || r.DegradedCredentials() != nil {
+		t.Fatal("a nil registry reloads nothing")
+	}
+}
