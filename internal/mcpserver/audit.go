@@ -39,7 +39,7 @@ import (
 var auditResourceFields = map[string][]string{
 	"concept_read":         {"id"},
 	"concept_history":      {"id"},
-	"concept_write":        {"id"},
+	"concept_write":        {"id", "force"},
 	"concept_new":          {"id", "template"},
 	"concept_patch":        {"id"},
 	"concept_expand":       {"id"},

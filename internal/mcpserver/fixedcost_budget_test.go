@@ -118,7 +118,10 @@ var fixedCostToolsListBudget = map[string]map[int]int{
 	// description each (measured on the search-hit-fields cell: 33987 bytes, 9 KBs 43219).
 	// 34050 since D-new-write-guards: kb_repair says "*" leaves escaped_newlines out (+33 bytes:
 	// 34020, 9 KBs 43252).
-	"agent": {1: 34050, 9: 43300},
+	// AC-write-guards-20: 34350 and 43550 since D-new-write-guards: concept_write gains `force` and one
+	// sentence, concept_batch one sentence, a description of its `force` and dry_run named again, net
+	// of the words trimmed from its description (measured on the cells above: 34307 bytes, 9 KBs 43539).
+	"agent": {1: 34350, 9: 43550},
 	// Measured on v0.27.0 (#1206): 1 KB 13065 bytes, 9 KBs 15895.
 	// 14550 and 19950 since D-new-secret-list: secret_list is a read tool (the
 	// same +241 and +429 bytes).

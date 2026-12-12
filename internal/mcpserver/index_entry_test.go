@@ -131,7 +131,7 @@ func TestConceptBatch_IndexEntry_RefusedShapesChangeNothing(t *testing.T) {
 		want string
 	}{
 		{"patch", map[string]any{"op": "patch", "id": "manutenzione/test-runbook", "if_match": existing, "old_string": "Il runbook", "new_string": "Un runbook", "index_entry": true}, "applies only to a creation"},
-		{"update write", map[string]any{"op": "write", "id": "manutenzione/test-runbook", "if_match": existing, "frontmatter": map[string]any{"type": "Runbook"}, "body": "x", "index_entry": true}, "applies only to a creation"},
+		{"update write", map[string]any{"op": "write", "id": "manutenzione/test-runbook", "if_match": existing, "frontmatter": map[string]any{"type": "Runbook"}, "body": "x", "force": true, "index_entry": true}, "applies only to a creation"},
 		{"top-level id", batchWrite("toplevel", "Top", map[string]any{"index_entry": true}), "needs a concept inside a map"},
 		// #1911: services/ is the registry, not a Map; a folder with no _map.md is no Map either.
 		{"services id", batchWrite("services/svc-a", "S", map[string]any{"index_entry": true}), "services/ is not a Map, so it has no index to add an entry to: drop index_entry"},

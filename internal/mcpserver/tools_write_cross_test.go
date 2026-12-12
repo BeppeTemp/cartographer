@@ -100,8 +100,8 @@ func TestBatchDeleteCrossForce(t *testing.T) {
 	if !res.IsError || !strings.Contains(resultText(res), "inbound_links") {
 		t.Errorf("an internal linker must still refuse: %s", resultText(res))
 	}
-	res = r2.batch(writesAB(), `[{"op":"write","id":"newpage","frontmatter":{"type":"Note"},"body":"x","force":true}]`)
-	if !res.IsError || !strings.Contains(resultText(res), "force applies to delete operations only") {
+	res = r2.batch(writesAB(), `[{"op":"patch","id":"newpage","if_match":"x","old_string":"a","new_string":"b","force":true}]`)
+	if !res.IsError || !strings.Contains(resultText(res), "force applies to delete and write operations only") {
 		t.Errorf("force on a write: %s", resultText(res))
 	}
 }

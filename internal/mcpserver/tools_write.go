@@ -30,7 +30,7 @@ import (
 func toolConceptWrite(k *kb.KB, sim *similarFinder, facts *factFinder) Tool {
 	return Tool{
 		Name:        "concept_write",
-		Description: "Creates or updates a concept from frontmatter (YAML map, type required) and a markdown body. if_match (content hash) gives optimistic concurrency: stale_write if changed. index_entry (creation only) adds it to the map's curated index. Returns content_hash and structural findings too (links, orphan, index): fix them.",
+		Description: "Creates or updates a concept from frontmatter (YAML map, type required) and a markdown body. if_match (content hash) gives optimistic concurrency: stale_write if changed. index_entry (creation only) adds it to the map's curated index. Returns content_hash and structural findings too (links, orphan, index): fix them. Over an existing page, a body losing half its bytes or a ## section is refused (degraded_rewrite); force: true lets it through.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["id", "frontmatter", "body"],
@@ -51,6 +51,10 @@ func toolConceptWrite(k *kb.KB, sim *similarFinder, facts *factFinder) Tool {
 				},
 				"index_entry": {
 					"type": "boolean"
+				},
+				"force": {
+					"type": "boolean",
+					"description": "Waives degraded_rewrite only"
 				}
 			}
 		}`),
@@ -61,6 +65,7 @@ func toolConceptWrite(k *kb.KB, sim *similarFinder, facts *factFinder) Tool {
 				Body        string                 `json:"body"`
 				IfMatch     string                 `json:"if_match"`
 				IndexEntry  bool                   `json:"index_entry"`
+				Force       bool                   `json:"force"`
 			}
 			if err := unmarshalKeepNumbers(args, &params); err != nil {
 				return errorResult("invalid params: " + err.Error()), nil
@@ -105,7 +110,18 @@ func toolConceptWrite(k *kb.KB, sim *similarFinder, facts *factFinder) Tool {
 					return errorResult(fmt.Sprintf("concept_write %q: %v", params.ID, planErr)), nil
 				}
 			}
-			prev := priorBody(k, params.ID)
+			prev := ""
+			if !isNew {
+				if existing, rerr := k.ReadConcept(okf.ConceptID(params.ID)); rerr == nil {
+					prev = existing.Body
+					// A stale if_match is left to stale_write below, which must stay the answer.
+					if !params.Force && (params.IfMatch == "" || params.IfMatch == existing.ContentHash) {
+						if d, bad := checkDegradedRewrite(k, existing, params.Body); bad {
+							return errorResult(degradedRewriteError(fmt.Sprintf("concept_write %q", params.ID), d)), nil
+						}
+					}
+				}
+			}
 			newHash, err := writeConceptAndLog(k, "concept_write", params.ID, fm, params.Body, params.IfMatch)
 			if err != nil {
 				if errors.Is(err, okf.ErrStaleWrite) {
@@ -3279,7 +3295,8 @@ type batchOperationRequest struct {
 	ReplaceAll  bool                   `json:"replace_all"`
 	Edits       []patchEditItem        `json:"edits"`
 	IndexEntry  bool                   `json:"index_entry"`
-	// Force, on a delete operation, lifts the cross-KB part of inbound_links.
+	// Force, on a delete operation, lifts the cross-KB part of inbound_links;
+	// on a write operation, it waives degraded_rewrite.
 	Force bool `json:"force"`
 }
 
@@ -3317,11 +3334,11 @@ type batchResultEntry struct {
 func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 	return Tool{
 		Name: "concept_batch",
-		Description: "All-or-nothing write/patch/delete of distinct concepts: one commit and log entry; a failure leaves the KB untouched. " +
-			fmt.Sprintf("At most %d operations and %s of decoded content per call (a patch counts its edits). ", conceptBatchMaxOps, byteBudget(conceptBatchMaxTotalBytes)) +
-			"Each operation is 'write' (frontmatter, body, if_match optional = create-only), 'patch' (if_match required; the concept_patch fields) or 'delete' (id; links from pages deleted in the same batch do not block it). " +
-			"A creating 'write' may set index_entry. Not covered: move, expand, assets, other index edits. Returns id, content_hash and findings per operation. " +
-			"dry_run previews it (plan_hash).",
+		Description: "All-or-nothing write/patch/delete of distinct concepts: one commit, a failure changes nothing. " +
+			fmt.Sprintf("At most %d operations and %s of content per call (a patch counts its edits). ", conceptBatchMaxOps, byteBudget(conceptBatchMaxTotalBytes)) +
+			"Each op is 'write' (frontmatter, body; no if_match = create-only), 'patch' (if_match required; the concept_patch fields) or 'delete' (id; links from batch-deleted pages do not block). " +
+			"A creating 'write' may set index_entry. Not covered: move, expand, assets, index edits. Returns id, content_hash, findings per op. " +
+			"A write losing half a page or a ## is refused (degraded_rewrite) unless force. dry_run previews (plan_hash).",
 		Previews: batchDryRun,
 		InputSchema: json.RawMessage(`{
 			"type": "object",
@@ -3344,7 +3361,7 @@ func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 							"unset": {"type": "array", "items": {"type": "string"}},
 							"body": {"type": "string"},
 							"if_match": {"type": "string"},
-							"force": {"type": "boolean"},
+							"force": {"type": "boolean", "description": "delete: lifts cross-KB inbound_links; write: waives degraded_rewrite"},
 							"index_entry": {"type": "boolean"},
 							"old_string": {"type": "string"},
 							"new_string": {"type": "string"},
@@ -3430,8 +3447,8 @@ func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 				seen[op.ID] = true
 				label = fmt.Sprintf("%s (%s)", label, op.ID)
 
-				if op.Force && op.Op != "delete" {
-					return errorResult(fmt.Sprintf("%s: force applies to delete operations only", label)), nil
+				if op.Force && op.Op != "delete" && op.Op != "write" {
+					return errorResult(fmt.Sprintf("%s: force applies to delete and write operations only", label)), nil
 				}
 				var rawFields map[string]json.RawMessage
 				_ = json.Unmarshal(raw, &rawFields)
@@ -3470,6 +3487,11 @@ func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 						}
 						if existing.ContentHash != op.IfMatch {
 							return errorResult(fmt.Sprintf("stale_write: %s: content_hash does not match if_match%s", label, staleConceptSuffix(ctx, k, op.ID))), nil
+						}
+					}
+					if existed && !op.Force {
+						if d, bad := checkDegradedRewrite(k, existing, op.Body); bad {
+							return errorResult(degradedRewriteError(label, d)), nil
 						}
 					}
 					var err error

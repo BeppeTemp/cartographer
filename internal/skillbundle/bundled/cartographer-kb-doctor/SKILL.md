@@ -139,7 +139,8 @@ An alternative never weakens a rule: a delegated session never deletes a concept
    the value with the operator and write it with `concept_patch`; the concept's other fixes were
    already applied.
    `escaped_newlines` (a body written with literal `\n`) is left out of `"*"`: after reading its
-   findings, repair it by naming it (`kb_repair(check: "escaped_newlines")`), dry run first.
+   findings, repair it by naming it (`kb_repair(check: "escaped_newlines")`): it never runs
+   unattended, show the dry-run diff to the operator first.
    `kb_text_cross_ref` (a `kb-b:<id>` written as text that can be a link) is never in that safe list and
    never runs unattended: apply it by itself, after a dry run, as `references/text-references.md` says.
    `reciprocal_link_item` is not drift: propose it once per KB as an opt-in, with its count and the

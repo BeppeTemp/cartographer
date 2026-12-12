@@ -1017,7 +1017,10 @@ func insertAfterH1(body, line string) string {
 // (sync_h1, D315). The title is plain text: any formatting the old heading
 // carried (bold, a link, a code span) goes with it. A "# " line inside a
 // code fence is never touched. ok is false when there is no heading or it
-// already reads title.
+// already reads title, and when the heading line holds a literal \n outside
+// code spans: a body encoded twice below the escaped_newlines signature (one
+// escape) is a heading with its paragraph glued on, and the overwrite would
+// lose the paragraph. The finding stays reported, nothing is rewritten.
 func replaceFirstH1(body, title string) (string, bool) {
 	lines := strings.Split(body, "\n")
 	inFence := false
@@ -1034,6 +1037,9 @@ func replaceFirstH1(body, title string) (string, bool) {
 			cr = "\r"
 		}
 		if strings.TrimSpace(l) == "# "+title {
+			return body, false
+		}
+		if lint.HasEscapedBreak(l) {
 			return body, false
 		}
 		lines[i] = "# " + title + cr

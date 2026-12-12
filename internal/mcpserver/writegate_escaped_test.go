@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/okf"
 )
 
@@ -125,4 +126,88 @@ func TestWriteGate_EscapedNewlinesPreExistingCountIsCompared(t *testing.T) {
 	head := gitOut(t, k, "rev-parse", "HEAD")
 	res := write("ops/two", escBody(5))
 	refusedCleanly(t, k, head, res.Content[0].Text, res.IsError, "escaped_newlines")
+}
+
+// escOneLine is a double-encoded body whose escapes all sit on its first
+// "line", the heading: a title repair must not turn it into `# Esc`.
+const escOneLine = `# Esc\n\nIntro with [a link](ops/other.md).\n\n## One\n\nFirst section text.\n\n## Two\n\nSecond section text.\n`
+
+func assertOneLineRefused(t *testing.T, k *kb.KB, head string, res ToolResult) {
+	t.Helper()
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "escaped_newlines") {
+		t.Fatalf("not refused with escaped_newlines (error=%v): %s", res.IsError, resultText(res))
+	}
+	if strings.Contains(resultText(res), "title_h1_mismatch") && !strings.Contains(resultText(res), "escaped_newlines") {
+		t.Fatalf("repaired instead of refused: %s", resultText(res))
+	}
+	if got := gitOut(t, k, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("a commit landed: %s -> %s", head, got)
+	}
+	if _, err := k.ReadConcept(okf.ConceptID("ops/esc")); err == nil {
+		t.Fatal("ops/esc was written")
+	}
+}
+
+func TestWriteGate_EscapedOneLineBodyIsRefusedNotRepaired(t *testing.T) {
+	t.Parallel()
+	k := gateKB(t)
+	s := gateSeed(t, k, nil)
+	head := gitOut(t, k, "rev-parse", "HEAD")
+
+	res := s.callTool(adminCtx, "concept_write", json.RawMessage(mustJSON(t, map[string]any{
+		"id": "ops/esc", "frontmatter": map[string]string{"type": "Note", "title": "Esc"},
+		"body": escOneLine, "index_entry": true,
+	})))
+	assertOneLineRefused(t, k, head, res)
+	if fixed := escCorrected(t, res, "ops/esc.md"); !strings.HasPrefix(fixed, "# Esc\n\nIntro") || !strings.Contains(fixed, "\n## One\n") {
+		t.Fatalf("corrected block = %q", fixed)
+	}
+
+	for _, dry := range []string{"", `"dry_run":true,`} {
+		ops := `{` + dry + `"operations":[` + gateWrite("ops/esc", "Esc", escOneLine, true, "") + `]}`
+		res = s.callTool(adminCtx, "concept_batch", json.RawMessage(ops))
+		assertOneLineRefused(t, k, head, res)
+	}
+}
+
+// One literal \n is under the escaped_newlines signature, so the gate does not
+// refuse it; the heading line then holds the whole paragraph and sync_h1 must
+// not overwrite it (repair-on-write, kb_repair, replaceFirstH1).
+const escOneHit = `# Esc\nOne paragraph.`
+
+func TestRepairOnWrite_OneEscapeHeadingKeepsItsParagraph(t *testing.T) {
+	t.Parallel()
+	k := gateKB(t)
+	s := gateSeed(t, k, nil)
+	head := gitOut(t, k, "rev-parse", "HEAD")
+
+	// Not repaired into `# Esc` (the paragraph would be lost): the finding
+	// stays, so the gate refuses and nothing is written.
+	res := s.callTool(adminCtx, "concept_write", json.RawMessage(mustJSON(t, map[string]any{
+		"id": "ops/esc", "frontmatter": map[string]string{"type": "Note", "title": "Esc"},
+		"body": escOneHit, "index_entry": true,
+	})))
+	refusedCleanly(t, k, head, resultText(res), res.IsError, "title_h1_mismatch")
+
+	res = s.callTool(adminCtx, "concept_batch", json.RawMessage(gateBatch(gateWrite("ops/esc", "Esc", escOneHit, true, ""))))
+	refusedCleanly(t, k, head, resultText(res), res.IsError, "title_h1_mismatch")
+}
+
+func TestReplaceFirstH1_RefusesAHeadingWithAnEscape(t *testing.T) {
+	t.Parallel()
+	if got, ok := replaceFirstH1(escOneHit+"\n", "Esc"); ok || got != escOneHit+"\n" {
+		t.Fatalf("rewrote: %q %v", got, ok)
+	}
+	// Escapes in a code span are text, not a double encoding.
+	if got, ok := replaceFirstH1("# Use `\\n` here\n", "Esc"); !ok || got != "# Esc\n" {
+		t.Fatalf("code span refused: %q %v", got, ok)
+	}
+	// The same body stored, through kb_repair.
+	k := gateKB(t)
+	driftWrite(t, k, "ops/esc.md", "---\ntype: Note\ntitle: Esc\n---\n"+escOneHit+"\n")
+	s := gateSeed(t, k, nil)
+	_ = repairApply(t, s, "title_h1_mismatch")
+	if body, _ := degBody(t, k, "ops/esc"); !strings.Contains(body, escOneHit) {
+		t.Fatalf("kb_repair lost the paragraph: %q", body)
+	}
 }
