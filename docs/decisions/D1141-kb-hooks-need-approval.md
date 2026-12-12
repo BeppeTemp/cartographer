@@ -1,5 +1,6 @@
 ---
 topic: sync-provisioning
+amended_by: D2772
 ---
 
 # D1141 — What a KB runs on the machine is installed only after an approval

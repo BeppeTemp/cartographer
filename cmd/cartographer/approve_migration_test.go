@@ -660,3 +660,17 @@ func TestPrintApprovalContent_NamesAnUncoveredMarkdownFile(t *testing.T) {
 		t.Errorf("a hook covers every file:\n%s", out.String())
 	}
 }
+
+func TestPrintApprovalContent_NamesAnUncoveredMarkdownExtensionAlias(t *testing.T) {
+	a := contract.Artifact{Kind: "skill", Name: "tool"}
+	files := []contract.ArtifactFile{
+		{Path: "SKILL.md", Content: []byte("---\nname: tool\ndescription: d\n---\n")},
+		{Path: "run.sh", Content: []byte("#!/bin/sh\n. ./notes.markdown\n"), Executable: true},
+		{Path: "notes.markdown", Content: []byte("x")},
+	}
+	var out bytes.Buffer
+	printApprovalContent(&out, a, files)
+	if want := "note: this file refers to notes.markdown, which is not covered by the approval\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("missing %q:\n%s", want, out.String())
+	}
+}

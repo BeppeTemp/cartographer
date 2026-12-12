@@ -456,6 +456,16 @@ func printApprovalFiles(w io.Writer, a contract.Artifact, files []contract.Artif
 	}
 }
 
+// isMarkdownFile is the approval hash's own test for a Markdown name, which
+// leaves out .md and .markdown alike (contract isMarkdownName).
+func isMarkdownFile(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".md", ".markdown":
+		return true
+	}
+	return false
+}
+
 // uncoveredMarkdownNamedIn lists the Markdown files of the artifact, other than
 // f, whose name f's content mentions and that the approval hash leaves out
 // whole: a script that reads one is not re-asked when it changes.
@@ -472,7 +482,7 @@ func uncoveredMarkdownNamedIn(a contract.Artifact, f contract.ArtifactFile, file
 	}
 	var out []string
 	for _, g := range files {
-		if g.Path == f.Path || covered[g.Path] || !strings.EqualFold(path.Ext(g.Path), ".md") {
+		if g.Path == f.Path || covered[g.Path] || !isMarkdownFile(g.Path) {
 			continue
 		}
 		if bytes.Contains(f.Content, []byte(path.Base(g.Path))) {
@@ -590,17 +600,22 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 		placeholders map[string]string
 	}
 	var approvedMCPs []mcpAnswer
-	skipped := 0
+	skipped, failed := 0, 0
 	if yes {
 		for _, a := range mcps {
 			fmt.Println(pendingMCPLine(a))
 		}
-	} else if !stopped {
+	} else if stopped {
+		if len(mcps) > 0 {
+			fmt.Printf("input ended: %d MCP descriptor(s) left unreviewed; run `cartographer approve --pending` to resume\n", len(mcps))
+		}
+	} else {
 		for i, a := range mcps {
 			targets, terr := approvalSecretTargets(a)
 			if terr != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v: not approved\n", terr)
 				skipped++
+				failed++
 				continue
 			}
 			ph, _ := provisioning.ApprovalBindingEntries(a, ropts)
@@ -608,6 +623,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 			if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, source, provisioning.ApprovalName(a)), targets, ph); err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %s %s: %v\n", escapeControl(a.Kind), escapeControl(a.Name), err)
 				skipped++
+				failed++
 				continue
 			}
 			ok, eof := ask(fmt.Sprintf("Approve MCP %s from KB %s? [y/N] ", escapeControl(a.Name), escapeControl(source)))
@@ -654,6 +670,10 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 	if written == 0 {
 		if yes && len(mcps) > 0 {
 			fmt.Printf("%d MCP descriptor(s) left for a per-item approval: --yes does not approve them\n", len(mcps))
+		}
+		if failed > 0 {
+			fmt.Printf("nothing approved: %d MCP descriptor(s) could not be reviewed (see the errors above)\n", failed)
+			return 1, false
 		}
 		return 0, false
 	}
