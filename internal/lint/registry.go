@@ -106,8 +106,10 @@ var registry = []CheckSpec{
 	{Name: "potential_secret", Level: LevelConcept, OnWrite: true, AvoidableAtWrite: true, Category: CategoryPages},
 	// personal_data is deliberately not AvoidableAtWrite: it is the KB's privacy
 	// policy, not lint hygiene (a KB that documents customers legitimately holds
-	// such data), so the registry never says "refuse it" and the write gate does
-	// not either. It is reported on write and in lint and never refuses a write.
+	// such data), so the registry cannot say "refuse it" statically. The write
+	// gate decides by the KB's personal_data setting (avoidableFindings in
+	// internal/mcpserver/writegate.go): refused only when it is block; the lint
+	// skips the check when it is off.
 	{Name: "personal_data", Level: LevelConcept, OnWrite: true, Category: CategoryPages},
 	{Name: "mangled_placeholder", Level: LevelConcept, OnWrite: true, AvoidableAtWrite: true, Category: CategoryPages},
 	{Name: "missing_title", Level: LevelConcept, OnWrite: true, FixKinds: []string{FixSetValue}, AutoRepairSafe: true, AvoidableAtWrite: true, Category: CategoryPages},

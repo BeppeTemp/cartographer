@@ -201,7 +201,7 @@ origin:                              # `external` marks a verbatim third-party d
 ---
 ```
 
-`origin: external` (trimmed, case-insensitive; any other value means nothing) marks a page whose text is a verbatim external document, not the KB's own writing: `open_marker`, `machine_path` and `title_quality` skip it, on `lint` and on the write path alike; `potential_secret` does not (a real credential inside a verbatim document is still one, D1202). `personal_data` does not skip them either, and it is not avoidable at write by itself: it is reported and never refuses a write (docs/lint.md §Which checks a write could have avoided). Every structural check (links, index, frontmatter contract, templates, `title_h1_mismatch`…) still applies (D1195).
+`origin: external` (trimmed, case-insensitive; any other value means nothing) marks a page whose text is a verbatim external document, not the KB's own writing: `open_marker`, `machine_path` and `title_quality` skip it, on `lint` and on the write path alike; `potential_secret` does not (a real credential inside a verbatim document is still one, D1202). `personal_data` does not skip them either, and it is not avoidable at write by itself: the KB's `personal_data` setting decides whether it refuses a write (docs/lint.md §Write gate and the KB's personal-data policy). Every structural check (links, index, frontmatter contract, templates, `title_h1_mismatch`…) still applies (D1195).
 
 **Body**: conventional OKF sections (`# Schema`, `# Examples`, `# Citations`) plus `# History` / `# Updates` (append-only, counters *synthesis decay*).
 
@@ -393,6 +393,7 @@ How a KB behaves lives in the KB, not in the server that mounts it (D746): five 
   lint check (`lint.md` §Artifact checks) and keeps a KB's `review-mr` from being selected in a session on
   another project or shadowed by a repository's agent of the same name;
 - `remote_path_prefixes` (D2413): absolute path prefixes of the remote hosts the KB documents; `machine_path` skips a path under one, by segment (`/srv/app` covers `/srv/app/x`, not `/srv/appX`); a home root or above (`/home/user`, `C:\Users\user`) or a bad item is reported and left out, and a client-local path under a declared prefix is not flagged;
+- `personal_data`: `warn` (default), `block` or `off`, what the KB does about an email address, an IBAN or an Italian fiscal code in a page: `warn` reports the `personal_data` finding and lets the write pass, `block` makes the write gate refuse a write that introduces one, `off` evaluates nothing (`docs/lint.md` §Write gate and the KB's personal-data policy); read from the working copy, so it takes effect at once, and another value is reported and left out;
 - `descent`: `full` (default) or `projected`, what the KB lets the readers of its descendants receive of it, in `docs/kb-inheritance.md`; read from the default branch only, like `depends_on`;
 - how changes land: `branch`, the branch Cartographer commits and pushes to, in place of the
   remote's default one (D335, D903). It is a decision of the team that owns the KB, the same

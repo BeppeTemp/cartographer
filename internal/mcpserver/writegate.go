@@ -51,10 +51,15 @@ func writeGateActive(k *kb.KB) bool { return gitx.IsRepo(k.Root) }
 
 // avoidableFindings keeps the findings a write could have avoided (D907), in
 // lint's deterministic order.
-func avoidableFindings(findings []lint.Finding) []lint.Finding {
+//
+// personal_data is the one check whose avoidability is the KB's policy, not the
+// registry's (D2789): its spec is not AvoidableAtWrite, and it
+// is kept here when the KB's personal_data setting is block.
+func avoidableFindings(k *kb.KB, findings []lint.Finding) []lint.Finding {
+	block := k.PersonalDataMode() == kb.PersonalDataBlock
 	var out []lint.Finding
 	for _, f := range lint.Order(findings) {
-		if s, ok := lint.Spec(f.Check); ok && s.AvoidableAtWrite {
+		if s, ok := lint.Spec(f.Check); ok && (s.AvoidableAtWrite || (block && f.Check == "personal_data")) {
 			out = append(out, f)
 		}
 	}
@@ -91,15 +96,23 @@ func gateIdentity(path, check, message string) gateKey {
 	if check == "open_marker" {
 		message = ""
 	}
+	// Trap: a personal_data message ends, after lint.PersonalDataDetailMark, in
+	// the count and the body lines. Lines must not enter the identity: an edit
+	// that shifts a value down would read as a new finding. The head (kind and
+	// location) is the identity and Finding.Count the multiplicity (gateCount),
+	// so editing a line is not a new finding and adding a value is.
+	if check == "personal_data" {
+		message = lint.PersonalDataHead(message)
+	}
 	return gateKey{path, check, gateMessage(message)}
 }
 
 // gateCount is the multiplicity of a finding for the gate: its Count for a
-// counted check (open_marker; escaped_newlines, whose message is constant so
+// counted check (open_marker; personal_data, keyed on kind and location, so a value added to a page that already had one is counted; escaped_newlines, whose message is constant so
 // that removing some hits from a page that already had the finding is not a new
 // one), 1 otherwise.
 func gateCount(f lint.Finding) int {
-	if (f.Check == "open_marker" || f.Check == "escaped_newlines") && f.Count > 0 {
+	if (f.Check == "open_marker" || f.Check == "escaped_newlines" || f.Check == "personal_data") && f.Count > 0 {
 		return f.Count
 	}
 	return 1
@@ -175,7 +188,7 @@ func judgeWrite(k *kb.KB, toolName string, view *callerView) *ToolResult {
 	pairUnmatchedMoves(changes, renamedFrom, func(o, n string) bool { return samePage(k, o, n) })
 	// Only what the caller may be told of decides whether the baseline is paid:
 	// a finding it cannot see must not change the latency of the call.
-	post := slices.DeleteFunc(avoidableFindings(writeLintFindings(k, written, gone, view)), func(f lint.Finding) bool { return !view.sees(f) })
+	post := slices.DeleteFunc(avoidableFindings(k, writeLintFindings(k, written, gone, view)), func(f lint.Finding) bool { return !view.sees(f) })
 	if toolName == "source_register" {
 		// A registration that worked before the gate must still work: the
 		// shape of a Source is bound when one template says so, and a journal
@@ -200,7 +213,7 @@ func judgeWrite(k *kb.KB, toolName string, view *callerView) *ToolResult {
 		fmt.Fprintf(os.Stderr, "cartographer: write_gate skipped (%s): %v\n", toolName, err)
 		return nil
 	}
-	base := avoidableFindings(writeLintFindings(k, baseIDs, nil, view))
+	base := avoidableFindings(k, writeLintFindings(k, baseIDs, nil, view))
 	if err := gateStashPop(k.Root, q.Env...); err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: write_gate: restoring the write failed (%s): %v\n", toolName, err)
 		_ = gitx.StashDrop(k.Root, q.Env...)
@@ -270,6 +283,12 @@ func judgeWrite(k *kb.KB, toolName string, view *callerView) *ToolResult {
 	advice := "Fix each one as its message and fix say, then retry; concept_batch is atomic, so a page and the link, index entry or target it needs can land in one call. A new page in a map with a curated index needs index_entry: true on its concept_write, concept_new or creating concept_batch write."
 	if toolName == "source_register" {
 		advice = sourceRegisterAdvice(introduced)
+	}
+	for _, f := range introduced {
+		if f.Check == "personal_data" {
+			advice += " For personal_data, remove the value or replace it with a placeholder; this KB's settings.yaml personal_data key (warn, block, off) decides whether it blocks."
+			break
+		}
 	}
 	if len(corrected) > 0 {
 		advice += " For escaped_newlines, resend the body with real line breaks; the corrected body follows as the next content block(s)."

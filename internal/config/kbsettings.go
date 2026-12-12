@@ -139,6 +139,9 @@ func setKBField(dst *KBSpec, part KBSpec, key string) bool {
 	case "descent":
 		// Nothing to copy: like depends_on, its effective value is the one
 		// committed on the remote's default branch, read on demand by KB.Descent.
+	case "personal_data":
+		// Nothing to copy: the lint and the write gate read it from the working
+		// copy's settings.yaml (KB.PersonalDataMode), it is not a server policy.
 	default:
 		return false
 	}

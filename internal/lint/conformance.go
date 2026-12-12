@@ -204,6 +204,9 @@ type conceptInput struct {
 	Catalog kb.TemplateCatalog
 	// History says whether the page has git history; nil when unknown.
 	History func() bool
+	// PersonalData is the KB's personal_data mode; the zero value is warn and
+	// off skips the personal_data check.
+	PersonalData kb.PersonalDataMode
 }
 
 // frontmatterFindings computes the checks that depend only on one concept's
@@ -460,6 +463,7 @@ func CheckConcept(k *kb.KB, id okf.ConceptID, content string) []Finding {
 	in := conceptInput{RelPath: okf.IDToPath(id), Body: body, FrontmatterRaw: fmRaw, Parsed: parsed, History: pageHistory(k, id)}
 	in.Registry, _ = loadRegistryLint(k)
 	in.RemotePrefixes = loadRemotePathPrefixes(k)
+	in.PersonalData = k.PersonalDataMode()
 	if parts := strings.Split(string(id), "/"); len(parts) > 1 {
 		if contract, err := k.ReadMapContract(parts[0]); err == nil {
 			in.MapName, in.Contract = parts[0], &contract

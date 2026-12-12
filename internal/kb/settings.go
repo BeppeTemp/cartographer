@@ -28,12 +28,13 @@ const SettingsFile = "settings.yaml"
 type settingKind int
 
 const (
-	kindStaleDays settingKind = iota // integer >= 1; below MinUsageStaleDays it is raised at resolution
-	kindBranch                       // a git branch name
-	kindSlug                         // artifact_prefix: a lowercase slug, at most MaxArtifactPrefix characters
-	kindRelations                    // depends_on, contains: a list of {name, remote}, checked item by item
-	kindPathList                     // remote_path_prefixes: a list of absolute paths, checked item by item
-	kindDescent                      // descent: full or projected
+	kindStaleDays    settingKind = iota // integer >= 1; below MinUsageStaleDays it is raised at resolution
+	kindBranch                          // a git branch name
+	kindSlug                            // artifact_prefix: a lowercase slug, at most MaxArtifactPrefix characters
+	kindRelations                       // depends_on, contains: a list of {name, remote}, checked item by item
+	kindPathList                        // remote_path_prefixes: a list of absolute paths, checked item by item
+	kindDescent                         // descent: full or projected
+	kindPersonalData                    // personal_data: warn, block or off
 )
 
 // MaxArtifactPrefix is the longest artifact_prefix: a skill name is at most 64
@@ -76,6 +77,10 @@ var settingsKeys = map[string]settingSpec{
 	// readers of its descendants who cannot read it. Like depends_on it is read
 	// from the remote's default branch only (KB.Descent); absent means full.
 	descentKey: {kind: kindDescent},
+	// personal_data is the KB's policy for personal data in a page (the
+	// personal_data lint check): warn (default), block or off. Read from the
+	// working copy by the lint, no tool writes settings.yaml (D746).
+	PersonalDataKey: {kind: kindPersonalData},
 }
 
 // RemotePathPrefixesKey is the settings.yaml key listing the path prefixes of
@@ -218,10 +223,11 @@ func (m SettingsMalformed) String() string {
 type Settings struct {
 	keys      []string
 	mapping   *yaml.Node
-	relations []Relation // the well-formed items of depends_on
-	contained []Relation // the well-formed items of contains
-	prefixes  []string   // the well-formed items of remote_path_prefixes
-	descent   Descent    // the descent, "" when absent or left out
+	relations []Relation       // the well-formed items of depends_on
+	contained []Relation       // the well-formed items of contains
+	prefixes  []string         // the well-formed items of remote_path_prefixes
+	descent   Descent          // the descent, "" when absent or left out
+	personal  PersonalDataMode // the personal_data mode, "" when absent or left out
 }
 
 // RemotePathPrefixes returns the well-formed items of remote_path_prefixes,
@@ -332,6 +338,17 @@ func ParseSettings(data []byte) (Settings, []SettingsMalformed, error) {
 				continue
 			}
 			out.descent = d
+			out.keys = append(out.keys, key)
+			out.mapping.Content = append(out.mapping.Content, k, v)
+			continue
+		}
+		if spec.kind == kindPersonalData {
+			m, reason := parsePersonalData(v)
+			if reason != "" {
+				bad = append(bad, SettingsMalformed{Key: key, Reason: reason})
+				continue
+			}
+			out.personal = m
 			out.keys = append(out.keys, key)
 			out.mapping.Content = append(out.mapping.Content, k, v)
 			continue
