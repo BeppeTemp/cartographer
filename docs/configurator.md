@@ -1751,6 +1751,46 @@ server, with per-name ownership in the same file (`mcpServers.<name>`/`mcp.serve
 `[mcp_servers.<name>]` marked `# cartographer:mcp:<name>:begin/end`). Details →
 `docs/sync.md` §MCP servers.
 
+### `cartographer run <kb>/<skill>/<script> [args...]`
+
+Runs a script of an approved skill of `<kb>` with the environment its `run_env` declares
+(`docs/skills-services-secrets.md` §Skills), the `${secret:}` and `${keychain:}` references resolved
+on this machine at the start, and masks those values in the script's stdout and stderr: each
+occurrence reaches the caller as `<redacted>`. It is how an agent that has a shell uses a secret
+without the value entering its transcript: it learns the names with the `secret_list` tool and calls
+`cartographer run` from its shell. `run` prints no name or value of a secret. It has no flags of its
+own: everything after the reference is the script's argument list, passed verbatim (`-h` or `--help`
+as the only argument prints the usage and exits 0; a later `--help` is the script's).
+
+- **What runs.** `<kb>` and `<skill>` are names and `<script>` is a file of the skill with the
+  execute bit, relative to the skill directory, with no `..` and no hidden segment, spelled exactly as
+  the manifest has it. Only a skill the KB itself holds runs: a skill of an ancestor KB, a bundled
+  skill, a plugin's skill (source `plugin:<name>`) and one derived from an agent do not: each is
+  refused like an unknown skill, with status 125.
+- **Approval.** The skill needs the local approval of an executable file (`cartographer approve
+  skill <skill> --kb <kb>`, D1141), judged on the bytes that run: the client writes the skill into a
+  private directory (mode 0700, under the client's own directory, never under `TMPDIR`), hashes
+  exactly those files and asks the stored approval about that hash. A changed skill needs a new
+  approval. `{{repo:...}}` and `{{path:...}}` in the script are not expanded: the copy that runs is the
+  approved bytes. The directory is `<home>/.cartographer/run/run-<random>`, `<home>` being the home directory of the account from the user database, never the caller's `$HOME` (the directory is the script's working directory, so one under a tree the caller chose would steer a relative `.curlrc` or `.netrc`) and is removed on every exit path; a crash or a `SIGKILL` can leave one behind, holding the approved bytes of the skill and no secret value (nothing resolved is ever written), and it can be deleted by hand.
+- **Environment.** The script gets `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_*`, `TERM`, `TZ`,
+  `TMPDIR` of the caller (except `HOME`, `USER` and `LOGNAME`, which are the account's own from the user database, so a `HOME` the caller sets is ignored; no lookup, no run), a fixed `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`) unless `run_env` sets one,
+  and the `run_env` entries; nothing else of the caller's environment, never `BASH_ENV`, `ENV`,
+  `LD_*`, `DYLD_*` or the Cartographer token variable. The working directory is the private skill
+  directory. Arguments and standard input are the caller's and are not part of the approval. The
+  child has no controlling terminal and runs in its own session: a signal sent to `run` is
+  forwarded to the script's process group.
+- **Exit status.** The script's own; `125` a refusal, with a `cartographer run:` line on stderr and
+  nothing started (unapproved or changed skill, bad reference, a secret target that moved since the
+  approval, a resolved value shorter than 6 bytes, Windows); `126` the script cannot be started;
+  `127` it or its interpreter is missing; `128+n` it was killed by signal `n`. A held-back tail of
+  the output is dropped on a signal.
+- **Not supported on Windows**: a POSIX shebang script and the execute bit have no equivalent there;
+  `run` exits 125 with a line that says so.
+
+The threat model, what the masking does and does not catch, and why this is not a sandbox are in
+`docs/skills-services-secrets.md` §`cartographer run`.
+
 ## `.cartographer.yaml`
 
 ### Approval of MCP descriptors, hooks and executable files

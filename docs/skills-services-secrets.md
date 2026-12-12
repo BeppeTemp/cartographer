@@ -11,7 +11,7 @@ and binary-bundled skills through `skill_list`. `skill_install` copies a
 bundled skill into the KB.
 
 The bundled catalog (`internal/skillbundle/bundled/`) is `cartographer-ops`, `cartographer-docs`, `cartographer-kb-create`,
-`cartographer-kb-answer`, `cartographer-kb-import`, `cartographer-kb-conflict-resolve`, `cartographer-kb-correct`, `cartographer-kb-doctor`, `cartographer-kb-ingest`, `cartographer-kb-ingest-plan`, `cartographer-kb-source-author`, `cartographer-feedback`, `cartographer-plugins` and `cartographer-cli`. `cartographer-feedback` (1.1, D1925) drafts a bug or idea report on request and files nothing, or after a one-line offer at the moments the managed block names (a tool fails unexpectedly, behaviour contradicts the docs, a limit was worked around, the user complains), once per problem and per session; with a shell it pipes the draft to `cartographer feedback` (a single-quoted heredoc whose first line is `# <title>`, never the body or the title on the command line), which removes every real name, and exit 3 (the operator switched feedback off) stops it; the model pass and the user's approval stay last, and without a shell it replaces the names by hand and builds a prefilled GitHub URL (title-only with the body to paste above 6000 characters). It needs no GitHub CLI, token or network. It files nothing and holds no credentials. `cartographer-plugins` teaches an agent the plugin flow (install, show the preview, **stop** for the user to approve, update, author): it never passes the consent flags on its own, a test pins that, and like the other command-driven skills it is not served as a `kb_guide` procedure. `cartographer-cli` teaches an agent with a shell and no MCP to use the KB through `cartographer call`; it is projected client-side only to a provider that reaches Cartographer that way (none built in, `sync.md`). The server's `feedback.destination` setting (`github`, `off` or an internal-tracker URL template, `deployment.md`) decides whether the served instructions name when to offer it and where the report goes. `cartographer-docs` (D2053) sends every question about how Cartographer works to `cartographer docs`, the documentation of the installed version, queried with content words and cited by concept id; the managed block carries one line routing such questions to it. `cartographer-ops` (2.0) keeps the mental model, the first-time setup, the diagnosis playbook (with the agent rules for a failed push), Upgrade, Update notices and Never do, and points to the docs for commands, keys and errors; it has no `references/`. Like `cartographer-ops`, `cartographer-docs` runs a command and is not served as a `kb_guide` procedure. `cartographer-kb-doctor` (D290) aligns a
+`cartographer-kb-answer`, `cartographer-kb-import`, `cartographer-kb-conflict-resolve`, `cartographer-kb-correct`, `cartographer-kb-doctor`, `cartographer-kb-ingest`, `cartographer-kb-ingest-plan`, `cartographer-kb-source-author`, `cartographer-feedback`, `cartographer-plugins` and `cartographer-cli`. `cartographer-feedback` (1.1, D1925) drafts a bug or idea report on request and files nothing, or after a one-line offer at the moments the managed block names (a tool fails unexpectedly, behaviour contradicts the docs, a limit was worked around, the user complains), once per problem and per session; with a shell it pipes the draft to `cartographer feedback` (a single-quoted heredoc whose first line is `# <title>`, never the body or the title on the command line), which removes every real name, and exit 3 (the operator switched feedback off) stops it; the model pass and the user's approval stay last, and without a shell it replaces the names by hand and builds a prefilled GitHub URL (title-only with the body to paste above 6000 characters). It needs no GitHub CLI, token or network. It files nothing and holds no credentials. `cartographer-plugins` teaches an agent the plugin flow (install, show the preview, **stop** for the user to approve, update, author): it never passes the consent flags on its own, a test pins that, and like the other command-driven skills it is not served as a `kb_guide` procedure. `cartographer-cli` teaches an agent with a shell and no MCP to use the KB through `cartographer call`, and to run an approved skill script that needs a secret through `cartographer run` (§`cartographer run` below); it is projected client-side only to a provider that reaches Cartographer that way (none built in, `sync.md`). The server's `feedback.destination` setting (`github`, `off` or an internal-tracker URL template, `deployment.md`) decides whether the served instructions name when to offer it and where the report goes. `cartographer-docs` (D2053) sends every question about how Cartographer works to `cartographer docs`, the documentation of the installed version, queried with content words and cited by concept id; the managed block carries one line routing such questions to it. `cartographer-ops` (2.0) keeps the mental model, the first-time setup, the diagnosis playbook (with the agent rules for a failed push), Upgrade, Update notices and Never do, and points to the docs for commands, keys and errors; it has no `references/`. Like `cartographer-ops`, `cartographer-docs` runs a command and is not served as a `kb_guide` procedure. `cartographer-kb-doctor` (D290) aligns a
 drifted KB in budgeted sessions; it ships one read-only POSIX shell script under `scripts/`
 (`section_freq.sh`) that answers an aggregate question from a local clone, guarded by
 `internal/skillbundle/scripts_test.go`. `cartographer-kb-ingest` (D279) ingests **one** primary
@@ -243,6 +243,60 @@ A descriptor has three reference forms in `env` and `headers` values: `${VAR}` (
 Like a `${secret:...}`, a keychain reference makes the descriptor launcher-only: `sync` writes `cartographer mcp exec <kb>/<slug>` and the reference never reaches a client file. `cartographer approve mcp` prints a `keychain: <service>/<account>, ...` line and `launcher: yes`. The reference is literal text of the descriptor, so the approval's content hash binds the service and the account (editing either asks again) and nothing else is bound: approving a keychain-only descriptor makes no server call, unlike a `${secret:}`, whose target lives in a concept the server holds. A client older than this form skips a descriptor whose value is only the reference, and writes a mixed value such as `${HOME}/${keychain:a/b}` with the reference as literal text.
 
 The launcher reads the value on this machine only, at each start, with the system tool by absolute path: `/usr/bin/security` on macOS, `secret-tool` on Linux (found in `/usr/bin`, `/usr/local/bin` or `/bin` only, never through `PATH`). Windows is not supported yet (no built-in tool prints a stored credential): a Windows launch fails with a message that says so, and the approval is not refused. Nothing writes the keychain; store the item once yourself, `security add-generic-password -s <service> -a <account> -w` on macOS or `secret-tool store --label=<label> service <service> account <account>` on Linux (which needs an unlocked keyring on a D-Bus session). The reader runs with a minimal environment and never the Cartographer token; its stderr is never echoed and a failure is a fixed sentence naming `service/account`. Limits: any process of the same user can read the item, the agent's shell included, so the reference keeps the value out of the KB, the server and the client files, not from a local agent; a value `security` prints as hex (non-ASCII or control bytes) reaches the server as hex. Why: [D2771](decisions/D2771-personal-secret.md).
+
+### `cartographer run`: keeping secret values out of the transcript, not a sandbox
+
+**Threat model.** An agent that can run shell commands should be able to use a credential without the
+credential entering its transcript, its logs or the model provider's context. `cartographer run`
+keeps a secret value out of that text: the value is resolved on this machine, handed to a script the
+user approved and masked in whatever the script prints. It is **not a sandbox**: the script is the
+user's own approved code and can do anything the user can, including writing the value to a file or
+sending it over the network, and a process of the same user can read the keychain or the child's
+environment. What it defends is the transcript, against an agent that never sees the value, not a
+script that exfiltrates it.
+
+**How an agent uses it.** The agent lists what a KB declares with the `secret_list` tool (names and
+targets, never values), picks the skill that cites them and calls `cartographer run <kb>/<skill>/<script>
+[args...]` from its shell (`docs/configurator.md` §`cartographer run`). The skill declares the
+variables in `run_env` (above); the secrets named there are read at each start, never cached, and the
+approval binds where each reference points (D2491): the targets are checked before any value is read,
+and again on the read that reveals it, and a value fetched for a target that moved is discarded
+unprinted.
+
+**What is authorized.** The declared command is a file of a skill with the execute bit, so it is
+gated like any executable file a KB ships (D1141). The authorization is judged on the bytes that run:
+the client writes the skill into a private directory, hashes those files and asks the stored approval
+about that hash, so a manifest that carries the approved hash but other bytes is refused. Arguments
+and standard input are the caller's and are **not** approved: a script that passes its arguments to a
+shell or an interpreter lets the caller run what it likes with the approved secrets, so an approved
+script must treat them as untrusted input.
+
+**Masking.** Standard output and standard error each go through a writer that replaces every
+occurrence of a resolved value with `<redacted>`, whatever the sizes of the writes that carry it,
+including a value delivered a byte at a time. A value is masked whole, and also without its trailing
+`\r` and `\n` (so `echo "$TOKEN"` is caught); each line of a multi-line value of 8 bytes or more is
+masked on its own too. The writer emits at once everything that cannot be the start of a value and
+holds back only a tail that is a proper prefix of one; the held tail is passed through the replacement
+when the stream ends normally and dropped when the script is killed or `run` is signalled, and it is
+never flushed by a timer, since a timed flush would print a prefix of a secret. The limits are
+exact-value ones: a transformed value (base64, URL-encoded, a substring, a hash, a character per
+line), a value split between standard output and standard error, a value written to a file or sent over
+the network and one printed by a process that outlives `run` are not caught. A resolved value shorter
+than 6 bytes refuses the run: masking it would hit ordinary text, and the substitution would tell a
+reader what it is.
+
+**Identity.** `HOME`, `USER` and `LOGNAME` of the script come from the user database of the account `run`
+runs as, never from the caller's environment: the caller is the agent, and a `HOME` it chose would let an
+approved tool (curl, git, npm) read a `.curlrc`, a `.gitconfig` credential helper or a `.netrc` the agent wrote
+and print the secret into a file the mask never sees. When the account cannot be looked up, the run is refused
+with status 125; the caller's `HOME` is not a fallback. `LANG`, `LC_*`, `TERM`, `TZ` and `TMPDIR` are still the
+caller's. The private directory the script starts in is under that same account home, not the caller's `$HOME`. A `${HOME}` inside a `run_env` template still expands from the caller's environment: the user approved that template.
+
+**Process.** The script has no controlling terminal and runs in its own session; a signal to `run` goes
+to the script's process group and the exit status is 128 plus the signal. A background process that
+inherited the output pipes does not hold `run` open: the pipes are cut two seconds after the script
+exits. The allow-listed environment, the exit codes (`125` a refusal, `126`, `127`, `128+n`) and the
+refusal of Windows are in `docs/configurator.md` §`cartographer run`.
 
 ### What `rw` means for secrets
 

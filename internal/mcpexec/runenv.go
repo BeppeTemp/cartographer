@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/user"
 	"regexp"
 	"strings"
 
@@ -54,10 +55,24 @@ const MinSecretLen = 6
 // runDefaultPath is the PATH of a script that does not set one.
 const runDefaultPath = "/usr/bin:/bin:/usr/sbin:/sbin"
 
-// runAllowedEnv are the variables taken from the caller, by explicit list;
+// runAllowedEnv are the variables taken from the caller, by explicit list
+// (HOME, USER and LOGNAME are on it only to be dropped: runIdentity sets them);
 // LC_* is the one prefix. Everything else the caller's shell holds (a
 // BASH_ENV, an LD_PRELOAD, the token variable) stays behind.
 var runAllowedEnv = []string{"HOME", "USER", "LOGNAME", "LANG", "TERM", "TZ", "TMPDIR"}
+
+// runIdentity is the home directory and login name of the user the process
+// runs as, from the user database and never from the caller's environment:
+// the caller is the agent, and a HOME it chose would make an approved tool
+// read its configuration (a .curlrc, a .gitconfig credential helper, a .netrc)
+// from a directory the agent wrote. A variable of a test.
+var runIdentity = func() (home, name string, err error) {
+	u, err := user.Current()
+	if err != nil {
+		return "", "", err
+	}
+	return u.HomeDir, u.Username, nil
+}
 
 var runEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -68,6 +83,11 @@ func runForbiddenName(name, tokenEnv string) bool {
 	return name == "BASH_ENV" || name == "ENV" ||
 		strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "DYLD_") ||
 		(tokenEnv != "" && sameEnvKey(name, tokenEnv))
+}
+
+// runIdentityName is a variable runIdentity decides, never the caller.
+func runIdentityName(name string) bool {
+	return sameEnvKey(name, "HOME") || sameEnvKey(name, "USER") || sameEnvKey(name, "LOGNAME")
 }
 
 func runAllowedName(name string) bool {
@@ -123,6 +143,10 @@ func ResolveEnv(ctx context.Context, d Deps, kb, approvalName string, entries []
 		}
 		seen[e.Name] = true
 	}
+	home, login, err := runIdentity()
+	if err != nil || home == "" || login == "" {
+		return nil, errors.New("run: cannot tell the home directory and the user name of this account from the user database, and the caller's HOME is not used instead")
+	}
 	var refs []contract.SecretRef
 	have := map[string]bool{}
 	keychain := false
@@ -169,7 +193,10 @@ func ResolveEnv(ctx context.Context, d Deps, kb, approvalName string, entries []
 		}
 		// Three: a value too short to mask is refused by its variable's name.
 		for _, s := range res.secrets[before:] {
-			if len(s) < MinSecretLen {
+			// The writer also masks the value without its trailing CR and LF:
+			// that form is what must clear the minimum, or "ab\n\n\n\n" would
+			// mask a 2-byte string.
+			if len(s) < MinSecretLen || len(strings.TrimRight(s, "\r\n")) < MinSecretLen {
 				return nil, fmt.Errorf("run_env[%s]: a resolved value is shorter than %d bytes and cannot be masked in the output", e.Name, MinSecretLen)
 			}
 		}
@@ -193,11 +220,14 @@ func ResolveEnv(ctx context.Context, d Deps, kb, approvalName string, entries []
 	}
 	for _, e := range d.Environ() {
 		k, v, _ := strings.Cut(e, "=")
-		if runAllowedName(k) && !runForbiddenName(k, tokenEnv) {
+		if runAllowedName(k) && !runIdentityName(k) && !runForbiddenName(k, tokenEnv) {
 			set(k, v)
 		}
 	}
 	set("PATH", runDefaultPath)
+	set("HOME", home)
+	set("USER", login)
+	set("LOGNAME", login)
 	for i, e := range entries {
 		set(e.Name, resolved[i])
 	}

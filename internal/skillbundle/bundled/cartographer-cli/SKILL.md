@@ -1,7 +1,7 @@
 ---
 name: cartographer-cli
 description: Use the Cartographer Knowledge Base from a shell, only when its tools are not available as MCP tools in this session. Calls any tool with `cartographer call`.
-version: "1.1"
+version: "1.2"
 ---
 # Cartographer through the command line
 
@@ -111,3 +111,19 @@ cartographer call --provider <name> concept_list kb=kb-a scope=infra
   is `open`, `in-progress` or `blocked` (with `waiting_on` and `review_after`); finished is `done`.
   When you start an `open` item, set `in-progress` in the same write that records the first progress.
 - Every write is a git commit.
+
+## 8. A script that needs a secret
+
+Never ask for a secret value and never put one on a command line. When a task needs a credential,
+list what the KB declares with `cartographer call --provider <name> secret_list` (names and targets,
+never values), then run the approved skill script that cites it:
+
+```
+cartographer run <kb>/<skill>/<script> [args...]
+```
+
+The values reach the script, not you: `cartographer run` masks them in the output as `<redacted>`.
+Arguments after the script are the script's own. Exit `125` is a refusal (the skill is not approved
+or changed: tell the user to run the `cartographer approve skill` command it prints), `126` and
+`127` a script that cannot start, `128+n` a script killed by a signal; anything else is the
+script's own status. It is not available on Windows.

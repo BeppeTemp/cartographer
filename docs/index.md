@@ -100,6 +100,7 @@ page that was not touched; the table and the file change together, and a test
 | New or changed lint check | `internal/lint/registry.go` (the one spec), then regenerate the `lint.md` §Check catalogue (`CONTRIBUTING.md` §Adding a lint check) |
 | Change to concurrency / git-sync logic | `concurrency.md` |
 | New skill, service or secret handling | `skills-services-secrets.md` |
+| `cartographer run`, a skill's `run_env`, `requires` `env:`/`os:` or the masking of a secret in a script's output (`internal/mcpexec/run*.go`, `mask.go`) | `skills-services-secrets.md` §Skills and §`cartographer run`; `configurator.md` §`cartographer run`; `sync.md` §Agents and hooks (`requires`); the bundled `cartographer-cli` skill |
 | Client provisioning/sync logic | `sync.md` |
 | Plugin manifest, contribution points or store (`internal/plugin`, `internal/plugin/core`) | `plugins.md` |
 | A plugin calling a dependency's exports: `export`, `plugins.call` (`internal/plugin/starcore`, `cmd/cartographer/pluginexports.go`) | `plugins-exports.md` |
