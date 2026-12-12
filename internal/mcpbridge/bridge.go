@@ -27,6 +27,10 @@ const (
 	// readonlyHeader mirrors mcpserver.ReadonlyHeader (#1409): the names of the
 	// request's readonly= the server applied; present even when empty.
 	readonlyHeader = "Cartographer-Readonly"
+	// isolatedHeader mirrors mcpserver.IsolatedHeader (D2769): the
+	// server sets it to "1" on every response of a session that asked for
+	// isolated=1; an older server never does.
+	isolatedHeader = "Cartographer-Isolated"
 	// provisionedParam and provisionedValue mirror mcpserver.ProvisionedParam
 	// and mcpserver.ProvisionedValue (D1097): a bridge runs under a client that
 	// has the managed instructions block, so it never needs the server's guide.
@@ -88,6 +92,9 @@ type Bridge struct {
 	// readonlyConfirmed is set once a response to a request that carried
 	// readonly= had Cartographer-Readonly (#1409), in any value.
 	readonlyConfirmed bool
+	// isolatedConfirmed is set once a response to a request that carried
+	// isolated=1 had Cartographer-Isolated: 1.
+	isolatedConfirmed bool
 	protocol          string
 	sessionID         string
 
@@ -432,10 +439,18 @@ func (b *Bridge) awaitingAccess(scope Scope) bool {
 // with access=read).
 func needsReadonlyCheck(scope Scope) bool { return !scope.ReadOnly && len(scope.ReadOnlyKBs) > 0 }
 
+// needsIsolatedCheck is true for a scope that sends isolated=1: an older server
+// ignores it and would name every KB the token reads, so the session waits for
+// the server's confirmation like a read-only one (fail closed).
+func needsIsolatedCheck(scope Scope) bool { return scope.asksIsolation() }
+
 // confirmedLocked reports whether the server has confirmed every mode scope
 // asks for. b.mu must be held.
 func (b *Bridge) confirmedLocked(scope Scope) bool {
 	if scope.ReadOnly && !b.accessConfirmed {
+		return false
+	}
+	if needsIsolatedCheck(scope) && !b.isolatedConfirmed {
 		return false
 	}
 	return !needsReadonlyCheck(scope) || b.readonlyConfirmed
@@ -582,11 +597,27 @@ var errServerTooOld = errors.New("the Cartographer server must be upgraded to se
 var errServerTooOldKBs = errors.New("this server cannot honour knowledge_bases access: read; upgrade it " +
 	"(until then the session serves no KB rather than writing to one set read-only)")
 
+// errServerTooOldIsolated is the same failure for an isolated folder: an older
+// server ignores isolated=1 and would name KBs the folder must not see.
+var errServerTooOldIsolated = errors.New("this server cannot isolate a session; upgrade it " +
+	"(until then the session serves no KB rather than one that names KBs outside the folder's own)")
+
 func serverTooOldScope(s Scope) Scope {
+	if needsIsolatedCheck(s) {
+		return Scope{Source: s.Source, Err: errServerTooOldIsolated}
+	}
 	if needsReadonlyCheck(s) {
 		return Scope{Source: s.Source, Err: errServerTooOldKBs}
 	}
 	return Scope{Source: s.Source, ReadOnly: true, Err: errServerTooOld}
+}
+
+// isolatedUnconfirmed is true for a scope that asks for isolation while no
+// response has confirmed it yet.
+func (b *Bridge) isolatedUnconfirmed(scope Scope) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return needsIsolatedCheck(scope) && !b.isolatedConfirmed
 }
 
 func (b *Bridge) isServerTooOld() bool {
@@ -614,6 +645,15 @@ func (b *Bridge) checkAccess(scope Scope, resp *http.Response) bool {
 		}
 		b.accessConfirmed = true
 	}
+	if needsIsolatedCheck(scope) && !b.isolatedConfirmed {
+		if resp.Header.Get(isolatedHeader) != "1" {
+			b.serverTooOld = true
+			b.mu.Unlock()
+			b.logf("%s", errServerTooOldIsolated)
+			return false
+		}
+		b.isolatedConfirmed = true
+	}
 	if needsReadonlyCheck(scope) && !b.readonlyConfirmed {
 		// Present even when empty: an older server never sets it.
 		if _, ok := resp.Header[http.CanonicalHeaderKey(readonlyHeader)]; !ok {
@@ -629,7 +669,7 @@ func (b *Bridge) checkAccess(scope Scope, resp *http.Response) bool {
 }
 
 func noKBInstructions(scope Scope) string {
-	if errors.Is(scope.Err, errServerTooOld) || errors.Is(scope.Err, errServerTooOldKBs) {
+	if errors.Is(scope.Err, errServerTooOld) || errors.Is(scope.Err, errServerTooOldKBs) || errors.Is(scope.Err, errServerTooOldIsolated) {
 		return "Cartographer serves no KB in this session: " + scope.Err.Error() + "."
 	}
 	if scope.Err != nil {
@@ -790,6 +830,11 @@ func (b *Bridge) forward(ctx context.Context, scope Scope, raw []byte, m message
 	case resp.StatusCode == http.StatusUnauthorized:
 		c := client.New(reqURL, b.Token).WithInsecureHTTP(b.Cfg.InsecureHTTPAllowed()).WithTokenEnv(b.Cfg.TokenEnv())
 		b.writeError(m.ID, -32000, reqURL+" rejected the request: "+c.UnauthorizedError().Error())
+	case resp.StatusCode >= 300 && b.isolatedUnconfirmed(scope):
+		// An older server ignores isolated=1 and its error text can name KBs
+		// outside the folder (a 400 listing everything the token mounts): until
+		// a response confirmed isolation, no error body is relayed.
+		b.writeError(m.ID, -32000, fmt.Sprintf("%s returned HTTP %d", reqURL, resp.StatusCode))
 	case resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNoContent:
 		// A notification or a client response: nothing to relay.
 	case strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"):

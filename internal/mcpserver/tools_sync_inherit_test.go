@@ -316,3 +316,49 @@ func TestSyncPullChainUnavailableOnTheServer(t *testing.T) {
 		t.Fatalf("artifacts must still be served")
 	}
 }
+
+// An isolated reader of a descendant gets no ancestor outside its set from
+// sync_pull, projected ones included, and sync_check's revision hashes none.
+func TestSyncPullIsolatedDropsAncestorsOutsideTheSet(t *testing.T) {
+	t.Parallel()
+	f := projectedFixture(t)
+	isolated := func(set ...string) context.Context {
+		return withRoutedSet(withIsolated(readsOnly("kb-self", "kb-b")), set)
+	}
+	check := func(ctx context.Context) string {
+		text, isErr := callJSON(t, f.srv["kb-self"], ctx, "sync_check", `{}`)
+		if isErr {
+			t.Fatalf("sync_check: %s", text)
+		}
+		var c struct {
+			Revision string `json:"revision"`
+		}
+		if err := json.Unmarshal([]byte(text), &c); err != nil {
+			t.Fatal(err)
+		}
+		return c.Revision
+	}
+	// Without isolated the projected kb-a is in the chain (the test has teeth).
+	if _, text := f.pull(t, readsOnly("kb-self", "kb-b"), "kb-self"); !strings.Contains(text, `"kb-a"`) {
+		t.Fatalf("the open pull lost its projected ancestor: %s", text)
+	}
+	ctx := isolated("kb-self")
+	p, text := f.pull(t, ctx, "kb-self")
+	if len(p.Inheritance.Ancestors) != 0 || strings.Contains(text, "kb-a") || strings.Contains(text, "kb-b") {
+		t.Fatalf("an isolated pull names an ancestor outside its set: %s", text)
+	}
+	rev0 := check(ctx)
+	if p.Revision != rev0 {
+		t.Fatalf("pull %s and check %s disagree", p.Revision, rev0)
+	}
+	// What an out-of-set projection hands down moves nothing.
+	commitFile(t, f.byName["kb-a"], "skills/shared/SKILL.md", markedSkill+"A new line.\n")
+	if rev1 := check(ctx); rev1 != rev0 {
+		t.Fatalf("an out-of-set projected skill moved the isolated revision")
+	}
+	// kb-b in the set stays, and its parent kb-a is not named.
+	p2, text2 := f.pull(t, isolated("kb-self", "kb-b"), "kb-self")
+	if len(p2.Inheritance.Ancestors) != 1 || p2.Inheritance.Ancestors[0].Name != "kb-b" || strings.Contains(text2, "kb-a") {
+		t.Fatalf("an isolated pull with kb-b in its set: %s", text2)
+	}
+}

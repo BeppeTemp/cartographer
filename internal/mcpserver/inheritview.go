@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"slices"
 
 	"github.com/BeppeTemp/cartographer/internal/kb"
 )
@@ -19,11 +20,35 @@ func chainFor(ctx context.Context, k *kb.KB) (kb.Chain, error) {
 		// no ancestors.
 		return kb.Chain{Self: k.MountName(), Ancestors: []kb.ChainEntry{}}, nil
 	}
-	return kb.AncestorChain(kb.ChainEnv{
+	chain, err := kb.AncestorChain(kb.ChainEnv{
 		Mounts:   k.Mounts(),
 		Readable: func(n string) bool { return kbRosterVisible(ctx, n) },
 		Whole:    wholeIn(ctx, k),
 	}, k)
+	if err != nil {
+		return chain, err
+	}
+	return isolatedChain(ctx, chain), nil
+}
+
+// isolatedChain drops from chain the entries outside an isolated session's set,
+// projected ones included (AncestorChain adds a projecting ancestor whether or
+// not the caller reads it, and a projected entry would name its KB). Every
+// caller of chainFor, sync_pull and sync_check's revision among them, is
+// covered here. A request that is not isolated gets chain as it is.
+func isolatedChain(ctx context.Context, chain kb.Chain) kb.Chain {
+	if !isIsolated(ctx) {
+		return chain
+	}
+	out := kb.Chain{Self: chain.Self, Ancestors: make([]kb.ChainEntry, 0, len(chain.Ancestors))}
+	for _, e := range chain.Ancestors {
+		if isolatedOutside(ctx, e.Name) {
+			continue
+		}
+		e.Parents = slices.DeleteFunc(slices.Clone(e.Parents), func(n string) bool { return isolatedOutside(ctx, n) })
+		out.Ancestors = append(out.Ancestors, e)
+	}
+	return out
 }
 
 // adminChainFor is the chain with no caller: every KB is readable. It is for

@@ -103,6 +103,10 @@ type syncProjection struct {
 	// OverrideKBs are the trade and transversal KBs the binding excludes: the
 	// names of the folder's override line (folderOverride).
 	OverrideKBs []string
+	// Isolated marks the projection of an isolated binding: it has no trade
+	// KB, no projected ancestor skill, and its override line names its own
+	// KBs (folderOverride).
+	Isolated bool
 }
 
 // heldCarried are the KBs of held that this projection carries: its own KBs,
@@ -169,6 +173,14 @@ func withholdLocalPaths(p syncProjection) bool {
 // tracks must not carry (area rule): it is left out there. A derived binding
 // has no exclude.
 func folderOverride(p syncProjection) string {
+	if p.Isolated {
+		// Its own KBs, which a tracked file may carry; a derived binding is
+		// never isolated.
+		if p.Derived || p.Unreadable != "" {
+			return ""
+		}
+		return isolatedOverrideLine(p.ownKBs())
+	}
 	if len(p.OverrideKBs) == 0 || p.Derived || p.Unreadable != "" || withholdLocalPaths(p) {
 		return ""
 	}
@@ -270,6 +282,7 @@ func projectionsFor(cfg *clientconfig.Config, provider, clientBaseDir string) ([
 
 			DeclaredTradeKBs: cfg.DeclaredTradeKBsFor(provider, &w),
 			OverrideKBs:      cfg.ExcludedTradeOrTransversal(provider, w),
+			Isolated:         w.Isolated,
 		}
 		if unreadable != "" {
 			// Nothing in it can be read: no git, no worktree listing. Its
@@ -489,6 +502,11 @@ func (cs candidateSet) forProjectionAll(cfg *clientconfig.Config, p syncProjecti
 	}
 	out = append(out, cs.tradeFor(p)...)
 	out = dropKBArtifacts(cfg, out)
+	if p.Isolated {
+		// An isolated folder holds its own KBs only: no ancestor skill the
+		// token cannot read is projected into it.
+		return out
+	}
 	return append(out, cs.projectedFor(cfg, p.KBs)...)
 }
 
@@ -529,6 +547,7 @@ const workspaceUsage = `usage: cartographer workspace bind <provider> <path> --k
        cartographer workspace bind <provider> <path> --kb <name>[,<name>...] --worktrees
        cartographer workspace bind <provider> <path> --kb <name>[,<name>...] --no-lineage | --exclude <name>[,<name>...]
        cartographer workspace bind <provider> <path> --kb <name>[,<name>...] --subtree    (also reads, read-only, the KBs they contain)
+       cartographer workspace bind <provider> <path> --kb <name>[,<name>...] --isolated   (only those KBs: no lineage, subtree, trade or transversal KB; the session names no other)
        cartographer workspace unbind <provider> <path>
        cartographer workspace unbind <provider> --all
        cartographer workspace list [provider]
@@ -574,7 +593,7 @@ func cmdWorkspaceBind(args []string) int {
 	var provider, path string
 	var kbs []string
 	var exclude []string
-	noKB, trust, worktrees, noLineage, subtree := false, false, false, false, false
+	noKB, trust, worktrees, noLineage, subtree, isolated := false, false, false, false, false, false
 	positional := make([]string, 0, 2)
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -588,6 +607,8 @@ func cmdWorkspaceBind(args []string) int {
 			noLineage = true
 		case args[i] == "--subtree":
 			subtree = true
+		case args[i] == "--isolated":
+			isolated = true
 		case args[i] == "--exclude" && i+1 < len(args):
 			i++
 			exclude = append(exclude, splitCommaList([]string{args[i]})...)
@@ -632,6 +653,12 @@ func cmdWorkspaceBind(args []string) int {
 	if code := checkWorkspaceBindFlags(kbs, exclude, noKB, noLineage); code != 0 {
 		return code
 	}
+	if isolated {
+		if msg := checkIsolatedFlags(noKB, noLineage, subtree, exclude); msg != "" {
+			fmt.Fprintln(os.Stderr, "Error: "+msg)
+			return 2
+		}
+	}
 	if subtree && noKB {
 		fmt.Fprintln(os.Stderr, "Error: --subtree needs --kb: --no-kb has no KB whose contained KBs there is to read")
 		return 2
@@ -660,6 +687,10 @@ func cmdWorkspaceBind(args []string) int {
 		fmt.Fprintf(os.Stderr, "Error: --trust only applies to the codex provider, not %s\n", provider)
 		return 2
 	}
+	if gap := isolationBridgeGap(cfg, provider, cfg.ServerRoutedPath); isolated && gap != "" {
+		fmt.Fprintf(os.Stderr, "Error: --isolated is enforced by the bridge, and %s does not use it: %s\n", provider, gap)
+		return 2
+	}
 	if cfg.Clients[provider].Access != "" {
 		fmt.Fprintf(os.Stderr, "Error: %s has the read-only profile (providers.%s.access with providers.%s.tools), which the workspace bridge does not carry: remove both keys from .cartographer.yaml to bind workspaces, or keep the profile and skip the binding.\n", provider, provider, provider)
 		return 2
@@ -675,7 +706,7 @@ func cmdWorkspaceBind(args []string) int {
 			fmt.Fprintf(os.Stderr, "warning: the server does not list its KBs; could not check that it mounts %s\n", strings.Join(named, ", "))
 		}
 	}
-	if err := cfg.BindWorkspaceWith(provider, path, kbs, clientconfig.BindOptions{Worktrees: worktrees, NoLineage: noLineage, Exclude: exclude, Subtree: subtree}); err != nil {
+	if err := cfg.BindWorkspaceWith(provider, path, kbs, clientconfig.BindOptions{Worktrees: worktrees, NoLineage: noLineage, Exclude: exclude, Subtree: subtree, Isolated: isolated}); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
 	}
@@ -707,12 +738,15 @@ func cmdWorkspaceBind(args []string) int {
 		if subtree {
 			fmt.Println(subtreeBindLine(cfg, provider, canonical))
 		}
+		if isolated {
+			fmt.Println(isolatedBindLine(kbs))
+		}
 		for _, w := range cfg.WorkspaceBindings(provider) {
 			if note := lineageInstructionsNote(provider, w); w.Path == canonical && note != "" {
 				fmt.Println(note)
 			}
 		}
-		if !noLineage && !lineageKnown(cfg, kbs) {
+		if !noLineage && !isolated && !lineageKnown(cfg, kbs) {
 			fmt.Println("lineage is computed by sync")
 		}
 	}
@@ -824,6 +858,10 @@ func bindCommand(provider, path string, w clientconfig.WorkspaceBinding) string 
 		return cmd
 	}
 	cmd += " --kb " + strings.Join(own, ",")
+	if w.Isolated {
+		// It implies every other option; a rebind without it would drop it.
+		return cmd + " --isolated"
+	}
 	if w.NoLineage {
 		cmd += " --no-lineage"
 	}
@@ -1101,6 +1139,9 @@ func cmdWorkspaceList(args []string) int {
 			if w.Subtree {
 				kbs += "  [subtree]"
 			}
+			if w.Isolated {
+				kbs += "  [isolated]"
+			}
 			if w.Worktrees {
 				kbs += "  [worktrees]"
 			}
@@ -1204,6 +1245,12 @@ func renderWorkspaceResolve(cfg *clientconfig.Config, path string, providers []s
 				fmt.Fprintf(&sb, "  bound by %s  ->  %s\n", scope.Binding.Path, kbs)
 			}
 			sb.WriteString(resolveLineageLine(p, *scope.Binding))
+			if scope.Binding.Isolated {
+				sb.WriteString("  isolated: this folder gets its own KBs only (no lineage, subtree, trade or transversal KB); `workspace bind` without --isolated turns it off\n")
+				if gap := isolationBridgeGap(cfg, p, cfg.ServerRoutedPath); gap != "" {
+					fmt.Fprintf(&sb, "  isolation not enforced: %s does not use the bridge (%s)\n", p, gap)
+				}
+			}
 		case scope.All:
 			fmt.Fprintf(&sb, "  unbound: the provider's default set (every KB)\n")
 		default:
@@ -1963,7 +2010,10 @@ func workspaceStatuses(cfg *clientconfig.Config, provider, clientBaseDir string)
 	out := make([]workspaceStatus, 0, len(bindings))
 	for _, w := range bindings {
 		st := workspaceStatus{Path: w.Path, KBs: w.KBs, State: "ok", Derived: w.Derived, Source: sourcesLabel(w), Bind: bindCommand(provider, w.Path, w), Lineage: w.Lineage, Subtree: subtreeStatus(cfg, w)}
-		if !w.NoLineage {
+		if gap := isolationBridgeGap(cfg, provider, cfg.ServerRoutedPath); w.Isolated && gap != "" {
+			st.IsolationNotEnforced = fmt.Sprintf("isolation not enforced: %s does not use the bridge (%s)", provider, gap)
+		}
+		if w.FollowsLineage() {
 			st.LineageUnresolved = storedUnresolved(cfg, w.OwnKBs())
 		}
 		if info, err := os.Stat(w.Path); err != nil || !info.IsDir() {
@@ -2071,6 +2121,9 @@ func printWorkspaceLines(ws []workspaceStatus) {
 		}
 		printLineageLines(w.Lineage, w.LineageUnresolved)
 		printSubtreeLines(w.Subtree)
+		if w.IsolationNotEnforced != "" {
+			fmt.Printf("    %s\n", w.IsolationNotEnforced)
+		}
 	}
 }
 

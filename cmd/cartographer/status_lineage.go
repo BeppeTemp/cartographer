@@ -156,7 +156,7 @@ func lineageSeedPlaces(cfg *clientconfig.Config, provider string) map[string][]l
 		}
 	}
 	for _, w := range cfg.WorkspaceBindings(provider) {
-		if !w.NoLineage {
+		if w.FollowsLineage() {
 			add(w.Path, w.OwnKBs(), w.KBs, w.Exclude)
 		}
 	}
@@ -256,6 +256,36 @@ func lastChangeLine(c *clientconfig.DerivedChange) string {
 	return fmt.Sprintf("last change %s (%s): %s", escapeControl(date), escapeControl(strings.Join(via, ", ")), strings.Join(parts, ", "))
 }
 
+// isolatedOnlySeed says kb is an own KB of an isolated workspace binding and of
+// no binding that follows lineage (workspace or provider scope).
+func isolatedOnlySeed(cfg *clientconfig.Config, kb string) bool {
+	found := false
+	for _, list := range cfg.Workspaces {
+		for _, w := range list {
+			if !slices.Contains(w.OwnKBs(), kb) {
+				continue
+			}
+			if w.FollowsLineage() {
+				return false
+			}
+			found = found || w.Isolated
+		}
+	}
+	for p := range cfg.Clients {
+		if own, explicit := cfg.BoundOwnKBs(p); explicit && slices.Contains(own, kb) && !cfg.Clients[p].NoLineage {
+			return false
+		}
+	}
+	for _, list := range cfg.Derived().Bindings {
+		for _, b := range list {
+			if slices.Contains(b.KBs, kb) {
+				return false
+			}
+		}
+	}
+	return found
+}
+
 // checkLineage is `doctor`'s view of the relations the server could not
 // resolve: one warning per stored relation, for workspace and provider seeds
 // alike. No finding says the target exists: the server answers alike for an
@@ -263,6 +293,8 @@ func lastChangeLine(c *clientconfig.DerivedChange) string {
 func checkLineage(dir string, cfg *clientconfig.Config) []doctorFinding {
 	var out []doctorFinding
 	seeds := slices.Sorted(maps.Keys(lineageSeedsOf(cfg, cfg.Derived().Bindings)))
+	// A KB bound only by isolated folders follows no relation: nothing to warn of.
+	seeds = slices.DeleteFunc(seeds, func(kb string) bool { return isolatedOnlySeed(cfg, kb) })
 	for _, u := range storedUnresolved(cfg, seeds) {
 		out = append(out, doctorFinding{
 			Check: "lineage", Severity: doctorWarning, Path: filepath.Join(dir, clientconfig.FileName),

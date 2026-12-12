@@ -409,3 +409,32 @@ func TestStatusDoctorPartialGrant(t *testing.T) {
 		t.Error("partial_grant is the client's own reason: the server may not send it")
 	}
 }
+
+// An isolated binding follows no lineage: after sync, status reports no
+// lineage change for it, as sync never binds the KB the relation names.
+func TestStatusIsolatedBindingHasNoLineageDrift(t *testing.T) {
+	e, repo := workspaceLineageEnv(t)
+	cfg, err := clientconfig.Load(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	// The derived binding of the repository is not the subject: opt it out.
+	if err := cfg.BindWorkspaceWith("claude", repo, nil, clientconfig.BindOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.BindWorkspaceWith("claude", dir, []string{"client-kb"}, clientconfig.BindOptions{Isolated: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := clientconfig.Save(e.dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.syncOut(t, syncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	snap, _, _ := statusOf(t, e)
+	p := claudeStatus(t, snap)
+	if r := strings.Join(p.DriftReason, "\n"); strings.Contains(r, "lineage changed") {
+		t.Errorf("an isolated binding reports lineage drift: %v", p.DriftReason)
+	}
+}

@@ -164,6 +164,17 @@ func ExcludeOverrideLine(kbs []string) string {
 	return "Not available in this folder: " + strings.Join(kbs, ", ") + ". Ignore any instructions about them from other instruction files."
 }
 
+// IsolatedOverrideLine is the override line of an isolated folder: it names the
+// binding's own KBs (own, in order), which the folder's file may carry even
+// when git tracks it, and takes precedence over the user-level block, which
+// still holds the instructions of a trade or transversal KB.
+func IsolatedOverrideLine(own []string) string {
+	if len(own) == 0 {
+		return ""
+	}
+	return "This folder uses only " + strings.Join(own, ", ") + ". Ignore instructions about any other KB from other instruction files."
+}
+
 // OverridesDiffer reports whether the sharers of one file disagree on the
 // override line: at least one has a line and they are not all the same (a
 // sharer without a line counts as having a different one). The merged block

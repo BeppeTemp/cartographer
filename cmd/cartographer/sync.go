@@ -560,6 +560,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		}
 	}
 	warnUnmatchedExcludes(errw, cfg, targets)
+	warnIsolationNotEnforced(errw, cfg, targets, cfg.ServerRoutedPath)
 	// A provider whose projections cannot be resolved (an explicit workspace that
 	// is gone) is left as it is and reported at the end, like one bound to a KB
 	// that could not be pulled; the others proceed (#1502, D257).

@@ -652,6 +652,8 @@ derived under an explicitly bound folder keeps the core KB a KB depends on, a pr
 it, a repository tracking `CLAUDE.md` gets the core KB's skills and leaves the file untouched, and `--exclude core-kb`
 opts out at the next `sync`.
 
+`32_workspace_reach` asserts what a folder reaches: the usage errors of `--isolated`, the stored and listed `--subtree`, `--exclude` and `--isolated`, and that an isolated folder holds its own KB's skill, not the lineage KB's, with the one override line at the top of its instructions, both going at the next `sync` after the flag is dropped.
+
 `15_operational_audit` closes the loop end-to-end by tampering with a recorded
 entry and requiring `audit verify` and `audit export` to fail on it. It also
 strips every signature from a copy of the log (the chain stays valid, the

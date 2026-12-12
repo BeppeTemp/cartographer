@@ -92,7 +92,7 @@ const (
 )
 
 // IsolatedParam and IsolatedValue are the routed endpoint's `isolated` query
-// parameter (D2768): a folder bound as isolated asks the server to
+// parameter (D2769): a folder bound as isolated asks the server to
 // name no KB outside the session's own set. The server confirms it with
 // IsolatedHeader on every response it serves; a server that predates the
 // parameter ignores it and serves a session that names every readable KB, so a

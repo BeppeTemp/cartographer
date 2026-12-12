@@ -46,18 +46,12 @@ topic: sync-provisioning
 
 **Consequences.** `status` shows the stored subtree but, unlike the lineage, does not compare it with a live pull: its pull does not ask for descendants, so a descendant added on the server shows only after the next `sync`.
 
-## An isolated routed session is confirmed and has one predicate
+## An isolated binding is client work, enforced by the bridge
 
-**Decision.** The routed endpoint takes `isolated=1` (any other non-empty value is a 400) and answers `Cartographer-Isolated: 1`, like `Cartographer-Readonly`, so a client that asked can tell a server that predates the parameter. For the whole request the context carries the flag and the session set (`withRoutedSet`, on the outer context before dispatch), and `kbRosterVisible` additionally answers false for a KB outside the set; an isolated context with no set answers false for every name. The history trailers (`Moved-To`, `Moved-From`) go through the same test. When `kbs` resolves to no mounted KB, the 400 of an isolated request names only the names the client sent, not the KBs the token reads. The flag is a request fact: it rides the context and is not part of the cached routed view.
+**Decision.** `isolated: true` on an explicit binding (`workspace bind --isolated`, which excludes `--no-lineage`, `--exclude`, `--subtree` and `--no-kb`) gives the folder the binding's own KBs only: no lineage and no subtree (`effectiveWorkspaces`), no trade or transversal KB (the bridge adds none, the projection has none), no projected ancestor skill, and the bridge sends `isolated=1` and, like for `readonly=`, waits for `Cartographer-Isolated: 1` before serving a tool (an older server: no tool and the instruction to upgrade). In a session built from client roots one isolated binding makes the session isolated and then every binding contributes its own KBs only (the strictest wins). The folder's managed block starts with one line naming the own KBs, written even with no instructions of their own and kept in a tracked file, since it names the folder's own KBs.
 
-**Why.** Every view that names a KB (relations, links, the connection notice) already asks `kbRosterVisible`; one extra condition there hides them all, and putting the set on the outer context means the notice and the refusals that run before dispatch see it.
+**Why.** Isolation is only as good as its enforcement point: a provider that keeps its HTTP entry (an access profile, or no routed endpoint recorded) never runs the bridge, so the binding would silently give the folder the provider's whole set. `workspace bind --isolated` therefore refuses such a provider, and `sync`, `status` and `doctor` warn for a binding that got there by a later change.
 
-**Consequences.** The guarantee covers server-generated metadata. It does not rewrite text a user wrote in a page: a body carrying `[[kb:other/id]]` is returned as written. A request that is not isolated is unchanged byte for byte.
+**Consequences.** The user-level block still holds a trade or transversal KB's instructions; the folder's line overrides it, as an instruction. A client downgrade drops isolation silently (the older binary ignores the key), and the docs say so.
 
-## The surfaces of an isolated session
-
-**Decision.** The relation views drop what is outside the set, not only what the caller cannot read: `relationViewFor` and `containsViewFor` filter `declared` and `unresolved` by the set when the session is isolated (an unresolved name outside it is not told apart from an unmounted one), the reverse scans skip a KB outside the set before inspecting it (so `relations_partial` counts none of them), the guide's relations flag is decided from those views, an ancestor outside the set is dropped from the inherited rules, a search lineage or subtree walk lists no `out_of_scope` KB and builds no bind hint, and a cross-link edge to a KB outside the set is left out. The nested call of a cross-link rewrite keeps the isolated set instead of clearing it.
-
-**Why.** The choke (`kbRosterVisible`) already turns an outside KB into "not readable", but several surfaces name a KB that is not readable on purpose (an unresolved dependency, a bind hint, an edge state); an isolated folder asked to hear of none of them.
-
-**Consequences.** Not isolated is unchanged byte for byte. Text a user wrote in a page is out of scope of the guarantee.
+The server side of an isolated session (`isolated=1`, the confirmation header, the one predicate and the surfaces it hides) is `D2769`.

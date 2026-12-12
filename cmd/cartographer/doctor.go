@@ -242,6 +242,7 @@ func runDoctor(dir, only string) doctorReport {
 			findings = append(findings, checkOpenCodePluginShape(dir, providers, lockFile)...)
 		}
 		findings = append(findings, checkLineageExclude(dir, cfg)...)
+		findings = append(findings, checkIsolationBridge(dir, cfg, providers)...)
 		findings = append(findings, checkLineage(dir, cfg)...)
 		findings = append(findings, checkMCPEntries(dir, cfg, providers)...)
 		findings = append(findings, checkServerCAExpiry(cfg, time.Now())...)
