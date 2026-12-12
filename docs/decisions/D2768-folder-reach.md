@@ -45,3 +45,11 @@ topic: sync-provisioning
 **Decision.** `sync` asks the pull of each own KB of a `subtree` binding for `descendants` and stores the validated names in the derived state (`subtree`, by seed KB), with the lineage's rules for an absence: only an answered empty list removes an entry, and a failed pull, an older server, `descendants_unavailable` or an unknown KB list keep it; a seed the server refuses to the token (`forbidden`, or not mounted for it) loses its entry. A subtree binding of a provider that derives no bindings is told once by `sync`: nothing fills it. A change is printed before the apply, counted in the closing line and recorded in `last_change` with `via: subtree`. A subtree KB is never pulled, held, approved or named in instructions.
 
 **Consequences.** `status` shows the stored subtree but, unlike the lineage, does not compare it with a live pull: its pull does not ask for descendants, so a descendant added on the server shows only after the next `sync`.
+
+## An isolated routed session is confirmed and has one predicate
+
+**Decision.** The routed endpoint takes `isolated=1` (any other non-empty value is a 400) and answers `Cartographer-Isolated: 1`, like `Cartographer-Readonly`, so a client that asked can tell a server that predates the parameter. For the whole request the context carries the flag and the session set (`withRoutedSet`, on the outer context before dispatch), and `kbRosterVisible` additionally answers false for a KB outside the set; an isolated context with no set answers false for every name. The history trailers (`Moved-To`, `Moved-From`) go through the same test. When `kbs` resolves to no mounted KB, the 400 of an isolated request names only the names the client sent, not the KBs the token reads. The flag is a request fact: it rides the context and is not part of the cached routed view.
+
+**Why.** Every view that names a KB (relations, links, the connection notice) already asks `kbRosterVisible`; one extra condition there hides them all, and putting the set on the outer context means the notice and the refusals that run before dispatch see it.
+
+**Consequences.** The guarantee covers server-generated metadata. It does not rewrite text a user wrote in a page: a body carrying `[[kb:other/id]]` is returned as written. A request that is not isolated is unchanged byte for byte.

@@ -586,6 +586,11 @@ func templateType(k *kb.KB, slug string) (string, bool) {
 // selectors; an admin sees every KB. The zero principal (no ID) is non-admin
 // and holds no rules: nothing is visible, fail-closed.
 func kbRosterVisible(ctx context.Context, name string) bool {
+	// An isolated session sees only its own set: this is the one predicate
+	// behind every view that names a KB (relations, links, notices).
+	if isolatedOutside(ctx, name) {
+		return false
+	}
 	p := auth.PrincipalFromContext(ctx)
 	if p.ID != "" && p.Policy.Admin {
 		return true
