@@ -182,6 +182,24 @@ func TestLoadRefusesEmptyRoleSelectors(t *testing.T) {
 	}
 }
 
+// AC-draft-only-token-1: another value of writes is refused naming the role
+// and the rule index.
+func TestLoadRefusesUnknownWritesValue(t *testing.T) {
+	body := "auth:\n  roles:\n    - name: r\n      rules:\n        - kb: kb-a\n          access: rw\n          writes: some\n"
+	_, err := loadAuthYAML(t, body)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	for _, want := range []string{`"r"`, "rule 0", "writes"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+	if _, err := loadAuthYAML(t, strings.Replace(body, "some", "drafts", 1)); err != nil {
+		t.Fatalf("writes: drafts must load: %v", err)
+	}
+}
+
 func TestLoadRefusesMisspelledAuthSection(t *testing.T) {
 	for _, key := range []string{"auht", "authentication", "auth_tokens", "token", "Auth", "authz", "auths", "aut"} {
 		_, err := loadAuthYAML(t, key+":\n  mode: on\n")

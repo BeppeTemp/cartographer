@@ -27,6 +27,7 @@ func TestValidateAuthRolesRejectsSilentlyBrokenPolicy(t *testing.T) {
 		"maps and journals in one rule": {Roles: []RoleSpec{{Name: "a", Rules: []RuleSpec{
 			{KB: "docs", Access: "r", Maps: []string{"runbook"}, Journals: []string{"log"}},
 		}}}},
+		"writes other": {Roles: []RoleSpec{{Name: "a", Rules: []RuleSpec{{KB: "docs", Access: "rw", Writes: "all"}}}}},
 		"unknown role reference": {
 			Roles:  []RoleSpec{{Name: "a", Rules: []RuleSpec{ok}}},
 			Tokens: []TokenSpec{{Token: "t", Roles: []string{"b"}}},
@@ -48,8 +49,10 @@ func TestValidateAuthRolesRejectsSilentlyBrokenPolicy(t *testing.T) {
 // shape and the new one valid.
 func TestValidateAuthRolesAcceptsLegacyAndFineGrained(t *testing.T) {
 	for name, cfg := range map[string]AuthConfig{
-		"legacy scopes only": {Tokens: []TokenSpec{{Token: "t", Scopes: []string{"kb:docs:rw"}}}},
-		"unscoped admin":     {Tokens: []TokenSpec{{Token: "t"}}},
+		"legacy scopes only":           {Tokens: []TokenSpec{{Token: "t", Scopes: []string{"kb:docs:rw"}}}},
+		"unscoped admin":               {Tokens: []TokenSpec{{Token: "t"}}},
+		"writes drafts":                {Roles: []RoleSpec{{Name: "d", Rules: []RuleSpec{{KB: "docs", Access: "rw", Writes: "drafts"}}}}},
+		"writes drafts on a read rule": {Roles: []RoleSpec{{Name: "d", Rules: []RuleSpec{{KB: "docs", Access: "r", Writes: "drafts"}}}}},
 		"roles": {
 			Roles: []RoleSpec{{Name: "editor", Rules: []RuleSpec{
 				{KB: "docs", Access: "rw", Maps: []string{"infra"}, Types: []string{"Runbook"}},
@@ -110,5 +113,18 @@ func TestValidateAuthRolesRefusesMapsAndJournalsInOneRule(t *testing.T) {
 		if err := ValidateAuthRoles(AuthConfig{Roles: []RoleSpec{{Name: "ops", Rules: []RuleSpec{rule}}}}); err != nil {
 			t.Errorf("refused a rule with one collection selector: %v", err)
 		}
+	}
+}
+
+// AC-draft-only-token-4: a proxy token's role is the ceiling of every person
+// behind it; a status-scoped ceiling bounds nothing, so it is refused.
+func TestValidateAuthRefusesDraftsOnlyRoleOnProxyToken(t *testing.T) {
+	cfg := AuthConfig{
+		Roles:  []RoleSpec{{Name: "a", Rules: []RuleSpec{{KB: "docs", Access: "rw", Writes: "drafts"}}}},
+		Tokens: []TokenSpec{{Token: "t", Proxy: true, Roles: []string{"a"}}},
+	}
+	err := ValidateAuth(cfg)
+	if err == nil || !strings.Contains(err.Error(), "writes: drafts") {
+		t.Fatalf("err = %v", err)
 	}
 }

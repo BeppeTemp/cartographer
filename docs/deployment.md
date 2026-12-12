@@ -2003,6 +2003,7 @@ auth:
           access: rw
           artifacts: r          # rw (default) | r: everything above except changing skills, agents, hooks
           secrets: none         # omit (default) | none: everything above except authority over secrets
+          writes: drafts        # omit (default) | drafts: everything above except writing a page whose status is not draft
   tokens:
     - token: ${CARTOGRAPHER_TOKEN}
       id: ci                    # stable principal id for logs; derived from a
@@ -2028,6 +2029,14 @@ conservative scan: a false positive denies). They answer `secrets_restricted`. A
 restores them; on an `access: r` rule it is accepted and changes nothing but the Atlas, which then hides the KB's secret
 files. A `surveyor` token always has it.
 
+`writes: drafts` is the same shape for page status: the rule grants what its `access` grants except writing a page that is
+not a draft, and never changing a status. It is a narrower allow, unioned with the token's other rules: a second rule without
+the key restores the full write for what that rule matches. A page with no `status` key, a status other than exactly `draft`
+(`Draft` is not one), or a frontmatter that does not parse is not a draft. Read access is unchanged. On an `access: r` rule
+the key is accepted and changes nothing; a role of a proxy token (`proxy: true`) cannot carry it. A rule with the key grants
+no write to any part of the server that does not read the page status, so a token whose only write rule carries it has
+no artifact, secret or whole-KB write.
+
 A write rule scoped to maps, journals or types holds no authority over the KB's secrets either (an unselected rule without
 the key is what grants it): a token whose write rules on a KB are all scoped, or carry `secrets: none`, cannot write
 `secret_refs` or `secrets_source`, whether a call names them or `concept_move`, `concept_archive` or `supersede` carries a
@@ -2042,7 +2051,7 @@ Rollout notes:
 - **Migrate one token at a time.** `roles` and `scopes` on the same token are
   unioned, so a token can gain a narrow role while keeping an existing scope.
 - **Validation is fatal at startup.** A duplicate role or principal ID, two tokens with the same secret value, an
-  unknown role reference, an empty `kb`, an `access` other than `r`/`rw`, an `artifacts` other than `r`/`rw` (or `rw` on an `r` rule), an
+  unknown role reference, an empty `kb`, an `access` other than `r`/`rw`, an `artifacts` other than `r`/`rw` (or `rw` on an `r` rule), a `writes` other than `drafts`, an
   empty or traversal selector, or a rule that names both `maps` and `journals` (it would match nothing: split it in two)
   aborts the boot. Diagnostics name the role and rule index, never a token.
 - **Selectors are not validated against KB content**: a role may reference a map
