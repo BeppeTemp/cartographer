@@ -103,6 +103,12 @@ var observations = []ObservationSpec{
 		Advice: "add agent:<name> to the skill's requires if it needs that agent; leave it when the mention is incidental",
 	},
 	{
+		Name: "instructions_binding_on_demand", Category: CategoryArtifacts,
+		Why:    "a KB may keep its instructions as reference the agent reads on demand",
+		Closes: "instructions.md carries block: full or rules: locked, or its body is at most 1024 bytes",
+		Advice: "put <!-- cartographer: block: full --> on a leading line of instructions.md to keep the text in every session (or <!-- cartographer: rules: locked --> when KBs that depend on this one must not override its keyed directives); leave it when everything in the file is reference the agent can fetch on demand",
+	},
+	{
 		Name: "skill_reads_server_config", Category: CategoryArtifacts,
 		Why:    "a skill may administer a local server on purpose, and a fixed pattern list cannot tell it from one that only borrows a value",
 		Closes: "the script no longer names the server's config file or credentials directory",
@@ -224,6 +230,7 @@ func observationFindings(k *kb.KB, concepts []*reviewConcept, contracts map[stri
 	found := st.observations()
 	skills, _ := loadSkills(k)
 	found = append(found, requiresObservations(k, skills)...)
+	found = append(found, instructionsOnDemandObservation(k)...)
 	found = append(found, skillReadsServerConfig(k, skills)...)
 	found = append(found, agentToolsObservations(k)...)
 	found = append(found, mcpShellObservations(k)...)

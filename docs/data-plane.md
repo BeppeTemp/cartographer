@@ -108,7 +108,7 @@ discipline, English, no KB-specific names), only when it creates the KB and befo
 so a new KB never raises `missing_instructions`; an existing KB is left alone (D325). The file tells agents to set `in-progress` in the write that records the first progress of an `open` item; an existing KB's `instructions.md` is not rewritten, while the managed preamble carries the same rule and reaches every client on its next sync.
 It writes no README: a KB adopted from a forge's initial commit gets a short generated one only in place of that forge's boilerplate README (D1071).
 
-`instructions.md` is read on demand through `kb_guide` by default (the managed block is brief, D1182); a KB that puts `<!-- cartographer: block: full -->` on its leading lines keeps it folded into the client instructions with its frontmatter discarded (D61). It also reaches a connection that has no managed block: the server sends it, behind its scope sentence, in `initialize` to any caller with access to the KB (D1097; a symlinked file is not read). Both paths read at most 64 KiB of it: past that the text is cut at a line boundary and ends with a marker saying how many bytes were left out, and `artifact_write` refuses a larger body (D1110; a push can still bring one in). Two
+`instructions.md` is read on demand through `kb_guide` by default (the managed block is brief, D1182; a rule that must always reach the agent goes behind `block: full`, §Where a rule that must always reach the agent goes below, and the `instructions_binding_on_demand` observation of `kb_review` tells the author of a long short-form file); a KB that puts `<!-- cartographer: block: full -->` on its leading lines keeps it folded into the client instructions with its frontmatter discarded (D61). It also reaches a connection that has no managed block: the server sends it, behind its scope sentence, in `initialize` to any caller with access to the KB (D1097; a symlinked file is not read). Both paths read at most 64 KiB of it: past that the text is cut at a line boundary and ends with a marker saying how many bytes were left out, and `artifact_write` refuses a larger body (D1110; a push can still bring one in). Two
 optional frontmatter keys are read by `lint` only (D316):
 
 ```yaml
@@ -129,6 +129,16 @@ closed by fixing the artifact it names (`lint.md` §No check can be switched off
 declared placeholder vocabulary, maintained through `artifact_*` or git and served to clients by
 `sync_pull` (§The path placeholder registry below). `glossary.yaml` is KB-only data too, read
 only by `search` and `lint` on the server (§The glossary below).
+
+### Where a rule that must always reach the agent goes
+
+- The short form carries no rule text, only routing, maps and skill names. `kb_guide` returns the rest, and a model that does not call it never sees it.
+- A rule that must hold in every session goes in the KB's `instructions.md` with `<!-- cartographer: block: full -->` on a leading line, kept short: the text is paid on every model call, and `status` warns when the block passes 16 KiB. `<!-- cartographer: rules: locked -->` also keeps the text in the block and adds the lineage guarantee (KBs that depend on this one cannot override its keyed directives).
+- A keyed directive (`<!-- cartographer:directive:<key>:<value> -->`) is a collision marker, not a delivery: it travels only inside text that is already in the block, so in the short form it reaches nobody.
+- What stays on demand is reference, procedures and history: put them in concepts, not in `instructions.md`.
+- A connection with no managed block gets the file in `initialize` behind its scope sentence (D1097); this section is about provisioned clients.
+
+`kb_review` lists `instructions_binding_on_demand` for a short-form `instructions.md` whose body is over 1024 bytes (size only, `docs/lint.md` §Observations); writing the marker closes it.
 
 ### Assets
 

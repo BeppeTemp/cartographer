@@ -230,7 +230,7 @@ type ReviewItem struct {
 	Kind     string   `json:"kind"`
 	Concepts []string `json:"concepts"`
 	// Artifact is the KB-root-relative file an artifact observation is about
-	// (requires_unresolved, requires_undeclared); Concepts is empty then.
+	// (requires_unresolved, requires_undeclared, instructions_binding_on_demand); Concepts is empty then.
 	Artifact        string `json:"artifact,omitempty"`
 	Evidence        string `json:"evidence"`
 	SuggestedAction string `json:"suggested_action"`

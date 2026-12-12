@@ -241,7 +241,7 @@ the connection, up to 50 (`MaxGuideKBs`), is the same text in the guide and in t
 lines of its `instructions.md` (D1182): that KB's region then also carries the scope sentence and the
 curated markdown exactly as before (cut at 64 KiB, D1110), wrapped but never rewritten, reflowed or
 re-levelled, and never nested under a generated heading (D182). Use it when the KB's directives must be in
-every session (an operator's standing rules); everything else stays brief. There is no global "full" mode
+every session (an operator's standing rules; `docs/data-plane.md` §Where a rule that must always reach the agent goes); everything else stays brief. There is no global "full" mode
 and no client setting: the opt-in travels with the KB to every client. Directives are recognised only in
 the **leading run** of lines of the file, one per line in any order, blank lines tolerated between them,
 and stripped from the text; the run ends at the first line that is not one, so a directive documented in
