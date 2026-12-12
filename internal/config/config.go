@@ -227,9 +227,13 @@ type RuleSpec struct {
 	// grants everything it grants except changing artifacts (skills, agents,
 	// hooks). A narrower allow, not a deny.
 	Artifacts string `yaml:"artifacts,omitempty"`
-	// Secrets is "" (today: a write rule is authority over the KB's secrets)
-	// or "none": the rule then grants everything it grants except that
-	// authority (D1894). A narrower allow, like Artifacts "r".
+	// Secrets is "" (today: a write rule is authority over the KB's secrets and
+	// any rule shows its secret files in the Atlas), "allow" (the same, written
+	// down: what a kind: client token will have to say once the default of its
+	// rules becomes "none") or "none": the rule then grants everything it grants
+	// except that authority and that visibility (D1894). A narrower allow, like
+	// Artifacts "r". On an access "r" rule "allow" keeps the secret files
+	// visible and "none" hides them; it holds no authority there either way.
 	Secrets string `yaml:"secrets,omitempty"`
 	// Writes is "" (the rule writes every page it reaches) or "drafts": the
 	// rule then creates, changes and deletes only pages whose status is
@@ -1196,9 +1200,9 @@ func validateRule(role string, i int, rule RuleSpec) error {
 		return fmt.Errorf("%s: artifacts must be \"r\" or \"rw\", got %q", where, rule.Artifacts)
 	}
 	switch rule.Secrets {
-	case "", "none":
+	case "", "none", "allow":
 	default:
-		return fmt.Errorf("%s: secrets must be omitted or \"none\", got %q", where, rule.Secrets)
+		return fmt.Errorf("%s: secrets must be omitted, \"none\" or \"allow\", got %q", where, rule.Secrets)
 	}
 	switch rule.Writes {
 	case "", "drafts":

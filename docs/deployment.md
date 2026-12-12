@@ -2017,7 +2017,7 @@ auth:
         - kb: kb-a
           access: rw
           artifacts: r          # rw (default) | r: everything above except changing skills, agents, hooks
-          secrets: none         # omit (default) | none: everything above except authority over secrets
+          secrets: none         # omit (default) | none | allow: none = everything above except authority over secrets
           writes: drafts        # omit (default) | drafts: everything above except writing a page whose status is not draft
   tokens:
     - token: ${CARTOGRAPHER_TOKEN}
@@ -2041,8 +2041,18 @@ perimeter, `rw` on the perimeter's KBs, `artifacts: r`, no other KB. Declare the
 `secret_set`, `service_get` with `resolve_secrets`, and any `concept_write`, `concept_new`, `concept_patch`,
 `concept_batch`, `concept_merge` or `concept_expand` whose arguments name `secret_refs` or `secrets_source` (a
 conservative scan: a false positive denies). They answer `secrets_restricted`. An unselected rule (no maps, journals or types) of the token without the key
-restores them; on an `access: r` rule it is accepted and changes nothing but the Atlas, which then hides the KB's secret
-files. A `surveyor` token always has it.
+restores them; on an `access: r` rule it holds no authority but still decides what the Atlas shows: without the key, or with
+`secrets: allow`, the KB's secret files (names, pointers and ciphertext) stay visible, with `secrets: none` they are hidden.
+A `surveyor` token always has it.
+
+`secrets: allow` is the third value: it says in the file what an omitted key already means, so the rule compiles to exactly
+the permission it has without the key, on a write rule, a read rule and a `writes: drafts` rule (there it grants visibility only,
+since a drafts-only rule holds no secret authority). A `surveyor` token or a token bound to a plugin ignores it (both are
+forced to `none`). It is accepted in a role a plugin supplies. Nothing changes for any token today; write it on the roles of a
+`kind: client` token that has to keep its secret authority or its secret files in the Atlas. `cartographer` before 0.33
+refuses a file that carries it at start: write it only once every replica of the deployment runs 0.33 (a ConfigMap shared
+during a rolling upgrade stops the old replicas at their next restart), and remove it before a rollback to 0.32. A plugin
+role that carries `secrets: allow` needs a server of 0.33 or later.
 
 `writes: drafts` is the same shape for page status: the rule grants what its `access` grants except writing a page that is
 not a draft, and never changing a status. It is a narrower allow, unioned with the token's other rules: a second rule without
@@ -2068,7 +2078,7 @@ Rollout notes:
 - **Migrate one token at a time.** `roles` and `scopes` on the same token are
   unioned, so a token can gain a narrow role while keeping an existing scope.
 - **Validation is fatal at startup.** A duplicate role or principal ID, two tokens with the same secret value, an
-  unknown role reference, an empty `kb`, an `access` other than `r`/`rw`, an `artifacts` other than `r`/`rw` (or `rw` on an `r` rule), a `writes` other than `drafts`, an
+  unknown role reference, an empty `kb`, an `access` other than `r`/`rw`, an `artifacts` other than `r`/`rw` (or `rw` on an `r` rule), a `secrets` other than `none`/`allow`, a `writes` other than `drafts`, an
   empty or traversal selector, or a rule that names both `maps` and `journals` (it would match nothing: split it in two)
   aborts the boot. Diagnostics name the role and rule index, never a token.
 - **Selectors are not validated against KB content**: a role may reference a map
