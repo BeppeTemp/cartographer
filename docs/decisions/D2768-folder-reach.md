@@ -53,3 +53,11 @@ topic: sync-provisioning
 **Why.** Every view that names a KB (relations, links, the connection notice) already asks `kbRosterVisible`; one extra condition there hides them all, and putting the set on the outer context means the notice and the refusals that run before dispatch see it.
 
 **Consequences.** The guarantee covers server-generated metadata. It does not rewrite text a user wrote in a page: a body carrying `[[kb:other/id]]` is returned as written. A request that is not isolated is unchanged byte for byte.
+
+## The surfaces of an isolated session
+
+**Decision.** The relation views drop what is outside the set, not only what the caller cannot read: `relationViewFor` and `containsViewFor` filter `declared` and `unresolved` by the set when the session is isolated (an unresolved name outside it is not told apart from an unmounted one), the reverse scans skip a KB outside the set before inspecting it (so `relations_partial` counts none of them), the guide's relations flag is decided from those views, an ancestor outside the set is dropped from the inherited rules, a search lineage or subtree walk lists no `out_of_scope` KB and builds no bind hint, and a cross-link edge to a KB outside the set is left out. The nested call of a cross-link rewrite keeps the isolated set instead of clearing it.
+
+**Why.** The choke (`kbRosterVisible`) already turns an outside KB into "not readable", but several surfaces name a KB that is not readable on purpose (an unresolved dependency, a bind hint, an edge state); an isolated folder asked to hear of none of them.
+
+**Consequences.** Not isolated is unchanged byte for byte. Text a user wrote in a page is out of scope of the guarantee.

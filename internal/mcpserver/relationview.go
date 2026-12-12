@@ -47,11 +47,31 @@ func relationViewFor(ctx context.Context, k *kb.KB) (kb.RelationView, error) {
 		// gets the view of a KB that declares nothing.
 		return kb.RelationView{Declared: []kb.Relation{}, Resolved: []string{}, Closure: []string{}, Unresolved: []kb.RelationUnresolved{}}, nil
 	}
-	return kb.ResolveRelations(kb.RelationEnv{
+	v, err := kb.ResolveRelations(kb.RelationEnv{
 		Mounts:   k.Mounts(),
 		Readable: func(n string) bool { return kbRosterVisible(ctx, n) },
 		Expand:   wholeIn(ctx, k),
 	}, k)
+	if err != nil || !isIsolated(ctx) {
+		return v, err
+	}
+	// An isolated session names no KB outside its set: not as declared, and not
+	// as unresolved (an unmounted name is not told apart from an out-of-set one).
+	v.Declared = keepInSet(ctx, v.Declared, func(r kb.Relation) string { return r.Name })
+	v.Unresolved = keepInSet(ctx, v.Unresolved, func(u kb.RelationUnresolved) string { return u.Name })
+	return v, nil
+}
+
+// keepInSet is the items of list whose name is inside the isolated set of ctx,
+// never nil. Only an isolated view goes through it.
+func keepInSet[T any](ctx context.Context, list []T, name func(T) string) []T {
+	out := []T{}
+	for _, it := range list {
+		if !isolatedOutside(ctx, name(it)) {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 // containsViewFor is relationViewFor for `contains`: the KBs k groups, with the
@@ -59,13 +79,19 @@ func relationViewFor(ctx context.Context, k *kb.KB) (kb.RelationView, error) {
 // exactly like one that is not mounted. An error is returned, never an empty
 // view.
 func containsViewFor(ctx context.Context, k *kb.KB) (kb.ContainsView, error) {
-	return kb.ResolveContains(kb.RelationEnv{
+	v, err := kb.ResolveContains(kb.RelationEnv{
 		Mounts:   k.Mounts(),
 		Readable: func(n string) bool { return kbRosterVisible(ctx, n) },
 		// A target the caller reads only in part is a leaf: its origin is not
 		// read, so it never yields read_failed, remote_mismatch or no_remote.
 		Expand: wholeIn(ctx, k),
 	}, k)
+	if err != nil || !isIsolated(ctx) {
+		return v, err
+	}
+	v.Declared = keepInSet(ctx, v.Declared, func(r kb.Relation) string { return r.Name })
+	v.Unresolved = keepInSet(ctx, v.Unresolved, func(u kb.RelationUnresolved) string { return u.Name })
+	return v, nil
 }
 
 // relationViewsFor is both views of k for a display surface (the /kbs rows, the
@@ -128,7 +154,7 @@ func buildContainedByIndex(ctx context.Context, from *kb.KB) (containedByIndex, 
 			return nil, err
 		}
 		other, ok := m.Lookup(n)
-		if !ok || !WholeVisible(ctx, other, false) {
+		if !ok || isolatedOutside(ctx, n) || !WholeVisible(ctx, other, false) {
 			continue
 		}
 		v, err := containsViewFor(ctx, other)
@@ -186,7 +212,7 @@ func reverseEdgesFor(ctx context.Context, k *kb.KB, edges func(*kb.KB) ([]string
 			continue
 		}
 		other, ok := m.Lookup(n)
-		if !ok || !WholeVisible(ctx, other, false) {
+		if !ok || isolatedOutside(ctx, n) || !WholeVisible(ctx, other, false) {
 			continue
 		}
 		resolved, eerr := edges(other)
@@ -340,6 +366,20 @@ func anyDeclaresRelations(ctx context.Context, ks []*kb.KB, under map[*kb.KB][]s
 			return true
 		}
 		if !WholeVisible(ctx, k, false) {
+			continue
+		}
+		if isIsolated(ctx) {
+			// Decided from the restricted views: a relation to a KB outside the
+			// set is not declared here.
+			rv, rerr := relationViewFor(ctx, k)
+			cv, cerr := containsViewFor(ctx, k)
+			if rerr != nil || cerr != nil {
+				fmt.Fprintf(os.Stderr, "cartographer: warn: guide: relations of %s not read\n", kbName(k))
+				continue
+			}
+			if len(rv.Declared) > 0 || len(cv.Declared) > 0 {
+				return true
+			}
 			continue
 		}
 		rels, err := k.Relations()

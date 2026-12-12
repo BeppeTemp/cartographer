@@ -43,6 +43,9 @@ func reachScope(ctx requestContext, k *kb.KB, names []string, depth func(i int) 
 	set := routedSetFrom(ctx)
 	m := k.Mounts()
 	for i, n := range names {
+		if isolatedOutside(ctx, n) {
+			continue // an isolated session names no KB outside its set, not even as out of scope
+		}
 		if set != nil && !containsString(set, n) {
 			c.OutOfScope = append(c.OutOfScope, n)
 			continue

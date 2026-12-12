@@ -36,6 +36,18 @@ func crossOutEdges(ctx context.Context, k *kb.KB, links []kb.CrossLink) []crossE
 		if l.Malformed || crossOwnLink(k, l) {
 			continue
 		}
+		// An isolated session is told of no edge to a KB outside its set: the
+		// row would carry nothing but the name, and an unmounted name is not
+		// told apart from an out-of-set one.
+		if isIsolated(ctx) {
+			name := l.KB
+			if m := k.Mounts(); m != nil {
+				name = m.Canonical(name)
+			}
+			if l.Server != "" || isolatedOutside(ctx, name) {
+				continue
+			}
+		}
 		e := crossEdge{Direction: "out", KB: l.KB, ID: string(l.ID), State: string(crossStateFor(ctx, k, l))}
 		if seen[e] {
 			continue

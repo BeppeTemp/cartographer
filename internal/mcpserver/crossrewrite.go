@@ -153,7 +153,13 @@ func crossFollowUps(ctx context.Context, deps Deps, k *kb.KB, moves []kb.CrossRe
 
 	// The follow-up is X's own call: the routed set of this connection does not
 	// decide for it, X's server does.
+	// An isolated session keeps its set: a nil set there would be unrestricted
+	// to read but fail closed for the predicate (nothing visible), and the
+	// follow-up must name no KB outside the set either way.
 	callCtx := withRoutedSet(ctx, nil)
+	if isIsolated(ctx) {
+		callCtx = ctx
+	}
 	cancelled := false
 	failedRetargets := false
 	for _, x := range names {
