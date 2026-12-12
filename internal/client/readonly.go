@@ -44,6 +44,7 @@ var ReadOnlyToolNames = map[string]bool{
 	"asset_read":      true,
 	"asset_list":      true,
 	"source_list":     true,
+	"secret_list":     true,
 }
 
 // ToolRequiresWrite reports whether calling the named tool requires write

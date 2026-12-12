@@ -216,6 +216,19 @@ func unknownNameError(declared []string) error {
 	return fmt.Errorf("unknown name; the concept declares: %s%s", strings.Join(names, ", "), more)
 }
 
+// splitSecretRefEntry cuts NAME=target#rest at the first "=" and the first "#",
+// the one reader of an entry's shape: parseSecretRefs (secret_resolve and
+// secret_list) goes on to validate every part and refuses the whole list at the
+// first bad entry, uiSecretRefs (the Atlas) stays lenient and keeps the parts of
+// the entries that cut.
+func splitSecretRefEntry(entry string) (name, target, rest string, ok bool) {
+	eq, hash := strings.Index(entry, "="), strings.Index(entry, "#")
+	if eq <= 0 || hash <= eq+1 || hash == len(entry)-1 {
+		return "", "", "", false
+	}
+	return entry[:eq], entry[eq+1 : hash], entry[hash+1:], true
+}
+
 var secretRefName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // parseSecretRefs reads secret_refs into the sops references and the
@@ -231,11 +244,10 @@ func parseSecretRefs(raw any, reg *hooks.Registry) ([]sops.SecretRef, []hooks.Se
 	var hookRefs []hooks.SecretRef
 	seen := map[string]bool{}
 	for i, entry := range entries {
-		eq, hash := strings.Index(entry, "="), strings.Index(entry, "#")
-		if eq <= 0 || hash <= eq+1 || hash == len(entry)-1 {
+		name, path, ptr, ok := splitSecretRefEntry(entry)
+		if !ok {
 			return nil, nil, badSecretRefEntry(i + 1)
 		}
-		name, path, ptr := entry[:eq], entry[eq+1:hash], entry[hash+1:]
 		if strings.HasPrefix(path, hooks.SecretRefPrefix) && secretRefName.MatchString(name) && !seen[name] {
 			ref, err := parseHookSecretRef(i+1, name, path, ptr, reg)
 			if err != nil {

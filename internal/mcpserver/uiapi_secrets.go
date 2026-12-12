@@ -275,9 +275,8 @@ func uiSecretRefs(k *kb.KB) (refs, sources map[string][]string, err error) {
 				}
 			}
 			for _, e := range entries {
-				eq, hash := strings.Index(e, "="), strings.Index(e, "#")
-				if eq > 0 && hash > eq+1 && hash < len(e)-1 {
-					add(refs, e[eq+1:hash]+"#"+e[hash+1:], string(id))
+				if _, target, ptr, ok := splitSecretRefEntry(e); ok {
+					add(refs, target+"#"+ptr, string(id))
 				}
 			}
 		}

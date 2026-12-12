@@ -21,6 +21,7 @@ var derivedToolRestRows = []derivedViewRow{
 	{name: "gate_check", request: `{"changed_ids":["visible/alpha"]}`, refused: true},
 	{name: "gate_check", request: `{"changed_ids":["{hidden}"]}`, refused: true},
 	{name: "kb_status", request: `{}`, refused: true},
+	{name: "secret_list", request: `{}`, refused: true},
 	{name: "kb_review", request: `{}`, refused: true},
 	{name: "kb_review", request: `{"limit":1}`, refused: true},
 	{name: "work_list", request: `{}`, reads: `"entries":[{`},
