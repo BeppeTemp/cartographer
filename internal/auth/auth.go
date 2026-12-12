@@ -337,6 +337,11 @@ type TokenStore struct {
 	// on every changed reload (token files' included) and must not reset what
 	// the brake keeps. Nil: the defaults of DefaultRateLimit.
 	rateLimit atomic.Pointer[RateLimit]
+	// limit is the brake's table, and onLockout what a lockout calls. Like
+	// rateLimit they live on the store and never in tokenSnapshot: the
+	// counters and the locks survive Replace and ReplaceAll (AC-auth-hardening-14).
+	limit     *limiter
+	onLockout atomic.Pointer[func(LockoutEvent)]
 }
 
 // tokenSnapshot is one immutable generation of the store's tokens, keyed by
@@ -417,6 +422,9 @@ func NewTokenStore(tokens []string) *TokenStore {
 // result fails closed rather than disabling enforcement.
 func NewScopedTokenStore(tokens []ScopedToken) *TokenStore {
 	ts := &TokenStore{now: time.Now}
+	// The limiter reads the store's clock and configuration at each call, so a
+	// test that sets ts.now afterwards drives it too.
+	ts.limit = newLimiter(func() time.Time { return ts.now() }, ts.RateLimitConfig)
 	ts.snap.Store(buildSnapshot(tokens))
 	return ts
 }
