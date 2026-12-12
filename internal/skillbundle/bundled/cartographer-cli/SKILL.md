@@ -15,6 +15,8 @@ you can run shell commands. If the tools are there, use them and ignore this ski
 Every command starts with `cartographer call --provider <name>`. Take `<name>` from the Cartographer
 block of the client's instructions; if it is not there, ask the user. Never guess one. The scope is
 the provider plus the current directory: run from the project folder. The command writes no file.
+When the user gave you a server URL for a client with no config (a CI job, a script), the prefix is
+`cartographer call --url <url> --token-env <VAR> [--kb <kb>]`; a token is never passed any other way.
 
 ## 3. Orient
 

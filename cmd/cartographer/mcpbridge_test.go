@@ -287,7 +287,10 @@ func TestCmdMCPUsesTheWorkingDirectoryNotPWD(t *testing.T) {
 	}
 }
 
+// AC: AC-call-without-config-10
+// With none of the new flags and no config server, --provider is still required.
 func TestCmdMCPRequiresAProvider(t *testing.T) {
+	targetEnv(t)
 	if code := cmdMCP(nil); code != 2 {
 		t.Fatalf("exit %d, want 2", code)
 	}

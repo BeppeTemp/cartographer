@@ -861,7 +861,12 @@ func (b *Bridge) forward(ctx context.Context, scope Scope, raw []byte, m message
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
 		c := client.New(reqURL, b.Token).WithInsecureHTTP(b.Cfg.InsecureHTTPAllowed()).WithTokenEnv(b.Cfg.TokenEnv())
-		b.writeError(m.ID, -32000, reqURL+" rejected the request: "+c.UnauthorizedError().Error())
+		msg := reqURL + " rejected the request: " + c.UnauthorizedError().Error()
+		if b.Fixed != nil && b.Token == "" {
+			// A fixed-scope run sends a bearer only for an explicit --token-env.
+			msg += " (no token was sent: pass --token-env <VAR>)"
+		}
+		b.writeError(m.ID, -32000, msg)
 	case resp.StatusCode >= 300 && b.isolatedUnconfirmed(scope):
 		// An older server ignores isolated=1 and its error text can name KBs
 		// outside the folder (a 400 listing everything the token mounts): until

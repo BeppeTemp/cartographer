@@ -238,7 +238,9 @@ func TestResolveTargetDiscoversRoutedPath(t *testing.T) {
 	}
 	old := newHealthStub(t, false)
 	writeDirectConfig(t, home, old.srv.URL+"/mcp")
-	if _, err := resolveTarget(&directFlags{}, "claude", t.TempDir()); err == nil || !strings.Contains(err.Error(), "no routed endpoint") {
+	// A config run leaves a not-routed server to the requests, which answer
+	// "no routed endpoint ..." (see TestCallConfigRunKeepsPerRequestErrors).
+	if tg, err := resolveTarget(&directFlags{}, "claude", t.TempDir()); err != nil || tg.Cfg.ServerRoutedPath != "" {
 		t.Errorf("not routed: %v", err)
 	}
 }

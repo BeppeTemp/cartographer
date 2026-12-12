@@ -14,6 +14,8 @@ HTTP requests return complete JSON-RPC responses. Cartographer does not expose
 the legacy two-endpoint SSE transport or an HTTP streaming session, and issues
 no session id: over HTTP every POST stands alone.
 
+A client with no `.cartographer.yaml` (`cartographer call --url …`, `cartographer mcp --url …`) reaches `/mcp/routed` under the same rules: https always, plain http only to loopback or with `--allow-insecure-http`, and a bearer token only from the variable `--token-env` names.
+
 Over stdio the connection *is* the session. The agent client owns the pipe's
 lifetime and Meridian tears the session down when stdin closes, so a request
 written to a pipe that closes immediately — `echo '…' | cartographer serve` —
