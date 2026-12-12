@@ -85,6 +85,7 @@ the content-aware check is the core's write gate. A `/mcp/routed` write asks the
 | `tool`, `class` | the tool name, and `"write"` |
 | `target` | the audit's allow-listed identifiers of the call (concept id, map, artifact path): never frontmatter, a body, a patch value or a secret name |
 | `reason` | the caller's `reason` argument |
+| `dry_run` | present and `true` only when the call is a preview that will be rolled back (a `concept_batch` with `dry_run: true`); absent otherwise |
 
 | Response field | Meaning |
 |---|---|
@@ -97,6 +98,11 @@ not judged. A read (`secret_resolve`, `concept_read`, ...) and the tools that on
 data (`reindex`, `commit_gate`, `contradiction_report`) are never judged, so a denying hook, or one
 that is down under `fail_closed`, does not block them. A deny `reason` shows the printable characters
 only: a control character (a newline, a tab) becomes a space, then the text is cut at 200 characters.
+
+A `concept_batch` with `dry_run: true` is judged like the real call, so a hook that denies the real
+call denies the dry run too, and its request carries `dry_run: true`. That `dry_run` is an argument
+of one call; it is not the hook's own `mode: dry_run`, which makes a hook record `dry_run_deny`
+without acting.
 
 A failure under `fail_closed` refuses with `hook_unavailable`. The audit pair of the call carries
 `hook` and `hook_verdict` (`deny`, `dry_run_deny`, `error`).

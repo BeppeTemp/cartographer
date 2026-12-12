@@ -152,6 +152,7 @@ var ToolParamFields = []string{
 	"old_string", "new_string", "replace_all", "edits", "unset",
 	"frontmatter_append", "frontmatter_remove",
 	"operations", "op", "index_entry",
+	"dry_run", "plan_hash",
 }
 
 // IsToolParamField reports whether key is a concept-write tool parameter name.

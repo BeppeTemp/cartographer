@@ -63,7 +63,7 @@ func callWrites(tool *Tool, args json.RawMessage) bool {
 // denial to answer with, nil when the write may go on. The payload carries the
 // audit's allow-listed resource identifiers and the caller's reason, never
 // frontmatter, a body, a patch value or a secret name (hook version 1).
-func (s *Server) vetoWrite(ctx context.Context, reg *hooks.Registry, kbName, tool string, args json.RawMessage, resources map[string]string) (map[string]string, error) {
+func (s *Server) vetoWrite(ctx context.Context, reg *hooks.Registry, kbName, tool string, args json.RawMessage, resources map[string]string, preview bool) (map[string]string, error) {
 	list := reg.ForPoint(hooks.PointWriteVeto)
 	if len(list) == 0 {
 		return nil, nil
@@ -78,6 +78,9 @@ func (s *Server) vetoWrite(ctx context.Context, reg *hooks.Registry, kbName, too
 		"class":     "write",
 		"target":    resources,
 		"reason":    reason.Reason,
+	}
+	if preview {
+		fields["dry_run"] = true // additive in protocol 1: absent unless true
 	}
 	var extra map[string]string
 	for _, kbn := range vetoKBs(kbName, tool, args) {

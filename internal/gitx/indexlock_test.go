@@ -575,3 +575,19 @@ func TestRestorePaths_KeepsLFUnderAutocrlf(t *testing.T) {
 		t.Fatalf("a.md = %q, want HEAD's bytes", b)
 	}
 }
+
+// A discard gives back HEAD's bytes under core.autocrlf=true: a dry run's
+// restore must leave the server's LF files byte for byte as they were.
+func TestDiscardChanges_KeepsLFUnderAutocrlf(t *testing.T) {
+	dir := repoWithCommit(t)
+	mustGit(t, dir, "config", "core.autocrlf", "true")
+	if err := os.WriteFile(filepath.Join(dir, "a.md"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := DiscardChanges(dir); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.md")); string(b) != "a\n" {
+		t.Fatalf("a.md = %q, want HEAD's bytes", b)
+	}
+}

@@ -2,6 +2,8 @@ package mcpserver
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
+	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/lint"
 	"github.com/BeppeTemp/cartographer/internal/okf"
@@ -3317,11 +3320,15 @@ func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 		Description: "All-or-nothing write/patch/delete of distinct concepts: one commit and log entry; a failure leaves the KB untouched. " +
 			fmt.Sprintf("At most %d operations and %s of decoded content per call (a patch counts its edits). ", conceptBatchMaxOps, byteBudget(conceptBatchMaxTotalBytes)) +
 			"Each operation is 'write' (frontmatter, body, if_match optional = create-only), 'patch' (if_match required; the concept_patch fields) or 'delete' (id; links from pages deleted in the same batch do not block it). " +
-			"A creating 'write' may set index_entry. Not covered: move, expand, assets, other index edits. Returns id, content_hash and findings per operation.",
+			"A creating 'write' may set index_entry. Not covered: move, expand, assets, other index edits. Returns id, content_hash and findings per operation. " +
+			"dry_run previews it (plan_hash).",
+		Previews: batchDryRun,
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["operations"],
 			"properties": {
+				"dry_run": {"type": "boolean", "description": "Judge the batch, return plan_hash, commit nothing."},
+				"plan_hash": {"type": "string", "description": "From a dry run: refused as stale_plan if a touched page moved."},
 				"operations": {
 					"type": "array",
 					"description": "Distinct concept IDs, applied atomically.",
@@ -3362,6 +3369,8 @@ func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
 			var params struct {
 				Operations []json.RawMessage `json:"operations"`
+				DryRun     bool              `json:"dry_run"`
+				PlanHash   string            `json:"plan_hash"`
 			}
 			if err := json.Unmarshal(args, &params); err != nil {
 				return errorResult("invalid params: " + err.Error()), nil
@@ -3371,6 +3380,26 @@ func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 			}
 			if len(params.Operations) > conceptBatchMaxOps {
 				return errorResult(fmt.Sprintf("'operations' has %d entries, exceeding the max of %d", len(params.Operations), conceptBatchMaxOps)), nil
+			}
+			// plan_hash pre-pass: under the KB lock gitWrap holds, on the state
+			// the write starts from. Only a dry run or a call that passes a
+			// plan_hash pays for it, so a plain call is unchanged.
+			var planHash string
+			if params.DryRun || params.PlanHash != "" {
+				ids := batchOperationIDs(params.Operations)
+				if params.DryRun {
+					if msg := previewIgnoredPaths(k, ids); msg != "" {
+						return errorResult(msg), nil
+					}
+				}
+				h, err := batchPlanHash(k, ids)
+				if err != nil {
+					return errorResult(fmt.Sprintf("plan_hash: %v", relPathErr(err, k.Root))), nil
+				}
+				if params.PlanHash != "" && params.PlanHash != h {
+					return errorResult("stale_plan: a page this batch touches changed since the dry run (plan_hash does not match); run the dry run again and use its new plan_hash"), nil
+				}
+				planHash = h
 			}
 
 			ops := make([]kb.BatchWriteOp, 0, len(params.Operations))
@@ -3667,6 +3696,10 @@ func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 				entries[i] = batchResultEntry{ID: r.ID, ContentHash: hash, Findings: findings, Repaired: repaired}
 			}
 			response := map[string]interface{}{"results": entries}
+			if params.DryRun {
+				response["dry_run"] = true
+				response["plan_hash"] = planHash
+			}
 			if dangling = uniqueSorted(dangling); len(dangling) > 0 {
 				response["cross_kb"] = map[string][]string{"dangling": dangling}
 			}
@@ -3676,6 +3709,82 @@ func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 			return jsonResult(response), nil
 		},
 	}
+}
+
+// batchDryRun is Tool.Previews of concept_batch: the call has dry_run true. An
+// undecodable argument object is not a dry run (the handler reports it).
+func batchDryRun(args json.RawMessage) bool {
+	var p struct {
+		DryRun bool `json:"dry_run"`
+	}
+	return json.Unmarshal(args, &p) == nil && p.DryRun
+}
+
+// batchOperationIDs lists the valid, distinct operation ids of a batch, for the
+// plan_hash pre-pass. An empty, invalid or duplicate id is skipped: the
+// per-operation loop reports it exactly as it does without a plan_hash.
+func batchOperationIDs(raw []json.RawMessage) []string {
+	seen := map[string]bool{}
+	var ids []string
+	for _, r := range raw {
+		var op struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(r, &op) != nil || op.ID == "" || seen[op.ID] {
+			continue
+		}
+		if id, err := okf.PathToID(op.ID + ".md"); err != nil || string(id) != op.ID {
+			continue
+		}
+		seen[op.ID] = true
+		ids = append(ids, op.ID)
+	}
+	return ids
+}
+
+// previewIgnoredPaths refuses a dry run that would write a git-ignored path:
+// the restore (reset --hard, clean -fd) keeps ignored files, so a previewed
+// page there would survive and an existing one would be overwritten for good.
+func previewIgnoredPaths(k *kb.KB, ids []string) string {
+	paths := make([]string, 0, len(ids))
+	for _, id := range ids {
+		rel, _ := k.ConceptRelPath(okf.ConceptID(id))
+		r, err := filepath.Rel(k.Root, filepath.Join(k.DataRoot(), rel))
+		if err != nil {
+			return "dry_run: cannot place " + id + " in the KB to check it against the ignore rules: " + hideKBRoot(k, err.Error())
+		}
+		paths = append(paths, filepath.ToSlash(r))
+	}
+	ignored, err := gitx.IgnoredPaths(k.Root, paths)
+	if err != nil {
+		// Fail closed: a path nobody could check may be one the restore keeps.
+		return "dry_run: cannot check the ignore rules: " + hideKBRoot(k, err.Error())
+	}
+	if len(ignored) == 0 {
+		return ""
+	}
+	return "dry_run: a git-ignored path cannot be previewed, the restore would not undo it: " + strings.Join(ignored, ", ")
+}
+
+// batchPlanHash is the sha256 over the sorted "<id>\x00<content hash|absent>\n"
+// lines of the touched ids: the state a batch starts from. It binds the
+// pre-state of those pages only, not the operations nor untouched pages.
+func batchPlanHash(k *kb.KB, ids []string) (string, error) {
+	sorted := slices.Clone(ids)
+	sort.Strings(sorted)
+	h := sha256.New()
+	for _, id := range sorted {
+		state := "absent"
+		c, err := k.ReadConcept(okf.ConceptID(id))
+		switch {
+		case err == nil:
+			state = c.ContentHash
+		case !errors.Is(err, okf.ErrNotFound):
+			return "", fmt.Errorf("%s: %w", id, err)
+		}
+		fmt.Fprintf(h, "%s\x00%s\n", id, state)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // batchOpLinksTo says whether the page a write or patch operation leaves

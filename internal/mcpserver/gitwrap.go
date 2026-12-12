@@ -66,14 +66,19 @@ func gitWrap(k *kb.KB, t Tool) Tool {
 		var pushAsync bool
 		start := time.Now()
 		k.WithGitLock(func() error { //nolint:errcheck // inner func always returns nil
-			// Step 2: fetch + pull --rebase before every write operation.
-			// If the KB has no remote, SyncIn is a no-op.
-			syncInStart := time.Now()
-			refused, syncRefused := syncInForWrite(ctx, k)
-			syncInDur = time.Since(syncInStart)
-			if syncRefused {
-				res = refused
-				return nil
+			// A preview (Tool.Previews) judges the clone as it is and restores
+			// it: it neither syncs nor commits external changes.
+			preview := orig.Previews != nil && orig.Previews(args)
+			if !preview {
+				// Step 2: fetch + pull --rebase before every write operation.
+				// If the KB has no remote, SyncIn is a no-op.
+				syncInStart := time.Now()
+				refused, syncRefused := syncInForWrite(ctx, k)
+				syncInDur = time.Since(syncInStart)
+				if syncRefused {
+					res = refused
+					return nil
+				}
 			}
 			// A KB with open conflicts refuses the write whatever the sync
 			// freshness window says: inside it SyncIn is skipped and finds
@@ -99,7 +104,12 @@ func gitWrap(k *kb.KB, t Tool) Tool {
 				res = errorResult(authErr.Error())
 				return nil
 			}
-			commitExternalChanges(k, orig.Name)
+			if preview {
+				// The one part of commitExternalChanges that is no commit.
+				k.DiscardLeftovers()
+			} else {
+				commitExternalChanges(k, orig.Name)
+			}
 			// A failure on a tree that still holds the files of an earlier failed
 			// write would go unrecorded and the commit would sweep them in (#2254).
 			if k.LeftoversPending() {
@@ -114,9 +124,29 @@ func gitWrap(k *kb.KB, t Tool) Tool {
 			// write, as one that arrived by pull does.
 			k.RefreshSettings()
 			gateOn := gated && writeGateActive(k) && gatePrecheck(k)
+			if preview && !(cleanBefore && gateOn) {
+				res = errorResult("dry_run: needs a git KB with a committed, clean working tree: " + previewRefusalReason(k, cleanBefore))
+				return nil
+			}
+			// A panic in the handler, the index regeneration or the gate is
+			// recovered upstream and releases the lock: without this the
+			// previewed pages would stay in the tree for the next write's
+			// external-changes commit. Disarmed wherever the tree is already
+			// restored.
+			previewArmed := preview
+			defer func() {
+				if previewArmed {
+					if err := k.DiscardUncommitted(); err != nil {
+						fmt.Fprintf(os.Stderr, "cartographer: restore after a panicking dry run of %s failed: %v\n", orig.Name, err)
+					}
+				}
+			}()
 			handlerStart := time.Now()
 			res, handlerErr = orig.Handler(ctx, args)
 			handlerDur = time.Since(handlerStart)
+			if handlerErr != nil || res.IsError {
+				previewArmed = false // the branch below restores a clean tree
+			}
 			if (handlerErr != nil || res.IsError) && cleanBefore {
 				if discardFailedWrite(k, orig.Name, &res) && handlerErr != nil {
 					handlerErr = fmt.Errorf("%w; "+discardedNote, handlerErr)
@@ -134,9 +164,23 @@ func gitWrap(k *kb.KB, t Tool) Tool {
 				// is committed. A refusal has already rolled the tree back.
 				if gateOn {
 					if refusal := judgeWrite(k, orig.Name, newCallerView(ctx, k)); refusal != nil {
+						previewArmed = false
 						res = *refusal
 						return nil
 					}
+				}
+				if preview {
+					// No message, commit, AfterCommit, push or author warning:
+					// the tree goes back to HEAD and the result stays as is.
+					previewArmed = false
+					if err := k.DiscardUncommitted(); err != nil {
+						fmt.Fprintf(os.Stderr, "cartographer: restore after a dry run of %s failed: %v\n", orig.Name, err)
+						res = errorResult(fmt.Sprintf("dry_run: could not restore the working tree: %s; %s", hideKBRoot(k, err.Error()), leftNote(k)))
+						// The audit pair says read_only for a dry run: mark the one
+						// that left files behind so a write filter finds it.
+						res.AuditResources = map[string]string{"dry_run_restore_failed": "true"}
+					}
+					return nil
 				}
 				msg := commitMessage(orig.Name, args)
 				if res.CommitSubject != "" {
@@ -183,6 +227,21 @@ func gitWrap(k *kb.KB, t Tool) Tool {
 		return res, handlerErr
 	}
 	return t
+}
+
+// previewRefusalReason words why a preview cannot run: the KB is no git
+// repository, has no commit yet, or holds uncommitted changes (a real write
+// would commit them first, a preview must not).
+func previewRefusalReason(k *kb.KB, cleanBefore bool) string {
+	switch {
+	case !gitx.IsRepo(k.Root):
+		return "not a git repository"
+	case gitx.HeadUnborn(k.Root):
+		return "no commit yet"
+	case !cleanBefore:
+		return "uncommitted changes in the working tree (a real write would commit them first)"
+	}
+	return "the write gate is not active for this KB"
 }
 
 // discardFailedWrite restores the tree to HEAD after a handler failed, so the

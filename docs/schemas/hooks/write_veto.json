@@ -91,6 +91,10 @@
         },
         "reason": {
           "type": "string"
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Present and true when the call is a preview that will be rolled back (a concept_batch with dry_run); absent otherwise."
         }
       }
     },
