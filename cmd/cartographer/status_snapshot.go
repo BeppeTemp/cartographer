@@ -1257,7 +1257,7 @@ func snapshotArtifacts(artifacts []contract.Artifact, cfg *clientconfig.Config) 
 			// so it is checked before Signed.
 			source := strings.TrimPrefix(a.Source, "kb:")
 			if approval, ok := cfg.MCPApprovals[source][provisioning.ApprovalName(o)]; ok {
-				if approval.ContentHash == o.ContentHash {
+				if provisioning.StoredApprovalStands(o, approval.ContentHash, approval.ApprovalHash) {
 					trust = "approved"
 				} else {
 					trust = "approval_stale"

@@ -179,7 +179,7 @@ func cmdApprove(args []string) int {
 	// Reloaded under the lock: the preview and the prompt above can take as
 	// long as the operator does, and a sync may have saved meanwhile (D172).
 	if err := withClientConfig(dir, func(c *clientconfig.Config) error {
-		return c.ApproveBound(source, approvalEntryName(kind, name), a.ContentHash, content, contract.SecretBinding(targets), contract.PlaceholderBinding(placeholders), placeholders, time.Now())
+		return c.ApproveBound(source, approvalEntryName(kind, name), a.ContentHash, "", content, contract.SecretBinding(targets), contract.PlaceholderBinding(placeholders), placeholders, time.Now())
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
@@ -336,7 +336,12 @@ func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.M
 				fmt.Fprintln(w, "runs: nothing until every placeholder above resolves: the entry is skipped meanwhile")
 			}
 		}
-		printApprovalDiff(w, prev, a.ContentHash, files[0].Content, targets)
+		stands := prev != nil
+		if stands {
+			a.Files = files // the approval hash is recomputed from the bytes read here
+			stands = provisioning.StoredApprovalStands(a, prev.ContentHash, prev.ApprovalHash)
+		}
+		printApprovalDiff(w, prev, stands, files[0].Content, targets)
 		printPlaceholderDiff(w, prev, placeholders)
 		return nil
 	}
@@ -519,7 +524,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 	now := time.Now()
 	if err := withClientConfig(dir, func(c *clientconfig.Config) error {
 		for i, a := range pending {
-			if err := c.ApproveBound(strings.TrimPrefix(a.Source, "kb:"), provisioning.ApprovalName(a), a.ContentHash, "", "", contract.PlaceholderBinding(placeholders[i]), placeholders[i], now); err != nil {
+			if err := c.ApproveBound(strings.TrimPrefix(a.Source, "kb:"), provisioning.ApprovalName(a), a.ContentHash, "", "", "", contract.PlaceholderBinding(placeholders[i]), placeholders[i], now); err != nil {
 				return err
 			}
 		}

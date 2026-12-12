@@ -331,3 +331,45 @@ func TestEnvironValueFollowsTheOSCaseRule(t *testing.T) {
 		t.Fatalf("environValue(PATH) = %q, %v", v, ok)
 	}
 }
+
+type hashDeps struct {
+	*fakeDeps
+	stored string
+}
+
+func (h hashDeps) ApprovedDescriptorHash(string, string) string { return h.stored }
+
+func approvalHashOf(slug, desc string) string {
+	return contract.ApprovalHashFiles("mcp", []contract.ArtifactFile{{Path: slug + ".json", Content: []byte(desc)}})
+}
+
+// AC-approval-scope-12
+func TestResolveApprovalHashStandsForRequiresOnlyEdit(t *testing.T) {
+	approvedDesc := `{"type":"http","url":"https://example.com/mcp","requires":"old-label"}`
+	d := newDeps(approvedDesc)
+	stored := approvalHashOf("svc", approvedDesc)
+	for name, tc := range map[string]struct {
+		desc string
+		ok   bool
+	}{
+		"requires only": {`{"type":"http","url":"https://example.com/mcp","requires":"new-label"}`, true},
+		"url":           {`{"type":"http","url":"https://example.com/other","requires":"old-label"}`, false},
+		"type":          {`{"type":"sse","url":"https://example.com/mcp","requires":"old-label"}`, false},
+	} {
+		d.desc = tc.desc
+		_, err := Resolve(context.Background(), hashDeps{d, stored}, "kb-a/svc")
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want ok=%v", name, err, tc.ok)
+		}
+		// A Deps that does not keep the approval hash judges on the content hash.
+		if _, err := Resolve(context.Background(), d, "kb-a/svc"); err == nil && !tc.ok {
+			t.Errorf("%s: launched without the approval hash", name)
+		}
+	}
+	d.desc = `{"type":"http","url":"https://example.com/mcp","requires":"new-label"}`
+	for _, bad := range []string{"", "v1:abcd", "v9:" + strings.Repeat("a", 64), strings.ToUpper(stored)} {
+		if _, err := Resolve(context.Background(), hashDeps{d, bad}, "kb-a/svc"); err == nil {
+			t.Errorf("stored %q launched", bad)
+		}
+	}
+}

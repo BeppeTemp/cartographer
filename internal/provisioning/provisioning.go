@@ -3580,7 +3580,7 @@ func environmentSection(m contract.Manifest, opts ApplyOptions) string {
 }
 
 // ArtifactAuthorized reports whether Apply would install a: built in, not
-// gated, or approved for its exact content hash (opts.ApprovedMCP).
+// gated, or approved (ApprovalStands: the approval hash, else the content hash).
 func ArtifactAuthorized(a contract.Artifact, opts ApplyOptions) bool {
 	return artifactAuthorized(a, opts)
 }
@@ -3603,8 +3603,7 @@ func artifactAuthorized(a contract.Artifact, opts ApplyOptions) bool {
 		// one. What runs on this machine (a hook, any executable file, D1141)
 		// follows the same contract: the server signs whatever a token wrote, so
 		// Signed proves the origin and is never consent.
-		return a.ContentHash != "" && opts.ApprovedMCP[a.Source+"\x00"+ApprovalName(a)] == a.ContentHash &&
-			opts.bindingHeld[heldID(a)] == nil
+		return ApprovalStands(a, opts) && opts.bindingHeld[heldID(a)] == nil
 	}
 	// Everything else a KB ships is installed (D906): the pull has already
 	// rejected a path that escapes its directory and an artifact whose signature

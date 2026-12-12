@@ -17,6 +17,41 @@ func PendingApproval(a contract.Artifact, opts ApplyOptions) bool {
 	return ArtifactRequiresApproval(a, opts) && !artifactAuthorized(a, opts)
 }
 
+// ApprovalStands reports whether the stored approval of a (opts.ApprovedMCP,
+// under the artifact's source and ApprovalName) still covers it. Every
+// comparison of an approval with an artifact goes through here, never through a
+// bare ContentHash comparison: an approval stands when the stored content hash
+// equals a's, or when the stored approval hash is well formed, of a scheme
+// ApprovalHashFilesAs knows, and the hash recomputed under that scheme from
+// a.Files equals it. Without a.Files only the content hash can stand. It
+// never trusts a server-sent value over the files, and a stored value that is
+// empty, malformed or of an unknown scheme authorizes nothing by itself.
+func ApprovalStands(a contract.Artifact, opts ApplyOptions) bool {
+	a, _ = a.Origin() // the approval is bound to the agent's hash
+	key := a.Source + "\x00" + ApprovalName(a)
+	return StoredApprovalStands(a, opts.ApprovedMCP[key], opts.ApprovedMCP[key+ApprovalHashKeySuffix])
+}
+
+// StoredApprovalStands is ApprovalStands for the two values one stored approval
+// holds (clientconfig.MCPApproval's ContentHash and ApprovalHash), for a caller
+// that has the entry and not the map. a must already be its own origin.
+func StoredApprovalStands(a contract.Artifact, contentHash, approvalHash string) bool {
+	if contentHash != "" && contentHash == a.ContentHash {
+		return true
+	}
+	scheme, ok := contract.ApprovalHashScheme(approvalHash)
+	if !ok {
+		return false
+	}
+	if len(a.Files) == 0 {
+		// Nothing to recompute from: a.ApprovalHash is a value the server sent,
+		// never trusted, so only the content hash above can stand.
+		return false
+	}
+	got, known := contract.ApprovalHashFilesAs(scheme, a.Kind, a.Files)
+	return known && got != "" && got == approvalHash
+}
+
 // ApprovalReason says in a few words why a needs an approval, for a listing.
 func ApprovalReason(a contract.Artifact, files []contract.ArtifactFile) string {
 	switch a.Kind {
@@ -55,6 +90,9 @@ func InstalledBeforeApprovals(a contract.Artifact, lock Lock, opts ApplyOptions)
 	if !strings.HasPrefix(a.Source, "kb:") || a.Kind == "mcp" || a.ContentHash == "" || !PendingApproval(a, opts) {
 		return false
 	}
+	// Not ApprovalStands: this asks whether any approval is on record, and the
+	// lock check below whether the installed bytes are the served ones, so both
+	// stay on the content hash.
 	if _, recorded := opts.ApprovedMCP[a.Source+"\x00"+ApprovalName(a)]; recorded {
 		return false
 	}
