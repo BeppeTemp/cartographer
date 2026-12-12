@@ -42,6 +42,11 @@ type SecretFile struct {
 // recipient of the file. A caller maps it to its own words (which KB).
 var ErrDecrypt = errors.New("sops decrypt failed")
 
+// ErrUnknownName marks a name asked of ResolveNamed that no reference
+// declares. It carries no text of the call: the tool words the answer from the
+// names the concept declares (a secret error never repeats what the caller typed).
+var ErrUnknownName = errors.New("unknown name")
+
 // Error is an error whose text is safe to hand to a remote caller: it names the
 // step and the KB-relative path, never a server path nor sops diagnostics. The
 // detail (the wrapped error, sops stderr) is for the server log; read it with
@@ -236,7 +241,7 @@ func ResolveNamed(kbRoot string, refs []SecretRef, only []string, env ...string)
 		for _, n := range only {
 			ref, ok := declared[n]
 			if !ok {
-				return nil, fmt.Errorf("unknown name %q", n)
+				return nil, ErrUnknownName
 			}
 			if asked[n] { // a name asked twice is resolved once
 				continue
@@ -547,20 +552,20 @@ func selectorForPointer(root *yaml.Node, pointer string) (string, error) {
 				if i == len(parts)-1 {
 					return b.String(), nil
 				}
-				return "", fmt.Errorf("JSON Pointer %q: missing mapping key %q", pointer, part)
+				return "", fmt.Errorf("the key names a mapping key the file does not have")
 			}
 			n = child
 		case yaml.SequenceNode:
 			idx, err := strconv.Atoi(part)
 			if err != nil || idx < 0 || idx >= len(n.Content) {
-				return "", fmt.Errorf("JSON Pointer %q: invalid sequence index %q", pointer, part)
+				return "", fmt.Errorf("the key names an invalid sequence index")
 			}
 			b.WriteString("[")
 			b.WriteString(strconv.Itoa(idx))
 			b.WriteByte(']')
 			n = n.Content[idx]
 		default:
-			return "", fmt.Errorf("JSON Pointer %q: cannot descend through scalar", pointer)
+			return "", fmt.Errorf("the key descends through a scalar")
 		}
 	}
 	return b.String(), nil
@@ -575,10 +580,10 @@ func verifyEncryptedPointer(data []byte, pointer string) error {
 		return err
 	}
 	if target.Kind != yaml.ScalarNode {
-		return fmt.Errorf("sops result target %q is not a scalar", pointer)
+		return fmt.Errorf("sops result target is not a scalar")
 	}
 	if !strings.HasPrefix(target.Value, "ENC[") {
-		return fmt.Errorf("sops result left target %q cleartext", pointer)
+		return fmt.Errorf("sops result left the target cleartext")
 	}
 	return nil
 }

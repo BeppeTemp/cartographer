@@ -2,6 +2,7 @@ package lint
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/okf"
@@ -18,6 +19,10 @@ import (
 // secretRefForm is the form a secret_refs entry takes, as the refusals show it.
 const secretRefForm = "NAME=secrets/file.sops.yaml#/json-pointer"
 
+// secretRefNameForm is the shape of a NAME (the one the write gate and
+// secret_resolve accept).
+var secretRefNameForm = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 func secretRefFindings(fm *okf.Frontmatter, relPath, kbRoot string) []Finding {
 	raw, ok := fm.Get("secret_refs")
 	if !ok || kbRoot == "" {
@@ -31,16 +36,26 @@ func secretRefFindings(fm *okf.Frontmatter, relPath, kbRoot string) []Finding {
 			Message: "secret_refs must be a list of " + secretRefForm + ", not a single value",
 		})}
 	}
-	for _, entry := range entries {
+	for i, entry := range entries {
+		pos := i + 1
 		eq, hash := strings.Index(entry, "="), strings.Index(entry, "#")
 		if eq <= 0 || hash <= eq+1 || hash == len(entry)-1 {
 			out = append(out, newFinding("secret_ref_broken", Finding{
 				Path:    relPath,
-				Message: fmt.Sprintf("secret_refs entry %q is malformed: expected %s", entry, secretRefForm),
+				Message: fmt.Sprintf("secret_refs entry %d is malformed: expected %s", pos, secretRefForm),
 			}))
 			continue
 		}
 		name, file, ptr := entry[:eq], entry[eq+1:hash], entry[hash+1:]
+		// A message never repeats what the writer typed (R178): a NAME that is
+		// no identifier, or an entry of the hook form, is told by position only.
+		if !secretRefNameForm.MatchString(name) {
+			out = append(out, newFinding("secret_ref_broken", Finding{
+				Path:    relPath,
+				Message: fmt.Sprintf("secret_refs entry %d is malformed: expected %s", pos, secretRefForm),
+			}))
+			continue
+		}
 		if strings.HasPrefix(entry[eq+1:], "hook:") {
 			continue // served by a resolver hook, not a file of the KB
 		}
@@ -50,21 +65,24 @@ func secretRefFindings(fm *okf.Frontmatter, relPath, kbRoot string) []Finding {
 		if !sops.InSecretsDir(file) {
 			out = append(out, newFinding("secret_ref_broken", Finding{
 				Path:    relPath,
-				Message: fmt.Sprintf("secret_refs %s: the file must be a canonical path under secrets/ (no .. or . segment), as secrets/<name>.sops.yaml; fix the reference or create the secret with secret_set", name),
+				Message: fmt.Sprintf("secret_refs entry %d: the file must be a canonical path under secrets/ (no .. or . segment), as secrets/<name>.sops.yaml; fix the reference or create the secret with secret_set", pos),
 			}))
 			continue
 		}
 		if !strings.HasPrefix(ptr, "/") {
 			out = append(out, newFinding("secret_ref_broken", Finding{
 				Path:    relPath,
-				Message: fmt.Sprintf("secret_refs %s: the key must be a JSON Pointer starting with /, as secrets/<name>.sops.yaml#/key; fix the reference", name),
+				Message: fmt.Sprintf("secret_refs entry %d: the key must be a JSON Pointer starting with /, as secrets/<name>.sops.yaml#/key; fix the reference", pos),
 			}))
 			continue
 		}
 		if problem := sops.RefProblem(kbRoot, file, ptr); problem != "" {
+			// The problem names the file and the pointer as written: the
+			// finding says <file> and <key>, by position.
+			problem = strings.ReplaceAll(strings.ReplaceAll(problem, file, "<file>"), ptr, "<key>")
 			out = append(out, newFinding("secret_ref_broken", Finding{
 				Path:    relPath,
-				Message: fmt.Sprintf("secret_refs %s: %s; fix the reference or create the secret with secret_set", name, problem),
+				Message: fmt.Sprintf("secret_refs entry %d: %s; fix the reference or create the secret with secret_set", pos, problem),
 			}))
 		}
 	}

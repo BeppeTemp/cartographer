@@ -294,7 +294,7 @@ func TestSecretResolve_NamesRestrictAndErrorsCarryNoServerPath(t *testing.T) {
 		t.Fatalf("names [PW] must ignore the broken X: %v", res.Content)
 	}
 	res = callSecretTool(t, tool, map[string]any{"concept_id": "svc-refs", "names": []string{"ZZ"}})
-	if !res.IsError || !strings.Contains(res.Content[0].Text, `unknown name "ZZ"`) {
+	if !res.IsError || !strings.Contains(res.Content[0].Text, `unknown name; the concept declares: PW, X`) {
 		t.Fatalf("undeclared name: %v", res.Content)
 	}
 	res = callSecretTool(t, tool, map[string]any{"concept_id": "svc-refs"})
@@ -334,7 +334,7 @@ func TestSecretToolMessagesSayTheWayOut(t *testing.T) {
 	k.AuthName = "kb-a"
 
 	res := callSecretTool(t, toolSecretSet(k), map[string]any{"path": "secrets/x.yaml", "key": "/k", "value": "v"})
-	if !res.IsError || !strings.Contains(res.Content[0].Text, "secrets/x.sops.yaml") {
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "secrets/<name>.sops.yaml") {
 		t.Errorf("secret_set bad path: %v", res.Content)
 	}
 

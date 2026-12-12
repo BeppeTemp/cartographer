@@ -813,7 +813,7 @@ func TestLint_SecretRefsCommentedList(t *testing.T) {
 	got := findingsOf(findings, "secret_ref_broken")
 	malformed := false
 	for _, f := range got {
-		malformed = malformed || strings.Contains(f.Message, "NOEQUALS")
+		malformed = malformed || strings.Contains(f.Message, "entry 2 is malformed")
 		if strings.Contains(f.Message, "single value") {
 			t.Fatalf("a commented list was read as a single value: %v", f)
 		}

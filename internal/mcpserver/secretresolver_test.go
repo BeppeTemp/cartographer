@@ -140,7 +140,7 @@ func TestSecretResolver_MixedWithSOPS(t *testing.T) {
 		t.Fatalf("sops name = %q, hook hits %d -> %d", resultText(res), before, h.hits.Load())
 	}
 	res = h.call(resolverAdmin, "secret_resolve", map[string]any{"concept_id": "mixed", "names": []string{"API", "NOPE"}})
-	if !res.IsError || !strings.Contains(resultText(res), `unknown name "NOPE"`) {
+	if !res.IsError || !strings.Contains(resultText(res), `unknown name; the concept declares: API, TOKEN`) {
 		t.Fatalf("unknown name = %q", resultText(res))
 	}
 	// A NAME declared twice across the two forms is refused.
@@ -155,7 +155,7 @@ func TestSecretResolver_UnknownHookIsABrokenReference(t *testing.T) {
 	h := resolverServer(t, "")
 	writeSecretConcept(t, h.k.Root, "other", "type: Dossier\nsecret_refs:\n  - API=hook:acme/other#prod/api\n")
 	res := h.call(resolverAdmin, "secret_resolve", map[string]any{"concept_id": "other"})
-	if !res.IsError || !strings.Contains(resultText(res), `reference API: secret resolver "acme/other" is not configured`) || h.hits.Load() != 0 {
+	if !res.IsError || !strings.Contains(resultText(res), `reference API: the secret resolver of this entry is not configured`) || h.hits.Load() != 0 {
 		t.Fatalf("unknown hook = %q (hits %d)", resultText(res), h.hits.Load())
 	}
 	// A server without hooks reads the same reference as broken too.

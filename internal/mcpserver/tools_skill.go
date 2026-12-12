@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"log"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -196,6 +195,27 @@ func errNoAgeKey(k *kb.KB) error {
 	return fmt.Errorf("requires an age key for this KB: the operator creates it with `age-keygen -o <credentials_dir>/%s.age` (or default.age for every KB), then adds its public key to the KB's .sops.yaml (`cartographer kb secrets init` does both)", n)
 }
 
+// badSecretRefEntry is the refusal of a secret_refs entry: its position and the
+// expected form, never the entry, its NAME or its target. A secret error repeats
+// nothing the caller typed (R178).
+func badSecretRefEntry(pos int) error {
+	return fmt.Errorf("invalid secret_refs entry %d; expected NAME=secrets/file.sops.yaml#/json-pointer or NAME=hook:<plugin>/<name>#<key>", pos)
+}
+
+// unknownNameError answers a name the concept does not declare. It lists only
+// the names the concept itself declares (sorted, at most 20), never the text of
+// the call.
+func unknownNameError(declared []string) error {
+	names := append([]string(nil), declared...)
+	sort.Strings(names)
+	more := ""
+	if len(names) > 20 {
+		more = fmt.Sprintf(" (+%d more)", len(names)-20)
+		names = names[:20]
+	}
+	return fmt.Errorf("unknown name; the concept declares: %s%s", strings.Join(names, ", "), more)
+}
+
 var secretRefName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // parseSecretRefs reads secret_refs into the sops references and the
@@ -210,14 +230,14 @@ func parseSecretRefs(raw any, reg *hooks.Registry) ([]sops.SecretRef, []hooks.Se
 	refs := make([]sops.SecretRef, 0, len(entries))
 	var hookRefs []hooks.SecretRef
 	seen := map[string]bool{}
-	for _, entry := range entries {
+	for i, entry := range entries {
 		eq, hash := strings.Index(entry, "="), strings.Index(entry, "#")
 		if eq <= 0 || hash <= eq+1 || hash == len(entry)-1 {
-			return nil, nil, fmt.Errorf("invalid secret_refs entry %q; expected NAME=secrets/file.sops.yaml#/json-pointer", entry)
+			return nil, nil, badSecretRefEntry(i + 1)
 		}
 		name, path, ptr := entry[:eq], entry[eq+1:hash], entry[hash+1:]
 		if strings.HasPrefix(path, hooks.SecretRefPrefix) && secretRefName.MatchString(name) && !seen[name] {
-			ref, err := parseHookSecretRef(entry, name, path, ptr, reg)
+			ref, err := parseHookSecretRef(i+1, name, path, ptr, reg)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -226,7 +246,7 @@ func parseSecretRefs(raw any, reg *hooks.Registry) ([]sops.SecretRef, []hooks.Se
 			continue
 		}
 		if strings.TrimSpace(name) != name || strings.TrimSpace(path) != path || strings.TrimSpace(ptr) != ptr || !secretRefName.MatchString(name) || !isSecretsPath(path) || !strings.HasPrefix(ptr, "/") || seen[name] {
-			return nil, nil, fmt.Errorf("invalid secret_refs entry %q; expected NAME=secrets/file.sops.yaml#/json-pointer", entry)
+			return nil, nil, badSecretRefEntry(i + 1)
 		}
 		seen[name] = true
 		refs = append(refs, sops.SecretRef{Name: name, SOPSFile: path, SOPSKey: ptr})
@@ -260,6 +280,18 @@ type resolvedSecrets struct {
 	// targets is where each name points: the secrets file and pointer, the
 	// resolver hook and key, or the secrets_source file that holds it. Never a value.
 	targets map[string]string
+}
+
+// declaredNames lists the names the concept declares, from both reference forms.
+func declaredNames(refs []sops.SecretRef, hookRefs []hooks.SecretRef) []string {
+	out := make([]string, 0, len(refs)+len(hookRefs))
+	for _, r := range refs {
+		out = append(out, r.Name)
+	}
+	for _, r := range hookRefs {
+		out = append(out, r.Name)
+	}
+	return out
 }
 
 // declaredTargets lists where declared references point, by name.
@@ -306,6 +338,9 @@ func resolveFrontmatterSecrets(ctx requestContext, k *kb.KB, conceptID string, f
 	}
 	if refs != nil {
 		values, err := sops.ResolveNamed(k.Root, refs, names, sops.AgeKeyEnv(keyFile)...)
+		if errors.Is(err, sops.ErrUnknownName) {
+			return resolvedSecrets{}, unknownNameError(declaredNames(refs, nil))
+		}
 		return resolvedSecrets{values: values, source: "declared refs", targets: declaredTargets(refs, nil)}, secretError(k, err)
 	}
 	raw, ok := fm.Get("secrets_source")
@@ -333,7 +368,11 @@ func resolveFrontmatterSecrets(ctx requestContext, k *kb.KB, conceptID string, f
 	}
 	for _, n := range names {
 		if _, ok := values[n]; !ok {
-			return resolvedSecrets{}, fmt.Errorf("unknown name %q", n)
+			keys := make([]string, 0, len(values))
+			for key := range values {
+				keys = append(keys, key)
+			}
+			return resolvedSecrets{}, unknownNameError(keys)
 		}
 	}
 	targets := make(map[string]string, len(owner))
@@ -368,7 +407,7 @@ func resolveDeclaredWithHooks(ctx requestContext, k *kb.KB, conceptID string, re
 			case declared[n]:
 				sopsNames = append(sopsNames, n)
 			default:
-				return resolvedSecrets{}, fmt.Errorf("unknown name %q", n)
+				return resolvedSecrets{}, unknownNameError(declaredNames(refs, hookRefs))
 			}
 			asked[n] = true
 		}
@@ -447,14 +486,17 @@ func toolSecretResolve(k *kb.KB) Tool {
 		}
 		data, err := k.ReadConcept(okf.ConceptID(p.ConceptID))
 		if errors.Is(err, okf.ErrInvalidPath) {
-			return errorResult(fmt.Sprintf("secret_resolve: concept_id %q is not the id of a concept that declares secret_refs; a reference (NAME=secrets/file.sops.yaml#/pointer) is declared in that concept's secret_refs, not passed here", p.ConceptID)), nil
+			return errorResult(fmt.Sprintf("secret_resolve: concept_id is not the id of a concept that declares secret_refs; a reference (NAME=secrets/file.sops.yaml#/pointer) is declared in that concept's secret_refs, not passed here")), nil
 		}
 		if err != nil {
-			return errorResult(fmt.Sprintf("secret_resolve %q: %v", p.ConceptID, err)), nil
+			if errors.Is(err, fs.ErrNotExist) {
+				return errorResult("secret_resolve: concept not found"), nil
+			}
+			return errorResult("secret_resolve: the concept cannot be read"), nil
 		}
 		fm, err := okf.ParseFrontmatter(data.FrontmatterRaw)
 		if err != nil {
-			return errorResult("secret_resolve: parse frontmatter: " + err.Error()), nil
+			return errorResult("secret_resolve: the concept's frontmatter does not parse"), nil
 		}
 		res, err := resolveFrontmatterSecrets(ctx, k, p.ConceptID, fm, p.Names)
 		if err != nil {
@@ -508,16 +550,25 @@ func toolSecretResolve(k *kb.KB) Tool {
 	}}
 }
 
-// suggestSopsPath proposes the path secret_set expects for a refused one.
-func suggestSopsPath(p string) string {
-	base := path.Base(strings.ReplaceAll(p, "\\", "/"))
-	for _, ext := range []string{".sops.yaml", ".yaml", ".yml"} {
-		base = strings.TrimSuffix(base, ext)
+// secretSetError is the answer to a failed secret_set. The sops package names
+// the KB-relative file and may quote the pointer, and a hostile sops binary
+// could print its stdin (the value): the caller's own path, key and value are
+// masked in what the caller reads and in the server log, which keeps the rest of
+// the detail (R178).
+func secretSetError(k *kb.KB, err error, typed ...string) string {
+	mask := func(s string) string {
+		for _, t := range typed {
+			if t != "" {
+				s = strings.ReplaceAll(s, t, "<arg>")
+			}
+		}
+		return s
 	}
-	if base == "" || base == "." || base == "/" {
-		base = "name"
+	log.Printf("secrets: %s: secret_set: %s", kbName(k), mask(sops.Detail(err)))
+	if errors.Is(err, sops.ErrDecrypt) {
+		return "secret_set: age key missing or invalid for " + kbName(k)
 	}
-	return "secrets/" + base + ".sops.yaml"
+	return "secret_set: " + mask(err.Error())
 }
 
 func toolSecretSet(k *kb.KB) Tool {
@@ -536,28 +587,30 @@ func toolSecretSet(k *kb.KB) Tool {
 			return errorResult("secret_set: 'value' must not be empty: an empty string cannot be stored encrypted"), nil
 		}
 		if !isSecretsPath(p.Path) {
-			return errorResult(fmt.Sprintf("secret_set: path %q must be a local secrets/<name>.sops.yaml path, for example %s", p.Path, suggestSopsPath(p.Path))), nil
+			return errorResult("secret_set: path must be a local secrets/<name>.sops.yaml path"), nil
 		}
+		// The audit records the path only now that it is validated.
+		audit := map[string]string{"path": p.Path}
 		_, statErr := os.Lstat(filepath.Join(k.Root, p.Path))
 		creating := os.IsNotExist(statErr)
 		keyFile := k.SopsAgeKey()
 		if keyFile == "" {
-			return errorResult("secret_set: " + errNoAgeKey(k).Error()), nil
+			return withResultAudit(errorResult("secret_set: "+errNoAgeKey(k).Error()), audit), nil
 		}
 		if creating {
 			// D1191: the recipients are the operator's creation rule, never the caller's.
 			if err := sops.Create(k.Root, p.Path, p.Key, p.Value, keyFile, sops.AgeKeyEnv(keyFile)...); err != nil {
 				if errors.Is(err, sops.ErrNoConfig) {
-					return errorResult("secret_set: file does not exist and the KB has no .sops.yaml; bootstrapping encryption and its recipients is an operator action"), nil
+					return withResultAudit(errorResult("secret_set: file does not exist and the KB has no .sops.yaml; bootstrapping encryption and its recipients is an operator action"), audit), nil
 				}
-				return errorResult("secret_set: " + secretError(k, err).Error()), nil
+				return withResultAudit(errorResult(secretSetError(k, err, p.Path, p.Key, p.Value)), audit), nil
 			}
-			return textResult(fmt.Sprintf("secret_set: created %s %s", p.Path, p.Key)), nil
+			return withResultAudit(textResult("secret_set: created the file and set the key"), audit), nil
 		}
 		if err := sops.Set(k.Root, p.Path, p.Key, p.Value, sops.AgeKeyEnv(keyFile)...); err != nil {
-			return errorResult("secret_set: " + secretError(k, err).Error()), nil
+			return withResultAudit(errorResult(secretSetError(k, err, p.Path, p.Key, p.Value)), audit), nil
 		}
-		return textResult(fmt.Sprintf("secret_set: updated %s %s", p.Path, p.Key)), nil
+		return withResultAudit(textResult("secret_set: updated the key"), audit), nil
 	}}
 }
 

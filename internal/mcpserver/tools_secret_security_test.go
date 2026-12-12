@@ -73,7 +73,7 @@ func TestServiceAndSecretResolveScopeDeclaredRefs(t *testing.T) {
 	}
 	args, _ = json.Marshal(map[string]any{"concept_id": "dossier", "names": []string{"UNKNOWN"}})
 	got, _ = toolSecretResolve(k).Handler(authLocalContext(), args)
-	if !got.IsError || !strings.Contains(got.Content[0].Text, `unknown name "UNKNOWN"`) {
+	if !got.IsError || !strings.Contains(got.Content[0].Text, `unknown name; the concept declares: TOKEN`) {
 		t.Fatalf("unknown filter=%#v", got)
 	}
 	writeSecretConcept(t, k.Root, "none", "type: Dossier\n")
@@ -105,7 +105,7 @@ func TestSecretSetSafetyAndRegistration(t *testing.T) {
 	value := "private-value"
 	args, _ := json.Marshal(map[string]string{"path": "secrets/test.sops.yaml", "key": "/key", "value": value})
 	res, _ := toolSecretSet(k).Handler(authLocalContext(), args)
-	if res.IsError || strings.Contains(res.Content[0].Text, value) || !strings.Contains(res.Content[0].Text, "secrets/test.sops.yaml /key") {
+	if res.IsError || strings.Contains(res.Content[0].Text, value) || !strings.Contains(res.Content[0].Text, "secret_set: updated") {
 		t.Fatalf("set=%#v", res)
 	}
 	if msg := commitMessage("secret_set", args); strings.Contains(msg, value) {

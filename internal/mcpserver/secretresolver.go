@@ -42,13 +42,13 @@ const maxSecretHookKey = 512
 
 // parseHookSecretRef reads the target of NAME=hook:<plugin>/<name>#<key>. The
 // hook must be a configured secret_resolver, else the reference is broken.
-func parseHookSecretRef(entry, name, target, key string, reg *hooks.Registry) (hooks.SecretRef, error) {
+func parseHookSecretRef(pos int, name, target, key string, reg *hooks.Registry) (hooks.SecretRef, error) {
 	hook := strings.TrimPrefix(target, hooks.SecretRefPrefix)
 	if key == "" || len(key) > maxSecretHookKey || strings.TrimSpace(key) != key || strings.IndexFunc(key, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
-		return hooks.SecretRef{}, fmt.Errorf("invalid secret_refs entry %q; expected NAME=hook:<plugin>/<name>#<key>", entry)
+		return hooks.SecretRef{}, fmt.Errorf("invalid secret_refs entry %d; expected NAME=hook:<plugin>/<name>#<key>", pos)
 	}
 	if !reg.IsResolver(hook) {
-		return hooks.SecretRef{}, fmt.Errorf("reference %s: secret resolver %q is not configured on this server", name, hook)
+		return hooks.SecretRef{}, fmt.Errorf("reference %s: the secret resolver of this entry is not configured on this server", name)
 	}
 	return hooks.SecretRef{Name: name, Hook: hook, Key: key}, nil
 }

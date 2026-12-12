@@ -139,7 +139,7 @@ func TestResolveSecrets_Failures(t *testing.T) {
 		name, body, want string
 	}{
 		{"no value", `{"version":1}`, "secret_refs API: the resolver answered no value"},
-		{"deny", `{"version":1,"decision":"deny","reason":"not for you"}`, "secret_refs API: refused by the resolver: not for you"},
+		{"deny", `{"version":1,"decision":"deny","reason":"not for you"}`, "secret_refs API: refused by the resolver"},
 		{"wrong version", `{"version":2,"value":"v"}`, "secret_refs API: resolver unavailable"},
 	} {
 		s, _ := serve(t, answer(c.body))
@@ -191,5 +191,21 @@ func TestSecretCacheIsBounded(t *testing.T) {
 	}
 	if len(c.m) != maxSecretCache {
 		t.Fatalf("len = %d, want %d", len(c.m), maxSecretCache)
+	}
+}
+
+// The reason a resolver denies with goes to the server log only: the error the
+// caller gets is a fixed sentence (a secret error repeats nothing it was handed).
+func TestResolveSecrets_DenyReasonIsLoggedNotReturned(t *testing.T) {
+	t.Parallel()
+	const reason = "SENTINEL-reason-7f3a"
+	s, _ := serve(t, answer(`{"version":1,"decision":"deny","reason":"`+reason+`"}`))
+	r, _, lg := resolverReg(t, s.URL)
+	_, err := r.ResolveSecrets(context.Background(), SecretQuery{}, []SecretRef{{Name: "API", Hook: "acme/vault", Key: "k"}})
+	if err == nil || strings.Contains(err.Error(), reason) {
+		t.Fatalf("the refusal repeats the reason: %v", err)
+	}
+	if !strings.Contains(strings.Join(lg.lines, "\n"), reason) {
+		t.Errorf("the reason is not in the log: %v", lg.lines)
 	}
 }

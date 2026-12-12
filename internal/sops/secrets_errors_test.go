@@ -139,7 +139,7 @@ func TestResolveNamedRestrictsToTheNamedRefs(t *testing.T) {
 	if err != nil || got["PW"] != "hunter2" || len(got) != 1 {
 		t.Fatalf("got %v, %v", got, err)
 	}
-	if _, err := ResolveNamed(root, refs, []string{"ZZ"}); err == nil || !strings.Contains(err.Error(), `unknown name "ZZ"`) {
+	if _, err := ResolveNamed(root, refs, []string{"ZZ"}); !errors.Is(err, ErrUnknownName) || strings.Contains(err.Error(), "ZZ") {
 		t.Fatalf("undeclared name: %v", err)
 	}
 	// Without names every reference is resolved, so the broken one is found,
