@@ -381,6 +381,9 @@ configured by `auth.rate_limit` (`docs/deployment.md`).
   never refuses anyone. A lockout logs `auth: rate limit: peer <address> locked
   for <n>s after <k> distinct refused bearers`. A stream that was open when its
   address got locked is not cut.
+- **The client.** A request answered 429 fails with an HTTP error that states the
+  `Retry-After` delay (`too many failed attempts; retry in <n>s (a stale token is
+  the usual cause)`), not as an unauthorized one: the token may be fine.
 - **CORS.** `APICORS` stands outside the token middleware: a preflight from a
   locked address is answered, and a 429 to a listed origin exposes `Retry-After`.
 
@@ -784,6 +787,8 @@ that carried the request (`via`), so a write by `user:alice` through an SSO
 proxy reads as the person, the kind and the bearer. Both are trailing
 `omitempty` fields hashed only when present, like `result_bytes`, so events
 written before them verify unchanged.
+
+When the failed-authentication brake locks a peer address (§Failed attempts are rate limited) it records one pair whose `tool` is `auth_lockout`: `transport` `http`, no KB, no principal, outcome `unauthenticated`, and the resources `peer` (the masked address), `failures` (how many distinct refused bearers the address had) and, when a refused bearer matched an expired token, `token_ids` (at most 5 ids, comma separated). One pair per lockout, not per refused request, and never a bearer value. An address is personal data in some jurisdictions and the chain cannot be edited, so an IPv6 peer is recorded reduced to its /64 and an IPv4 peer in full. A failed append is logged once and never changes the 429.
 
 Entries form a JSONL hash chain signed with Ed25519: altering one recorded
 entry invalidates every entry after it.

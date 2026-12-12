@@ -2,10 +2,15 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/BeppeTemp/cartographer/internal/audit"
@@ -378,4 +383,80 @@ func TestAuditUnknownToolNameBounded(t *testing.T) {
 			t.Fatalf("tool name not bounded: %d bytes", len(e.Tool))
 		}
 	}
+}
+
+// AC-auth-hardening-24: a lockout appends one attempt+completion pair of tool
+// auth_lockout; refused requests during the lock and concurrent failures add
+// none; the chain verifies and no token value is in it.
+func TestAuditAuthLockoutWritesOnePair(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l, err := audit.OpenWithOptions(path, audit.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	ts := auth.NewScopedTokenStore([]auth.ScopedToken{
+		{Token: "valid-token", Principal: "svc", Policy: auth.Policy{Admin: true}},
+		{Token: "expired-token", Principal: "old-svc", Policy: auth.Policy{Admin: true}, ExpiresAt: time.Now().Add(-time.Hour)},
+	}).RequireAuth()
+	ts.OnLockout(func(ev auth.LockoutEvent) { AuditAuthLockout(l, ev) })
+	h := ts.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	hit := func(token string) int {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		req.RemoteAddr = "198.51.100.30:5000"
+		req.Header.Set("Authorization", "Bearer "+token)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	hit("expired-token")
+	var wg sync.WaitGroup
+	for i := 0; i < 30; i++ { // concurrent failures, well past the threshold
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			hit(fmt.Sprintf("canary-guess-%d", i))
+		}(i)
+	}
+	wg.Wait()
+	for i := 0; i < 10; i++ { // refused requests during the lock
+		if code := hit("valid-token"); code != http.StatusTooManyRequests {
+			t.Fatalf("not locked: %d", code)
+		}
+	}
+	entries := auditEntries(t, path)
+	if len(entries) != 2 {
+		t.Fatalf("%d audit entries, want one pair: %+v", len(entries), entries)
+	}
+	for _, e := range entries {
+		if e.Tool != audit.ToolAuthLockout || e.Transport != "http" || e.PrincipalID != "" || e.KB != "" {
+			t.Errorf("entry = %+v", e)
+		}
+		if e.Resources["peer"] != "198.51.100.30" || e.Resources["failures"] != "20" || e.Resources["token_ids"] != "old-svc" {
+			t.Errorf("resources = %v", e.Resources)
+		}
+	}
+	if entries[0].Phase != audit.PhaseAttempt || entries[1].Phase != audit.PhaseCompletion || entries[1].Outcome != audit.OutcomeUnauthenticated {
+		t.Errorf("pair = %+v", entries)
+	}
+	if s, err := audit.VerifyAudit(path, "", nil, audit.VerifyOptions{}); err != nil || s.Valid != 2 {
+		t.Fatalf("verify: %+v %v", s, err)
+	}
+	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "canary-guess") || strings.Contains(string(raw), "expired-token") {
+		t.Fatal("a token value reached the audit log")
+	}
+}
+
+// A sink that cannot be written never turns into a panic or an error for the
+// caller, and a nil log is a no-op.
+func TestAuditAuthLockoutSurvivesAClosedLog(t *testing.T) {
+	t.Parallel()
+	AuditAuthLockout(nil, auth.LockoutEvent{Peer: "192.0.2.1", Failures: 20})
+	l, err := audit.OpenWithOptions(filepath.Join(t.TempDir(), "audit.jsonl"), audit.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	AuditAuthLockout(l, auth.LockoutEvent{Peer: "192.0.2.1", Failures: 20})
 }

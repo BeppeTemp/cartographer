@@ -721,6 +721,9 @@ func (c *MCPClient) doCtx(ctx context.Context, method string, params any) (json.
 			return nil, &RemoteError{State: RemoteUnavailable, Code: CodeUnauthorized,
 				Message: fmt.Sprintf("%s rejected the request", reqURL), Cause: c.unauthorizedCauseFor()}
 		}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return nil, tooManyAttempts(reqURL, resp)
+		}
 		// 400 and 404 are the statuses the 2026-07-28 revision uses to carry a
 		// JSON-RPC error (header mismatch, unsupported protocol version,
 		// unknown method). Surfacing the code and message beats "returned HTTP
@@ -1046,6 +1049,9 @@ func (c *MCPClient) healthOnce(ctx context.Context, hcp *http.Client, u *url.URL
 			return nil, nil, &RemoteError{State: RemoteUnavailable, Code: CodeUnauthorized,
 				Message: fmt.Sprintf("%s rejected the request", u), Cause: c.unauthorizedCauseFor()}
 		}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return nil, nil, tooManyAttempts(u.String(), resp)
+		}
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024))
 		if readErr != nil {
 			return nil, nil, &RemoteError{State: RemoteUnavailable, Code: CodeHTTPFailed,
@@ -1253,6 +1259,8 @@ func (c *MCPClient) apiCallInto(method, route, kbName string, body, out any, tim
 	case resp.StatusCode == http.StatusUnauthorized:
 		return &RemoteError{State: RemoteUnavailable, Code: CodeUnauthorized,
 			Message: fmt.Sprintf("%s rejected the request", u.Redacted()), Cause: c.unauthorizedCauseFor()}
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return tooManyAttempts(u.Redacted(), resp)
 	case resp.StatusCode == http.StatusUpgradeRequired:
 		re := &RemoteError{State: RemoteUnavailable, Code: CodeHTTPFailed,
 			Message: fmt.Sprintf("%s returned HTTP %d", u.Redacted(), resp.StatusCode), HTTPStatus: resp.StatusCode}
@@ -1278,6 +1286,20 @@ func (c *MCPClient) apiCallInto(method, route, kbName string, body, out any, tim
 		}
 	}
 	return nil
+}
+
+// tooManyAttempts is the error of a 429: the server's brake on failed
+// authentications (the peer address is locked until its window ends). It is a
+// failed HTTP call, not CodeUnauthorized: the token may be fine, and retrying
+// with it only extends nothing but the wait. The text carries the server's
+// Retry-After and never a token or a response body.
+func tooManyAttempts(target string, resp *http.Response) *RemoteError {
+	wait := "retry later"
+	if n, err := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After"))); err == nil && n > 0 {
+		wait = fmt.Sprintf("retry in %ds", n)
+	}
+	return &RemoteError{State: RemoteUnavailable, Code: CodeHTTPFailed, HTTPStatus: http.StatusTooManyRequests,
+		Message: fmt.Sprintf("%s refused the request: too many failed attempts; %s (a stale token is the usual cause)", target, wait)}
 }
 
 // serverErrorMessage is the `error.message` of an error body, on one line and

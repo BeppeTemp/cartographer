@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -400,6 +402,39 @@ func (s *Server) auditDeniedWith(kbOverride string, who auditWho, toolName strin
 		Phase: audit.PhaseCompletion, Outcome: audit.OutcomeUnauthorized,
 		DurationMs: time.Since(start).Milliseconds(),
 	})
+}
+
+var lockoutAuditFailureLogged atomic.Bool
+
+// AuditAuthLockout records one lockout of the failed-authentication brake as an
+// attempt+completion pair of tool audit.ToolAuthLockout (outcome unauthenticated,
+// no principal: the refused bearers named none). It carries the masked peer (an
+// IPv4 address in full, an IPv6 one reduced to its /64: an address is personal
+// data in some jurisdictions and the chain cannot be edited), the number of
+// distinct refused bearers and the ids of the expired tokens they matched, never
+// a bearer value. One pair per lockout, not per refused request. A failed
+// append is logged once and never changes the 429 the caller answers.
+func AuditAuthLockout(l *audit.Log, ev auth.LockoutEvent) {
+	if l == nil {
+		return
+	}
+	resources := map[string]string{"peer": ev.Peer, "failures": strconv.Itoa(ev.Failures)}
+	if len(ev.TokenIDs) > 0 {
+		resources["token_ids"] = truncateUTF8(strings.Join(ev.TokenIDs, ","), auditListMaxBytes)
+	}
+	requestID := newAuditRequestID()
+	base := audit.Entry{RequestID: requestID, Transport: "http", Tool: audit.ToolAuthLockout, ReadOnly: true, Resources: resources}
+	attempt := base
+	attempt.Phase = audit.PhaseAttempt
+	_, err := l.AppendEvent(attempt)
+	if err == nil {
+		done := base
+		done.Phase, done.Outcome = audit.PhaseCompletion, audit.OutcomeUnauthenticated
+		_, err = l.AppendEvent(done)
+	}
+	if err != nil && lockoutAuditFailureLogged.CompareAndSwap(false, true) {
+		log.Printf("audit: could not record an authentication lockout: %v (not logged again)", err)
+	}
 }
 
 // newAuditRequestID returns a random 32-hex-char correlation ID pairing one
