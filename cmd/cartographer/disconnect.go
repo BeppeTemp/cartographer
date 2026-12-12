@@ -103,6 +103,10 @@ type disconnectOptions struct {
 	// KeepTray leaves the status icon in place when the last provider goes
 	// (reconnect): it must not flap between the two halves of the cycle.
 	KeepTray bool
+	// KeepBindings leaves the workspace bindings and projection scopes of the
+	// disconnected providers in the config (reconnect): the rebuild gives them
+	// back and a crash between the halves loses nothing.
+	KeepBindings bool
 }
 
 // disconnectProviderResult is the per-provider outcome of a disconnect pass.
@@ -375,6 +379,9 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 	// just been cleaned, and a binding of a provider that is not connected
 	// would deliver nothing.
 	for _, p := range disconnected {
+		if opts.KeepBindings {
+			continue
+		}
 		delete(cfg.Workspaces, p)
 		delete(cfg.Scopes, p)
 	}

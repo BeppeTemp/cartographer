@@ -361,3 +361,257 @@ func TestSnapshotMaterializedVersions(t *testing.T) {
 		t.Errorf("unreachable server reported %v", got)
 	}
 }
+
+const reconnectThreeKBs = `{"status":"ok","version":"1.4.0","kbs":[{"name":"kb-a"},{"name":"kb-b"},{"name":"kb-c"}]}`
+
+// defaultBindingClient connects claude to three KBs, then returns the client to
+// the shape an upgraded one has: no binding of its own, the three KBs known
+// (#2763).
+func defaultBindingClient(t *testing.T, srvURL string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if _, err := doConnect(connectOptions{Providers: []string{"claude"}, Dir: dir, ServerURL: srvURL + "/mcp", Name: "cartographer", KBs: []string{"all"}}); err != nil {
+		t.Fatalf("doConnect: %v", err)
+	}
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ResetBinding("claude")
+	// kb-gone is known but no longer mounted: a named list would fail on it.
+	cfg.KnownKBs = []string{"kb-a", "kb-b", "kb-c", "kb-gone"}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// A client on the default binding with several KBs mounted ends connected with
+// the same KBs and is never asked for --kb.
+func TestDoReconnect_DefaultBindingKeepsKBs(t *testing.T) {
+	srv := multiKBServer(t, reconnectThreeKBs)
+	defer srv.Close()
+	dir := defaultBindingClient(t, srv.URL)
+
+	res, err := doReconnect(reconnectOptions{Target: "all", Dir: dir})
+	if err != nil {
+		t.Fatalf("doReconnect: %v", err)
+	}
+	if res.Connected == nil || len(res.LeftDisconnected) != 0 {
+		t.Fatalf("not rebuilt: %+v", res)
+	}
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := cfg.BoundKBs("claude")
+	if strings.Join(got, ",") != "kb-a,kb-b,kb-c" || strings.Join(cfg.Agents, ",") != "claude" {
+		t.Errorf("bound KBs = %v, agents = %v", got, cfg.Agents)
+	}
+	if !cfg.FollowsServer("claude") {
+		t.Error("the default binding must keep following the server (kbs: all)")
+	}
+}
+
+// An explicit binding, with its lineage opt-outs, and a workspace binding come
+// back as they were.
+func TestDoReconnect_KeepsBindingLineageAndWorkspaces(t *testing.T) {
+	srv := multiKBServer(t, reconnectThreeKBs)
+	defer srv.Close()
+	dir := t.TempDir()
+	ws := t.TempDir()
+	if _, err := doConnect(connectOptions{Providers: []string{"claude"}, Dir: dir, ServerURL: srv.URL + "/mcp", Name: "cartographer",
+		KBs: []string{"kb-a", "kb-b"}, Exclude: []string{"kb-c"}}); err != nil {
+		t.Fatalf("doConnect: %v", err)
+	}
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.BindWorkspaceWith("claude", ws, []string{"kb-b"}, clientconfig.BindOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := doReconnect(reconnectOptions{Target: "all", Dir: dir}); err != nil {
+		t.Fatalf("doReconnect: %v", err)
+	}
+	after, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, explicit := after.BoundOwnKBs("claude")
+	if !explicit || strings.Join(own, ",") != "kb-a,kb-b" || strings.Join(after.Clients["claude"].Exclude, ",") != "kb-c" {
+		t.Errorf("binding = %v explicit=%v exclude=%v", own, explicit, after.Clients["claude"].Exclude)
+	}
+	if len(after.Workspaces["claude"]) != 1 {
+		t.Errorf("workspace binding lost: %+v", after.Workspaces)
+	}
+}
+
+// A rebuild that cannot proceed stops before the disconnect: the provider stays
+// connected and the config as it was.
+func TestDoReconnect_CannotRebuildDisconnectsNothing(t *testing.T) {
+	srv := multiKBServer(t, reconnectThreeKBs)
+	defer srv.Close()
+	dir := defaultBindingClient(t, srv.URL)
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.KnownKBs = nil // nothing to carry over: the connect would ask for --kb
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	before := treeSnapshot(t, dir)
+
+	res, err := doReconnect(reconnectOptions{Target: "all", Dir: dir})
+	if err == nil {
+		t.Fatal("doReconnect succeeded without a KB selection")
+	}
+	if !strings.Contains(err.Error(), "nothing was disconnected") || res.Disconnected != nil || len(res.LeftDisconnected) != 0 {
+		t.Errorf("err = %v, res = %+v", err, res)
+	}
+	after := treeSnapshot(t, dir)
+	for name, content := range before {
+		if after[name] != content {
+			t.Errorf("%s changed although nothing was rebuilt", name)
+		}
+	}
+	if got, _ := clientconfig.Load(dir); got == nil || strings.Join(got.Agents, ",") != "claude" {
+		t.Errorf("claude no longer connected: %+v", got)
+	}
+}
+
+// The recovery command carries the KBs of the binding, so it works as printed.
+func TestReconnectRecoveryCommand_CarriesKBs(t *testing.T) {
+	cmd := reconnectRecoveryCommand([]string{"claude"}, connectOptions{ServerURL: "http://example.com/mcp", KBs: []string{"kb-a", "kb-b"}, NoLineage: true, Exclude: []string{"kb-c"}})
+	for _, want := range []string{"--kb kb-a --kb kb-b", "--no-lineage", "--exclude kb-c"} {
+		if !strings.Contains(cmd, want) {
+			t.Errorf("%q lacks %q", cmd, want)
+		}
+	}
+}
+
+// A connect half that fails after the disconnect prints a command with --kb.
+func TestDoReconnect_ConnectHalfFailureRecoveryHasKBs(t *testing.T) {
+	srv := multiKBServer(t, reconnectThreeKBs)
+	defer srv.Close()
+	dir := defaultBindingClient(t, srv.URL)
+	t.Setenv("CARTOGRAPHER_TEST_TOKEN", "a-token")
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Auth, cfg.Token = true, "${CARTOGRAPHER_TEST_TOKEN}"
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	tokenPath := clientconfig.TokenPath(dir)
+	_ = os.RemoveAll(tokenPath)
+	if err := os.MkdirAll(filepath.Join(tokenPath, "blocker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	res, err := doReconnect(reconnectOptions{Target: "all", Dir: dir})
+	if err == nil {
+		t.Skip("the token file did not block the connect half on this platform")
+	}
+	if len(res.LeftDisconnected) == 0 {
+		t.Fatalf("the failure was caught by the preflight, not the connect half: %v", err)
+	}
+	if cmd := reconnectRecoveryCommand(res.LeftDisconnected, res.ConnectOptions); !strings.Contains(cmd, "--kb all") {
+		t.Errorf("recovery command %q has no --kb", cmd)
+	}
+}
+
+// A value that came from the server or the config never reaches a shell as code.
+func TestReconnectRecoveryCommand_QuotesAndRefusesUnsafeNames(t *testing.T) {
+	for _, bad := range []string{"kb;rm -rf x", "kb$(id)", "a`b`", "a|b", "a b"} {
+		if cmd := recoveryCommandFor("linux", []string{"claude"}, connectOptions{ServerURL: "http://example.com/mcp", KBs: []string{"kb-a", bad}}); cmd != "" {
+			t.Errorf("KB name %q printed: %q", bad, cmd)
+		}
+		if cmd := recoveryCommandFor("linux", []string{"claude"}, connectOptions{KBs: []string{"kb-a"}, Exclude: []string{bad}}); cmd != "" {
+			t.Errorf("excluded name %q printed: %q", bad, cmd)
+		}
+	}
+	cmd := recoveryCommandFor("linux", []string{"claude"}, connectOptions{ServerURL: "http://example.com/mcp?x=$(id);y", CAFile: "/tmp/my ca.pem"})
+	for _, want := range []string{"--server-url 'http://example.com/mcp?x=$(id);y'", "--ca-file '/tmp/my ca.pem'"} {
+		if !strings.Contains(cmd, want) {
+			t.Errorf("%q lacks %q", cmd, want)
+		}
+	}
+	if cmd := recoveryCommandFor("windows", []string{"claude"}, connectOptions{ServerURL: "http://example.com/mcp?a=1;b"}); cmd != "" {
+		t.Errorf("a Windows-unsafe URL printed: %q", cmd)
+	}
+}
+
+// The workspace bindings stay in the file through the disconnect half.
+func TestDoReconnect_DisconnectHalfKeepsWorkspaceBindings(t *testing.T) {
+	srv := multiKBServer(t, reconnectThreeKBs)
+	defer srv.Close()
+	dir := t.TempDir()
+	ws := t.TempDir()
+	if _, err := doConnect(connectOptions{Providers: []string{"claude"}, Dir: dir, ServerURL: srv.URL + "/mcp", Name: "cartographer", KBs: []string{"kb-a", "kb-b"}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.BindWorkspaceWith("claude", ws, []string{"kb-b"}, clientconfig.BindOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := doDisconnectLocked(disconnectOptions{Providers: []string{"claude"}, Dir: dir, KeepToken: true, KeepTray: true, KeepBindings: true}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Workspaces["claude"]) != 1 {
+		t.Errorf("workspace binding dropped by the disconnect half: %+v", after.Workspaces)
+	}
+}
+
+// Two providers on Windows: a comma is not printable, so one command each.
+func TestReconnectRecoveryCommand_WindowsTwoProviders(t *testing.T) {
+	cmd := recoveryCommandFor("windows", []string{"claude", "codex"}, connectOptions{ServerURL: "http://example.com/mcp"})
+	lines := strings.Split(cmd, "\n")
+	if len(lines) != 2 || strings.Contains(cmd, ",") || !strings.Contains(lines[0], "--agents claude") || !strings.Contains(lines[1], "--agents codex") {
+		t.Errorf("command = %q", cmd)
+	}
+	if got := recoveryCommandFor("linux", []string{"claude", "codex"}, connectOptions{}); got != "cartographer connect --agents 'claude,codex'" {
+		t.Errorf("posix = %q", got)
+	}
+}
+
+// A server that does not answer is a rebuild that cannot proceed: nothing is
+// pruned, the provider stays connected.
+func TestDoReconnect_UnreachableServerDisconnectsNothing(t *testing.T) {
+	srv := multiKBServer(t, reconnectThreeKBs)
+	dir := defaultBindingClient(t, srv.URL)
+	srv.Close() // the port is closed from here on
+	before := treeSnapshot(t, dir)
+
+	res, err := doReconnect(reconnectOptions{Target: "all", Dir: dir})
+	if err == nil {
+		t.Fatal("doReconnect succeeded against a closed port")
+	}
+	if !strings.Contains(err.Error(), "nothing was disconnected") || !strings.Contains(err.Error(), "unreachable") || res.Disconnected != nil {
+		t.Errorf("err = %v, res = %+v", err, res)
+	}
+	after := treeSnapshot(t, dir)
+	if len(before) != len(after) {
+		t.Errorf("files pruned: %d before, %d after", len(before), len(after))
+	}
+	for name, content := range before {
+		if after[name] != content {
+			t.Errorf("%s changed", name)
+		}
+	}
+}

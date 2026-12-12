@@ -842,13 +842,20 @@ env (the `token` reference), pinned signing keys, MCP approvals, search roots an
 reset — a user who had to re-approve every MCP descriptor after an upgrade would simply stop running
 it. A provider that was not previously connected is rebuilt all the same, stating that it was not.
 
+**The KBs it keeps.** A provider's KB binding (its list, the `all` marker, `no_lineage`, `exclude`) and its
+workspace bindings and scope stay in `.cartographer.yaml` through both halves (the disconnect half of a reconnect
+does not drop them), so the rebuild never asks for `--kb`. A provider on the default binding while several KBs are
+known gets the `all` marker, so it keeps following the server: a KB mounted later reaches it. Whether the rebuild
+can proceed is checked with a dry-run connect **before** anything is disconnected: if it cannot, the command exits 2
+with `the rebuild cannot proceed, nothing was disconnected` and every provider stays connected. A server that does not answer is such a case for `reconnect` (a first `connect` still defers its skill sync): nothing is pruned, and the message says to run `reconnect` again once the server is up.
+
 **It is never automatic.** No upgrade path invokes it: the reasoning is D121's ("automatic repair
 never invents an approval, never broadens trust"), and removing and rewriting provider configuration
 is a bigger hammer than a repair.
 
 **Partial failure.** If the connect half fails after the disconnect half succeeded, the command
 exits 2, names the providers now left disconnected, and prints the exact `cartographer connect`
-invocation — with the same settings — that finishes the job. Silence there would leave an agent
+invocation — with the same settings that finishes the job. It carries `--kb` (one flag per KB, or `--kb all`) with `--no-lineage` and `--exclude` when the rebuilt providers share one stored binding, and no `--kb` when they differ (each binding is in the file and `connect` keeps it). Every value is quoted for the shell of the OS; a KB name outside letters, digits, `.`, `_` and `-`, or a value Windows cannot carry, prints no command, and the message names the setting to fix. Silence there would leave an agent
 without its MCP endpoint. A `--dry-run` failure leaves nothing disconnected, so it says nothing.
 
 After a successful rebuild the summary ends with the reminder that **already-open agent sessions

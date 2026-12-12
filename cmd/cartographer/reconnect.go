@@ -19,7 +19,12 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
+	"net/url"
 	"os"
+	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
@@ -58,7 +63,12 @@ func cmdReconnect(args []string) int {
 		// would leave an agent without its MCP endpoint and no hint of it.
 		if len(res.LeftDisconnected) > 0 {
 			fmt.Fprintf(os.Stderr, "these providers are now DISCONNECTED: %s\n", strings.Join(res.LeftDisconnected, ", "))
-			fmt.Fprintf(os.Stderr, "finish the rebuild with: %s\n", reconnectRecoveryCommand(res.LeftDisconnected, res.ConnectOptions))
+			if cmd := reconnectRecoveryCommand(res.LeftDisconnected, res.ConnectOptions); cmd != "" {
+				fmt.Fprintf(os.Stderr, "finish the rebuild with: %s\n", cmd)
+			} else {
+				fmt.Fprintf(os.Stderr, "no command is printed: the stored settings hold a KB name, URL or path that is not safe to paste into a shell. Fix the KB names under clients.<provider>.kbs (and exclude) or the server URL in %s, then run: cartographer connect --agents %s\n",
+					clientconfig.Path(dir), strings.Join(res.LeftDisconnected, ","))
+			}
 		}
 		return 2
 	}
@@ -145,8 +155,66 @@ func doReconnect(opts reconnectOptions) (reconnectResult, error) {
 		}
 	}
 
-	disconnected, err := doDisconnectLocked(disconnectOptions{Providers: providers, Dir: opts.Dir, DryRun: opts.DryRun, KeepToken: true, KeepTray: true})
+	// The binding a provider had is what the rebuild must give it back (#2763).
+	// A provider with an explicit binding keeps it across the disconnect (the
+	// file is preserved); one on the default has no list to keep and receives
+	// "every known KB", which a connect refuses to choose when the server
+	// mounts several: it gets the all marker (`kbs: all`), which resolves like
+	// the default and keeps following the server. The workspace bindings and
+	// scopes stay in the file: the disconnect half is told to keep them.
+	seed := seedProviders(cfg, providers)
+	var dryKBs []string
+	if len(seed) > 0 {
+		if opts.DryRun {
+			dryKBs = []string{kbSelectionAll}
+		} else if err := saveSeededBindings(opts.Dir, seed); err != nil {
+			return res, err
+		}
+	}
+	connectOpts := func(rebuild []string, dry bool) connectOptions {
+		return connectOptions{
+			Providers: rebuild,
+			Dir:       opts.Dir,
+			ServerURL: cfg.ServerURL,
+			Name:      cfg.ServerName,
+			Auth:      cfg.Auth,
+			Token:     cfg.Token,
+			DryRun:    dry,
+			KBs:       dryKBs,
+
+			AllowInsecureHTTP: cfg.AllowInsecureHTTP,
+			CAFile:            cfg.CAFilePath,
+		}
+	}
+
+	// Whether the rebuild can proceed is decided before anything is
+	// disconnected: a connect that would stop (a server that mounts several
+	// KBs and a binding that does not say which, a server that does not answer
+	// to the credential) must leave every provider as it is.
+	if !opts.DryRun {
+		pre := connectOpts(providers, true)
+		pre.Out = io.Discard
+		// A connect defers on a server that does not answer (documented, and
+		// right for a first connect); a rebuild that deferred would prune the
+		// providers and write nothing back, so for reconnect an unreachable
+		// server is a rebuild that cannot proceed.
+		if _, herr := enumerateKBs(pre.ServerURL, pre.Auth, pre.Token, pre.insecureHTTPAllowed()); herr != nil && !isRejectedCredential(herr) {
+			revertSeededBindings(opts.Dir, seed)
+			return res, fmt.Errorf("the rebuild cannot proceed, nothing was disconnected: the server at %s is unreachable (%v); run reconnect again once it is up", redactURL(pre.ServerURL), herr)
+		}
+		if _, err := doConnectLocked(pre); err != nil {
+			revertSeededBindings(opts.Dir, seed)
+			msg := strings.TrimSuffix(err.Error(), "; the server is reachable; nothing was written")
+			msg = strings.TrimSuffix(msg, "; nothing was written")
+			return res, fmt.Errorf("the rebuild cannot proceed, nothing was disconnected: %s", msg)
+		}
+	}
+
+	disconnected, err := doDisconnectLocked(disconnectOptions{Providers: providers, Dir: opts.Dir, DryRun: opts.DryRun, KeepToken: true, KeepTray: true, KeepBindings: true})
 	if err != nil {
+		if !opts.DryRun {
+			revertSeededBindings(opts.Dir, seed)
+		}
 		return res, err
 	}
 	res.Disconnected = &disconnected
@@ -162,23 +230,13 @@ func doReconnect(opts reconnectOptions) (reconnectResult, error) {
 		}
 	}
 
-	res.ConnectOptions = connectOptions{
-		Providers: rebuild,
-		Dir:       opts.Dir,
-		ServerURL: cfg.ServerURL,
-		Name:      cfg.ServerName,
-		Auth:      cfg.Auth,
-		Token:     cfg.Token,
-		DryRun:    opts.DryRun,
-
-		AllowInsecureHTTP: cfg.AllowInsecureHTTP,
-		CAFile:            cfg.CAFilePath,
-	}
+	res.ConnectOptions = connectOpts(rebuild, opts.DryRun)
 	connectRes, err := doConnectLocked(res.ConnectOptions)
 	if err != nil {
 		// A dry run wrote nothing, so nothing was left disconnected either.
 		if !opts.DryRun {
 			res.LeftDisconnected = rebuild
+			res.ConnectOptions.KBs, res.ConnectOptions.NoLineage, res.ConnectOptions.Exclude = recoveryBinding(opts.Dir, rebuild)
 		}
 		return res, err
 	}
@@ -186,28 +244,167 @@ func doReconnect(opts reconnectOptions) (reconnectResult, error) {
 	return res, nil
 }
 
+// recoveryWord is the charset of a KB name a printed command carries.
+var recoveryWord = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
 // reconnectRecoveryCommand renders the exact `cartographer connect` invocation
 // that finishes a rebuild whose connect half failed — with the same settings
 // reconnect was using, so recovering never means reconstructing them by hand.
+// Every value is quoted for the shell of the OS, and a KB name outside
+// [A-Za-z0-9._-] (it comes from the server) is never printed: the answer is
+// then "" and the caller says which setting to fix.
 func reconnectRecoveryCommand(providers []string, opts connectOptions) string {
+	return recoveryCommandFor(runtime.GOOS, providers, opts)
+}
+
+func recoveryCommandFor(goos string, providers []string, opts connectOptions) string {
+	for _, kb := range append(slices.Clone(opts.KBs), opts.Exclude...) {
+		if !recoveryWord.MatchString(kb) {
+			return ""
+		}
+	}
+	joined := strings.Join(providers, ",")
+	// A comma is not printable on Windows: one command per provider there.
+	if goos == "windows" && len(providers) > 1 {
+		lines := make([]string, 0, len(providers))
+		for _, p := range providers {
+			line := recoveryCommandFor(goos, []string{p}, opts)
+			if line == "" {
+				return ""
+			}
+			lines = append(lines, line)
+		}
+		return strings.Join(lines, "\n")
+	}
+	if !hintable(goos, opts.ServerURL, opts.CAFile, joined) {
+		return ""
+	}
+	q := func(v string) string { return hintQuote(goos, v) }
 	var sb strings.Builder
 	sb.WriteString("cartographer connect --agents ")
-	sb.WriteString(strings.Join(providers, ","))
+	sb.WriteString(q(joined))
 	if opts.ServerURL != "" {
-		fmt.Fprintf(&sb, " --server-url %s", opts.ServerURL)
+		fmt.Fprintf(&sb, " --server-url %s", q(opts.ServerURL))
+	}
+	// One flag per name: a comma is not printable on Windows.
+	for _, kb := range opts.KBs {
+		fmt.Fprintf(&sb, " --kb %s", kb)
+	}
+	if len(opts.KBs) > 0 {
+		if opts.NoLineage {
+			sb.WriteString(" --no-lineage")
+		}
+		for _, kb := range opts.Exclude {
+			fmt.Fprintf(&sb, " --exclude %s", kb)
+		}
 	}
 	if opts.AllowInsecureHTTP {
 		sb.WriteString(" --allow-insecure-http")
 	}
 	if opts.CAFile != "" {
-		fmt.Fprintf(&sb, " --ca-file %s", opts.CAFile)
+		fmt.Fprintf(&sb, " --ca-file %s", q(opts.CAFile))
 	}
 	if opts.Auth {
 		sb.WriteString(" --auth")
 		// A literal token is in the file and never goes on a command line.
 		if name := opts.tokenEnvName(); name != "" && (&clientconfig.Config{Token: opts.Token}).LiteralToken() == "" {
-			fmt.Fprintf(&sb, " --token-env %s", name)
+			if !hintable(goos, name) {
+				return ""
+			}
+			fmt.Fprintf(&sb, " --token-env %s", q(name))
 		}
 	}
 	return sb.String()
+}
+
+// seedProviders are the providers of the rebuild that hold no KB binding of
+// their own (the default: every known KB) while the client knows several KBs:
+// a connect would ask which ones, so they get the all marker.
+func seedProviders(cfg *clientconfig.Config, providers []string) []string {
+	if len(cfg.KnownKBs) < 2 {
+		return nil
+	}
+	var out []string
+	for _, p := range providers {
+		if _, explicit := cfg.BoundKBs(p); !explicit && !cfg.FollowsServer(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// saveSeededBindings records the all marker as the binding of each provider.
+func saveSeededBindings(dir string, providers []string) error {
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		return err
+	}
+	for _, p := range providers {
+		if err := cfg.BindAll(p); err != nil {
+			return err
+		}
+	}
+	return clientconfig.Save(dir, cfg)
+}
+
+// revertSeededBindings puts the default back for providers whose binding
+// saveSeededBindings recorded, when the rebuild stops before it began. Best
+// effort: a marker that stays resolves like the default.
+func revertSeededBindings(dir string, providers []string) {
+	if len(providers) == 0 {
+		return
+	}
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		return
+	}
+	for _, p := range providers {
+		cfg.ResetBinding(p)
+	}
+	_ = clientconfig.Save(dir, cfg)
+}
+
+// recoveryBinding is the `--kb` selection (and lineage opt-outs) the printed
+// recovery command carries: the binding the rebuilt providers share. Providers
+// that disagree get none: each one's binding is already in the file and a
+// `connect` without --kb keeps it.
+func recoveryBinding(dir string, providers []string) (kbs []string, noLineage bool, exclude []string) {
+	cfg, err := clientconfig.Load(dir)
+	if err != nil || len(providers) == 0 {
+		return nil, false, nil
+	}
+	follows := 0
+	var first *clientconfig.ClientBinding
+	for _, p := range providers {
+		if cfg.FollowsServer(p) {
+			follows++
+			continue
+		}
+		b := cfg.Clients[p]
+		if !b.Explicit() || len(b.KBs) == 0 {
+			return nil, false, nil
+		}
+		if first == nil {
+			first = &b
+			continue
+		}
+		if !slices.Equal(first.KBs, b.KBs) || first.NoLineage != b.NoLineage || !slices.Equal(first.Exclude, b.Exclude) {
+			return nil, false, nil
+		}
+	}
+	switch {
+	case follows == len(providers):
+		return []string{kbSelectionAll}, false, nil
+	case follows > 0 || first == nil:
+		return nil, false, nil
+	}
+	return slices.Clone(first.KBs), first.NoLineage, slices.Clone(first.Exclude)
+}
+
+// redactURL hides the credentials a server URL may carry.
+func redactURL(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		return u.Redacted()
+	}
+	return raw
 }
