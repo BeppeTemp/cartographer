@@ -321,6 +321,69 @@ func AntigravityToolWarnings(fm *okf.Frontmatter) []string {
 	return out
 }
 
+// foreignToolVocabulary maps a tool name of another client's vocabulary to the
+// clients that use it. It is a fixed list, filled only from the ledger in
+// docs/harnesses.md (a name the ledger does not document is not here), and it is
+// not the neutral `capabilities` vocabulary: it answers one question, whether a
+// top-level `tools` entry is a name Claude Code does not know. Claude Code's
+// names are PascalCase (`Read`, `Bash`), so none of these collides with one.
+//
+// Kiro's `read_file` is documented in the ledger as a session-transcript tool
+// name, not as an agent tool; it stays because the same name is Antigravity's
+// documented agent tool.
+var foreignToolVocabulary = map[string][]string{
+	"read_file":            {string(configurator.ProviderAntigravity), string(configurator.ProviderKiro)},
+	"write_file":           {string(configurator.ProviderAntigravity)},
+	"edit_file":            {string(configurator.ProviderAntigravity)},
+	"run_command":          {string(configurator.ProviderAntigravity)},
+	"view_file":            {string(configurator.ProviderAntigravity)},
+	"write_to_file":        {string(configurator.ProviderAntigravity)},
+	"replace_file_content": {string(configurator.ProviderAntigravity)},
+	"execute_bash":         {string(configurator.ProviderKiro)},
+}
+
+// ForeignTool is an entry of an agent's top-level `tools` that belongs to the
+// vocabulary of other clients, with those clients sorted.
+type ForeignTool struct {
+	Name    string
+	Clients []string
+}
+
+// ForeignToolNames returns, in order of first appearance and once each, the
+// entries of the top-level `tools` key (Claude Code's allow-list, a list or a
+// comma-separated string) that are in foreignToolVocabulary. Anything else,
+// including a Claude Code name and an unknown one, is not reported.
+func ForeignToolNames(fm *okf.Frontmatter) []ForeignTool {
+	if fm == nil {
+		return nil
+	}
+	v, ok := fm.Get("tools")
+	if !ok {
+		return nil
+	}
+	var parts []string
+	switch t := v.(type) {
+	case string:
+		parts = strings.Split(t, ",")
+	case []string:
+		parts = t
+	}
+	seen := map[string]bool{}
+	var out []ForeignTool
+	for _, raw := range parts {
+		name := strings.TrimSpace(raw)
+		clients, foreign := foreignToolVocabulary[name]
+		if !foreign || seen[name] {
+			continue
+		}
+		seen[name] = true
+		cs := append([]string(nil), clients...)
+		sort.Strings(cs)
+		out = append(out, ForeignTool{Name: name, Clients: cs})
+	}
+	return out
+}
+
 // nativeProvidersDeclared lists, sorted, the clients that have a non-empty
 // `providers:` entry; "" fields are skipped. Unparseable frontmatter yields nil
 // (the translation reports it on its own).

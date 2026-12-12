@@ -113,8 +113,8 @@ type legacyPath struct{ from, to string }
 // readInstructions reads instructions.md once per lint run. A missing file, or
 // one with no frontmatter, declares nothing.
 func readInstructions(k *kb.KB) kbInstructions {
-	data, err := os.ReadFile(filepath.Join(k.Root, "instructions.md"))
-	if err != nil {
+	data, ok := readKBArtifactFile(k, "instructions.md")
+	if !ok {
 		return kbInstructions{}
 	}
 	out := kbInstructions{exists: true}

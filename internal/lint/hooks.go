@@ -30,9 +30,9 @@ func checkHooks(k *kb.KB) []Finding {
 			continue
 		}
 		rel := "hooks/" + e.Name() + "/hook.json"
-		data, readErr := os.ReadFile(filepath.Join(k.Root, filepath.FromSlash(rel)))
+		data, readOK := readKBArtifactFile(k, rel)
 		var problem error
-		if readErr != nil {
+		if !readOK {
 			problem = fmt.Errorf("hook.json not found")
 		} else {
 			_, problem = contract.ValidateHookJSON(data)

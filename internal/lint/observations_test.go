@@ -70,6 +70,11 @@ var obsFixtures = map[string]func(t *testing.T) (*kb.KB, string){
 		writeFile(t, k.Root, "skills/ops/run.sh", "cat \"$CARTOGRAPHER_CREDENTIALS_DIR/kb-a.age\"\n")
 		return k, "skills/ops/run.sh"
 	},
+	"agent_tools_foreign_vocabulary": func(t *testing.T) (*kb.KB, string) {
+		k := tempKB(t)
+		writeFile(t, k.Root, "agents/runner.md", "---\nname: runner\ndescription: Runs\ntools: [Read, run_command]\n---\nRun.\n")
+		return k, "agents/runner.md"
+	},
 	"cut_concept": func(t *testing.T) (*kb.KB, string) {
 		s := newStructKB(t, map[string]string{"ops": "map"})
 		s.mainGraph(nil)
@@ -135,6 +140,10 @@ var obsClosers = map[string]func(t *testing.T, k *kb.KB){
 	// The script no longer names the server's files.
 	"skill_reads_server_config": func(t *testing.T, k *kb.KB) {
 		writeFile(t, k.Root, "skills/ops/run.sh", "echo done\n")
+	},
+	// The list names Claude Code's tool instead.
+	"agent_tools_foreign_vocabulary": func(t *testing.T, k *kb.KB) {
+		writeFile(t, k.Root, "agents/runner.md", "---\nname: runner\ndescription: Runs\ntools: [Read, Bash]\n---\nRun.\n")
 	},
 	// A second path around the hub: its leaves link each other.
 	"cut_concept": func(t *testing.T, k *kb.KB) {
