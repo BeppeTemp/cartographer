@@ -382,3 +382,28 @@ func TestCmdApprove_ABrokenClientConfigIsDescribed(t *testing.T) {
 		t.Errorf("code=%d stderr=%q, want the described config error", code, errOut)
 	}
 }
+
+// AC-secrets-run-12: the preview lists keychain references in their own line,
+// prints no empty secrets line, and binding a keychain-only descriptor makes no
+// server call (the hash already binds the service and the account).
+func TestApprovalPreviewListsKeychainReferences(t *testing.T) {
+	desc := `{"type":"stdio","command":"srv","env":{"K":"${keychain:kb-a-service/user}","L":"x ${keychain:other/acct}"}}`
+	a := contract.Artifact{Kind: "mcp", Name: "svc", Source: "kb:kb-a", ContentHash: "abcdef0123456789", Files: []contract.ArtifactFile{{Path: "svc.json", Content: []byte(desc)}}}
+	var b strings.Builder
+	if err := printApprovalPreview(&b, a, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	if !strings.Contains(out, "keychain: kb-a-service/user, other/acct\n") || !strings.Contains(out, "launcher: yes\n") {
+		t.Errorf("preview misses the keychain line or the launcher:\n%s", out)
+	}
+	if strings.Contains(out, "secrets:") || strings.Contains(out, "secret_target:") {
+		t.Errorf("preview prints a secrets line for a keychain-only descriptor:\n%s", out)
+	}
+
+	// approvalSecretTargets builds the production deps only for a secret
+	// reference: with none configured here, any attempt would be an error.
+	if got, err := approvalSecretTargets(a); got != nil || err != nil {
+		t.Errorf("approvalSecretTargets = %v, %v; want none", got, err)
+	}
+}

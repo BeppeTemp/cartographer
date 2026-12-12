@@ -373,3 +373,18 @@ func TestResolveApprovalHashStandsForRequiresOnlyEdit(t *testing.T) {
 		}
 	}
 }
+
+// AC-secrets-run-13: editing the service or the account of a keychain reference
+// changes the hash, so the launch is refused before anything is read.
+func TestResolveRefusesAChangedKeychainReference(t *testing.T) {
+	const approvedDesc = `{"type":"stdio","command":"srv","env":{"K":"${keychain:svc/acct}"}}`
+	const editedDesc = `{"type":"stdio","command":"srv","env":{"K":"${keychain:svc/other}"}}`
+	d := newDeps(editedDesc)
+	d.approved = hashOf("svc", approvedDesc)
+	if _, err := Resolve(context.Background(), d, "kb-a/svc"); err == nil || !strings.Contains(err.Error(), "cartographer approve mcp svc --kb kb-a") {
+		t.Fatalf("edited keychain reference accepted: %v", err)
+	}
+	if d.secretHit != 0 {
+		t.Fatal("a secret was resolved for a changed descriptor")
+	}
+}

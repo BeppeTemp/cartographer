@@ -2019,7 +2019,7 @@ hookLoop:
 						continue
 					}
 					spec = ls
-					if !kbSpec.HasSecretRef() {
+					if !kbSpec.NeedsLauncher() {
 						result.Warnings = append(result.Warnings, fmt.Sprintf(
 							"mcp %q: %s has no headers for MCP servers, served through `cartographer mcp exec` (bridge)", a.Name, d.Provider))
 					}
@@ -3801,10 +3801,10 @@ func yamlNodeDeclaresCommands(n *yaml.Node, seen map[*yaml.Node]bool) bool {
 }
 
 // needsLauncher says whether a descriptor is started through `mcp exec`: it
-// holds a secret reference, or it is http with headers the provider has no
+// holds a secret or keychain reference, or it is http with headers the provider has no
 // field for (Kiro, Cline today).
 func needsLauncher(spec contract.MCPServerSpec, d configurator.Descriptor, known bool) bool {
-	if spec.HasSecretRef() {
+	if spec.NeedsLauncher() {
 		return true
 	}
 	return known && !d.SupportsMCPHeaders && spec.Type == "http" && len(spec.Headers) > 0

@@ -105,8 +105,8 @@ func ValidateExpandedMCPSpec(name string, spec MCPServerSpec) error {
 		return fmt.Errorf("mcp %q: %w", name, err)
 	}
 	for _, a := range spec.Args {
-		if strings.Contains(a, "${secret:") || strings.ContainsRune(a, 0) {
-			return fmt.Errorf("mcp %q: an expanded argument holds a ${secret:...} reference or a NUL", name)
+		if strings.Contains(a, "${secret:") || strings.Contains(a, "${keychain:") || strings.ContainsRune(a, 0) {
+			return fmt.Errorf("mcp %q: an expanded argument holds a ${secret:...} or ${keychain:...} reference or a NUL", name)
 		}
 	}
 	return validateEnvLiteral(name, spec)

@@ -303,6 +303,19 @@ func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.M
 		if names := spec.EnvRefNames(); len(names) > 0 {
 			fmt.Fprintf(w, "reads: %s\n", escapeControl(strings.Join(names, ", ")))
 		}
+		if spec.NeedsLauncher() {
+			fmt.Fprintln(w, "launcher: yes")
+		}
+		if kr := spec.KeychainRefList(); len(kr) > 0 {
+			// The value is read from the keychain of the machine that starts the
+			// server; service and account are literal text of the descriptor, so
+			// the hash above binds them.
+			keys := make([]string, 0, len(kr))
+			for _, r := range kr {
+				keys = append(keys, r.Key())
+			}
+			fmt.Fprintf(w, "keychain: %s\n", escapeControl(strings.Join(keys, ", ")))
+		}
 		if spec.HasSecretRef() {
 			// Names only, never a value: the person approves knowing this
 			// descriptor is started through the launcher with KB secrets.
@@ -315,7 +328,7 @@ func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.M
 				}
 			}
 			slices.Sort(refs)
-			fmt.Fprintf(w, "secrets: %s\nlauncher: yes\n", escapeControl(strings.Join(refs, ", ")))
+			fmt.Fprintf(w, "secrets: %s\n", escapeControl(strings.Join(refs, ", ")))
 			// Where each name points now: approving binds these targets (never
 			// a value), and a launch refuses when one of them differs.
 			for _, k := range slices.Sorted(maps.Keys(targets)) {

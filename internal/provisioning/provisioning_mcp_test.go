@@ -995,3 +995,47 @@ func TestApply_MCP_OpenCodeV1SkipsASectionName(t *testing.T) {
 		}
 	}
 }
+
+// AC-secrets-run-11: a descriptor that cites a keychain reference is written as
+// the `mcp exec <kb>/<slug>` launcher entry and the reference never reaches a
+// client file; without a launcher it is skipped, never emitted.
+func TestApply_MCP_KeychainRefGetsTheLauncher(t *testing.T) {
+	kbRoot := t.TempDir()
+	script := launcherFixture(t)
+	writeMCPFixture(t, kbRoot, "kc", fmt.Sprintf(`{"type":"stdio","command":%q,"env":{"K":"${keychain:kb-a-service/user}"}}`, script))
+	m, err := contract.BuildManifest(nil, map[string]string{"kb": kbRoot}, contract.BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved := map[string]string{"kb:kb\x00kc": findMCPArtifact(t, m, "kc").ContentHash}
+	launcher := launcherFixture(t)
+	for _, p := range []configurator.Provider{configurator.ProviderClaudeCode, configurator.ProviderCodex} {
+		base := t.TempDir()
+		res, err := provisioning.Apply(m, provisioning.ApplyOptions{
+			KBRoots: map[string]string{"kb": kbRoot}, Provider: p, BaseDir: base, ApprovedMCP: approved, MCPLauncher: launcher,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Refused) != 0 {
+			t.Fatalf("%s: refused = %+v", p, res.Refused)
+		}
+		cfg := readClientFiles(t, base)
+		if !strings.Contains(cfg, "kb/kc") || !strings.Contains(cfg, "exec") {
+			t.Fatalf("%s: no launcher entry: %s", p, cfg)
+		}
+		if strings.Contains(cfg, "keychain") || strings.Contains(cfg, "kb-a-service") {
+			t.Fatalf("%s: a keychain reference reached the client config: %s", p, cfg)
+		}
+	}
+	base := t.TempDir()
+	res, err := provisioning.Apply(m, provisioning.ApplyOptions{
+		KBRoots: map[string]string{"kb": kbRoot}, Provider: configurator.ProviderClaudeCode, BaseDir: base, ApprovedMCP: approved,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Warnings) == 0 || strings.Contains(readClientFiles(t, base), "keychain") {
+		t.Fatalf("no launcher: warnings = %v, files = %s", res.Warnings, readClientFiles(t, base))
+	}
+}

@@ -273,3 +273,87 @@ func TestParseMCPServerSpec_Requires(t *testing.T) {
 		})
 	}
 }
+
+// AC-secrets-run-10: a keychain reference is valid in env and headers, and a
+// malformed or misplaced one is refused with a message that names the field and
+// never a value. A service or account starting with "-" would be an option of
+// the reader, so the pattern refuses it (TestKeychainRef_*).
+func TestKeychainRef_Grammar(t *testing.T) {
+	const stdio = `{"type":"stdio","command":"srv",`
+	cases := []struct {
+		name, json, wantErr string
+	}{
+		{"in env", stdio + `"env":{"T":"${keychain:kb-a-service/user}"}}`, ""},
+		{"in headers", `{"type":"http","url":"https://example.com/mcp","headers":{"Authorization":"Bearer ${keychain:svc/acct}"}}`, ""},
+		{"mixed with a var", stdio + `"env":{"T":"${HOME}/${keychain:svc/a.b_c@d+e-f}"}}`, ""},
+		{"in url", `{"type":"http","url":"https://example.com/${keychain:svc/acct}","headers":{"A":"${X}"}}`, "not in url"},
+		{"in args", stdio + `"args":["--k=${keychain:svc/acct}"],"env":{"T":"${A}"}}`, "not in args"},
+		{"in command", `{"type":"stdio","command":"${keychain:svc/acct}","env":{"T":"${A}"}}`, "command"},
+		{"in env_literal", stdio + `"env_literal":{"T":"${keychain:svc/acct}"}}`, "env_literal"},
+		{"no slash", stdio + `"env":{"T":"${keychain:svcacct}"}}`, "malformed keychain reference"},
+		{"two slashes", stdio + `"env":{"T":"${keychain:a/b/c}"}}`, "malformed keychain reference"},
+		{"leading dash service", stdio + `"env":{"T":"${keychain:-svc/acct}"}}`, "malformed keychain reference"},
+		{"leading dash account", stdio + `"env":{"T":"${keychain:svc/-acct}"}}`, "malformed keychain reference"},
+		{"empty service", stdio + `"env":{"T":"${keychain:/acct}"}}`, "malformed keychain reference"},
+		{"empty account", stdio + `"env":{"T":"${keychain:svc/}"}}`, "malformed keychain reference"},
+		{"space", stdio + `"env":{"T":"${keychain:my svc/acct}"}}`, "malformed keychain reference"},
+		{"unclosed", stdio + `"env":{"T":"${keychain:svc/acct"}}`, "malformed keychain reference"},
+		{"too long", stdio + `"env":{"T":"${keychain:` + strings.Repeat("a", 129) + `/acct}"}}`, "malformed keychain reference"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := parseMCPServerSpec("srv", []byte(c.json))
+			if c.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("error = %v, want %q", err, c.wantErr)
+			}
+			if strings.Contains(err.Error(), "acct") || strings.Contains(err.Error(), "svc") {
+				t.Fatalf("error echoes the reference: %v", err)
+			}
+		})
+	}
+}
+
+func TestKeychainRef_RoutingIsNotTheSecretQuestion(t *testing.T) {
+	kc := MCPServerSpec{Env: map[string]string{"T": "${keychain:svc/acct}", "U": "x ${keychain:svc/acct} ${keychain:a/b}"}}
+	if got := kc.KeychainRefList(); len(got) != 2 || got[0].Key() != "a/b" || got[1] != (KeychainRef{"svc", "acct"}) {
+		t.Fatalf("KeychainRefList = %+v (want distinct, sorted)", got)
+	}
+	if kc.HasSecretRef() {
+		t.Error("HasSecretRef is secret-only: a keychain reference has no server target")
+	}
+	if !kc.NeedsLauncher() {
+		t.Error("NeedsLauncher = false for a keychain reference")
+	}
+	if !(MCPServerSpec{Env: map[string]string{"T": "${secret:x#B}"}}).NeedsLauncher() {
+		t.Error("NeedsLauncher = false for a secret reference")
+	}
+	if (MCPServerSpec{Env: map[string]string{"T": "${B}"}}).NeedsLauncher() {
+		t.Error("NeedsLauncher = true for a plain ${VAR}")
+	}
+}
+
+// AC-secrets-run-13: the service and the account are literal text of the
+// descriptor, so the hash an approval was given for covers them.
+func TestKeychainReferenceIsInTheApprovedHash(t *testing.T) {
+	hash := func(ref string) string {
+		d := `{"type":"stdio","command":"srv","env":{"T":"${keychain:` + ref + `}"}}`
+		return HashArtifactFiles([]ArtifactFile{{Path: "svc.json", Content: []byte(d)}})
+	}
+	base := hash("svc/acct")
+	if hash("svc2/acct") == base || hash("svc/acct2") == base {
+		t.Fatal("editing the service or the account leaves the hash unchanged")
+	}
+}
+
+func TestValidateExpandedMCPSpec_RefusesAKeychainReferenceInArgs(t *testing.T) {
+	err := ValidateExpandedMCPSpec("srv", MCPServerSpec{Type: "stdio", Command: "srv", Args: []string{"${keychain:svc/acct}"}})
+	if err == nil || strings.Contains(err.Error(), "acct") {
+		t.Fatalf("err = %v", err)
+	}
+}
