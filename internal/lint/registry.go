@@ -200,6 +200,10 @@ var registry = []CheckSpec{
 	{Name: "expanded_as_category", Level: LevelMap, AvoidableAtWrite: true, Category: CategoryMaps},
 	{Name: "unlistable_assets", Level: LevelMap, AvoidableAtWrite: true, Category: CategoryMaps},
 	{Name: "oversized_asset", Level: LevelMap, AvoidableAtWrite: true, Category: CategoryMaps},
+	// asset_signature needs file bytes, so no write evaluates it: asset_write and
+	// concept_transfer refuse a mismatch before lint, and lint reports what
+	// git brought (docs/lint.md, D2790).
+	{Name: "asset_signature", Level: LevelMap, Category: CategoryMaps},
 	{Name: "orphan_asset", Level: LevelMap, Category: CategoryMaps},
 	// The data/ tree (D357). unmapped_folder is on a folder, not a page.
 	{Name: "unmapped_folder", Level: LevelMap, OnWrite: true, FixKinds: []string{FixScaffoldMap}, AutoRepairSafe: true, AvoidableAtWrite: true, Category: CategoryMaps},

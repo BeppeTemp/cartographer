@@ -572,7 +572,7 @@ func TestRun_AssetsOnlyProduceOrphanAsset(t *testing.T) {
 	if _, err := k.WriteAsset("arch/owner", "report.csv", []byte("a,b\n"), "", nil); err != nil {
 		t.Fatalf("WriteAsset report: %v", err)
 	}
-	if _, err := k.WriteAsset("arch/owner", "evidence/screen.png", []byte{0, 1}, "", nil); err != nil {
+	if _, err := k.WriteAsset("arch/owner", "evidence/screen.png", []byte("\x89PNG\r\n\x1a\n"), "", nil); err != nil {
 		t.Fatalf("WriteAsset evidence: %v", err)
 	}
 	findings, err := Run(k, "", false)
@@ -604,7 +604,7 @@ func TestRun_OrphanAssetRecognisesSpacedFilenames(t *testing.T) {
 		"[b](<originale/Angle file v1.xlsx>)\n"+
 		"[c](originale/Raw file v1.xlsx)\n")
 	for _, name := range []string{"Encoded file v1.xlsx", "Angle file v1.xlsx", "Raw file v1.xlsx", "Uncited file.xlsx"} {
-		if _, err := k.WriteAsset("arch/owner", "originale/"+name, []byte{0, 1}, "", nil); err != nil {
+		if _, err := k.WriteAsset("arch/owner", "originale/"+name, []byte("PK\x03\x04"), "", nil); err != nil {
 			t.Fatalf("WriteAsset %s: %v", name, err)
 		}
 	}

@@ -148,6 +148,23 @@ An **asset** is a regular, non-Markdown file inside an expanded concept director
 
 An asset is **not** a concept: it has no frontmatter or ConceptID, is never emitted by `WalkConcepts`, validated as OKF, or made a graph node. Its text is searchable through its owner (D277, below); the asset itself is never a search hit. A dossier document can link to it with a relative Markdown file link; an image asset embedded that way (`![alt](diagram.svg)`) is shown in the Atlas (D2506). Lint reports a junk asset (`__pycache__/…`, `*.pyc`, see `data/.gitignore` above) as `junk_asset` (delete it with `asset_delete`) and never as `orphan_asset`, an uncited asset as `orphan_asset`, one above the cap as `oversized_asset`, and an owner whose assets cannot be listed (a symlink or special file inside it) as `unlistable_assets` rather than aborting the run. Moving an expanded concept moves its assets with it; inbound links from outside that directory to an asset are not rewritten. Deleting one requires explicit `force: true` when assets remain.
 
+**Byte signatures.** For a fixed list of extensions the leading bytes of an asset must match the extension (`kb.CheckAssetSignature`; the last extension of the name, case-insensitive; an extension not in the list takes any bytes):
+
+| Extension | Accepted |
+|---|---|
+| `.png` | `\x89PNG\r\n\x1a\n` at 0 |
+| `.jpg`, `.jpeg` | `FF D8 FF` at 0 |
+| `.gif` | `GIF87a` or `GIF89a` at 0 |
+| `.webp` | `RIFF` at 0 and `WEBP` at 8 |
+| `.avif` | `ftyp` at 4 with the major brand `avif` or `avis` at 8 |
+| `.pdf` | `%PDF-` within the first 1024 bytes |
+| `.zip` | `PK\x03\x04` at 0, or `PK\x05\x06` (an empty archive) |
+| `.docx`, `.xlsx`, `.pptx` | the zip signatures, or the OLE2 signature `0xD0CF11E0A1B11AE1` at 0 (a password-protected Office file) |
+
+A mismatch is an `*AssetSignatureError` (`errors.Is(err, kb.ErrAssetSignature)`, never `okf.ErrInvalidPath`) that names the extension and what the bytes are: `empty`, `png`, `jpeg`, `gif`, `webp`, `avif`, `pdf`, `zip`, `encrypted office document`, `svg`, `xml`, `text` or `binary data`, and never a byte of the content. This is a mislabel check on the leading bytes, not a content scan: a polyglot (a PNG followed by a ZIP tail) passes, `%PDF-` is accepted anywhere in the first 1024 bytes as PDF readers do, a file is judged by the rule of its own extension (an `.svg` that quotes `%PDF-` in a `<title>` is still an SVG), the kind a refusal names is read from the first 1024 bytes on every path (so a longer XML document named `.png` is `text` for `asset_write`, `concept_transfer` and lint alike), nothing is decompressed. `kb.CheckAssetAt` reads at most 1024 bytes of a file and skips a symlink, a non-regular file and one above the cap.
+
+`.svg` joins the table and is judged by shape, on the whole file (at most the cap): a UTF-16 content (BOM) is converted and a UTF-8 BOM skipped, then exactly one root element named `svg` (any namespace) with nothing after it but whitespace, comments and processing instructions. An XML declaration, a DOCTYPE with an internal subset and entities, an entity the decoder does not know and any declared charset (read as Latin-1 for structure) are fine; a second element, text, an HTML page, an empty file or a decoding error is a mismatch, named `xml`, `text`, `empty` or `binary data`. Script inside an SVG is not judged; serving is unchanged (D2078). A refused file is not stored: there is no quarantine state or folder. The check runs in `WriteAsset` (so `asset_write`) and in the preflight of `concept_transfer`, which copies assets verbatim and refuses the whole transfer; `concept_batch` and the artifact tools write no assets. Existing files that git brought are not touched; lint reports one whose bytes do not match as `asset_signature` (on top of `orphan_asset` when uncited), reading at most its first 1024 bytes (the whole file for an `.svg`, at most the cap) and skipping a symlink or a file above the cap.
+
 ## Maps and Journals
 
 Every map/journal declares its kind and the palette of allowed concepts in the `_map.md` descriptor:

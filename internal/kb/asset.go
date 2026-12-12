@@ -202,6 +202,12 @@ func (kb *KB) WriteAsset(id okf.ConceptID, assetPath string, data []byte, ifMatc
 	if len(data) > AssetMaxFileSize {
 		return AssetEntry{}, errAssetTooLarge(assetPath, int64(len(data)))
 	}
+	// Every writer of asset bytes must call CheckAssetSignature (concept_transfer
+	// does, in its preflight): D2790. Order of refusals: size,
+	// signature, path, concurrency; nothing is written on any.
+	if err := CheckAssetSignature(assetPath, data); err != nil {
+		return AssetEntry{}, err
+	}
 	rel, abs, err := kb.resolveAsset(id, assetPath, true)
 	if err != nil {
 		return AssetEntry{}, err

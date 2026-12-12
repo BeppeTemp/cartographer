@@ -35,7 +35,7 @@ func TestAssetCRUDTextAndBinary(t *testing.T) {
 	if entry.Executable || entry.Size == 0 {
 		t.Fatalf("unexpected entry: %+v", entry)
 	}
-	binary := []byte{0xff, 0x00, 0x80}
+	binary := []byte("\x89PNG\r\n\x1a\n\xff\x00\x80") // a checked extension needs its real header (D-new-asset-signatures)
 	if _, err := k.WriteAsset("map/owner", "evidence/screen.png", binary, "", nil); err != nil {
 		t.Fatalf("WriteAsset binary: %v", err)
 	}
