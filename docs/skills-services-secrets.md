@@ -184,11 +184,11 @@ values, and is recorded in the audit trail (with `service_get`'s
 (and any log that captures it) keeps it. On `service_get`, `reveal` without
 `resolve_secrets` is ignored. `secret_resolve`'s `names` restricts the resolution to the named references (a
 broken reference nobody asked for is not touched; a name the concept does not
-declare is `unknown name`) and composes with redaction, so a caller can confirm *which* of several keys
+declare is `unknown name; the concept declares: A, B`, listing only the names the concept itself declares) and composes with redaction, so a caller can confirm *which* of several keys
 resolve without printing any of them. The key names themselves, and every
 value, never enter the audit trail.
 
-Errors of the secrets tools carry no server path and no raw sops output: a failed
+A secret error never repeats what the caller typed (a name, a `path`, a `key`, a `concept_id`, a `secret_refs` or hook entry): it names the argument, its position and the expected form, and `unknown name` lists only the names the concept declares; `secret_set` answers `created`/`updated` without the path and its audit records only the validated path. Errors of the secrets tools carry no server path and no raw sops output: a failed
 decryption reads `age key missing or invalid for <kb>`, a broken reference
 `reference X: secrets/missing.sops.yaml not found`, a failed `sops set`
 `sops set failed on secrets/app.sops.yaml`; the full detail goes to the server log.
@@ -296,7 +296,7 @@ by everything the hook is sent (hook, KB, concept, name, key and the whole `prin
 entries, never persisted nor logged: a cached value is reused only for the same caller asking the
 same reference from the same concept, and any other caller or concept asks the hook again. A failure
 (down, timeout, a wrong version, no `value`) is `secret_refs NAME: resolver unavailable`, a `deny`
-answer `secret_refs NAME: refused by the resolver: <reason>`: a resolver is `fail_closed`, there is
+answer `secret_refs NAME: refused by the resolver` (the hook's `reason` is written to the server log, never returned or audited): a resolver is `fail_closed`, there is
 nothing to open to. Everything before stays the core's: the `rw` scope, `secrets: none` (D1894,
 refused before any hook is asked), redaction unless `reveal: true` and its audit; the completion
 event records the resolver hooks asked (`secret_resolver`), never the key nor the value.

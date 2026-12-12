@@ -200,17 +200,17 @@ func Create(kbRoot, relativePath, pointer, value, keyFile string, env ...string)
 		return err
 	}
 	if _, err := os.Lstat(filepath.Join(kbRoot, relativePath)); err == nil {
-		return fmt.Errorf("%s already exists", relativePath)
+		return fmt.Errorf("the file already exists")
 	}
 	recipients, matched, err := RuleRecipients(kbRoot, relativePath)
 	if err != nil {
 		return err
 	}
 	if !matched {
-		return fmt.Errorf("no .sops.yaml creation rule matches %s", relativePath)
+		return fmt.Errorf("no .sops.yaml creation rule matches this path")
 	}
 	if !HoldsRecipient(keyFile, recipients) {
-		return fmt.Errorf("the server's age key is not a recipient of the .sops.yaml rule for %s", relativePath)
+		return fmt.Errorf("the server's age key is not a recipient of the .sops.yaml rule for this path")
 	}
 	plain, err := plaintextForPointer(pointer, value)
 	if err != nil {
@@ -277,7 +277,7 @@ func plaintextForPointer(pointer, value string) ([]byte, error) {
 			return nil, err
 		}
 		if part == "" {
-			return nil, fmt.Errorf("key %q has an empty segment", pointer)
+			return nil, fmt.Errorf("key has an empty segment")
 		}
 		node = map[string]any{part: node}
 	}

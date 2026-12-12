@@ -83,7 +83,8 @@ var auditResourceFields = map[string][]string{
 	// "reveal" is recorded: the argument name is not secret, and the decision
 	// to print a credential is exactly what an audit trail is for (D158).
 	"secret_resolve": {"concept_id", "reveal"},
-	"secret_set":     {"path"},
+	// secret_set's "path" is attached to the result once validated
+	// (withResultAudit), never read raw from the call (R178).
 	// secrets_init: the recipient is public but needs no logging, only force.
 	"secrets_init":         {"force"},
 	"skill_install":        {"name"},
