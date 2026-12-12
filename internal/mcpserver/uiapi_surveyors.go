@@ -479,7 +479,7 @@ func (m *MultiKBServer) handleSurveyors(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		seen[name] = true
-		if _, mounted := m.servers[name]; mounted && p.ID != "" && p.Policy.HasKBAccess(name, true) {
+		if _, mounted := m.servers[name]; mounted && p.ID != "" && surveyorMayWrite(p.Policy, name) {
 			accepted = append(accepted, name)
 		}
 	}
@@ -559,4 +559,15 @@ func (m *MultiKBServer) handleSurveyors(w http.ResponseWriter, r *http.Request) 
 		"server_started_at": processStartedAt,
 		"now":               now.UTC().Format(time.RFC3339Nano),
 	})
+}
+
+// surveyorMayWrite reports whether a Surveyor may report for the KB under the
+// policy: it writes active pages, so a KB whose only write rules are drafts-only
+// (writes: drafts) is not one it may write, as for a read-only token.
+func surveyorMayWrite(p auth.Policy, kb string) bool {
+	if !p.HasKBAccess(kb, true) {
+		return false
+	}
+	only, other := p.HoldsDraftsOnlyWrite(kb)
+	return !only || other
 }

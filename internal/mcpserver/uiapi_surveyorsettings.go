@@ -245,7 +245,7 @@ func (m *MultiKBServer) handleSurveyorSettings(w http.ResponseWriter, r *http.Re
 	// Only the KBs it may write are kept: the others are not its to name.
 	var named []string
 	for _, k := range rep.KBs {
-		if _, mounted := m.servers[k]; mounted && p.ID != "" && p.Policy.HasKBAccess(k, true) && len(named) < maxSurveyorKBs {
+		if _, mounted := m.servers[k]; mounted && p.ID != "" && surveyorMayWrite(p.Policy, k) && len(named) < maxSurveyorKBs {
 			named = append(named, k)
 		}
 	}

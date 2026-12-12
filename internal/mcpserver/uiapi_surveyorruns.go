@@ -297,7 +297,7 @@ func (m *MultiKBServer) handleSurveyorRuns(w http.ResponseWriter, r *http.Reques
 	p := auth.PrincipalFromContext(r.Context())
 	writable := func(kb string) bool {
 		_, mounted := m.servers[kb]
-		return mounted && p.ID != "" && p.Policy.HasKBAccess(kb, true)
+		return mounted && p.ID != "" && surveyorMayWrite(p.Policy, kb)
 	}
 	for _, x := range body.Runs {
 		switch {

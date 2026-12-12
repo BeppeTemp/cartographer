@@ -153,6 +153,21 @@ func authorizeTool(policy auth.Policy, k *kb.KB, name, tool string, args json.Ra
 // (whether it writes and its resource class), which a plugin's tool takes from
 // its registration and a core tool from the static table.
 func authorizeShaped(policy auth.Policy, k *kb.KB, name, tool string, args json.RawMessage, shape toolShape) error {
+	// A write tool outside draftsWriteTools is closed to a token whose only
+	// write on the KB is drafts-only, whatever its arguments say: the answer
+	// names the rule rather than a scope or a whole-KB problem. A token with
+	// another write rule on the KB keeps the answers that rule gives.
+	if shape.write && shape.class != "" && !draftsWriteTools[tool] {
+		if only, other := policy.HoldsDraftsOnlyWrite(name); only && !other {
+			return deny(denyDraftsOnly, "this tool is not available under a drafts-only rule")
+		}
+	}
+	return authorizeRules(policy, k, name, tool, args, shape)
+}
+
+// authorizeRules is the body of authorizeShaped once the closed-tool step has
+// passed.
+func authorizeRules(policy auth.Policy, k *kb.KB, name, tool string, args json.RawMessage, shape toolShape) error {
 	write, class := shape.write, shape.class
 	if class == "" {
 		return deny(denyUnclassifiedTool)
@@ -303,6 +318,9 @@ func authorizeShaped(policy auth.Policy, k *kb.KB, name, tool string, args json.
 		// Link rewriting walks and writes arbitrary inbound concepts. A bounded
 		// source/destination grant is sufficient only when it is disabled.
 		if (moves.RewriteLinks == nil || *moves.RewriteLinks) && !policy.AllowsWholeKB(name, true) {
+			if only, other := policy.HoldsDraftsOnlyWrite(name); only && !other {
+				return deny(denyDraftsOnly, "pass rewrite_links=false: link rewriting writes pages of any status")
+			}
 			return deny(denyNeedsWholeKB, "pass rewrite_links=false for a scoped token")
 		}
 		pairs := moves.Moves
@@ -316,8 +334,8 @@ func authorizeShaped(policy auth.Policy, k *kb.KB, name, tool string, args json.
 			return deny(denyBadArguments)
 		}
 		for _, pair := range pairs {
-			if !allowedMove(policy, k, name, pair.SourceID, pair.TargetID) {
-				return deny(denyOutsideScope)
+			if err := writeDenial(allowedMoveWrite(policy, k, name, pair.SourceID, pair.TargetID), deny(denyOutsideScope)); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -342,9 +360,13 @@ func authorizeShaped(policy auth.Policy, k *kb.KB, name, tool string, args json.
 			id := stringField(opFields, "id")
 			proposedType := frontmatterType(opFields["frontmatter"])
 			intent := writeIntent{proposedType: proposedType}
+			// A forced delete is refused only inside the perimeter, after
+			// allowedWrite: outside it the answer stays the generic one.
+			var forceDenied bool
 			switch stringField(opFields, "op") {
 			case "delete":
 				intent.status = statusUntouched
+				forceDenied = forceRequested(opFields) && draftsOnlyOnly(policy, name)
 			case "patch":
 				intent.status = statusPatch
 				intent.mentionsStatus = patchMentionsStatus(opFields)
@@ -356,6 +378,9 @@ func authorizeShaped(policy auth.Policy, k *kb.KB, name, tool string, args json.
 			}
 			if err := writeDenial(allowedWrite(policy, k, name, id, intent), deny(denyOutsideScope, "an operation is outside the maps, journals or types the token grants")); err != nil {
 				return err
+			}
+			if forceDenied {
+				return deny(denyDraftsOnly)
 			}
 		}
 		return nil
@@ -423,6 +448,11 @@ func authorizeShaped(policy auth.Policy, k *kb.KB, name, tool string, args json.
 			return errors.New(genericNotFound)
 		}
 		if !policy.AllowsWholeKB(name, true) {
+			// The merge rewrites links in pages of any status, which the gate
+			// does not know before the walk: a drafts-only token is refused.
+			if only, other := policy.HoldsDraftsOnlyWrite(name); only && !other {
+				return deny(denyDraftsOnly, "merge rewrites links in pages of any status: use a rule without writes: drafts")
+			}
 			return deny(denyNeedsWholeKB)
 		}
 		parts := strings.Split(sat, "/")
@@ -447,18 +477,23 @@ func authorizeShaped(policy auth.Policy, k *kb.KB, name, tool string, args json.
 		proposedType := frontmatterType(raw["frontmatter"])
 		if write && draftsWriteTools[tool] {
 			intent := writeIntent{proposedType: proposedType}
+			var forceDenied bool // refused after allowedWrite, inside the perimeter only
 			switch tool {
 			case "concept_patch":
 				intent.status = statusPatch
 				intent.mentionsStatus = patchMentionsStatus(raw)
 			case "concept_delete":
 				intent.status = statusUntouched
+				forceDenied = forceRequested(raw) && draftsOnlyOnly(policy, name)
 			default: // concept_write
 				intent.status = statusFullWrite
 				intent.fm = frontmatterMap(raw["frontmatter"])
 			}
 			if err := writeDenial(allowedWrite(policy, k, name, id, intent), errors.New(genericNotFound)); err != nil {
 				return err
+			}
+			if forceDenied {
+				return deny(denyDraftsOnly, "force is not available under a drafts-only rule: it lifts the cross-KB link refusal")
 			}
 		} else if !allowedID(policy, k, name, id, write, proposedType) {
 			return errors.New(genericNotFound)
@@ -899,6 +934,57 @@ func allowedMove(policy auth.Policy, k *kb.KB, name, sourceID, targetID string) 
 	return true
 }
 
+// draftsOnlyOnly reports a token whose only write rule on the KB is drafts-only.
+func draftsOnlyOnly(policy auth.Policy, name string) bool {
+	only, other := policy.HoldsDraftsOnlyWrite(name)
+	return only && !other
+}
+
+// forceRequested reports a true "force" among the arguments of a delete. A
+// value that is not a JSON boolean counts as requested (fail-closed).
+func forceRequested(fields map[string]json.RawMessage) bool {
+	b, ok := fields["force"]
+	if !ok {
+		return false
+	}
+	var v bool
+	return json.Unmarshal(b, &v) != nil || v
+}
+
+// allowedMoveWrite is allowedMove with the status-aware match, for a tool in
+// draftsWriteTools: a drafts-only rule admits the move of a stored draft (and,
+// for an expanded concept, of each satellite), and a move never changes the
+// status. A destination slot granted only by a drafts-only rule needs the
+// moved page to be a draft too, whatever rule granted the source. A page
+// outside the perimeter outranks a drafts-only refusal, as in allowedWrite.
+func allowedMoveWrite(policy auth.Policy, k *kb.KB, name, sourceID, targetID string) writeVerdict {
+	if okf.ValidateID(sourceID) != nil || okf.ValidateID(targetID) != nil {
+		return writeOutside
+	}
+	verdict := writeAllowed
+	for _, pair := range movePairs(k, sourceID, targetID) {
+		switch allowedWrite(policy, k, name, pair.from, writeIntent{status: statusUntouched}) {
+		case writeOutside:
+			return writeOutside
+		case writeDraftsOnly:
+			verdict = writeDraftsOnly
+		}
+		_, _, typ := conceptClass(k, pair.from)
+		mapName, journalName, _ := conceptClass(k, pair.to)
+		unrestricted, draftsOnly := policy.WriteMatch(name, mapName, journalName, typ)
+		switch {
+		case unrestricted:
+		case draftsOnly:
+			if !draftsAllow(k, pair.from, writeIntent{status: statusUntouched}) {
+				verdict = writeDraftsOnly
+			}
+		default:
+			return writeOutside
+		}
+	}
+	return verdict
+}
+
 // movePair is one concept that changes ID when sourceID moves to targetID.
 type movePair struct{ from, to string }
 
@@ -965,6 +1051,7 @@ var draftsWriteTools = map[string]bool{
 	"concept_patch":  true,
 	"concept_batch":  true,
 	"concept_delete": true,
+	"concept_move":   true,
 }
 
 // writeVerdict is the answer of allowedWrite.
