@@ -24,5 +24,11 @@ data:
     {{- $_ := set $tls "health_addr" (printf "127.0.0.1:%v" .Values.meridian.tls.healthPort) }}
     {{- $_ := set $cfg "tls" $tls }}
     {{- end }}
+    {{- /* Behind the Ingress every request reaches Meridian from the ingress pod, one peer address for every user: with auth.rate_limit unset the chart renders it off (a user who sets it, shared_addresses included, keeps what they wrote). */}}
+    {{- if and .Values.meridian.ingress.enabled (kindIs "invalid" (dig "auth" "rate_limit" nil $cfg)) }}
+    {{- $auth := default (dict) (get $cfg "auth") }}
+    {{- $_ := set $auth "rate_limit" "off" }}
+    {{- $_ := set $cfg "auth" $auth }}
+    {{- end }}
     {{- toYaml $cfg | nindent 4 }}
 {{- end }}

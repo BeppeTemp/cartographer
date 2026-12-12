@@ -93,6 +93,11 @@ while the Secret is set, the other `tls` keys (`hsts_max_age`, `reload_interval`
 Service (for ingress-nginx, `nginx.ingress.kubernetes.io/backend-protocol: HTTPS` in
 `meridian.ingress.annotations`).
 
+**Behind the Ingress.** Every request reaches Meridian from the ingress pod, one peer address for every user. With
+`meridian.ingress.enabled` and `meridian.config.auth.rate_limit` unset the chart renders `auth.rate_limit: off` in the ConfigMap. Set the
+key to take it over: `shared_addresses` is a list of CIDRs (the chart refuses a scalar), and `ci/meridian-ingress-ratelimit-values.yaml`
+is an example.
+
 **Persistence.** By default a claim `<fullname>-data` that survives `helm uninstall`. Installing the
 release again fails in Helm on ownership: set `meridian.persistence.existingClaim: <fullname>-data`.
 `meridian.persistence.emptyDir: true` is an explicit opt-in that loses the audit log, the conflict

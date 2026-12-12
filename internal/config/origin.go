@@ -276,6 +276,14 @@ func (c *Config) serverValue(path string) (any, bool) {
 		return str(c.Auth.Mode)
 	case "auth.reload_interval":
 		return c.Auth.ReloadInterval.String(), true
+	case "auth.rate_limit":
+		return !c.Auth.RateLimit.Off, true
+	case "auth.rate_limit.failures":
+		return c.Auth.RateLimit.Failures, !c.Auth.RateLimit.Off
+	case "auth.rate_limit.window":
+		return c.Auth.RateLimit.Window.String(), !c.Auth.RateLimit.Off
+	case "auth.rate_limit.shared_addresses":
+		return c.Auth.RateLimit.SharedAddresses, len(c.Auth.RateLimit.SharedAddresses) > 0
 	case "auth.tokens":
 		return len(c.Auth.Tokens), len(c.Auth.Tokens) > 0
 	case "auth.proxy_identity":

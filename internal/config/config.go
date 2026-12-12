@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/feedback"
 	"github.com/BeppeTemp/cartographer/internal/hooks"
 	"github.com/BeppeTemp/cartographer/internal/kb"
@@ -172,6 +173,10 @@ type AuthConfig struct {
 	// a changed auth section (tokens, roles) and applies it without a restart.
 	// Zero stops the polling; SIGHUP reloads at any time, whatever this says.
 	ReloadInterval time.Duration `yaml:"-"`
+	// RateLimit is auth.rate_limit: the brake on failed authentications. YAML
+	// only; Default fills it, so a zero field of a hand-built value reads as
+	// the default too (see auth.RateLimit users).
+	RateLimit RateLimitSpec `yaml:"-"`
 }
 
 // ProxyIdentitySpec is the auth.proxy_identity section: where a person's name
@@ -196,6 +201,12 @@ func (p *ProxyIdentitySpec) RequiresUser() bool {
 
 // DefaultAuthReloadInterval is the poll of the config file for auth changes.
 const DefaultAuthReloadInterval = 30 * time.Second
+
+// Defaults of auth.rate_limit (the brake's own, in internal/auth).
+const (
+	DefaultRateLimitFailures = auth.DefaultRateLimitFailures
+	DefaultRateLimitWindow   = auth.DefaultRateLimitWindow
+)
 
 // TokenFilePollInterval is how often the reloader rereads the token files and
 // the hooks' credential files, while auth.reload_interval is not 0.
@@ -467,7 +478,7 @@ type MaintenanceConfig struct {
 // Default returns the configuration used when no YAML file is provided.
 func Default() *Config {
 	return &Config{
-		Auth:        AuthConfig{Mode: "auto", ReloadInterval: DefaultAuthReloadInterval},
+		Auth:        AuthConfig{Mode: "auto", ReloadInterval: DefaultAuthReloadInterval, RateLimit: RateLimitSpec{Failures: DefaultRateLimitFailures, Window: DefaultRateLimitWindow}},
 		Audit:       AuditConfig{RetentionDays: DefaultAuditRetentionDays, MaxSegmentBytes: DefaultAuditMaxSegmentBytes},
 		Web:         WebConfig{Enabled: true},
 		API:         APIConfig{MaxStreamsPerToken: DefaultAPIMaxStreamsPerToken, MaxStreams: DefaultAPIMaxStreams},
@@ -554,6 +565,8 @@ type rawAuth struct {
 	ProxyIdentity *ProxyIdentitySpec `yaml:"proxy_identity"`
 	// ReloadInterval is a duration string; a pointer so that 0 differs from absent.
 	ReloadInterval *string `yaml:"reload_interval"`
+	// RateLimit is `off` or a mapping (see rawRateLimit).
+	RateLimit *rawRateLimit `yaml:"rate_limit"`
 }
 
 // checkAuthKeys refuses what would silently drop or widen authentication: an
@@ -827,6 +840,13 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("config: auth.reload_interval: %w", err)
 		}
 		cfg.Auth.ReloadInterval = d
+	}
+	if raw.Auth.RateLimit != nil {
+		rl, err := raw.Auth.RateLimit.spec()
+		if err != nil {
+			return nil, fmt.Errorf("config: %w", err)
+		}
+		cfg.Auth.RateLimit = rl
 	}
 	if err := ValidateAuthRoles(cfg.Auth); err != nil {
 		return nil, fmt.Errorf("config: auth: %w", err)

@@ -127,6 +127,18 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 {{- fail "meridian.tls.healthPort must differ from the public port 39273" -}}
 {{- end -}}
 {{- end -}}
+{{- $rl := dig "auth" "rate_limit" nil $cfg -}}
+{{- if kindIs "string" $rl -}}
+{{- if ne $rl "off" -}}
+{{- fail "meridian.config.auth.rate_limit: a string must be off (or write a mapping of failures, window and shared_addresses)" -}}
+{{- end -}}
+{{- else if kindIs "map" $rl -}}
+{{- if and (hasKey $rl "shared_addresses") (not (kindIs "slice" (get $rl "shared_addresses"))) -}}
+{{- fail "meridian.config.auth.rate_limit.shared_addresses must be a list of CIDRs or addresses (the range of the ingress or proxy)" -}}
+{{- end -}}
+{{- else if not (kindIs "invalid" $rl) -}}
+{{- fail "meridian.config.auth.rate_limit must be off or a mapping of failures, window and shared_addresses" -}}
+{{- end -}}
 {{- if and $s.persistence.existingClaim $s.persistence.emptyDir -}}
 {{- fail "meridian.persistence.existingClaim and meridian.persistence.emptyDir are exclusive: choose one" -}}
 {{- end -}}

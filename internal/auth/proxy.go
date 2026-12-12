@@ -80,6 +80,13 @@ func ParseTrustedAddresses(list []string) ([]netip.Prefix, error) {
 	if len(list) == 0 {
 		return nil, errors.New("trusted_addresses is required")
 	}
+	return ParseAddressList("trusted_addresses", list)
+}
+
+// ParseAddressList reads a list of CIDRs and addresses under the key named in
+// the diagnostics; a /0 prefix is refused and an empty list is empty, not an
+// error. ParseTrustedAddresses is its strict form.
+func ParseAddressList(key string, list []string) ([]netip.Prefix, error) {
 	out := make([]netip.Prefix, 0, len(list))
 	for _, s := range list {
 		s = strings.TrimSpace(s)
@@ -87,12 +94,12 @@ func ParseTrustedAddresses(list []string) ([]netip.Prefix, error) {
 		if err != nil {
 			a, aerr := netip.ParseAddr(s)
 			if aerr != nil {
-				return nil, fmt.Errorf("trusted_addresses: %q is not a CIDR or an address", s)
+				return nil, fmt.Errorf("%s: %q is not a CIDR or an address", key, s)
 			}
 			p = netip.PrefixFrom(a, a.BitLen())
 		}
 		if p.Bits() == 0 {
-			return nil, fmt.Errorf("trusted_addresses: %q trusts every address", s)
+			return nil, fmt.Errorf("%s: %q matches every address", key, s)
 		}
 		out = append(out, p.Masked())
 	}
