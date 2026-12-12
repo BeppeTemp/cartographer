@@ -52,7 +52,10 @@ func ValidateSkillFile(slug string, data []byte) error {
 	}
 	if hasFM {
 		if fm, err := okf.ParseFrontmatter(fmRaw); err == nil {
-			return ValidateFrontmatterRequires("skill", slug, fm)
+			if err := ValidateFrontmatterRequires("skill", slug, fm); err != nil {
+				return err
+			}
+			return ValidateFrontmatterRunEnv(fm)
 		}
 	}
 	return nil

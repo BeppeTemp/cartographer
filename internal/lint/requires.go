@@ -34,6 +34,9 @@ func checkRequires(k *kb.KB, files []artifactText) []Finding {
 			if err := frontmatterRequires("skill", name, f.content); err != nil {
 				add(f.rel, fmt.Sprintf("skill %q: invalid requires: %v", name, err))
 			}
+			if err := frontmatterRunEnv(f.content); err != nil {
+				add(f.rel, fmt.Sprintf("skill %q: invalid run_env: %v", name, err))
+			}
 		case strings.HasPrefix(f.rel, "agents/") && strings.Count(f.rel, "/") == 1:
 			name := strings.TrimSuffix(strings.TrimPrefix(f.rel, "agents/"), ".md")
 			if err := frontmatterRequires("agent", name, f.content); err != nil {
@@ -52,6 +55,21 @@ func checkRequires(k *kb.KB, files []artifactText) []Finding {
 	findings = append(findings, hookRequiresFindings(k)...)
 	findings = append(findings, mcpRequiresFindings(k)...)
 	return findings
+}
+
+// frontmatterRunEnv validates the `run_env` of a skill text with the call the
+// write gate makes (ValidateFrontmatterRunEnv). The error names a variable,
+// never a value. A missing or unparseable frontmatter is skill_invalid's.
+func frontmatterRunEnv(content string) error {
+	fmRaw, _, ok := okf.SplitFrontmatter(content)
+	if !ok {
+		return nil
+	}
+	fm, err := okf.ParseFrontmatter(fmRaw)
+	if err != nil {
+		return nil
+	}
+	return contract.ValidateFrontmatterRunEnv(fm)
 }
 
 // frontmatterRequires validates the `requires` of a skill or agent text. A
