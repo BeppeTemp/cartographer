@@ -831,6 +831,8 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		store = auth.NewScopedTokenStore(scoped).SetProxy(proxy).RequireAuth()
 		logExpiredTokens(scoped, time.Now())
 		logExpiringTokens(scoped, time.Now())
+		secretsWarn := newSecretsWarner()
+		secretsWarn.check(authCfg)
 		if store.TokenCount() == 0 {
 			log.Fatal("auth is enabled but no usable token was configured (see auth.tokens, CARTOGRAPHER_TOKENS or --tokens)")
 		}
@@ -846,6 +848,7 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 			reloadHealth = &authReloadHealth{}
 			reload.Health = reloadHealth
 			reload.Started = authCfg
+			reload.Secrets = secretsWarn
 			defer reload.start(store, scoped, proxy, authCfg.Mode, authCfg.ReloadInterval)()
 		}
 	} else {

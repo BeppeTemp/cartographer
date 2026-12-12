@@ -42,6 +42,9 @@ type authReload struct {
 	// Health receives the secret files kept on their previous value (nil: not
 	// reported).
 	Health *authReloadHealth
+	// Secrets announces the client tokens that leave secrets implicit (nil: no
+	// announcement); serveHTTP has run it on the start configuration.
+	Secrets *secretsWarner
 }
 
 // authReloadHealth is the holder between the reloader, which writes it after
@@ -71,6 +74,7 @@ func (a *authReload) start(store *auth.TokenStore, started []auth.ScopedToken, p
 	r := newAuthReloader(store, a.Load, a.Path, started, proxy, mode)
 	r.addr = a.Addr
 	r.files, r.hooks, r.health = a.Files, serverHooks, a.Health
+	r.secrets = a.Secrets
 	base := a.Started
 	r.last = &base
 	r.rebase()
@@ -139,6 +143,7 @@ type authReloader struct {
 	files     *config.TokenFileState
 	hooks     *hooks.Registry
 	health    *authReloadHealth
+	secrets   *secretsWarner
 	fileTick  <-chan time.Time
 	fileOnly  [sha256.Size]byte
 	filesSeen [sha256.Size]byte
@@ -399,6 +404,7 @@ func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, f
 	// store already refuses it at lookup, and the edit that removes a leaked
 	// token must not be blocked by one that merely ran out. It is dropped
 	// from the new set, by id.
+	asWritten := cfg
 	cfg.Tokens = r.dropExpired(cfg.Tokens, !force && file == r.refused)
 	scoped := scopedTokensWithRoles(cfg.Tokens, cfg.Roles)
 	next := tokenFingerprints(scoped)
@@ -414,6 +420,7 @@ func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, f
 			r.other = other
 		}
 		r.fileHash, r.refused = file, [sha256.Size]byte{}
+		r.secrets.check(asWritten)
 		return
 	}
 	if err := r.store.ReplaceAll(scoped, proxy); err != nil {
@@ -425,9 +432,10 @@ func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, f
 	r.fileHash, r.refused = file, [sha256.Size]byte{}
 	log.Printf("auth reloaded (%s): %d token(s) added, %d removed, %d changed; %d in force; proxy identity changed: %t", why, added, removed, changed, r.store.TokenCount(), proxyChanged)
 	logExpiringTokens(scoped, r.now())
-	// The admin-exposure warning (R171) is hooked here, after a successful
-	// reload; auth-hardening's auth-secrets-allow warner shares this hook
-	// point: whichever lands second adds its call next to the other's.
+	// The admin-exposure warning (R171) and the implicit-secrets warning are
+	// hooked here, after a successful reload (or one that found nothing to
+	// swap, above): a refused reload runs neither.
+	r.secrets.check(asWritten)
 	admins := tokenFingerprints(adminTokens(scoped, r.now()))
 	if add, rem, chg := diffFingerprints(r.admins, admins); add+rem+chg > 0 {
 		if line := adminExposureLine(r.addr, len(admins)); line != "" {
