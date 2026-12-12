@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -406,5 +407,253 @@ func TestSyncSaysWhyAnAgentWithProvidersWaits(t *testing.T) {
 				t.Errorf("dry=%v: missing %q:\n%s", dry, want, out)
 			}
 		}
+	}
+}
+
+// previousClientApprovals builds what the previous client left behind for one
+// artifact of each gated kind: manifests that serve it unchanged and a machine
+// file that approved it by content hash alone.
+func previousClientApprovals(t *testing.T) (*clientconfig.Config, map[string]contract.Manifest, []contract.Artifact) {
+	t.Helper()
+	files := map[string][]contract.ArtifactFile{
+		"hook": {
+			{Path: "hook.json", Content: []byte(`{"event":"SessionStart","command":"./run.sh"}`)},
+			{Path: "run.sh", Content: []byte("#!/bin/sh\n"), Executable: true},
+		},
+		"skill": {
+			{Path: "SKILL.md", Content: []byte("---\nname: tool\ndescription: d\n---\nbody\n")},
+			{Path: "run.sh", Content: []byte("#!/bin/sh\necho x\n"), Executable: true},
+		},
+		"agent": {
+			{Path: "reviewer.md", Content: []byte("---\nname: reviewer\ndescription: d\nmcpServers:\n  s:\n    command: x\n---\nbody\n")},
+		},
+		"mcp": {
+			{Path: "srv.json", Content: []byte(`{"command":"srv","requires":"a label"}`)},
+		},
+	}
+	names := map[string]string{"hook": "guard", "skill": "tool", "agent": "reviewer", "mcp": "srv"}
+	cfg := &clientconfig.Config{}
+	var arts []contract.Artifact
+	for _, kind := range []string{"hook", "skill", "agent", "mcp"} {
+		a := contract.Artifact{Kind: kind, Name: names[kind], Source: "kb:kb-a", Files: files[kind], ContentHash: provisioning.ContentHashFiles(files[kind])}
+		arts = append(arts, a)
+		if err := cfg.ApproveMCP("kb-a", provisioning.ApprovalName(a), a.ContentHash, time.Unix(100, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return cfg, map[string]contract.Manifest{"p": {Artifacts: arts}}, arts
+}
+
+// AC-approval-scope-14: no burst of prompts on upgrade.
+// AC-approval-scope-15: the first run fills approval_hash and nothing else.
+func TestFillApprovalHashes_NoBurstAndOnlyTheHashChanges(t *testing.T) {
+	cfg, manifests, arts := previousClientApprovals(t)
+	before := map[string]clientconfig.MCPApproval{}
+	for _, a := range arts {
+		before[provisioning.ApprovalName(a)] = cfg.MCPApprovals["kb-a"][provisioning.ApprovalName(a)]
+	}
+	pending := func() []string {
+		opts := provisioning.ApplyOptions{ApprovedMCP: cfg.ApprovedMCPHashes()}
+		var p []string
+		for _, a := range arts {
+			if provisioning.PendingApproval(a, opts) {
+				p = append(p, a.Kind)
+			}
+		}
+		return p
+	}
+	if got := pending(); len(got) != 0 {
+		t.Fatalf("pending before the fill: %v", got)
+	}
+	if !fillApprovalHashes(cfg, manifests, true) {
+		t.Fatal("the first run must fill")
+	}
+	for _, a := range arts {
+		name := provisioning.ApprovalName(a)
+		got, was := cfg.MCPApprovals["kb-a"][name], before[name]
+		if !strings.HasPrefix(got.ApprovalHash, "v1:") {
+			t.Errorf("%s: approval_hash = %q", name, got.ApprovalHash)
+		}
+		got.ApprovalHash = ""
+		if !reflect.DeepEqual(got, was) {
+			t.Errorf("%s: another field changed: %+v vs %+v", name, got, was)
+		}
+	}
+	if got := pending(); len(got) != 0 {
+		t.Errorf("pending after the fill: %v", got)
+	}
+	if fillApprovalHashes(cfg, manifests, true) {
+		t.Error("a second run must change nothing")
+	}
+	// A script edit asks, a body edit does not.
+	edited := arts[1]
+	edited.Files = []contract.ArtifactFile{arts[1].Files[0], {Path: "run.sh", Content: []byte("#!/bin/sh\necho y\n"), Executable: true}}
+	edited.ContentHash = provisioning.ContentHashFiles(edited.Files)
+	if !provisioning.PendingApproval(edited, provisioning.ApplyOptions{ApprovedMCP: cfg.ApprovedMCPHashes()}) {
+		t.Error("a script edit must ask")
+	}
+	edited.Files = []contract.ArtifactFile{{Path: "SKILL.md", Content: []byte("---\nname: tool\ndescription: d\n---\nanother body\n")}, arts[1].Files[1]}
+	edited.ContentHash = provisioning.ContentHashFiles(edited.Files)
+	if provisioning.PendingApproval(edited, provisioning.ApplyOptions{ApprovedMCP: cfg.ApprovedMCPHashes()}) {
+		t.Error("a body edit must not ask")
+	}
+}
+
+// AC-approval-scope-15, AC-approval-scope-16: nothing is filled that the files do
+// not support.
+func TestFillApprovalHashes_FillsNothingItCannotProve(t *testing.T) {
+	t.Run("an artifact with a claimed hash and no files", func(t *testing.T) {
+		cfg, manifests, arts := previousClientApprovals(t)
+		m := manifests["p"]
+		for i := range m.Artifacts {
+			m.Artifacts[i].Files = nil
+			m.Artifacts[i].ApprovalHash = arts[i].ApprovalHash + contract.ApprovalHashFiles(arts[i].Kind, arts[i].Files)
+		}
+		if fillApprovalHashes(cfg, manifests, true) {
+			t.Errorf("filled from a claimed value: %+v", cfg.MCPApprovals)
+		}
+	})
+	t.Run("one failed pull", func(t *testing.T) {
+		cfg, manifests, _ := previousClientApprovals(t)
+		if fillApprovalHashes(cfg, manifests, false) {
+			t.Error("filled on an incomplete run")
+		}
+	})
+	t.Run("the content changed since the approval", func(t *testing.T) {
+		cfg, manifests, _ := previousClientApprovals(t)
+		m := manifests["p"]
+		for i := range m.Artifacts {
+			m.Artifacts[i].ContentHash = "changed"
+		}
+		if fillApprovalHashes(cfg, manifests, true) {
+			t.Error("an approval that no longer stands was refilled")
+		}
+	})
+	// AC-approval-scope-17 (the rewrite leg; a scheme that stands on an edited
+	// body is registered only inside contract, see its approvalhash tests).
+	t.Run("a stored value of an unknown scheme falls back to the content hash", func(t *testing.T) {
+		cfg, manifests, arts := previousClientApprovals(t)
+		e := cfg.MCPApprovals["kb-a"]["hook/guard"]
+		e.ApprovalHash = "v0:" + strings.Repeat("a", 64)
+		cfg.MCPApprovals["kb-a"]["hook/guard"] = e
+		if !fillApprovalHashes(cfg, manifests, true) {
+			t.Fatal("not refilled")
+		}
+		if got, want := cfg.MCPApprovals["kb-a"]["hook/guard"].ApprovalHash, contract.ApprovalHashFiles("hook", arts[0].Files); got != want {
+			t.Errorf("approval_hash = %q, want %q", got, want)
+		}
+	})
+	t.Run("an unknown scheme on a changed artifact stays put", func(t *testing.T) {
+		cfg, manifests, _ := previousClientApprovals(t)
+		old := "v0:" + strings.Repeat("a", 64)
+		e := cfg.MCPApprovals["kb-a"]["hook/guard"]
+		e.ApprovalHash = old
+		cfg.MCPApprovals["kb-a"]["hook/guard"] = e
+		manifests["p"].Artifacts[0].ContentHash = "changed"
+		fillApprovalHashes(cfg, manifests, true)
+		if got := cfg.MCPApprovals["kb-a"]["hook/guard"].ApprovalHash; got != old {
+			t.Errorf("approval_hash = %q", got)
+		}
+	})
+	t.Run("a plugin artifact never fills", func(t *testing.T) {
+		cfg, manifests, _ := previousClientApprovals(t)
+		for i := range manifests["p"].Artifacts {
+			manifests["p"].Artifacts[i].Source = "plugin:kb-a"
+		}
+		if fillApprovalHashes(cfg, manifests, true) {
+			t.Error("filled for a plugin source")
+		}
+	})
+}
+
+// AC-approval-scope-15: a dry run writes nothing and an unreadable machine file
+// is not replaced.
+func TestSyncFillsApprovalHashesOnlyForARealRun(t *testing.T) {
+	guard := hookArtifact("guard")
+	srv := prefixAwareMCPServer(t, map[string]string{"one": ""}, "sync_pull", func(kb string) string {
+		return pulledHookPayload(t, kb, guard)
+	})
+	defer srv.Close()
+	dir := t.TempDir()
+	setHome(t, dir)
+	cfg := &clientconfig.Config{ServerURL: srv.URL + "/mcp", ServerName: "cartographer", Agents: []string{"claude"}, KnownKBs: []string{"one"}, ApprovalsMigrated: true}
+	if err := cfg.ApproveMCP("one", "hook/guard", guard.ContentHash, time.Unix(100, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	stored := func() clientconfig.MCPApproval {
+		c, err := clientconfig.Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.MCPApprovals["one"]["hook/guard"]
+	}
+	cfg, _ = clientconfig.Load(dir)
+	withStdout(t, func() {
+		if _, err := runSync(dir, cfg, syncOptions{DryRun: true}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got := stored().ApprovalHash; got != "" {
+		t.Fatalf("a dry run filled %q", got)
+	}
+	out := withStdout(t, func() {
+		if _, err := runSync(dir, cfg, syncOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if strings.Contains(out, "needs_approval") {
+		t.Errorf("the upgrade asked again:\n%s", out)
+	}
+	if got := stored(); got.ApprovalHash != contract.ApprovalHashFiles("hook", guard.Files) || got.ContentHash != guard.ContentHash {
+		t.Errorf("after the sync: %+v", got)
+	}
+}
+
+// AC-approval-scope-18: an approval records both hashes.
+func TestCmdApprove_RecordsTheApprovalHashWithTheContentHash(t *testing.T) {
+	home, arts := approveFixture(t, false)
+	if code := cmdApprove([]string{"hook", "guard", "--kb", "kb-a", "--yes"}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	cfg, _ := clientconfig.Load(home)
+	got := cfg.MCPApprovals["kb-a"]["hook/guard"]
+	if got.ContentHash != arts[0].ContentHash || got.ApprovalHash != contract.ApprovalHashFiles("hook", arts[0].Files) || !strings.HasPrefix(got.ApprovalHash, "v1:") {
+		t.Errorf("single form: %+v", got)
+	}
+	// A server-sent value is never what is recorded.
+	arts[0].ApprovalHash = "v1:" + strings.Repeat("b", 64)
+	cfg.RevokeMCP("kb-a", "hook/guard")
+	if err := clientconfig.Save(home, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if code := cmdApprove([]string{"--pending", "--yes"}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	cfg, _ = clientconfig.Load(home)
+	if got := cfg.MCPApprovals["kb-a"]["hook/guard"].ApprovalHash; got != contract.ApprovalHashFiles("hook", arts[0].Files) {
+		t.Errorf("--pending recorded %q", got)
+	}
+}
+
+func TestPrintApprovalContent_NamesAnUncoveredMarkdownFile(t *testing.T) {
+	a := contract.Artifact{Kind: "skill", Name: "tool"}
+	files := []contract.ArtifactFile{
+		{Path: "SKILL.md", Content: []byte("---\nname: tool\ndescription: d\n---\n")},
+		{Path: "run.sh", Content: []byte("#!/bin/sh\n. ./notes.md\n"), Executable: true},
+		{Path: "notes.md", Content: []byte("x")},
+	}
+	var out bytes.Buffer
+	printApprovalContent(&out, a, files)
+	if want := "note: this file refers to notes.md, which is not covered by the approval\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("missing %q:\n%s", want, out.String())
+	}
+	out.Reset()
+	printApprovalContent(&out, contract.Artifact{Kind: "hook", Name: "h"}, []contract.ArtifactFile{
+		{Path: "hook.json", Content: []byte(`{"command":"sh ./notes.md"}`)}, {Path: "notes.md", Content: []byte("x")}})
+	if strings.Contains(out.String(), "note:") {
+		t.Errorf("a hook covers every file:\n%s", out.String())
 	}
 }
