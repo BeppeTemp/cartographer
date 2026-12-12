@@ -236,6 +236,13 @@ var secretRefName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // A NAME is declared once across both; a hook reference must name a
 // secret_resolver configured on this server.
 func parseSecretRefs(raw any, reg *hooks.Registry) ([]sops.SecretRef, []hooks.SecretRef, error) {
+	return parseSecretRefsJudging(raw, reg, true)
+}
+
+// parseSecretRefsJudging is parseSecretRefs; judge false skips the check that a
+// hook reference names a configured resolver, so a caller without secrets
+// authority reads a configured and an unconfigured hook alike.
+func parseSecretRefsJudging(raw any, reg *hooks.Registry, judge bool) ([]sops.SecretRef, []hooks.SecretRef, error) {
 	entries, ok := raw.([]string)
 	if !ok || len(entries) == 0 {
 		return nil, nil, fmt.Errorf("secret_refs must be a non-empty list of NAME=secrets/file.sops.yaml#/json-pointer")
@@ -249,7 +256,7 @@ func parseSecretRefs(raw any, reg *hooks.Registry) ([]sops.SecretRef, []hooks.Se
 			return nil, nil, badSecretRefEntry(i + 1)
 		}
 		if strings.HasPrefix(path, hooks.SecretRefPrefix) && secretRefName.MatchString(name) && !seen[name] {
-			ref, err := parseHookSecretRef(i+1, name, path, ptr, reg)
+			ref, err := parseHookSecretRef(i+1, name, path, ptr, reg, judge)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -357,7 +364,7 @@ func resolveFrontmatterSecrets(ctx requestContext, k *kb.KB, conceptID string, f
 	}
 	raw, ok := fm.Get("secrets_source")
 	if !ok {
-		return resolvedSecrets{}, fmt.Errorf("concept has no secret_refs or secrets_source")
+		return resolvedSecrets{}, fmt.Errorf("concept has no secret_refs or secrets_source; secret_list shows which concepts declare secrets")
 	}
 	sources, ok := secretsSources(raw)
 	if !ok {
@@ -486,7 +493,7 @@ func secretsSources(raw any) (sources []string, ok bool) {
 }
 
 func toolSecretResolve(k *kb.KB) Tool {
-	return Tool{Name: "secret_resolve", Description: "Resolves declared secret_refs (SOPS or resolver hook) for any concept (requires rw scope). Names only, values redacted; reveal: true returns the values into the transcript and any log of it.", InputSchema: json.RawMessage(`{"type":"object","required":["concept_id"],"properties":{"concept_id":{"type":"string"},"names":{"type":"array","items":{"type":"string"}},"reveal":{"type":"boolean","description":"Return the secret values instead of <redacted>; they will appear in the transcript"},"targets":{"type":"boolean"}}}`), Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
+	return Tool{Name: "secret_resolve", Description: "Resolves declared secret_refs (SOPS or resolver hook) for any concept (requires rw scope). Names only, values redacted; reveal: true returns the values into the transcript and any log of it.", InputSchema: json.RawMessage(`{"type":"object","required":["concept_id"],"properties":{"concept_id":{"type":"string"},"names":{"type":"array","items":{"type":"string"}},"reveal":{"type":"boolean","description":"Return the secret values instead of <redacted>; they will appear in the transcript"},"targets":{"type":"boolean","description":"Also return where each name points (file#pointer or hook:<plugin>/<name>), never a value"}}}`), Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
 		var p struct {
 			ConceptID string   `json:"concept_id"`
 			Names     []string `json:"names"`
@@ -498,7 +505,7 @@ func toolSecretResolve(k *kb.KB) Tool {
 		}
 		data, err := k.ReadConcept(okf.ConceptID(p.ConceptID))
 		if errors.Is(err, okf.ErrInvalidPath) {
-			return errorResult(fmt.Sprintf("secret_resolve: concept_id is not the id of a concept that declares secret_refs; a reference (NAME=secrets/file.sops.yaml#/pointer) is declared in that concept's secret_refs, not passed here")), nil
+			return errorResult("secret_resolve: concept_id is not the id of a concept that declares secret_refs; a reference (NAME=secrets/file.sops.yaml#/pointer) is declared in that concept's secret_refs, not passed here"), nil
 		}
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {

@@ -36,6 +36,14 @@ type resolverHarness struct {
 // answers resolverValue. ageKey is the KB's age key ("" for none).
 func resolverServer(t *testing.T, ageKey string) *resolverHarness {
 	t.Helper()
+	return resolverServerAnswering(t, ageKey, func(w http.ResponseWriter) {
+		fmt.Fprintf(w, `{"version":1,"value":%q}`, resolverValue)
+	})
+}
+
+// resolverServerAnswering is resolverServer with the resolver's answer given.
+func resolverServerAnswering(t *testing.T, ageKey string, answer func(w http.ResponseWriter)) *resolverHarness {
+	t.Helper()
 	h := &resolverHarness{k: setupServiceTestKB(t, ageKey)}
 	h.k.AuthName = "kb-a"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +53,7 @@ func resolverServer(t *testing.T, ageKey string) *resolverHarness {
 		h.mu.Lock()
 		h.payloads = append(h.payloads, body)
 		h.mu.Unlock()
-		fmt.Fprintf(w, `{"version":1,"value":%q}`, resolverValue)
+		answer(w)
 	}))
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()

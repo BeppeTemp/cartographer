@@ -439,7 +439,7 @@ func RefProblem(kbRoot, file, pointer string) string {
 // so the window grants nothing it does not already have.
 func validatePath(root, rel string, allowMissing bool) error {
 	if !filepath.IsLocal(rel) || rel == "." {
-		return fmt.Errorf("path %q must be relative and inside the KB", rel)
+		return fmt.Errorf("the path must be relative and inside the KB")
 	}
 	parts := strings.Split(filepath.Clean(rel), string(filepath.Separator))
 	current := root
@@ -456,7 +456,7 @@ func validatePath(root, rel string, allowMissing bool) error {
 			return newError(nil, err, "%s is not readable", rel)
 		}
 		if mode := info.Mode(); !mode.IsRegular() && !mode.IsDir() {
-			return fmt.Errorf("path %q must not contain symlinks or other non-plain files", rel)
+			return fmt.Errorf("the path must not contain symlinks or other non-plain files")
 		}
 	}
 	return nil
@@ -625,16 +625,16 @@ func nodeAtPointer(root *yaml.Node, pointer string) (*yaml.Node, error) {
 			var ok bool
 			n, ok = mappingValue(n, part)
 			if !ok {
-				return nil, fmt.Errorf("sops result target %q is missing", pointer)
+				return nil, fmt.Errorf("sops result target is missing")
 			}
 		case yaml.SequenceNode:
 			idx, err := strconv.Atoi(part)
 			if err != nil || idx < 0 || idx >= len(n.Content) {
-				return nil, fmt.Errorf("sops result target %q has invalid index %q", pointer, part)
+				return nil, fmt.Errorf("sops result target has an invalid index")
 			}
 			n = n.Content[idx]
 		default:
-			return nil, fmt.Errorf("sops result target %q cannot descend through scalar", pointer)
+			return nil, fmt.Errorf("sops result target cannot descend through a scalar")
 		}
 	}
 	return n, nil

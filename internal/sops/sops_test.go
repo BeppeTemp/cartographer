@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -157,5 +158,34 @@ func TestSelectorAndVerifyEncryptedPointerRespectNodeKinds(t *testing.T) {
 	}
 	if err := verifyEncryptedPointer([]byte("map:\n  \"0\": ENC[x]\nsops: {}\n"), "/map/missing"); err == nil {
 		t.Error("missing target accepted")
+	}
+}
+
+// No pointer, index or path a caller sent comes back in a sops error: a key
+// is the secret's own name (the quote and the non-ASCII letter prove that no
+// escaped form of it leaks either).
+func TestPointerAndPathErrorsNeverEchoTheCaller(t *testing.T) {
+	t.Parallel()
+	doc := []byte("map:\n  k: ENC[x]\nlist:\n  - ENC[y]\nsops: {}\n")
+	root, err := yamlDocument(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errs []error
+	for _, ptr := range []string{"/a\"b\u00e9", "/map/x\"\u00e9", "/list/9\u00e9\"", "/map/k/x\"\u00e9"} {
+		errs = append(errs, verifyEncryptedPointer(doc, ptr))
+		_, err := nodeAtPointer(root, ptr)
+		errs = append(errs, err)
+	}
+	errs = append(errs, validatePath(t.TempDir(), "../x\"\u00e9", false))
+	for _, err := range errs {
+		if err == nil {
+			t.Error("a bad pointer or path was accepted")
+			continue
+		}
+		msg := err.Error()
+		if strings.Contains(msg, "\u00e9") || strings.Contains(msg, `\u00e9`) || strings.Contains(msg, `"`) {
+			t.Errorf("error echoes the caller: %q", msg)
+		}
 	}
 }

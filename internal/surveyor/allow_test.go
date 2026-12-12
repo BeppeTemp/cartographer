@@ -17,8 +17,8 @@ func TestAllowlist_DenyWinsOverAllowlist(t *testing.T) {
 			t.Errorf("%s permitted by a custom list", n)
 		}
 	}
-	a := surveyor.NewAllowlist("concept_read", "concept_delete", "artifact_write", "artifact_zzz", "secret_set")
-	for _, n := range []string{"concept_delete", "artifact_write", "artifact_zzz", "secret_set"} {
+	a := surveyor.NewAllowlist("concept_read", "concept_delete", "artifact_write", "artifact_zzz", "secret_set", "secret_list")
+	for _, n := range []string{"concept_delete", "artifact_write", "artifact_zzz", "secret_set", "secret_list"} {
 		if a.Permits(n) {
 			t.Errorf("%s permitted", n)
 		}

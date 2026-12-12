@@ -40,14 +40,20 @@ func hookPrincipal(ctx context.Context) map[string]any {
 // maxSecretHookKey bounds the opaque key of a hook reference.
 const maxSecretHookKey = 512
 
+// validHookKey is the rule of the opaque key of a hook reference, shared by an
+// entry of secret_refs and the used_by argument of secret_list.
+func validHookKey(key string) bool {
+	return key != "" && len(key) <= maxSecretHookKey && strings.TrimSpace(key) == key && strings.IndexFunc(key, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
+}
+
 // parseHookSecretRef reads the target of NAME=hook:<plugin>/<name>#<key>. The
 // hook must be a configured secret_resolver, else the reference is broken.
-func parseHookSecretRef(pos int, name, target, key string, reg *hooks.Registry) (hooks.SecretRef, error) {
+func parseHookSecretRef(pos int, name, target, key string, reg *hooks.Registry, judge bool) (hooks.SecretRef, error) {
 	hook := strings.TrimPrefix(target, hooks.SecretRefPrefix)
-	if key == "" || len(key) > maxSecretHookKey || strings.TrimSpace(key) != key || strings.IndexFunc(key, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+	if !validHookKey(key) {
 		return hooks.SecretRef{}, fmt.Errorf("invalid secret_refs entry %d; expected NAME=hook:<plugin>/<name>#<key>", pos)
 	}
-	if !reg.IsResolver(hook) {
+	if judge && !reg.IsResolver(hook) {
 		return hooks.SecretRef{}, fmt.Errorf("reference %s: the secret resolver of this entry is not configured on this server", name)
 	}
 	return hooks.SecretRef{Name: name, Hook: hook, Key: key}, nil
