@@ -2,14 +2,23 @@ package mcpexec
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"syscall"
+	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+	"github.com/BeppeTemp/cartographer/internal/procattr"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/safewrite"
 )
@@ -244,4 +253,156 @@ func materialize(clientDir string, files []contract.ArtifactFile) (string, func(
 		}
 	}
 	return dir, cleanup, nil
+}
+
+// Exit statuses of a script that could not be started, and the offset of one
+// killed by a signal (the shell's convention).
+const (
+	runCannotExecStatus = 126
+	runNotFoundStatus   = 127
+	runSignalBase       = 128
+)
+
+// runWaitDelay bounds the wait for the output pipes after the script exits: a
+// background process that inherited them must not hold `run` forever.
+const runWaitDelay = 2 * time.Second
+
+// RunScript starts the prepared script and returns its exit status. The
+// environment is the one ResolveEnv builds from the skill's approved run_env
+// (never the caller's), stdout and stderr go through one MaskWriter each, and
+// the process stays alive under run so the masking can happen (no exec).
+//
+// A refusal before the start (a bad run_env, a target that moved, a value too
+// short to mask) is a *RunRefusal with status 125. A script that cannot start
+// is 126, or 127 when it or its interpreter is missing; one killed by a signal
+// is 128 plus the signal. No message built here holds a secret value or a byte
+// of the script. The private directory is removed on every exit path, after
+// the output copying ended.
+func RunScript(ctx context.Context, d RunDeps, p *Prepared, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	if p.Cleanup != nil {
+		defer p.Cleanup()
+	}
+	goos := d.GOOS
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if goos == "windows" {
+		return RunRefusedStatus, refuse("cartographer run is not supported on windows yet")
+	}
+
+	// Signals are caught from here on: one that arrives while the values are
+	// being read ends the run through the normal path, directory removed.
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigs)
+	var mu sync.Mutex
+	pid := 0
+	var seen os.Signal
+	forward := func(s os.Signal) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen = s
+		if pid > 0 {
+			signalGroup(pid, s)
+		}
+	}
+	stopFwd := make(chan struct{})
+	fwdDone := make(chan struct{})
+	go func() {
+		defer close(fwdDone)
+		done := ctx.Done()
+		for {
+			select {
+			case s := <-sigs:
+				forward(s)
+			case <-done:
+				forward(syscall.SIGTERM)
+				done = nil
+			case <-stopFwd:
+				return
+			}
+		}
+	}()
+	defer func() { close(stopFwd); <-fwdDone }()
+	signaled := func() os.Signal { mu.Lock(); defer mu.Unlock(); return seen }
+
+	entries, err := contract.RunEnvOfFiles(p.Files)
+	if err != nil {
+		return RunRefusedStatus, refuse("skill %s: run_env: %s", client.Escape(p.Skill), client.Escape(err.Error()))
+	}
+	launch, err := ResolveEnv(ctx, d.Deps, p.KB, p.ApprovalName, EnvEntries(entries))
+	if err != nil {
+		return RunRefusedStatus, refuse("%s", client.Escape(err.Error()))
+	}
+	if s := signaled(); s != nil {
+		return signalStatus(s), nil
+	}
+
+	outW := NewMaskWriter(stdout, launch.Secrets)
+	errW := NewMaskWriter(stderr, launch.Secrets)
+	cmd := procattr.Hide(exec.Command(p.ScriptPath, args...))
+	cmd.Dir = p.Dir
+	cmd.Env = launch.Env
+	cmd.Stdin = stdin
+	cmd.Stdout = outW
+	cmd.Stderr = errW
+	cmd.WaitDelay = runWaitDelay
+	setNewSession(cmd)
+	if err := cmd.Start(); err != nil {
+		// Nothing was written: the held tails are empty, and what the error
+		// names is the script path in the private directory.
+		outW.Abort()
+		errW.Abort()
+		status := runCannotExecStatus
+		if errors.Is(err, fs.ErrNotExist) {
+			status = runNotFoundStatus
+		}
+		return status, fmt.Errorf("cartographer run: cannot start %s: %s", client.Escape(p.Script), client.Escape(startReason(err)))
+	}
+	mu.Lock()
+	pid = cmd.Process.Pid
+	if seen != nil {
+		signalGroup(pid, seen)
+	}
+	mu.Unlock()
+
+	waitErr := cmd.Wait()
+	// Wait returned after the copy goroutines ended (or the pipes were cut at
+	// WaitDelay), so nothing writes to the mask writers any more.
+	status, killed := exitStatus(cmd)
+	if killed || signaled() != nil || errors.Is(waitErr, exec.ErrWaitDelay) {
+		// A held tail may be the start of a secret that was cut short: drop it.
+		outW.Abort()
+		errW.Abort()
+	} else {
+		_ = outW.Close()
+		_ = errW.Close()
+	}
+	return status, nil
+}
+
+// startReason is the cause of a failed start without the path of the script.
+func startReason(err error) string {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return err.Error()
+}
+
+func signalStatus(s os.Signal) int {
+	if sig, ok := s.(syscall.Signal); ok {
+		return runSignalBase + int(sig)
+	}
+	return runSignalBase + int(syscall.SIGTERM)
+}
+
+// exitStatus is the status of a finished command and whether a signal ended
+// it. A wait that only reports the output pipes held open (ErrWaitDelay) still
+// has the process's own status.
+func exitStatus(cmd *exec.Cmd) (int, bool) {
+	if cmd.ProcessState == nil {
+		return runCannotExecStatus, false
+	}
+	return processStatus(cmd.ProcessState)
 }
