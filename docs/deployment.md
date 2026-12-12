@@ -272,6 +272,8 @@ Every secret file Meridian reads is in one directory, `credentials_dir` (env `CA
 default `<data>/credentials`), and is found by the KB's name (`kbs[].name`, or the name derived from the
 remote). On Kubernetes it is one mounted Secret (§Example: K8s pod).
 
+About the age identities (`<kb>.age`, `default.age`): the server logs a note for KBs that open their secrets with `default.age` and a warning for distinct `<kb>.age` files that hold one age identity (docs/skills-services-secrets.md §Operational guidance); only KBs that hold sops files count, and nothing is refused.
+
 | File | What it holds | When it is missing |
 |---|---|---|
 | `<kb>.ssh`, else `default.ssh` | SSH private key for the KB's `ssh://` remote | git's own SSH setup |
