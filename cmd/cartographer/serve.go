@@ -170,6 +170,9 @@ func cmdServe(args []string) int {
 		log.Fatal(err)
 	}
 	serverPresets = presetEntries(serverPlugins)
+	if err := installPersonalData(serverPlugins); err != nil {
+		log.Fatal(err)
+	}
 	if serverPluginTools, err = pluginTools(cfg, serverPlugins); err != nil {
 		log.Fatal(err)
 	}

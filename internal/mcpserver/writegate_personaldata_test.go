@@ -5,12 +5,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/audit"
 	"github.com/BeppeTemp/cartographer/internal/kb"
+	"github.com/BeppeTemp/cartographer/internal/lint"
 	"github.com/BeppeTemp/cartographer/internal/okf"
+	"github.com/BeppeTemp/cartographer/internal/personaldata"
 )
 
 const (
@@ -239,5 +242,30 @@ func TestWriteGate_PersonalDataRefusalLeaksNothing(t *testing.T) {
 				t.Errorf("%s holds %q", name, v)
 			}
 		}
+	}
+}
+
+// AC-pii-net-12 (write side): with an extra kind installed, as a pinned plugin's
+// pattern is, a write that introduces a matching text carries a finding whose
+// kind is <plugin>/<kind> and that does not hold the text, and block refuses
+// it. Not parallel: the installed set is process-wide.
+func TestWriteGate_PersonalDataPluginKind(t *testing.T) {
+	const sample = "BDG-" + "123456"
+	lint.SetExtraPersonalData([]personaldata.Extra{{Kind: "team-data/Badge number", Re: regexp.MustCompile(`BDG-[0-9]{6}`)}})
+	t.Cleanup(func() { lint.SetExtraPersonalData(nil) })
+	body := "# W\n\nSee [C](clean.md). Badge " + sample + "\n"
+
+	_, s := pdKB(t, "", map[string]string{"ops/clean": wgSeed})
+	text, isErr := pdWrite(t, s, "ops/w", body)
+	if isErr || !strings.Contains(text, "personal data: team-data/Badge number in body") || strings.Contains(text, sample) || strings.Contains(text, "123456") {
+		t.Fatalf("warn: error=%v %s", isErr, text)
+	}
+
+	k, s := pdKB(t, "block", map[string]string{"ops/clean": wgSeed})
+	head := gitOut(t, k, "rev-parse", "HEAD")
+	text, isErr = pdWrite(t, s, "ops/w", body)
+	refusedCleanly(t, k, head, text, isErr, "personal_data")
+	if strings.Contains(text, sample) || strings.Contains(text, "123456") {
+		t.Fatalf("refusal echoes the value: %s", text)
 	}
 }

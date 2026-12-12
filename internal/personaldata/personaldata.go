@@ -43,23 +43,37 @@ var detectors = []detector{
 	{KindFiscalCode, countFiscalCodes},
 }
 
+// BuiltinKinds are the kinds Find knows without an Extra.
+func BuiltinKinds() []string { return []string{KindEmail, KindIBAN, KindFiscalCode} }
+
+// Extra is one more kind a caller supplies (a plugin's pattern): a name and a
+// compiled expression. Go's regexp is RE2, which runs in time linear in the
+// text whatever the pattern, so a supplied expression cannot make a scan
+// explode; the caller still bounds its size. A match of Re counts once per
+// occurrence, and the pattern must not match the empty string (the caller's
+// loader refuses one).
+type Extra struct {
+	Kind string
+	Re   *regexp.Regexp
+}
+
 // Find scans a markdown body line by line and returns one Match per occurrence,
 // in line then table order. Lines of fenced code blocks (the one fence rule,
 // okf.FenceKinds, an unterminated fence runs to the end) are skipped: they hold
 // logs, configuration and examples, the main source of synthetic and
 // third-party values. Inline code spans are scanned.
-func Find(text string) []Match {
+func Find(text string, extra ...Extra) []Match {
 	lines := strings.Split(text, "\n")
-	return scan(lines, okf.FenceKindsOf(lines))
+	return scan(lines, okf.FenceKindsOf(lines), extra)
 }
 
 // FindRaw is Find without the fence rule, for a text that is not markdown
 // (a frontmatter block has no fence).
-func FindRaw(text string) []Match {
-	return scan(strings.Split(text, "\n"), nil)
+func FindRaw(text string, extra ...Extra) []Match {
+	return scan(strings.Split(text, "\n"), nil, extra)
 }
 
-func scan(lines []string, kinds []okf.LineKind) []Match {
+func scan(lines []string, kinds []okf.LineKind, extra []Extra) []Match {
 	var out []Match
 	for i, line := range lines {
 		if kinds != nil && kinds[i] != okf.LineText {
@@ -69,6 +83,14 @@ func scan(lines []string, kinds []okf.LineKind) []Match {
 		for _, d := range detectors {
 			for n := d.count(line); n > 0; n-- {
 				out = append(out, Match{d.kind, i + 1})
+			}
+		}
+		for _, x := range extra {
+			if x.Re == nil {
+				continue
+			}
+			for range x.Re.FindAllStringIndex(line, -1) {
+				out = append(out, Match{x.Kind, i + 1})
 			}
 		}
 	}
@@ -98,16 +120,28 @@ func countEmails(line string) int {
 		return 0
 	}
 	n := 0
+	// The whitespace-delimited word a candidate sits in is tracked forward
+	// across the candidates (they come in increasing order and never overlap),
+	// so the scan of a line is linear: a per-candidate search back to the start
+	// of the line is quadratic on a long line with no whitespace.
+	pos, wordStart, scheme := 0, 0, false
 	for _, loc := range emailRE.FindAllStringIndex(line, -1) {
 		tok := line[loc[0]:loc[1]]
 		domain := tok[strings.LastIndexByte(tok, '@')+1:]
 		if reservedEmailDomain(domain) || !alphaTLD(domain) {
 			continue
 		}
-		// URL userinfo (https://user@host/): the whitespace-delimited word
-		// holds a scheme separator before the match.
-		wordStart := strings.LastIndexAny(line[:loc[0]], " \t") + 1
-		if strings.Contains(line[wordStart:loc[0]], "://") {
+		// URL userinfo (https://user@host/): the word holds a scheme
+		// separator before the match.
+		for ; pos < loc[0]; pos++ {
+			switch c := line[pos]; {
+			case c == ' ' || c == '\t':
+				wordStart, scheme = pos+1, false
+			case c == '/' && pos >= wordStart+2 && line[pos-1] == '/' && line[pos-2] == ':':
+				scheme = true
+			}
+		}
+		if scheme {
 			continue
 		}
 		// scp-like repository syntax (git@host:org/repo.git).

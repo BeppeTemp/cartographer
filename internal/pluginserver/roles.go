@@ -16,6 +16,7 @@ import (
 
 func init() {
 	core.Register(core.Point{Dir: "roles", Side: core.SideServer, Load: loadRoles, Preview: previewRole})
+	core.Register(core.Point{Dir: "personal_data", Side: core.SideServer, Load: loadPersonalData, Preview: previewPersonalData})
 	core.Register(core.Point{Dir: "presets", Side: core.SideServer, Load: loadPresets, Preview: previewPreset})
 }
 

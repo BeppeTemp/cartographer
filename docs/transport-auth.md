@@ -514,7 +514,7 @@ value.
 
 ### Roles from a plugin
 
-A role can take its rules from a plugin pinned in `plugins` (`docs/plugins.md` §Server data) instead of writing them:
+A role can take its rules from a plugin pinned in `plugins` (`docs/plugins-server-data.md`) instead of writing them:
 
 ```yaml
 auth:

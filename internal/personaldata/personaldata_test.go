@@ -3,8 +3,10 @@ package personaldata
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ibanWith builds a valid IBAN of a country from a synthetic BBAN by computing
@@ -215,4 +217,53 @@ func FuzzFind(f *testing.F) {
 		}
 		FindRaw(s)
 	})
+}
+
+func TestFindExtra(t *testing.T) {
+	re := regexp.MustCompile(`(?i)tkt-[0-9]+`)
+	x := Extra{Kind: "plug/Ticket", Re: re}
+	got := kinds(Find("see TKT-12 and tkt-7\n```\ntkt-9\n```\nx@corp.it tkt-1", x))
+	want := []string{"plug/Ticket@1", "plug/Ticket@1", "Email@5", "plug/Ticket@5"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Find = %v, want %v", got, want)
+	}
+	if got := Find("tkt-1", Extra{Kind: "nil"}); len(got) != 0 {
+		t.Errorf("an Extra without an expression matched: %v", got)
+	}
+	if got := len(FindRaw("tkt-1", x)); got != 1 {
+		t.Errorf("FindRaw with an extra = %d", got)
+	}
+}
+
+// A line with no whitespace and many candidates scanned in linear time: the
+// word a candidate sits in is tracked forward, not searched back to the start
+// of the line per candidate. The quadratic form took 25 s on 1 MiB; the check
+// compares against the same text with spaces, so a slow runner does not flake.
+func TestFindEmailsOnOneLongLineIsLinear(t *testing.T) {
+	const n = 60000
+	dense := strings.Repeat("a@bc.it,", n)
+	spaced := strings.Repeat("a@bc.it ", n)
+	timeOf := func(s string) (time.Duration, int) {
+		start := time.Now()
+		got := len(Find(s))
+		return time.Since(start), got
+	}
+	spacedDur, spacedN := timeOf(spaced)
+	denseDur, denseN := timeOf(dense)
+	if spacedN != n || denseN != n {
+		t.Fatalf("matches = %d (spaced), %d (dense), want %d", spacedN, denseN, n)
+	}
+	if denseDur > 10*spacedDur+time.Second {
+		t.Errorf("no-whitespace line took %v, the spaced one %v: the scan is not linear", denseDur, spacedDur)
+	}
+	// The URL rule still sees a scheme earlier in the same word, and forgets it after whitespace.
+	for text, want := range map[string]int{
+		"https://u@host.corp.it,v@host.corp.it": 0,
+		"https://u@host.corp.it v@host.corp.it": 1,
+		"x@corp.it:/y a@corp.it":                1,
+	} {
+		if got := len(Find(text)); got != want {
+			t.Errorf("Find(%q) = %d, want %d", text, got, want)
+		}
+	}
 }

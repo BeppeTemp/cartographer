@@ -47,3 +47,14 @@ type PresetTemplate struct {
 	Slug    string
 	Content []byte
 }
+
+// PersonalDataPattern is the contribution of personal_data/<name>.yaml: one
+// extra kind of personal data the personal_data lint check looks for. Pattern
+// is an RE2 expression already judged by the loader (compiled, at most 300
+// characters, never empty-matching, no named group); it is data, not code.
+type PersonalDataPattern struct {
+	Kind        string
+	Description string
+	Pattern     string
+	IgnoreCase  bool
+}
