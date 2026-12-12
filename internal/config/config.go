@@ -226,6 +226,11 @@ type RuleSpec struct {
 	// or "none": the rule then grants everything it grants except that
 	// authority (D1894). A narrower allow, like Artifacts "r".
 	Secrets string `yaml:"secrets,omitempty"`
+	// Writes is "" (the rule writes every page it reaches) or "drafts": the
+	// rule then creates, changes and deletes only pages whose status is
+	// exactly "draft" and never changes a status. A narrower allow, like
+	// Secrets "none"; on an access "r" rule it changes nothing.
+	Writes string `yaml:"writes,omitempty"`
 	// Declared records which selector keys ("maps", "journals", "types") the
 	// rule wrote. A key that is present but empty is refused by ValidateAuth:
 	// only an omitted key means "all".
@@ -1163,6 +1168,11 @@ func validateRule(role string, i int, rule RuleSpec) error {
 	case "", "none":
 	default:
 		return fmt.Errorf("%s: secrets must be omitted or \"none\", got %q", where, rule.Secrets)
+	}
+	switch rule.Writes {
+	case "", "drafts":
+	default:
+		return fmt.Errorf("%s: writes must be omitted or \"drafts\", got %q", where, rule.Writes)
 	}
 	for _, sel := range []struct {
 		key  string

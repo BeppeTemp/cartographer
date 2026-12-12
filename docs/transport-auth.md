@@ -453,6 +453,10 @@ unioned, so a deployment migrates one token at a time.
 `id` is a stable principal identifier for logs. When omitted it is derived from
 a digest of the token; a plaintext token prefix is never used.
 
+A rule can also be narrowed by page status: `writes: drafts` limits its write to pages whose status is exactly `draft`
+(`docs/deployment.md` §Fine-grained roles). A proxy token's role cannot carry it, since a status-scoped ceiling would
+not bound the group roles behind the proxy.
+
 Configuration is validated at startup and Meridian refuses to start on a
 duplicate role or principal ID, two tokens with one secret value, an unknown role reference, an empty KB, an
 access other than `r`/`rw`, an empty or traversal selector, or a rule that

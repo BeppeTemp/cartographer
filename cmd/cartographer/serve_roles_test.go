@@ -48,6 +48,18 @@ func TestScopedTokensCompilesRolesIntoBoundedPolicy(t *testing.T) {
 	}
 }
 
+// AC-draft-only-token-1: writes: drafts reaches the compiled permission.
+func TestRolePermissionsCompileWritesDrafts(t *testing.T) {
+	roles := []config.RoleSpec{{Name: "d", Rules: []config.RuleSpec{
+		{KB: "docs", Access: "rw", Writes: "drafts"},
+		{KB: "docs", Access: "rw", Maps: []string{"x"}},
+	}}}
+	perms := rolePermissions(map[string]config.RoleSpec{"d": roles[0]}, []string{"d"})
+	if len(perms) != 2 || !perms[0].DraftsOnly || perms[1].DraftsOnly {
+		t.Fatalf("perms = %+v", perms)
+	}
+}
+
 // TestPrincipalIDNeverLeaksTokenMaterial guards the audit/log identifier: a
 // plaintext prefix of the bearer token must never appear.
 func TestPrincipalIDNeverLeaksTokenMaterial(t *testing.T) {

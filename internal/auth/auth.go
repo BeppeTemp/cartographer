@@ -43,7 +43,13 @@ const (
 // rule of the same token without it restores them, as the union of any two
 // rules does. NoSecrets is the same shape for secrets: the rule grants what it
 // grants except authority over the KB's secrets (the secret tools, service
-// resolution, and concept fields that point at a secret).
+// resolution, and concept fields that point at a secret). DraftsOnly is the
+// same shape for page status: the rule writes only pages whose status is
+// exactly "draft" and never changes a status. It grants nothing to Allows,
+// AllowsCollection, AllowsWholeKB, AllowsArtifactWrite and AllowsSecrets for a
+// write (fail-closed: a caller written without knowing the key must not be
+// widened by it); only WriteMatch and HoldsDraftsOnlyWrite see it, and the
+// caller that reads the page status decides.
 type Permission struct {
 	KB                string
 	Write             bool
@@ -52,6 +58,7 @@ type Permission struct {
 	Types             []string
 	ReadOnlyArtifacts bool
 	NoSecrets         bool
+	DraftsOnly        bool
 }
 
 // Policy is the complete, immutable policy assigned to a principal.
@@ -130,7 +137,7 @@ func (p Policy) Allows(kbName, mapName, journalName, typeName string, write bool
 		return true
 	}
 	for _, rule := range p.Permissions {
-		if rule.KB != kbName || (write && !rule.Write) {
+		if rule.KB != kbName || (write && (!rule.Write || rule.DraftsOnly)) {
 			continue
 		}
 		if !matchesSelector(rule.Maps, mapName) || !matchesSelector(rule.Journals, journalName) || !matchesSelector(rule.Types, typeName) {
@@ -151,7 +158,7 @@ func (p Policy) AllowsCollection(kbName, mapName, journalName string, write bool
 		return true
 	}
 	for _, rule := range p.Permissions {
-		if rule.KB != kbName || (write && !rule.Write) {
+		if rule.KB != kbName || (write && (!rule.Write || rule.DraftsOnly)) {
 			continue
 		}
 		if matchesSelector(rule.Maps, mapName) && matchesSelector(rule.Journals, journalName) {
@@ -168,7 +175,7 @@ func (p Policy) AllowsWholeKB(kbName string, write bool) bool {
 		return true
 	}
 	for _, rule := range p.Permissions {
-		if rule.KB == kbName && (!write || rule.Write) && len(rule.Maps) == 0 && len(rule.Journals) == 0 && len(rule.Types) == 0 {
+		if rule.KB == kbName && (!write || (rule.Write && !rule.DraftsOnly)) && len(rule.Maps) == 0 && len(rule.Journals) == 0 && len(rule.Types) == 0 {
 			return true
 		}
 	}
@@ -183,7 +190,7 @@ func (p Policy) AllowsArtifactWrite(kbName string) bool {
 		return true
 	}
 	for _, rule := range p.Permissions {
-		if rule.KB == kbName && rule.Write && !rule.ReadOnlyArtifacts && len(rule.Maps) == 0 && len(rule.Journals) == 0 && len(rule.Types) == 0 {
+		if rule.KB == kbName && rule.Write && !rule.DraftsOnly && !rule.ReadOnlyArtifacts && len(rule.Maps) == 0 && len(rule.Journals) == 0 && len(rule.Types) == 0 {
 			return true
 		}
 	}
@@ -198,7 +205,7 @@ func (p Policy) AllowsSecrets(kbName string) bool {
 		return true
 	}
 	for _, rule := range p.Permissions {
-		if rule.KB == kbName && rule.Write && !rule.NoSecrets && len(rule.Maps) == 0 && len(rule.Journals) == 0 && len(rule.Types) == 0 {
+		if rule.KB == kbName && rule.Write && !rule.DraftsOnly && !rule.NoSecrets && len(rule.Maps) == 0 && len(rule.Journals) == 0 && len(rule.Types) == 0 {
 			return true
 		}
 	}
@@ -249,6 +256,51 @@ func (p Policy) HasKBAccess(kbName string, write bool) bool {
 		}
 	}
 	return false
+}
+
+// WriteMatch answers, for a page in (mapName or journalName, typeName) of a KB,
+// which kind of write rule reaches it: unrestricted (a write rule without
+// DraftsOnly whose selectors match) and draftsOnly (one with it). An admin is
+// unrestricted. The caller reads the page status when only draftsOnly is true.
+func (p Policy) WriteMatch(kbName, mapName, journalName, typeName string) (unrestricted, draftsOnly bool) {
+	if p.Admin {
+		return true, false
+	}
+	for _, rule := range p.Permissions {
+		if rule.KB != kbName || !rule.Write {
+			continue
+		}
+		if !matchesSelector(rule.Maps, mapName) || !matchesSelector(rule.Journals, journalName) || !matchesSelector(rule.Types, typeName) {
+			continue
+		}
+		if rule.DraftsOnly {
+			draftsOnly = true
+		} else {
+			unrestricted = true
+		}
+	}
+	return unrestricted, draftsOnly
+}
+
+// HoldsDraftsOnlyWrite reports whether a KB has a write rule with DraftsOnly
+// (draftsOnly) and whether it has a write rule without it (otherWrite),
+// whatever the selectors. (true, false) is a token whose only write on the KB
+// is limited to drafts.
+func (p Policy) HoldsDraftsOnlyWrite(kbName string) (draftsOnly, otherWrite bool) {
+	if p.Admin {
+		return false, true
+	}
+	for _, rule := range p.Permissions {
+		if rule.KB != kbName || !rule.Write {
+			continue
+		}
+		if rule.DraftsOnly {
+			draftsOnly = true
+		} else {
+			otherWrite = true
+		}
+	}
+	return draftsOnly, otherWrite
 }
 
 func matchesSelector(values []string, value string) bool {

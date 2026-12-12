@@ -135,7 +135,8 @@ func ValidateAuthAt(a AuthConfig, now time.Time) error {
 
 // wholeKBOnly refuses a proxy token whose roles select maps, journals or types:
 // its policy is the ceiling of every person behind it and is applied per KB, so
-// a selector-scoped ceiling would not bound a whole-KB group role.
+// a selector-scoped ceiling would not bound a whole-KB group role. It also
+// refuses a rule with writes: drafts, for the same reason.
 func wholeKBOnly(a AuthConfig, tok TokenSpec) error {
 	for _, name := range tok.Roles {
 		for _, r := range a.Roles {
@@ -143,6 +144,9 @@ func wholeKBOnly(a AuthConfig, tok TokenSpec) error {
 				continue
 			}
 			for _, rule := range r.Rules {
+				if rule.Writes == "drafts" {
+					return fmt.Errorf("a proxy token's role %q carries writes: drafts; the token is the ceiling of every person behind it and a status-scoped ceiling would not bound a whole-KB group role, so use a rule without it", name)
+				}
 				if len(rule.Maps)+len(rule.Journals)+len(rule.Types) > 0 {
 					return fmt.Errorf("a proxy token's role %q selects maps, journals or types; the token is the ceiling of every person behind it and is applied per KB, so use whole-KB rules", name)
 				}

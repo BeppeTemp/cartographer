@@ -816,3 +816,64 @@ func TestExpiredTokenIsLoggedAgainAfterRenewal(t *testing.T) {
 		t.Fatalf("renewed token's expiry logged %d times in all, want 2", n)
 	}
 }
+
+// AC-draft-only-token-2: a drafts-only write rule grants no write to the
+// callers that do not read a page status, and read access is unchanged.
+func TestDraftsOnlyRuleGrantsNoWriteToStatusBlindCallers(t *testing.T) {
+	p := Policy{Permissions: []Permission{{KB: "kb-a", Write: true, DraftsOnly: true}}}
+	if p.Allows("kb-a", "m", "", "Note", true) || p.AllowsCollection("kb-a", "m", "", true) ||
+		p.AllowsWholeKB("kb-a", true) || p.AllowsArtifactWrite("kb-a") || p.AllowsSecrets("kb-a") {
+		t.Fatal("a drafts-only rule widened a status-blind caller")
+	}
+	plain := Policy{Permissions: []Permission{{KB: "kb-a", Write: false}}}
+	if !p.Allows("kb-a", "m", "", "Note", false) || !p.AllowsWholeKB("kb-a", false) ||
+		p.SecretsVisible("kb-a") != plain.SecretsVisible("kb-a") || !p.HasKBAccess("kb-a", true) {
+		t.Fatal("read access changed")
+	}
+	if !p.WithholdsSecrets("kb-a") {
+		t.Error("a token with only a drafts-only write rule must withhold secrets")
+	}
+	both := Policy{Permissions: append(append([]Permission{}, p.Permissions...), Permission{KB: "kb-a", Write: true})}
+	if !both.Allows("kb-a", "m", "", "Note", true) || !both.AllowsWholeKB("kb-a", true) || !both.AllowsSecrets("kb-a") || !both.AllowsArtifactWrite("kb-a") {
+		t.Error("a second unrestricted rule must restore the write")
+	}
+}
+
+// AC-draft-only-token-3: WriteMatch reports which kind of rule reaches a page.
+func TestWriteMatch(t *testing.T) {
+	p := Policy{Permissions: []Permission{
+		{KB: "kb-a", Write: true, DraftsOnly: true},
+		{KB: "kb-a", Write: true, Maps: []string{"runbook"}},
+		{KB: "kb-b", Write: true, DraftsOnly: true, Types: []string{"Note"}},
+		{KB: "kb-c"},
+	}}
+	cases := []struct {
+		name, kb, m, j, typ  string
+		unrestricted, drafts bool
+	}{
+		{"mixed in the map", "kb-a", "runbook", "", "Note", true, true},
+		{"drafts rule elsewhere", "kb-a", "other", "", "Note", false, true},
+		{"type selector matches", "kb-b", "x", "", "Note", false, true},
+		{"type selector misses", "kb-b", "x", "", "Task", false, false},
+		{"read-only rule", "kb-c", "x", "", "Note", false, false},
+		{"unknown kb", "kb-z", "x", "", "Note", false, false},
+	}
+	for _, c := range cases {
+		u, d := p.WriteMatch(c.kb, c.m, c.j, c.typ)
+		if u != c.unrestricted || d != c.drafts {
+			t.Errorf("%s: got (%v,%v), want (%v,%v)", c.name, u, d, c.unrestricted, c.drafts)
+		}
+	}
+	if u, d := (Policy{Admin: true}).WriteMatch("kb-a", "", "", ""); !u || d {
+		t.Errorf("admin: got (%v,%v)", u, d)
+	}
+	if d, o := p.HoldsDraftsOnlyWrite("kb-b"); !d || o {
+		t.Errorf("kb-b: got (%v,%v)", d, o)
+	}
+	if d, o := p.HoldsDraftsOnlyWrite("kb-a"); !d || !o {
+		t.Errorf("kb-a: got (%v,%v)", d, o)
+	}
+	if d, o := p.HoldsDraftsOnlyWrite("kb-c"); d || o {
+		t.Errorf("kb-c: got (%v,%v)", d, o)
+	}
+}

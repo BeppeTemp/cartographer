@@ -122,6 +122,16 @@ func TestClampKeepsTheCeilingsRestrictions(t *testing.T) {
 	}
 }
 
+// AC-draft-only-token-4: a drafts-only ceiling is no write ceiling, so the
+// person is read-only (fail-closed).
+func TestClampUnderDraftsOnlyCeilingIsReadOnly(t *testing.T) {
+	ceiling := Policy{Permissions: []Permission{{KB: "kb-a", Write: true, DraftsOnly: true}}}
+	got := Clamp(Policy{Permissions: []Permission{{KB: "kb-a", Write: true}}}, ceiling)
+	if !got.HasKBAccess("kb-a", false) || got.HasKBAccess("kb-a", true) {
+		t.Fatalf("clamped = %+v", got)
+	}
+}
+
 func TestParseTrustedAddressesRefusals(t *testing.T) {
 	for _, bad := range [][]string{nil, {"0.0.0.0/0"}, {"::/0"}, {"not-an-ip"}, {"192.0.2.0/24", ""}} {
 		if _, err := ParseTrustedAddresses(bad); err == nil {
