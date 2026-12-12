@@ -966,7 +966,7 @@ The bootstrap hook and the scheduled timer deliberately do **not** run it: it is
 and running every check on every session start is exactly the background cost D60 avoided by keeping
 the bootstrap script silent and deterministic.
 
-### `cartographer audit verify|export --log <path> [--archive <dir>] [--public-key <hex> [--signed-since <RFC3339>]] [--out <path>]`
+### `cartographer audit verify|export|last-use --log <path> [--archive <dir>] [--public-key <hex> [--signed-since <RFC3339>]] [--out <path>] [--config <path>] [--json]`
 
 The operator commands of the server's audit log, offline: they read the files and never call a running server. `verify` checks the hash chain across the active log, the archived segments and the signed checkpoint index; `export` writes the verified entries as JSON for a reviewer, to `--out` or stdout, and refuses a chain it cannot verify. The flags, shared by both:
 
@@ -977,6 +977,8 @@ The operator commands of the server's audit log, offline: they read the files an
 | `--public-key <hex>` | The Ed25519 public key of the log; with it the entries must be signed from a start (a signing-required checkpoint, the first signed entry, or `--signed-since`) |
 | `--signed-since <RFC3339>` | The time from which every entry must be signed; needs `--public-key` |
 | `--out <path>` | `export` only: the output file (default stdout) |
+
+`last-use` prints, one row per principal id and sorted, when that id last made an audited request, preceded by `retained audit since <time>`: the oldest timestamp still in the log, so `never` means not since then. A person behind a trusted proxy credits the proxy token's id (`via`), and an unauthenticated completion or a lockout line credits nobody. `--config <path>` reads the server's `config.yaml` (leniently, no `${NAME}` expansion) and adds each configured token `id` the log never shows as `never`; a token without an `id` appears only under the id derived from its value, which the log holds. `--json` prints `{"since", "tokens": [{"id", "last_use"}]}`, `last_use` absent for `never`. `last-use` does not verify the chain (`verify` does), writes nothing, and skips a torn final line, so it also runs on a log being written; `0` ok, `1` unreadable, `2` bad usage. The flags `--public-key`, `--signed-since` and `--out` are not read by it, and `--config` and `--json` only by it.
 
 Exit codes: `0` verified, `1` chain broken, unreadable or a signature wrong, `2` bad usage, `3` chain intact with attempts that never completed. What each code means and how rotation, retention and the checkpoint index keep the chain checkable is in [transport-auth.md](transport-auth.md) §Operational audit.
 
