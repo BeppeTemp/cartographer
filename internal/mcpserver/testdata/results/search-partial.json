@@ -10,6 +10,7 @@
       "score": 0.04185189671116608,
       "title": "Beta",
       "snippet": "# Beta\n\nSecond page about the zeppelin. [gamma](gamma.md).",
+      "type": "Note",
       "partial": true,
       "bytes": 90
     },
@@ -18,6 +19,7 @@
       "score": 0.03662040962227032,
       "title": "Alpha",
       "snippet": "# Alpha\n\nZeppelin hangar. [beta](beta.md) [hub](hub.md).",
+      "type": "Note",
       "partial": true,
       "bytes": 89
     },
@@ -26,6 +28,7 @@
       "score": 0.03662040962227032,
       "title": "Dirigible",
       "snippet": "# Dirigible\n\nSee the zeppelin pages.",
+      "type": "Glossary",
       "partial": true,
       "bytes": 96
     },
@@ -34,6 +37,7 @@
       "score": 0.00610340160371172,
       "title": "Big",
       "snippet": "…about hangars\nfiller line about hangars\nfiller line about hangars\nfiller line about hangars\nfiller line about hangars\nfiller line about hangars\nfiller line about hangars\n\n## Part two\n\nzeppelin details",
+      "type": "Note",
       "partial": true,
       "bytes": 1121
     }

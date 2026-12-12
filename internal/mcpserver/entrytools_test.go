@@ -100,7 +100,8 @@ func TestEntryTools_SchemaSizeCap(t *testing.T) {
 	t.Parallel()
 	// search: 270 grew to 290 with the typed `subtree` argument (D-new-subtree-search).
 	// 290 grew to 348 with the typed `wide` argument (316 measured, D-new-session-search).
-	caps := map[string]int{"atlas_overview": 70, "search": 348, "concept_read": 526, "graph_context": 163}
+	// 348 grew to 380 with the typed `with_hash` argument (347 measured, D-new-search-hit-fields).
+	caps := map[string]int{"atlas_overview": 70, "search": 380, "concept_read": 526, "graph_context": 163}
 	handler := newRoutedTestHandler(t, "kb-a")
 	var resp struct {
 		Result struct {

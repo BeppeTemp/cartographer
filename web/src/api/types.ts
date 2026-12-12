@@ -355,6 +355,9 @@ export interface SearchHit {
   score: number;
   /** The page's status is archived (D322); a default search leaves these out. */
   archived?: boolean;
+  /** The page's frontmatter type and status; absent when empty. */
+  type?: string;
+  status?: string;
 }
 export interface SearchResponse {
   query: string;

@@ -381,10 +381,10 @@ func TestSearchLineageAnswerBudget(t *testing.T) {
 		}
 		total += len(text)
 	}
-	if avg := total / len(queries); avg > searchBudgetBytes {
-		t.Errorf("a default lineage answer of 3 KBs averages %d bytes, budget %d", avg, searchBudgetBytes)
+	if avg := total / len(queries); avg > searchMergedBudgetBytes {
+		t.Errorf("a default lineage answer of 3 KBs averages %d bytes, budget %d", avg, searchMergedBudgetBytes)
 	} else {
-		t.Logf("default lineage answer: %d bytes on average (budget %d)", avg, searchBudgetBytes)
+		t.Logf("default lineage answer: %d bytes on average (budget %d)", avg, searchMergedBudgetBytes)
 	}
 }
 

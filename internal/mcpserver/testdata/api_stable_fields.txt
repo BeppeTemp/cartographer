@@ -237,7 +237,9 @@
 /kbs/{kb}/search	$.results[].read	string
 /kbs/{kb}/search	$.results[].score	number
 /kbs/{kb}/search	$.results[].snippet	string
+/kbs/{kb}/search	$.results[].status	string
 /kbs/{kb}/search	$.results[].title	string
+/kbs/{kb}/search	$.results[].type	string
 /whoami	$	object
 /whoami	$.admin	boolean
 /whoami	$.id	string

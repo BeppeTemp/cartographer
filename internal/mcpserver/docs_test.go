@@ -429,6 +429,7 @@ func parseRowParams(raw string) ([]rowParam, error) {
 	return out, nil
 }
 
+// AC-search-hit-fields-13 (the search row lists with_hash)
 func TestToolTableParametersMatchSchemas(t *testing.T) {
 	t.Parallel()
 	tools := fullRegistry(t)
