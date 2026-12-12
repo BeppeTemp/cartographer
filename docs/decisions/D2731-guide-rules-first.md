@@ -1,6 +1,7 @@
 ---
 topic: control-plane
 amends: D1097, D2685
+amended_by: D2779
 ---
 
 # D2731 — The guide puts rule pointers and inherited rules before the shared text

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -55,6 +56,74 @@ const MaxGuideKBs = 50
 // the paragraph (blank line included) like a KB's routing paragraph does.
 func MoreKBsSentence(n int) string {
 	return fmt.Sprintf("%d more KBs are mounted and not listed here: `kb_guide` with `kb: <name>` returns one KB's whole guide, and a tool called without `kb` is refused with the names of all the KBs it serves.\n\n", n)
+}
+
+// SearchMaxKBs is how many KBs one `search` with `lineage`, `subtree` or `wide`
+// reads, the named one included (lineageSearchMaxKBs in internal/mcpserver is
+// this value). It lives here because ReachSentence states it and this package
+// cannot import the server: one number, never a copy in a sentence.
+const SearchMaxKBs = 16
+
+// Caps of ReachSentence: the line costs the same however many KBs are reached.
+const (
+	// maxReachNames and maxReachNameBytes bound the names the line carries,
+	// whichever comes first; the rest is counted.
+	maxReachNames     = maxHierarchyNames
+	maxReachNameBytes = 300
+	// MaxReachSentenceBytes is the most the whole line may weigh, blank line
+	// included, whatever the number or the length of the names.
+	MaxReachSentenceBytes = 700
+)
+
+// ReachPrefixPattern matches the start of a ReachSentence and captures the
+// number of KBs it stands for: the size report finds the line in a block by
+// it, so the wording of the first words is a contract with that reader.
+var ReachPrefixPattern = regexp.MustCompile(`(\d+) KBs are readable here, read-only`)
+
+// ReachSentence is the one line that stands for the KBs a session reads
+// read-only without binding them (a reach KB has no routing paragraph and no
+// map, D2779), shared by the guide and the managed block like
+// MoreKBsSentence. names are the reach KBs, total how many there are (at least
+// len(names) once deduplicated). It names at most maxReachNames of them and
+// maxReachNameBytes bytes of names, sorted and quoted, and counts the rest.
+// Pure and a function of the set only, so every provider that shares a file
+// writes the same text. Empty for no name. It ends the paragraph (blank line
+// included).
+func ReachSentence(names []string, total int) string {
+	set := append([]string(nil), names...)
+	sort.Strings(set)
+	var out []string
+	for _, n := range set {
+		if n != "" && (len(out) == 0 || n != out[len(out)-1]) {
+			out = append(out, n)
+		}
+	}
+	set = out
+	if len(set) == 0 {
+		return ""
+	}
+	if total < len(set) {
+		total = len(set)
+	}
+	var quoted []string
+	used := 0
+	for _, n := range set {
+		q := fmt.Sprintf("%q", n)
+		if len(quoted) == maxReachNames || used+len(q) > maxReachNameBytes {
+			break
+		}
+		quoted = append(quoted, q)
+		used += len(q) + 2
+	}
+	list := strings.Join(quoted, ", ")
+	if rest := total - len(quoted); rest > 0 && len(quoted) > 0 {
+		list += fmt.Sprintf(" and %d more", rest)
+	}
+	head := fmt.Sprintf("%d KBs are readable here, read-only, with no routing paragraph", total)
+	if list != "" {
+		head += ": " + list
+	}
+	return head + fmt.Sprintf(". `search` with `wide: true` reads them, up to %d KBs of the session, these included; `kb_guide` with `kb: <name>` returns one KB's guide, and a tool called without `kb` is refused with the names of all the KBs it serves.\n\n", SearchMaxKBs)
 }
 
 // maxSkillNames caps the skill catalog of one KB's brief section (D1182):
@@ -320,6 +389,12 @@ type GuideOptions struct {
 	// carry (the caller counts them without reading them): one sentence follows
 	// the last KB's paragraph. Zero: the output is the one without a cap.
 	More int
+	// Reach are the readable KBs the session only reaches read-only (no
+	// routing paragraph, no map, not in kbs): one line (ReachSentence) follows
+	// the routing paragraphs, before what the KBs inherit. Written only with at
+	// least one KB in kbs: the line needs an anchor, a guide of reach KBs alone
+	// is the one without it. Empty: the output is the one without a line.
+	Reach []string
 }
 
 // ProcedureLine is one served procedure in the guide's list (#1316).
@@ -365,6 +440,7 @@ func RenderGuide(kbs []GuideKB, opts GuideOptions) string {
 	if opts.More > 0 {
 		sb.WriteString(MoreKBsSentence(opts.More))
 	}
+	sb.WriteString(ReachSentence(opts.Reach, len(opts.Reach)))
 	// The rules the KBs inherit come first: the hierarchy is recoverable with
 	// `kb_status`, the rules are not (and the block is capped).
 	writeInherited(&sb, kbs, opts.Routed)

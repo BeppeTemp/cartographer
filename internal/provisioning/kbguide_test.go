@@ -454,3 +454,115 @@ func TestRenderGuide_InheritedRulesFirstVariants(t *testing.T) {
 		}
 	})
 }
+
+func reachNames(n, width int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("%0*d", width, i)
+	}
+	return out
+}
+
+// AC-compact-reach-1: the reach line lists at most 8 names and 300 bytes of
+// names, counts the rest, is at most 700 bytes for any input, is the same for
+// the same set in any order, and states the cap of `wide` instead of "all".
+func TestReachSentence(t *testing.T) {
+	line := func(n, width int) string {
+		return contract.ReachSentence(reachNames(n, width), n)
+	}
+	t.Run("one name", func(t *testing.T) {
+		got := line(1, 6)
+		if !strings.HasPrefix(got, `1 KBs are readable here, read-only, with no routing paragraph: "000000". `) || !strings.HasSuffix(got, "\n\n") {
+			t.Errorf("unexpected line: %q", got)
+		}
+		if strings.Contains(got, " more.") {
+			t.Errorf("one name, nothing to count: %q", got)
+		}
+	})
+	t.Run("eight, then counted", func(t *testing.T) {
+		if got := line(8, 4); strings.Contains(got, " more.") {
+			t.Errorf("8 names are all listed: %q", got)
+		}
+		got := line(9, 4)
+		if !strings.Contains(got, `"0007" and 1 more.`) || strings.Contains(got, `"0008"`) {
+			t.Errorf("the ninth is counted, not named: %q", got)
+		}
+		got = line(40, 4)
+		if !strings.Contains(got, `"0007" and 32 more.`) || !strings.HasPrefix(got, "40 KBs are readable here") {
+			t.Errorf("40 names: 8 named, 32 counted: %q", got)
+		}
+	})
+	t.Run("long names are cut by bytes", func(t *testing.T) {
+		long := strings.Repeat("x", 200)
+		got := contract.ReachSentence([]string{long + "b", long + "a", "a"}, 3)
+		if !strings.Contains(got, `"a", "`+long+`a" and 1 more.`) {
+			t.Errorf("300 bytes of names hold two of the three, sorted: %q", got)
+		}
+		if len(got) > contract.MaxReachSentenceBytes {
+			t.Errorf("%d bytes, over %d", len(got), contract.MaxReachSentenceBytes)
+		}
+		huge := contract.ReachSentence([]string{strings.Repeat("y", 400)}, 1)
+		if strings.Contains(huge, "yyy") || len(huge) > contract.MaxReachSentenceBytes || !strings.HasPrefix(huge, "1 KBs are readable here, read-only, with no routing paragraph. ") {
+			t.Errorf("a name past the budget is counted, never cut: %q", huge)
+		}
+	})
+	t.Run("bounded for any input", func(t *testing.T) {
+		for _, c := range [][2]int{{1, 1}, {8, 40}, {9, 300}, {500, 200}, {5000, 12}} {
+			if got := line(c[0], c[1]); len(got) > contract.MaxReachSentenceBytes {
+				t.Errorf("%d names of %d characters: %d bytes, over %d", c[0], c[1], len(got), contract.MaxReachSentenceBytes)
+			}
+		}
+	})
+	t.Run("sorted and deduplicated", func(t *testing.T) {
+		a := contract.ReachSentence([]string{"kb-c", "kb-a", "kb-b", "kb-a"}, 3)
+		b := contract.ReachSentence([]string{"kb-b", "kb-a", "kb-c"}, 3)
+		if a != b || !strings.Contains(a, `"kb-a", "kb-b", "kb-c".`) || !strings.HasPrefix(a, "3 KBs") {
+			t.Errorf("the same set must give the same line:\n%q\n%q", a, b)
+		}
+		if contract.ReachSentence(nil, 0) != "" {
+			t.Error("no name, no line")
+		}
+	})
+	t.Run("the cap of wide", func(t *testing.T) {
+		got := line(3, 4)
+		want := fmt.Sprintf("up to %d KBs of the session, these included", contract.SearchMaxKBs)
+		if !strings.Contains(got, want) || strings.Contains(got, "all of them") {
+			t.Errorf("the line must state the cap of `wide` (%q): %q", want, got)
+		}
+	})
+	t.Run("the prefix pattern", func(t *testing.T) {
+		m := contract.ReachPrefixPattern.FindStringSubmatch("x\n" + line(12, 3))
+		if len(m) != 2 || m[1] != "12" {
+			t.Errorf("the pattern reads the count of the line: %v", m)
+		}
+	})
+}
+
+// AC-compact-reach-2: RenderGuide with no Reach is the guide as it was; with a
+// reach set it writes the one line after the routing paragraphs and before the
+// inherited-rules pointers, and no routing paragraph for a reach name.
+func TestRenderGuide_ReachLine(t *testing.T) {
+	base := contract.InheritedGuide{Name: "base-kb", Served: true}
+	kbs := []contract.GuideKB{{Name: "kb-a", Archives: []string{"notes"}, Inherited: []contract.InheritedGuide{base}}}
+	opts := contract.GuideOptions{Routed: true, Procedures: guideProcs(), More: 3}
+	plain := contract.RenderGuide(kbs, opts)
+	opts.Reach = []string{}
+	if contract.RenderGuide(kbs, opts) != plain || strings.Contains(plain, "read-only, with no routing") {
+		t.Error("an empty Reach must leave the guide byte for byte as it was")
+	}
+	opts.Reach = reachNames(12, 5)
+	g := contract.RenderGuide(kbs, opts)
+	more, line, ptr := strings.Index(g, "3 more KBs are mounted"), strings.Index(g, "12 KBs are readable here"), strings.Index(g, "has rules of its own")
+	if !(more >= 0 && more < line && line < ptr) || strings.Count(g, "KBs are readable here") != 1 {
+		t.Errorf("the line follows the routing paragraphs and precedes the pointers (%d %d %d):\n%s", more, line, ptr, g)
+	}
+	if strings.Contains(g, `The "00000" KB is served`) {
+		t.Errorf("a reach KB has no routing paragraph:\n%s", g)
+	}
+	if strings.Replace(g, contract.ReachSentence(opts.Reach, len(opts.Reach)), "", 1) != plain {
+		t.Errorf("the line is the only thing added:\n%s", g)
+	}
+	if contract.RenderGuide(nil, opts) != "" {
+		t.Error("with no KB of its own the guide stays empty: the line needs an anchor")
+	}
+}
