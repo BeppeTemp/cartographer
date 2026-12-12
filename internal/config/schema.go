@@ -262,6 +262,8 @@ var KBKeys = []settingschema.Key{
 	{Path: "descent", Scope: settingschema.ScopeKB, Type: "string", Values: "full | projected", Default: "full",
 		Description: "Whether this KB consents to be projected to the readers of the KBs that depend on it who cannot read it: full (the default) or projected. projected: the ancestor's directives and marked skills reach the readers of its dependents who cannot read it. Only the settings.yaml committed on the remote's default branch counts. Another value is ignored and reported.",
 		Previous:    []string{"Whether this KB consents to be projected to the readers of the KBs that depend on it who cannot read it: full (the default) or projected. For now the key only declares the consent: nothing reads it yet. Only the settings.yaml committed on the remote's default branch counts. Another value is ignored and reported."}},
+	{Path: "personal_data", Scope: settingschema.ScopeKB, Type: "string", Values: "warn | block | off", Default: "warn",
+		Description: "What this KB does about personal data (an email address, an IBAN or an Italian fiscal code) in a page: warn (the default) lets the write pass and reports the finding in the result and in lint; block refuses a write that introduces one, naming the kind and the location, never the value; off evaluates nothing. The working copy's settings.yaml counts, not the default branch's. Another value is ignored and reported."},
 }
 
 // kbKeyHome is the reason given for a KB-scope key met in kbs[] (D906).

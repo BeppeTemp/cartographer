@@ -93,7 +93,7 @@ func personalDataFindings(in conceptInput) []Finding {
 		}
 		out = append(out, newFinding("personal_data", Finding{
 			Path:    in.RelPath,
-			Message: "personal data: " + g.kind + " in " + g.where + PersonalDataDetailMark + detail + personalDataAdvice,
+			Message: "personal data: " + g.kind + " in " + g.where + PersonalDataDetailMark + detail + personalDataAdvice + "; this KB's settings.yaml personal_data key sets whether it blocks the write",
 			Count:   g.count,
 		}))
 	}

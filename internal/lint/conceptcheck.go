@@ -57,7 +57,7 @@ func conceptFindings(c conceptCtx) []Finding {
 	if c.wants("potential_secret") {
 		out = append(out, secretFindings(in)...)
 	}
-	if c.wants("personal_data") {
+	if c.wants("personal_data") && in.PersonalData != kb.PersonalDataOff {
 		out = append(out, personalDataFindings(in)...)
 	}
 	if c.wants("legacy_path") {

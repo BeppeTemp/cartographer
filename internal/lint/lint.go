@@ -393,6 +393,7 @@ func runChecks(k *kb.KB, scope string, scopeNeighbors bool, opts Options) ([]Fin
 	// a KB-level file, so only an unscoped lint reports them.
 	registry, registryFindings := loadRegistryLint(k)
 	remotePrefixes := loadRemotePathPrefixes(k)
+	personalData := k.PersonalDataMode()
 	if scopeNorm == "" {
 		findings = append(findings, registryFindings...)
 		findings = append(findings, settingsFindings(k)...)
@@ -531,7 +532,7 @@ func runChecks(k *kb.KB, scope string, scopeNeighbors bool, opts Options) ([]Fin
 		if hasFM {
 			parsed, _ = okf.ParseFrontmatter(fmRaw)
 		}
-		in := conceptInput{RelPath: relPath, Body: body, FrontmatterRaw: fmRaw, Parsed: parsed, Registry: registry, RemotePrefixes: remotePrefixes, History: pageHistory(k, id)}
+		in := conceptInput{RelPath: relPath, Body: body, FrontmatterRaw: fmRaw, Parsed: parsed, Registry: registry, RemotePrefixes: remotePrefixes, PersonalData: personalData, History: pageHistory(k, id)}
 		if len(parts) > 1 && archiveSet[parts[0]] {
 			c := contracts[parts[0]]
 			in.MapName, in.Contract = parts[0], &c

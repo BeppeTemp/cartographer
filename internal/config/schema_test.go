@@ -124,7 +124,7 @@ func TestSchemaKBScope(t *testing.T) {
 		}
 		got = append(got, k.Path)
 	}
-	want := []string{"usage_stale_days", "branch", "artifact_prefix", "depends_on", "contains", "remote_path_prefixes", "descent"}
+	want := []string{"usage_stale_days", "branch", "artifact_prefix", "depends_on", "contains", "remote_path_prefixes", "descent", "personal_data"}
 	sort.Strings(got)
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {

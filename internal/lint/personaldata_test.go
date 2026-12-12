@@ -59,6 +59,33 @@ func TestPersonalData_Locations(t *testing.T) {
 	}
 }
 
+// AC-pii-net-8 (lint side): with personal_data: off the check is evaluated
+// nowhere, in Run and in CheckConcept; absent or warn reports it.
+func TestPersonalData_OffEvaluatesNothing(t *testing.T) {
+	t.Parallel()
+	page := pdPage("", "mail "+pdEmail)
+	for _, c := range []struct {
+		name, settings string
+		want           int
+	}{{"absent", "", 1}, {"warn", "personal_data: warn\n", 1}, {"block", "personal_data: block\n", 1}, {"off", "personal_data: off\n", 0}, {"unknown value is warn", "personal_data: no\n", 1}} {
+		k := tempKB(t)
+		if c.settings != "" {
+			writeFile(t, k.Root, "settings.yaml", c.settings)
+		}
+		writeFile(t, k.DataRoot(), "arch/p.md", page)
+		if got := len(findingsOf(CheckConcept(k, okf.ConceptID("arch/p"), page), "personal_data")); got != c.want {
+			t.Errorf("%s: CheckConcept gave %d findings, want %d", c.name, got, c.want)
+		}
+		all, err := Run(k, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(findingsOf(all, "personal_data")); got != c.want {
+			t.Errorf("%s: Run gave %d findings, want %d", c.name, got, c.want)
+		}
+	}
+}
+
 func TestPersonalData_FencedAndClean(t *testing.T) {
 	t.Parallel()
 	if fs := personalFindings(t, pdPage("", "```\n"+pdEmail+"\n"+pdIBAN+"\n```")); len(fs) != 0 {
