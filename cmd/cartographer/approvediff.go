@@ -12,9 +12,10 @@ import (
 )
 
 // printApprovalDiff says how the descriptor being approved differs from the
-// last approved one: unchanged, a diff of the changed lines, or that no version was recorded.
+// last approved one (stands: that approval still covers it, so a body edit that
+// the approval hash leaves out is not a change): unchanged, a diff of the changed lines, or that no version was recorded.
 // Nothing is printed for a first approval. Every line goes through escapeControl.
-func printApprovalDiff(w io.Writer, prev *clientconfig.MCPApproval, hash string, content []byte, targets map[string]string) {
+func printApprovalDiff(w io.Writer, prev *clientconfig.MCPApproval, stands bool, content []byte, targets map[string]string) {
 	if prev == nil {
 		return
 	}
@@ -22,7 +23,7 @@ func printApprovalDiff(w io.Writer, prev *clientconfig.MCPApproval, hash string,
 	// The approval also binds where each ${secret:} reference points; the
 	// descriptor text can stay the same while a target moves (D2491).
 	binding := contract.SecretBinding(targets)
-	if prev.ContentHash == hash {
+	if stands {
 		switch {
 		case prev.SecretBinding == binding:
 			fmt.Fprintf(w, "unchanged since approved on %s\n", when)

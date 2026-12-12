@@ -315,7 +315,7 @@ func TestStatusShowsArtifactHeldForChangedPlaceholderPath(t *testing.T) {
 	if !gated {
 		t.Fatal("setup: the hook is not gated")
 	}
-	if err := cfg.ApproveBound("kb-a", provisioning.ApprovalName(hook), "h1", "", "", contract.PlaceholderBinding(entries), entries, time.Now()); err != nil {
+	if err := cfg.ApproveBound("kb-a", provisioning.ApprovalName(hook), "h1", "", "", "", contract.PlaceholderBinding(entries), entries, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -365,7 +365,7 @@ func TestStatusShowsMCPHeldForChangedPlaceholderPath(t *testing.T) {
 	if !gated {
 		t.Fatal("setup: the descriptor is not gated")
 	}
-	if err := cfg.ApproveBound("kb-a", provisioning.ApprovalName(mcp), mcp.ContentHash, "", "", contract.PlaceholderBinding(entries), entries, time.Now()); err != nil {
+	if err := cfg.ApproveBound("kb-a", provisioning.ApprovalName(mcp), mcp.ContentHash, "", "", "", contract.PlaceholderBinding(entries), entries, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if h := heldArtifacts(m, m, provisioning.Diff{InSync: true}, cfg, configurator.ProviderClaudeCode); len(h) != 0 {
@@ -413,7 +413,7 @@ func TestStatusResolvesKBDeclaredPathDefault(t *testing.T) {
 	if !gated || entries["path:tool"] != d1 {
 		t.Fatalf("setup: gated=%v entries=%v, want path:tool=%s", gated, entries, d1)
 	}
-	if err := cfg.ApproveBound("kb-a", provisioning.ApprovalName(hook), "h1", "", "", contract.PlaceholderBinding(entries), entries, time.Now()); err != nil {
+	if err := cfg.ApproveBound("kb-a", provisioning.ApprovalName(hook), "h1", "", "", "", contract.PlaceholderBinding(entries), entries, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	pm, _ := provisioning.ProjectManifest(src, configurator.ProviderClaudeCode, contract.ScopeGlobal, contract.ProjectOptions{})
@@ -496,7 +496,7 @@ func TestHeldArtifactWithAShellNameGetsNoApproveCommand(t *testing.T) {
 	if !gated {
 		t.Fatal("setup: the hook is not gated")
 	}
-	if err := cfg.ApproveBound("kb-a", provisioning.ApprovalName(hook), "h1", "", "", contract.PlaceholderBinding(entries), entries, time.Now()); err != nil {
+	if err := cfg.ApproveBound("kb-a", provisioning.ApprovalName(hook), "h1", "", "", "", contract.PlaceholderBinding(entries), entries, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Paths["tool"] = p2

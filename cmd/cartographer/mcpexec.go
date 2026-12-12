@@ -140,6 +140,12 @@ func (d cliMCPExecDeps) Approved(kb, slug string) (string, bool) {
 	return a.ContentHash, ok
 }
 
+// ApprovedDescriptorHash is the approval hash stored with the approval, so a
+// requires-only edit of the descriptor launches (mcpexec.ApprovalHasher).
+func (d cliMCPExecDeps) ApprovedDescriptorHash(kb, slug string) string {
+	return d.cfg.MCPApprovals[kb][slug].ApprovalHash
+}
+
 func (d cliMCPExecDeps) ApprovedBinding(kb, slug string) string {
 	return d.cfg.MCPApprovals[kb][slug].SecretBinding
 }

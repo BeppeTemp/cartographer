@@ -29,6 +29,9 @@ import (
 const (
 	PathBindingKeySuffix = "\x00path-binding"
 	PathTargetsKeySuffix = "\x00path-targets"
+	// ApprovalHashKeySuffix is the stored approval hash of an entry (the same
+	// string as clientconfig's; the same test keeps them equal).
+	ApprovalHashKeySuffix = "\x00approval-hash"
 )
 
 // PluginApprovalKey is the ApprovedMCP key the binding of a plugin's gated
@@ -210,7 +213,7 @@ func (opts ApplyOptions) withBindingChecks(m contract.Manifest, tracker *expansi
 			if !opts.ActivePlugins[plugin] {
 				continue
 			}
-		} else if o.ContentHash == "" || opts.ApprovedMCP[key] != o.ContentHash {
+		} else if !ApprovalStands(o, opts) {
 			continue // not approved: it is pending anyway, with its binding shown
 		}
 		g := groups[key]

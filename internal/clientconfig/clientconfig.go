@@ -242,6 +242,11 @@ type MCPApproval struct {
 	// existed, which then needs one new approval if the artifact cites any.
 	PathBinding string            `yaml:"path_binding,omitempty" json:"path_binding,omitempty"`
 	PathTargets map[string]string `yaml:"path_targets,omitempty" json:"path_targets,omitempty"`
+	// ApprovalHash is the artifact's approval hash ("<scheme>:<hex>",
+	// contract.ApprovalHashFiles) when the approval was recorded: what the
+	// approval binds when the content hash has since changed. Empty for an
+	// approval recorded before it existed, which stands on ContentHash alone.
+	ApprovalHash string `yaml:"approval_hash,omitempty" json:"approval_hash,omitempty"`
 }
 
 // ClientBinding is one provider's per-client declaration. An entry carrying an
@@ -994,12 +999,13 @@ func (c *Config) ApproveMCPContent(sourceKB, name, hash, content string, at time
 // ApproveMCPBound is ApproveMCPContent that also records the secret binding
 // (contract.SecretBinding) of the references the descriptor cites.
 func (c *Config) ApproveMCPBound(sourceKB, name, hash, content, binding string, at time.Time) error {
-	return c.ApproveBound(sourceKB, name, hash, content, binding, "", nil, at)
+	return c.ApproveBound(sourceKB, name, hash, "", content, binding, "", nil, at)
 }
 
 // ApproveBound is ApproveMCPBound that also records the resolved placeholder
-// binding (contract.PlaceholderBinding) and entries of the artifact approved.
-func (c *Config) ApproveBound(sourceKB, name, hash, content, binding, pathBinding string, pathTargets map[string]string, at time.Time) error {
+// binding (contract.PlaceholderBinding) and entries of the artifact approved,
+// and its approval hash ("" when it has none).
+func (c *Config) ApproveBound(sourceKB, name, hash, approvalHash, content, binding, pathBinding string, pathTargets map[string]string, at time.Time) error {
 	if sourceKB == "" || name == "" || hash == "" {
 		return fmt.Errorf("clientconfig: invalid MCP approval")
 	}
@@ -1009,7 +1015,7 @@ func (c *Config) ApproveBound(sourceKB, name, hash, content, binding, pathBindin
 	if c.MCPApprovals[sourceKB] == nil {
 		c.MCPApprovals[sourceKB] = make(map[string]MCPApproval)
 	}
-	a := MCPApproval{ContentHash: hash, ApprovedAt: at.UTC(), Content: content, SecretBinding: binding}
+	a := MCPApproval{ContentHash: hash, ApprovedAt: at.UTC(), Content: content, SecretBinding: binding, ApprovalHash: approvalHash}
 	if pathBinding != "" {
 		a.PathBinding = pathBinding
 		a.PathTargets = pathTargets
@@ -1036,6 +1042,9 @@ func (c *Config) ApprovedMCPHashes() map[string]string {
 		for name, approval := range entries {
 			key := "kb:" + source + "\x00" + name
 			out[key] = approval.ContentHash
+			if approval.ApprovalHash != "" {
+				out[key+ApprovalHashKeySuffix] = approval.ApprovalHash
+			}
 			if approval.PathBinding != "" {
 				out[key+PathBindingKeySuffix] = approval.PathBinding
 				out[key+PathTargetsKeySuffix] = encodeTargets(approval.PathTargets)
@@ -1508,6 +1517,8 @@ func (c *Config) dropUnsupportedProviders(keep map[string]bool) {
 const (
 	PathBindingKeySuffix = "\x00path-binding"
 	PathTargetsKeySuffix = "\x00path-targets"
+	// ApprovalHashKeySuffix carries the stored approval hash of an entry.
+	ApprovalHashKeySuffix = "\x00approval-hash"
 )
 
 func encodeTargets(m map[string]string) string {

@@ -201,7 +201,8 @@ An `mcp/<slug>.json` descriptor puts a secret in `env` or `headers` as `${secret
 `secret_refs` name of that concept. `sync` does not resolve it: it writes `cartographer mcp exec <kb>/<slug>` into the
 client's MCP config (no secret on disk), and the launcher resolves it at every start with `secret_resolve`, which needs
 `rw` and is audited as a reveal. The descriptor needs the usual local approval (`cartographer approve mcp`); a changed
-one does not run. The approval also binds where each `${secret:}` reference points: `cartographer approve mcp` prints
+one does not run, except that a `requires` edit (a cosmetic label) does not ask again, while a `url`, `command`, `env`,
+`headers` or secret-reference edit does. The approval also binds where each `${secret:}` reference points: `cartographer approve mcp` prints
 `secret_target: <concept>#NAME -> <target>` (a `secrets/<file>.sops.yaml#/<pointer>`, a `hook:<plugin>/<name>#<key>` or,
 for the legacy `secrets_source`, its file and key; targets only, never a value) and records a hash of them. The launcher
 reads each name's target and value in the same `secret_resolve` call (`targets: true`) and refuses with `secret

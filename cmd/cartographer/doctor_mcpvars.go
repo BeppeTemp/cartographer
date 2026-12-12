@@ -38,7 +38,7 @@ func checkMCPVariables(cfg *clientconfig.Config, fetch func(*clientconfig.Config
 	}
 	var out []doctorFinding
 	for _, a := range m.Artifacts {
-		if a.Kind != "mcp" || a.BuiltIn || approved[a.Source+"\x00"+provisioning.ApprovalName(a)] != a.ContentHash {
+		if a.Kind != "mcp" || a.BuiltIn || !provisioning.ApprovalStands(a, provisioning.ApplyOptions{ApprovedMCP: approved}) {
 			continue
 		}
 		files, err := contract.ReadArtifactFiles(a, nil, nil)

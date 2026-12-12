@@ -44,6 +44,16 @@ type TokenEnver interface {
 	TokenEnv() string
 }
 
+// ApprovalHasher is implemented by a Deps that also keeps the approval hash
+// recorded with an approval (contract.ApprovalHashFiles): a descriptor whose
+// content hash changed but whose approved part did not (a `requires` edit)
+// still launches. A Deps without it judges on the content hash alone.
+type ApprovalHasher interface {
+	// ApprovedDescriptorHash returns the stored approval hash of mcp/<slug>.json
+	// of kb, "" when there is none.
+	ApprovedDescriptorHash(kb, slug string) string
+}
+
 // PlaceholderResolver is implemented by a Deps that resolves the
 // {{repo:...}}/{{path:...}} placeholders of a stdio descriptor on this machine
 // (D75). The approval binds the paths they resolve to, so a launch resolves
@@ -213,6 +223,23 @@ func ParseRef(ref string) (kb, slug string, err error) {
 	return kb, slug, nil
 }
 
+// approvalHashStands reports whether the stored approval hash of the descriptor
+// equals the one recomputed here from the fetched bytes, under the stored
+// scheme: never a value the server sent.
+func approvalHashStands(d Deps, kb, slug string, data []byte) bool {
+	ah, ok := d.(ApprovalHasher)
+	if !ok {
+		return false
+	}
+	stored := ah.ApprovedDescriptorHash(kb, slug)
+	scheme, ok := contract.ApprovalHashScheme(stored)
+	if !ok {
+		return false
+	}
+	got, known := contract.ApprovalHashFilesAs(scheme, "mcp", []contract.ArtifactFile{{Path: slug + ".json", Content: data}})
+	return known && got != "" && got == stored
+}
+
 var varRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
 // Resolve reads the descriptor from the server, refuses it unless it is the
@@ -233,7 +260,7 @@ func Resolve(ctx context.Context, d Deps, ref string) (*Launch, error) {
 		return nil, fmt.Errorf("%s", client.Escape(err.Error()))
 	}
 	hash := contract.HashArtifactFiles([]contract.ArtifactFile{{Path: slug + ".json", Content: data}})
-	if want, ok := d.Approved(kb, slug); !ok || want != hash {
+	if want, ok := d.Approved(kb, slug); !ok || (want != hash && !approvalHashStands(d, kb, slug, data)) {
 		return nil, fmt.Errorf("mcp %s: not approved, or the descriptor changed since you approved it; run `cartographer sync`, then %s", ref, approveCommand(kb, slug))
 	}
 	// Before any secret is read: a launch that is refused fetches nothing.

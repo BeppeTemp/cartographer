@@ -107,6 +107,22 @@ func ApprovalHashFilesAs(scheme, kind string, files []ArtifactFile) (string, boo
 	return approvalHashItems(scheme, fn(kind, files)), true
 }
 
+// ApprovalHashScheme returns the scheme of a well-formed approval hash,
+// "<scheme>:<64 lowercase hex>", and false for any other string (empty, short,
+// upper-case, non-hex): such a value authorizes nothing by itself.
+func ApprovalHashScheme(h string) (string, bool) {
+	scheme, hex, ok := strings.Cut(h, ":")
+	if !ok || scheme == "" || len(hex) != 64 {
+		return "", false
+	}
+	for _, c := range hex {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return "", false
+		}
+	}
+	return scheme, true
+}
+
 func approvalHashItems(scheme string, items []ApprovalItem) string {
 	if len(items) == 0 {
 		return ""
