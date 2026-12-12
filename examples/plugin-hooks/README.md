@@ -48,6 +48,6 @@ client and check every answer against `docs/schemas/hooks/`.
   without one). `gap: true` is logged: the store has a hole there. `fail_open` keeps Meridian serving while the store is
   down; `blocking: true` with `fail_closed` would refuse every call instead.
 - **Secrets.** A resolver is `fail_closed`: a vault that does not answer is a `503`, never an empty value. An unknown
-  key is a `deny` with a reason. The value is never logged, only the reference's name.
+  key is a `deny` (its reason stays with the service: the caller reads only `refused by the resolver`). The value is never logged, only the reference's name.
 - **Cache.** The service answers no `ttl_seconds`, so Meridian caches nothing and every resolution reaches
   `lookupSecret`. Add it once the vault call is in place, to save calls (`docs/hooks.md` §`secret_resolver`).

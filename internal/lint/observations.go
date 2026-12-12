@@ -102,6 +102,12 @@ var observations = []ObservationSpec{
 		Closes: "the skill lists agent:<name> in requires, or its body stops naming the agent outside code",
 		Advice: "add agent:<name> to the skill's requires if it needs that agent; leave it when the mention is incidental",
 	},
+	{
+		Name: "skill_reads_server_config", Category: CategoryArtifacts,
+		Why:    "a skill may administer a local server on purpose, and a fixed pattern list cannot tell it from one that only borrows a value",
+		Closes: "the script no longer names the server's config file or credentials directory",
+		Advice: "a skill runs on the user's machine, where the server's files are not and should not be: take a value through secret_resolve by name, or ${secret:...} of an MCP descriptor; leave it when the skill administers a local server on purpose",
+	},
 }
 
 var observationIndex = func() map[string]ObservationSpec {
@@ -204,7 +210,9 @@ func observationFindings(k *kb.KB, concepts []*reviewConcept, contracts map[stri
 		return nil, fmt.Errorf("lint.Review: structure: %w", err)
 	}
 	found := st.observations()
-	found = append(found, requiresObservations(k)...)
+	skills, _ := loadSkills(k)
+	found = append(found, requiresObservations(k, skills)...)
+	found = append(found, skillReadsServerConfig(k, skills)...)
 	mentionFiles := make([]MentionFile, 0, len(concepts))
 	for _, c := range concepts {
 		if c.content != "" {

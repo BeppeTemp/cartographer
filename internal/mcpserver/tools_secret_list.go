@@ -188,8 +188,10 @@ func secretUsedBy(ctx requestContext, k *kb.KB, arg string) (ToolResult, error) 
 	if !ok {
 		return errorResult(errUsedByTarget), nil
 	}
+	// The match reads the declaration as written: whether a resolver is configured
+	// (which the listing shows a caller with authority as invalid) changes neither
+	// the answer nor who gets it.
 	reg := hookRegistryFrom(ctx)
-	judge := auth.PrincipalFromContext(ctx).Policy.AllowsSecrets(kbName(k))
 	ids := []string{}
 	err := k.WalkConceptPaths(func(id okf.ConceptID, _, content string) error {
 		fmRaw, _, _ := okf.SplitFrontmatter(content)
@@ -199,7 +201,7 @@ func secretUsedBy(ctx requestContext, k *kb.KB, arg string) (ToolResult, error) 
 		}
 		cited := false
 		if raw, has := fm.Get("secret_refs"); has {
-			refs, hookRefs, err := parseSecretRefsJudging(raw, reg, judge)
+			refs, hookRefs, err := parseSecretRefsJudging(raw, reg, false)
 			if err != nil {
 				return nil
 			}
