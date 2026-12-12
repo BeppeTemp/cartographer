@@ -661,7 +661,7 @@ are pending once after upgrade and need one accept.
   `workspace bind --kb` would bind it. Two optional keys on an explicit `workspaces` entry opt
   out, decided on this machine and never in the KB: `no_lineage: true` follows nothing, and
   `exclude: [<kb>, ...]` never brings the named KBs (the closure is flat: excluding a KB does not
-  exclude what it depends on; list each, and a KB cannot be both bound and excluded). A binding that
+  exclude what it depends on; list each, and a KB cannot be both bound and excluded). In a provider in workspace scope `exclude` also withholds a declared trade or transversal KB from that binding's folder only: its artifacts are not projected there (and the next sync removes those installed before) and the bridge session of the folder does not name it in `kbs=` or `readonly=`; the user-level instructions block, which is not per folder, is unchanged. In a session built from client roots a trade or transversal KB is withheld only when every resolved binding excludes it. An `exclude` entry that matches no lineage, trade or transversal KB of the binding is a `sync` warning naming the entry and the folder, never a failure. A binding that
   names no KB has nothing to follow. A rebind replaces the binding whole, so an option it does not
   repeat is off; a derived binding stores no keys, so a derived repository opts out with an explicit
   binding on its path. The lineage lives in `workspace-derived.json`, per seed KB (`lineage`, the

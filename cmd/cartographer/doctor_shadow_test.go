@@ -194,3 +194,31 @@ func TestCheckWorkspaceShadowsTradeKB(t *testing.T) {
 		t.Fatalf("the trade KB's skill must shadow the tracked file: %+v", got)
 	}
 }
+
+// A binding that excludes a trade KB does not get its skill, so the tracked
+// file at the destination is no shadow there, while a sibling folder without
+// the exclude still reports it.
+func TestCheckWorkspaceShadowsExcludedTradeKB(t *testing.T) {
+	excluding := shadowRepo(t, []string{".claude/skills/review-mr/SKILL.md"}, nil)
+	sibling := shadowRepo(t, []string{".claude/skills/review-mr/SKILL.md"}, nil)
+	cfg, cs := shadowFixture(map[string][]string{"claude": {excluding, sibling}}, kbArt("skill", "review-mr"))
+	cfg.KnownKBs = []string{"kb-a", "kb-t"}
+	cs.Named["kb-t"] = []contract.Artifact{{Kind: "skill", Name: "review-mr", Source: "kb:kb-t"}}
+	cs.Named["kb-a"] = nil
+	if err := cfg.SetWorkspaceScope("claude", clientconfig.ScopeWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.SetKBTrade("kb-t", true); err != nil {
+		t.Fatal(err)
+	}
+	for i, w := range cfg.Workspaces["claude"] {
+		if w.Path == excluding {
+			w.Exclude = []string{"kb-t"}
+			cfg.Workspaces["claude"][i] = w
+		}
+	}
+	got := checkWorkspaceShadows(cfg, []string{"claude"}, cs)
+	if len(got) != 1 || !strings.HasPrefix(got[0].Path, sibling) {
+		t.Fatalf("only the folder that does not exclude kb-t shadows: %+v", got)
+	}
+}

@@ -239,9 +239,10 @@ func projectionsFor(cfg *clientconfig.Config, provider, clientBaseDir string) ([
 			Derived:   w.Derived,
 
 			LineageHints: workspaceLineageHints(provider, w),
-			TradeKBs:     cfg.TradeKBs(provider),
+			// The binding's exclude withholds a trade KB from this folder only.
+			TradeKBs: cfg.TradeKBsFor(provider, &w),
 
-			DeclaredTradeKBs: cfg.DeclaredTradeKBs(provider),
+			DeclaredTradeKBs: cfg.DeclaredTradeKBsFor(provider, &w),
 		}
 		if unreadable != "" {
 			// Nothing in it can be read: no git, no worktree listing. Its
@@ -598,7 +599,7 @@ func cmdWorkspaceBind(args []string) int {
 		return 2
 	}
 	exclude = dedupe(nonEmpty(exclude))
-	if code := checkLineageFlags(kbs, exclude, noKB, noLineage); code != 0 {
+	if code := checkWorkspaceBindFlags(kbs, exclude, noKB, noLineage); code != 0 {
 		return code
 	}
 
@@ -709,6 +710,25 @@ func checkLineageFlags(kbs, exclude []string, noKB, noLineage bool) int {
 		return 0
 	}
 	return 2
+}
+
+// checkWorkspaceBindFlags is checkLineageFlags for `workspace bind`, where an
+// exclude is also how a trade or transversal KB is withheld from the folder: it
+// is meaningful with --no-lineage and with --no-kb (a closed folder still
+// receives trade artifacts). Only --no-lineage with --no-kb, and a name in both
+// --kb and --exclude, stay usage errors.
+func checkWorkspaceBindFlags(kbs, exclude []string, noKB, noLineage bool) int {
+	if noKB && noLineage {
+		fmt.Fprintln(os.Stderr, "Error: --no-lineage needs --kb: --no-kb has no KB whose lineage there is to opt out of")
+		return 2
+	}
+	for _, k := range exclude {
+		if slices.Contains(kbs, k) {
+			fmt.Fprintf(os.Stderr, "Error: %s is in both --kb and --exclude: drop it from one of the two\n", k)
+			return 2
+		}
+	}
+	return 0
 }
 
 // lineageKnown reports whether the stored lineage has an entry for one of kbs.
@@ -1125,6 +1145,11 @@ func renderWorkspaceResolve(cfg *clientconfig.Config, path string, providers []s
 			}
 			fmt.Fprintf(&sb, "  unbound: the provider's binding  ->  %s\n", kbs)
 		}
+		if scope.Binding != nil && scope.Err == nil {
+			if line := withheldHere(cfg, p, *scope.Binding); line != "" {
+				sb.WriteString(line)
+			}
+		}
 		if len(scope.Transversal) > 0 && scope.Err == nil {
 			fmt.Fprintf(&sb, "  + %s read-only (transversal: `client kb <kb> --transversal=false` clears it)\n", strings.Join(scope.Transversal, ", "))
 		}
@@ -1152,6 +1177,43 @@ func renderWorkspaceResolve(cfg *clientconfig.Config, path string, providers []s
 		}
 	}
 	return sb.String()
+}
+
+// warnUnmatchedExcludes prints, once per binding and entry, a warning for an
+// `exclude` that matches no lineage, trade or transversal KB of the binding
+// (a typo or a leftover). A warning only: the exit code is untouched. It runs
+// after the derivation, so a lineage learned in this very sync counts.
+func warnUnmatchedExcludes(w io.Writer, cfg *clientconfig.Config, providers []string) {
+	for _, provider := range providers {
+		for _, b := range cfg.WorkspaceBindings(provider) {
+			if b.Derived || len(b.Exclude) == 0 {
+				continue
+			}
+			for i, ok := range cfg.ExcludeMatches(provider, b) {
+				if !ok {
+					fmt.Fprintf(w, "warning: exclude %q in %s matches no lineage, trade, transversal or subtree KB of this binding\n", b.Exclude[i], b.Path)
+				}
+			}
+		}
+	}
+}
+
+// withheldHere is the `resolve` line naming the declared trade and transversal
+// KBs the binding's exclude keeps out of its folder; empty when none.
+func withheldHere(cfg *clientconfig.Config, provider string, w clientconfig.WorkspaceBinding) string {
+	var parts []string
+	for _, x := range w.Exclude {
+		switch {
+		case slices.Contains(cfg.DeclaredTradeKBs(provider), x):
+			parts = append(parts, x+" (trade)")
+		case slices.Contains(cfg.DeclaredTransversalKBs(provider), x):
+			parts = append(parts, x+" (transversal)")
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "  withheld here: " + strings.Join(parts, ", ") + " (exclude)\n"
 }
 
 // transversalWithoutAccess is the transversal KBs of provider that its HTTP

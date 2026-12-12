@@ -116,7 +116,7 @@ func Resolve(cfg *clientconfig.Config, provider, dir string) Scope {
 		// over a derived one, the person's declaration included.
 		var added []string
 		if len(kbs) > 0 {
-			kbs, ro, added = withTransversal(cfg, provider, kbs, ro)
+			kbs, ro, added = withTransversal(cfg, provider, kbs, ro, w.Exclude)
 		}
 		return Scope{
 			KBs:         kbs,
@@ -171,7 +171,7 @@ func providerScope(cfg *clientconfig.Config, provider string) Scope {
 	}
 	kbs := clientconfig.RoutedBinding(cfg.KnownKBs, bound)
 	roKBs := intersect(cfg.ReadOnlyKBs(), kbs)
-	kbs, roKBs, added := withTransversal(cfg, provider, kbs, roKBs)
+	kbs, roKBs, added := withTransversal(cfg, provider, kbs, roKBs, nil)
 	return Scope{KBs: kbs, ReadOnly: ro, ReadOnlyKBs: readOnlyUnless(ro, roKBs), Transversal: added, Unbound: true, AccessOrigin: origin, Source: "provider binding"}
 }
 
@@ -183,6 +183,10 @@ func ResolveRoots(cfg *clientconfig.Config, provider string, roots []string) (Sc
 	dirs := map[string][]string{}
 	var firstErr error
 	hit := false
+	// excludedBy counts how many resolved bindings exclude a name: a trade or
+	// transversal KB is withheld from the session only when every binding does.
+	excludedBy := map[string]int{}
+	bindings := 0
 	for _, r := range roots {
 		dir, ok := rootPath(r)
 		if !ok {
@@ -199,6 +203,10 @@ func ResolveRoots(cfg *clientconfig.Config, provider string, roots []string) (Sc
 			continue
 		}
 		hit = true
+		bindings++
+		for _, x := range dedupeNames(w.Exclude) {
+			excludedBy[x]++
+		}
 		for _, kb := range clientconfig.RoutedBinding(cfg.KnownKBs, w.KBs) {
 			dirs[kb] = append(dirs[kb], dir)
 		}
@@ -215,7 +223,13 @@ func ResolveRoots(cfg *clientconfig.Config, provider string, roots []string) (Sc
 	}
 	sort.Strings(kbs)
 	ro := intersect(cfg.ReadOnlyKBs(), kbs)
-	kbs, ro, added := withTransversal(cfg, provider, kbs, ro)
+	var everyExclude []string
+	for x, n := range excludedBy {
+		if n == bindings {
+			everyExclude = append(everyExclude, x)
+		}
+	}
+	kbs, ro, added := withTransversal(cfg, provider, kbs, ro, everyExclude)
 	return Scope{KBs: kbs, ReadOnlyKBs: ro, Transversal: added, Source: "roots", Dirs: dirs}, true
 }
 
@@ -244,6 +258,17 @@ func withReadOnly(ro, names []string) (out, added []string) {
 	return out, added
 }
 
+// dedupeNames is list without repeats, order kept.
+func dedupeNames(list []string) []string {
+	var out []string
+	for _, n := range list {
+		if !containsName(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 func containsName(list []string, n string) bool {
 	for _, m := range list {
 		if m == n {
@@ -259,14 +284,16 @@ func containsName(list []string, n string) bool {
 // lineage, the provider's BoundKBs), never to the own lists that seed a
 // lineage closure, so a transversal KB is never an input of one. A KB already
 // in the set keeps the access the folder gives it. kbs and ro are sorted and
-// deduplicated; added is the names put in.
-func withTransversal(cfg *clientconfig.Config, provider string, kbs, ro []string) (outKBs, outRO, added []string) {
+// deduplicated; added is the names put in. exclude is the binding's Exclude:
+// a transversal or trade KB it names is not added (a folder opt-out; for a
+// roots session, the names every resolved binding excludes).
+func withTransversal(cfg *clientconfig.Config, provider string, kbs, ro, exclude []string) (outKBs, outRO, added []string) {
 	have := map[string]bool{}
 	for _, k := range kbs {
 		have[k] = true
 	}
 	for _, k := range cfg.TransversalKBs(provider) {
-		if !have[k] {
+		if !have[k] && !containsName(exclude, k) {
 			added = append(added, k)
 		}
 	}
