@@ -773,7 +773,11 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 			log.Fatal("auth is enabled but no usable token was configured (see auth.tokens, CARTOGRAPHER_TOKENS or --tokens)")
 		}
 		log.Printf("HTTP auth enabled (%d token(s))", store.TokenCount())
+		if line := adminExposureLine(addr, adminTokenCount(scoped, time.Now())); line != "" {
+			log.Print(line)
+		}
 		if reload != nil {
+			reload.Addr = addr
 			// Tokens and roles are applied to the running store when the config
 			// file changes or on SIGHUP; stopped with the server.
 			defer reload.start(store, scoped, proxy, authCfg.Mode, authCfg.ReloadInterval)()

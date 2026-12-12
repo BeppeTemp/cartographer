@@ -22,12 +22,16 @@ import (
 type authReload struct {
 	Load func() (config.AuthConfig, error)
 	Path string
+	// Addr is the listen address, set by serveHTTP: it cannot change on a
+	// reload, so the admin-exposure line (adminExposureLine) uses this one.
+	Addr string
 }
 
 // start runs the reloader for the life of the server: SIGHUP, and the poll of
 // the file every interval (zero: no poll). The returned function stops it.
 func (a *authReload) start(store *auth.TokenStore, started []auth.ScopedToken, proxy *auth.ProxyConfig, mode string, interval time.Duration) func() {
 	r := newAuthReloader(store, a.Load, a.Path, started, proxy, mode)
+	r.addr = a.Addr
 	var tick <-chan time.Time
 	stopTick := func() {}
 	if interval > 0 && a.Path != "" {
@@ -58,6 +62,12 @@ type authReloader struct {
 	// mode is the auth mode the server started with; a reload that names
 	// another one is refused (switching on/auto/off needs a restart).
 	mode string
+	// addr is the listen address of the running server ("" when unknown:
+	// no admin-exposure line).
+	addr string
+	// admins is the fingerprint set of the usable admin tokens in force, so a
+	// reload says it again only when that set changed.
+	admins map[string]string
 
 	mu     sync.Mutex // serialises reloads: a signal racing a tick
 	tokens map[string]string
@@ -76,6 +86,7 @@ type authReloader struct {
 // started with.
 func newAuthReloader(store *auth.TokenStore, load func() (config.AuthConfig, error), path string, started []auth.ScopedToken, proxy *auth.ProxyConfig, mode string) *authReloader {
 	r := &authReloader{store: store, load: load, path: path, now: time.Now, mode: mode, tokens: tokenFingerprints(started), proxy: proxyFingerprint(proxy)}
+	r.admins = tokenFingerprints(adminTokens(started, r.now()))
 	r.fileHash, r.other, _ = readConfigHashes(path)
 	return r
 }
@@ -187,6 +198,16 @@ func (r *authReloader) reloadLocked(why string, file, other [sha256.Size]byte, f
 	r.fileHash, r.refused = file, [sha256.Size]byte{}
 	log.Printf("auth reloaded (%s): %d token(s) added, %d removed, %d changed; %d in force; proxy identity changed: %t", why, added, removed, changed, r.store.TokenCount(), proxyChanged)
 	logExpiringTokens(scoped, r.now())
+	// The admin-exposure warning (R171) is hooked here, after a successful
+	// reload; auth-hardening's auth-secrets-allow warner shares this hook
+	// point: whichever lands second adds its call next to the other's.
+	admins := tokenFingerprints(adminTokens(scoped, r.now()))
+	if add, rem, chg := diffFingerprints(r.admins, admins); add+rem+chg > 0 {
+		if line := adminExposureLine(r.addr, len(admins)); line != "" {
+			log.Print(line)
+		}
+	}
+	r.admins = admins
 }
 
 // dropExpired removes the tokens already past expires_at, logging each id.

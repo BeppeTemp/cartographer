@@ -259,6 +259,7 @@ func runDoctor(dir, only string) doctorReport {
 		findings = append(findings, checkWSL()...)
 		findings = append(findings, checkPathBinaries()...)
 		findings = append(findings, checkUnknownKeys(dir)...)
+		findings = append(findings, checkAdminTokenExposure()...)
 		findings = append(findings, checkTriggerCoverage(dir, providers)...)
 		findings = append(findings, checkSymlinkedDestinations(dir, providers)...)
 		// projected: sources of the projected ancestors' skills; nil when the

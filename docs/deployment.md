@@ -413,6 +413,11 @@ never appears in argv, in the remote URL, or in `.git/config` — only the file'
 embedded in the helper, which reads it (`cat`) whenever git invokes it. `ssh://` remotes use
 `<name>.ssh` or `default.ssh` (above), and the KB's SOPS key is `<name>.age`, else `default.age`.
 
+**Least-privilege git token.** The `<kb>.token` or `default.token` of the credentials directory should reach only the
+repositories of the mounted KBs, with the narrowest scope that does the job: read access for a read-only server,
+contents write on those repositories for a writer, never an account-wide or admin token. Use one token per host with
+the matching `<kb>.token`, so a leaked file opens one forge account's repositories and no more.
+
 ### MCP tool names
 
 Tools are **never prefixed** (D288): an agent client gets one routed entry whose tools carry
