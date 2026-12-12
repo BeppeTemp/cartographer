@@ -236,6 +236,9 @@ func (c *Config) TransversalKBsFor(provider string, w *WorkspaceBinding) []strin
 	if w == nil {
 		return c.TransversalKBs(provider)
 	}
+	if w.Isolated {
+		return nil
+	}
 	return withoutExcluded(c.TransversalKBs(provider), w.Exclude)
 }
 
@@ -243,6 +246,9 @@ func (c *Config) TransversalKBsFor(provider string, w *WorkspaceBinding) []strin
 func (c *Config) TradeKBsFor(provider string, w *WorkspaceBinding) []string {
 	if w == nil {
 		return c.TradeKBs(provider)
+	}
+	if w.Isolated {
+		return nil
 	}
 	return withoutExcluded(c.TradeKBs(provider), w.Exclude)
 }
@@ -252,6 +258,9 @@ func (c *Config) TradeKBsFor(provider string, w *WorkspaceBinding) []string {
 func (c *Config) DeclaredTradeKBsFor(provider string, w *WorkspaceBinding) []string {
 	if w == nil {
 		return c.DeclaredTradeKBs(provider)
+	}
+	if w.Isolated {
+		return nil
 	}
 	return withoutExcluded(c.DeclaredTradeKBs(provider), w.Exclude)
 }

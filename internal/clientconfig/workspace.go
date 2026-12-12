@@ -76,6 +76,14 @@ type WorkspaceBinding struct {
 	// Off when absent, and turned off by a rebind without the flag.
 	Subtree bool `yaml:"subtree,omitempty"`
 
+	// Isolated gives the folder its own KBs and nothing else: no lineage, no
+	// subtree, no trade or transversal KB, no projected ancestor skill, and a
+	// session that names no KB outside its set (the bridge asks the server for
+	// isolation and serves no tool without its confirmation). It excludes
+	// NoLineage, Exclude and Subtree, which it already implies. Off when
+	// absent, and turned off by a rebind without the flag.
+	Isolated bool `yaml:"isolated,omitempty"`
+
 	// Derived and Sources are never stored here: a binding with Derived set
 	// comes from the paths.yaml of the KBs named in Sources (D1019), not from
 	// the user's `workspaces:` table.
@@ -97,6 +105,14 @@ type WorkspaceBinding struct {
 	// of KBs, so no projection, pull set or instruction region sees it; only the
 	// bridge (read-only) and the displays read it.
 	SubtreeKBs []string `yaml:"-"`
+}
+
+// FollowsLineage says whether the folder gets the KBs its own KBs depend on:
+// not with no_lineage, and never for an isolated binding. Every reader of the
+// folder's expected lineage (the overlay, status, doctor) asks it, so they
+// agree with what sync binds.
+func (w WorkspaceBinding) FollowsLineage() bool {
+	return !w.NoLineage && !w.Isolated
 }
 
 // OwnKBs is the KBs the binding names itself: KBs without the ones brought by
@@ -304,6 +320,9 @@ type BindOptions struct {
 	Exclude   []string
 	// Subtree records the opt-in to the descendants of the own KBs.
 	Subtree bool
+	// Isolated records the isolated binding (see WorkspaceBinding); it cannot
+	// be combined with the three options above.
+	Isolated bool
 }
 
 // BindWorkspaceWith is BindWorkspace with the binding's options.
@@ -323,6 +342,9 @@ func (c *Config) BindWorkspaceWith(provider, dir string, kbs []string, opts Bind
 		if !validKBName(kb) {
 			return fmt.Errorf("clientconfig: invalid KB name %q", kb)
 		}
+	}
+	if opts.Isolated && (opts.NoLineage || opts.Subtree || len(opts.Exclude) > 0) {
+		return fmt.Errorf("clientconfig: an isolated binding takes no no_lineage, exclude or subtree: it already serves its own KBs only")
 	}
 	var exclude []string
 	for _, kb := range opts.Exclude {
@@ -348,6 +370,7 @@ func (c *Config) BindWorkspaceWith(provider, dir string, kbs []string, opts Bind
 		NoLineage: opts.NoLineage,
 		Exclude:   exclude,
 		Subtree:   opts.Subtree,
+		Isolated:  opts.Isolated,
 	}
 	list := c.Workspaces[provider]
 	for i := range list {

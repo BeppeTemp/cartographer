@@ -350,7 +350,8 @@ type lineageNotes struct {
 }
 
 // subtreeSeedsOf is the own KBs of every explicit workspace binding that opted
-// into subtree, for a provider that derives bindings: the KBs whose pull asks
+// into subtree (an isolated one never serves descendants, whatever a
+// hand-edited file says), for a provider that derives bindings: the KBs whose pull asks
 // for descendants. A derived binding never has one.
 func subtreeSeedsOf(cfg *clientconfig.Config) map[string]bool {
 	seeds := map[string]bool{}
@@ -359,7 +360,7 @@ func subtreeSeedsOf(cfg *clientconfig.Config) map[string]bool {
 			continue
 		}
 		for _, w := range list {
-			if w.Subtree && !w.Derived {
+			if w.Subtree && !w.Isolated && !w.Derived {
 				for _, kb := range w.KBs {
 					seeds[kb] = true
 				}

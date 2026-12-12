@@ -62,13 +62,15 @@ assert_file_not_exists() {
 # assert_file_contains <path> <substring>
 #   Verifies that the file contains the given substring.
 assert_file_contains() {
+    # `--` before the substring: one that starts with `-` (a flag name) is text,
+    # not a grep option (without it grep fails and the assertion reads as absent).
     local path="$1"
     local substring="$2"
     if [[ ! -f "$path" ]]; then
         _assert_fail "assert_file_contains: file not found: ${path}"
         return
     fi
-    if grep -qF "$substring" "$path" 2>/dev/null; then
+    if grep -qF -- "$substring" "$path" 2>/dev/null; then
         _assert_pass "file '${path}' contains '${substring}'"
     else
         _assert_fail "file '${path}' does not contain '${substring}'"
@@ -83,7 +85,7 @@ assert_file_not_contains() {
     local substring="$2"
     if [[ ! -f "$path" ]]; then
         _assert_pass "file absent (therefore lacks '${substring}'): ${path}"
-    elif grep -qF "$substring" "$path" 2>/dev/null; then
+    elif grep -qF -- "$substring" "$path" 2>/dev/null; then
         _assert_fail "file '${path}' unexpectedly contains '${substring}'"
     else
         _assert_pass "file '${path}' does not contain '${substring}'"

@@ -70,6 +70,25 @@ func TestSyncStoresSubtreeAndPullsNothingOfIt(t *testing.T) {
 	}
 }
 
+// A hand-edited isolated binding that also says subtree seeds nothing: sync
+// asks the server for no descendants and stores none.
+func TestSyncIgnoresSubtreeOfAnIsolatedBinding(t *testing.T) {
+	e, _ := subtreeEnv(t)
+	e.cfg.Workspaces["claude"][0].Isolated = true
+	if err := clientconfig.Save(e.dir, e.cfg); err != nil {
+		t.Fatal(err)
+	}
+	if seeds := subtreeSeedsOf(e.cfg); len(seeds) != 0 {
+		t.Fatalf("seeds = %v, want none", seeds)
+	}
+	if _, _, err := e.syncOut(t, syncOptions{}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if got := e.subtree(); len(got) != 0 {
+		t.Fatalf("stored subtree = %v, want none", got)
+	}
+}
+
 // AC-kb-reach-17: a descendant that appears later is printed and kept in
 // last_change with via: subtree.
 func TestSyncReportsNewSubtreeKB(t *testing.T) {

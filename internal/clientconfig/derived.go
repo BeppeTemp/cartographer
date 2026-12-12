@@ -507,7 +507,7 @@ func (c *Config) effectiveWorkspaces(provider string) []WorkspaceBinding {
 // (hand-bound or by lineage keeps the stronger status) and minus Exclude. It
 // never touches KBs. A derived binding has no Subtree.
 func (c *Config) applySubtree(w WorkspaceBinding) WorkspaceBinding {
-	if !w.Subtree || w.Derived || len(c.derived.Subtree) == 0 {
+	if !w.Subtree || w.Isolated || w.Derived || len(c.derived.Subtree) == 0 {
 		return w
 	}
 	for _, seed := range w.OwnKBs() {
@@ -538,7 +538,7 @@ func (c *Config) SubtreeSeeds(w WorkspaceBinding, kb string) []string {
 // in, and a lineage KB is not a seed of anything else. An empty own set has no
 // seed.
 func (c *Config) applyLineage(w WorkspaceBinding) WorkspaceBinding {
-	if w.NoLineage || len(w.KBs) == 0 || len(c.derived.Lineage) == 0 {
+	if !w.FollowsLineage() || len(w.KBs) == 0 || len(c.derived.Lineage) == 0 {
 		return w
 	}
 	kbs := append([]string(nil), w.KBs...)

@@ -13,7 +13,7 @@ import (
 )
 
 // The surfaces of an isolated routed session: every server-generated name of a
-// KB is inside the session set (D-new-folder-reach).
+// KB is inside the session set (D-new-isolated-session).
 
 // isoWorld is root-kb containing team-kb containing client-kb, client-kb
 // depending on core-kb, and a page of client-kb linking team-kb.
@@ -24,7 +24,7 @@ func isoWorld(t *testing.T) *relFixture {
 	})
 	f.commitContains(t, "root-kb", "team-kb")
 	f.commitContains(t, "team-kb", "client-kb")
-	body := "---\ntype: Note\ntitle: Linker\n---\nLinker page.\n\n"+strings.Repeat("filler words. ", 60)+"\n\nSee [[kb:team-kb/ops/x]] and [[kb:core-kb/ops/y]].\n"
+	body := "---\ntype: Note\ntitle: Linker\n---\nLinker page.\n\n" + strings.Repeat("filler words. ", 60) + "\n\nSee [[kb:team-kb/ops/x]] and [[kb:core-kb/ops/y]].\n"
 	p := filepath.Join(f.byName["client-kb"].DataRoot(), "linker.md")
 	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 		t.Fatal(err)

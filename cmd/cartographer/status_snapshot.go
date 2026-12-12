@@ -311,6 +311,10 @@ type workspaceStatus struct {
 	// Subtree names each KB the folder serves read-only by subtree with the
 	// own KBs it was stored under.
 	Subtree map[string][]string `json:"subtree,omitempty"`
+	// IsolationNotEnforced says an isolated binding is not served by the bridge
+	// (its provider keeps the HTTP entry), so the folder gets the provider's
+	// whole set; empty otherwise. A warning, never a state.
+	IsolationNotEnforced string `json:"isolation_not_enforced,omitempty"`
 	// Bind is the `workspace bind` command that rebinds the folder as it is
 	// bound, lineage options included (bindCommand); never serialized.
 	Bind string `json:"-"`

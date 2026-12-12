@@ -62,6 +62,11 @@ type Scope struct {
 	// names them, sorted. They are in KBs and in ReadOnlyKBs: read-only, never
 	// a write tool. For Describe and logs.
 	Subtree []string
+	// Isolated is true for a binding set `isolated` (or a roots session where
+	// one resolved binding is): the session holds the binding's own KBs only,
+	// asks the server for isolation (isolated=1) and serves no tool until it
+	// confirms. Never set for an All or an unbound scope.
+	Isolated bool
 	// Unbound is true for the two provider scopes: the folder is under no
 	// binding, whatever the access mode. False for a binding, an error and the
 	// roots scope.
@@ -103,7 +108,16 @@ func (s Scope) Query() string {
 		}
 		parts = append(parts, "readonly="+strings.Join(escaped, ","))
 	}
+	if s.asksIsolation() {
+		parts = append(parts, "isolated=1")
+	}
 	return strings.Join(parts, "&")
+}
+
+// asksIsolation is true when Query sends isolated=1: an isolated scope of a
+// binding that holds at least one KB (an empty set is never sent).
+func (s Scope) asksIsolation() bool {
+	return s.Isolated && !s.All && !s.Unbound && len(s.KBs) > 0
 }
 
 // Resolve maps a working directory to a scope. dir is the process working
@@ -120,14 +134,15 @@ func Resolve(cfg *clientconfig.Config, provider, dir string) Scope {
 		// A binding with no KB (--no-kb) stays closed: an explicit binding wins
 		// over a derived one, the person's declaration included.
 		var added []string
-		if len(kbs) > 0 {
+		if len(kbs) > 0 && !w.Isolated {
 			kbs, ro, added = withTransversal(cfg, provider, kbs, ro, w.Exclude)
 		}
 		var sub []string
-		if len(kbs) > 0 {
+		if len(kbs) > 0 && !w.Isolated {
 			kbs, ro, sub = withSubtree(cfg, kbs, ro, w.SubtreeKBs)
 		}
 		return Scope{
+			Isolated:    w.Isolated,
 			KBs:         kbs,
 			ReadOnlyKBs: ro,
 			Transversal: added,
@@ -198,6 +213,10 @@ func ResolveRoots(cfg *clientconfig.Config, provider string, roots []string) (Sc
 	excludedBy := map[string]int{}
 	bindings := 0
 	var subtree []string
+	// isolated: one resolved binding that is isolated makes the session so, and
+	// then no binding contributes a KB but its own (the strictest wins).
+	isolated := false
+	own := map[string]bool{}
 	for _, r := range roots {
 		dir, ok := rootPath(r)
 		if !ok {
@@ -216,6 +235,10 @@ func ResolveRoots(cfg *clientconfig.Config, provider string, roots []string) (Sc
 		hit = true
 		bindings++
 		subtree = append(subtree, w.SubtreeKBs...)
+		isolated = isolated || w.Isolated
+		for _, kb := range w.OwnKBs() {
+			own[kb] = true
+		}
 		for _, x := range dedupeNames(w.Exclude) {
 			excludedBy[x]++
 		}
@@ -234,6 +257,15 @@ func ResolveRoots(cfg *clientconfig.Config, provider string, roots []string) (Sc
 		kbs = append(kbs, kb)
 	}
 	sort.Strings(kbs)
+	if isolated {
+		kbs = clientconfig.RoutedBinding(cfg.KnownKBs, ownNames(own))
+		for kb := range dirs {
+			if !own[kb] {
+				delete(dirs, kb)
+			}
+		}
+		return Scope{KBs: kbs, ReadOnlyKBs: intersect(cfg.ReadOnlyKBs(), kbs), Isolated: true, Source: "roots", Dirs: dirs}, true
+	}
 	ro := intersect(cfg.ReadOnlyKBs(), kbs)
 	var everyExclude []string
 	for x, n := range excludedBy {
@@ -244,6 +276,16 @@ func ResolveRoots(cfg *clientconfig.Config, provider string, roots []string) (Sc
 	kbs, ro, added := withTransversal(cfg, provider, kbs, ro, everyExclude)
 	kbs, ro, sub := withSubtree(cfg, kbs, ro, subtree)
 	return Scope{KBs: kbs, ReadOnlyKBs: ro, Transversal: added, Subtree: sub, Source: "roots", Dirs: dirs}, true
+}
+
+// ownNames is the sorted names of set.
+func ownNames(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for n := range set {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // withoutNames is list minus drop, in order.
@@ -375,6 +417,9 @@ func (s Scope) Describe() string {
 		set.KBs = nil
 	}
 	d := set.describeSet()
+	if s.Isolated && s.Err == nil {
+		d += "; isolated (no KB outside the set is named)"
+	}
 	if s.Err == nil && len(s.Transversal) > 0 {
 		d += "; + " + strings.Join(s.Transversal, ", ") + " read-only (transversal)"
 	}
