@@ -16,7 +16,7 @@ One transport: a `POST` of a JSON object to the entry's `url`, with these header
 | `Cartographer-Hook` | the point (`write_veto`, `audit_sink`, `secret_resolver`, `identity`) |
 | `Cartographer-Hook-Version` | the protocol version, an integer: `1` |
 | `Cartographer-Request-Id` | 32 hex characters, also in the body |
-| `Authorization` | `Bearer <the content of the entry's credential file>` |
+| `Authorization` | `Bearer <the content of the entry's credential file>` (trimmed; a regular file of at most 4096 bytes, not empty: anything else refuses the start, naming the hook) |
 
 Every request body carries `version`, `hook` (`<plugin>/<name>`), `request_id`, `time` (the server
 clock, UTC, RFC 3339) and, when the point concerns one KB, `kb`; the point adds its own fields.

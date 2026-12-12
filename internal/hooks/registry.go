@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -42,13 +42,14 @@ type entry struct {
 
 // Registry is the set of hooks of a server, built once at start.
 type Registry struct {
-	entries []*entry
-	byName  map[string]*entry
-	client  *Client
-	now     func() time.Time
-	logf    func(string, ...any)
-	dir     string
-	secrets secretCache // resolved values of the secret_resolver hooks
+	entries  []*entry
+	byName   map[string]*entry
+	client   *Client
+	now      func() time.Time
+	logf     func(string, ...any)
+	dir      string
+	degraded atomic.Pointer[[]string] // hooks whose last credential reload failed
+	secrets  secretCache              // resolved values of the secret_resolver hooks
 }
 
 // NewRegistry judges the entries, checks each against the approved plugins and
@@ -83,22 +84,80 @@ func NewRegistry(hs []Hook, o Options) (*Registry, error) {
 	return r, nil
 }
 
-// ReloadCredentials rereads every credential file; on any failure it keeps the
-// ones in use and returns the error (a missing file at start refuses the start).
+// CredentialMaxBytes is the size cap of a hook credential file.
+const CredentialMaxBytes = 4096
+
+// ReloadCredentials rereads every credential file, each hook on its own: a hook
+// whose file is valid takes the new credential at its next call, one whose file
+// is unreadable, not a regular file, over the cap or empty keeps the credential
+// in use. The error lists every failed hook by name and class (never a path's
+// content or a credential); at start (NewRegistry) any failure refuses the
+// start. The inner-whitespace rule of a token_file is not applied: a hook
+// credential is not a bearer token of this server. Safe on a nil registry.
 func (r *Registry) ReloadCredentials() error {
-	fresh := make([]string, len(r.entries))
-	for i, e := range r.entries {
-		b, err := os.ReadFile(filepath.Join(r.dir, e.Credential))
+	if r == nil {
+		return nil
+	}
+	var failed, names []string
+	for _, e := range r.entries {
+		b, err := ReadBoundedFile(filepath.Join(r.dir, e.Credential), CredentialMaxBytes)
+		class := ""
+		var v string
 		if err != nil {
-			return fmt.Errorf("hook %q: credential file %q is not readable: %v", e.Name, e.Credential, errors.Unwrap(err))
+			class = FileUnreadable
+			var fe *FileError
+			if errors.As(err, &fe) {
+				class = fe.Class
+			}
+		} else if v = strings.TrimSpace(string(b)); v == "" {
+			class = "empty"
 		}
-		fresh[i] = strings.TrimSpace(string(b))
-		if fresh[i] == "" {
-			return fmt.Errorf("hook %q: credential file %q is empty", e.Name, e.Credential)
+		if class != "" {
+			names = append(names, e.Name)
+			if class == "empty" {
+				failed = append(failed, fmt.Sprintf("hook %q: credential file %q is empty", e.Name, e.Credential))
+			} else {
+				failed = append(failed, fmt.Sprintf("hook %q: credential file %q is not readable: %s", e.Name, e.Credential, class))
+			}
+			continue
+		}
+		e.cred.Store(&v)
+	}
+	sort.Strings(names)
+	r.degraded.Store(&names)
+	if len(failed) > 0 {
+		return errors.New(strings.Join(failed, "; "))
+	}
+	return nil
+}
+
+// CredentialFiles lists the absolute paths of the hooks' credential files,
+// sorted and without repeats, for a reloader's digest. Nil for a nil registry.
+func (r *Registry) CredentialFiles() []string {
+	if r == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, e := range r.entries {
+		p := filepath.Join(r.dir, e.Credential)
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
 		}
 	}
-	for i, e := range r.entries {
-		e.cred.Store(&fresh[i])
+	sort.Strings(out)
+	return out
+}
+
+// DegradedCredentials names the hooks whose last ReloadCredentials failed (they
+// run on their previous credential), sorted; empty when healthy.
+func (r *Registry) DegradedCredentials() []string {
+	if r == nil {
+		return nil
+	}
+	if p := r.degraded.Load(); p != nil {
+		return append([]string(nil), *p...)
 	}
 	return nil
 }
