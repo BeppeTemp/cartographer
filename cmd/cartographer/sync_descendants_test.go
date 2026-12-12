@@ -5,8 +5,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"strings"
 	"sync"
 	"testing"
 
@@ -68,22 +66,6 @@ func (d *descendantsServer) cfg() *clientconfig.Config {
 	return &clientconfig.Config{ServerURL: d.httpSrv.URL + "/mcp"}
 }
 
-// captureStderr runs f and returns what it wrote to os.Stderr.
-func captureStderr(t *testing.T, f func()) string {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := os.Stderr
-	os.Stderr = w
-	defer func() { os.Stderr = old }()
-	f()
-	_ = w.Close()
-	out, _ := io.ReadAll(r)
-	return string(out)
-}
-
 // AC-kb-reach-15: the client records `descendants` per pulled KB, and an answer
 // without the field is "unknown", never "none"; an answer that names names it
 // does not trust is decoded as sent (validation is on use).
@@ -130,16 +112,11 @@ func TestPullRecordsDescendantsAsAnswered(t *testing.T) {
 }
 
 // AC-kb-reach-35: an older server refuses the argument with -32602 naming it;
-// the pull is retried without it and succeeds, the subtree is unknown and one
-// note is printed. Another argument named, or another error, is not retried.
+// the pull is retried without it and succeeds, the subtree is unknown and the refusal is
+// recorded (sync prints the one note, sync_subtree_test.go). Another argument named, or another error, is not retried.
 func TestPullRetriesWithoutDescendantsOnAnOlderServer(t *testing.T) {
 	old := newDescendantsServer(t, "descendants", nil)
-	var cs candidateSet
-	var failed []kbPullFailure
-	var err error
-	stderr := captureStderr(t, func() {
-		cs, failed, err = fetchCandidatesAsking(old.cfg(), []string{"team-kb"}, map[string]bool{"team-kb": true})
-	})
+	cs, failed, err := fetchCandidatesAsking(old.cfg(), []string{"team-kb"}, map[string]bool{"team-kb": true})
 	if err != nil || len(failed) > 0 {
 		t.Fatalf("the retry must succeed: %v %v", err, failed)
 	}
@@ -154,9 +131,6 @@ func TestPullRetriesWithoutDescendantsOnAnOlderServer(t *testing.T) {
 	}
 	if _, has := old.calls[1]["descendants"]; has {
 		t.Fatalf("the retry still sends descendants: %v", old.calls[1])
-	}
-	if strings.Count(stderr, "predates") != 1 {
-		t.Fatalf("one note expected, stderr = %q", stderr)
 	}
 
 	other := newDescendantsServer(t, "something_else", nil)

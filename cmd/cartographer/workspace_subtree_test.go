@@ -91,3 +91,12 @@ func TestSubtreeKBReachesNoProjection(t *testing.T) {
 		t.Errorf("list label = %q", got)
 	}
 }
+
+// A binding with both options prints a rebind that repeats both and the subtree.
+func TestBindCommandRepeatsNoLineageExcludeAndSubtree(t *testing.T) {
+	w := clientconfig.WorkspaceBinding{Path: "p", KBs: []string{"client-kb"}, NoLineage: true, Exclude: []string{"team-kb"}, Subtree: true}
+	cmd := bindCommand("codex", "p", w)
+	if !strings.HasSuffix(cmd, "--kb client-kb --no-lineage --exclude team-kb --subtree") {
+		t.Errorf("rebind = %q", cmd)
+	}
+}

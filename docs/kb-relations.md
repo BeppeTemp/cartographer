@@ -70,7 +70,7 @@ fetched, bound or added to a routed set because of it, and nothing descends alon
 `contains` is `search` with `subtree: true`, which walks the descendants (`kb.Descendants`, at most
 64 KBs) and, for a descendant the caller reads whole, expands the query with its glossary, as
 `lineage` does for an ancestor: docs/control-plane.md §Searching a lineage or a subtree); sync_pull's
-`relations` and the provisioning contract do not carry it. A KB contained by two parents is
+`relations` and the provisioning contract do not carry it: `sync_pull` answers the descendants in a separate `descendants` field, only when the call asks for it, and a workspace binding that opts in with `subtree` serves them read-only (sync.md §Workspace scope); `contains` still binds nothing. A KB contained by two parents is
 allowed, and a child cannot refuse being contained.
 
 `kb.ResolveContains` gives a caller the direct children, by the rules of an edge above:

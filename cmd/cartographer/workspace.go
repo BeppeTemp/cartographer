@@ -817,13 +817,17 @@ func bindCommand(provider, path string, w clientconfig.WorkspaceBinding) string 
 	cmd := "cartographer workspace bind " + provider + " " + path
 	own := w.OwnKBs()
 	if len(own) == 0 {
-		return cmd + " --no-kb"
+		cmd += " --no-kb"
+		if len(w.Exclude) > 0 {
+			cmd += " --exclude " + strings.Join(w.Exclude, ",")
+		}
+		return cmd
 	}
 	cmd += " --kb " + strings.Join(own, ",")
-	switch {
-	case w.NoLineage:
+	if w.NoLineage {
 		cmd += " --no-lineage"
-	case len(w.Exclude) > 0:
+	}
+	if len(w.Exclude) > 0 {
 		cmd += " --exclude " + strings.Join(w.Exclude, ",")
 	}
 	if w.Subtree {
@@ -1958,7 +1962,7 @@ func workspaceStatuses(cfg *clientconfig.Config, provider, clientBaseDir string)
 
 	out := make([]workspaceStatus, 0, len(bindings))
 	for _, w := range bindings {
-		st := workspaceStatus{Path: w.Path, KBs: w.KBs, State: "ok", Derived: w.Derived, Source: sourcesLabel(w), Bind: bindCommand(provider, w.Path, w), Lineage: w.Lineage}
+		st := workspaceStatus{Path: w.Path, KBs: w.KBs, State: "ok", Derived: w.Derived, Source: sourcesLabel(w), Bind: bindCommand(provider, w.Path, w), Lineage: w.Lineage, Subtree: subtreeStatus(cfg, w)}
 		if !w.NoLineage {
 			st.LineageUnresolved = storedUnresolved(cfg, w.OwnKBs())
 		}
@@ -2066,6 +2070,7 @@ func printWorkspaceLines(ws []workspaceStatus) {
 			fmt.Printf("    %s\n", w.Detail)
 		}
 		printLineageLines(w.Lineage, w.LineageUnresolved)
+		printSubtreeLines(w.Subtree)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
@@ -80,7 +81,11 @@ func deriveWorkspaceBindings(cfg *clientconfig.Config, targets []string, dir str
 	providers, candidates := derivationScope(cfg, targets)
 	var pre *prefetched
 	if len(candidates) > 0 {
-		cs, failed, err := fetchCandidatesPartial(cfg, candidates)
+		ask := map[string]bool{}
+		for seed := range subtreeSeedsOf(cfg) {
+			ask[seed] = true
+		}
+		cs, failed, err := fetchCandidatesAsking(cfg, candidates, ask)
 		if err != nil {
 			return nil, widening{}, nil, err
 		}
@@ -93,6 +98,19 @@ func deriveWorkspaceBindings(cfg *clientconfig.Config, targets []string, dir str
 	resolver := repoindex.NewResolver(cfg.Paths, cfg.ScanRoots(), repoindex.DefaultDepth)
 	next := computeDerived(cfg, targets, providers, pre, resolver)
 	notes := computeLineage(cfg, pre, &next, skipped)
+	subtreeNotes := computeSubtree(cfg, pre, &next)
+	for _, p := range subtreeIdle(cfg, targets) {
+		fmt.Fprintf(errw, "subtree of a binding of %s is filled only for providers that derive bindings (workspace scope or cli mode): %s does not, so it stays empty\n", escapeControl(p), escapeControl(p))
+	}
+	for _, kb := range subtreeNotes.Unavailable {
+		fmt.Fprintf(errw, "subtree of %s unavailable on the server: subtree left as it was\n", escapeControl(kb))
+	}
+	for _, kb := range subtreeNotes.Capped {
+		fmt.Fprintf(errw, "subtree of %s is cut at %d KBs: the farthest are not served\n", escapeControl(kb), clientconfig.MaxLineageClosure)
+	}
+	if subtreeNotes.Predates {
+		fmt.Fprintln(errw, "server predates --subtree: a binding with subtree serves its own KBs only until the server is upgraded")
+	}
 	for _, kb := range notes.Held {
 		fmt.Fprintf(errw, "held %s: the server could not mount it\n", escapeControl(kb))
 	}
@@ -329,6 +347,143 @@ type lineageNotes struct {
 	Unlisted    []string // seeds kept because the server's KB list is not known this run
 	Partial     []string // one line per lineage KB newly left out because the token reads it only in part
 	Predates    bool     // a seed answered with no relations: an older server
+}
+
+// subtreeSeedsOf is the own KBs of every explicit workspace binding that opted
+// into subtree, for a provider that derives bindings: the KBs whose pull asks
+// for descendants. A derived binding never has one.
+func subtreeSeedsOf(cfg *clientconfig.Config) map[string]bool {
+	seeds := map[string]bool{}
+	for p, list := range cfg.Workspaces {
+		if !cfg.DerivesBindings(p) {
+			continue
+		}
+		for _, w := range list {
+			if w.Subtree && !w.Derived {
+				for _, kb := range w.KBs {
+					seeds[kb] = true
+				}
+			}
+		}
+	}
+	return seeds
+}
+
+// subtreeIdle is the targeted providers with an explicit subtree binding that
+// do not derive bindings: nothing fills the stored subtree for them. `workspace
+// bind` puts a provider in workspace scope, so this is a scope changed after.
+func subtreeIdle(cfg *clientconfig.Config, targets []string) []string {
+	var out []string
+	for _, p := range targets {
+		if cfg.DerivesBindings(p) {
+			continue
+		}
+		for _, w := range cfg.Workspaces[p] {
+			if w.Subtree && !w.Derived {
+				out = append(out, p)
+				break
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// subtreeNotes is what computeSubtree leaves for sync to say, once each.
+type subtreeNotes struct {
+	Unavailable []string // seeds whose descendants the server could not read
+	Capped      []string // seeds whose list reached the cap
+	Predates    bool     // an older server: it refused the argument, or a seed with a stored entry answered no field
+}
+
+// computeSubtree stores in next the descendants of every subtree seed, from the
+// `descendants` of the pulls it holds. An absence is never read as none: a seed
+// not pulled this run or whose pull failed, one answered with no field (an
+// older server), one answered `descendants_unavailable` and an unknown KB list
+// each keep the stored entry; only an answered empty list removes it. What the
+// server sends is untrusted: a name must be valid, mounted (cfg.KnownKBs), not
+// the seed, not repeated, and the list is capped. An entry of a KB that is no
+// longer a seed goes. No subtree KB is pulled, held or announced as lineage.
+func computeSubtree(cfg *clientconfig.Config, pre *prefetched, next *clientconfig.DerivedState) (notes subtreeNotes) {
+	prev := cfg.Derived()
+	out := map[string][]string{}
+	seeds := subtreeSeedsOf(cfg)
+	if pre != nil && pre.cs.DescendantsRefused && len(seeds) > 0 {
+		notes.Predates = true
+	}
+	for seed := range seeds {
+		old, hasOld := prev.Subtree[seed]
+		keep := func() {
+			if hasOld {
+				out[seed] = old
+			}
+		}
+		if pre.unreadable(seed) {
+			// The token no longer reads the seed: nothing of it is served, so
+			// its stored descendants go (the bridge filters by KnownKBs anyway).
+			continue
+		}
+		if !pre.answeredFor(seed) || len(cfg.KnownKBs) == 0 {
+			keep()
+			continue
+		}
+		if pre.cs.DescendantsUnavailable[seed] {
+			if hasOld {
+				notes.Unavailable = append(notes.Unavailable, seed)
+			}
+			keep()
+			continue
+		}
+		d, ok := pre.cs.Descendants[seed]
+		if !ok {
+			if hasOld {
+				notes.Predates = true
+			}
+			keep()
+			continue
+		}
+		var names []string
+		capped := d.Truncated
+		for _, n := range d.Names {
+			if !clientconfig.ValidKBName(n) || n == seed || !slices.Contains(cfg.KnownKBs, n) || slices.Contains(names, n) {
+				continue
+			}
+			if len(names) == clientconfig.MaxLineageClosure {
+				capped = true
+				break
+			}
+			names = append(names, n)
+		}
+		if capped {
+			notes.Capped = append(notes.Capped, seed)
+		}
+		if len(names) > 0 {
+			out[seed] = names
+		}
+	}
+	sort.Strings(notes.Unavailable)
+	sort.Strings(notes.Capped)
+	next.Subtree = nil
+	if len(out) > 0 {
+		next.Subtree = out
+	}
+	return notes
+}
+
+// unreadable reports whether the pull of seed failed because the server
+// refuses it to this token (a denial, or a KB it does not mount for it), not
+// because the call broke: only then is its stored state no longer true.
+func (p *prefetched) unreadable(seed string) bool {
+	if p == nil {
+		return false
+	}
+	for _, f := range p.failed {
+		if f.KB == seed && f.Err != nil {
+			msg := f.Err.Error()
+			return strings.Contains(msg, "forbidden") || strings.Contains(msg, "unknown kb")
+		}
+	}
+	return false
 }
 
 // answeredFor reports whether seed was pulled by this run and answered (a KB

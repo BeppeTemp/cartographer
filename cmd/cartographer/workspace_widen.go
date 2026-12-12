@@ -132,6 +132,11 @@ func bindingSnapshot(cfg *clientconfig.Config, targets []string) map[clientconfi
 			for kb, seeds := range w.Lineage {
 				out[clientconfig.DerivedChangeItem{KB: kb, Path: w.Path, Via: clientconfig.LastChangeViaLineage, From: slices.Min(seeds)}] = true
 			}
+			for _, kb := range w.SubtreeKBs {
+				if seeds := cfg.SubtreeSeeds(w, kb); len(seeds) > 0 {
+					out[clientconfig.DerivedChangeItem{KB: kb, Path: w.Path, Via: clientconfig.LastChangeViaSubtree, From: slices.Min(seeds)}] = true
+				}
+			}
 		}
 		own, _ := cfg.BoundOwnKBs(p)
 		for _, kb := range cfg.ProviderLineage(p) {
@@ -177,6 +182,9 @@ func printWidenedBindings(out io.Writer, w widening, dryRun bool) {
 		if it.From != "" && no == "" {
 			from = " (from " + escapeControl(it.From) + ")"
 		}
+		if it.Via == clientconfig.LastChangeViaSubtree {
+			return fmt.Sprintf("%sread-only by subtree: %s%s in %s", no, kb, from, escapeControl(it.Path))
+		}
 		if it.Provider != "" {
 			return fmt.Sprintf("%s: %s %sbound by lineage%s", escapeControl(it.Provider), kb, no, from)
 		}
@@ -192,7 +200,7 @@ func printWidenedBindings(out io.Writer, w widening, dryRun bool) {
 }
 
 // syncWidening is what one sync added to what is bound, by stage.
-type syncWidening struct{ Mounted, Derived, Lineage int }
+type syncWidening struct{ Mounted, Derived, Lineage, Subtree int }
 
 // printSyncWidening is the closing line: nothing when no count is set.
 func printSyncWidening(out io.Writer, s syncWidening, dryRun bool) {
@@ -200,7 +208,7 @@ func printSyncWidening(out io.Writer, s syncWidening, dryRun bool) {
 	for _, c := range []struct {
 		n    int
 		what string
-	}{{s.Mounted, "KB(s) mounted"}, {s.Derived, "repository(ies) bound by paths.yaml"}, {s.Lineage, "KB(s) brought by lineage"}} {
+	}{{s.Mounted, "KB(s) mounted"}, {s.Derived, "repository(ies) bound by paths.yaml"}, {s.Lineage, "KB(s) brought by lineage"}, {s.Subtree, "KB(s) served read-only by subtree"}} {
 		if c.n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", c.n, c.what))
 		}

@@ -2,9 +2,12 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
@@ -113,5 +116,42 @@ func TestSyncPullDescendantsUnavailable(t *testing.T) {
 	}
 	if _, ok := out["artifacts"]; !ok {
 		t.Fatal("the artifacts must still be delivered")
+	}
+}
+
+// A caller who reads the seed only in part is refused the pull whole
+// (needs_whole_kb), so no partial-grant parent ever answers descendants; the
+// walk behind it (descendantsWalk) groups nothing for such a caller too.
+func TestSyncPullDescendantsPartialSeedAnswersNone(t *testing.T) {
+	f := subtreeRig(t)
+	ctx := principal(oneMap("kb-a"), rd("kb-b"), rd("kb-c"))
+	text, isErr := callJSON(t, f.srv["kb-a"], ctx, "sync_pull", `{"descendants": true}`)
+	if !isErr || !strings.Contains(text, "needs_whole_kb") || strings.Contains(text, "descendants") && strings.Contains(text, "names") {
+		t.Fatalf("a partial seed must be refused whole: err=%v %s", isErr, text)
+	}
+}
+
+// The list is cut at kb.DescendantsCap and says so; a list of exactly the cap
+// also says truncated (the farthest may have been left out), one less does not.
+func TestSyncPullDescendantsCap(t *testing.T) {
+	for _, tc := range []struct {
+		n         int
+		truncated bool
+	}{{kb.DescendantsCap - 1, false}, {kb.DescendantsCap, true}, {kb.DescendantsCap + 5, true}} {
+		names := []string{"kb-top"}
+		var kids []string
+		for i := 0; i < tc.n; i++ {
+			kids = append(kids, fmt.Sprintf("kb-%03d", i))
+		}
+		names = append(names, kids...)
+		f := newTreeFixture(t, names, map[string][]string{"kb-top": kids}, nil)
+		d := descendantsOf(t, pullDescendants(t, f, lineageAdmin(), "kb-top", `{"descendants": true}`))
+		want := tc.n
+		if want > kb.DescendantsCap {
+			want = kb.DescendantsCap
+		}
+		if len(d.Names) != want || d.Truncated != tc.truncated {
+			t.Errorf("%d children: got %d names, truncated=%v; want %d, %v", tc.n, len(d.Names), d.Truncated, want, tc.truncated)
+		}
 	}
 }
