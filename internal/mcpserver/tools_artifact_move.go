@@ -491,6 +491,10 @@ func planArtifactMove(src, dst *kb.KB, paths []string) (*artifactMovePlan, *Tool
 			if err := validateArtifactContent(fi, rel, data); err != nil {
 				return refuse("%s does not validate and would not in %s either: %v", rel, dstName, err)
 			}
+			// The file is new in the target: the write gate's shell rule applies.
+			if err := refuseNewShellDescriptor(fi, data, nil, false); err != nil {
+				return refuse("%s: %v", rel, err)
+			}
 		}
 		plan.units = append(plan.units, u)
 	}

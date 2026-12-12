@@ -407,3 +407,26 @@ func TestApprovalPreviewListsKeychainReferences(t *testing.T) {
 		t.Errorf("approvalSecretTargets = %v, %v; want none", got, err)
 	}
 }
+
+// AC-secrets-run-6 (preview half): a descriptor that starts a shell with a
+// command string shows a `shell:` line; one that does not, none.
+func TestApprovalPreviewShowsAShellCommand(t *testing.T) {
+	preview := func(desc string) string {
+		a := contract.Artifact{Kind: "mcp", Name: "svc", Source: "kb:kb-a", ContentHash: "abcdef0123456789", Files: []contract.ArtifactFile{{Path: "svc.json", Content: []byte(desc)}}}
+		var b strings.Builder
+		if err := printApprovalPreview(&b, a, nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	got := preview(`{"type":"stdio","command":"/bin/bash","args":["-lc","srv | tee log"]}`)
+	if !strings.Contains(got, "shell: bash -lc (a command string is run by a shell)") {
+		t.Errorf("no shell line:\n%s", got)
+	}
+	if strings.Index(got, "target:") > strings.Index(got, "shell:") {
+		t.Errorf("shell line before the target line:\n%s", got)
+	}
+	if got := preview(`{"type":"stdio","command":"srv","args":["-c","x"]}`); strings.Contains(got, "shell:") {
+		t.Errorf("shell line for a plain descriptor:\n%s", got)
+	}
+}

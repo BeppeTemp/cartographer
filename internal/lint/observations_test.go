@@ -58,6 +58,11 @@ var obsFixtures = map[string]func(t *testing.T) (*kb.KB, string){
 		writeFile(t, k.Root, "skills/plan/SKILL.md", "---\nname: plan\ndescription: Plans\nrequires: [agent:ghost]\n---\n# Plan\n")
 		return k, "skills/plan/SKILL.md"
 	},
+	"mcp_shell_command": func(t *testing.T) (*kb.KB, string) {
+		k := tempKB(t)
+		writeFile(t, k.Root, "mcp/piped.json", `{"type":"stdio","command":"bash","args":["-c","srv | tee log"]}`)
+		return k, "mcp/piped.json"
+	},
 	"requires_undeclared": func(t *testing.T) (*kb.KB, string) {
 		k := tempKB(t)
 		writeFile(t, k.Root, "agents/auditor.md", "---\nname: auditor\ndescription: Audits\n---\nAudit.\n")
@@ -132,6 +137,10 @@ var obsClosers = map[string]func(t *testing.T, k *kb.KB){
 	},
 	"requires_unresolved": func(t *testing.T, k *kb.KB) {
 		writeFile(t, k.Root, "agents/ghost.md", "---\nname: ghost\ndescription: G\n---\nBoo.\n")
+	},
+	// AC-secrets-run-6: the descriptor names the program and its arguments apart.
+	"mcp_shell_command": func(t *testing.T, k *kb.KB) {
+		writeFile(t, k.Root, "mcp/piped.json", `{"type":"stdio","command":"srv","args":["--log","log"]}`)
 	},
 	// The skill lists the agent it names.
 	"requires_undeclared": func(t *testing.T, k *kb.KB) {

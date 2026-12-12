@@ -1796,6 +1796,8 @@ every non-printable character escaped (`\n`, `\x1b`, `\u202e`), so a name cannot
 
 `approve mcp` for a descriptor that cites `${secret:}` references asks the server where each one points (`secret_resolve` with `targets: true`, no value), prints `secret_target: <concept>#NAME -> <target>` for the person to check, and records a hash of them with the approval: it needs a reachable server and a token that allows `secret_resolve`, and is refused without them. A later start whose targets differ is refused until the descriptor is approved again.
 
+`approve mcp` prints a `shell: <interpreter> <flag> (a command string is run by a shell)` line, right after `target:`, for a stdio descriptor whose command is a shell interpreter with a command-string flag (`bash -c "..."`, `cmd /c`, `pwsh -Command`; `docs/sync.md` §MCP servers): approving it lets that string run, so read it in the descriptor first. A descriptor without one prints no such line.
+
 For an MCP descriptor that was approved before, the preview also prints a diff of the changed lines against the approved text (`unchanged since approved on <date>` when the hash and the secret targets are the same; when the descriptor is unchanged but that approval recorded no secret targets, it says so and that approving binds them; when only the target of a `${secret:}` reference moved, it says the descriptor is unchanged but the secret targets changed, as the approval binds them). Every form of `approve` and `approve revoke` takes `--sync`: it runs `cartographer sync` after a successful write and exits with its code; a declined or failed approval never syncs.
 
 **Migration to the approval hash (D2772).** An approval recorded before the approval hash existed

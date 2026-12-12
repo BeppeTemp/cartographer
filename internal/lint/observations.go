@@ -114,6 +114,12 @@ var observations = []ObservationSpec{
 		Closes: "the top-level tools names no other client's tools, or the agent lists its native names in providers.<client>",
 		Advice: "write the Claude Code name in tools, or move the other client's list to providers.<client> copied verbatim; leave it when the agent is not meant for Claude Code",
 	},
+	{
+		Name: "mcp_shell_command", Category: CategoryArtifacts,
+		Why:    "an existing descriptor may need a pipeline or a redirection that only a shell gives it",
+		Closes: "command and args no longer name a shell interpreter with a command-string flag",
+		Advice: "give the program and its arguments separately (command + args); keep the shell only after reading the approval line `shell:` and the string it runs",
+	},
 }
 
 var observationIndex = func() map[string]ObservationSpec {
@@ -220,6 +226,7 @@ func observationFindings(k *kb.KB, concepts []*reviewConcept, contracts map[stri
 	found = append(found, requiresObservations(k, skills)...)
 	found = append(found, skillReadsServerConfig(k, skills)...)
 	found = append(found, agentToolsObservations(k)...)
+	found = append(found, mcpShellObservations(k)...)
 	mentionFiles := make([]MentionFile, 0, len(concepts))
 	for _, c := range concepts {
 		if c.content != "" {
