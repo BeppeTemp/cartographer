@@ -72,9 +72,9 @@ components:
 - A tree folder or file of a registered family whose side does not declare that family is a problem
   (`skills/: declare sdk.artifacts under components.client`). Under schema 2 a top-level entry no family claims is stored, digested and reported in `Plugin.Unknown` (`entry <name>`), never loaded; under schema 1 it stays the error it was.
 - Families (`core.Families`): client `artifacts` (`skills/`, `agents/`, `hooks/`), `providers` (`providers/`), `scripts`
-  (`plugin.star`, `lib/`); server `presets` (`presets/`), `roles` (`roles/`) and `scripts` (`server.star`); surveyor `recipes` (`recipes/`, and the root file `surveyor.star`, stored with the family; the Surveyor runs the Starlark recipes it registers) and `connectors` (`connectors/`); atlas `views` (`views/`), `apps` (`apps/`) and `branding` (`branding/`). A name belongs to one family only. The client
-  families load on the client; the server families `roles/`, `presets/` and `server.star` are loaded by `internal/pluginserver` (the server side of the plugin package, which may reach the data plane to
-  judge what it reads; `internal/plugin` is client-only and `internal/pluginserver` imports `internal/plugin/core`); `roles/` and `presets/` are data only, `server.star` is a script (`plugins-server-scripts.md`); the atlas families `views/` and `apps/` are loaded by `internal/atlasext` (below) and `branding/` by `internal/pluginserver`, all data only; the Surveyor families `recipes/` and `connectors/` are loaded by `internal/surveyor` (below).
+  (`plugin.star`, `lib/`); server `personal_data` (`personal_data/`), `presets` (`presets/`), `roles` (`roles/`) and `scripts` (`server.star`); surveyor `recipes` (`recipes/`, and the root file `surveyor.star`, stored with the family; the Surveyor runs the Starlark recipes it registers) and `connectors` (`connectors/`); atlas `views` (`views/`), `apps` (`apps/`) and `branding` (`branding/`). A name belongs to one family only. The client
+  families load on the client; the server families `roles/`, `presets/`, `personal_data/` and `server.star` are loaded by `internal/pluginserver` (the server side of the plugin package, which may reach the data plane to
+  judge what it reads; `internal/plugin` is client-only and `internal/pluginserver` imports `internal/plugin/core`); `roles/`, `presets/` and `personal_data/` are data only, `server.star` is a script (`plugins-server-scripts.md`); the atlas families `views/` and `apps/` are loaded by `internal/atlasext` (below) and `branding/` by `internal/pluginserver`, all data only; the Surveyor families `recipes/` and `connectors/` are loaded by `internal/surveyor` (below).
 - Permissions per side: the client may ask for everything schema 1 allows; the Surveyor for `net` and `env` (`kb` and `files` are
   `components.surveyor.permissions.<key>: not allowed on the surveyor side`); the Atlas for nothing; the server for nothing unless it declares the `scripts` family, then `kb`, `net`, `env`, `net_private` and `operator_hosts` (`plugins-server-scripts.md` §Permissions of the server side).
   `Manifest.Permissions` is always the client side's.
@@ -97,6 +97,7 @@ has no row here):
 | client | `scripts` | 1 | 0.28.0 | `plugin.star` and `lib/`: commands, MCP tools and event handlers |
 | surveyor | `connectors` | 1 | 0.29.0 | `connectors/`: connectors a Surveyor runs |
 | surveyor | `recipes` | 1 | 0.29.0 | `recipes/` and `surveyor.star`: exec and Starlark recipes |
+| server | `personal_data` | 1 | 0.33.0 | `personal_data/<name>.yaml`: an extra kind for the `personal_data` lint check (an RE2 pattern) |
 | server | `presets` | 1 | 0.29.0 | `presets/<name>/preset.yaml` and its templates: a map or journal contract |
 | server | `presets` | 2 | 0.30.0 | `presets/<name>/dashboards/<name>.yaml`, at most 32 per preset |
 | server | `roles` | 1 | 0.29.0 | `roles/<name>.yaml`: a role an `auth.roles` entry takes with `from:` |
@@ -163,6 +164,7 @@ points; empty loads every side. Only a client point's contributions become artif
 | `hooks` | `hooks/<name>/hook.json` plus the files it runs | `ValidateHookJSON` and `ValidateHookRequires`; unlike in a KB, a failure is an error, not a warning. The install preview shows the hook's command, event and `requires`, and lists every file with the executable bit (in a hook, every file but `hook.json`, as Compass materializes it, so the artifact hash equals the one sync computes). `cartographer-bootstrap` and `cartographer-write-findings` are refused. |
 | `providers` | `providers/<id>.yaml` | `core.ParseProvider`; registers an agent client, installs no artifact (see Providers below) |
 | `roles` (server) | `roles/<name>.yaml`: `description` (one line) and `rules` (at least one: `access` `r`\|`rw`, optional `maps`, `journals`, `types`, `artifacts`, `secrets`; **no `kb`**, a plugin does not know the deployment's KBs) | the `auth.roles` grammar (`config.ValidateAuthRoles`), so a role that loads expands into rules the server accepts; an unknown key, a YAML alias, a second YAML document, an executable file or any other file is a problem |
+| `personal_data` (server) | `personal_data/<name>.yaml`: `kind` (one line of at most 60 characters, not a built-in kind, no `\|` or `/`), `description` (one line), `pattern` (an RE2 expression of at most 300 characters, valid, with no named group, that does not match the empty string) and optional `flags: [ignore_case]`; at most 32 per plugin | `regexp.Compile` and the limits above, in `internal/pluginserver`; an executable file or an unknown key is a problem |
 | `presets` (server) | `presets/<name>/preset.yaml` (`description`, `kind` `map`\|`journal`, `title` and the contract keys `map_create` takes: `concept_types`, `required_fields`, `field_values`, `forbidden_fields`, `templates`, `default_template`) `presets/<name>/templates/<slug>.md` and `presets/<name>/dashboards/<name>.yaml` (at most 32 per preset); `preset.yaml` needs only `description` when the preset has dashboards and no map | the contract as `map_create` judges it and each template as `artifact_write` does (`mcpserver.CheckPreset`, `ValidateTemplate`); every `templates` slug and `default_template` names a template of the same preset; each dashboard by `kb.ValidateDashboard`, shape only (the fields and concept ids a widget names are not checked: a preset exists before the KB it lands in); a YAML alias or a second YAML document in `preset.yaml` is refused; a preset needs a map contract, dashboards or both, and templates need a map contract. The `presets` family is at sdk level 2 (a plugin with `dashboards/` declares `presets: 2`; an older server marks the server side unsupported); `plugin vendor` lists each dashboard with its title and widget counts |
 | `branding` (atlas) | `branding/branding.yaml` (at most 4 KiB; `company` one line of at most 60 characters with none of `<>&"'\`, `logo.light` and optional `logo.dark`; `logo` required; no other key, and `accent` and `favicon` are refused: `accent: removed; the branding carries logos and a company name only`) and the images it names, flat in `branding/` and nothing else (names `[a-z0-9][a-z0-9._-]*.svg\|png`, at most 256 KiB each and 1 MiB in all, no execute bit) | the bytes, not the extension: a PNG signature, an SVG that parses as XML and holds no `DOCTYPE`/entity, `script`, `foreignObject`, `iframe`, `object`, `embed`, `set`, `animate*`, an element of the XHTML namespace, `on*` attribute, `href` outside a `#fragment`, or `@import`/`url()` outside the file; CSS is judged as the browser reads it (the text of a `<style>` element is one stylesheet) and refuses any backslash, `image-set(`, `src(`, `cross-fade(`, and a comment, instruction or child element inside `<style>` |
 | `mcp` | planned | refused today: `mcp/` is not a contribution point in this version |
@@ -289,29 +291,9 @@ refuses the start with the plugin named; it is never loaded with a warning. A pi
 components load only their own side, with `core.Options{RunningVersion, CheckScripts: star.Check}`; no client
 approval is consulted and nothing is written into the store. Why: `D1936`. The server entry's five server-script keys (`kbs` and the widening keys) are in `docs/deployment.md` §Configuration: flags, env, YAML.
 
-### Server data: roles and presets
+### Server data: roles, presets and personal-data patterns
 
-A server plugin contributes data and, with the scripts family, one script ([plugins-server-scripts](plugins-server-scripts.md)), only what a pinned digest approved. Two data families, because a KB's
-behaviour is carried by the KB and must not differ per server (D746, D906):
-
-- **Roles** are used by Meridian's own authorization. A role of a plugin is a template: the operator's `auth.roles`
-  entry takes it with `from: <plugin>/<role>` and `kbs: [...]` (the KBs it applies to) instead of `rules`; at start
-  `config.ExpandPluginRoles` writes one copy of each rule per KB, and the same `ValidateAuthRoles` that judges a role
-  the operator wrote judges the result. Tokens name the operator's role, never the plugin's, and a token gets the role
-  only if the operator's config names it: a plugin cannot widen a principal, cannot shadow a role of the operator's
-  (a duplicate name is refused) and cannot deny (the grammar has no deny rule). An unknown plugin, an unpinned one or
-  a plugin without that role is a start error, as is a plugin whose role fails the rule grammar. The preview lists
-  each role with its rule count and widest access, and says when `artifacts: rw` is reachable. A reload of the auth
-  section re-applies the plugins loaded at start.
-- **Presets** are handed to an authorised writer by `preset_list` (advanced, read-only: `docs/control-plane.md`),
-  who applies them with `artifact_write` for each template and `map_create`, under the caller's own scopes. The tool
-  returns no KB data and the same result for every principal. A preset's dashboards (`presets/<name>/dashboards/<name>.yaml`,
-  judged by shape only: a field or id a widget names is not checked, the KB does not exist yet) come back as ready `ops`:
-  the writer sends them as they are to `dashboard_patch {name, if_match: "", ops}`, which creates the dashboard and refuses an
-  existing name (applying a preset never overwrites a dashboard the owner edited). The KB then keeps the dashboard as an
-  ordinary versioned file; nothing is served live from the plugin. A preset made of dashboards only has no map to create.
-
-The start log says `roles N, presets M` per plugin. The preview of a server side (`plugin vendor` prints it) lists both, and the dashboards each preset carries.
+The server side's data families (roles, presets and personal-data patterns) are described in [plugins-server-data](plugins-server-data.md).
 
 ### Surveyor side: recipes and connectors
 

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/BeppeTemp/cartographer/internal/personaldata"
 )
@@ -28,6 +29,29 @@ const PersonalDataDetailMark = " | "
 func PersonalDataHead(message string) string {
 	head, _, _ := strings.Cut(message, PersonalDataDetailMark)
 	return head
+}
+
+// extraPersonalData are the kinds a server installed at start from its pinned
+// plugins (SetExtraPersonalData). Nil in a lint run without the server's
+// config (`cartographer lint`): a plugin pin is the server's.
+var extraPersonalData atomic.Pointer[[]personaldata.Extra]
+
+// SetExtraPersonalData installs the extra kinds of the personal_data check,
+// replacing any earlier set; nil removes them. The server calls it once at
+// start, before a KB is mounted.
+func SetExtraPersonalData(extra []personaldata.Extra) {
+	if len(extra) == 0 {
+		extraPersonalData.Store(nil)
+		return
+	}
+	extraPersonalData.Store(&extra)
+}
+
+func installedPersonalData() []personaldata.Extra {
+	if p := extraPersonalData.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 const personalDataAdvice = "; remove it, replace it with a placeholder, or keep it elsewhere than a concept"
@@ -61,11 +85,12 @@ func personalDataFindings(in conceptInput) []Finding {
 			g.lines = append(g.lines, line)
 		}
 	}
-	for _, m := range personaldata.Find(in.Body) {
+	extras := installedPersonalData()
+	for _, m := range personaldata.Find(in.Body, extras...) {
 		add(m.Kind, "body", m.Line, true)
 	}
 	rawKeys := rawLineKeys(in.FrontmatterRaw)
-	for _, m := range personaldata.FindRaw(in.FrontmatterRaw) {
+	for _, m := range personaldata.FindRaw(in.FrontmatterRaw, extras...) {
 		where := "frontmatter line " + strconv.Itoa(m.Line)
 		if k := rawKeys[m.Line-1]; safeFieldKeyRE.MatchString(k) {
 			where = fmt.Sprintf("frontmatter field %q", k)

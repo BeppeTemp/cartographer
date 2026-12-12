@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/config"
 	"github.com/BeppeTemp/cartographer/internal/kb"
+	"github.com/BeppeTemp/cartographer/internal/kbtest"
+	"github.com/BeppeTemp/cartographer/internal/lint"
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"github.com/BeppeTemp/cartographer/internal/pluginserver"
@@ -275,5 +278,44 @@ func TestAtlasLoadsABrandingOnlyPlugin(t *testing.T) {
 	cfg.Plugins["acme-brand"] = config.PluginPin{Digest: strings.Repeat("a", 64), Enabled: true, Line: 4}
 	if _, _, err := loadPinnedPlugins(cfg); err == nil || !strings.Contains(err.Error(), "acme-brand") {
 		t.Errorf("wrong digest: %v", err)
+	}
+}
+
+// AC-pii-net-12: a pinned plugin's personal_data pattern is installed at start
+// into the lint, as <plugin>/<kind>, and a page that holds a match gets the
+// finding without the text.
+func TestPinnedPluginPersonalDataReachesTheLint(t *testing.T) {
+	old := version
+	version = "0.29.0"
+	t.Cleanup(func() { version = old; lint.SetExtraPersonalData(nil) })
+	tree := serverTree("personal_data/badge.yaml", "kind: Badge number\ndescription: The staff badge number.\npattern: 'BDG-[0-9]{6}'\n")
+	tree[0].Content = []byte(strings.Replace(string(tree[0].Content), "sdk: {roles: 1, presets: 1}", "sdk: {personal_data: 1}", 1))
+	root, digest := vendorTree(t, tree)
+	cfg := &config.Config{PluginsDir: root, Plugins: map[string]config.PluginPin{"team-data": {Digest: digest, Enabled: true}}}
+	plugins, _, err := loadPinnedPlugins(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := installPersonalData(plugins); err != nil {
+		t.Fatal(err)
+	}
+	const sample = "BDG-" + "123456"
+	k := kbtest.New(t)
+	page := "---\ntype: Note\ntitle: P\n---\n# P\n\nbadge " + sample + "\n"
+	var got []lint.Finding
+	for _, f := range lint.CheckConcept(k, "arch/p", page) {
+		if f.Check == "personal_data" {
+			got = append(got, f)
+		}
+	}
+	if len(got) != 1 || !strings.Contains(got[0].Message, "personal data: team-data/Badge number in body") || strings.Contains(got[0].Message, "123456") {
+		t.Fatalf("findings = %+v", got)
+	}
+	var line strings.Builder
+	log.SetOutput(&line)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	logServerPlugins(plugins, nil)
+	if !strings.Contains(line.String(), "personal data 1") {
+		t.Errorf("start log = %q", line.String())
 	}
 }

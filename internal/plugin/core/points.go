@@ -53,6 +53,9 @@ type Contribution struct {
 	// nil for every other kind.
 	Role   *Role
 	Preset *Preset
+	// PersonalData is a personal_data/<name>.yaml pattern (server.go); nil for
+	// every other kind.
+	PersonalData *PersonalDataPattern
 	// View and App are the data the atlas side contributes (atlas.go); nil for
 	// every other kind.
 	View *View
@@ -87,7 +90,7 @@ type Point struct {
 }
 
 var (
-	dirRe  = regexp.MustCompile(`^[a-z][a-z0-9]{1,20}$`)
+	dirRe  = regexp.MustCompile(`^[a-z][a-z0-9_]{1,20}$`)
 	points = map[string]Point{}
 )
 

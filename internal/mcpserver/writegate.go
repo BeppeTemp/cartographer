@@ -108,9 +108,12 @@ func gateIdentity(path, check, message string) gateKey {
 }
 
 // gateCount is the multiplicity of a finding for the gate: its Count for a
-// counted check (open_marker; personal_data, keyed on kind and location, so a value added to a page that already had one is counted; escaped_newlines, whose message is constant so
-// that removing some hits from a page that already had the finding is not a new
-// one), 1 otherwise.
+// counted check, 1 otherwise.
+//   - open_marker: the markers found.
+//   - personal_data: the values of one kind and location, so a value added to a
+//     page that already had one is counted.
+//   - escaped_newlines: the hits; its message is constant, so removing some
+//     hits from a page that already had the finding is not a new one.
 func gateCount(f lint.Finding) int {
 	if (f.Check == "open_marker" || f.Check == "escaped_newlines" || f.Check == "personal_data") && f.Count > 0 {
 		return f.Count

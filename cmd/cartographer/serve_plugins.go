@@ -12,9 +12,10 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/branding"
 	"github.com/BeppeTemp/cartographer/internal/config"
 	"github.com/BeppeTemp/cartographer/internal/kb"
+	"github.com/BeppeTemp/cartographer/internal/lint"
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
-	"github.com/BeppeTemp/cartographer/internal/pluginserver" // also registers the roles/ and presets/ families
+	"github.com/BeppeTemp/cartographer/internal/pluginserver" // also registers the roles/, presets/ and personal_data/ families
 )
 
 // serverPresets are the presets of the pinned plugins, set once at start before
@@ -64,6 +65,19 @@ func presetEntries(plugins []*core.Plugin) []mcpserver.PresetEntry {
 		}
 	}
 	return out
+}
+
+// installPersonalData hands the personal_data patterns of the pinned plugins to
+// the lint, once at start before any KB is mounted. A pin is the server's, so
+// they apply to every KB of this server and not to `cartographer lint` run
+// without the server config.
+func installPersonalData(plugins []*core.Plugin) error {
+	extras, err := pluginserver.Extras(plugins)
+	if err != nil {
+		return err
+	}
+	lint.SetExtraPersonalData(extras)
+	return nil
 }
 
 // atlasPlugins are the pinned plugins that have an atlas side, set once at
@@ -203,6 +217,9 @@ func logServerPlugins(plugins []*core.Plugin, tools []servedPluginTool) {
 			d = d[:12]
 		}
 		line := fmt.Sprintf("plugin %s %s %s: roles %d, presets %d", p.Manifest.Name, p.Manifest.Version, d, roles, presets)
+		if n := len(p.Contributions["personal_data"]); n > 0 {
+			line += fmt.Sprintf(", personal data %d", n)
+		}
 		n, kbs := 0, []string(nil)
 		for _, t := range tools {
 			if t.tool.Plugin == p.Manifest.Name {

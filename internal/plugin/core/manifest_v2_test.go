@@ -238,7 +238,7 @@ func TestReadTreeUnknownEntryStaysFatalUnderSchema1(t *testing.T) {
 }
 
 func TestReadTreeSchema2FileNamedLikeAFamilyFolder(t *testing.T) {
-	for _, name := range []string{"skills", "agents", "hooks", "providers", "presets", "roles"} {
+	for _, name := range []string{"skills", "agents", "hooks", "providers", "presets", "roles", "personal_data"} {
 		_, probs := ReadTree(schema2Tree(validV2, TreeFile{Path: name, Content: []byte("x")}), v2Opts)
 		if len(probs) != 1 || !strings.HasPrefix(probs[0], `"`+name+`": a file where the `+name+`/ folder`) {
 			t.Errorf("%s: got %v", name, probs)

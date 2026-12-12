@@ -2,10 +2,13 @@ package lint
 
 import (
 	"encoding/json"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/okf"
+	"github.com/BeppeTemp/cartographer/internal/personaldata"
 )
 
 // Synthetic samples: a documentation IBAN, a made-up address on a made-up
@@ -136,5 +139,56 @@ func TestPersonalData_NeverEchoed(t *testing.T) {
 		if !strings.Contains(f.Message, "frontmatter line") {
 			t.Errorf("address key not reported by line: %q", f.Message)
 		}
+	}
+}
+
+// Extra kinds installed by the server (a plugin's patterns) are findings of the
+// same check, reported without the value, and obey the KB's mode. Not
+// parallel: the installed set is process-wide.
+func TestPersonalData_InstalledExtraKinds(t *testing.T) {
+	const sample = "BDG-" + "123456"
+	SetExtraPersonalData([]personaldata.Extra{{Kind: "team-data/Badge number", Re: regexp.MustCompile(`BDG-[0-9]{6}`)}})
+	t.Cleanup(func() { SetExtraPersonalData(nil) })
+
+	fs := personalFindings(t, pdPage("badge: "+sample+"\n", "see "+sample+" and "+sample))
+	if len(fs) != 2 {
+		t.Fatalf("findings = %+v", fs)
+	}
+	heads := []string{PersonalDataHead(fs[0].Message), PersonalDataHead(fs[1].Message)}
+	if !(slices.Contains(heads, "personal data: team-data/Badge number in body") && slices.Contains(heads, `personal data: team-data/Badge number in frontmatter field "badge"`)) {
+		t.Errorf("heads = %q", heads)
+	}
+	b, _ := json.Marshal(fs)
+	if strings.Contains(string(b), "123456") || strings.Contains(string(b), sample) {
+		t.Errorf("a finding holds the value: %s", b)
+	}
+
+	k := tempKB(t)
+	writeFile(t, k.Root, "settings.yaml", "personal_data: off\n")
+	if got := findingsOf(CheckConcept(k, okf.ConceptID("arch/p"), pdPage("", "see "+sample)), "personal_data"); len(got) != 0 {
+		t.Errorf("off still reports an extra kind: %+v", got)
+	}
+	SetExtraPersonalData(nil)
+	if got := personalFindings(t, pdPage("", "see "+sample)); len(got) != 0 {
+		t.Errorf("a removed extra still matches: %+v", got)
+	}
+}
+
+// A value under a frontmatter key that is not a plain name is located by line,
+// so a line added above it changes the location: the write gate, in block mode,
+// reads that as a new finding (docs/lint.md). Pinned so a change to the rule is
+// deliberate.
+func TestPersonalData_UnsafeKeyLocationMovesWithTheLine(t *testing.T) {
+	t.Parallel()
+	before := personalFindings(t, pdPage("Mixed-Key: "+pdEmail+"\n", "clean"))
+	after := personalFindings(t, pdPage("note: x\nMixed-Key: "+pdEmail+"\n", "clean"))
+	if len(before) != 1 || len(after) != 1 || PersonalDataHead(before[0].Message) == PersonalDataHead(after[0].Message) {
+		t.Fatalf("findings %+v / %+v: a line added above must move the location", before, after)
+	}
+	// A plain key keeps its location whatever lies above.
+	a := personalFindings(t, pdPage("contact: "+pdEmail+"\n", "clean"))
+	b := personalFindings(t, pdPage("note: x\ncontact: "+pdEmail+"\n", "clean"))
+	if PersonalDataHead(a[0].Message) != PersonalDataHead(b[0].Message) {
+		t.Errorf("plain key moved: %q / %q", a[0].Message, b[0].Message)
 	}
 }

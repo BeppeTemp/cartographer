@@ -97,3 +97,5 @@
 {"q": "are the permissions and settings of the callee the caller's or its own?", "want": ["using-cartographer/plugins-exports/what-the-callee-runs-with"]}
 {"q": "which pin does a server callee run with, and on which KB?", "want": ["using-cartographer/plugins-exports/on-the-server"]}
 {"q": "which call never reads kb_status for a core tool?", "want": ["using-cartographer/plugins-exports/server-plugins-tools-server-depends"]}
+{"q": "how do the dashboards of a preset come back as ready ops for dashboard_patch?", "want": ["using-cartographer/plugins-server-data/roles-presets-and-personal-data-patterns"]}
+{"q": "loader bounds the rest of a personal-data pattern: RE2, 300 characters, no named group", "want": ["using-cartographer/plugins-server-data/roles-presets-and-personal-data-patterns"]}
