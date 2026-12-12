@@ -430,7 +430,7 @@ func TestResolveTransversalReadOnly(t *testing.T) {
 	if !reflect.DeepEqual(s.KBs, []string{"kb-a", "kb-b"}) || !reflect.DeepEqual(s.ReadOnlyKBs, []string{"kb-a"}) || !reflect.DeepEqual(s.Transversal, []string{"kb-a"}) {
 		t.Fatalf("scope = %+v", s)
 	}
-	if got := s.Query(); got != "kbs=kb-a,kb-b&readonly=kb-a" {
+	if got := s.Query(); got != "kbs=kb-a,kb-b&readonly=kb-a&reach=kb-a" {
 		t.Errorf("query = %q", got)
 	}
 	if got := s.Describe(); !strings.HasPrefix(got, "kb-b (workspace ") || !strings.Contains(got, "; + kb-a read-only (transversal)") || strings.Count(got, "kb-a") != 1 {
@@ -486,7 +486,7 @@ func TestProviderScopeTransversal(t *testing.T) {
 	cfg.Clients = map[string]clientconfig.ClientBinding{"claude": {KBs: []string{"kb-b", "kb-c"}, KBsSet: true}}
 	cfg.UnboundModes = map[string]string{"default": "write"}
 	s := Resolve(cfg, "claude", t.TempDir())
-	if got := s.Query(); got != "kbs=kb-a,kb-b,kb-c&readonly=kb-a" {
+	if got := s.Query(); got != "kbs=kb-a,kb-b,kb-c&readonly=kb-a&reach=kb-a" {
 		t.Errorf("write mode query = %q", got)
 	}
 	cfg.UnboundModes = nil
@@ -575,7 +575,7 @@ func TestTradeReadScope(t *testing.T) {
 	// reaches it too, read-only.
 	cfg.Clients = map[string]clientconfig.ClientBinding{"claude": {KBs: []string{"kb-b", "kb-c"}, KBsSet: true}}
 	cfg.UnboundModes = map[string]string{"default": "write"}
-	if got := Resolve(cfg, "claude", t.TempDir()).Query(); got != "kbs=kb-a,kb-b,kb-c&readonly=kb-a" {
+	if got := Resolve(cfg, "claude", t.TempDir()).Query(); got != "kbs=kb-a,kb-b,kb-c&readonly=kb-a&reach=kb-a" {
 		t.Errorf("unbound folder, write mode: query = %q", got)
 	}
 	cfg.UnboundModes = nil
@@ -614,7 +614,7 @@ func TestResolveExcludeWithholdsTradeKB(t *testing.T) {
 	if s := Resolve(cfg, "claude", a); s.Query() != "kbs=kb-b" || s.Transversal != nil || s.ReadOnlyKBs != nil {
 		t.Errorf("excluding folder: scope = %+v query %q", s, s.Query())
 	}
-	if got := Resolve(cfg, "claude", b).Query(); got != "kbs=kb-a,kb-b&readonly=kb-a" {
+	if got := Resolve(cfg, "claude", b).Query(); got != "kbs=kb-a,kb-b&readonly=kb-a&reach=kb-a" {
 		t.Errorf("sibling folder: query = %q", got)
 	}
 }
@@ -675,7 +675,7 @@ func TestResolveSubtreeReadOnly(t *testing.T) {
 	root := mkdir(t, t.TempDir())
 	cfg := subtreeConfig(t, root, clientconfig.BindOptions{}, "kb-b")
 	s := Resolve(cfg, "claude", root)
-	if got := s.Query(); got != "kbs=kb-b,kb-c&readonly=kb-c" || !reflect.DeepEqual(s.Subtree, []string{"kb-c"}) {
+	if got := s.Query(); got != "kbs=kb-b,kb-c&readonly=kb-c&reach=kb-c" || !reflect.DeepEqual(s.Subtree, []string{"kb-c"}) {
 		t.Fatalf("query = %q scope = %+v", got, s)
 	}
 	if d := s.Describe(); !strings.Contains(d, "; + kb-c read-only (subtree)") || strings.Count(d, "kb-c") != 1 {

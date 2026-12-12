@@ -118,6 +118,14 @@ const (
 	ReadonlyHeader = "Cartographer-Readonly"
 )
 
+// ReachParam is the routed endpoint's `reach` query parameter: the KBs of the
+// effective set the client only reaches read-only (its subtree, trade and
+// transversal KBs, not bound by the folder). It only shortens the guide: those
+// KBs are named on one line instead of a routing paragraph each. It is never
+// read for access, never confirmed by a header (a server that predates it
+// ignores it and sends the full guide) and never a 400.
+const ReachParam = "reach"
+
 // routedMode is how a routed view treats writes (D1096). It is part of the
 // view's cache key, so the cached Server never depends on who asks.
 type routedMode int
@@ -255,6 +263,25 @@ func withRoutedReadOnly(ctx context.Context, ro []string) context.Context {
 
 func routedReadOnly(ctx context.Context) []string {
 	r, _ := ctx.Value(routedReadOnlyKey{}).([]string)
+	return r
+}
+
+// routedReachKey carries the request's reach KB names (?reach=), already
+// intersected with the read-only names of the same request. Request-scoped like
+// routedReadOnlyKey. TRAP (D214): it is NEVER part of a routed view's cache key
+// (routedViewKey): it changes text only, so two requests that differ only in
+// reach share one view (AC-compact-reach-6).
+type routedReachKey struct{}
+
+func withRoutedReach(ctx context.Context, reach []string) context.Context {
+	if len(reach) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, routedReachKey{}, reach)
+}
+
+func routedReach(ctx context.Context) []string {
+	r, _ := ctx.Value(routedReachKey{}).([]string)
 	return r
 }
 

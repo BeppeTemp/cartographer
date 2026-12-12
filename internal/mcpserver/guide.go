@@ -149,7 +149,21 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 	// once per guided KB.
 	ctx = withContainedByIndex(ctx)
 	more := 0
+	// The KBs the session only reaches read-only are not gathered (no map, no
+	// instructions.md read), not counted in MaxGuideKBs nor in More: they are
+	// named on one line. They still count in names, so CrossLinks and the
+	// writable check read the same KBs as before.
+	var reach []string
+	if routed {
+		reach = guideReach(ctx, s.connKBs)
+	}
+	var reached []string
 	for _, e := range entries {
+		if containsString(reach, e.name) {
+			reached = append(reached, e.name)
+			names = append(names, e.name)
+			continue
+		}
 		if len(kbs) >= contract.MaxGuideKBs {
 			if auth.PrincipalFromContext(ctx).Policy.HasKBAccess(e.name, false) {
 				more++
@@ -173,7 +187,7 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 	if !readOnly && !writesAnyKB(ctx, names) {
 		readOnly = true
 	}
-	return contract.RenderGuide(kbs, contract.GuideOptions{Routed: routed, ReadOnly: readOnly, CrossLinks: len(names) >= 2, More: more, Relations: anyDeclaresRelations(ctx, served, under), Procedures: procedureLines(s.guideBundle), Feedback: string(s.feedbackDestination().Mode())})
+	return contract.RenderGuide(kbs, contract.GuideOptions{Routed: routed, ReadOnly: readOnly, CrossLinks: len(names) >= 2, More: more, Relations: anyDeclaresRelations(ctx, served, under), Reach: reached, Procedures: procedureLines(s.guideBundle), Feedback: string(s.feedbackDestination().Mode())})
 }
 
 // entryInstructions is what a provisioned connection receives first
@@ -206,7 +220,7 @@ func (s *Server) handshakeInstructions(ctx context.Context) string {
 	// A strict subset read-only (#1409): the names ride the request, so the
 	// sentence is added here, per handshake, never in the memoised server.
 	if ro := routedReadOnly(ctx); len(ro) > 0 && !s.kbsReadOnly {
-		sentence := readOnlyKBsSentence(ro)
+		sentence := readOnlyKBsSentence(ro, routedReach(ctx))
 		if out == "" {
 			return sentence
 		}
