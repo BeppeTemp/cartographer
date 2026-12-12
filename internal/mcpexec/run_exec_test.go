@@ -91,7 +91,7 @@ func TestRunScriptEnvironmentAndExitCodes(t *testing.T) {
 			t.Fatalf("%s reached the script", k)
 		}
 	}
-	if env["HOME"] != "/h" || env["USER"] != "user" || env["LC_ALL"] != "C" || env["PATH"] != runDefaultPath || env["MODE"] != "fast" {
+	if env["HOME"] != "/acct" || env["USER"] != "acct" || env["LOGNAME"] != "acct" || env["LC_ALL"] != "C" || env["PATH"] != runDefaultPath || env["MODE"] != "fast" {
 		t.Fatalf("allow-list or entries wrong: %v", env)
 	}
 	if env["API_TOKEN"] != redactedText {
@@ -220,6 +220,87 @@ func TestRunScriptForwardsASignalAndDropsTheHeldTail(t *testing.T) {
 		t.Fatalf("the held tail was not dropped: %q", x.stdout.String())
 	}
 	x.removed()
+}
+
+// blockingDeps answers a secret call by raising SIGTERM against the process and
+// then waiting for its context: a slow secret_resolve that only a signal ends.
+type blockingDeps struct {
+	*revealDeps
+}
+
+func (b *blockingDeps) Call(ctx context.Context, tool string, args map[string]any) (string, error) {
+	if tool == "secret_resolve" {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	return b.revealDeps.Call(ctx, tool, args)
+}
+
+// AC-secrets-run-40: a signal that arrives while the secrets are being read
+// ends the read and the run, 128+n, with the directory removed.
+func TestRunScriptSignalDuringTheSecretReadEndsTheRun(t *testing.T) {
+	x := newExecFixture(t, execSkillMD, "#!/bin/sh\necho must-not-run\n")
+	x.rd.Deps = &blockingDeps{revealDeps: x.d}
+	done := make(chan struct{})
+	var status int
+	var err error
+	go func() { status, err = x.run(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the signal did not end the secret read")
+	}
+	if err != nil || status != 128+int(syscall.SIGTERM) {
+		t.Fatalf("status %d, err %v", status, err)
+	}
+	if x.stdout.Len() != 0 {
+		t.Fatalf("the script ran: %q", x.stdout.String())
+	}
+	x.removed()
+}
+
+// processGone is true when pid no longer runs (a zombie nobody reaped is gone).
+func processGone(pid int) bool {
+	if err := syscall.Kill(pid, 0); err != nil {
+		return true
+	}
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	return err == nil && strings.Contains(string(b), ") Z")
+}
+
+// AC-secrets-run-40: the signal reaches the child's whole group, not only the
+// script's pid: a background child that outlives sh is gone after it.
+func TestRunScriptSignalReachesAChildOfTheScript(t *testing.T) {
+	dir := t.TempDir()
+	pidFile, ready := filepath.Join(dir, "pid"), filepath.Join(dir, "ready")
+	body := "#!/bin/sh\nsleep 300 &\necho $! > \"" + pidFile + ".tmp\"\nmv \"" + pidFile + ".tmp\" \"" + pidFile + "\"\n: > \"" + ready + "\"\nwait\n"
+	x := newExecFixture(t, execSkillMD, body)
+	go func() {
+		for i := 0; i < 500; i++ {
+			if _, err := os.Stat(ready); err == nil {
+				_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	status, err := x.run()
+	raw, rerr := os.ReadFile(pidFile)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	if err != nil || status != 128+int(syscall.SIGTERM) {
+		t.Fatalf("status %d, err %v", status, err)
+	}
+	for i := 0; i < 100 && !processGone(pid); i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !processGone(pid) {
+		t.Fatalf("the background child %d outlived the signal", pid)
+	}
 }
 
 // AC-secrets-run-40: a background process that keeps the pipe open does not

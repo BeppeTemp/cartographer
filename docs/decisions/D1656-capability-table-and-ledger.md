@@ -1,5 +1,6 @@
 ---
 topic: sync-provisioning
+amended_by: D2783
 ---
 
 # D1656 — A per-client capability table, tied to the harness ledger by a test

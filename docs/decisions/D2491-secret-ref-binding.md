@@ -1,6 +1,7 @@
 ---
 topic: skills-services-secrets
 amends: D2037, D1894
+amended_by: D2783
 ---
 
 # D2491 — An MCP approval binds where its secret references point

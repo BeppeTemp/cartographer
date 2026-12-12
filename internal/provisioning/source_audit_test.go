@@ -42,6 +42,7 @@ var sourceSites = map[string]struct {
 	"internal/kb/graph.go":                           {2, "link scheme of a link to another KB (kb:<kb>/<id>), not an artifact source; the second site is the HasURIScheme comment"},
 	"internal/kb/usage.go":                           {1, "server-side usage skips bundle and plugin sources"},
 	"internal/lint/values.go":                        {1, "token scope string, unrelated"},
+	"internal/mcpexec/run.go":                        {1, "findRunSkill picks the skill of one KB by its exact kb:<kb> source: a skill whose source is plugin:<name> never matches and is refused like an unknown skill (status 125, no skill in KB), so `cartographer run` runs a KB's own approved skill and never a plugin's"},
 	"internal/mcpserver/tools_sync.go":               {1, "server side, KB only"},
 	"internal/plugin/core/manifest.go":               {1, "reserved plugin names, not a source comparison"},
 	"internal/provisioning/approvalmigration.go":     {1, "refuses a non-KB source"},

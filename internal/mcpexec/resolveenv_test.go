@@ -67,7 +67,7 @@ func TestResolveEnvBuildsTheEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := envMap(l.Env)
-	want := map[string]string{"HOME": "/h", "USER": "user", "LC_ALL": "C", "PATH": runDefaultPath, "API_TOKEN": planted, "HOSTV": "hv", "MODE": "fast"}
+	want := map[string]string{"HOME": "/acct", "USER": "acct", "LOGNAME": "acct", "LC_ALL": "C", "PATH": runDefaultPath, "API_TOKEN": planted, "HOSTV": "hv", "MODE": "fast"}
 	if len(got) != len(want) || len(l.Env) != len(want) {
 		t.Fatalf("env = %v", l.Env)
 	}

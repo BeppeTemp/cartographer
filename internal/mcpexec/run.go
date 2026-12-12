@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
-	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/procattr"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/safewrite"
@@ -56,8 +55,8 @@ type RunDeps struct {
 	ApprovalStands func(a contract.Artifact) bool
 	// GOOS is the platform, runtime.GOOS when empty; a seam for a test.
 	GOOS string
-	// ClientDir is the client's own directory (clientconfig.TargetDir when
-	// empty): the root safewrite walks from, and the parent of the private
+	// ClientDir is the client's own directory (the account's home from the
+	// user database when empty, never the caller's $HOME): the root safewrite walks from, and the parent of the private
 	// directory a run is materialized in.
 	ClientDir string
 }
@@ -138,7 +137,19 @@ func PrepareRun(ctx context.Context, d RunDeps, ref string) (*Prepared, error) {
 		return nil, refuse("skill %s is not approved, or the skill changed since you approved it; run cartographer sync, then %s", client.Escape(skill), approveSkillCommand(kb, skill))
 	}
 
-	dir, cleanup, err := materialize(d.ClientDir, files)
+	// The parent of the private directory is the account's home from the user
+	// database, never the caller's $HOME: the directory is the script's working
+	// directory, and one under a tree the agent chose would let a relative
+	// .curlrc or .netrc there steer an approved tool.
+	clientDir := d.ClientDir
+	if clientDir == "" {
+		home, _, err := runIdentity()
+		if err != nil || home == "" {
+			return nil, refuse("cannot tell the home directory of this account from the user database, and the caller's HOME is not used instead")
+		}
+		clientDir = home
+	}
+	dir, cleanup, err := materialize(clientDir, files)
 	if err != nil {
 		return nil, refuse("cannot prepare the private directory: %s", client.Escape(err.Error()))
 	}
@@ -213,11 +224,7 @@ func checkRunFiles(files []contract.ArtifactFile) error {
 // as the safewrite root. The returned cleanup removes it and is idempotent.
 func materialize(clientDir string, files []contract.ArtifactFile) (string, func(), error) {
 	if clientDir == "" {
-		home, err := clientconfig.TargetDir()
-		if err != nil {
-			return "", nil, err
-		}
-		clientDir = home
+		return "", nil, errors.New("no client directory")
 	}
 	parent := filepath.Join(clientDir, ".cartographer", "run")
 	if err := safewrite.MkdirAllNoFollow(clientDir, parent, 0o700); err != nil {
@@ -295,6 +302,10 @@ func RunScript(ctx context.Context, d RunDeps, p *Prepared, args []string, stdin
 	sigs := make(chan os.Signal, 2)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sigs)
+	// resolveCtx ends the reading of the secrets when a signal arrives before
+	// the script starts: a slow read must not swallow a Ctrl-C.
+	resolveCtx, cancelResolve := context.WithCancel(ctx)
+	defer cancelResolve()
 	var mu sync.Mutex
 	pid := 0
 	var seen os.Signal
@@ -304,6 +315,8 @@ func RunScript(ctx context.Context, d RunDeps, p *Prepared, args []string, stdin
 		seen = s
 		if pid > 0 {
 			signalGroup(pid, s)
+		} else {
+			cancelResolve()
 		}
 	}
 	stopFwd := make(chan struct{})
@@ -330,12 +343,14 @@ func RunScript(ctx context.Context, d RunDeps, p *Prepared, args []string, stdin
 	if err != nil {
 		return RunRefusedStatus, refuse("skill %s: run_env: %s", client.Escape(p.Skill), client.Escape(err.Error()))
 	}
-	launch, err := ResolveEnv(ctx, d.Deps, p.KB, p.ApprovalName, EnvEntries(entries))
-	if err != nil {
-		return RunRefusedStatus, refuse("%s", client.Escape(err.Error()))
-	}
+	launch, err := ResolveEnv(resolveCtx, d.Deps, p.KB, p.ApprovalName, EnvEntries(entries))
+	// A signal that arrived while the values were read ends the run as a
+	// signal, whatever the read answered.
 	if s := signaled(); s != nil {
 		return signalStatus(s), nil
+	}
+	if err != nil {
+		return RunRefusedStatus, refuse("%s", client.Escape(err.Error()))
 	}
 
 	outW := NewMaskWriter(stdout, launch.Secrets)
