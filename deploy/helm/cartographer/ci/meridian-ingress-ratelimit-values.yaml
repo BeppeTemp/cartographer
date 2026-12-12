@@ -1,0 +1,22 @@
+# The Ingress is on and the brake on failed authentications knows the ingress range: every
+# request reaches Meridian from the ingress pod, so that range is a shared peer.
+meridian:
+  credentials:
+    enabled: false
+  extraEnvFrom:
+    - cartographer-token-env
+  ingress:
+    enabled: true
+    hosts:
+      - host: wiki.example.com
+  config:
+    auth:
+      mode: "on"
+      rate_limit:
+        shared_addresses:
+          - 10.42.0.0/16
+      tokens:
+        - token: ${ADMIN_TOKEN}
+          id: admin
+    kbs:
+      - remote: https://git.example.com/user/kb-a.git

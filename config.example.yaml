@@ -38,6 +38,33 @@ auth:
   # needs a restart
   mode: auto
 
+  # The brake on failed authentications: off, or a mapping of failures, window
+  # and shared_addresses. It counts distinct refused bearers per peer address
+  # (the TCP peer; X-Forwarded-For is never used, an IPv6 peer is keyed by its
+  # /64) and, past the threshold, locks the address until the window ends. A
+  # reverse proxy or an ingress shares one peer address for every user and
+  # belongs in shared_addresses. YAML only (the environment keeps the defaults).
+  # A running server picks up a change without a restart.
+  # Default: {failures: 20, window: 5m}
+  rate_limit:
+    # How many distinct refused bearers from one address lock it, 1 to 100000. One
+    # stale token retried many times counts once.
+    # Default: 20
+    failures: 20
+
+    # How long the failures of an address are remembered and, at most, how long a
+    # lock lasts, 1s to 24h.
+    # Default: 5m
+    window: 5m
+
+    # --- available settings: uncomment a key to set it ---
+
+    # CIDRs (or addresses) many users sit behind, such as a reverse proxy or an
+    # ingress: a connection from one is never counted and never locked. Loopback
+    # and auth.proxy_identity.trusted_addresses are always exempt. A /0 prefix is
+    # refused; auth.rate_limit: off turns the brake off.
+    # shared_addresses: [192.0.2.0/24]
+
   # How often a running server looks at the config file for a changed auth
   # section (tokens, roles) and applies it without a restart. 0 stops the
   # polling; SIGHUP reloads at any time. A reload that fails validation, or that

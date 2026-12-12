@@ -181,6 +181,8 @@ must meridian-tls "$c" '^    credentials_dir: /etc/cartographer-credentials$' "n
 mustnt meridian-full "$(one meridian-full Deployment meridian)" 'scheme: HTTPS|projected:' "TLS objects without meridian.tls.secretName"
 mustnt meridian-full "$(one meridian-full ConfigMap meridian)" 'tls:' "a tls block without meridian.tls.secretName"
 neg "meridian.config.tls.enabled is owned by the chart" 'meridian: {tls: {secretName: t}, config: {tls: {enabled: false}}}'
+neg "shared_addresses must be a list" 'meridian: {config: {auth: {rate_limit: {shared_addresses: 10.0.0.0/8}}}}'
+neg "a string must be off" 'meridian: {config: {auth: {rate_limit: "on"}}}'
 neg "must differ from the public port" 'meridian: {tls: {secretName: t, healthPort: 39273}}'
 helm template ci "$chart" -f "$chart/ci/meridian-minimal-values.yaml" --set meridian.tls.secretName=t >"$work/tls-only.yaml" \
   || fail "a TLS Secret without the credentials Secret is refused"
@@ -190,6 +192,15 @@ d=$(one meridian-yaml-tokens Deployment meridian)
 mustnt meridian-yaml-tokens "$d" 'CARTOGRAPHER_TOKENS' "source (b) sets CARTOGRAPHER_TOKENS, which would replace the YAML tokens"
 must meridian-yaml-tokens "$d" 'name: "cartographer-token-env"$' "extraEnvFrom is not an envFrom secretRef"
 must meridian-yaml-tokens "$(one meridian-yaml-tokens ConfigMap meridian)" 'artifacts: r$' "the Surveyor role lost artifacts: r"
+
+# AC-auth-hardening-11 — the ingress case: auth.rate_limit.shared_addresses reaches the ConfigMap and the chart adds no `off`.
+c=$(one meridian-ingress-ratelimit ConfigMap meridian)
+must meridian-ingress-ratelimit "$c" '^        - 10\.42\.0\.0/16$' "shared_addresses is not in the ConfigMap"
+mustnt meridian-ingress-ratelimit "$c" 'rate_limit: "?off"?$' "the chart switched the brake off over a user's shared_addresses"
+# The Ingress on and auth.rate_limit unset: every request comes from the ingress pod, so the chart renders the key off.
+must meridian-full "$(one meridian-full ConfigMap meridian)" '^      rate_limit: "?off"?$' "the ingress case without auth.rate_limit does not render it off"
+# The Ingress off: the key stays unset (the server default applies).
+mustnt meridian-minimal "$(one meridian-minimal ConfigMap meridian)" 'rate_limit' "a render without the Ingress carries auth.rate_limit"
 
 # A token read from a file of the credentials Secret: no CARTOGRAPHER_TOKENS (it would replace
 # the YAML list, token_file entries included) and the path reaches the ConfigMap.

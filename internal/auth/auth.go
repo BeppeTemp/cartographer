@@ -332,6 +332,11 @@ type TokenStore struct {
 	// required is set by RequireAuth for a deployment that configured
 	// authentication: such a store enforces even when empty (D179).
 	required bool
+	// rateLimit is the failed-authentication brake's configuration. It lives
+	// here and never in tokenSnapshot: Replace and ReplaceAll swap the snapshot
+	// on every changed reload (token files' included) and must not reset what
+	// the brake keeps. Nil: the defaults of DefaultRateLimit.
+	rateLimit atomic.Pointer[RateLimit]
 }
 
 // tokenSnapshot is one immutable generation of the store's tokens, keyed by

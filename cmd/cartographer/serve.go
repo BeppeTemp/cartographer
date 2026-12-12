@@ -829,6 +829,7 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		scoped := scopedTokensWithRoles(authCfg.Tokens, authCfg.Roles)
 		proxy := proxyConfigFrom(authCfg.ProxyIdentity, authCfg.Roles)
 		store = auth.NewScopedTokenStore(scoped).SetProxy(proxy).RequireAuth()
+		store.SetRateLimit(rateLimitFrom(authCfg.RateLimit))
 		logExpiredTokens(scoped, time.Now())
 		logExpiringTokens(scoped, time.Now())
 		secretsWarn := newSecretsWarner()
@@ -1449,6 +1450,22 @@ func withLoopbackHostGuard(h http.Handler, addr string, authOn bool) http.Handle
 		return h
 	}
 	return mcpserver.LoopbackHostGuard(h)
+}
+
+// rateLimitFrom compiles auth.rate_limit for the store; a zero number is the
+// default, and the addresses were validated by config.ValidateAuth.
+func rateLimitFrom(spec config.RateLimitSpec) auth.RateLimit {
+	rl := auth.RateLimit{Off: spec.Off, Failures: spec.Failures, Window: spec.Window}
+	if rl.Failures == 0 {
+		rl.Failures = config.DefaultRateLimitFailures
+	}
+	if rl.Window == 0 {
+		rl.Window = config.DefaultRateLimitWindow
+	}
+	if len(spec.SharedAddresses) > 0 {
+		rl.Shared, _ = auth.ParseAddressList("auth.rate_limit.shared_addresses", spec.SharedAddresses)
+	}
+	return rl
 }
 
 // resolveAuth determines whether auth should be enforced.

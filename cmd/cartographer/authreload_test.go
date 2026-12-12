@@ -46,6 +46,7 @@ func reloadFixture(t *testing.T, body string) (*authReloader, *auth.TokenStore, 
 	scoped := scopedTokensWithRoles(cfg.Auth.Tokens, cfg.Auth.Roles)
 	proxy := proxyConfigFrom(cfg.Auth.ProxyIdentity, cfg.Auth.Roles)
 	store := auth.NewScopedTokenStore(scoped).SetProxy(proxy).RequireAuth()
+	store.SetRateLimit(rateLimitFrom(cfg.Auth.RateLimit))
 	r := newAuthReloader(store, load, path, scoped, proxy, cfg.Auth.Mode)
 	r.files = tokenFiles
 	last := cfg.Auth
@@ -405,5 +406,55 @@ func TestProxyIdentityRequireUserDefaultsOn(t *testing.T) {
 				t.Fatalf("alice: status %d principal %q", code, p.ID)
 			}
 		})
+	}
+}
+
+// AC-auth-hardening-10: a reload that edits only auth.rate_limit is applied to
+// the running store, is not reported as a non-auth change, and an unchanged
+// value reloads silently.
+func TestAuthReloadAppliesTheRateLimit(t *testing.T) {
+	r, store, path := reloadFixture(t, reloadBase)
+	buf := reloadLog(t)
+	if got := store.RateLimitConfig(); got.Failures != config.DefaultRateLimitFailures || got.Off {
+		t.Fatalf("the started limit = %+v, want the defaults", got)
+	}
+	rewrite := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rewrite(reloadBase + "  rate_limit:\n    failures: 5\n    window: 1m\n    shared_addresses: [192.0.2.0/24]\n")
+	r.poll()
+	got := store.RateLimitConfig()
+	if got.Failures != 5 || got.Window != time.Minute || len(got.Shared) != 1 || got.Shared[0].String() != "192.0.2.0/24" {
+		t.Errorf("the applied limit = %+v", got)
+	}
+	if strings.Contains(buf.String(), "non-auth") || !strings.Contains(buf.String(), "rate limit changed: true") {
+		t.Errorf("an edit of only auth.rate_limit is not an applied change:\n%s", buf)
+	}
+
+	// The same value written again, in another shape, reloads silently.
+	buf.Reset()
+	rewrite(reloadBase + "  rate_limit:\n    window: 60s\n    failures: 5\n    shared_addresses: [192.0.2.0/24]\n")
+	r.poll()
+	if buf.Len() != 0 {
+		t.Errorf("an unchanged limit logged:\n%s", buf)
+	}
+
+	buf.Reset()
+	rewrite(reloadBase + "  rate_limit: off\n")
+	r.poll()
+	if !store.RateLimitConfig().Off || !strings.Contains(buf.String(), "rate limit changed: true") {
+		t.Errorf("off was not applied:\n%s", buf)
+	}
+
+	// A refused edit keeps the configuration in force.
+	buf.Reset()
+	rewrite(reloadBase + "  rate_limit:\n    failures: 0\n")
+	r.poll()
+	if !store.RateLimitConfig().Off || !strings.Contains(buf.String(), "refused") {
+		t.Errorf("a refused edit changed the limit or was silent:\n%s", buf)
 	}
 }
