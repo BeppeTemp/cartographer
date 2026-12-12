@@ -86,3 +86,31 @@ func hasPage(dir, rel string) bool {
 	}
 	return false
 }
+
+// ForeignMount is what a server keeps on a mounted KB that CheckForeignTree
+// judged foreign (a code repository with real pages, or one the operator
+// allowed): kb_status reports it. Manifest names only, never a path.
+type ForeignMount struct {
+	Manifests    []string
+	ScaffoldOnly bool
+	Allowed      bool // kbs[].allow_foreign is set for this KB
+}
+
+// SetForeignTree records the verdict of a foreign mount; the server calls it
+// once, when it mounts the KB.
+func (k *KB) SetForeignTree(v ForeignVerdict, allowed bool) {
+	if !v.Foreign {
+		k.foreignTree.Store(nil)
+		return
+	}
+	k.foreignTree.Store(&ForeignMount{Manifests: append([]string(nil), v.Manifests...), ScaffoldOnly: v.ScaffoldOnly, Allowed: allowed})
+}
+
+// ForeignTree returns the recorded verdict; ok is false for an ordinary KB.
+func (k *KB) ForeignTree() (ForeignMount, bool) {
+	m := k.foreignTree.Load()
+	if m == nil {
+		return ForeignMount{}, false
+	}
+	return *m, true
+}

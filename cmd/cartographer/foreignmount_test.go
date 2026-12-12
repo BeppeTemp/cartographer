@@ -124,7 +124,7 @@ func TestExplicitKBPathIsNeverJudged(t *testing.T) {
 	if len(bs.names) != 1 {
 		t.Fatalf("mounted %v, want the --kb folder", bs.names)
 	}
-	if r := foreignSkeletonReason(cfg, kbMount{Path: root, Name: "dev-checkout"}); r != "" {
+	if r := foreignReasonFor(cfg, kbMount{Path: root, Name: "dev-checkout"}, judgeMount(kbMount{Path: root, Name: "dev-checkout"})); r != "" {
 		t.Errorf("an unjudged mount was refused: %q", r)
 	}
 }
@@ -165,11 +165,39 @@ func TestForeignSkeletonReasonDecidesTheStdioRefusal(t *testing.T) {
 	cfg := foreignCfg(data)
 	cfg.HTTP = ""
 	m := kbMount{Path: root, Name: "code-repo", Discovered: true, Judged: true}
-	if r := foreignSkeletonReason(cfg, m); !strings.Contains(r, "foreign_tree") || strings.Contains(r, data) {
+	if r := foreignReasonFor(cfg, m, judgeMount(m)); !strings.Contains(r, "foreign_tree") || strings.Contains(r, data) {
 		t.Errorf("reason = %q", r)
 	}
 	cfg.KBs = []config.KBSpec{{Name: "code-repo", AllowForeign: true}}
-	if r := foreignSkeletonReason(cfg, m); r != "" {
+	if r := foreignReasonFor(cfg, m, judgeMount(m)); r != "" {
 		t.Errorf("allowed tree refused: %q", r)
+	}
+}
+
+// A mounted code repository carries its verdict on the KB (kb_status reads it);
+// an ordinary KB carries none.
+func TestMountedForeignTreeKeepsItsVerdict(t *testing.T) {
+	if !hasGit() {
+		t.Skip("git not in PATH")
+	}
+	data := t.TempDir()
+	foreignRepo(t, data, "paged", "package.json", true)
+	foreignRepo(t, data, "allowed", "go.mod", false)
+	if _, err := kb.Init(filepath.Join(data, "kb-ok")); err != nil {
+		t.Fatal(err)
+	}
+	bs := bootForeign(t, foreignCfg(data, config.KBSpec{Name: "allowed", AllowForeign: true}))
+	byName := map[string]*kb.KB{}
+	for i, n := range bs.names {
+		byName[n] = bs.kbs[i]
+	}
+	if ft, ok := byName["paged"].ForeignTree(); !ok || ft.ScaffoldOnly || ft.Allowed {
+		t.Errorf("paged = %+v, %v", ft, ok)
+	}
+	if ft, ok := byName["allowed"].ForeignTree(); !ok || !ft.ScaffoldOnly || !ft.Allowed {
+		t.Errorf("allowed = %+v, %v", ft, ok)
+	}
+	if _, ok := byName["kb-ok"].ForeignTree(); ok {
+		t.Error("an ordinary KB carries a foreign verdict")
 	}
 }

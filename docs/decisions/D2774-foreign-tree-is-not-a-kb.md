@@ -35,3 +35,10 @@ is the override of the discovered folder of that name (any other remote-less ent
 still warned about). The key is the server file's only: a KB's `settings.yaml` naming it
 is a server-only finding, since a KB cannot vouch for itself (D906). A foreign tree with
 pages is mounted as before.
+
+**Visibility.** A mounted foreign tree keeps its verdict on the KB (`SetForeignTree`):
+`kb_status` carries `foreign_tree {manifests, scaffold_only, allowed}`, absent for an
+ordinary KB, manifest names only. `kb list` runs the same read-only check on every
+folder (`os` only, no `kb.Open`) and reports `foreign_tree` and `scaffold_only` in its
+JSON and a `FOREIGN` column only when a row is foreign. The listing cannot know
+`allow_foreign`, so `MOUNTED` is the server's word on a skeleton.

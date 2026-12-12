@@ -309,16 +309,21 @@ type kbMount struct {
 	Judged bool
 }
 
-// foreignSkeletonReason is the refusal of a Judged mount that is a code
-// repository holding only the skeleton of a KB, "" when it is to be mounted
-// (not foreign, has pages, or allowed by kbs[].allow_foreign). The reason names
-// the manifest and no path: it is shown to clients.
-func foreignSkeletonReason(cfg *config.Config, m kbMount) string {
-	if !m.Judged || cfg.AllowForeign(m.Name) {
-		return ""
+// judgeMount is kb.CheckForeignTree for a Judged mount, the zero verdict for
+// any other.
+func judgeMount(m kbMount) kb.ForeignVerdict {
+	if !m.Judged {
+		return kb.ForeignVerdict{}
 	}
-	v := kb.CheckForeignTree(m.Path)
-	if !v.Foreign || !v.ScaffoldOnly {
+	return kb.CheckForeignTree(m.Path)
+}
+
+// foreignReasonFor is the refusal of a Judged mount that is a code repository
+// holding only the skeleton of a KB, "" when it is to be mounted (not foreign,
+// has pages, or allowed by kbs[].allow_foreign). The reason names the manifest
+// and no path: it is shown to clients.
+func foreignReasonFor(cfg *config.Config, m kbMount, v kb.ForeignVerdict) string {
+	if cfg.AllowForeign(m.Name) || !v.Foreign || !v.ScaffoldOnly {
 		return ""
 	}
 	return fmt.Sprintf("foreign_tree: a code repository (%s) with only the skeleton of a KB; set kbs[].allow_foreign: true to serve it", strings.Join(v.Manifests, ", "))
@@ -469,7 +474,8 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 		// The foreign check runs BEFORE openMountedKB: kb.Open writes into
 		// .git/info/exclude of whatever it opens, which would touch the code
 		// repository this check exists to leave alone.
-		if reason := foreignSkeletonReason(cfg, m); reason != "" {
+		foreignVerdict := judgeMount(m)
+		if reason := foreignReasonFor(cfg, m, foreignVerdict); reason != "" {
 			if cfg.HTTP == "" {
 				log.Fatalf("KB %q (%s): %s", m.Name, m.Path, reason)
 			}
@@ -496,6 +502,7 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 			}
 			continue
 		}
+		k.SetForeignTree(foreignVerdict, cfg.AllowForeign(m.Name))
 		k.SyncInWindow = kb.DefaultSyncInWindow
 		k.SyncOutDebounce = kb.SyncOutDebounceFor(os.Getenv)
 		k.GitEnv = gitEnvForKB(m.Name, credDir)

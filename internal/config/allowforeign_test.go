@@ -55,4 +55,3 @@ func TestLoadKBAllowForeignWithoutNameWarns(t *testing.T) {
 		t.Errorf("warnings = %v", cfg.Warnings)
 	}
 }
-
