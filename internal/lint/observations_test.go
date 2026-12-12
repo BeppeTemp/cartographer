@@ -64,6 +64,12 @@ var obsFixtures = map[string]func(t *testing.T) (*kb.KB, string){
 		writeFile(t, k.Root, "skills/plan/SKILL.md", skillMD("plan", "Plans", "# Plan\nDelegate the review to auditor.\n"))
 		return k, "skills/plan/SKILL.md"
 	},
+	"skill_reads_server_config": func(t *testing.T) (*kb.KB, string) {
+		k := tempKB(t)
+		writeFile(t, k.Root, "skills/ops/SKILL.md", skillMD("ops", "Ops", "# Ops\n"))
+		writeFile(t, k.Root, "skills/ops/run.sh", "cat \"$CARTOGRAPHER_CREDENTIALS_DIR/kb-a.age\"\n")
+		return k, "skills/ops/run.sh"
+	},
 	"cut_concept": func(t *testing.T) (*kb.KB, string) {
 		s := newStructKB(t, map[string]string{"ops": "map"})
 		s.mainGraph(nil)
@@ -125,6 +131,10 @@ var obsClosers = map[string]func(t *testing.T, k *kb.KB){
 	// The skill lists the agent it names.
 	"requires_undeclared": func(t *testing.T, k *kb.KB) {
 		writeFile(t, k.Root, "skills/plan/SKILL.md", "---\nname: plan\ndescription: Plans\nrequires: [agent:auditor]\n---\n# Plan\nDelegate the review to auditor.\n")
+	},
+	// The script no longer names the server's files.
+	"skill_reads_server_config": func(t *testing.T, k *kb.KB) {
+		writeFile(t, k.Root, "skills/ops/run.sh", "echo done\n")
 	},
 	// A second path around the hub: its leaves link each other.
 	"cut_concept": func(t *testing.T, k *kb.KB) {

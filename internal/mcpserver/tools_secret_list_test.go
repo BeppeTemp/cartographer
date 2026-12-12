@@ -476,3 +476,24 @@ func TestSecretListUsedBy_RefusesUnprintableAndOversized(t *testing.T) {
 		}
 	}
 }
+
+// used_by reads the frontmatter as written: a concept that also cites an
+// unconfigured hook is found by its file pointer and by that hook, and an
+// authority caller and one without get the same answer.
+func TestSecretListUsedBy_IgnoresResolverStateAndCaller(t *testing.T) {
+	t.Parallel()
+	h := secretListHarness(t)
+	writeSecretConcept(t, h.k.Root, "mixed", "type: Service\nsecret_refs:\n  - P=secrets/open.sops.yaml#/pw\n  - V=hook:nobody/none#kv/app\n")
+	none := auth.Principal{ID: "c", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true, NoSecrets: true}}}}
+	for _, target := range []string{"secrets/open.sops.yaml#/pw", "hook:nobody/none#kv/app"} {
+		admin := strings.Join(usedByIDs(t, h.usedBy(resolverAdmin, target)), ",")
+		plain := strings.Join(usedByIDs(t, h.usedBy(none, target)), ",")
+		if !strings.Contains(admin, "mixed") || admin != plain {
+			t.Errorf("%s: authority %q, no authority %q", target, admin, plain)
+		}
+	}
+	out, _ := h.secretList(t, resolverAdmin)
+	if row, _ := out.concept("mixed"); !row.Invalid {
+		t.Errorf("the listing for an authority caller keeps invalid: %+v", row)
+	}
+}

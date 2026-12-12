@@ -345,6 +345,12 @@ The operator-side half is written out step by step in the bundled `cartographer-
 skill's `references/secrets.md`, which is where an agent is sent when it has to
 perform it.
 
+## A pseudonymised KB
+
+A KB can keep its pages free of real identifiers: they carry pseudonyms (`kb-a`, `customer-1`), and the real names sit in an encrypted SOPS file that the pages reference by `secret_refs`. The agent works on the pseudonyms. To learn which mappings exist it calls `secret_list` (names and targets, never a value), or `secret_list` with `used_by` to see which pages cite one. Only when it must act on the real system does it call `secret_resolve` for that one name (the value reaches the transcript only with `reveal: true`), and it never writes a real name into a page. Every resolution is in the audit, so the log shows who resolved which name and when.
+
+A skill must not reach the real names by reading the server's own files: it runs on the user's machine, where the server's config and credentials directory are not and should not be. `kb_review` lists the observation `skill_reads_server_config` for a skill whose script or fenced code names `CARTOGRAPHER_CREDENTIALS_DIR`, `credentials_dir`, `CARTOGRAPHER_CONFIG`, `serve --config`, a file under the server's config or data directories, or reads an `.age` key (`lint.md` §Observations). Take the value through `secret_resolve` by name, or `${secret:...}` of an MCP descriptor; leave the item when the skill administers a local server on purpose.
+
 ## Operational guidance
 
 - Define `.sops.yaml` rules from the repository root and test their

@@ -16,6 +16,8 @@ A concept whose `secret_refs` does not pass `parseSecretRefs` (one bad entry, a 
 
 The guide says it (`GuideKB.Secrets`, `guideSecretsCase`): on a KB that declares SOPS secrets (`sops.Declared`, clear metadata only) it carries one line of the caller's case, in `initialize` and `kb_guide` alike, from the same renderer. Authority: `secret_list` and `secret_resolve`. Restricted (a writer with no authority): `secret_resolve` and `secret_set` refuse the KB, and `secret_list` is named only when the caller holds the whole-KB read it needs. Read-only with the whole-KB read: `secret_list`, and values need a read-write token with secrets authority. Any other caller, and a KB with no declared secrets: no line. No line names a cause or a CLI command.
 
+`kb_review` lists a lint observation, `skill_reads_server_config`, for a skill whose code names the server's config or credentials (a fixed list of four patterns over the lines of its scripts and the fenced blocks of its `SKILL.md`; comments, prose, binary files and files over 256 KiB are not read). It is an observation and not a finding because a skill that administers a local server does so on purpose, and a pattern list cannot tell it from one that merely borrows a value: a person decides, and the item closes when the script stops naming those files.
+
 **Alternatives rejected.**
 - Withholding targets from a `secrets: none` caller: it reads them from the page today; the withholding would only make the tool disagree with `concept_read`.
 - Putting `secret_list` in `secretTools`: it would refuse the callers who may read the names already, instead of telling them `authority: false`.

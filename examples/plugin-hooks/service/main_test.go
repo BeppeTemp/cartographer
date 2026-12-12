@@ -50,7 +50,8 @@ func newService(t *testing.T) (*service, *hooks.Registry) {
 	return s, reg
 }
 
-// The resolver answers a known key, denies an unknown one and denies a Surveyor,
+// The resolver answers a known key, denies an unknown one and denies a Surveyor
+// (the caller reads only `refused by the resolver`, never the hook's reason),
 // through the same code path secret_resolve takes.
 func TestSecretResolver(t *testing.T) {
 	_, reg := newService(t)
@@ -61,13 +62,13 @@ func TestSecretResolver(t *testing.T) {
 		t.Fatalf("a known key: %v %v", got, err)
 	}
 	ref[0].Key = "prod/unknown"
-	if _, err := reg.ResolveSecrets(context.Background(), human, ref); err == nil || !strings.Contains(err.Error(), "unknown key") {
-		t.Errorf("an unknown key must be denied with its reason: %v", err)
+	if _, err := reg.ResolveSecrets(context.Background(), human, ref); err == nil || !strings.Contains(err.Error(), "refused by the resolver") || strings.Contains(err.Error(), "unknown key") {
+		t.Errorf("an unknown key must be denied and its reason not echoed to the caller: %v", err)
 	}
 	ref[0].Key = "prod/tickets/api"
 	bot := hooks.SecretQuery{KB: "work-kb", ConceptID: "services/tickets", Principal: map[string]any{"id": "surveyor:docs", "kind": "surveyor"}}
-	if _, err := reg.ResolveSecrets(context.Background(), bot, ref); err == nil || !strings.Contains(err.Error(), "Surveyor") {
-		t.Errorf("a Surveyor must be denied: %v", err)
+	if _, err := reg.ResolveSecrets(context.Background(), bot, ref); err == nil || !strings.Contains(err.Error(), "refused by the resolver") || strings.Contains(err.Error(), "Surveyor") {
+		t.Errorf("a Surveyor must be denied and its reason not echoed to the caller: %v", err)
 	}
 }
 

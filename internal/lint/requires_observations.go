@@ -122,8 +122,7 @@ func bundledSkillNames() map[string]bool {
 }
 
 // requiresObservations runs both detectors over the KB's artifacts.
-func requiresObservations(k *kb.KB) []Finding {
-	skills, _ := loadSkills(k)
+func requiresObservations(k *kb.KB, skills []skill.Skill) []Finding {
 	arts := kbArtifactRequires(k, skills)
 	if len(arts) == 0 {
 		return nil
