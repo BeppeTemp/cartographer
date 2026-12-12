@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
-	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/mcpbridge"
 )
 
@@ -25,10 +24,16 @@ const callUsage = `usage: cartographer call --provider <name> <tool> [key=value 
        cartographer call --provider <name> --describe <tool>[,<tool>...]
        cartographer call --provider <name> --instructions
        cartographer call --provider <name> --batch -  [--output text|json]
+       cartographer call --url <url> [--token-env <VAR>] [--kb <kb>[,<kb>]] <tool> [key=value ...]
 
 Calls one MCP tool and exits, for agents that cannot use MCP. The KBs served
 are the ones the stdio bridge would serve for the provider and the working
-directory. A value that parses as JSON (5, true, ["a"], "2026") is passed
+directory. With --url (or CARTOGRAPHER_SERVER_URL when no client config file
+exists) no client config and no --provider are needed, and nothing is written:
+--kb picks the KBs (else every KB the token reads), --token-env names the
+variable that holds the bearer token (the only way one is sent there),
+--ca-file and --allow-insecure-http are as for connect. With a client config,
+--kb only narrows the folder's KBs. A value that parses as JSON (5, true, ["a"], "2026") is passed
 typed, anything else as a string.
 
 --instructions prints the instructions the server sends an MCP client at
@@ -64,6 +69,7 @@ func cmdCall(args []string) int {
 	timeout := fs.Duration("timeout", 5*time.Minute, "bound on the whole invocation")
 	jsonArg := fs.String("json", "", "arguments as a JSON object, or - to read it from stdin")
 	verbose := fs.Bool("verbose", false, "print the bridge log even on success")
+	direct := addDirectFlags(fs)
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, callUsage) }
 
 	// Flags may follow the tool name: parse again after each positional.
@@ -92,7 +98,8 @@ func cmdCall(args []string) int {
 			modes++
 		}
 	}
-	if *provider == "" || modes != 1 {
+	fixed := fixedRun(direct)
+	if (*provider == "" && !fixed) || modes != 1 {
 		fs.Usage()
 		return 2
 	}
@@ -105,7 +112,7 @@ func cmdCall(args []string) int {
 	}
 	jsonSet := false
 	fs.Visit(func(f *flag.Flag) { jsonSet = jsonSet || f.Name == "json" })
-	if !isKnownProvider(*provider) {
+	if *provider != "" && !isKnownProvider(*provider) {
 		return fail("unknown provider %q (valid: %s)", *provider, strings.Join(knownProviderNames(), ", "))
 	}
 	var callArgs map[string]any
@@ -121,10 +128,7 @@ func cmdCall(args []string) int {
 		return fail("--json goes with a tool call")
 	}
 
-	_, cfg, err := loadWorkspaceConfig()
-	if err != nil {
-		return fail("%v", err)
-	}
+	var err error
 	if *dir == "" {
 		// The process working directory, never $PWD (as cmdMCP).
 		if *dir, err = os.Getwd(); err != nil {
@@ -133,9 +137,12 @@ func cmdCall(args []string) int {
 	} else if st, serr := os.Stat(*dir); serr != nil || !st.IsDir() {
 		return fail("--dir %q is not an existing directory", *dir)
 	}
-	token, err := resolveTokenErr(cfg)
+	tgt, err := resolveTarget(direct, *provider, *dir)
 	if err != nil {
 		return fail("%v", err)
+	}
+	if tgt.TokenErr != nil {
+		return fail("%v", tgt.TokenErr)
 	}
 	ctx, stop := notifyInterrupt(os.Interrupt)
 	defer stop()
@@ -147,7 +154,7 @@ func cmdCall(args []string) int {
 	var sess *callSession
 	session := func() *callSession {
 		if sess == nil {
-			sess = newCallSession(ctx, cfg, token, *provider, *dir, *instructions)
+			sess = newCallSession(ctx, tgt, *provider, *dir, *instructions)
 		}
 		return sess
 	}
@@ -188,7 +195,11 @@ func cmdCall(args []string) int {
 				}
 				return 0
 			}
-			return describeTools(tools, *describe, "cartographer call --provider "+*provider+" --list", fail)
+			listHint := "cartographer call --provider " + *provider + " --list"
+			if tgt.Fixed != nil {
+				listHint = "cartographer call " + directFlagsUsed(direct) + " --list"
+			}
+			return describeTools(tools, *describe, listHint, fail)
 		}
 		if len(rawPairs) > 0 {
 			// The schema types the key=value words (#1802). A bridge that
@@ -519,14 +530,20 @@ type callSession struct {
 
 // newCallSession starts the bridge. guide asks the server for its operating
 // guide in initialize (mcpbridge.Bridge.Guide).
-func newCallSession(ctx context.Context, cfg *clientconfig.Config, token, provider, dir string, guide bool) *callSession {
+//
+// A fixed-scope run (t.Fixed) loads no plugin: no plugin state is read. A config
+// run with --kb narrows the resolved scope (t.Narrow).
+func newCallSession(ctx context.Context, t *target, provider, dir string, guide bool) *callSession {
 	pr, pw := io.Pipe()
 	s := &callSession{pr: pr, pw: pw, out: &responseRouter{}, log: &lockedBuf{}, done: make(chan struct{})}
 	b := &mcpbridge.Bridge{
-		Cfg: cfg, Provider: provider, Dir: dir, Token: token, Version: version, OneShot: true, Guide: guide,
+		Cfg: t.Cfg, Provider: provider, Dir: dir, Token: t.Token, Version: version, OneShot: true, Guide: guide,
+		Fixed: t.Fixed, Narrow: t.Narrow,
 		In: pr, Out: s.out, Log: s.log,
 	}
-	b.Plugins = bridgePluginTools(cfg, s.log)
+	if t.Plugins {
+		b.Plugins = bridgePluginTools(t.Cfg, s.log)
+	}
 	go func() {
 		s.err = b.Run(ctx)
 		close(s.done)

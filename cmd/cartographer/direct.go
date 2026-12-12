@@ -80,6 +80,9 @@ type target struct {
 	// Plugins is true when the run loads the plugins of the client config: only
 	// a config run does.
 	Plugins bool
+	// TokenErr is why the token file of a config run was not usable (unsafe
+	// mode, symlink): call refuses it, mcp ignores it, as before.
+	TokenErr error
 }
 
 const directInsecureHint = " (for call and mcp: pass --allow-insecure-http or set CARTOGRAPHER_ALLOW_INSECURE_HTTP=1)"
@@ -175,16 +178,23 @@ func resolveFixedTarget(f *directFlags, kbs []string) (*target, error) {
 	}
 	sc := mcpbridge.FixedScope(kbs)
 	t.Fixed = &sc
-	if err := finishTarget(cfg, t.Token); err != nil {
+	if err := finishTarget(cfg, t.Token, true); err != nil {
 		return nil, err
 	}
 	return t, nil
 }
 
+// configLoadError is a client config that could not be loaded: cmdMCP keeps
+// its old exit code 1 for it.
+type configLoadError struct{ err error }
+
+func (e *configLoadError) Error() string { return e.err.Error() }
+func (e *configLoadError) Unwrap() error { return e.err }
+
 func resolveConfigTarget(f *directFlags, kbs []string, provider, dir string) (*target, error) {
 	_, cfg, err := loadWorkspaceConfig()
 	if err != nil {
-		return nil, err
+		return nil, &configLoadError{err}
 	}
 	// In memory only: nothing below saves the config.
 	if f.AllowInsecure {
@@ -200,8 +210,10 @@ func resolveConfigTarget(f *directFlags, kbs []string, provider, dir string) (*t
 			return nil, err
 		}
 		cfg.Auth, cfg.Token, t.Token = true, clientconfig.EnvRefToken(f.TokenEnv), tok
-	} else if t.Token, err = resolveTokenErr(cfg); err != nil {
-		return nil, err
+	} else {
+		// As before: call refuses an unusable token file (TokenErr), mcp ignores
+		// it and lets each request report the missing token.
+		t.Token, t.TokenErr = resolveTokenErr(cfg)
 	}
 	if len(kbs) > 0 {
 		// --kb only narrows: the resolved scope keeps its read-only KBs, its
@@ -211,7 +223,15 @@ func resolveConfigTarget(f *directFlags, kbs []string, provider, dir string) (*t
 		}
 		t.Narrow = kbs
 	}
-	if err := finishTarget(cfg, t.Token); err != nil {
+	// A config run keeps what it did before: a server that is down, not routed or
+	// refused by the transport gate is reported by each request, not at start-up
+	// (strict false). Only an explicit --ca-file that cannot be read is fatal.
+	if f.CAFile != "" {
+		if err := registerServerCA(cfg); err != nil {
+			return nil, caFlagError(cfg, err)
+		}
+	}
+	if err := finishTarget(cfg, t.Token, false); err != nil {
 		return nil, err
 	}
 	return t, nil
@@ -224,18 +244,19 @@ func resolveConfigTarget(f *directFlags, kbs []string, provider, dir string) (*t
 //
 // mcp exec and the plugin runner still need a recorded routed path: they call
 // NoRoutedEndpointError themselves, and are out of scope here.
-func finishTarget(cfg *clientconfig.Config, token string) error {
-	if err := registerServerCA(cfg); err != nil {
-		var cae *client.CAFileError
-		if errors.As(err, &cae) {
-			if cae.Source == "server.ca_file" && cfg.SourcePath() == "" {
-				cae.Source = "--ca-file"
-			}
-			return errors.New(caFileProblem(cae) + ": " + err.Error())
+//
+// strict is a fixed-scope run: every failure is returned. A config run
+// (strict false) only tries the discovery and leaves a failure to the requests.
+func finishTarget(cfg *clientconfig.Config, token string, strict bool) error {
+	if strict {
+		if err := registerServerCA(cfg); err != nil {
+			return caFlagError(cfg, err)
 		}
-		return err
 	}
 	if err := client.CheckServerURL(cfg.ServerURL, cfg.InsecureHTTPAllowed()); err != nil {
+		if !strict {
+			return nil
+		}
 		if strings.Contains(err.Error(), "plain http://") {
 			return errors.New(err.Error() + directInsecureHint)
 		}
@@ -246,11 +267,65 @@ func finishTarget(cfg *clientconfig.Config, token string) error {
 	}
 	h, err := client.New(cfg.ServerURL, token).WithInsecureHTTP(cfg.InsecureHTTPAllowed()).Health(routedDiscoveryTimeout)
 	if err != nil {
+		if !strict {
+			return nil
+		}
 		return err
 	}
 	if !h.Routed() {
+		if !strict {
+			return nil
+		}
 		return clientconfig.NoRoutedEndpointError(cfg)
 	}
 	cfg.ServerRoutedPath = h.RoutedPath
 	return nil
+}
+
+// caFlagError words a CA file failure, naming --ca-file when no config file
+// gave the path.
+func caFlagError(cfg *clientconfig.Config, err error) error {
+	var cae *client.CAFileError
+	if errors.As(err, &cae) {
+		if cae.Source == "server.ca_file" && cfg.SourcePath() == "" {
+			cae.Source = "--ca-file"
+		}
+		return errors.New(caFileProblem(cae) + ": " + err.Error())
+	}
+	return err
+}
+
+// fixedRun is directMode before the flag set is resolved: it answers whether
+// the run needs a --provider. A home that cannot be found leaves it a config
+// run unless --url was given.
+func fixedRun(f *directFlags) bool {
+	if strings.TrimSpace(f.URL) != "" {
+		return true
+	}
+	home, err := clientconfig.TargetDir()
+	if err != nil {
+		return false
+	}
+	return directMode(f, home)
+}
+
+// directFlagsUsed is the flags of a fixed-scope run as a command line, for the
+// hint of describeTools: --url and --kb as given, --token-env as the
+// placeholder <VAR> (the argument is never echoed).
+func directFlagsUsed(f *directFlags) string {
+	var parts []string
+	if u := strings.TrimSpace(f.URL); u != "" {
+		if pu, err := url.Parse(u); err == nil {
+			u = pu.Redacted()
+		}
+		parts = append(parts, "--url "+u)
+	}
+	if f.TokenEnv != "" {
+		// Never the argument: a pasted token can pass the name check.
+		parts = append(parts, "--token-env <VAR>")
+	}
+	for _, k := range splitCommaList(f.KBs) {
+		parts = append(parts, "--kb "+k)
+	}
+	return strings.Join(parts, " ")
 }

@@ -346,6 +346,8 @@ directory that is not there any more and `[derived: paths.yaml of kb-a]` next to
 server-push stream; if `cartographer` is not on `PATH` when `sync` runs, the provider keeps its HTTP
 entry with a warning; a client with `roots` in an unbound folder gets a handshake naming no KB.
 
+**`cartographer mcp --url <url> [--token-env <VAR>] [--kb <kb>[,<kb>…]]` (the bridge with no client config).** The flags and variables of `cartographer call` (§`cartographer call` (no MCP), "With no client config") start the bridge with a fixed scope: `--kb` or every KB the token reads, no `--provider`, no plugin, and the server's operating guide in `initialize` (no managed instructions block exists there, so the `provisioned` marker is not sent, D1097). In a fixed-scope run a bad flag, an unreachable server or a server that is not routed exits 2 before the first protocol line; with a config the start-up fails on none of these and each request reports a server that is down or not routed; a config that records no routed path tries the `/health` discovery once at start-up, bounded at 10 s. With a config and `--provider` the run is as before, and `--kb` only narrows.
+
 **`cartographer mcp exec <kb>/<slug>`.** (The target binding below applies from 0.30.1: an older client launches whatever the descriptor resolves to.) Starts the approved `mcp/<slug>.json` of a KB with its `${VAR}`,
 `${secret:<concept>#NAME}` and `${keychain:<service>/<account>}` references resolved into the child's environment: it reads the descriptor and each
 secret from Meridian (`secret_resolve` with `reveal`, so an `rw` token that allows secrets; every start is a
@@ -386,6 +388,27 @@ usage error. No other client-side validation: Meridian's own error is what the a
 `--provider` and a `--dir` that is not a directory are refused before the bridge starts (exit 2).
 Flags: `--output text|json` (`json` is the raw MCP result),
 `--timeout` (default 5m, bounds the whole invocation), `--verbose` (print the bridge log on success too).
+
+**With no client config.** `call` also runs with no `.cartographer.yaml` and no `--provider`, for a CI
+job or a script: `cartographer call --url <url> [--token-env <VAR>] [--kb <kb>[,<kb>…]] <tool> …`. The
+server is `--url`, or `CARTOGRAPHER_SERVER_URL` when no config file exists; the precedence is flags,
+then environment, then config, with one exception: the environment URL is ignored when a config file
+exists (it seeds a first `connect` only, D64), so a different server there needs `--url`. In this
+fixed-scope run the config is not read at all, so a broken file never blocks it. `--kb` names the KBs
+(else every KB the token reads), read-write as far as the token's rights allow, and takes no `all`.
+`--token-env <VAR>` names the variable that holds the bearer token and is the only way one is sent: a
+token flag does not exist, a value that is not a variable name is refused without being echoed, an
+empty variable is an error, and `CARTOGRAPHER_TOKENS` is never read implicitly (on the server it is the
+whole token table). A 401 with no token says to pass `--token-env <VAR>`. `--ca-file` and
+`--allow-insecure-http` (or `CARTOGRAPHER_CA_FILE`, `CARTOGRAPHER_ALLOW_INSECURE_HTTP=1`) are as for
+`connect`; the https rule is the same, and `--url` with a `kb` query parameter or a password is refused.
+The routed endpoint is learned from `/health` when the config records none (this also serves a
+hand-written config), in memory. With a config, `--token-env`, `--ca-file` and `--allow-insecure-http`
+apply to that run only, and `--kb` only narrows the folder's KBs: a name outside them is exit 2 naming
+the folder's KBs, and the read-only default, an `access: read` KB, a trade or transversal KB and an
+exclusion all stay. Nothing is written in either mode: no config, state, token file, provisioning or lock;
+no plugin is loaded in a fixed-scope run. No server anywhere and no `--provider` prints the usage; a
+`--provider` with no server is `no server: pass --url, set CARTOGRAPHER_SERVER_URL, or run cartographer connect` (exit 2).
 
 `--instructions` prints what the server sends an MCP client at `initialize` (`result.instructions`;
 `--output json` the raw result). The bridge normally declares its session provisioned, and the server
