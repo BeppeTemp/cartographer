@@ -838,6 +838,7 @@ func renderLintObservations() string {
 // The observation table in docs/lint.md is generated from the list in
 // internal/lint/observations.go, and no name in it is also a lint check (D947):
 // a state is a problem to fix or an observation to decide, never both.
+// AC-rules-on-demand-5: the table holds the instructions_binding_on_demand row.
 func TestLintObservationsAreUpToDate(t *testing.T) {
 	root := repoRoot(t)
 	checkGeneratedBlock(t, root, "docs/lint.md",

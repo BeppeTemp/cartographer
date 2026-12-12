@@ -69,6 +69,11 @@ var obsFixtures = map[string]func(t *testing.T) (*kb.KB, string){
 		writeFile(t, k.Root, "skills/plan/SKILL.md", skillMD("plan", "Plans", "# Plan\nDelegate the review to auditor.\n"))
 		return k, "skills/plan/SKILL.md"
 	},
+	"instructions_binding_on_demand": func(t *testing.T) (*kb.KB, string) {
+		k := tempKB(t)
+		writeFile(t, k.Root, "instructions.md", instrBody(instructionsOnDemandThreshold+1))
+		return k, "instructions.md"
+	},
 	"skill_reads_server_config": func(t *testing.T) (*kb.KB, string) {
 		k := tempKB(t)
 		writeFile(t, k.Root, "skills/ops/SKILL.md", skillMD("ops", "Ops", "# Ops\n"))
@@ -145,6 +150,10 @@ var obsClosers = map[string]func(t *testing.T, k *kb.KB){
 	// The skill lists the agent it names.
 	"requires_undeclared": func(t *testing.T, k *kb.KB) {
 		writeFile(t, k.Root, "skills/plan/SKILL.md", "---\nname: plan\ndescription: Plans\nrequires: [agent:auditor]\n---\n# Plan\nDelegate the review to auditor.\n")
+	},
+	// The file opts its text into the block.
+	"instructions_binding_on_demand": func(t *testing.T, k *kb.KB) {
+		writeFile(t, k.Root, "instructions.md", "<!-- cartographer: block: full -->\n"+instrBody(instructionsOnDemandThreshold+1))
 	},
 	// The script no longer names the server's files.
 	"skill_reads_server_config": func(t *testing.T, k *kb.KB) {
