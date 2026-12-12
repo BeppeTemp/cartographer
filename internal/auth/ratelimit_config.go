@@ -40,6 +40,11 @@ func DefaultRateLimit() RateLimit {
 func (ts *TokenStore) SetRateLimit(rl RateLimit) *TokenStore {
 	rl.Shared = append([]netip.Prefix(nil), rl.Shared...)
 	ts.rateLimit.Store(&rl)
+	if rl.Off && ts.limit != nil {
+		// Off forgets every count and lock: turning it back on starts empty.
+		// A new threshold or window needs no work, the table reads them per call.
+		ts.limit.reset()
+	}
 	return ts
 }
 
