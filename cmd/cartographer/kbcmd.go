@@ -1026,6 +1026,11 @@ type kbRow struct {
 	IsKB    bool
 	Origin  string
 	Mounted *bool
+	// Foreign and ScaffoldOnly are kb.CheckForeignTree's verdict on the folder
+	// (read-only, os only). It ignores kbs[].allow_foreign, which only the server
+	// knows: a skeleton row is not mounted unless that key is set.
+	Foreign      bool
+	ScaffoldOnly bool
 }
 
 // cmdKBList implements `cartographer kb list [--data <dir>] [--config
@@ -1090,6 +1095,11 @@ type kbListJSONRow struct {
 	Git     bool   `json:"git"`
 	Origin  string `json:"origin"`
 	Mounted *bool  `json:"mounted"`
+	// ForeignTree: a code repository (kb.CheckForeignTree); ScaffoldOnly: its
+	// data/ holds no concept page, so the server does not mount it unless
+	// kbs[].allow_foreign is set.
+	ForeignTree  bool `json:"foreign_tree"`
+	ScaffoldOnly bool `json:"scaffold_only"`
 }
 
 type kbListJSON struct {
@@ -1103,7 +1113,7 @@ type kbListJSON struct {
 func printKBRowsJSON(w io.Writer, dataDir string, rows []kbRow, mountErr error) error {
 	doc := kbListJSON{DataDir: dataDir, KBs: make([]kbListJSONRow, 0, len(rows))}
 	for _, r := range rows {
-		doc.KBs = append(doc.KBs, kbListJSONRow{Name: r.Name, OKF: r.IsKB, Git: r.IsRepo, Origin: r.Origin, Mounted: r.Mounted})
+		doc.KBs = append(doc.KBs, kbListJSONRow{Name: r.Name, OKF: r.IsKB, Git: r.IsRepo, Origin: r.Origin, Mounted: r.Mounted, ForeignTree: r.Foreign, ScaffoldOnly: r.Foreign && r.ScaffoldOnly})
 	}
 	if mountErr != nil {
 		doc.MountedError = mountErr.Error()
@@ -1141,6 +1151,10 @@ func scanDataDir(dataDir string) ([]kbRow, error) {
 		row := kbRow{Name: e.Name(), IsRepo: gitx.IsRepo(path)}
 		if _, err := os.Stat(filepath.Join(path, "data", "index.md")); err == nil {
 			row.IsKB = true
+		}
+		// The same read-only judgement serve makes before it opens a folder.
+		if v := kb.CheckForeignTree(path); v.Foreign {
+			row.Foreign, row.ScaffoldOnly = true, v.ScaffoldOnly
 		}
 		if row.IsRepo {
 			if url, err := gitx.RemoteURL(path, "origin"); err == nil {
@@ -1201,24 +1215,46 @@ func printKBRows(w io.Writer, dataDir string, rows []kbRow, mountErr error) {
 		}
 		return
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if mountErr == nil {
-		fmt.Fprintln(tw, "NAME\tOKF\tGIT\tMOUNTED\tORIGIN")
-	} else {
-		fmt.Fprintln(tw, "NAME\tOKF\tGIT\tORIGIN")
+	// The FOREIGN column exists only when a row is a code repository, so the
+	// listing of an ordinary data dir is unchanged.
+	anyForeign := false
+	for _, r := range rows {
+		anyForeign = anyForeign || r.Foreign
 	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	head := []string{"NAME", "OKF", "GIT"}
+	if mountErr == nil {
+		head = append(head, "MOUNTED")
+	}
+	if anyForeign {
+		head = append(head, "FOREIGN")
+	}
+	fmt.Fprintln(tw, strings.Join(append(head, "ORIGIN"), "\t"))
 	for _, r := range rows {
 		origin := r.Origin
 		if origin == "" {
 			origin = "-"
 		}
+		cols := []string{r.Name, yesNo(r.IsKB), yesNo(r.IsRepo)}
 		if mountErr == nil {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Name, yesNo(r.IsKB), yesNo(r.IsRepo), yesNo(r.Mounted != nil && *r.Mounted), origin)
-			continue
+			cols = append(cols, yesNo(r.Mounted != nil && *r.Mounted))
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Name, yesNo(r.IsKB), yesNo(r.IsRepo), origin)
+		if anyForeign {
+			f := "-"
+			if r.Foreign {
+				f = "pages"
+				if r.ScaffoldOnly {
+					f = "skeleton"
+				}
+			}
+			cols = append(cols, f)
+		}
+		fmt.Fprintln(tw, strings.Join(append(cols, origin), "\t"))
 	}
 	tw.Flush()
+	if anyForeign {
+		fmt.Fprintln(w, "\nFOREIGN: a code repository; skeleton is not mounted unless kbs[].allow_foreign is set, pages is mounted and flagged by kb_status")
+	}
 	if mountErr != nil {
 		fmt.Fprintf(w, "\n%s\n", mountErrorLine(mountErr))
 	}

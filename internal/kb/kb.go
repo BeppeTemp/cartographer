@@ -140,6 +140,10 @@ type KB struct {
 	// from any client surface (D151).
 	Discovered bool
 
+	// foreignTree is the verdict of kb.CheckForeignTree for a mounted code
+	// repository (SetForeignTree); nil for an ordinary KB.
+	foreignTree atomic.Pointer[ForeignMount]
+
 	// SyncOutDebounce is the debounce window for the async push worker
 	// (D76/WP4): when > 0, gitWrap calls SchedulePush instead of SyncOut
 	// inline, taking the push off the critical path of a write response.

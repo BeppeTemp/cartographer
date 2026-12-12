@@ -867,7 +867,7 @@ func missingKeyHint(k *kb.KB) string {
 func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverVersion string, latestVersion func() string, fb func() feedback.Destination, atlasURL func(requestContext) string, cc *conformanceCache, plugins []PluginInfo) Tool {
 	return Tool{
 		Name:        "kb_status",
-		Description: "KB health in one call: concept counts, stale concepts, contradictions and gaps, git replication, capabilities (gate, state, key), source and search-miss counts, versions, conformance {findings, fixable, last_doctor, doctor_suggested} (doctor_suggested true: maintenance is due, see kb_review; skill cartographer-kb-doctor if the client has it), usage of skills and agents. How to work in this KB: kb_guide. Read-only.",
+		Description: "KB health in one call: concept counts, stale concepts, contradictions and gaps, git replication, capabilities (gate, state, key), source and search-miss counts, versions, conformance {findings, fixable, last_doctor, doctor_suggested} (doctor_suggested true: maintenance is due, see kb_review; skill cartographer-kb-doctor if the client has it), usage of skills and agents, foreign_tree (a mounted code repository). How to work in this KB: kb_guide. Read-only.",
 		ReadOnly:    true,
 		InputSchema: json.RawMessage(`{"type":"object","properties":{}}`),
 		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
@@ -982,6 +982,16 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 				// migration. A state without the name of the switch is only half
 				// an answer, hence the setting alongside it.
 				"capabilities": kbCapabilities(k),
+			}
+			// A mounted code repository (a foreign tree with real pages, or one the
+			// operator allowed): manifest names only, never a path. Absent for an
+			// ordinary KB, so its answer is unchanged.
+			if ft, ok := k.ForeignTree(); ok {
+				result["foreign_tree"] = map[string]interface{}{
+					"manifests":     ft.Manifests,
+					"scaffold_only": ft.ScaffoldOnly,
+					"allowed":       ft.Allowed,
+				}
 			}
 			// A local server with no real git identity for a KB that has a remote
 			// refuses its writes (kb.IdentityRefusal): the agent can relay what to set.
