@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -534,6 +535,35 @@ func (ts *TokenStore) IsEnabled() bool {
 // unusable entries were dropped, which is the number a caller must check
 // against its own expectations rather than the number of configured records.
 func (ts *TokenStore) TokenCount() int { return len(ts.snap.Load().hashes) }
+
+// TokenInfo is what the roster says of a token: its principal id (the one the
+// audit log names), its kind and when it expires. No hash, no value.
+type TokenInfo struct {
+	ID        string
+	Kind      Kind
+	ExpiresAt time.Time // zero: it does not expire
+}
+
+// Roster lists the tokens in force now, sorted by id. A token already expired
+// on the store's clock is left out: it can never authenticate again.
+func (ts *TokenStore) Roster() []TokenInfo {
+	now := ts.now()
+	hashes := ts.snap.Load().hashes
+	out := make([]TokenInfo, 0, len(hashes))
+	for _, e := range hashes {
+		if !e.expiresAt.IsZero() && !now.Before(e.expiresAt) {
+			continue
+		}
+		out = append(out, TokenInfo{ID: e.principal.ID, Kind: e.principal.Kind, ExpiresAt: e.expiresAt})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ID != out[j].ID {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].ExpiresAt.Before(out[j].ExpiresAt)
+	})
+	return out
+}
 
 // RequireAuth marks the store as enforcing regardless of how many tokens it
 // holds. serve calls it whenever auth resolved to "on", so the decision to

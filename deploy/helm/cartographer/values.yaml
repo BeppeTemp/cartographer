@@ -40,7 +40,7 @@ meridian:
 
   # Meridian's YAML (config.example.yaml), rendered to the ConfigMap key config.yaml.
   # The chart owns http, data and credentials_dir: setting one fails at template time.
-  # auth.mode is a quoted string, because a bare on is a YAML boolean.
+  # auth.mode is a quoted string, because a bare on is a YAML boolean; so is auth.rate_limit: "off".
   # Secrets never go here: tokens come from meridian.tokens or meridian.extraEnvFrom.
   # Behind the Ingress every request reaches Meridian from the ingress pod, one peer address for every
   # user: the brake on failed authentications (20 distinct refused tokens in 5 minutes per address) would

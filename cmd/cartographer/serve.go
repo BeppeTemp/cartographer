@@ -971,6 +971,9 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		multi := mcpserver.NewMultiKBServer(version)
 		multi.SetAPIAuditLog(auditLog) // the API reads not tied to a KB, with or without a KB mounted
 		multi.SetLatestVersionSource(latestVersion)
+		if store != nil {
+			multi.SetTokenRoster(store.Roster)
+		}
 		if reloadHealth != nil {
 			multi.SetAuthReloadHealth(reloadHealth.get)
 		}

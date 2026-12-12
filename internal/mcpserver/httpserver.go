@@ -340,6 +340,9 @@ type MultiKBServer struct {
 	streams streamHub
 	// latestVersion is the /health source of a newer release (D254).
 	latestVersion func() string
+	// tokenRoster lists the live tokens for GET /tokens/last-use; nil when
+	// authentication is off.
+	tokenRoster func() []auth.TokenInfo
 	// authReloadHealth is the /health source of the secret files the auth
 	// reloader keeps on a previous value (authreloadhealth.go).
 	authReloadHealth func() AuthReloadHealth
