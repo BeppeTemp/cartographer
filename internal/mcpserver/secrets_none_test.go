@@ -92,6 +92,12 @@ func TestSecretsNoneTools(t *testing.T) {
 	if err := authorizeTool(none, k, "docs", "concept_write", []byte(`{"id":"a/b","body":"x"}`)); err != nil && strings.Contains(err.Error(), "secrets_restricted") {
 		t.Errorf("plain concept_write: %v", err)
 	}
+	// secret_list is not a secretTool: a `secrets: none` caller reads the names
+	// through concept_read already, so it is allowed and told authority:false
+	// (TestSecretList_Callers), never refused as secrets_restricted.
+	if err := authorizeTool(none, k, "docs", "secret_list", []byte(`{}`)); err != nil {
+		t.Errorf("secret_list with secrets: none: %v, want allowed", err)
+	}
 	if none.AllowsSecrets("docs") || !plain.AllowsSecrets("docs") || none.AllowsSecrets("other") {
 		t.Error("AllowsSecrets")
 	}

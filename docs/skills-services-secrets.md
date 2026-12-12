@@ -262,6 +262,10 @@ operator's personal one. Only
 `sops` stdout is parsed as the decrypted document; stderr surfaces only in the
 error of a failed decrypt.
 
+### Finding what a KB declares
+
+`secret_list` answers "which concepts declare secrets, under which names, pointing where" without reading each page: for every concept with `secret_refs` its names and targets, for one with the legacy `secrets_source` its file, each with `authority` (the caller may resolve and write them) and `decryptable` (the server's age key is among the recipients the file records in clear; it never runs `sops` and never opens a value). A declaration that does not parse is listed `invalid`, with no names. It shows a caller what `concept_read` shows that same caller, so a `secrets: none` caller may call it and reads `authority: false`; a caller scoped to maps, journals or types is refused (`needs_whole_kb`), as a partial list would mislead. `secret_resolve` then resolves the names it found.
+
 `service_get(resolve_secrets=true)` requires:
 
 - `sops` in `PATH`;

@@ -196,6 +196,7 @@ func RegisterKBTools(s *Server, k *kb.KB, deps Deps) {
 	// Secret resolution requires rw scope but is still a read-side operation;
 	// wrap explicitly so a synchronised KB is fresh before decryption.
 	register(readSyncWrap(k, toolSecretResolve(k)))
+	register(readSyncWrap(k, toolSecretList(k)))
 	register(gitWrap(k, toolSecretSet(k)))
 	register(gitWrap(k, toolSecretsInit(k)))
 	register(toolArtifactRead(k))

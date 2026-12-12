@@ -88,6 +88,7 @@ func goldenCases() []goldenCase {
 		{"validate", "validate", `{}`},
 		{"template_list", "template_list", `{}`},
 		{"source_list", "source_list", `{}`},
+		{"secret_list", "secret_list", `{}`},
 		{"artifact_list", "artifact_list", `{}`},
 		{"changes_since", "changes_since", `{"since":"2000-01-01T00:00:00Z"}`},
 		{"concept_history", "concept_history", `{"id":"ops/alpha"}`},
