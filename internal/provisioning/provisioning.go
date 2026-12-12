@@ -273,7 +273,7 @@ type ApplyOptions struct {
 	Lock        Lock // current lockfile
 	// MCPLauncher is the absolute path of the cartographer command a client
 	// starts as `<launcher> mcp exec <kb>/<slug>` for a descriptor that holds a
-	// ${secret:...} reference or needs headers the client cannot carry; empty
+	// ${secret:...} or ${keychain:...} reference or needs headers the client cannot carry; empty
 	// when none was found, and such a descriptor is then skipped. MCPLauncherEnv
 	// are the variables a client that filters its environment (Codex) passes on:
 	// the token variable of the client configuration.

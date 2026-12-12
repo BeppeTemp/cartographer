@@ -19,7 +19,7 @@ import (
 const mcpExecUsage = `usage: cartographer mcp exec <kb>/<slug>
 
 Starts the MCP server the approved descriptor mcp/<slug>.json of <kb> declares
-(an http one is bridged from stdio, its headers sent to the server), with its ${VAR} and ${secret:...} references resolved into the child's
+(an http one is bridged from stdio, its headers sent to the server), with its ${VAR}, ${secret:...} and ${keychain:...} references resolved into the child's
 environment (stdio) only. Every start reads the secrets from the server and
 nothing is cached. Written into a client's MCP configuration by sync, not meant
 to be run by hand. stdout belongs to the server; diagnostics go to stderr.`
