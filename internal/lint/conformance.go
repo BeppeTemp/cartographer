@@ -100,7 +100,9 @@ type Fix struct {
 	Field string `json:"field"`
 	// From is the list item a list_value fix replaces or removes (D1197).
 	From string `json:"from,omitempty"`
-	To   string `json:"to,omitempty"`
+	// To is the replacement text. unescape_newlines has none: the corrected
+	// body is computed by UnescapeNewlines and sent raw by the write gate.
+	To string `json:"to,omitempty"`
 	// Targets are the concepts a fix edits when they are not the finding's own
 	// (retarget_links, D366); empty for every other kind.
 	Targets []string `json:"targets,omitempty"`

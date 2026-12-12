@@ -95,9 +95,11 @@ func gateIdentity(path, check, message string) gateKey {
 }
 
 // gateCount is the multiplicity of a finding for the gate: its Count for a
-// counted check, 1 otherwise.
+// counted check (open_marker; escaped_newlines, whose message is constant so
+// that removing some hits from a page that already had the finding is not a new
+// one), 1 otherwise.
 func gateCount(f lint.Finding) int {
-	if f.Check == "open_marker" && f.Count > 0 {
+	if (f.Check == "open_marker" || f.Check == "escaped_newlines") && f.Count > 0 {
 		return f.Count
 	}
 	return 1
@@ -247,6 +249,18 @@ func judgeWrite(k *kb.KB, toolName string, view *callerView) *ToolResult {
 	if len(introduced) == 0 {
 		return nil
 	}
+	// The corrected body of an escaped_newlines page is read before discard
+	// rolls the tree back, from what the caller sees only (introduced is
+	// already filtered by view.sees).
+	var corrected []string
+	for _, f := range introduced {
+		if f.Check != "escaped_newlines" {
+			continue
+		}
+		if text, ok := correctedBody(k, f.Path); ok {
+			corrected = append(corrected, text)
+		}
+	}
 	discard(k, toolName)
 	introduced = mergeOrphanAndIndex(introduced)
 	for i, f := range introduced {
@@ -257,9 +271,37 @@ func judgeWrite(k *kb.KB, toolName string, view *callerView) *ToolResult {
 	if toolName == "source_register" {
 		advice = sourceRegisterAdvice(introduced)
 	}
+	if len(corrected) > 0 {
+		advice += " For escaped_newlines, resend the body with real line breaks; the corrected body follows as the next content block(s)."
+	}
 	res := errorResult(fmt.Sprintf("write_gate: refused, nothing was written. This call introduced %d finding(s) a write can avoid (D907):\n%s\n%s",
 		len(introduced), body, advice))
+	for _, text := range corrected {
+		res.Content = append(res.Content, ContentBlock{Type: "text", Text: text})
+	}
 	return &res
+}
+
+// correctedBody is the raw content block of a refused escaped_newlines page:
+// a first line naming the page, then the body with real line breaks, verbatim.
+// It is a block of its own, never a field of the JSON finding: json.Marshal
+// would escape the line breaks again, which is the defect being refused. The
+// finding's fix carries no copy of the body (lint stays cheap). It reads the
+// page as the write left it, so it must run before the tree is rolled back.
+func correctedBody(k *kb.KB, findingPath string) (string, bool) {
+	id := strings.TrimSuffix(findingPath, ".md")
+	cd, err := k.ReadConcept(okf.ConceptID(id))
+	if err != nil && strings.HasSuffix(id, "/index") {
+		cd, err = k.ReadConcept(okf.ConceptID(strings.TrimSuffix(id, "/index")))
+	}
+	if err != nil {
+		return "", false
+	}
+	fixed, ok := lint.UnescapeNewlines(cd.Body)
+	if !ok {
+		return "", false
+	}
+	return "corrected body of " + findingPath + " (send it as the body; frontmatter unchanged):\n" + fixed, true
 }
 
 // sourceRegisterAdvice is the trailing advice of a refused source_register,
