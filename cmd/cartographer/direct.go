@@ -1,0 +1,256 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/BeppeTemp/cartographer/internal/client"
+	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+	"github.com/BeppeTemp/cartographer/internal/mcpbridge"
+)
+
+// direct.go: the target of `call` and `mcp` from flags and environment, with or
+// without a client config. Nothing here writes: no client config, no state
+// file, no token file, no lock.
+//
+// A fixed-scope run (directMode) never reads the config, so a broken file does
+// not block a CI job, and it never consults the token file either: the bearer
+// is sent only for an explicit --token-env. CARTOGRAPHER_TOKENS is not read
+// implicitly, because on a host that also runs the server it is the whole
+// token table, and it would go to --url as a bearer.
+
+// directFlags are the flags both commands register beside --provider.
+type directFlags struct {
+	URL           string
+	TokenEnv      string
+	CAFile        string
+	AllowInsecure bool
+	KBs           repeatedString
+}
+
+// addDirectFlags registers --url, --token-env, --kb, --ca-file and
+// --allow-insecure-http on fs. The token is read from the variable named; no
+// flag takes a token.
+func addDirectFlags(fs *flag.FlagSet) *directFlags {
+	f := &directFlags{}
+	fs.StringVar(&f.URL, "url", "", "server URL: run with no client config (also CARTOGRAPHER_SERVER_URL when no config file exists)")
+	fs.StringVar(&f.TokenEnv, "token-env", "", "NAME of the environment variable that holds the bearer token (never the token itself)")
+	fs.Var(&f.KBs, "kb", "KB to serve (repeatable, or comma-separated): with a client config it only narrows the folder's KBs")
+	fs.StringVar(&f.CAFile, "ca-file", "", "PEM file of the private CA that signed the https:// server certificate")
+	fs.BoolVar(&f.AllowInsecure, "allow-insecure-http", false, "accept a plain http:// server URL that is not loopback (the bearer token then travels in clear)")
+	return f
+}
+
+// directMode is the one definition of a fixed-scope run: --url given, or no
+// config file and CARTOGRAPHER_SERVER_URL set. With a config file the
+// environment URL is ignored (it seeds a first `connect` only, D64): a
+// different server needs --url.
+func directMode(f *directFlags, home string) bool {
+	if strings.TrimSpace(f.URL) != "" {
+		return true
+	}
+	if strings.TrimSpace(os.Getenv("CARTOGRAPHER_SERVER_URL")) == "" {
+		return false
+	}
+	return !configFileExists(home)
+}
+
+// configFileExists is false only when the file is absent: any other error
+// (permissions, a directory) leaves the run a config run, which reports it.
+func configFileExists(home string) bool {
+	_, err := os.Stat(clientconfig.Path(home))
+	return err == nil || !errors.Is(err, os.ErrNotExist)
+}
+
+// target is what a session needs: the config (in memory only), the token, and
+// the scope the flags ask for.
+type target struct {
+	Cfg   *clientconfig.Config
+	Token string
+	// Fixed is the scope of a fixed-scope run (mcpbridge.FixedScope); nil with a
+	// config, where the bridge resolves the scope itself.
+	Fixed *mcpbridge.Scope
+	// Narrow is --kb of a config run, already checked against the resolved scope.
+	Narrow []string
+	// Plugins is true when the run loads the plugins of the client config: only
+	// a config run does.
+	Plugins bool
+}
+
+const directInsecureHint = " (for call and mcp: pass --allow-insecure-http or set CARTOGRAPHER_ALLOW_INSECURE_HTTP=1)"
+
+// routedDiscoveryTimeout bounds the one /health request of the discovery.
+const routedDiscoveryTimeout = 10 * time.Second
+
+// resolveTarget turns flags, environment and (maybe) the config into the
+// target. provider and dir are those of a config run; a fixed-scope run needs
+// neither.
+func resolveTarget(f *directFlags, provider, dir string) (*target, error) {
+	home, err := clientconfig.TargetDir()
+	if err != nil {
+		return nil, err
+	}
+	kbs, err := directKBNames(f.KBs)
+	if err != nil {
+		return nil, err
+	}
+	if directMode(f, home) {
+		return resolveFixedTarget(f, kbs)
+	}
+	if strings.TrimSpace(os.Getenv("CARTOGRAPHER_SERVER_URL")) == "" && !configFileExists(home) {
+		return nil, errors.New("no server: pass --url, set CARTOGRAPHER_SERVER_URL, or run cartographer connect")
+	}
+	return resolveConfigTarget(f, kbs, provider, dir)
+}
+
+// directKBNames flattens --kb: an empty name or `all` is refused (omit the
+// flag to serve every KB the token reads).
+func directKBNames(sel repeatedString) ([]string, error) {
+	names := splitCommaList(sel)
+	for _, n := range names {
+		switch strings.TrimSpace(n) {
+		case "":
+			return nil, errors.New("--kb was given an empty name: pass a KB name, or omit --kb")
+		case kbSelectionAll:
+			return nil, errors.New("--kb all is not accepted here: omit --kb to serve every KB the token reads")
+		}
+	}
+	for i := range names {
+		names[i] = strings.TrimSpace(names[i])
+	}
+	return names, nil
+}
+
+// tokenFromEnv validates --token-env and reads it. An empty variable is an
+// error that does not repeat the argument (a pasted token may pass the name
+// check).
+func tokenFromEnv(name string) (string, error) {
+	if err := validateTokenEnvName(name); err != nil {
+		return "", fmt.Errorf("--token-env: %w", err)
+	}
+	v := os.Getenv(name)
+	if v == "" {
+		// Never the argument: a pasted token can pass the name check.
+		return "", errors.New("the variable given to --token-env is unset or empty, so no bearer token would be sent")
+	}
+	return v, nil
+}
+
+func resolveFixedTarget(f *directFlags, kbs []string) (*target, error) {
+	raw := strings.TrimSpace(f.URL)
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("CARTOGRAPHER_SERVER_URL"))
+	}
+	// The KB is --kb: a kb parameter in the URL would meet the one every
+	// request adds (the connect rule), and a password in it is a credential in
+	// argv.
+	if u, perr := url.Parse(raw); perr == nil {
+		if u.Query().Has("kb") {
+			return nil, fmt.Errorf("--url %s carries a kb query parameter: drop it and choose the KB with --kb <name>", u.Redacted())
+		}
+		if u.User != nil {
+			if _, has := u.User.Password(); has {
+				return nil, fmt.Errorf("--url %s carries a password: pass the token with --token-env <VAR>", u.Redacted())
+			}
+		}
+	}
+	cfg := &clientconfig.Config{
+		ServerURL:         raw,
+		ServerName:        "cartographer",
+		AllowInsecureHTTP: f.AllowInsecure,
+		CAFilePath:        f.CAFile,
+	}
+	t := &target{Cfg: cfg}
+	if f.TokenEnv != "" {
+		tok, err := tokenFromEnv(f.TokenEnv)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Auth, cfg.Token, t.Token = true, clientconfig.EnvRefToken(f.TokenEnv), tok
+	}
+	sc := mcpbridge.FixedScope(kbs)
+	t.Fixed = &sc
+	if err := finishTarget(cfg, t.Token); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+func resolveConfigTarget(f *directFlags, kbs []string, provider, dir string) (*target, error) {
+	_, cfg, err := loadWorkspaceConfig()
+	if err != nil {
+		return nil, err
+	}
+	// In memory only: nothing below saves the config.
+	if f.AllowInsecure {
+		cfg.AllowInsecureHTTP = true
+	}
+	if f.CAFile != "" {
+		cfg.CAFilePath = f.CAFile
+	}
+	t := &target{Cfg: cfg, Plugins: true}
+	if f.TokenEnv != "" {
+		tok, err := tokenFromEnv(f.TokenEnv)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Auth, cfg.Token, t.Token = true, clientconfig.EnvRefToken(f.TokenEnv), tok
+	} else if t.Token, err = resolveTokenErr(cfg); err != nil {
+		return nil, err
+	}
+	if len(kbs) > 0 {
+		// --kb only narrows: the resolved scope keeps its read-only KBs, its
+		// binding and everything a sibling adds (Scope.Narrow).
+		if _, err := mcpbridge.Resolve(cfg, provider, dir).Narrow(kbs, cfg.KnownKBs); err != nil {
+			return nil, err
+		}
+		t.Narrow = kbs
+	}
+	if err := finishTarget(cfg, t.Token); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// finishTarget is what both runs share: the CA for the host, the transport
+// gate, and the routed path learned from /health (in memory) when the config
+// records none. It also fixes a hand-written config that has server.url and no
+// state file.
+//
+// mcp exec and the plugin runner still need a recorded routed path: they call
+// NoRoutedEndpointError themselves, and are out of scope here.
+func finishTarget(cfg *clientconfig.Config, token string) error {
+	if err := registerServerCA(cfg); err != nil {
+		var cae *client.CAFileError
+		if errors.As(err, &cae) {
+			if cae.Source == "server.ca_file" && cfg.SourcePath() == "" {
+				cae.Source = "--ca-file"
+			}
+			return errors.New(caFileProblem(cae) + ": " + err.Error())
+		}
+		return err
+	}
+	if err := client.CheckServerURL(cfg.ServerURL, cfg.InsecureHTTPAllowed()); err != nil {
+		if strings.Contains(err.Error(), "plain http://") {
+			return errors.New(err.Error() + directInsecureHint)
+		}
+		return err
+	}
+	if cfg.ServerRoutedPath != "" {
+		return nil
+	}
+	h, err := client.New(cfg.ServerURL, token).WithInsecureHTTP(cfg.InsecureHTTPAllowed()).Health(routedDiscoveryTimeout)
+	if err != nil {
+		return err
+	}
+	if !h.Routed() {
+		return clientconfig.NoRoutedEndpointError(cfg)
+	}
+	cfg.ServerRoutedPath = h.RoutedPath
+	return nil
+}
