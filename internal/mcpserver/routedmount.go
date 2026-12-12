@@ -91,6 +91,18 @@ const (
 	ProvisionedValue = "1"
 )
 
+// IsolatedParam and IsolatedValue are the routed endpoint's `isolated` query
+// parameter (D2768): a folder bound as isolated asks the server to
+// name no KB outside the session's own set. The server confirms it with
+// IsolatedHeader on every response it serves; a server that predates the
+// parameter ignores it and serves a session that names every readable KB, so a
+// client that asked checks the header and fails closed without it.
+const (
+	IsolatedParam  = "isolated"
+	IsolatedValue  = "1"
+	IsolatedHeader = "Cartographer-Isolated"
+)
+
 // AccessHeader is set on every response of a read-only routed session. A bridge
 // that asked for ?access=read checks it: a server that predates the parameter
 // ignores it and would serve a read-write session without saying so.
@@ -299,6 +311,30 @@ func isProvisioned(ctx context.Context) bool {
 	return v
 }
 
+// isolatedKey marks a request of an isolated session (?isolated=1). TRAP: like
+// provisionedKey it rides the request context and never the cached routed view
+// (the view is shared by every URL that resolves to the same set). The session
+// set rides the same context (withRoutedSet, put on the outer context by the
+// routed mount), and isolatedOutside is the one predicate that reads both.
+type isolatedKey struct{}
+
+func withIsolated(ctx context.Context) context.Context {
+	return context.WithValue(ctx, isolatedKey{}, true)
+}
+
+func isIsolated(ctx context.Context) bool {
+	v, _ := ctx.Value(isolatedKey{}).(bool)
+	return v
+}
+
+// isolatedOutside reports whether the request is isolated and name is not in
+// its session set: the KB must then be named nowhere. An isolated context with
+// no set holds nothing, so it answers true for every name (fail closed). A
+// request that is not isolated is never outside.
+func isolatedOutside(ctx context.Context, name string) bool {
+	return isIsolated(ctx) && !containsString(routedSetFrom(ctx), name)
+}
+
 // operatorKey marks a request that is the operator's own surface (the Atlas UI
 // API), which keeps the full, command-bearing texts like a provisioned client.
 type operatorKey struct{}
@@ -445,7 +481,7 @@ func (m *MultiKBServer) readOnlyIn(set []string, rawRO []string) []string {
 // read-only through access=) the view is the routedKBsReadOnly one; a strict
 // subset leaves the view alone and the caller puts the names on the request
 // context (TRAP: only the all-KBs case may enter the cache key).
-func (m *MultiKBServer) routedForReadOnly(ctx context.Context, rawKBs []string, access string, rawRO []string) (*Server, []string, map[string]string, []string, error) {
+func (m *MultiKBServer) routedForReadOnly(ctx context.Context, rawKBs []string, access string, rawRO []string, isolated bool) (*Server, []string, map[string]string, []string, error) {
 	seen := splitNames(rawKBs)
 	readable := readableKBs(ctx, m.routedNames)
 	if len(readable) == 0 {
@@ -486,6 +522,11 @@ func (m *MultiKBServer) routedForReadOnly(ctx context.Context, rawKBs []string, 
 	sort.Strings(set)
 	sort.Strings(unknown)
 	if len(set) == 0 {
+		// An isolated session names only what the client itself sent: the KBs the
+		// token reads are not told to a folder that asked not to hear of them.
+		if isolated {
+			return nil, unknown, nil, nil, fmt.Errorf("unknown kb in kbs: %s not mounted on this server", quoteJoin(unknown))
+		}
 		return nil, unknown, nil, nil, fmt.Errorf("unknown kb in kbs: %s not mounted on this server, which mounts %s",
 			quoteJoin(unknown), strings.Join(readable, ", "))
 	}

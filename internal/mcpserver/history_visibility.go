@@ -216,6 +216,9 @@ func reachesKB(ctx requestContext, name string) bool {
 	if name == "" {
 		return true
 	}
+	if isolatedOutside(ctx, name) {
+		return false
+	}
 	return auth.PrincipalFromContext(ctx).Policy.HasKBAccess(name, false)
 }
 

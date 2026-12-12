@@ -716,8 +716,17 @@ func (m *MultiKBServer) Handler() http.Handler {
 				http.Error(w, fmt.Sprintf("invalid provisioned %q: the only accepted value is %q (omit it for a client that has no Cartographer client side)", v, ProvisionedValue), http.StatusBadRequest)
 				return
 			}
+			isolated := false
+			switch v := r.URL.Query().Get(IsolatedParam); v {
+			case "":
+			case IsolatedValue:
+				isolated = true
+			default:
+				http.Error(w, fmt.Sprintf("invalid isolated %q: the only accepted value is %q (omit it for a session that may name the other KBs of the token)", v, IsolatedValue), http.StatusBadRequest)
+				return
+			}
 			q := r.URL.Query()
-			srv, unknown, renamed, ro, err := m.routedForReadOnly(r.Context(), q["kbs"], access, q[ReadonlyParam])
+			srv, unknown, renamed, ro, err := m.routedForReadOnly(r.Context(), q["kbs"], access, q[ReadonlyParam], isolated)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
@@ -738,6 +747,13 @@ func (m *MultiKBServer) Handler() http.Handler {
 			}
 			if provisioned {
 				ctx = withProvisioned(ctx)
+			}
+			// Isolated: the set goes on the OUTER context, so the code that runs
+			// before dispatch (the connection notice, the refusals) already sees
+			// it. The header is confirmed on every response.
+			if isolated {
+				w.Header().Set(IsolatedHeader, IsolatedValue)
+				ctx = withRoutedSet(withIsolated(ctx), srv.connKBs)
 			}
 			srv.handleMCP(w, r.WithContext(ctx))
 			return
