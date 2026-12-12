@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
@@ -57,6 +58,31 @@ func TestRolePermissionsCompileWritesDrafts(t *testing.T) {
 	perms := rolePermissions(map[string]config.RoleSpec{"d": roles[0]}, []string{"d"})
 	if len(perms) != 2 || !perms[0].DraftsOnly || perms[1].DraftsOnly {
 		t.Fatalf("perms = %+v", perms)
+	}
+}
+
+// AC-auth-hardening-1: secrets: allow compiles to exactly the permission of
+// the same rule without the key, on a write rule, a read rule and a drafts rule;
+// only "none" reaches NoSecrets.
+func TestRolePermissionsCompileSecretsAllowLikeTheOmittedKey(t *testing.T) {
+	for name, rule := range map[string]config.RuleSpec{
+		"rw":     {KB: "docs", Access: "rw"},
+		"r":      {KB: "docs", Access: "r"},
+		"drafts": {KB: "docs", Access: "rw", Writes: "drafts"},
+	} {
+		withAllow := rule
+		withAllow.Secrets = "allow"
+		compile := func(r config.RuleSpec) []auth.Permission {
+			return rolePermissions(map[string]config.RoleSpec{"x": {Name: "x", Rules: []config.RuleSpec{r}}}, []string{"x"})
+		}
+		if got, want := compile(withAllow), compile(rule); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: allow compiles to %+v, the omitted key to %+v", name, got, want)
+		}
+		none := rule
+		none.Secrets = "none"
+		if p := compile(none); len(p) != 1 || !p[0].NoSecrets {
+			t.Errorf("%s: none did not reach NoSecrets: %+v", name, p)
+		}
 	}
 }
 
