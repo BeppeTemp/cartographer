@@ -150,3 +150,57 @@ func ValidateFrontmatterYAML(content []byte) error {
 	_, err := FrontmatterYAML(content)
 	return err
 }
+
+// FrontmatterApprovalRegion returns the bytes an approval covers of a skill's or
+// agent's Markdown file besides its other files: the frontmatter block, from the
+// start of the file to the closer both readers find (FrontmatterYAML and
+// okf.SplitFrontmatter agree on where it ends), normalised as FrontmatterYAML does
+// (BOM stripped, CRLF to LF). ok is false when the whole file must be covered:
+// the readers disagree on whether a block exists or where it ends, a block is
+// never closed, its YAML does not parse, or the file holds a lone CR (the two
+// readers normalise it differently). An empty region with ok true means neither
+// reader found a block.
+func FrontmatterApprovalRegion(content []byte) (region []byte, ok bool) {
+	doc, err := FrontmatterYAML(content)
+	if err != nil {
+		return nil, false
+	}
+	text := strings.TrimPrefix(string(content), "\ufeff")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	if strings.Contains(text, "\r") {
+		return nil, false
+	}
+	_, body, hasOKF := okf.SplitFrontmatter(string(content))
+	switch {
+	case doc == nil && !hasOKF:
+		return nil, true
+	case doc == nil || !hasOKF:
+		return nil, false
+	}
+	okfEnd := len(text) - len(body)
+	// The YAML closer: the first delimiter line after the opening one, the same
+	// scan FrontmatterYAML makes.
+	yamlEnd, pos, opened := -1, 0, false
+	for _, line := range strings.SplitAfter(text, "\n") {
+		t := strings.TrimRight(strings.TrimRight(line, "\n"), " \t")
+		pos += len(line)
+		if !opened {
+			if strings.TrimSpace(t) == "" {
+				continue
+			}
+			opened = true
+			continue
+		}
+		if t == "---" || t == "..." {
+			yamlEnd = pos
+			break
+		}
+	}
+	if yamlEnd < 0 {
+		return nil, false
+	}
+	if yamlEnd != okfEnd {
+		return nil, false // the readers disagree on where the block ends
+	}
+	return []byte(text[:yamlEnd]), true
+}
