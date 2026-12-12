@@ -282,6 +282,7 @@ func WithoutDirectiveLines(m contract.Manifest, drops []contract.DirectiveDrop) 
 		f.Content = []byte(strings.Join(kept, "\n"))
 		a.Files = []contract.ArtifactFile{f}
 		a.ContentHash = contract.HashArtifactFiles(a.Files)
+		a.ApprovalHash = contract.ApprovalHashFiles(a.Kind, a.Files)
 		arts[i] = a
 	}
 	m.Artifacts = arts
@@ -434,6 +435,7 @@ func withSkillsLine(a contract.Artifact, line string) contract.Artifact {
 	f.Content = []byte(out)
 	a.Files = []contract.ArtifactFile{f}
 	a.ContentHash = contract.HashArtifactFiles(a.Files)
+	a.ApprovalHash = contract.ApprovalHashFiles(a.Kind, a.Files)
 	return a
 }
 

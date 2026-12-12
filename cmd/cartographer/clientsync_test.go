@@ -1994,3 +1994,65 @@ func TestFeedbackForProjection_PartialFailureDoesNotDowngrade(t *testing.T) {
 		t.Errorf("bundle-only = %q", got)
 	}
 }
+
+func approvalWirePulled(t *testing.T, kind, source, approval string) pulledArtifactJSON {
+	t.Helper()
+	files := []contract.ArtifactFile{
+		{Path: "SKILL.md", Content: []byte("---\nname: x\ndescription: d\n---\nBody.\n")},
+		{Path: "run.sh", Content: []byte("echo hi\n"), Executable: true},
+	}
+	pf := make([]pulledFileJSON, len(files))
+	for i, f := range files {
+		pf[i] = pulledFileJSON{Path: f.Path, ContentB64: base64.StdEncoding.EncodeToString(f.Content), Executable: f.Executable}
+	}
+	return pulledArtifactJSON{Kind: kind, Name: "x", Source: source, ContentHash: provisioning.ContentHashFiles(files), ApprovalHash: approval, Files: pf}
+}
+
+// AC-approval-scope-7: the client recomputes the approval hash and never trusts the field.
+func TestDecodePulledArtifactRecomputesApprovalHash(t *testing.T) {
+	var issues []string
+	good := approvalWirePulled(t, "skill", "kb:kb-a", "")
+	want := contract.ApprovalHashFiles("skill", []contract.ArtifactFile{
+		{Path: "SKILL.md", Content: []byte("---\nname: x\ndescription: d\n---\nBody.\n")},
+		{Path: "run.sh", Content: []byte("echo hi\n"), Executable: true},
+	})
+	if want == "" {
+		t.Fatal("no approval hash for a skill")
+	}
+	for name, sent := range map[string]string{
+		"empty":        "",
+		"other scheme": "v0:" + strings.Repeat("f", 64),
+		"correct":      want,
+	} {
+		pa := good
+		pa.ApprovalHash = sent
+		art, err := decodePulledArtifact(pa, &issues)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if art.ApprovalHash != want {
+			t.Errorf("%s: approval hash %q, want the recomputed %q", name, art.ApprovalHash, want)
+		}
+	}
+	pa := good
+	pa.ApprovalHash = "v1:" + strings.Repeat("0", 64)
+	if _, err := decodePulledArtifact(pa, &issues); err == nil || !strings.Contains(err.Error(), "approval hash mismatch") {
+		t.Fatalf("a wrong value of the client's scheme must be refused, got %v", err)
+	}
+}
+
+// AC-approval-scope-9: a field sent for a bundle or instructions artifact is ignored.
+func TestDecodePulledArtifactIgnoresApprovalHashWhereThereIsNone(t *testing.T) {
+	var issues []string
+	bogus := "v1:" + strings.Repeat("0", 64)
+	bundle := approvalWirePulled(t, "skill", "bundle", bogus)
+	art, err := decodePulledArtifact(bundle, &issues)
+	if err != nil || art.ApprovalHash != "" {
+		t.Errorf("bundle: %q, %v", art.ApprovalHash, err)
+	}
+	instr := approvalWirePulled(t, "instructions", "kb:kb-a", bogus)
+	art, err = decodePulledArtifact(instr, &issues)
+	if err != nil || art.ApprovalHash != "" {
+		t.Errorf("instructions: %q, %v", art.ApprovalHash, err)
+	}
+}

@@ -46,6 +46,7 @@ func WithoutSkillsLine(a contract.Artifact) contract.Artifact {
 	files := []contract.ArtifactFile{f}
 	a.Files = files
 	a.ContentHash = contract.HashArtifactFiles(files)
+	a.ApprovalHash = contract.ApprovalHashFiles(a.Kind, files)
 	return a
 }
 
