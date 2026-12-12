@@ -201,6 +201,23 @@ mustnt meridian-ingress-ratelimit "$c" 'rate_limit: "?off"?$' "the chart switche
 must meridian-full "$(one meridian-full ConfigMap meridian)" '^      rate_limit: "?off"?$' "the ingress case without auth.rate_limit does not render it off"
 # The Ingress off: the key stays unset (the server default applies).
 mustnt meridian-minimal "$(one meridian-minimal ConfigMap meridian)" 'rate_limit' "a render without the Ingress carries auth.rate_limit"
+# NOTES.txt is not part of helm template and helm install wants a cluster even with --dry-run=client, so a copy of the
+# chart renders its text as the data of a ConfigMap (every line indented, which a block scalar keeps; the first template action trims the newline before it, so a `.` line leads).
+notes() {
+  local c="$work/notes-chart"
+  rm -rf "$c"
+  cp -R "$chart" "$c"
+  { printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: notes\ndata:\n  notes: |\n    .\n'; awk '{ print "    " $0 }' "$chart/templates/NOTES.txt"; } >"$c/templates/zz-notes.yaml"
+  helm template ci "$c" --show-only templates/zz-notes.yaml "$@" || fail "the NOTES.txt copy does not render"
+}
+n=$(notes -f "$chart/ci/meridian-full-values.yaml")
+grep -q 'the brake on failed authentications is off behind the Ingress' <<<"$n" || fail "meridian-full: NOTES does not say the brake is off behind the Ingress"
+n=$(notes -f "$chart/ci/meridian-ingress-failures-values.yaml")
+grep -q 'has no shared_addresses: its brake locks out every user after' <<<"$n" || fail "meridian-ingress-failures: NOTES does not warn about a mapping without shared_addresses"
+n=$(notes -f "$chart/ci/meridian-ingress-ratelimit-values.yaml")
+! grep -q 'failed authentications\|brake' <<<"$n" || fail "meridian-ingress-ratelimit: NOTES warns although shared_addresses is set"
+n=$(notes -f "$chart/ci/meridian-minimal-values.yaml")
+! grep -q 'brake' <<<"$n" || fail "meridian-minimal: NOTES speaks of the brake without the Ingress"
 
 # A token read from a file of the credentials Secret: no CARTOGRAPHER_TOKENS (it would replace
 # the YAML list, token_file entries included) and the path reaches the ConfigMap.

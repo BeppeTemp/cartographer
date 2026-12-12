@@ -554,7 +554,21 @@ func (ts *TokenStore) lookup(token string) (Principal, lookupStatus) {
 	return clonePrincipal(e.principal), st
 }
 
+// lookupEntry is lookupRaw with the entry zeroed for every status but OK, so a
+// refused token never names its principal: Validate, PrincipalOf, the public
+// paths and recheck keep that contract.
 func (ts *TokenStore) lookupEntry(token string) (tokenEntry, lookupStatus) {
+	e, st := ts.lookupRaw(token)
+	if st != lookupOK {
+		return tokenEntry{}, st
+	}
+	return e, st
+}
+
+// lookupRaw is the lookup itself. For an expired token it still returns the
+// entry, which exists for one reason: the audit line of a lockout names the id
+// of the token a refused bearer matched. Nothing else may read it.
+func (ts *TokenStore) lookupRaw(token string) (tokenEntry, lookupStatus) {
 	// Constant-time scan of every entry: the time does not depend on how much
 	// of the digest matches or on which entry matches, so the loop never
 	// leaves on a match.
@@ -573,7 +587,7 @@ func (ts *TokenStore) lookupEntry(token string) (tokenEntry, lookupStatus) {
 		if _, seen := ts.expiredLogged.LoadOrStore(expiredKey{e.principal.ID, e.expiresAt}, true); !seen {
 			log.Printf("auth: token %q expired at %s, refused", e.principal.ID, e.expiresAt.UTC().Format(time.RFC3339))
 		}
-		return tokenEntry{}, lookupExpired
+		return e, lookupExpired
 	}
 	return e, lookupOK
 }
@@ -609,24 +623,39 @@ func (ts *TokenStore) Middleware(next http.Handler) http.Handler {
 			// (no token, an invalid one: never a 401 here) brings none, so the
 			// zero principal reads nothing. /health relies on it to name KBs
 			// only to a caller that proved who it is.
-			if token, ok := extractBearer(r); ok {
-				if principal, valid := ts.publicPrincipal(token); valid {
-					r = r.WithContext(ContextWithPrincipal(r.Context(), principal))
+			//
+			// The brake applies with a twist: a locked peer is served without
+			// a principal (the lookup is skipped, so /health is no token
+			// oracle for a guesser), and a refused bearer counts, once per
+			// distinct value, like on any other path. /health never answers 429.
+			if _, locked := ts.peerLocked(r.RemoteAddr); !locked {
+				if token, ok := extractBearer(r); ok {
+					if principal, valid := ts.publicPrincipal(r, token); valid {
+						r = r.WithContext(ContextWithPrincipal(r.Context(), principal))
+					}
 				}
 			}
 			next.ServeHTTP(w, r)
 			return
 		}
+		// The lock is checked before the token is looked at: a lock checked
+		// after the lookup would let the next guess succeed. It depends on the
+		// TCP peer only, so the 429 says nothing about the bearer.
+		if retry, locked := ts.peerLocked(r.RemoteAddr); locked {
+			tooManyRequests(w, retry)
+			return
+		}
 		token, ok := extractBearer(r)
 		if !ok {
-			unauthorized(w)
+			unauthorized(w) // a missing bearer is a probe, not a guess: not counted
 			return
 		}
 		// One snapshot for the token and the mapping, so a reload between the
 		// two cannot pair a token with another generation's groups.
 		proxy := ts.snap.Load().proxy
-		entry, st := ts.lookupEntry(token)
+		entry, st := ts.lookupRaw(token)
 		if st != lookupOK {
+			ts.countRefused(r.RemoteAddr, token, st, entry)
 			unauthorized(w)
 			return
 		}
@@ -658,11 +687,15 @@ func (ts *TokenStore) Middleware(next http.Handler) http.Handler {
 // publicPrincipal is who a valid bearer is on a public path. The proxy
 // identity is never resolved there (no identity hook call), so a proxy token
 // under RequireUser, which is never a principal itself, brings none.
-func (ts *TokenStore) publicPrincipal(token string) (Principal, bool) {
+func (ts *TokenStore) publicPrincipal(r *http.Request, token string) (Principal, bool) {
 	proxy := ts.snap.Load().proxy
-	entry, st := ts.lookupEntry(token)
-	if st != lookupOK || (entry.proxy && proxy != nil && proxy.RequireUser) {
+	entry, st := ts.lookupRaw(token)
+	if st != lookupOK {
+		ts.countRefused(r.RemoteAddr, token, st, entry)
 		return Principal{}, false
+	}
+	if entry.proxy && proxy != nil && proxy.RequireUser {
+		return Principal{}, false // not a refused bearer: not counted
 	}
 	return clonePrincipal(entry.principal), true
 }
@@ -865,6 +898,32 @@ func extractBearer(r *http.Request) (string, bool) {
 		return "", false
 	}
 	return token, true
+}
+
+// countRefused counts a refused bearer against its peer (unknown or expired:
+// the proxy's require_user refusal and a missing bearer never come here). The
+// id of an expired token goes to the audit line of a lockout, never a value.
+func (ts *TokenStore) countRefused(remoteAddr, token string, st lookupStatus, entry tokenEntry) {
+	id := ""
+	if st == lookupExpired {
+		id = entry.principal.ID
+	}
+	ev, locked := ts.noteRefused(remoteAddr, token, id)
+	if !locked {
+		return
+	}
+	msg := fmt.Sprintf("auth: rate limit: peer %s locked for %ds after %d distinct refused bearers", ev.Peer, int((ev.Until.Sub(ts.now())+time.Second-1)/time.Second), ev.Failures)
+	if len(ev.TokenIDs) > 0 {
+		msg += fmt.Sprintf(" (expired tokens matched: %q)", ev.TokenIDs)
+	}
+	log.Print(msg)
+}
+
+// tooManyRequests answers a locked peer: 429 and Retry-After, and nothing that
+// says which kind of bearer was refused, or whether one was sent.
+func tooManyRequests(w http.ResponseWriter, retry time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(int((retry+time.Second-1)/time.Second)))
+	http.Error(w, "too many failed attempts from this address; a stale token on the same address is the usual cause", http.StatusTooManyRequests)
 }
 
 func unauthorized(w http.ResponseWriter) {

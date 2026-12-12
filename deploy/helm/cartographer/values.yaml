@@ -43,8 +43,10 @@ meridian:
   # auth.mode is a quoted string, because a bare on is a YAML boolean.
   # Secrets never go here: tokens come from meridian.tokens or meridian.extraEnvFrom.
   # Behind the Ingress every request reaches Meridian from the ingress pod, one peer address for every
-  # user: with the Ingress on and auth.rate_limit unset the chart renders auth.rate_limit: off. Set the key
-  # to take it over (shared_addresses is a list of CIDRs).
+  # user: the brake on failed authentications (20 distinct refused tokens in 5 minutes per address) would
+  # lock everyone out together, so with the Ingress on and auth.rate_limit unset the chart renders
+  # auth.rate_limit: off. Set the key to turn the brake on (shared_addresses is a list of CIDRs: the
+  # ingress range). NOTES.txt says so when the Ingress is on and shared_addresses is not set.
   config:
     auth:
       mode: "on"

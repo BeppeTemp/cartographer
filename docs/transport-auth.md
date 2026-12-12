@@ -340,6 +340,50 @@ classifying as `unauthorized` in `cartographer status --output json` and keep
 matching the client-side unauthorized check, so the wording can change without
 breaking a caller.
 
+### Failed attempts are rate limited
+
+A guess at a bearer token is slowed by a brake on the TCP peer address
+([D2786](decisions/D2786-auth-rate-limit.md)), on by default and
+configured by `auth.rate_limit` (`docs/deployment.md`).
+
+- **What counts.** A presented bearer the server refused (unknown or expired),
+  once per distinct value: one stale token retried a thousand times is one
+  failure, so the tray polling `/health` with an old token and a client holding a
+  rotated token count once per window, while a guesser, who never repeats, is
+  counted exactly. A request with no bearer is not counted, and neither is the
+  trusted proxy's `require_user` 401. The server remembers only a keyed digest of
+  each value, never the value.
+- **The key.** The peer address of the TCP connection, never a header
+  (`X-Forwarded-For` is ignored): IPv4 as is, IPv6 reduced to its /64, an
+  IPv4-in-IPv6 address as the IPv4 one. Loopback, the addresses of
+  `auth.rate_limit.shared_addresses` and those of
+  `auth.proxy_identity.trusted_addresses` are never counted and never locked: a
+  reverse proxy or an ingress shares one address for every user and belongs in
+  `shared_addresses`.
+- **The lock.** A fixed window opens with the first failure of an address. The
+  failure that makes the distinct count reach `failures` (20) locks the address
+  until the window (`window`, 5 minutes) ends: that request still gets `401`, the
+  next gets `429` with `Retry-After` (the remaining seconds, at least 1), a valid
+  token included. The lock is checked before the token is looked at, which is what
+  makes it stop guessing; the cost is that every user behind one unlisted address
+  shares it. Requests refused during a lock are not counted, and a 429 answers
+  the same whatever bearer was sent, so it tells nothing about a token.
+- **No oracle.** There is no lock on a token id: an expired token can never
+  authenticate, and a 429 on it would tell a former holder that the value was
+  once valid. `/health` never answers 429 and never checks the lock; a refused
+  bearer on it counts like on any path, and a locked address is served without a
+  principal there.
+- **State.** In memory and per replica: a reload (and the swap of the token set
+  by a token-file rotation) keeps the counters and the locks, a restart resets
+  them. The table holds at most 10 000 addresses and a bounded number of
+  digests; when it is full the least recently seen entry is evicted (one log
+  line when eviction starts), a new address is always tracked and a full table
+  never refuses anyone. A lockout logs `auth: rate limit: peer <address> locked
+  for <n>s after <k> distinct refused bearers`. A stream that was open when its
+  address got locked is not cut.
+- **CORS.** `APICORS` stands outside the token middleware: a preflight from a
+  locked address is answered, and a 429 to a listed origin exposes `Retry-After`.
+
 ### Validation is strict, on the effective configuration
 
 The auth configuration is validated **after** YAML, environment and flags are

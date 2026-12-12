@@ -93,10 +93,11 @@ while the Secret is set, the other `tls` keys (`hsts_max_age`, `reload_interval`
 Service (for ingress-nginx, `nginx.ingress.kubernetes.io/backend-protocol: HTTPS` in
 `meridian.ingress.annotations`).
 
-**Behind the Ingress.** Every request reaches Meridian from the ingress pod, one peer address for every user. With
-`meridian.ingress.enabled` and `meridian.config.auth.rate_limit` unset the chart renders `auth.rate_limit: off` in the ConfigMap. Set the
-key to take it over: `shared_addresses` is a list of CIDRs (the chart refuses a scalar), and `ci/meridian-ingress-ratelimit-values.yaml`
-is an example.
+**Behind the Ingress.** Meridian's brake on failed authentications keys a request by its TCP peer, which behind the Ingress is the
+ingress pod for every user. With `meridian.ingress.enabled` and `meridian.config.auth.rate_limit` unset the chart renders
+`auth.rate_limit: off`: the brake is off. To turn it on put the ingress range in `meridian.config.auth.rate_limit.shared_addresses` (a list
+of CIDRs; such a peer is never counted or locked, the chart refuses a scalar) or set `failures` and `window` knowingly. `NOTES.txt` says the
+brake is off, or warns when the mapping has no `shared_addresses`; `ci/meridian-ingress-ratelimit-values.yaml` is an example.
 
 **Persistence.** By default a claim `<fullname>-data` that survives `helm uninstall`. Installing the
 release again fails in Helm on ownership: set `meridian.persistence.existingClaim: <fullname>-data`.
