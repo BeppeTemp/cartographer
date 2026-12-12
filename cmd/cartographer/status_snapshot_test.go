@@ -64,7 +64,7 @@ func TestClassifyNetworkErrorAndOutputValidation(t *testing.T) {
 func TestStatusTableRetainsDriftDetails(t *testing.T) {
 	s := statusSnapshot{Schema: statusSchema, Reachable: true, Client: "v1", Server: "v1", ServerURL: "http://x/mcp", State: "drift", Providers: []providerStatus{{Name: "claude", Connected: true, State: "drift", Revision: "new", LockRevision: "old", Kinds: "skill 0/1", Added: []statusArtifact{{Kind: "hook", Name: "h", Source: "kb:x", Signed: false}}, Updated: []statusArtifact{{Kind: "skill", Name: "s", Source: "kb:x", Signed: true}}, Removed: []statusArtifact{{Kind: "agent", Name: "a", Path: "a.json"}}}}}
 	out := withStdout(t, func() { renderStatus("table", s, 1) })
-	for _, want := range []string{"drift (manifest new, lock old)", "skill 0/1", "+ hook/h [kb:x] trust=needs_approval", "new hook: the sync registers it itself in .claude/settings.json", "~ skill/s [kb:x] trust=verified", "- agent/a (a.json)"} {
+	for _, want := range []string{"drift (manifest new, lock old)", "skill 0/1", "pending approval hook/h [kb:x] (providers: claude): not approved yet", "approve: cartographer approve hook h --kb x", "1 approval(s) pending, see above", "~ skill/s [kb:x] trust=verified", "- agent/a (a.json)"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in %s", want, out)
 		}
@@ -150,7 +150,7 @@ func TestStatusHookHintIsPerProvider(t *testing.T) {
 		{"kiro", ".kiro/hooks/cartographer.json"},
 		{"copilot", "cartographer-h.json"},
 	} {
-		s := statusSnapshot{Schema: statusSchema, Reachable: true, Client: "v1", Server: "v1", ServerURL: "http://x/mcp", State: "drift", Providers: []providerStatus{{Name: tc.provider, Connected: true, State: "drift", Revision: "n", LockRevision: "o", Added: []statusArtifact{{Kind: "hook", Name: "h", Source: "kb:x"}}, Updated: []statusArtifact{{Kind: "hook", Name: "h", Source: "kb:x"}}}}}
+		s := statusSnapshot{Schema: statusSchema, Reachable: true, Client: "v1", Server: "v1", ServerURL: "http://x/mcp", State: "drift", Providers: []providerStatus{{Name: tc.provider, Connected: true, State: "drift", Revision: "n", LockRevision: "o", Added: []statusArtifact{{Kind: "hook", Name: "h", Source: "kb:x", Trust: "approved"}}, Updated: []statusArtifact{{Kind: "hook", Name: "h", Source: "kb:x", Trust: "approved"}}}}}
 		out := withStdout(t, func() { renderStatus("table", s, 1) })
 		if !strings.Contains(out, tc.want) {
 			t.Errorf("%s: missing %q in %s", tc.provider, tc.want, out)
@@ -337,7 +337,7 @@ func TestStatusShowsArtifactHeldForChangedPlaceholderPath(t *testing.T) {
 
 	s := statusSnapshot{Schema: statusSchema, State: "drift", Providers: []providerStatus{{Name: "claude", Connected: true, State: "drift", Revision: "r", LockRevision: "r", Updated: got}}}
 	table := withStdout(t, func() { renderStatus("table", s, 0) })
-	for _, want := range []string{"held: a placeholder it cites resolves differently", "path:tool", p1 + " -> " + p2, "review and approve: cartographer approve hook greet --kb kb-a", "approval pending"} {
+	for _, want := range []string{"a placeholder it cites resolves differently", "path:tool", p1 + " -> " + p2, "approve: cartographer approve hook greet --kb kb-a", "approval pending"} {
 		if !strings.Contains(table, want) {
 			t.Errorf("table lacks %q:\n%s", want, table)
 		}
@@ -433,6 +433,15 @@ func TestStatusResolvesKBDeclaredPathDefault(t *testing.T) {
 	}
 }
 
+// pendingCommands is the approve text of each pending approval of p, in order.
+func pendingCommands(p providerStatus) []string {
+	var out []string
+	for _, a := range pendingApprovals([]providerStatus{p}) {
+		out = append(out, a.approveText())
+	}
+	return out
+}
+
 // The approval line names the real command of each artifact waiting for one,
 // not the template with its three placeholders.
 func TestApproveCommands_NameTheRealCommand(t *testing.T) {
@@ -451,11 +460,11 @@ func TestApproveCommands_NameTheRealCommand(t *testing.T) {
 	want := []string{
 		"cartographer approve hook greet --kb kb-a",
 		"cartographer approve mcp tools --kb kb-b",
-		"cartographer plugin approve demo",
 		"cartographer approve hook held --kb kb-c",
+		"cartographer plugin approve demo",
 	}
-	if got := approveCommands(p); !slices.Equal(got, want) {
-		t.Errorf("approveCommands = %q, want %q", got, want)
+	if got := pendingCommands(p); !slices.Equal(got, want) {
+		t.Errorf("pending commands = %q, want %q", got, want)
 	}
 }
 
@@ -469,9 +478,9 @@ func TestApproveCommands_AShellNameGetsNoCommand(t *testing.T) {
 		{Kind: "hook", Name: "a b", Source: "kb:kb-a", Approve: "cartographer approve hook a b --kb kb-a"},
 		{Kind: "agent", Name: "p", Source: "plugin:de mo"},
 	}}
-	got := approveCommands(p)
+	got := pendingCommands(p)
 	if len(got) != 5 {
-		t.Fatalf("approveCommands = %q, want one description each", got)
+		t.Fatalf("pending commands = %q, want one description each", got)
 	}
 	for _, line := range got {
 		if strings.HasPrefix(line, "cartographer ") || !strings.Contains(line, "no command is printed") {

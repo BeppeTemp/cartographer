@@ -516,6 +516,10 @@ type statusSnapshot struct {
 	// The text is the manifest issue, raw.
 	CatalogueWarnings []string         `json:"catalogue_warnings,omitempty"`
 	Providers         []providerStatus `json:"providers"`
+	// PendingApprovals lists once each the artifacts waiting for `cartographer
+	// approve`, across providers and workspace projections (additive; each
+	// provider keeps its own approval_pending and per-artifact trust).
+	PendingApprovals []pendingApproval `json:"pending_approvals,omitempty"`
 	// Plugins lists the configured plugins (additive, schema unchanged); absent
 	// when none is configured.
 	Plugins []pluginStatus `json:"plugins,omitempty"`
@@ -956,6 +960,7 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 		tagProjectScope(p.Updated, provProjections[p.Name], manifests)
 		s.State = "drift"
 	}
+	s.PendingApprovals = pendingApprovals(s.Providers)
 	// Now that the providers say which agents they show as held.
 	s.Issues, s.CatalogueWarnings = statusIssues(manifests, s.Providers)
 	// A refused skill or hook is named by its provider's refused line, with the

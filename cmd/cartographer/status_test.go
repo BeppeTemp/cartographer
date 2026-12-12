@@ -666,7 +666,7 @@ func TestStatus_HeldPreExistingHookIsPendingUntilApproved(t *testing.T) {
 			t.Errorf("cmdStatus with a held hook = %d, want 1", code)
 		}
 	})
-	if !strings.Contains(out, "hook/guard") || !strings.Contains(out, "needs_approval") {
+	if !strings.Contains(out, "pending approval hook/guard") {
 		t.Errorf("output = %q, want the hook reported pending", out)
 	}
 

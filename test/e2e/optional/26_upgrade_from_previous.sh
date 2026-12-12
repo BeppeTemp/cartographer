@@ -221,7 +221,16 @@ client "$PREV_BIN" sync >"${WORK_DIR}/prev-sync.out"
 cat "${WORK_DIR}/prev-sync.out"
 # Approve what waits, as a user does; a tag without the approval gate asks
 # nothing, and that is the state D1166 migrates.
-mapfile -t waiting < <(sed -n 's/^\[claude\] needs_approval: \([a-z]*\)\/\([^ ]*\) \[kb:kb\]$/\1 \2/p' "${WORK_DIR}/prev-sync.out" | sort -u)
+# AC-approval-scope-28: the line has two shapes: `[claude] needs_approval: kind/name [kb:kb]` (one per
+# provider, older tags) and `needs_approval: kind/name [kb:kb] (claude, codex)`
+# (one per artifact). Both are read; a line seen and not parsed fails loudly
+# instead of leaving `waiting` empty and the scenario green on nothing.
+mapfile -t waiting < <(sed -n 's/^\(\[[^]]*\] \)\{0,1\}needs_approval: \([a-z]*\)\/\([^ ]*\) \[kb:kb\]\( ([^)]*)\)\{0,1\}$/\2 \3/p' "${WORK_DIR}/prev-sync.out" | sort -u)
+if [[ ${#waiting[@]} -eq 0 ]] && grep -q 'needs_approval:' "${WORK_DIR}/prev-sync.out"; then
+    cat "${WORK_DIR}/prev-sync.out"
+    echo "[ERROR] ${PREV_REF} reports an approval this scenario cannot parse: the output shape changed" >&2
+    exit 1
+fi
 for w in "${waiting[@]}"; do
     read -r kind name <<<"$w"
     client "$PREV_BIN" approve "$kind" "$name" --kb kb --yes >/dev/null
