@@ -45,7 +45,7 @@ func TestAPIRoutes_Tiers(t *testing.T) {
 		"/kbs/{kb}/artifact": tierInternal, "/kbs/{kb}/secrets": tierInternal,
 		"/kbs/{kb}/placeholders": tierInternal, "/kbs/{kb}/audit": tierInternal,
 		"/kbs/{kb}/maintenance/summary": tierInternal, "/kbs/{kb}/components": tierInternal,
-		"/kbs/{kb}/maintenance/review": tierPreview,
+		"/kbs/{kb}/maintenance/review": tierPreview, "/tokens/last-use": tierInternal,
 	}
 	for _, rt := range apiRoutes {
 		if w, ok := want[rt.Pattern]; ok && rt.Tier != w {

@@ -142,6 +142,10 @@ var apiRoutes = buildAPIRoutes([]apiRoute{
 		Handler: func(m *MultiKBServer, w http.ResponseWriter, r *http.Request, _ string, _ *Server) {
 			m.uiSettings(w, r)
 		}},
+	{Pattern: "/tokens/last-use", Tier: tierInternal, Summary: "The last use of each live token, from the audit log (admin only)",
+		Handler: func(m *MultiKBServer, w http.ResponseWriter, r *http.Request, _ string, _ *Server) {
+			m.uiTokensLastUse(w, r)
+		}},
 	{Pattern: "/extensions", Tier: tierInternal, Summary: "Read the plugin views, apps and plugins the Atlas shows", Response: uiExtensionsBody{},
 		Handler: func(m *MultiKBServer, w http.ResponseWriter, r *http.Request, _ string, _ *Server) {
 			m.uiExtensions(w, r)

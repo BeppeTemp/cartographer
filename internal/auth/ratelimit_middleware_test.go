@@ -246,3 +246,21 @@ func TestMiddlewareNeverWritesATokenValue(t *testing.T) {
 		t.Fatalf("the lockout log line is missing:\n%s", logs.String())
 	}
 }
+
+func TestRosterListsLiveTokensSortedWithoutValues(t *testing.T) {
+	now := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	ts := NewScopedTokenStore([]ScopedToken{
+		{Token: "tok-z", Principal: "zeta", Kind: KindClient, Policy: Policy{Admin: true}, ExpiresAt: now.Add(time.Hour)},
+		{Token: "tok-a", Principal: "alpha", Policy: Policy{Admin: true}},
+		{Token: "tok-old", Principal: "old", Kind: KindClient, Policy: Policy{Admin: true}, ExpiresAt: now.Add(-time.Second)},
+	})
+	ts.now = func() time.Time { return now }
+	got := ts.Roster()
+	if len(got) != 2 || got[0].ID != "alpha" || got[0].Kind != KindHuman || !got[0].ExpiresAt.IsZero() ||
+		got[1].ID != "zeta" || got[1].Kind != KindClient || !got[1].ExpiresAt.Equal(now.Add(time.Hour)) {
+		t.Fatalf("roster = %+v", got)
+	}
+	if s := fmt.Sprintf("%+v", got); strings.Contains(s, "tok-") {
+		t.Fatalf("a token value reached the roster: %s", s)
+	}
+}

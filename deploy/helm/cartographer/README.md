@@ -96,7 +96,7 @@ Service (for ingress-nginx, `nginx.ingress.kubernetes.io/backend-protocol: HTTPS
 **Behind the Ingress.** Meridian's brake on failed authentications keys a request by its TCP peer, which behind the Ingress is the
 ingress pod for every user. With `meridian.ingress.enabled` and `meridian.config.auth.rate_limit` unset the chart renders
 `auth.rate_limit: off`: the brake is off. To turn it on put the ingress range in `meridian.config.auth.rate_limit.shared_addresses` (a list
-of CIDRs; such a peer is never counted or locked, the chart refuses a scalar) or set `failures` and `window` knowingly. `NOTES.txt` says the
+of CIDRs; such a peer is never counted or locked, the chart refuses a scalar) or set `failures` and `window` knowingly. To write the key yourself, quote `"off"`: a bare `off` is a YAML boolean and the chart refuses it. `NOTES.txt` says the
 brake is off, or warns when the mapping has no `shared_addresses`; `ci/meridian-ingress-ratelimit-values.yaml` is an example.
 
 **Persistence.** By default a claim `<fullname>-data` that survives `helm uninstall`. Installing the

@@ -56,6 +56,7 @@ var derivedRestExempt = map[string]string{
 	"/branding/logo-light": "public by design: a branding image",
 	"/branding/logo-dark":  "public by design: a branding image",
 	"/releases":            "public by design: release notes of the server",
+	"/tokens/last-use":     "no KB content: the token roster with its last audited use, admin only (404 to anyone else)",
 }
 
 // AC-derived-view-confidentiality-6: every route of this list is a row (bytes
