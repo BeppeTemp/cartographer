@@ -19,3 +19,11 @@ topic: sync-provisioning
 **Why.** Withholding the artifacts and the session set leaves the user-level instructions of an excluded KB in the agent's context; a line in the folder's own file is the only per-folder place the client owns.
 
 **Consequences.** The line is an instruction to the model, not an enforcement: the user-level block still names the excluded KB and its instructions, and the model is merely told to ignore them in this folder. Nothing is hidden from the folder's agent but the session set and the artifacts.
+
+## `subtree` on a binding
+
+**Decision.** `subtree: true` on an explicit workspace binding (`workspace bind --subtree`) joins the stored `contains` descendants (D2582) of the binding's own KBs to the folder's bridge session set, read-only. The descendants live beside the lineage in the derived state (`subtree`, keyed by seed KB, names only, cleaned on load like the lineage) and are applied when read, as `WorkspaceBinding.SubtreeKBs`: a name the binding already carries (by hand or by lineage) keeps its status, `exclude` removes one, a derived binding gets none. They are never added to the binding's `KBs`, so no projection, pull set, held KB or instruction region sees them. The bridge puts them in `kbs=` and `readonly=` (restricted to the mounted KBs); read-only is the server's, confirmed by the `Cartographer-Readonly` header, so a server that does not confirm yields no tools.
+
+**Why.** People bound the client KBs below a team KB by hand in every folder. `contains` grants nothing and descendants carry no artifacts of their own here, so the folder needs only to read them; an overlay applied at read time keeps every write path (sync, approve, hooks) exactly as it was.
+
+**Consequences.** The flag is on `workspace bind` only. This change stores nothing by itself: the stored state is filled by a later change (until then a test or an edited derived file is the only source), so the flag has no visible effect on a fresh machine. `ExcludeMatches` counts a stored subtree name of an opted-in binding.

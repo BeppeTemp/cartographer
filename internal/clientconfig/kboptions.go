@@ -271,8 +271,8 @@ func (c *Config) ExcludedTradeOrTransversal(provider string, w WorkspaceBinding)
 }
 
 // ExcludeMatches reports, for each entry of w.Exclude, whether it matches
-// something this binding could receive: a KB of the stored closure of its own
-// KBs (before Exclude is applied), a declared trade KB or a declared
+// something this binding could receive: a KB of the stored closure or subtree of its
+// own KBs (before Exclude is applied), a declared trade KB or a declared
 // transversal KB. An entry that matches nothing is the person's typo or a
 // leftover, and sync says so. The result is parallel to w.Exclude.
 func (c *Config) ExcludeMatches(provider string, w WorkspaceBinding) []bool {
@@ -283,7 +283,7 @@ func (c *Config) ExcludeMatches(provider string, w WorkspaceBinding) []bool {
 			out[i] = true
 		default:
 			for _, own := range w.OwnKBs() {
-				if containsString(c.Lineage(own).Closure, x) {
+				if containsString(c.Lineage(own).Closure, x) || (w.Subtree && containsString(c.derived.Subtree[own], x)) {
 					out[i] = true
 					break
 				}

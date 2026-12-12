@@ -57,6 +57,11 @@ type Scope struct {
 	// ReadOnlyKBs: instructions and read access everywhere, never a write tool
 	// outside a binding. For Describe and logs.
 	Transversal []string
+	// Subtree are the KBs added to this session because the binding opted in
+	// to the KBs its own KBs contain (`subtree: true`) and the stored subtree
+	// names them, sorted. They are in KBs and in ReadOnlyKBs: read-only, never
+	// a write tool. For Describe and logs.
+	Subtree []string
 	// Unbound is true for the two provider scopes: the folder is under no
 	// binding, whatever the access mode. False for a binding, an error and the
 	// roots scope.
@@ -118,10 +123,15 @@ func Resolve(cfg *clientconfig.Config, provider, dir string) Scope {
 		if len(kbs) > 0 {
 			kbs, ro, added = withTransversal(cfg, provider, kbs, ro, w.Exclude)
 		}
+		var sub []string
+		if len(kbs) > 0 {
+			kbs, ro, sub = withSubtree(cfg, kbs, ro, w.SubtreeKBs)
+		}
 		return Scope{
 			KBs:         kbs,
 			ReadOnlyKBs: ro,
 			Transversal: added,
+			Subtree:     sub,
 			Source:      "workspace " + w.Path,
 			Binding:     &w,
 		}
@@ -187,6 +197,7 @@ func ResolveRoots(cfg *clientconfig.Config, provider string, roots []string) (Sc
 	// transversal KB is withheld from the session only when every binding does.
 	excludedBy := map[string]int{}
 	bindings := 0
+	var subtree []string
 	for _, r := range roots {
 		dir, ok := rootPath(r)
 		if !ok {
@@ -204,6 +215,7 @@ func ResolveRoots(cfg *clientconfig.Config, provider string, roots []string) (Sc
 		}
 		hit = true
 		bindings++
+		subtree = append(subtree, w.SubtreeKBs...)
 		for _, x := range dedupeNames(w.Exclude) {
 			excludedBy[x]++
 		}
@@ -230,7 +242,8 @@ func ResolveRoots(cfg *clientconfig.Config, provider string, roots []string) (Sc
 		}
 	}
 	kbs, ro, added := withTransversal(cfg, provider, kbs, ro, everyExclude)
-	return Scope{KBs: kbs, ReadOnlyKBs: ro, Transversal: added, Source: "roots", Dirs: dirs}, true
+	kbs, ro, sub := withSubtree(cfg, kbs, ro, subtree)
+	return Scope{KBs: kbs, ReadOnlyKBs: ro, Transversal: added, Subtree: sub, Source: "roots", Dirs: dirs}, true
 }
 
 // withoutNames is list minus drop, in order.
@@ -307,6 +320,28 @@ func withTransversal(cfg *clientconfig.Config, provider string, kbs, ro, exclude
 	return outKBs, outRO, added
 }
 
+// withSubtree adds to a session's effective KB set the subtree KBs of the
+// binding (SubtreeKBs, restricted to the KBs the server mounts) that the set
+// does not already carry, and names each added one read-only. A KB already in
+// the set (hand-bound, lineage, transversal) keeps the access it has. kbs and
+// ro are sorted and deduplicated; added is the names put in.
+func withSubtree(cfg *clientconfig.Config, kbs, ro, names []string) (outKBs, outRO, added []string) {
+	for _, k := range clientconfig.RoutedBinding(cfg.KnownKBs, names) {
+		if !containsName(kbs, k) && !containsName(added, k) {
+			added = append(added, k)
+		}
+	}
+	if len(added) == 0 {
+		return kbs, ro, nil
+	}
+	sort.Strings(added)
+	outKBs = append(append([]string(nil), kbs...), added...)
+	sort.Strings(outKBs)
+	outRO = append(append([]string(nil), ro...), added...)
+	sort.Strings(outRO)
+	return outKBs, outRO, added
+}
+
 // rootPath turns a file:// root URI into a local path. Windows URIs look like
 // file:///C:/Users/x, whose path component is /C:/Users/x.
 func rootPath(uri string) (string, bool) {
@@ -332,15 +367,19 @@ func rootPath(uri string) (string, bool) {
 func (s Scope) Describe() string {
 	// The added KBs are named once, on the `+` part, not as members of the set.
 	set := s
-	if own := withoutNames(s.KBs, s.Transversal); len(own) > 0 {
+	extra := append(append([]string(nil), s.Transversal...), s.Subtree...)
+	if own := withoutNames(s.KBs, extra); len(own) > 0 {
 		set.KBs = own
-	} else if len(s.Transversal) > 0 && !s.All {
+	} else if len(extra) > 0 && !s.All {
 		// Nothing but the added KBs: the set is "no KB" of its own.
 		set.KBs = nil
 	}
 	d := set.describeSet()
 	if s.Err == nil && len(s.Transversal) > 0 {
 		d += "; + " + strings.Join(s.Transversal, ", ") + " read-only (transversal)"
+	}
+	if s.Err == nil && len(s.Subtree) > 0 {
+		d += "; + " + strings.Join(s.Subtree, ", ") + " read-only (subtree)"
 	}
 	return d
 }

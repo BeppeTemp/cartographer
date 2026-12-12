@@ -528,6 +528,7 @@ const workspaceUsage = `usage: cartographer workspace bind <provider> <path> --k
        cartographer workspace bind <provider> <path> --no-kb
        cartographer workspace bind <provider> <path> --kb <name>[,<name>...] --worktrees
        cartographer workspace bind <provider> <path> --kb <name>[,<name>...] --no-lineage | --exclude <name>[,<name>...]
+       cartographer workspace bind <provider> <path> --kb <name>[,<name>...] --subtree    (also reads, read-only, the KBs they contain)
        cartographer workspace unbind <provider> <path>
        cartographer workspace unbind <provider> --all
        cartographer workspace list [provider]
@@ -573,7 +574,7 @@ func cmdWorkspaceBind(args []string) int {
 	var provider, path string
 	var kbs []string
 	var exclude []string
-	noKB, trust, worktrees, noLineage := false, false, false, false
+	noKB, trust, worktrees, noLineage, subtree := false, false, false, false, false
 	positional := make([]string, 0, 2)
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -585,6 +586,8 @@ func cmdWorkspaceBind(args []string) int {
 			worktrees = true
 		case args[i] == "--no-lineage":
 			noLineage = true
+		case args[i] == "--subtree":
+			subtree = true
 		case args[i] == "--exclude" && i+1 < len(args):
 			i++
 			exclude = append(exclude, splitCommaList([]string{args[i]})...)
@@ -629,6 +632,10 @@ func cmdWorkspaceBind(args []string) int {
 	if code := checkWorkspaceBindFlags(kbs, exclude, noKB, noLineage); code != 0 {
 		return code
 	}
+	if subtree && noKB {
+		fmt.Fprintln(os.Stderr, "Error: --subtree needs --kb: --no-kb has no KB whose contained KBs there is to read")
+		return 2
+	}
 
 	dir, cfg, release, err := loadWorkspaceConfigLocked()
 	if err != nil {
@@ -668,7 +675,7 @@ func cmdWorkspaceBind(args []string) int {
 			fmt.Fprintf(os.Stderr, "warning: the server does not list its KBs; could not check that it mounts %s\n", strings.Join(named, ", "))
 		}
 	}
-	if err := cfg.BindWorkspaceWith(provider, path, kbs, clientconfig.BindOptions{Worktrees: worktrees, NoLineage: noLineage, Exclude: exclude}); err != nil {
+	if err := cfg.BindWorkspaceWith(provider, path, kbs, clientconfig.BindOptions{Worktrees: worktrees, NoLineage: noLineage, Exclude: exclude, Subtree: subtree}); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
 	}
@@ -697,6 +704,9 @@ func cmdWorkspaceBind(args []string) int {
 		fmt.Printf("bound %s in %s to no KBs%s\n", provider, canonical, suffix)
 	} else {
 		fmt.Printf("bound %s in %s to %s%s%s\n", provider, canonical, strings.Join(kbs, ", "), lineageSuffix(cfg, provider, canonical), suffix)
+		if subtree {
+			fmt.Println(subtreeBindLine(cfg, provider, canonical))
+		}
 		for _, w := range cfg.WorkspaceBindings(provider) {
 			if note := lineageInstructionsNote(provider, w); w.Path == canonical && note != "" {
 				fmt.Println(note)
@@ -788,6 +798,17 @@ func lineageSuffix(cfg *clientconfig.Config, provider, canonical string) string 
 	return ""
 }
 
+// subtreeBindLine is the bind line's account of a binding that opted in to its
+// subtree: the KBs the stored state adds, or the fact that sync computes them.
+func subtreeBindLine(cfg *clientconfig.Config, provider, canonical string) string {
+	for _, w := range cfg.WorkspaceBindings(provider) {
+		if w.Path == canonical && len(w.SubtreeKBs) > 0 {
+			return fmt.Sprintf("(and %d KBs by subtree, read-only: %s)", len(w.SubtreeKBs), strings.Join(w.SubtreeKBs, ", "))
+		}
+	}
+	return "subtree is computed by sync"
+}
+
 // bindCommand is the `workspace bind` command that rebinds path as w is bound:
 // the own KBs only (a rebind that wrote the effective set would turn lineage
 // KBs into hand-bound ones), and the lineage options when w carries them, since
@@ -805,7 +826,19 @@ func bindCommand(provider, path string, w clientconfig.WorkspaceBinding) string 
 	case len(w.Exclude) > 0:
 		cmd += " --exclude " + strings.Join(w.Exclude, ",")
 	}
+	if w.Subtree {
+		cmd += " --subtree"
+	}
 	return cmd
+}
+
+// subtreeLabel is the list column's `+ client-kb (subtree of team-kb)`.
+func subtreeLabel(cfg *clientconfig.Config, w clientconfig.WorkspaceBinding) string {
+	var sb strings.Builder
+	for _, k := range w.SubtreeKBs {
+		fmt.Fprintf(&sb, "  + %s (subtree of %s)", k, strings.Join(cfg.SubtreeSeeds(w, k), ", "))
+	}
+	return sb.String()
 }
 
 // lineageLabel is the list column's `+ core-kb (lineage of client-kb)`.
@@ -1055,10 +1088,14 @@ func cmdWorkspaceList(args []string) int {
 				state += "  [derived: " + src + "]"
 			}
 			kbs += lineageLabel(w)
+			kbs += subtreeLabel(cfg, w)
 			if w.NoLineage {
 				kbs += "  [no lineage]"
 			} else if len(w.Exclude) > 0 {
 				kbs += "  [exclude " + strings.Join(w.Exclude, ", ") + "]"
+			}
+			if w.Subtree {
+				kbs += "  [subtree]"
 			}
 			if w.Worktrees {
 				kbs += "  [worktrees]"
@@ -1153,7 +1190,7 @@ func renderWorkspaceResolve(cfg *clientconfig.Config, path string, providers []s
 			fmt.Fprintf(&sb, "  unusable binding: %v\n  no KB is served here until it is fixed\n", scope.Err)
 		case scope.Binding != nil:
 			kbs := "no KB"
-			if own := without(scope.KBs, scope.Transversal); len(own) > 0 {
+			if own := without(scope.KBs, append(slices.Clone(scope.Transversal), scope.Subtree...)); len(own) > 0 {
 				kbs = strings.Join(own, ", ")
 			}
 			if scope.Binding.Derived {
@@ -1167,7 +1204,7 @@ func renderWorkspaceResolve(cfg *clientconfig.Config, path string, providers []s
 			fmt.Fprintf(&sb, "  unbound: the provider's default set (every KB)\n")
 		default:
 			kbs := "no KB"
-			if own := without(scope.KBs, scope.Transversal); len(own) > 0 {
+			if own := without(scope.KBs, append(slices.Clone(scope.Transversal), scope.Subtree...)); len(own) > 0 {
 				kbs = strings.Join(own, ", ")
 			}
 			fmt.Fprintf(&sb, "  unbound: the provider's binding  ->  %s\n", kbs)
@@ -1176,6 +1213,9 @@ func renderWorkspaceResolve(cfg *clientconfig.Config, path string, providers []s
 			if line := withheldHere(cfg, p, *scope.Binding); line != "" {
 				sb.WriteString(line)
 			}
+		}
+		if len(scope.Subtree) > 0 && scope.Err == nil {
+			fmt.Fprintf(&sb, "  + %s read-only (subtree: `workspace bind` without --subtree turns it off)\n", strings.Join(scope.Subtree, ", "))
 		}
 		if len(scope.Transversal) > 0 && scope.Err == nil {
 			fmt.Fprintf(&sb, "  + %s read-only (transversal: `client kb <kb> --transversal=false` clears it)\n", strings.Join(scope.Transversal, ", "))

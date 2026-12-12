@@ -62,6 +62,7 @@ const (
 	MaxLastChangeItems   = 100
 	LastChangeViaPaths   = "paths.yaml"
 	LastChangeViaLineage = "lineage"
+	LastChangeViaSubtree = "subtree"
 )
 
 // lineageReasons is the closed set of reasons the server gives for a relation
@@ -137,6 +138,10 @@ type DerivedState struct {
 	// bindings and lineage. An older client ignores both keys.
 	Lineage    map[string]DerivedLineage `json:"lineage,omitempty"`
 	LastChange *DerivedChange            `json:"last_change,omitempty"`
+
+	// Subtree is keyed by seed KB: the names of the KBs it contains, as the
+	// server last reported them to sync. Names only; applied at read time.
+	Subtree map[string][]string `json:"subtree,omitempty"`
 }
 
 // DerivedPath is where the derived bindings are stored.
@@ -166,6 +171,7 @@ func LoadDerived(dir string) DerivedState {
 		return DerivedState{}
 	}
 	s.Lineage = cleanLineage(s.Lineage)
+	s.Subtree = cleanSubtree(s.Subtree)
 	s.LastChange = cleanLastChange(s.LastChange)
 	return s
 }
@@ -207,6 +213,37 @@ func cleanLineage(in map[string]DerivedLineage) map[string]DerivedLineage {
 	return out
 }
 
+// cleanSubtree applies to the stored descendants the rules of cleanLineage: an
+// invalid seed goes whole, an invalid name, the seed itself or a repeat is
+// dropped, and the list is cut at MaxLineageClosure.
+func cleanSubtree(in map[string][]string) map[string][]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(in))
+	for seed, names := range in {
+		if !validKBName(seed) {
+			continue
+		}
+		var kept []string
+		for _, n := range names {
+			if len(kept) == MaxLineageClosure {
+				break
+			}
+			if validKBName(n) && n != seed && !containsString(kept, n) {
+				kept = append(kept, n)
+			}
+		}
+		if len(kept) > 0 {
+			out[seed] = kept
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // hasUnresolved reports whether list already names name.
 func hasUnresolved(list []LineageUnresolved, name string) bool {
 	for _, u := range list {
@@ -231,7 +268,7 @@ func cleanLastChange(c *DerivedChange) *DerivedChange {
 		return nil
 	}
 	for _, it := range append(append([]DerivedChangeItem(nil), c.Added...), c.Removed...) {
-		if !validKBName(it.KB) || (it.Via != LastChangeViaPaths && it.Via != LastChangeViaLineage) {
+		if !validKBName(it.KB) || (it.Via != LastChangeViaPaths && it.Via != LastChangeViaLineage && it.Via != LastChangeViaSubtree) {
 			return nil
 		}
 	}
@@ -381,6 +418,17 @@ func (c *Config) RenameDerivedKB(old, newName string) bool {
 		}
 		return kept
 	}
+	for seed, names := range c.derived.Subtree {
+		if seed == old {
+			changed = true
+			delete(c.derived.Subtree, seed)
+			if _, taken := c.derived.Subtree[newName]; newName == "" || taken {
+				continue
+			}
+			seed = newName
+		}
+		c.derived.Subtree[seed] = renameList(names)
+	}
 	for seed, l := range c.derived.Lineage {
 		if seed == old {
 			changed = true
@@ -449,6 +497,38 @@ func (c *Config) effectiveWorkspaces(provider string) []WorkspaceBinding {
 	}
 	for i := range out {
 		out[i] = c.applyLineage(out[i])
+		out[i] = c.applySubtree(out[i])
+	}
+	return out
+}
+
+// applySubtree sets w.SubtreeKBs for an explicit binding that opted in: the
+// stored descendants of each own KB, minus a name the binding already carries
+// (hand-bound or by lineage keeps the stronger status) and minus Exclude. It
+// never touches KBs. A derived binding has no Subtree.
+func (c *Config) applySubtree(w WorkspaceBinding) WorkspaceBinding {
+	if !w.Subtree || w.Derived || len(c.derived.Subtree) == 0 {
+		return w
+	}
+	for _, seed := range w.OwnKBs() {
+		for _, k := range c.derived.Subtree[seed] {
+			if containsString(w.KBs, k) || containsString(w.Exclude, k) || containsString(w.SubtreeKBs, k) {
+				continue
+			}
+			w.SubtreeKBs = append(w.SubtreeKBs, k)
+		}
+	}
+	return w
+}
+
+// SubtreeSeeds is, for each name of w.SubtreeKBs, the own KBs of w it was
+// stored under (for display).
+func (c *Config) SubtreeSeeds(w WorkspaceBinding, kb string) []string {
+	var out []string
+	for _, seed := range w.OwnKBs() {
+		if containsString(c.derived.Subtree[seed], kb) {
+			out = append(out, seed)
+		}
 	}
 	return out
 }
