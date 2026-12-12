@@ -314,6 +314,12 @@ type Log struct {
 	index          checkpointIndex
 	lock           *os.File        // the SingleWriter lock, held for the life of the Log
 	wake           []chan struct{} // readers woken after an append (Wake)
+
+	// useMu serialises LastUse and guards useCache, the fold of each retained
+	// file by path, size and modification time. It is never taken by an append.
+	useMu    sync.Mutex
+	useCache map[string]segmentUse
+	useRead  useReader // nil: defaultUseReader; a test counts reads through it
 }
 
 // writerLockPath is the lock file of a log opened with SingleWriter.
