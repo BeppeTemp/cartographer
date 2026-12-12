@@ -11,6 +11,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/skillbundle"
+	"github.com/BeppeTemp/cartographer/internal/sops"
 )
 
 // The operating guide (D1097): what `initialize` and `server/discover` tell a
@@ -53,9 +54,34 @@ func GuideKB(ctx context.Context, k *kb.KB, name string) (g contract.GuideKB, ok
 	if rejectArtifactSymlinks(k.Root, "instructions.md") == nil {
 		g.Curated, g.SkipPreamble = contract.KBCuratedInstructions(k.Root)
 	}
+	g.Secrets = guideSecretsCase(ctx, k, name)
 	g.Inherited = inheritedGuides(ctx, k)
 	g.Under, g.Holds = hierarchyOf(ctx, k)
 	return g, true
+}
+
+// guideSecretsCase picks the secrets sentence of the caller on a KB that
+// declares secrets (sops.Declared reads only the clear metadata, never
+// decrypts). secret_list needs the whole-KB read, so only a case that holds it
+// names the tool.
+func guideSecretsCase(ctx context.Context, k *kb.KB, name string) contract.SecretsCase {
+	if !sops.Declared(k.Root) {
+		return contract.SecretsNone
+	}
+	pol := auth.PrincipalFromContext(ctx).Policy
+	whole := pol.AllowsWholeKB(name, false)
+	switch {
+	case pol.AllowsSecrets(name):
+		return contract.SecretsAuthority
+	case pol.WithholdsSecrets(name):
+		if whole {
+			return contract.SecretsRestrictedWhole
+		}
+		return contract.SecretsRestrictedScoped
+	case whole && pol.HasKBAccess(name, false):
+		return contract.SecretsReadOnlyWhole
+	}
+	return contract.SecretsNone
 }
 
 // procedureLines are the served procedures whose body the bundle holds, for the

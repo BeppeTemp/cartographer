@@ -240,6 +240,43 @@ type GuideKB struct {
 	// only those the caller can read (kb_status's `contained_by` and
 	// `contains`): one line in the front of the guide says where the KB sits.
 	Under, Holds []string
+	// Secrets is the secrets line of this caller's case on a KB that declares
+	// secrets (SecretsNone: no line). The caller decides it from its policy.
+	Secrets SecretsCase
+}
+
+// SecretsCase is which sentence a KB's guide says about its secrets to this
+// caller. No case names a cause (D1894: a refusal never says why).
+type SecretsCase int
+
+const (
+	// SecretsNone: the KB declares no secret, or the caller is told nothing.
+	SecretsNone SecretsCase = iota
+	// SecretsAuthority: the caller may resolve and set secrets.
+	SecretsAuthority
+	// SecretsRestrictedWhole: a writer without authority that reads the whole KB.
+	SecretsRestrictedWhole
+	// SecretsRestrictedScoped: a writer without authority that does not read
+	// the whole KB, for whom secret_list refuses.
+	SecretsRestrictedScoped
+	// SecretsReadOnlyWhole: a read-only caller that reads the whole KB.
+	SecretsReadOnlyWhole
+)
+
+// secretsSentence is the one line of a case, a paragraph of its own after the
+// KB's routing paragraph. No `cartographer <command>` (addressesOperator).
+func secretsSentence(c SecretsCase) string {
+	switch c {
+	case SecretsAuthority:
+		return "This KB has secrets: secret_list shows which concepts declare them and their names; secret_resolve reads them (values only with reveal: true, into the transcript).\n\n"
+	case SecretsRestrictedWhole:
+		return "This KB has secrets your token holds no authority over: secret_resolve and secret_set refuse it; secret_list shows which concepts declare them.\n\n"
+	case SecretsRestrictedScoped:
+		return "This KB has secrets your token holds no authority over: secret_resolve and secret_set refuse it.\n\n"
+	case SecretsReadOnlyWhole:
+		return "This KB has secrets: secret_list shows which concepts declare them; reading their values needs a read-write token with secrets authority.\n\n"
+	}
+	return ""
 }
 
 // InheritedGuide is one ancestor in a KB's guide.
@@ -319,6 +356,9 @@ func RenderGuide(kbs []GuideKB, opts GuideOptions) string {
 		sb.WriteString(archivesSentence(k.Archives, k.ArchivesHidden))
 		if len(k.Archives) == 0 && !k.ArchivesHidden && !opts.ReadOnly && !k.SkipPreamble {
 			sb.WriteString(coldStartSection())
+		}
+		if !k.SkipPreamble {
+			sb.WriteString(secretsSentence(k.Secrets))
 		}
 		allOptOut = allOptOut && k.SkipPreamble
 	}
