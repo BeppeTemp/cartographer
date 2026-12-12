@@ -210,6 +210,12 @@ references changed; approve again` when the targets differ from the approved one
 keeps the targets and needs no new approval. An approval recorded before the binding existed has none, so a descriptor
 that cites secrets needs one new `cartographer approve mcp`. `env_literal` holds constants that are not secrets. A `${secret:...}` is the launcher's, so `mcp probe` and `doctor` never list it as an unresolved variable; the probe resolves it like a start does and scrubs every resolved value, each piece alone, from the errors it prints. See `sync.md` §MCP servers.
 
+#### Personal secret: `${keychain:<service>/<account>}`
+
+A descriptor has three reference forms in `env` and `headers` values: `${VAR}` (the environment of the client), `${secret:<concept-id>#NAME}` (a KB secret, through the server) and `${keychain:<service>/<account>}` (the OS keychain of the machine that starts the server: a personal secret that never enters the KB or the server). `<service>` and `<account>` each match `^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$` (never a leading `-`: a reader takes them as arguments) with exactly one `/` between them. The form is refused in `url`, `args`, `command` and `env_literal`, and a malformed one is an error that names the field, never the reference.
+
+Like a `${secret:...}`, a keychain reference makes the descriptor launcher-only: `sync` writes `cartographer mcp exec <kb>/<slug>` and the reference never reaches a client file. `cartographer approve mcp` prints a `keychain: <service>/<account>, ...` line and `launcher: yes`. The reference is literal text of the descriptor, so the approval's content hash binds the service and the account (editing either asks again) and nothing else is bound: approving a keychain-only descriptor makes no server call, unlike a `${secret:}`, whose target lives in a concept the server holds. A client older than this form skips a descriptor whose value is only the reference, and writes a mixed value such as `${HOME}/${keychain:a/b}` with the reference as literal text.
+
 ### What `rw` means for secrets
 
 A principal with `rw` scope on a KB has authority over **every** secret that

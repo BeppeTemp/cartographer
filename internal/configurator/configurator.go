@@ -246,7 +246,7 @@ func validateServerSpec(name string, spec ServerSpec) error {
 	if specHoldsSecretRef(spec) {
 		// A reference is resolved at start by `cartographer mcp exec`; a client
 		// file holding one would carry text the client expands to nothing.
-		return fmt.Errorf("mcp %q: a ${secret:...} reference never reaches a client entry: it is resolved by `cartographer mcp exec`", name)
+		return fmt.Errorf("mcp %q: a ${secret:...} or ${keychain:...} reference never reaches a client entry: it is resolved by `cartographer mcp exec`", name)
 	}
 	switch spec.Type {
 	case "http":
@@ -274,7 +274,7 @@ func specHoldsSecretRef(spec ServerSpec) bool {
 		}
 	}
 	for _, v := range values {
-		if strings.Contains(v, "${secret:") {
+		if strings.Contains(v, "${secret:") || strings.Contains(v, "${keychain:") {
 			return true
 		}
 	}

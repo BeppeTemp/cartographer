@@ -91,8 +91,85 @@ func SecretRefs(value string) []SecretRef {
 	return refs
 }
 
+// KeychainRef is one "${keychain:<service>/<account>}" reference: a personal
+// secret the OS keychain of the machine that starts the server holds. It is
+// literal text of the descriptor, so the approval's content hash already binds
+// the service and the account; nothing else is bound (a second binding would
+// guard nothing).
+type KeychainRef struct {
+	Service string
+	Account string
+}
+
+// keychainRefPattern spots every opening of a keychain reference; each one
+// must then parse in full (parseKeychainRefs).
+var keychainRefPattern = regexp.MustCompile(`\$\{keychain:([^}]*)\}`)
+
+// keychainPartPattern is the character set of the service and of the account:
+// never a leading "-", because the reader takes both as arguments.
+var keychainPartPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$`)
+
+const keychainRefMalformed = "malformed keychain reference (want ${keychain:<service>/<account>})"
+
+// parseKeychainRefs returns the references in value, or an error when a
+// "${keychain:" does not parse as <service>/<account>. The error never holds
+// the text of the reference.
+func parseKeychainRefs(value string) ([]KeychainRef, error) {
+	var refs []KeychainRef
+	for _, m := range keychainRefPattern.FindAllStringSubmatch(value, -1) {
+		service, account, ok := strings.Cut(m[1], "/")
+		if !ok || !keychainPartPattern.MatchString(service) || !keychainPartPattern.MatchString(account) {
+			return nil, fmt.Errorf(keychainRefMalformed)
+		}
+		refs = append(refs, KeychainRef{Service: service, Account: account})
+	}
+	// An opening the pattern did not consume (no closing brace) is malformed too.
+	if strings.Count(value, "${keychain:") != len(refs) {
+		return nil, fmt.Errorf(keychainRefMalformed)
+	}
+	return refs, nil
+}
+
+// KeychainRefs returns the keychain references in value, in order. A malformed
+// one is not returned (ParseMCPServerSpec rejects it before this is reached).
+func KeychainRefs(value string) []KeychainRef {
+	refs, _ := parseKeychainRefs(value)
+	return refs
+}
+
+// Key is "service/account", the form a preview and an error name it by.
+func (r KeychainRef) Key() string { return r.Service + "/" + r.Account }
+
+// KeychainRefList returns the distinct keychain references of the env and
+// headers values, sorted by "service/account".
+func (s MCPServerSpec) KeychainRefList() []KeychainRef {
+	seen := map[string]bool{}
+	var out []KeychainRef
+	for _, m := range []map[string]string{s.Env, s.Headers} {
+		for _, v := range m {
+			for _, r := range KeychainRefs(v) {
+				if k := r.Key(); !seen[k] {
+					seen[k] = true
+					out = append(out, r)
+				}
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key() < out[j].Key() })
+	return out
+}
+
+// NeedsLauncher reports whether the descriptor is started through the launcher
+// because of a reference it holds: a secret or a keychain one. It is the routing
+// question; HasSecretRef stays secret-only because only those have a server-side
+// target to bind (approvalSecretTargets), a keychain one is bound by the hash.
+func (s MCPServerSpec) NeedsLauncher() bool {
+	return s.HasSecretRef() || len(s.KeychainRefList()) > 0
+}
+
 // HasSecretRef reports whether any env or headers value holds a secret
-// reference: such a descriptor is started through the launcher.
+// reference ("${secret:", through the server). A keychain reference does not
+// count: use NeedsLauncher to ask whether the launcher starts the descriptor.
 func (s MCPServerSpec) HasSecretRef() bool {
 	for _, m := range []map[string]string{s.Env, s.Headers} {
 		for _, v := range m {
@@ -226,9 +303,15 @@ func parseMCPServerSpec(name string, data []byte) (MCPServerSpec, error) {
 	if strings.Contains(spec.URL, "${secret:") {
 		return MCPServerSpec{}, fmt.Errorf("mcp %q: a ${secret:...} reference is allowed in env and headers only, not in url", name)
 	}
+	if strings.Contains(spec.URL, "${keychain:") {
+		return MCPServerSpec{}, fmt.Errorf("mcp %q: a ${keychain:...} reference is allowed in env and headers only, not in url", name)
+	}
 	for _, a := range spec.Args {
 		if strings.Contains(a, "${secret:") {
 			return MCPServerSpec{}, fmt.Errorf("mcp %q: a ${secret:...} reference is allowed in env and headers only, not in args", name)
+		}
+		if strings.Contains(a, "${keychain:") {
+			return MCPServerSpec{}, fmt.Errorf("mcp %q: a ${keychain:...} reference is allowed in env and headers only, not in args", name)
 		}
 	}
 	if spec.Requires != "" {
@@ -372,7 +455,11 @@ func validateEnvRefs(serverName, field string, values map[string]string) error {
 		if err != nil {
 			return fmt.Errorf("mcp %q: %s[%q]: %w", serverName, field, k, err)
 		}
-		if !envRefPattern.MatchString(v) && len(refs) == 0 {
+		krefs, err := parseKeychainRefs(v)
+		if err != nil {
+			return fmt.Errorf("mcp %q: %s[%q]: %w", serverName, field, k, err)
+		}
+		if !envRefPattern.MatchString(v) && len(refs) == 0 && len(krefs) == 0 {
 			return fmt.Errorf(
 				"mcp %q: %s[%q] does not reference an env var (\"${VAR}\"): literal value rejected for security",
 				serverName, field, k)
