@@ -2766,7 +2766,11 @@ func mayRewriteIndex(ctx requestContext, k *kb.KB, mapName string) bool {
 			mapName, journalName = "", mapName
 		}
 	}
-	return p.Policy.Allows(kbName(k), mapName, journalName, "", true)
+	// A drafts-only rule is accepted: dropDeletedEntry only removes the line of
+	// the page just authorized as a draft, and authorizeShaped already refused
+	// a delete of any other page. index_patch itself ignores the rule.
+	unrestricted, draftsOnly := p.Policy.WriteMatch(kbName(k), mapName, journalName, "")
+	return unrestricted || draftsOnly
 }
 
 // dropDeletedEntry removes the line that links a retired concept from its map's

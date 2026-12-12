@@ -2037,6 +2037,8 @@ the key is accepted and changes nothing; a role of a proxy token (`proxy: true`)
 no write to any part of the server that does not read the page status, so a token whose only write rule carries it has
 no artifact, secret or whole-KB write.
 
+The match is exact: `bozza` or `Draft` are not `draft`. A page the server marks `degraded` because it is in conflict is no longer a draft, so the rule stops covering it until the conflict is settled. The tools it admits are `concept_new`, `concept_write`, `concept_patch`, `concept_batch` and `concept_delete`; a patch that names a `status` key is refused, and a refusal answers `drafts_only`.
+
 A write rule scoped to maps, journals or types holds no authority over the KB's secrets either (an unselected rule without
 the key is what grants it): a token whose write rules on a KB are all scoped, or carry `secrets: none`, cannot write
 `secret_refs` or `secrets_source`, whether a call names them or `concept_move`, `concept_archive` or `supersede` carries a
