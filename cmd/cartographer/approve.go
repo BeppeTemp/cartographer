@@ -384,6 +384,7 @@ func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.M
 		}
 	}
 	printApprovalContent(w, a, files)
+	printRunEnvPreview(w, a, targets)
 	printApprovalFilesDiff(w, prev, contract.ApprovalItems(a.Kind, files))
 	printPlaceholderTargets(w, placeholders)
 	printPlaceholderDiff(w, prev, placeholders)
@@ -556,7 +557,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 		if !provisioning.PendingApproval(a, opts) {
 			continue
 		}
-		if a.Kind == "mcp" {
+		if perItemApproval(a) {
 			mcps = append(mcps, a)
 		} else {
 			pending = append(pending, a)
@@ -606,8 +607,9 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 		}
 		batch = ok
 	}
-	// --yes never approves an MCP descriptor (D906, D2042): each is named with
-	// its single-item command and left for a reviewed approval.
+	// --yes never approves an MCP descriptor (D906, D2042), nor a skill whose
+	// run_env cites a secret or keychain reference: each is named with its single-item
+	// command and left for a reviewed approval.
 	type mcpAnswer struct {
 		a            contract.Artifact
 		targets      map[string]string
@@ -617,11 +619,11 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 	skipped, failed := 0, 0
 	if yes {
 		for _, a := range mcps {
-			fmt.Println(pendingMCPLine(a))
+			fmt.Println(pendingItemLine(a))
 		}
 	} else if stopped {
 		if len(mcps) > 0 {
-			fmt.Printf("input ended: %d MCP descriptor(s) left unreviewed; run `cartographer approve --pending` to resume\n", len(mcps))
+			fmt.Printf("input ended: %d %s left unreviewed; run `cartographer approve --pending` to resume\n", len(mcps), perItemNoun(mcps))
 		}
 	} else {
 		for i, a := range mcps {
@@ -640,7 +642,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 				failed++
 				continue
 			}
-			ok, eof := ask(fmt.Sprintf("Approve MCP %s from KB %s? [y/N] ", escapeControl(a.Name), escapeControl(source)))
+			ok, eof := ask(fmt.Sprintf("Approve %s %s from KB %s? [y/N] ", perItemLabel(a), escapeControl(a.Name), escapeControl(source)))
 			if eof {
 				skipped += len(mcps) - i
 				break
@@ -670,6 +672,9 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 				if err := c.ApproveBound(source, provisioning.ApprovalName(r.a), r.a.ContentHash, recordedApprovalHash(r.a), approvalContent(r.a), contract.SecretBinding(r.targets), contract.PlaceholderBinding(r.placeholders), r.placeholders, now); err != nil {
 					return err
 				}
+				if r.a.Kind != "mcp" {
+					c.SetApprovalFiles(source, provisioning.ApprovalName(r.a), approvedFilesOf(r.a))
+				}
 			}
 			return nil
 		}); err != nil {
@@ -683,20 +688,20 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 	}
 	if written == 0 {
 		if yes && len(mcps) > 0 {
-			fmt.Printf("%d MCP descriptor(s) left for a per-item approval: --yes does not approve them\n", len(mcps))
+			fmt.Printf("%d %s left for a per-item approval: --yes does not approve them\n", len(mcps), perItemNoun(mcps))
 		}
 		if failed > 0 {
-			fmt.Printf("nothing approved: %d MCP descriptor(s) could not be reviewed (see the errors above)\n", failed)
+			fmt.Printf("nothing approved: %d %s could not be reviewed (see the errors above)\n", failed, perItemNoun(mcps))
 			return 1, false
 		}
 		return 0, false
 	}
 	fmt.Printf("approved %d artifact(s)", written)
 	if skipped > 0 {
-		fmt.Printf(", skipped %d MCP descriptor(s)", skipped)
+		fmt.Printf(", skipped %d %s", skipped, perItemNoun(mcps))
 	}
 	if yes && len(mcps) > 0 {
-		fmt.Printf(", left %d MCP descriptor(s) to a per-item approval", len(mcps))
+		fmt.Printf(", left %d %s to a per-item approval", len(mcps), perItemNoun(mcps))
 	}
 	fmt.Println(syncAdvice("materialize them"))
 	return 0, true
@@ -720,6 +725,9 @@ func approveManifestAll(cfg *clientconfig.Config) (contract.Manifest, error) {
 // descriptor that cites none. An approval that cannot show them is refused:
 // what is approved must be what is bound.
 var approvalSecretTargets = func(a contract.Artifact) (map[string]string, error) {
+	if a.Kind == "skill" {
+		return skillSecretTargets(a)
+	}
 	if a.Kind != "mcp" {
 		return nil, nil
 	}
@@ -749,4 +757,150 @@ func pendingMCPLine(a contract.Artifact) string {
 		return fmt.Sprintf("MCP %s [%s] is not approved by --pending: run `%s` to review and approve it", escapeControl(a.Name), escapeControl(a.Source), cmd)
 	}
 	return fmt.Sprintf("MCP %s [%s] is not approved by --pending: review and approve it per item (%s)", escapeControl(a.Name), escapeControl(a.Source), noApproveCommand)
+}
+
+// skillRunEnv reads the run_env entries of a skill artifact: nil for any other
+// kind and for a skill without the key. ok is false when the files or the key
+// cannot be read or are invalid: the caller fails closed (printRunEnvPreview
+// says so; run refuses it).
+func skillRunEnv(a contract.Artifact) (entries []contract.RunEnvEntry, ok bool) {
+	if a.Kind != "skill" {
+		return nil, true
+	}
+	files, err := contract.ReadArtifactFiles(a, nil, nil)
+	if err != nil {
+		return nil, false
+	}
+	entries, err = contract.RunEnvOfFiles(files)
+	if err != nil {
+		return nil, false
+	}
+	return entries, true
+}
+
+// perItemApproval reports whether --pending leaves a to a reviewed, single-item
+// approval: an MCP descriptor (D906, D2042), or a skill whose run_env cites a
+// secret or keychain reference, which a script will receive as a value (R151).
+func perItemApproval(a contract.Artifact) bool {
+	if a.Kind == "mcp" {
+		return true
+	}
+	entries, ok := skillRunEnv(a)
+	if !ok {
+		return true // fail closed: never bulk-approved
+	}
+	return len(contract.RunEnvSecretRefs(entries)) > 0 || len(contract.RunEnvKeychainRefs(entries)) > 0
+}
+
+// perItemLabel is how a per-item prompt names the artifact kind.
+func perItemLabel(a contract.Artifact) string {
+	if a.Kind == "mcp" {
+		return "MCP"
+	}
+	return escapeControl(a.Kind)
+}
+
+// perItemNoun counts-words the per-item group: only descriptors keep the
+// historical wording.
+func perItemNoun(items []contract.Artifact) string {
+	for _, a := range items {
+		if a.Kind != "mcp" {
+			return "MCP descriptor(s) or run_env skill(s)"
+		}
+	}
+	return "MCP descriptor(s)"
+}
+
+// pendingItemLine tells that --pending leaves a to a per-item approval.
+func pendingItemLine(a contract.Artifact) string {
+	if a.Kind == "mcp" {
+		return pendingMCPLine(a)
+	}
+	if cmd := approveHint(a.Kind, a.Name, strings.TrimPrefix(a.Source, "kb:")); cmd != "" {
+		return fmt.Sprintf("%s %s [%s] has a run_env that needs a per-item review (secret or keychain references, or a list that cannot be read) and is not approved by --pending: run `%s` to review and approve it", escapeControl(a.Kind), escapeControl(a.Name), escapeControl(a.Source), cmd)
+	}
+	return fmt.Sprintf("%s %s [%s] has a run_env that needs a per-item review (secret or keychain references, or a list that cannot be read) and is not approved by --pending: review and approve it per item (%s)", escapeControl(a.Kind), escapeControl(a.Name), escapeControl(a.Source), noApproveCommand)
+}
+
+// skillSecretTargets asks the server where the run_env secret references of a
+// skill point, with no value (the binding of D2491, extended to a skill). nil
+// for a skill that cites none.
+func skillSecretTargets(a contract.Artifact) (map[string]string, error) {
+	entries, _ := skillRunEnv(a)
+	refs := contract.RunEnvSecretRefs(entries)
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	deps, err := productionMCPExecDeps()
+	if err != nil {
+		return nil, fmt.Errorf("cannot bind the secret references of skill %s: %w", escapeControl(a.Name), err)
+	}
+	t, err := mcpexec.Targets(context.Background(), deps, strings.TrimPrefix(a.Source, "kb:"), refs)
+	if err != nil {
+		return nil, fmt.Errorf("cannot bind the secret references of skill %s: %w", escapeControl(a.Name), err)
+	}
+	return t, nil
+}
+
+// printRunEnvPreview prints what a skill script will be started with, beyond
+// its files: names, where each value comes from and the targets of its secret
+// references, never a value. A literal is shown (it is a constant the scanner
+// passed), as env_literal is.
+func printRunEnvPreview(w io.Writer, a contract.Artifact, targets map[string]string) {
+	files, err := contract.ReadArtifactFiles(a, nil, nil)
+	if err != nil {
+		fmt.Fprintf(w, "run_env: cannot be read, a run refuses it: %s\n", escapeControl(err.Error()))
+		return
+	}
+	entries, err := contract.RunEnvOfFiles(files)
+	if err != nil {
+		fmt.Fprintf(w, "run_env: invalid, a run refuses it: %s\n", escapeControl(err.Error()))
+		return
+	}
+	if len(entries) == 0 {
+		return
+	}
+	for _, e := range entries {
+		// The whole value as written, then what it cites: a reference is a name,
+		// never a value, and a literal secret is refused at write.
+		var from []string
+		for _, r := range contract.SecretRefs(e.Value) {
+			from = append(from, "secret "+r.Key())
+		}
+		for _, r := range contract.KeychainRefs(e.Value) {
+			from = append(from, "keychain "+r.Key())
+		}
+		from = append(from, envRefsOf(e.Value)...)
+		line := "run_env: " + escapeControl(e.Name) + " = " + escapeControl(e.Value)
+		if len(from) > 0 {
+			line += " <- " + escapeControl(strings.Join(from, ", "))
+		}
+		if contract.RunEnvLoadsCode(e.Name) {
+			line += " (changes how the script's tools load code)"
+		}
+		fmt.Fprintln(w, line)
+	}
+	for _, k := range slices.Sorted(maps.Keys(targets)) {
+		fmt.Fprintf(w, "secret_target: %s -> %s\n", escapeControl(k), escapeControl(targets[k]))
+	}
+	fmt.Fprintln(w, "args and stdin: the caller's, not part of this approval")
+}
+
+// envRefsOf lists the "${VAR}" references of a run_env template value.
+func envRefsOf(value string) []string {
+	var out []string
+	for {
+		i := strings.Index(value, "${")
+		if i < 0 {
+			return out
+		}
+		j := strings.Index(value[i:], "}")
+		if j < 0 {
+			return out
+		}
+		if ref := value[i : i+j+1]; !strings.HasPrefix(ref, "${secret:") && !strings.HasPrefix(ref, "${keychain:") {
+			out = append(out, ref)
+		}
+		value = value[i+j+1:]
+	}
 }

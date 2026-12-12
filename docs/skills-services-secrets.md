@@ -97,6 +97,32 @@ with a KB that came by lineage names the command that opts out of it.
 Skills may include executable `scripts/` files and binary `assets/`; provisioning
 preserves each source file's executable bit and transports auxiliary files as raw bytes.
 
+**`run_env`: the environment a skill script needs.** A skill declares it in the `SKILL.md`
+frontmatter as a block list of `NAME=value` strings (a list, not a nested map, like `requires`).
+A value that holds `${` is a template: it may hold `${secret:<concept>#NAME}` and `${VAR}`
+exactly as an MCP descriptor's `env` value does; a value without it is a literal constant (it may
+set `PATH`), checked as `env_literal` is, so a literal that looks like a secret is refused. YAML
+needs a value that holds a brace quoted:
+
+```yaml
+run_env:
+  - "API_TOKEN=${secret:kb-a-service/api#TOKEN}"
+  - "REPORT_DIR=${HOME}/reports"
+  - "PERSONAL=${keychain:my-service/me}"
+  - "MODE=fast"
+```
+
+At most 32 entries; a name is a portable variable name, listed once; `BASH_ENV`, `ENV`, `LD_*`,
+`DYLD_*` and the client's token variable are refused (they load code into the script before it
+runs). `artifact_write` and lint (`requires_invalid`) refuse a bad list and the error names the variable, never its
+value. `run_env` is in the frontmatter, which every approval hash covers: changing it asks
+again. A skill whose `run_env` cites a `${secret:}` reference is approved like an MCP
+descriptor: the approval asks the server where each reference points (no value), prints
+`secret_target:` lines and binds them (D2491), and `approve --pending` leaves it to a per-item
+approval. A value may also hold `${keychain:<service>/<account>}` (see Personal secret below): the
+approval hash binds the service and the account, so no target is asked of the server, and a skill
+that cites one is approved per item too.
+
 Client provisioning materializes KB skills into each provider's native
 directory. See [synchronization](sync.md) for the manifest, trust and pruning
 rules.

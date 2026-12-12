@@ -80,3 +80,28 @@ func TestRequiresInvalidSkipsMalformedHookJSON(t *testing.T) {
 		t.Errorf("want hook_invalid, got %v", got)
 	}
 }
+
+func TestRequiresInvalid_RunEnv(t *testing.T) {
+	t.Parallel()
+	hdr := "---\nname: %s\ndescription: d\nrun_env:\n"
+	skill := func(name string, lines ...string) string {
+		return strings.Replace(hdr, "%s", name, 1) + strings.Join(lines, "\n") + "\n---\nB\n"
+	}
+	got := requiresFindingsOf(t, "requires_invalid", map[string]string{
+		"skills/ok/SKILL.md":   skill("ok", `  - "A=${secret:kb-a/x#T}"`, `  - "B=lit"`),
+		"skills/dup/SKILL.md":  skill("dup", `  - "A=1"`, `  - "A=2"`),
+		"skills/code/SKILL.md": skill("code", `  - "BASH_ENV=/tmp/never-printed"`),
+		"skills/ref/SKILL.md":  skill("ref", `  - "A=${keychain:nope}"`),
+	})
+	if m, ok := got["skills/ok/SKILL.md"]; ok {
+		t.Errorf("a valid run_env is reported: %s", m)
+	}
+	for _, p := range []string{"skills/dup/SKILL.md", "skills/code/SKILL.md", "skills/ref/SKILL.md"} {
+		if !strings.Contains(got[p], "invalid run_env") {
+			t.Errorf("%s: want an invalid run_env finding, got %q", p, got[p])
+		}
+	}
+	if !strings.Contains(got["skills/code/SKILL.md"], "BASH_ENV") || strings.Contains(got["skills/code/SKILL.md"], "never-printed") {
+		t.Errorf("the finding names the variable and never its value: %q", got["skills/code/SKILL.md"])
+	}
+}
