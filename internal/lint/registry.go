@@ -104,6 +104,11 @@ var registry = []CheckSpec{
 	{Name: "contradiction_status", Level: LevelConcept, OnWrite: true, AvoidableAtWrite: true, Category: CategoryPages},
 	{Name: "machine_path", Level: LevelConcept, OnWrite: true, AvoidableAtWrite: true, Category: CategoryPages},
 	{Name: "potential_secret", Level: LevelConcept, OnWrite: true, AvoidableAtWrite: true, Category: CategoryPages},
+	// personal_data is deliberately not AvoidableAtWrite: it is the KB's privacy
+	// policy, not lint hygiene (a KB that documents customers legitimately holds
+	// such data), so the registry never says "refuse it" and the write gate does
+	// not either. It is reported on write and in lint and never refuses a write.
+	{Name: "personal_data", Level: LevelConcept, OnWrite: true, Category: CategoryPages},
 	{Name: "mangled_placeholder", Level: LevelConcept, OnWrite: true, AvoidableAtWrite: true, Category: CategoryPages},
 	{Name: "missing_title", Level: LevelConcept, OnWrite: true, FixKinds: []string{FixSetValue}, AutoRepairSafe: true, AvoidableAtWrite: true, Category: CategoryPages},
 	{Name: "title_h1_mismatch", Level: LevelConcept, OnWrite: true, FixKinds: []string{FixSyncH1, FixSetValue}, AutoRepairSafe: true, AvoidableAtWrite: true, Category: CategoryPages},

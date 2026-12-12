@@ -201,7 +201,7 @@ origin:                              # `external` marks a verbatim third-party d
 ---
 ```
 
-`origin: external` (trimmed, case-insensitive; any other value means nothing) marks a page whose text is a verbatim external document, not the KB's own writing: `open_marker`, `machine_path` and `title_quality` skip it, on `lint` and on the write path alike; `potential_secret` does not (a real credential inside a verbatim document is still one, D1202). Every structural check (links, index, frontmatter contract, templates, `title_h1_mismatch`…) still applies (D1195).
+`origin: external` (trimmed, case-insensitive; any other value means nothing) marks a page whose text is a verbatim external document, not the KB's own writing: `open_marker`, `machine_path` and `title_quality` skip it, on `lint` and on the write path alike; `potential_secret` does not (a real credential inside a verbatim document is still one, D1202). `personal_data` does not skip them either, and it is not avoidable at write by itself: it is reported and never refuses a write (docs/lint.md §Which checks a write could have avoided). Every structural check (links, index, frontmatter contract, templates, `title_h1_mismatch`…) still applies (D1195).
 
 **Body**: conventional OKF sections (`# Schema`, `# Examples`, `# Citations`) plus `# History` / `# Updates` (append-only, counters *synthesis decay*).
 
