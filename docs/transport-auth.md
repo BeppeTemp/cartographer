@@ -308,6 +308,8 @@ service pins auth off and listens on `127.0.0.1` (D268), so it is unaffected; a
 remote deployment configures tokens, which turns authentication on in the default
 mode.
 
+**An admin token on a public listener is warned about.** An admin token is a `tokens:` entry with no `scopes` and no `roles`: it writes to every KB and reads its secrets. When one is usable (not expired, not bound to a plugin, not the proxy's) and the listen address is not loopback, the server logs `warning: <n> admin token(s) ...` at start, and again after a reload that adds, removes or changes an admin token; the line carries the count and the address, never a value. `cartographer doctor` reports the same as `admin-token-exposed`, only for the installed service's config file (auth on, a non-loopback `http`, an admin token), never for the local service (D268), and it does not see tokens or an address that come from flags (`--http`, `--tokens`) or the environment (`CARTOGRAPHER_HTTP`, `CARTOGRAPHER_TOKENS`): the start line is the authoritative surface. Give each client a token with roles or scopes and keep the admin token for the operator.
+
 Send a token only in `Authorization: Bearer <token>`, never in a URL.
 
 The bearer comparison is constant-time over every configured token: the SHA-256 digest of the presented token is compared with each stored digest (`crypto/subtle`) and the scan never stops at a match, so the time depends on neither how much of a token matches nor which entry matches.
