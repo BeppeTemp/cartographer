@@ -151,6 +151,14 @@ func printServerLines(w, errw io.Writer, s statusSnapshot) {
 	}
 }
 
+// printResolverNoteLines prints the skipped and degraded notes of a provider
+// exactly as sync does (AC-secrets-run-20): a skip is not drift.
+func printResolverNoteLines(w io.Writer, p providerStatus) {
+	for _, n := range p.Notes {
+		printResolverNotes(w, n.Label, n.Degraded, n.Skipped, "degraded", "skipped")
+	}
+}
+
 // printRefusedLines names each artifact the client refuses (#2540): neither
 // drift nor a `+` line, since a sync cannot apply it.
 func printRefusedLines(p providerStatus) {
@@ -197,6 +205,7 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 			printInstructionsSizeLines(p)
 			printMCPNotReceivedLines(p)
 			printRefusedLines(p)
+			printResolverNoteLines(os.Stdout, p)
 			continue
 		}
 		if p.State != "drift" {
@@ -226,6 +235,7 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 		printInstructionsSizeLines(p)
 		printMCPNotReceivedLines(p)
 		printRefusedLines(p)
+		printResolverNoteLines(os.Stdout, p)
 		for _, d := range p.Diverged {
 			fmt.Printf("  diverged on disk (%s): %s/%s at %s\n", escapeControl(d.Trust), escapeControl(d.Kind), escapeControl(d.Name), escapeControl(d.Path))
 			if d.Detail != "" {

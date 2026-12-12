@@ -1498,7 +1498,7 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 	// and the ancestor workspaces too. Status resolves the same full set, so the
 	// projection skipped above (a transient failure) still counts here: it only
 	// is not applied, and must not flip the requirements of the others.
-	resolved := resolveProjectionSet(projections, manifests, contract.ProjectOptions{})
+	resolved := resolveProjectionSet(projections, manifests, contract.ProjectOptions{Machine: provisioning.LocalMachine()})
 
 	// plan builds what Apply of one projection takes from the lockfile as it is
 	// now: the sharers of an instructions file dry-run it first (#2449).
@@ -1838,6 +1838,18 @@ func printUnknownRoots(w io.Writer, label string, roots []string) {
 	}
 }
 
+// printResolverNotes prints what the resolver decided for one projection, one
+// line each. sync and status both print through it, so the two outputs cannot
+// drift (AC-secrets-run-20); the verbs are the caller's (a dry run says "would").
+func printResolverNotes(wr io.Writer, label string, degraded []provisioning.DegradedNote, skipped []provisioning.SkippedNote, degradedVerb, skippedVerb string) {
+	for _, d := range degraded {
+		fmt.Fprintf(wr, "[%s] %s: %s -> %s\n", label, degradedVerb, safeField(d.Artifact), safeField(d.As))
+	}
+	for _, sk := range skipped {
+		fmt.Fprintf(wr, "[%s] %s: %s %s\n", label, skippedVerb, safeField(sk.Artifact), safeField(sk.Reason))
+	}
+}
+
 // printApplySummary prints a one-line-per-file summary of a materialization pass.
 // dir is the base-dir the artifacts were materialized into — used to print the
 // resolved settings.json path in printHookRegistered (D57).
@@ -1958,12 +1970,7 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 		// a skill, an artifact left out for a requirement, and the capabilities
 		// the install leans on that nobody probed. A dry run has not installed
 		// anything yet, so it says "would".
-		for _, d := range r.Degraded {
-			fmt.Fprintf(wr, "[%s] %s: %s -> %s\n", p, verb("degraded", "would degrade"), safeField(d.Artifact), safeField(d.As))
-		}
-		for _, sk := range r.Skipped {
-			fmt.Fprintf(wr, "[%s] %s: %s %s\n", p, verb("skipped", "would skip"), safeField(sk.Artifact), safeField(sk.Reason))
-		}
+		printResolverNotes(wr, p, r.Degraded, r.Skipped, verb("degraded", "would degrade"), verb("skipped", "would skip"))
 		if n := len(r.Unverified); n > 0 {
 			ids := make([]string, n)
 			for i, id := range r.Unverified {

@@ -92,10 +92,15 @@ type providerStatus struct {
 	// Refused lists the skills and hooks the KB ships with a file path this
 	// client refuses: sync installs the rest and skips them, so they are not
 	// drift (#2540). Additive; absent when empty.
-	Refused []statusRefused  `json:"refused,omitempty"`
-	Added   []statusArtifact `json:"added,omitempty"`
-	Updated []statusArtifact `json:"updated,omitempty"`
-	Removed []statusArtifact `json:"removed,omitempty"`
+	Refused []statusRefused `json:"refused,omitempty"`
+	// Notes are what the resolver decided for this provider's projections (an
+	// artifact skipped for an unmet `env:`/`os:` requirement, an agent installed
+	// as a skill), printed as sync prints them. Not in the JSON: no field of the
+	// schema carries them yet.
+	Notes   []statusProjectionNotes `json:"-"`
+	Added   []statusArtifact        `json:"added,omitempty"`
+	Updated []statusArtifact        `json:"updated,omitempty"`
+	Removed []statusArtifact        `json:"removed,omitempty"`
 	// Diverged lists managed artifacts whose files on disk no longer match
 	// what was materialized (D139): edited by hand, deleted, or with their
 	// managed key/block removed from a shared file. `cartographer sync`
@@ -318,6 +323,14 @@ type workspaceStatus struct {
 	// Bind is the `workspace bind` command that rebinds the folder as it is
 	// bound, lineage options included (bindCommand); never serialized.
 	Bind string `json:"-"`
+}
+
+// statusProjectionNotes are the resolver notes of one projection, under the
+// label sync prints (`provider` or `provider [workspace]`).
+type statusProjectionNotes struct {
+	Label    string
+	Degraded []provisioning.DegradedNote
+	Skipped  []provisioning.SkippedNote
 }
 
 // statusRefused is one artifact the client refuses for its own content, with
@@ -813,7 +826,7 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 	}
 	// The same resolver sync runs, over the same projections: a requirement
 	// that flipped there must flip here, or the drift would be permanent.
-	resolved := resolveProjectionSet(allProjs, manifests, contract.ProjectOptions{})
+	resolved := resolveProjectionSet(allProjs, manifests, contract.ProjectOptions{Machine: provisioning.LocalMachine()})
 	lockFile, err := provisioning.ReadLockFile(lockFilePath(dir))
 	if err != nil {
 		s.State = "error"
@@ -858,7 +871,7 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 			if r, ok := resolved[p.Name]; ok {
 				pm = r.Manifest
 			} else {
-				pm, _ = provisioning.ProjectManifest(manifests[p.Name], configurator.Provider(p.Name), contract.ScopeGlobal, contract.ProjectOptions{})
+				pm, _ = provisioning.ProjectManifest(manifests[p.Name], configurator.Provider(p.Name), contract.ScopeGlobal, contract.ProjectOptions{Machine: provisioning.LocalMachine()})
 			}
 			// The hold applies to a provider that follows the server, as in sync.
 			var heldHere []string
@@ -939,6 +952,11 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 		}
 		p.PendingPrune = pendingPrunes(lockFile, p.Name, provProjections[p.Name], dir, cfg.HeldDerivedPaths())
 		p.Refused = snapshotRefused(d.Refused)
+		for _, sp := range provProjections[p.Name] {
+			if degraded, skipped := provisioning.ReportNotes(resolved[projectionKey(sp)].Notes); len(degraded)+len(skipped) > 0 {
+				p.Notes = append(p.Notes, statusProjectionNotes{Label: sp.Label(), Degraded: degraded, Skipped: skipped})
+			}
+		}
 		for _, h := range d.Foreign {
 			p.Refused = append(p.Refused, statusRefused{Kind: h.Artifact.Kind, Name: h.Artifact.Name, Source: h.Artifact.Source, Reason: h.Reason, Remedy: h.Remedy})
 		}
@@ -1051,7 +1069,7 @@ func workspaceProviderDiff(cfg *clientconfig.Config, ps []syncProjection, manife
 		r, ok := resolved[projectionKey(sp)]
 		if !ok {
 			// Not resolved with the rest (a caller judging one projection alone).
-			r = resolveProjectionSet([]syncProjection{sp}, manifests, contract.ProjectOptions{})[projectionKey(sp)]
+			r = resolveProjectionSet([]syncProjection{sp}, manifests, contract.ProjectOptions{Machine: provisioning.LocalMachine()})[projectionKey(sp)]
 		}
 		pm := r.Manifest
 		// The transversal KBs sync holds for a failed mount stay in the
