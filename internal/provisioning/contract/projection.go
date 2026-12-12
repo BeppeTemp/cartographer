@@ -17,6 +17,8 @@ type DerivedFrom struct {
 	Kind        string
 	Name        string
 	ContentHash string
+	// ApprovalHash is the origin's, so a degraded skill is judged on it.
+	ApprovalHash string
 	// Files are the origin's files, so approval is judged on what the KB
 	// shipped (the derived frontmatter has no hooks/MCP keys, and a gated agent
 	// must not install ungated as a skill).
@@ -32,7 +34,7 @@ func (a Artifact) Origin() (Artifact, bool) {
 		return a, false
 	}
 	o := a
-	o.Kind, o.Name, o.ContentHash = d.Kind, d.Name, d.ContentHash
+	o.Kind, o.Name, o.ContentHash, o.ApprovalHash = d.Kind, d.Name, d.ContentHash, d.ApprovalHash
 	o.Files, o.Restriction, o.DerivedFrom = d.Files, d.Restriction, nil
 	return o, true
 }
@@ -192,6 +194,6 @@ func degradeAgent(a Artifact, opts ProjectOptions) (Artifact, string) {
 		BuiltIn:     a.BuiltIn,
 		Signature:   a.Signature,
 		Files:       skillFiles,
-		DerivedFrom: &DerivedFrom{Kind: a.Kind, Name: a.Name, ContentHash: a.ContentHash, Files: files, Restriction: a.Restriction},
+		DerivedFrom: &DerivedFrom{Kind: a.Kind, Name: a.Name, ContentHash: a.ContentHash, ApprovalHash: a.ApprovalHash, Files: files, Restriction: a.Restriction},
 	}, ""
 }

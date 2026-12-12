@@ -36,15 +36,16 @@ type pulledFileJSON struct {
 }
 
 type pulledArtifactJSON struct {
-	Kind        string                 `json:"kind"`
-	Name        string                 `json:"name"`
-	Source      string                 `json:"source"`
-	Version     string                 `json:"version,omitempty"`
-	ContentHash string                 `json:"content_hash"`
-	Signed      bool                   `json:"signed"`
-	BuiltIn     bool                   `json:"built_in,omitempty"`
-	Signature   *artifactsig.Signature `json:"signature,omitempty"`
-	Files       []pulledFileJSON       `json:"files"`
+	Kind         string                 `json:"kind"`
+	Name         string                 `json:"name"`
+	Source       string                 `json:"source"`
+	Version      string                 `json:"version,omitempty"`
+	ContentHash  string                 `json:"content_hash"`
+	ApprovalHash string                 `json:"approval_hash,omitempty"`
+	Signed       bool                   `json:"signed"`
+	BuiltIn      bool                   `json:"built_in,omitempty"`
+	Signature    *artifactsig.Signature `json:"signature,omitempty"`
+	Files        []pulledFileJSON       `json:"files"`
 }
 
 type pulledManifestJSON struct {
@@ -1005,7 +1006,7 @@ func pullCandidatesPartial(cfg *clientconfig.Config, health *client.Health, kbNa
 		for _, a := range res.projected {
 			// The same ancestor reached through two KBs must be one artifact.
 			key := a.Kind + "\x00" + a.Name + "\x00" + a.Source
-			if previous, exists := seen[key]; exists && (!sameSignature(previous.Signature, a.Signature) || previous.ContentHash != a.ContentHash) {
+			if previous, exists := seen[key]; exists && (!sameSignature(previous.Signature, a.Signature) || previous.ContentHash != a.ContentHash || previous.ApprovalHash != a.ApprovalHash) {
 				return cs, failed, fmt.Errorf("sync_pull: conflicting signatures for %s/%s", escapeControl(a.Kind), escapeControl(a.Name))
 			}
 			seen[key] = a
@@ -1154,9 +1155,20 @@ func decodePulledArtifact(pa pulledArtifactJSON, issues *[]string) (contract.Art
 	if got := provisioning.ContentHashFiles(files); got != pa.ContentHash {
 		return contract.Artifact{}, fmt.Errorf("sync_pull: content hash mismatch for %s/%s", escapeControl(pa.Kind), escapeControl(pa.Name))
 	}
+	// The approval hash is recomputed from the files, never taken from the
+	// wire: a value of the client's own scheme that differs is refused like a
+	// content hash, any other (empty, another scheme) is ignored. The bundle and
+	// the kinds without one (instructions) carry none.
+	approval := ""
+	if pa.Source != "bundle" {
+		approval = contract.ApprovalHashFiles(pa.Kind, files)
+		if approval != "" && strings.HasPrefix(pa.ApprovalHash, contract.ApprovalSchemeCurrent+":") && pa.ApprovalHash != approval {
+			return contract.Artifact{}, fmt.Errorf("sync_pull: approval hash mismatch for %s/%s", escapeControl(pa.Kind), escapeControl(pa.Name))
+		}
+	}
 	art := contract.Artifact{
 		Kind: pa.Kind, Name: pa.Name, Source: pa.Source, Version: pa.Version,
-		ContentHash: pa.ContentHash, BuiltIn: pa.BuiltIn, Signature: pa.Signature, Files: files,
+		ContentHash: pa.ContentHash, ApprovalHash: approval, BuiltIn: pa.BuiltIn, Signature: pa.Signature, Files: files,
 	}
 	if art.Kind == "agent" && len(files) == 1 {
 		// Derived here rather than sent (D283): a restriction the target

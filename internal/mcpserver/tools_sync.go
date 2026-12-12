@@ -140,15 +140,16 @@ type pulledFileJSON struct {
 
 // pulledArtifactJSON is an Artifact plus its file contents, as returned by sync_pull.
 type pulledArtifactJSON struct {
-	Kind        string                 `json:"kind"`
-	Name        string                 `json:"name"`
-	Source      string                 `json:"source"`
-	Version     string                 `json:"version,omitempty"`
-	ContentHash string                 `json:"content_hash"`
-	Signed      bool                   `json:"signed"`
-	BuiltIn     bool                   `json:"built_in,omitempty"`
-	Signature   *artifactsig.Signature `json:"signature,omitempty"`
-	Files       []pulledFileJSON       `json:"files"`
+	Kind         string                 `json:"kind"`
+	Name         string                 `json:"name"`
+	Source       string                 `json:"source"`
+	Version      string                 `json:"version,omitempty"`
+	ContentHash  string                 `json:"content_hash"`
+	ApprovalHash string                 `json:"approval_hash,omitempty"`
+	Signed       bool                   `json:"signed"`
+	BuiltIn      bool                   `json:"built_in,omitempty"`
+	Signature    *artifactsig.Signature `json:"signature,omitempty"`
+	Files        []pulledFileJSON       `json:"files"`
 }
 
 // toolSyncPull returns the provisioning manifest (bundle + KB) with each
@@ -222,15 +223,16 @@ func toolSyncPull(k *kb.KB, bundleFS fs.FS, routedMount bool, signer ed25519.Pri
 					}
 				}
 				return pulledArtifactJSON{
-					Kind:        a.Kind,
-					Name:        a.Name,
-					Source:      a.Source,
-					Version:     a.Version,
-					ContentHash: a.ContentHash,
-					Signed:      a.Signed,
-					BuiltIn:     a.BuiltIn,
-					Signature:   a.Signature,
-					Files:       fj,
+					Kind:         a.Kind,
+					Name:         a.Name,
+					Source:       a.Source,
+					Version:      a.Version,
+					ContentHash:  a.ContentHash,
+					ApprovalHash: a.ApprovalHash,
+					Signed:       a.Signed,
+					BuiltIn:      a.BuiltIn,
+					Signature:    a.Signature,
+					Files:        fj,
 				}, true, nil
 			}
 			for _, a := range m.Artifacts {

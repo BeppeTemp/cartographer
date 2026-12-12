@@ -33,6 +33,12 @@ type Artifact struct {
 	Source      string `json:"source"` // "bundle" | "kb:<name>" | "plugin:<name>"
 	Version     string `json:"version,omitempty"`
 	ContentHash string `json:"content_hash"` // sha256 hex of the whole skill folder
+	// ApprovalHash is "<scheme>:<hex>", what an approval binds (ApprovalHashFiles):
+	// the server sends it for a KB's skill, agent, hook and MCP descriptor, and a
+	// client recomputes it from the files, so it is never trusted. Outside the
+	// signature envelope and outside ComputeRevision: an old client ignores it
+	// and nothing resyncs on upgrade.
+	ApprovalHash string `json:"approval_hash,omitempty"`
 	// Signed is true only after a cryptographic verification. It is never an
 	// authorization or policy decision.
 	Signed    bool                   `json:"signed"`
@@ -204,6 +210,17 @@ func ContentHashDir(fsys fs.FS, dir string) (string, error) {
 // symlink is a *contract.KBSymlinkError, never followed (contract/kblinks.go), and a file over maxFile is hashed by its
 // size without being read.
 func ContentHashDirWith(fsys fs.FS, dir string, executable func(string, bool) bool, include func(rel string) bool, maxFile int64) (string, error) {
+	files, err := collectDirFiles(fsys, dir, executable, include, maxFile)
+	if err != nil {
+		return "", err
+	}
+	return HashArtifactFiles(files), nil
+}
+
+// collectDirFiles walks dir and returns its files as ContentHashDirWith hashes
+// them (oversize marker, directory budget and symlink refusal included), so the
+// content hash and the approval hash share one walk.
+func collectDirFiles(fsys fs.FS, dir string, executable func(string, bool) bool, include func(rel string) bool, maxFile int64) ([]ArtifactFile, error) {
 	var files []ArtifactFile
 	var paths []string
 
@@ -218,7 +235,7 @@ func ContentHashDirWith(fsys fs.FS, dir string, executable func(string, bool) bo
 		return nil
 	})
 	if err != nil {
-		return "", fmt.Errorf("provisioning: walk %s: %w", dir, err)
+		return nil, fmt.Errorf("provisioning: walk %s: %w", dir, err)
 	}
 
 	sort.Strings(paths)
@@ -242,10 +259,10 @@ func ContentHashDirWith(fsys fs.FS, dir string, executable func(string, bool) bo
 		}
 		info, statErr := stat(fsys, p)
 		if statErr != nil {
-			return "", fmt.Errorf("provisioning: stat %s: %w", p, statErr)
+			return nil, fmt.Errorf("provisioning: stat %s: %w", p, statErr)
 		}
 		if maxFile > 0 && info.Mode()&fs.ModeSymlink != 0 {
-			return "", &KBSymlinkError{Rel: rel} // a KB's tree is never read through a link (contract/kblinks.go)
+			return nil, &KBSymlinkError{Rel: rel} // a KB's tree is never read through a link (contract/kblinks.go)
 		}
 		exec := execbit.IsExecutable(info.Mode())
 		if executable != nil {
@@ -267,11 +284,11 @@ func ContentHashDirWith(fsys fs.FS, dir string, executable func(string, bool) bo
 		}
 		data, readErr := fs.ReadFile(fsys, p)
 		if readErr != nil {
-			return "", fmt.Errorf("provisioning: read %s: %w", p, readErr)
+			return nil, fmt.Errorf("provisioning: read %s: %w", p, readErr)
 		}
 		files = append(files, ArtifactFile{Path: rel, Content: data, Executable: exec})
 	}
-	return HashArtifactFiles(files), nil
+	return files, nil
 }
 
 func EffectiveExecutable(kind, path string, executable bool) bool {
@@ -289,6 +306,18 @@ func ContentHashDirTracked(dirPath, kind string, include func(rel string) bool) 
 	return ContentHashDirWith(os.DirFS(dirPath), ".", func(path string, executable bool) bool {
 		return EffectiveExecutable(kind, path, executable)
 	}, include, ArtifactMaxFileSize)
+}
+
+// ContentAndApprovalHashDirTracked is ContentHashDirTracked and the approval
+// hash of the same files (kind "skill" or "hook"), from one walk.
+func ContentAndApprovalHashDirTracked(dirPath, kind string, include func(rel string) bool) (contentHash, approvalHash string, err error) {
+	files, err := collectDirFiles(os.DirFS(dirPath), ".", func(path string, executable bool) bool {
+		return EffectiveExecutable(kind, path, executable)
+	}, include, ArtifactMaxFileSize)
+	if err != nil {
+		return "", "", err
+	}
+	return HashArtifactFiles(files), ApprovalHashFiles(kind, files), nil
 }
 
 // ValidArtifactFilePath reports whether p is a file path a server may send for
@@ -498,7 +527,7 @@ func BuildManifest(bundleFS fs.FS, kbRoots map[string]string, opts BuildOptions)
 			if !tracked.Has(s.DirPath + "/SKILL.md") {
 				continue // nothing of it is tracked: not an artifact (#1325)
 			}
-			hash, err := ContentHashDirTracked(skillDir, "skill", skillInclude)
+			hash, approval, err := ContentAndApprovalHashDirTracked(skillDir, "skill", skillInclude)
 			if err != nil {
 				var linkErr *KBSymlinkError
 				if errors.As(err, &linkErr) {
@@ -509,11 +538,12 @@ func BuildManifest(bundleFS fs.FS, kbRoots map[string]string, opts BuildOptions)
 				return Manifest{}, fmt.Errorf("provisioning: hash kb:%s/%s: %w", kbName, s.Name, err)
 			}
 			artifacts = append(artifacts, Artifact{
-				Kind:        "skill",
-				Name:        s.Name,
-				Source:      "kb:" + kbName,
-				Version:     s.Version,
-				ContentHash: hash,
+				Kind:         "skill",
+				Name:         s.Name,
+				Source:       "kb:" + kbName,
+				Version:      s.Version,
+				ContentHash:  hash,
+				ApprovalHash: approval,
 			})
 		}
 
@@ -539,7 +569,7 @@ func BuildManifest(bundleFS fs.FS, kbRoots map[string]string, opts BuildOptions)
 					linkOut("agent agents/"+e.Name(), "agents/"+e.Name())
 					continue
 				}
-				hash, err := ContentHashFile(filepath.Join(agentsDir, e.Name()))
+				hash, approval, err := ContentAndApprovalHashFile(filepath.Join(agentsDir, e.Name()), "agent")
 				if errors.Is(err, ErrNotRegular) {
 					// One tracked symlink leaves out that artifact, not the KB.
 					issues = append(issues, fmt.Sprintf("KB %q: agent %q left out: not a regular file", kbName, name))
@@ -549,10 +579,11 @@ func BuildManifest(bundleFS fs.FS, kbRoots map[string]string, opts BuildOptions)
 					return Manifest{}, fmt.Errorf("provisioning: hash kb:%s/agents/%s: %w", kbName, name, err)
 				}
 				agent := Artifact{
-					Kind:        "agent",
-					Name:        name,
-					Source:      "kb:" + kbName,
-					ContentHash: hash,
+					Kind:         "agent",
+					Name:         name,
+					Source:       "kb:" + kbName,
+					ContentHash:  hash,
+					ApprovalHash: approval,
 				}
 				if raw, size, rerr := ReadFileCapped(filepath.Join(agentsDir, e.Name())); rerr == nil && size == 0 {
 					agent.Restriction = ParseAgentRestriction(raw)
@@ -608,7 +639,7 @@ func BuildManifest(bundleFS fs.FS, kbRoots map[string]string, opts BuildOptions)
 					issues = append(issues, fmt.Sprintf("KB %q: hook %q excluded: not a valid artifact name", kbName, name))
 					continue
 				}
-				hash, err := ContentHashDirTracked(filepath.Join(hooksDir, name), "hook", tracked.Under("hooks/"+name))
+				hash, approval, err := ContentAndApprovalHashDirTracked(filepath.Join(hooksDir, name), "hook", tracked.Under("hooks/"+name))
 				if err != nil {
 					var linkErr *KBSymlinkError
 					if errors.As(err, &linkErr) {
@@ -618,10 +649,11 @@ func BuildManifest(bundleFS fs.FS, kbRoots map[string]string, opts BuildOptions)
 					return Manifest{}, fmt.Errorf("provisioning: hash kb:%s/hooks/%s: %w", kbName, name, err)
 				}
 				artifacts = append(artifacts, Artifact{
-					Kind:        "hook",
-					Name:        name,
-					Source:      "kb:" + kbName,
-					ContentHash: hash,
+					Kind:         "hook",
+					Name:         name,
+					Source:       "kb:" + kbName,
+					ContentHash:  hash,
+					ApprovalHash: approval,
 				})
 			}
 		}
@@ -665,16 +697,17 @@ func BuildManifest(bundleFS fs.FS, kbRoots map[string]string, opts BuildOptions)
 						continue
 					}
 				}
-				hash, hashErr := ContentHashFile(mcpPath)
+				hash, approval, hashErr := ContentAndApprovalHashFile(mcpPath, "mcp")
 				if hashErr != nil {
 					return Manifest{}, fmt.Errorf("provisioning: hash kb:%s/mcp/%s: %w", kbName, name, hashErr)
 				}
 				artifacts = append(artifacts, Artifact{
-					Kind:        "mcp",
-					Name:        name,
-					Source:      "kb:" + kbName,
-					ContentHash: hash,
-					Signed:      false,
+					Kind:         "mcp",
+					Name:         name,
+					Source:       "kb:" + kbName,
+					ContentHash:  hash,
+					ApprovalHash: approval,
+					Signed:       false,
 				})
 			}
 		}
@@ -1021,17 +1054,35 @@ func readOpenedCapped(path string, lstat os.FileInfo) (data []byte, size int64, 
 // ContentHashFile computes the versioned artifact hash of a single,
 // non-executable file (agents and MCP descriptors).
 func ContentHashFile(path string) (string, error) {
+	files, err := readSingleFile(path)
+	if err != nil {
+		return "", err
+	}
+	return HashArtifactFiles(files), nil
+}
+
+// ContentAndApprovalHashFile is ContentHashFile and the approval hash of the
+// same bytes for kind "agent" or "mcp", from one read.
+func ContentAndApprovalHashFile(path, kind string) (contentHash, approvalHash string, err error) {
+	files, err := readSingleFile(path)
+	if err != nil {
+		return "", "", err
+	}
+	return HashArtifactFiles(files), ApprovalHashFiles(kind, files), nil
+}
+
+func readSingleFile(path string) ([]ArtifactFile, error) {
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return "", &KBSymlinkError{Rel: filepath.Base(path)}
+		return nil, &KBSymlinkError{Rel: filepath.Base(path)}
 	}
 	data, size, err := ReadFileCapped(path)
 	if err != nil {
-		return "", fmt.Errorf("provisioning: read %s: %w", path, err)
+		return nil, fmt.Errorf("provisioning: read %s: %w", path, err)
 	}
 	if size > 0 {
 		data = oversizedMarker(size)
 	}
-	return HashArtifactFiles([]ArtifactFile{{Path: filepath.Base(path), Content: data}}), nil
+	return []ArtifactFile{{Path: filepath.Base(path), Content: data}}, nil
 }
 
 // MergeArtifacts deduplicates a list of artifacts by kind+name, sorts them

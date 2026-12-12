@@ -40,6 +40,9 @@ func TestWithoutSkillsLineMatchesGenerate(t *testing.T) {
 			if got.ContentHash != without.ContentHash {
 				t.Errorf("hash %s, want %s", got.ContentHash, without.ContentHash)
 			}
+			if want := contract.ApprovalHashFiles(got.Kind, got.Files); got.ApprovalHash != want {
+				t.Errorf("approval hash %q, want the recomputed %q", got.ApprovalHash, want)
+			}
 			if again := provisioning.WithoutSkillsLine(got); string(again.Files[0].Content) != string(got.Files[0].Content) {
 				t.Error("not idempotent")
 			}
