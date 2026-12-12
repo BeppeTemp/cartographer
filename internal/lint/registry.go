@@ -41,6 +41,11 @@ type CheckSpec struct {
 	FixKinds []string
 	// AutoRepairSafe: the fix may run with no person (run on write, by the background repair and by `kb repair --apply`, D907).
 	AutoRepairSafe bool
+	// ExplicitRepairOnly: the fix is applied only by a kb_repair that names the
+	// check: kb_repair(check: "*") leaves it out. For a rule with no waiver
+	// whose fix could rewrite legitimate prose (escaped_newlines). It is never
+	// AutoRepairSafe.
+	ExplicitRepairOnly bool
 	// CrossConcept: the fix touches another file than the finding's own.
 	CrossConcept bool
 	// OnWrite: evaluated on the write path (CheckConcept for concept-level
@@ -127,6 +132,9 @@ var registry = []CheckSpec{
 	{Name: "template_section_order", Level: LevelConcept, OnWrite: true, FixKinds: []string{FixReorderSections}, AutoRepairSafe: true, AvoidableAtWrite: true, Category: CategoryTemplates},
 	{Name: "open_marker", Level: LevelConcept, OnWrite: true, AvoidableAtWrite: true, Category: CategoryPages},
 	{Name: "repeated_link", Level: LevelConcept, OnWrite: true, FixKinds: []string{FixUnlinkRepeat}, AutoRepairSafe: true, AvoidableAtWrite: true, Category: CategoryPages},
+	// Not AutoRepairSafe (a write would repair it silently) and ExplicitRepairOnly
+	// (kb_repair "*" would too): only a kb_repair naming it applies its fix.
+	{Name: "escaped_newlines", Level: LevelConcept, OnWrite: true, FixKinds: []string{FixUnescapeNewlines}, ExplicitRepairOnly: true, AvoidableAtWrite: true, Category: CategoryPages},
 	// What the write path refuses about a page, as lint (D356): the repair and
 	// the doctor act on it. Not OnWrite: a write that would produce one of them
 	// is refused before it lints.
