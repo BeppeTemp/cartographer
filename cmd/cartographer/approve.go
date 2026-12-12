@@ -299,7 +299,12 @@ func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.M
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "Approve MCP %s from KB %s\ntransport: %s\ntarget: %s\nhash: %s\n", name, source, escapeControl(string(spec.Type)), escapeControl(target), shortHash(a.ContentHash))
+		fmt.Fprintf(w, "Approve MCP %s from KB %s\ntransport: %s\ntarget: %s\n", name, source, escapeControl(string(spec.Type)), escapeControl(target))
+		// A shell with a command string runs whatever that string says (R133a).
+		if interpreter, flag, ok := spec.ShellCommand(); ok {
+			fmt.Fprintf(w, "shell: %s %s (a command string is run by a shell)\n", escapeControl(interpreter), escapeControl(flag))
+		}
+		fmt.Fprintf(w, "hash: %s\n", shortHash(a.ContentHash))
 		// What the process starts with beyond the command line: the constants the
 		// descriptor sets (NODE_OPTIONS, LD_PRELOAD, PATH can change what runs, so
 		// names and values are shown) and the variables it reads from the

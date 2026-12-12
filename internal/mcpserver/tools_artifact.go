@@ -10,6 +10,7 @@
 package mcpserver
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -790,6 +791,9 @@ func toolArtifactWrite(k *kb.KB) Tool {
 			if err := validateArtifactContent(info, params.Path, data); err != nil {
 				return errorResult(fmt.Sprintf("artifact_write %q: %v", params.Path, relPathErr(err, k.Root))), nil
 			}
+			if err := refuseNewShellDescriptor(info, data, existing, fileExists); err != nil {
+				return errorResult(fmt.Sprintf("artifact_write %q: %v", params.Path, err)), nil
+			}
 			if params.Executable != nil && *params.Executable && isStructuredArtifact(info, params.Path) {
 				return errorResult("executable is not allowed for structured artifact files"), nil
 			}
@@ -822,6 +826,26 @@ func toolArtifactWrite(k *kb.KB) Tool {
 			return jsonResult(result), nil
 		},
 	}
+}
+
+// refuseNewShellDescriptor is the write gate of R133a: an mcp/<slug>.json that
+// starts a shell with a command string is refused when the file is new or its
+// bytes change; identical bytes pass, and so does kb_repair, which never calls
+// this (it must be able to repair a descriptor already in the KB). It is not
+// part of validateArtifactContent, which the repair paths share, nor of the
+// parser: a descriptor written through git keeps syncing (D71).
+func refuseNewShellDescriptor(info artifactPathInfo, data, existing []byte, existed bool) error {
+	if info.Kind != "mcp" || (existed && bytes.Equal(existing, data)) {
+		return nil
+	}
+	spec, err := contract.ParseMCPServerSpec(info.Name, data)
+	if err != nil {
+		return nil // validateArtifactContent says why
+	}
+	if interpreter, flag, ok := spec.ShellCommand(); ok {
+		return fmt.Errorf("command %s with %s runs a shell string; give the program and its arguments separately (command + args), or write the file through git and have it approved", interpreter, flag)
+	}
+	return nil
 }
 
 // validateArtifactContent runs the per-kind validation required before a
