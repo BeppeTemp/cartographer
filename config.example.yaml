@@ -140,6 +140,16 @@ kbs:
     # Default: none · needs a restart
     branch: try-cartographer
 
+    # Serve this KB although it is a code repository that holds only the skeleton
+    # of a KB. A tree is foreign when its root holds a code manifest (go.mod,
+    # package.json, Cargo.toml, pyproject.toml and the like) and neither
+    # instructions.md nor settings.yaml; one with no concept page under data/ is
+    # not mounted, reason foreign_tree. Set it to mount a code repository's data/
+    # as a KB. An entry with a name and no remote is the override of the
+    # discovered folder of that name. Only here, in the file.
+    # Default: false · needs a restart
+    allow_foreign: true
+
 web:
   # Serve the read-only Atlas UI at /ui/ and its API at /api/ui/v1 in HTTP mode.
   # false removes both routes.

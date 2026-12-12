@@ -16,6 +16,25 @@ Depth is **enforced on the write path** (D72 WP4): a ConceptID under `data/` has
 
 Every KB (Atlas) is split into two planes: the **conceptual root** (`data/`), which holds maps, journals, and concepts; and the support folders (`skills/`, `services/`, `agents/`, `hooks/`, `mcp/`, `templates/`, `secrets/`), which sit directly under the KB root. KBs are **isolated**: no cross-links between different KBs.
 
+## What makes a folder a KB
+
+`data/index.md` is necessary, not sufficient. A mounted tree is **foreign** (a code repository that happens to
+carry a KB-shaped `data/`) when it came from discovery under `data` or from a `kbs[]` remote clone, its root holds
+a code manifest by exact file name (`go.mod`, `package.json`, `Cargo.toml`, `pyproject.toml`, `setup.py`,
+`pom.xml`, `build.gradle`, `build.gradle.kts`, `composer.json`, `Gemfile`, `mix.exs`, `Package.swift`,
+`CMakeLists.txt`, `deno.json`) and holds neither `instructions.md` nor `settings.yaml` (the two files only a KB
+owns). A foreign tree is **scaffold-only** when `data/` holds no concept page (a `.md` that is not
+`index.md`/`log.md`/`_map.md`/`_archive.md`, or the `index.md` of an expanded concept).
+
+| foreign | scaffold-only | outcome |
+|---|---|---|
+| no | any | mounted, no flag |
+| yes | yes | not mounted, reason `foreign_tree`, unless `kbs[].allow_foreign` |
+| yes | no | mounted |
+
+A `--kb`/`CARTOGRAPHER_KB` folder is never judged. A Makefile, Dockerfile or CI config is not a manifest: a KB
+repository legitimately has them. The check is read-only and runs before the KB is opened.
+
 ## Filesystem layout of a KB
 
 ```

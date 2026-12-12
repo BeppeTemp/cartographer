@@ -190,6 +190,9 @@ func (c *Config) Settings(kbNames []string) View {
 		if spec.BranchOverride != "" {
 			fields["branch"] = spec.BranchOverride
 		}
+		if spec.AllowForeign {
+			fields["allow_foreign"] = true
+		}
 		section := KBEntries{Name: name, Entries: []Entry{}}
 		add := func(k settingschema.Key, key string) {
 			val, set := fields[key]
