@@ -11,6 +11,21 @@ Reach Meridian (the MCP endpoint is /mcp{{ if .Values.atlas.enabled }}, the Atla
   https://{{ .host }}/ui/
 {{- end }}
 {{- end }}
+{{- $rl := dig "auth" "rate_limit" nil $s.config }}
+{{- if $s.ingress.enabled }}
+{{- if kindIs "invalid" $rl }}
+
+NOTE: every request reaches Meridian from the ingress pod, one address for every user, so the chart
+renders auth.rate_limit: off and the brake on failed authentications is off behind the Ingress. Set
+meridian.config.auth.rate_limit to turn it on: shared_addresses is the ingress range, or failures
+and window.
+{{- else if and (kindIs "map" $rl) (not (get $rl "shared_addresses")) }}
+
+NOTE: every request reaches Meridian from the ingress pod, one address for every user, and
+meridian.config.auth.rate_limit has no shared_addresses: its brake locks out every user after
+{{ get $rl "failures" | default 20 }} refused tokens. Set shared_addresses to the ingress range.
+{{- end }}
+{{- end }}
 
 Secrets this release expects (it creates none and renders no secret value):
 {{- if $s.tokens.existingSecret.name }}

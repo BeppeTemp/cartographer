@@ -173,3 +173,31 @@ func TestAPICORS_VaryOnEveryAPIAnswer(t *testing.T) {
 		t.Errorf("preflight Vary %q", v)
 	}
 }
+
+// AC-auth-hardening-22: a preflight from a locked address is answered by
+// APICORS, outside the token middleware, and a 429 to a listed origin exposes
+// Retry-After.
+func TestAPICORS_LockedAddressStillAnswersPreflightAndExposesRetryAfter(t *testing.T) {
+	t.Parallel()
+	h := newCORSHandler(t, []string{corsDash})
+	lock := func() {
+		for i := 0; i < auth.DefaultRateLimitFailures; i++ {
+			req := httptest.NewRequest(http.MethodGet, APIPrefix+"/kbs", nil)
+			req.Header.Set("Authorization", "Bearer guess-"+strings.Repeat("x", i+1))
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, req)
+		}
+	}
+	lock()
+	pre := corsDo(h, http.MethodOptions, APIPrefix+"/kbs", corsDash, "GET", "")
+	if pre.Code != http.StatusNoContent || pre.Header().Get("Access-Control-Allow-Origin") != corsDash {
+		t.Fatalf("preflight from a locked address: %d %v", pre.Code, pre.Header())
+	}
+	rr := corsDo(h, http.MethodGet, APIPrefix+"/kbs", corsDash, "", "tok")
+	if rr.Code != http.StatusTooManyRequests || rr.Header().Get("Retry-After") == "" {
+		t.Fatalf("locked address: %d Retry-After %q", rr.Code, rr.Header().Get("Retry-After"))
+	}
+	if !strings.Contains(rr.Header().Get("Access-Control-Expose-Headers"), "Retry-After") || rr.Header().Get("Access-Control-Allow-Origin") != corsDash {
+		t.Fatalf("429 to a listed origin lacks the CORS exposure: %v", rr.Header())
+	}
+}

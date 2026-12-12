@@ -746,7 +746,7 @@ func TestLookupEntryResultsUnchanged(t *testing.T) {
 }
 
 // AC-tls-native-2: no token or digest is compared with == or bytes.Equal in
-// the package, and lookupEntry uses crypto/subtle.
+// the package, and lookupRaw uses crypto/subtle.
 func TestAuthDoesNotCompareCredentialsWithEquality(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -780,9 +780,9 @@ func TestAuthDoesNotCompareCredentialsWithEquality(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(src)
-	i := strings.Index(s, "func (ts *TokenStore) lookupEntry(")
+	i := strings.Index(s, "func (ts *TokenStore) lookupRaw(")
 	if i < 0 || !strings.Contains(s[i:i+800], "subtle.ConstantTimeCompare") {
-		t.Fatal("lookupEntry must compare digests with crypto/subtle")
+		t.Fatal("lookupRaw must compare digests with crypto/subtle")
 	}
 }
 

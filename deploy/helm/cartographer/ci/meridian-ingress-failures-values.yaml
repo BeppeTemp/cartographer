@@ -1,0 +1,21 @@
+# The Ingress is on and auth.rate_limit sets only failures: with no shared_addresses the brake would
+# count every user as one address, so NOTES.txt warns.
+meridian:
+  credentials:
+    enabled: false
+  extraEnvFrom:
+    - cartographer-token-env
+  ingress:
+    enabled: true
+    hosts:
+      - host: wiki.example.com
+  config:
+    auth:
+      mode: "on"
+      rate_limit:
+        failures: 50
+      tokens:
+        - token: ${ADMIN_TOKEN}
+          id: admin
+    kbs:
+      - remote: https://git.example.com/user/kb-a.git
