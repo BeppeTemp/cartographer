@@ -132,7 +132,20 @@ func repairWritten(k *kb.KB, written, gone []string, view *callerView) (findings
 // so. Every other finding keeps the repair it always had.
 func repairCandidates(found []lint.Finding, inChecks, isWritten map[string]bool, view *callerView) map[string][]lint.Finding {
 	byConcept := map[string][]lint.Finding{} // concept -> its repairable findings
+	// A page with the escaped_newlines signature is never repaired on write: its
+	// whole body can be one "line" (a double-encoded body starting with `# Title`),
+	// so a heading or title repair would replace the body with the title. The
+	// write gate refuses it with the corrected body instead.
+	escaped := map[string]bool{}
 	for _, f := range found {
+		if f.Check == "escaped_newlines" {
+			escaped[uiFindingConcept(f.Path)] = true
+		}
+	}
+	for _, f := range found {
+		if escaped[uiFindingConcept(f.Path)] {
+			continue
+		}
 		if f.Fix == nil || f.Artifact || !inChecks[f.Check] || !unattendedFix(f) || !view.seesCross(f) {
 			continue
 		}

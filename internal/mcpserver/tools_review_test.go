@@ -168,7 +168,7 @@ func TestConceptWriteSimilarOnCreation(t *testing.T) {
 	RegisterKBTools(s, k, Deps{})
 
 	write := func(id, title string) similarOut {
-		args, _ := json.Marshal(map[string]interface{}{"id": id, "frontmatter": map[string]interface{}{"type": "Runbook", "title": title}, "body": "# T\n"})
+		args, _ := json.Marshal(map[string]interface{}{"id": id, "frontmatter": map[string]interface{}{"type": "Runbook", "title": title}, "body": "# T\n", "force": true})
 		return writeResult(t, callTool(t, s, "concept_write", string(args)))
 	}
 	near := write("manutenzione/backup-restore", "Backup restore procedure")

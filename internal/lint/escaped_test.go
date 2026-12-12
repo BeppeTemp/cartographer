@@ -3,6 +3,7 @@ package lint
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const escPage = `# T\n\n## Setup\n\nRun it.\n\n- one\n- two\n`
@@ -122,5 +123,20 @@ func TestEscapedNewlinesRegistry(t *testing.T) {
 	}
 	if !found || !ExplicitRepairOnly("escaped_newlines") || ExplicitRepairOnly("repeated_link") {
 		t.Fatal("FixableChecks / ExplicitRepairOnly")
+	}
+}
+
+// A 1 MiB body of \n\" repeated has ~250k line breaks and as many \" cuts:
+// the merge of the two lists must not be quadratic.
+func TestUnescapeNewlinesLargeBodyIsFast(t *testing.T) {
+	t.Parallel()
+	body := "# T\\n\\n" + strings.Repeat(`\n\"`, (1<<20)/4)
+	start := time.Now()
+	got, ok := UnescapeNewlines(body)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("UnescapeNewlines took %v", d)
+	}
+	if !ok || !strings.HasPrefix(got, "# T\n\n\n\"") || strings.Contains(got, `\`) {
+		t.Fatalf("unexpected output %q", got[:20])
 	}
 }

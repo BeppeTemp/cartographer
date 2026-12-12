@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -108,6 +109,14 @@ func escapedSignature(body string) ([]escHit, bool) {
 	return nil, false
 }
 
+// HasEscapedBreak reports whether text carries a literal \n or \r\n outside
+// code spans. A repair that overwrites a line asks it of the line first: one
+// escape is under the escaped_newlines signature, but the text after it may
+// be a paragraph the overwrite would lose.
+func HasEscapedBreak(text string) bool {
+	return strings.Contains(text, `\`) && len(escapedHits(text, kb.MaskCodeSpans(text))) > 0
+}
+
 // escapedNewlineFindings reports, once per page, a body that carries the
 // double-encoding signature. The fix carries no copy of the body.
 func escapedNewlineFindings(relPath, body string) []Finding {
@@ -154,12 +163,8 @@ func UnescapeNewlines(body string) (string, bool) {
 		}
 		i = e - 1
 	}
-	// Merge the two lists in byte order.
-	for a := 1; a < len(cuts); a++ {
-		for b := a; b > 0 && cuts[b].start < cuts[b-1].start; b-- {
-			cuts[b], cuts[b-1] = cuts[b-1], cuts[b]
-		}
-	}
+	// Merge the two lists in byte order: O(n log n), the sort is stable.
+	sort.SliceStable(cuts, func(a, b int) bool { return cuts[a].start < cuts[b].start })
 	var sb strings.Builder
 	last := 0
 	for _, c := range cuts {
