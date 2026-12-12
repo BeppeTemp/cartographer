@@ -163,11 +163,12 @@ func toolSyncPull(k *kb.KB, bundleFS fs.FS, routedMount bool, signer ed25519.Pri
 		Description: "Returns the provisioning manifest (bundle and KB skills) with file contents " +
 			"embedded in base64, ready for client-side materialization over HTTP (no shared filesystem " +
 			"with the server required). Read-only. Used by `cartographer connect`/`cartographer sync` on the client side.",
-		InputSchema: json.RawMessage(`{"type": "object", "properties": {"include_cli_skill": {"type": "boolean", "description": "Also list the bundled cartographer-cli skill. Sent by every client that filters it per provider (D1700); a client that never sends it never receives it."}}}`),
+		InputSchema: json.RawMessage(`{"type": "object", "properties": {"include_cli_skill": {"type": "boolean", "description": "Also list the bundled cartographer-cli skill. Sent by every client that filters it per provider (D1700); a client that never sends it never receives it."}, "descendants": {"type": "boolean", "description": "Also answer the KBs this KB groups through contains, that the caller reads, as descendants {names, truncated}. A client that never sends it never receives the field."}}}`),
 		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
 			flushPendingPush(k, "sync_pull")
 			var params struct {
 				IncludeCLISkill bool `json:"include_cli_skill"`
+				Descendants     bool `json:"descendants"`
 			}
 			if len(args) > 0 {
 				if err := json.Unmarshal(args, &params); err != nil {
@@ -303,6 +304,22 @@ func toolSyncPull(k *kb.KB, bundleFS fs.FS, routedMount bool, signer ed25519.Pri
 				relationIssues = append(relationIssues, relationsUnavailableIssue)
 			} else {
 				result["relations"] = relations
+			}
+			// Only when asked: the KBs this one groups, in a field of their own so
+			// `relations` stays depends_on alone (D2582). Present with an empty
+			// names array when there is none; a failed walk is never "none".
+			// Outside revision and every signature, like relations.
+			if params.Descendants {
+				desc, derr := descendantsWalk(ctx, k)
+				if derr != nil {
+					result["descendants_unavailable"] = true
+				} else {
+					names := make([]string, len(desc))
+					for i, d := range desc {
+						names[i] = d.Name
+					}
+					result["descendants"] = contract.Descendants{Names: names, Truncated: len(names) >= kb.DescendantsCap}
+				}
 			}
 			// Always present, empty when the KB has no ancestor, like relations: an absent
 			// field means an older server. A failed read is never an empty chain: the

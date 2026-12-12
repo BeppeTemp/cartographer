@@ -85,10 +85,26 @@ func ancestorsReach(ctx requestContext, k *kb.KB) reachCandidates {
 // names it groups are what a reader of one map must not learn. A caller who
 // reads k itself in part therefore gets nothing, whatever k declares.
 func descendantsReach(ctx requestContext, k *kb.KB) reachCandidates {
-	c := reachCandidates{OutOfScope: []string{}}
+	desc, err := descendantsWalk(ctx, k)
+	if err != nil {
+		return reachCandidates{OutOfScope: []string{}, Unavailable: true}
+	}
+	names := make([]string, len(desc))
+	for i, d := range desc {
+		names[i] = d.Name
+	}
+	return reachScope(ctx, k, names, func(i int) int { return desc[i].Depth }, false)
+}
+
+// descendantsWalk is the walk behind descendantsReach and sync_pull's
+// `descendants` answer, one function so search and sync cannot disagree: the
+// KBs k groups, nearest first then by name, for the caller of ctx (empty when
+// the caller reads k only in part). A failed walk is an error, never "none";
+// its cause goes to the log.
+func descendantsWalk(ctx requestContext, k *kb.KB) ([]kb.Descendant, error) {
 	m := k.Mounts()
 	if m == nil || !WholeVisible(ctx, k, false) {
-		return c
+		return nil, nil
 	}
 	self := reachSelf(k)
 	desc, err := kb.Descendants(kb.DescendantEnv{
@@ -106,13 +122,9 @@ func descendantsReach(ctx requestContext, k *kb.KB) reachCandidates {
 	}, k)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: subtree of %q: %v\n", self, err)
-		return reachCandidates{OutOfScope: []string{}, Unavailable: true}
+		return nil, err
 	}
-	names := make([]string, len(desc))
-	for i, d := range desc {
-		names[i] = d.Name
-	}
-	return reachScope(ctx, k, names, func(i int) int { return desc[i].Depth }, false)
+	return desc, nil
 }
 
 // planFrom caps the ordered candidates at lineageSearchMaxKBs, the named KB

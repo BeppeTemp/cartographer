@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -75,6 +76,12 @@ type pulledManifestJSON struct {
 	// them (a fresh clone has no origin/HEAD yet): the artifacts are delivered,
 	// and the client must not read the absence as "no relations".
 	RelationsUnavailable bool `json:"relations_unavailable,omitempty"`
+	// Descendants is the KBs the pulled KB groups, answered only when the call
+	// asked for them: nil is an older server (or a call that did not ask), never
+	// "none" (an empty Names). DescendantsUnavailable replaces it when the
+	// server could not walk `contains`. Untrusted: names are validated on use.
+	Descendants            *contract.Descendants `json:"descendants,omitempty"`
+	DescendantsUnavailable bool                  `json:"descendants_unavailable,omitempty"`
 	// Issues are the artifacts the server left out of this response and why
 	// (Manifest.Issues); server text, escaped wherever it is printed.
 	Issues []string `json:"issues,omitempty"`
@@ -191,6 +198,15 @@ type candidateSet struct {
 	// read its relations (relations_unavailable): neither "none" nor an older
 	// server.
 	RelationsUnavailable map[string]bool
+	// Descendants is, per KB whose sync_pull was asked for them and answered,
+	// that field; a KB with no entry is "unknown" (not asked, an older server,
+	// a failure), never "none". DescendantsUnavailable names the KBs whose
+	// answer said the server could not walk `contains`. DescendantsRefused is
+	// true when a server refused the argument (it predates it): the pull was
+	// retried without it.
+	Descendants            map[string]contract.Descendants
+	DescendantsUnavailable map[string]bool
+	DescendantsRefused     bool
 	// Chains is, per KB whose sync_pull carried `inheritance`, its ancestry:
 	// the precedence of a lineage reads these and nothing else, so an older
 	// server (no entry) keeps D171. Projected is, per such KB, the artifacts
@@ -882,19 +898,31 @@ func withWholeGrantRemedy(kb string, err error) error {
 // server's unnamed endpoint, and two KBs serving one artifact with different
 // signatures.
 func fetchCandidatesPartial(cfg *clientconfig.Config, kbNames []string) (candidateSet, []kbPullFailure, error) {
+	return fetchCandidatesAsking(cfg, kbNames, nil)
+}
+
+// fetchCandidatesAsking is fetchCandidatesPartial that also asks the pulls of
+// the KBs in askDescendants for the KBs they group (`descendants: true`).
+func fetchCandidatesAsking(cfg *clientconfig.Config, kbNames []string, askDescendants map[string]bool) (candidateSet, []kbPullFailure, error) {
 	token := resolveToken(cfg)
 	tokenEnv := tokenEnvName(cfg)
 	health, err := client.New(cfg.ServerURL, token).WithInsecureHTTP(cfg.InsecureHTTPAllowed()).WithTokenEnv(tokenEnv).Health(probeTimeout)
 	if err != nil {
 		return candidateSet{Named: make(map[string][]contract.Artifact), Placeholders: make(map[string][]string), PathRegistries: make(map[string]contract.PathRegistry)}, nil, fmt.Errorf("health: %w", err)
 	}
-	return pullCandidatesPartial(cfg, health, kbNames)
+	return pullCandidatesAsking(cfg, health, kbNames, askDescendants)
 }
 
 // pullCandidatesPartial is fetchCandidatesPartial after /health: a caller that
 // already holds the response (doctor, via serverFacts) passes it instead of
 // probing the server again.
 func pullCandidatesPartial(cfg *clientconfig.Config, health *client.Health, kbNames []string) (candidateSet, []kbPullFailure, error) {
+	return pullCandidatesAsking(cfg, health, kbNames, nil)
+}
+
+// pullCandidatesAsking is pullCandidatesPartial with askDescendants (see
+// fetchCandidatesAsking).
+func pullCandidatesAsking(cfg *clientconfig.Config, health *client.Health, kbNames []string, askDescendants map[string]bool) (candidateSet, []kbPullFailure, error) {
 	cs := candidateSet{Named: make(map[string][]contract.Artifact), Placeholders: make(map[string][]string), PathRegistries: make(map[string]contract.PathRegistry), Relations: make(map[string]contract.Relations), Chains: make(map[string]provisioning.Chain), Projected: make(map[string][]contract.Artifact), Issues: make(map[string][]string), FeedbackModes: make(map[string]string), Plugins: loadActivePlugins(cfg).Artifacts}
 	token := resolveToken(cfg)
 	tokenEnv := tokenEnvName(cfg)
@@ -950,10 +978,20 @@ func pullCandidatesPartial(cfg *clientconfig.Config, health *client.Health, kbNa
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			c := client.New(cfg.ServerURL, token).WithInsecureHTTP(cfg.InsecureHTTPAllowed()).WithTokenEnv(tokenEnv).WithKB(target.Name)
-			results[i] = pullTarget(c, target)
+			results[i] = pullTargetAsking(c, target, askDescendants[target.Name])
 		}()
 	}
 	wg.Wait()
+
+	for _, res := range results {
+		if res.descendantsRefused {
+			cs.DescendantsRefused = true
+		}
+	}
+	if cs.DescendantsRefused {
+		// Once per call, not per KB: the server is one.
+		fmt.Fprintln(os.Stderr, "note: the server predates the contained-KBs answer of sync_pull (--subtree): a binding with subtree serves its own KBs only until the server is upgraded")
+	}
 
 	seen := make(map[string]contract.Artifact)
 	failed := stale
@@ -1028,6 +1066,18 @@ func pullCandidatesPartial(cfg *clientconfig.Config, health *client.Health, kbNa
 			if res.relations != nil {
 				cs.Relations[target.Name] = *res.relations
 			}
+			if res.descendants != nil {
+				if cs.Descendants == nil {
+					cs.Descendants = map[string]contract.Descendants{}
+				}
+				cs.Descendants[target.Name] = *res.descendants
+			}
+			if res.descendantsUnavailable {
+				if cs.DescendantsUnavailable == nil {
+					cs.DescendantsUnavailable = map[string]bool{}
+				}
+				cs.DescendantsUnavailable[target.Name] = true
+			}
 			if res.chain != nil {
 				cs.Chains[target.Name] = *res.chain
 				cs.Projected[target.Name] = res.projected
@@ -1076,17 +1126,36 @@ type pullResult struct {
 	inheritanceUnavailable bool
 	// relationsUnavailable: the server could not read the relations.
 	relationsUnavailable bool
-	issues               []string
-	feedback             string
-	callErr              error
-	err                  error
+	// descendants and descendantsUnavailable are the answer to a call that
+	// asked for them; descendantsRefused: the server refused the argument
+	// (it predates it) and the pull was retried without it.
+	descendants            *contract.Descendants
+	descendantsUnavailable bool
+	descendantsRefused     bool
+	issues                 []string
+	feedback               string
+	callErr                error
+	err                    error
 }
 
 // pullTarget calls sync_pull on one target and decodes and hash-checks its
 // artifacts. It touches no state shared with other targets, so fetchCandidates
 // can run it from several goroutines.
 func pullTarget(c *client.MCPClient, target kbTarget) pullResult {
-	raw, err := callTool(c, target, "sync_pull", syncPullArgs())
+	return pullTargetAsking(c, target, false)
+}
+
+// pullTargetAsking is pullTarget that, when askDescendants is set, also asks
+// for the KBs the target groups. A server that predates the argument refuses
+// it (JSON-RPC -32602 naming `descendants`): that error alone, and no other, is
+// retried without it, and the result says so.
+func pullTargetAsking(c *client.MCPClient, target kbTarget, askDescendants bool) pullResult {
+	refused := false
+	raw, err := callTool(c, target, "sync_pull", syncPullArgs(askDescendants))
+	if err != nil && askDescendants && refusesDescendants(err) {
+		refused = true
+		raw, err = callTool(c, target, "sync_pull", syncPullArgs(false))
+	}
 	if err != nil {
 		return pullResult{callErr: err}
 	}
@@ -1117,7 +1186,15 @@ func pullTarget(c *client.MCPClient, target kbTarget) pullResult {
 	if pm.Feedback != nil {
 		fb = pm.Feedback.Destination
 	}
-	return pullResult{artifacts: arts, placeholders: pm.Placeholders, pathRegistry: pm.PathRegistry, relations: pm.Relations, relationsUnavailable: pm.RelationsUnavailable, chain: chain, projected: projected, inheritanceUnavailable: pm.InheritanceUnavailable, issues: issues, feedback: fb}
+	return pullResult{artifacts: arts, placeholders: pm.Placeholders, pathRegistry: pm.PathRegistry, relations: pm.Relations, relationsUnavailable: pm.RelationsUnavailable, descendants: pm.Descendants, descendantsUnavailable: pm.DescendantsUnavailable, descendantsRefused: refused, chain: chain, projected: projected, inheritanceUnavailable: pm.InheritanceUnavailable, issues: issues, feedback: fb}
+}
+
+// refusesDescendants reports whether err is an older server's refusal of the
+// `descendants` argument: JSON-RPC -32602 (invalid params) whose text names it.
+// Another code, or another argument, is the pull's own failure.
+func refusesDescendants(err error) bool {
+	var re *client.RemoteError
+	return errors.As(err, &re) && re.RPCCode == -32602 && strings.Contains(re.Message, "descendants")
 }
 
 // decodePulledArtifact decodes and hash-checks one artifact of a sync_pull
@@ -2365,8 +2442,16 @@ func safeField(s string) string { return client.EscapeCap(s, maxPrintedField) }
 // a provider whose MCPMode is cli keeps it, and asking unconditionally means
 // such a provider registered by this very run gets it without a lag. A client
 // older than the filter never sends the flag, so it never receives the skill.
-func syncPullArgs() map[string]any {
-	return map[string]any{"include_cli_skill": true}
+//
+// askDescendants adds `descendants: true`, which only a binding with subtree
+// sends for its own KBs; a server that predates it refuses the call
+// (pullTargetAsking retries without it).
+func syncPullArgs(askDescendants bool) map[string]any {
+	args := map[string]any{"include_cli_skill": true}
+	if askDescendants {
+		args["descendants"] = true
+	}
+	return args
 }
 
 // droppedEntryMessage says that ReadLockFile ignored a lockfile entry whose

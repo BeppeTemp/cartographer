@@ -22,6 +22,10 @@ type DescendantEnv struct {
 	Expand func(name string) bool
 }
 
+// DescendantsCap is the most KBs Descendants returns (relationNodeCap): a
+// caller that gets this many knows the farthest ones may be left out.
+const DescendantsCap = relationNodeCap
+
 // Descendants lists the KBs self groups, directly or not, in order of distance
 // then name, at most relationNodeCap of them, for the caller env describes. The edges are exactly
 // ResolveContains(env.RelationEnv, node).Resolved of each entered node, called
