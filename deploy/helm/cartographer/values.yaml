@@ -61,6 +61,9 @@ meridian:
 
   # The credentials directory: one existing Secret, mounted read-only (mode 0440). It must
   # hold audit.key. false mounts nothing, and Meridian keeps its keys on the data volume.
+  # A token for token_file (meridian.config.auth.tokens) is one more key of this Secret, named
+  # <id>.auth-token (the suffix keeps it from being read as a git credential); leave
+  # meridian.tokens.existingSecret unset, since CARTOGRAPHER_TOKENS replaces auth.tokens whole.
   credentials:
     enabled: true
     existingSecret:

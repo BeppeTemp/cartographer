@@ -197,6 +197,10 @@ func (p *ProxyIdentitySpec) RequiresUser() bool {
 // DefaultAuthReloadInterval is the poll of the config file for auth changes.
 const DefaultAuthReloadInterval = 30 * time.Second
 
+// TokenFilePollInterval is how often the reloader rereads the token files and
+// the hooks' credential files, while auth.reload_interval is not 0.
+const TokenFilePollInterval = 10 * time.Second
+
 // RoleSpec is a named set of allow rules. Roles referenced by one token are
 // unioned; there are deliberately no deny rules, so evaluation is
 // order-independent.

@@ -46,7 +46,12 @@ func reloadFixture(t *testing.T, body string) (*authReloader, *auth.TokenStore, 
 	scoped := scopedTokensWithRoles(cfg.Auth.Tokens, cfg.Auth.Roles)
 	proxy := proxyConfigFrom(cfg.Auth.ProxyIdentity, cfg.Auth.Roles)
 	store := auth.NewScopedTokenStore(scoped).SetProxy(proxy).RequireAuth()
-	return newAuthReloader(store, load, path, scoped, proxy, cfg.Auth.Mode), store, path
+	r := newAuthReloader(store, load, path, scoped, proxy, cfg.Auth.Mode)
+	r.files = tokenFiles
+	last := cfg.Auth
+	r.last = &last
+	r.rebase()
+	return r, store, path
 }
 
 func reloadLog(t *testing.T) *bytes.Buffer {

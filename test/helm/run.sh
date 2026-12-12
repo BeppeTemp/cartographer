@@ -191,6 +191,12 @@ mustnt meridian-yaml-tokens "$d" 'CARTOGRAPHER_TOKENS' "source (b) sets CARTOGRA
 must meridian-yaml-tokens "$d" 'name: "cartographer-token-env"$' "extraEnvFrom is not an envFrom secretRef"
 must meridian-yaml-tokens "$(one meridian-yaml-tokens ConfigMap meridian)" 'artifacts: r$' "the Surveyor role lost artifacts: r"
 
+# A token read from a file of the credentials Secret: no CARTOGRAPHER_TOKENS (it would replace
+# the YAML list, token_file entries included) and the path reaches the ConfigMap.
+d=$(one meridian-token-file Deployment meridian)
+mustnt meridian-token-file "$d" 'CARTOGRAPHER_TOKENS' "a token file render sets CARTOGRAPHER_TOKENS, which would drop the token_file entry"
+must meridian-token-file "$(one meridian-token-file ConfigMap meridian)" 'token_file: /etc/cartographer-credentials/ci\.auth-token$' "the token_file line is not in the ConfigMap"
+
 # Surveyors only: the injected server_url is meridian.url plus /mcp.
 c=$(one surveyor-only ConfigMap surveyor-docs-night)
 must surveyor-only "$c" 'server_url: https://wiki.example.com/mcp$' "no server_url from meridian.url"
@@ -275,6 +281,8 @@ case $out in *"at (cartographer/templates/meridian-"*"no token source"*) ;; *) f
 neg "mutually exclusive" '{meridian: {extraEnvFrom: [e], config: {auth: {tokens: ["${A}"]}}}}'
 neg "whole-value" '{meridian: {tokens: {existingSecret: {name: ""}}, extraEnvFrom: [e], config: {auth: {tokens: [{token: literal}]}}}}'
 neg "needs meridian.extraEnvFrom" '{meridian: {tokens: {existingSecret: {name: ""}}, config: {auth: {tokens: ["${A}"]}}}}'
+neg "needs meridian.extraEnvFrom" '{meridian: {tokens: {existingSecret: {name: ""}}, config: {auth: {tokens: [{id: f, token_file: /etc/cartographer-credentials/f.auth-token}, {id: r, token: "${A}"}]}}}}'
+neg "token and token_file are exclusive" '{meridian: {tokens: {existingSecret: {name: ""}}, extraEnvFrom: [e], config: {auth: {tokens: [{id: f, token: "${A}", token_file: /etc/cartographer-credentials/f.auth-token}]}}}}'
 neg "meridian.credentials.existingSecret.name is required" '{meridian: {credentials: {enabled: true}}}'
 neg "exclusive" '{meridian: {persistence: {existingClaim: c, emptyDir: true}}}'
 neg "owned by the chart" '{meridian: {config: {http: ":1"}}}'

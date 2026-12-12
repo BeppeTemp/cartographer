@@ -147,7 +147,10 @@ func TestFirstReloadWithABadTokenFileKeepsTheStartedToken(t *testing.T) {
 	if _, ok := store.Validate("tok-extra-0123456789"); !ok {
 		t.Error("the rest of the reload was not applied")
 	}
-	if out := buf.String(); !strings.Contains(out, "kept the previous token: empty") || strings.Contains(out, "tok-started") || strings.Contains(out, p) {
+	if res := state.Results(); len(res) != 1 || !res[0].Kept || res[0].Class != config.TokenFileEmpty {
+		t.Errorf("results = %+v, want the entry kept for an empty file", res)
+	}
+	if out := buf.String(); strings.Contains(out, "tok-started") || strings.Contains(out, p) {
 		t.Errorf("log = %q", out)
 	}
 }

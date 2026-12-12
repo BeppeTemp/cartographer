@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -31,10 +32,30 @@ const (
 // the caller: the first resolution (strict, at start) seeds it, a keep-mode
 // resolution reads and refreshes it. It is keyed by path, so a path that left
 // the configuration drops its value at the next resolution.
-type TokenFileState struct{ last map[string]string }
+type TokenFileState struct {
+	last    map[string]string
+	results []TokenFileResult
+}
 
 // NewTokenFileState is an empty state.
 func NewTokenFileState() *TokenFileState { return &TokenFileState{last: map[string]string{}} }
+
+// Results are the per-entry outcomes of the last successful resolution, for a
+// reloader's log and health; Paths are the token_file paths it knew, sorted.
+func (s *TokenFileState) Results() []TokenFileResult {
+	return append([]TokenFileResult(nil), s.results...)
+}
+
+// Paths lists the paths with a recorded value, sorted: at start every
+// token_file of the configuration, then those of the last resolved one.
+func (s *TokenFileState) Paths() []string {
+	out := make([]string, 0, len(s.last))
+	for p := range s.last {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
 
 // TokenFileResult is what resolving one token_file entry came to.
 type TokenFileResult struct {
@@ -147,6 +168,19 @@ func realOrClean(p string) string {
 // No value, content or path ever enters an error: only the entry (index or id)
 // and the class.
 func ResolveTokenFiles(specs []TokenSpec, state *TokenFileState, strict bool) ([]TokenSpec, []TokenFileResult, error) {
+	out, results, commit, err := ResolveTokenFilesCandidate(specs, state, strict)
+	if err != nil {
+		return nil, nil, err
+	}
+	commit()
+	return out, results, nil
+}
+
+// ResolveTokenFilesCandidate is ResolveTokenFiles that leaves state untouched:
+// the returned commit records the values read, the paths and the results. The
+// caller calls it only once the resolved set has passed every other check (a
+// refused reload must leave the state as it was).
+func ResolveTokenFilesCandidate(specs []TokenSpec, state *TokenFileState, strict bool) ([]TokenSpec, []TokenFileResult, func(), error) {
 	if state == nil {
 		state = NewTokenFileState()
 	}
@@ -169,18 +203,21 @@ func ResolveTokenFiles(specs []TokenSpec, state *TokenFileState, strict bool) ([
 		}
 		prev, ok := state.last[s.TokenFile]
 		if strict || !ok {
-			return nil, nil, fmt.Errorf("%s: token_file: %s", tokenFileWhere(i, s.ID), class)
+			return nil, nil, nil, fmt.Errorf("%s: token_file: %s", tokenFileWhere(i, s.ID), class)
 		}
 		out[i].Token = prev
 		results = append(results, TokenFileResult{Index: i, ID: s.ID, Kept: true, Class: class})
 	}
-	for p, v := range fresh {
-		state.last[p] = v
-	}
-	for p := range state.last {
-		if !live[p] {
-			delete(state.last, p)
+	commit := func() {
+		for p, v := range fresh {
+			state.last[p] = v
 		}
+		for p := range state.last {
+			if !live[p] {
+				delete(state.last, p)
+			}
+		}
+		state.results = results
 	}
-	return out, results, nil
+	return out, results, commit, nil
 }

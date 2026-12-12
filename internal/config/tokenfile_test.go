@@ -198,3 +198,28 @@ func TestValidateTokenFileNames(t *testing.T) {
 		t.Errorf("no credentials directory: %v", err)
 	}
 }
+
+// A candidate resolution changes nothing until its commit runs: a refused
+// reload leaves the last values and the paths as they were.
+func TestResolveTokenFilesCandidateLeavesTheStateUntilCommit(t *testing.T) {
+	a := writeTokenFile(t, "tok-one")
+	b := writeTokenFile(t, "tok-b")
+	state := NewTokenFileState()
+	if _, _, err := ResolveTokenFiles([]TokenSpec{{ID: "a", TokenFile: a}}, state, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a, []byte("tok-two\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, commit, err := ResolveTokenFilesCandidate([]TokenSpec{{ID: "b", TokenFile: b}, {ID: "a", TokenFile: a}}, state, false)
+	if err != nil || out[1].Token != "tok-two" {
+		t.Fatalf("candidate = %+v %v", out, err)
+	}
+	if got := state.Paths(); len(got) != 1 || got[0] != a || state.last[a] != "tok-one" {
+		t.Fatalf("state changed before the commit: %v %v", got, state.last)
+	}
+	commit()
+	if len(state.Paths()) != 2 || state.last[a] != "tok-two" {
+		t.Fatalf("state after the commit: %v", state.last)
+	}
+}
