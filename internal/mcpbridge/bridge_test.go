@@ -670,3 +670,32 @@ func TestBridgeQueryCarriesTransversal(t *testing.T) {
 		t.Errorf("endpoint = %q err=%v", got, err)
 	}
 }
+
+// AC-kb-reach-11: a server that does not confirm the read-only KBs of a
+// session that holds a subtree KB serves no tool.
+func TestBridgeSubtreeKBWithoutReadonlyConfirmationServesNoTools(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"concept_write"}]}}`)
+	}))
+	defer srv.Close()
+	cfg := withBinding(&clientconfig.Config{
+		ServerName: "cartographer", ServerURL: srv.URL + "/mcp", ServerRoutedPath: mcpserver.RoutedMountPath,
+		KnownKBs: []string{"kb-b", "kb-c"},
+	})
+	if err := cfg.SetWorkspaceScope("claude", clientconfig.ScopeWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	ws := mkdir(t, t.TempDir())
+	if err := cfg.BindWorkspaceWith("claude", ws, []string{"kb-b"}, clientconfig.BindOptions{Subtree: true}); err != nil {
+		t.Fatal(err)
+	}
+	st := cfg.Derived()
+	st.Subtree = map[string][]string{"kb-b": {"kb-c"}}
+	cfg.SetDerived(st)
+	b := &Bridge{Cfg: cfg, Provider: "claude", Dir: ws}
+	got := exchange(t, b, listMsg)
+	if tools, _ := got["2"]["result"].(map[string]any)["tools"].([]any); len(tools) != 0 {
+		t.Fatalf("tools = %v, want none", tools)
+	}
+}

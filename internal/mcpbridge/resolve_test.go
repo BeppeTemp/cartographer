@@ -650,3 +650,67 @@ func TestResolveRootsExcludeUnion(t *testing.T) {
 		t.Errorf("every binding excludes: roots = %+v ok=%v", s, ok)
 	}
 }
+
+// subtreeConfig is a workspace-scope configuration whose folder is bound to
+// kb-b with the subtree opt-in and whose stored state says kb-b contains kb-c.
+func subtreeConfig(t *testing.T, dir string, opts clientconfig.BindOptions, kbs ...string) *clientconfig.Config {
+	t.Helper()
+	cfg := baseConfig()
+	if err := cfg.SetWorkspaceScope("claude", clientconfig.ScopeWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	opts.Subtree = true
+	if err := cfg.BindWorkspaceWith("claude", dir, kbs, opts); err != nil {
+		t.Fatal(err)
+	}
+	st := cfg.Derived()
+	st.Subtree = map[string][]string{"kb-b": {"kb-c"}}
+	cfg.SetDerived(st)
+	return cfg
+}
+
+// AC-kb-reach-8: the subtree KB is in kbs= and readonly=, named once by
+// Describe.
+func TestResolveSubtreeReadOnly(t *testing.T) {
+	root := mkdir(t, t.TempDir())
+	cfg := subtreeConfig(t, root, clientconfig.BindOptions{}, "kb-b")
+	s := Resolve(cfg, "claude", root)
+	if got := s.Query(); got != "kbs=kb-b,kb-c&readonly=kb-c" || !reflect.DeepEqual(s.Subtree, []string{"kb-c"}) {
+		t.Fatalf("query = %q scope = %+v", got, s)
+	}
+	if d := s.Describe(); !strings.Contains(d, "; + kb-c read-only (subtree)") || strings.Count(d, "kb-c") != 1 {
+		t.Errorf("describe = %q", d)
+	}
+	// A name the server does not mount is not asked for.
+	cfg.KnownKBs = []string{"kb-a", "kb-b"}
+	if got := Resolve(cfg, "claude", root).Query(); got != "kbs=kb-b" {
+		t.Errorf("unmounted descendant: query = %q", got)
+	}
+}
+
+// AC-kb-reach-9: a hand-bound descendant stays writable and is not a subtree
+// KB; one in exclude is absent.
+func TestResolveSubtreeKeepsHandBoundWritable(t *testing.T) {
+	root := mkdir(t, t.TempDir())
+	cfg := subtreeConfig(t, root, clientconfig.BindOptions{}, "kb-b", "kb-c")
+	s := Resolve(cfg, "claude", root)
+	if got := s.Query(); got != "kbs=kb-b,kb-c" || s.Subtree != nil {
+		t.Errorf("hand-bound: query = %q scope = %+v", got, s)
+	}
+	cfg = subtreeConfig(t, root, clientconfig.BindOptions{Exclude: []string{"kb-c"}}, "kb-b")
+	if got := Resolve(cfg, "claude", root).Query(); got != "kbs=kb-b" {
+		t.Errorf("excluded: query = %q", got)
+	}
+}
+
+// A roots session takes the union of the resolved bindings' subtree KBs.
+func TestResolveRootsSubtreeUnion(t *testing.T) {
+	root := mkdir(t, t.TempDir())
+	a, b := mkdir(t, root, "a"), mkdir(t, root, "b")
+	cfg := subtreeConfig(t, a, clientconfig.BindOptions{}, "kb-b")
+	bind(t, cfg, b, "kb-a")
+	s, ok := ResolveRoots(cfg, "claude", []string{fileURI(a), fileURI(b)})
+	if !ok || !reflect.DeepEqual(s.Subtree, []string{"kb-c"}) || !reflect.DeepEqual(s.ReadOnlyKBs, []string{"kb-c"}) || !reflect.DeepEqual(s.KBs, []string{"kb-a", "kb-b", "kb-c"}) {
+		t.Errorf("roots = %+v ok=%v", s, ok)
+	}
+}

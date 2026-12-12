@@ -70,6 +70,12 @@ type WorkspaceBinding struct {
 	NoLineage bool     `yaml:"no_lineage,omitempty"`
 	Exclude   []string `yaml:"exclude,omitempty"`
 
+	// Subtree opts the binding in to the contained KBs (`contains`) below its
+	// own KBs, read-only: no artifacts, no instructions, never pulled. The
+	// descendants are stored by sync and applied at read time (SubtreeKBs).
+	// Off when absent, and turned off by a rebind without the flag.
+	Subtree bool `yaml:"subtree,omitempty"`
+
 	// Derived and Sources are never stored here: a binding with Derived set
 	// comes from the paths.yaml of the KBs named in Sources (D1019), not from
 	// the user's `workspaces:` table.
@@ -84,6 +90,13 @@ type WorkspaceBinding struct {
 	// LineageAllow is, on a derived binding, the lineage KBs the operator
 	// accepted with it (derived_consent.go); only those come along.
 	LineageAllow []string `yaml:"-"`
+
+	// SubtreeKBs is never stored here: it is set on the bindings that
+	// effectiveWorkspaces returns, when Subtree is on, to the stored descendants
+	// of the own KBs that the binding does not already carry. It is never part
+	// of KBs, so no projection, pull set or instruction region sees it; only the
+	// bridge (read-only) and the displays read it.
+	SubtreeKBs []string `yaml:"-"`
 }
 
 // OwnKBs is the KBs the binding names itself: KBs without the ones brought by
@@ -289,6 +302,8 @@ type BindOptions struct {
 	// NoLineage and Exclude are the lineage opt-outs (see WorkspaceBinding).
 	NoLineage bool
 	Exclude   []string
+	// Subtree records the opt-in to the descendants of the own KBs.
+	Subtree bool
 }
 
 // BindWorkspaceWith is BindWorkspace with the binding's options.
@@ -332,6 +347,7 @@ func (c *Config) BindWorkspaceWith(provider, dir string, kbs []string, opts Bind
 		Worktrees: opts.Worktrees,
 		NoLineage: opts.NoLineage,
 		Exclude:   exclude,
+		Subtree:   opts.Subtree,
 	}
 	list := c.Workspaces[provider]
 	for i := range list {
