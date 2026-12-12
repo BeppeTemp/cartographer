@@ -77,10 +77,9 @@ func (r *Registry) ResolveSecrets(ctx context.Context, q SecretQuery, refs []Sec
 			return nil, fmt.Errorf("secret_refs %s: resolver unavailable", ref.Name)
 		case res.Decision == Deny:
 			// The reason is the resolver's own text and may carry what it was
-			// sent: it goes to the server log, never to the caller or the audit.
-			if res.Reason != "" {
-				r.logf("secrets: resolver %s refused %s: %s", ref.Hook, ref.Name, res.Reason)
-			}
+			// sent: it goes nowhere (Decide logs none of it for a resolver, dry run included),
+			// only the class (a refusal) is logged.
+			r.logf("secrets: resolver %s refused %s", ref.Hook, ref.Name)
 			return nil, fmt.Errorf("secret_refs %s: refused by the resolver", ref.Name)
 		}
 		var v string

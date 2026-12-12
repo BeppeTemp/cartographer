@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/hooks"
@@ -35,12 +36,17 @@ func boolRef(b bool) *bool { return &b }
 // frontmatter and the clear sops block of the files it names, and never runs
 // sops nor decrypts (D2770).
 func toolSecretList(k *kb.KB) Tool {
-	return Tool{Name: "secret_list", Description: "Lists the concepts that declare secrets: names, targets, authority, decryptable. Never values.", ReadOnly: true, InputSchema: json.RawMessage(`{"type":"object","properties":{}}`), Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
+	return Tool{Name: "secret_list", Description: "Lists the concepts that declare secrets: names, targets, authority, decryptable. Never values. used_by=<file[#/ptr]|hook:p/n#key> lists who cites it.", ReadOnly: true, InputSchema: json.RawMessage(`{"type":"object","properties":{"used_by":{"type":"string","description":"secrets/<file>.sops.yaml[#/pointer] or hook:<plugin>/<name>#<key>"}}}`), Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
+		var p struct {
+			UsedBy *string `json:"used_by"`
+		}
 		if len(args) > 0 {
-			var p map[string]json.RawMessage
 			if err := json.Unmarshal(args, &p); err != nil {
 				return errorResult("invalid params: " + err.Error()), nil
 			}
+		}
+		if p.UsedBy != nil {
+			return secretUsedBy(ctx, k, *p.UsedBy)
 		}
 		authority := auth.PrincipalFromContext(ctx).Policy.AllowsSecrets(kbName(k))
 		reg := hookRegistryFrom(ctx)
@@ -70,16 +76,18 @@ func toolSecretList(k *kb.KB) Tool {
 }
 
 func secretListConcept(id string, raw any, reg *hooks.Registry, authority bool, decryptable func(string) bool) secretListEntry {
-	refs, hookRefs, err := parseSecretRefs(raw, reg)
+	// Only a caller with authority learns which resolvers the server has
+	// configured: for the others a configured and an unconfigured hook parse alike.
+	refs, hookRefs, err := parseSecretRefsJudging(raw, reg, authority)
 	if err != nil {
 		return secretListEntry{ID: id, Invalid: true}
 	}
 	names := declaredNames(refs, hookRefs)
 	sort.Strings(names)
 	e := secretListEntry{ID: id, Names: names, Targets: declaredTargets(refs, hookRefs), Authority: boolRef(authority)}
-	// A hook reference parsed, so its resolver is configured: which resolvers the
-	// server has is for a caller with authority only.
-	if len(hookRefs) > 0 && !authority {
+	// Whether a file is decryptable reveals its existence and state: for a
+	// caller with authority only.
+	if !authority {
 		return e
 	}
 	ok := true
@@ -95,11 +103,15 @@ func secretListLegacy(id string, raw any, authority bool, decryptable func(strin
 	if !ok {
 		return secretListEntry{ID: id, Invalid: true}
 	}
-	all := true
-	for _, s := range sources {
-		all = all && decryptable(s)
+	e := secretListEntry{ID: id, Source: strings.Join(sources, ", "), Authority: boolRef(authority)}
+	if authority {
+		all := true
+		for _, s := range sources {
+			all = all && decryptable(s)
+		}
+		e.Decryptable = boolRef(all)
 	}
-	return secretListEntry{ID: id, Source: strings.Join(sources, ", "), Authority: boolRef(authority), Decryptable: boolRef(all)}
+	return e
 }
 
 // fileDecryptability answers, once per file per call, whether the KB's age key
@@ -117,4 +129,101 @@ func fileDecryptability(k *kb.KB) func(string) bool {
 		seen[file] = v
 		return v
 	}
+}
+
+// errUsedByTarget is the one answer to a used_by that does not validate: the
+// expected form, never the text the caller typed (R178).
+const errUsedByTarget = "used_by: expected secrets/<file>.sops.yaml[#/pointer] or hook:<plugin>/<name>#<key>"
+
+// usedByTarget is a validated used_by: a file with an optional pointer, or a
+// hook and its key.
+type usedByTarget struct {
+	file, pointer string
+	hook, key     string
+}
+
+func (t usedByTarget) canonical() string {
+	if t.hook != "" {
+		return hooks.SecretRefPrefix + t.hook + "#" + t.key
+	}
+	if t.pointer != "" {
+		return t.file + "#" + t.pointer
+	}
+	return t.file
+}
+
+// parseUsedBy validates the argument by the grammar of a secret_refs entry
+// (isSecretsPath, a pointer starting with "/", the hook key rules) before
+// anything is read.
+func parseUsedBy(s string) (usedByTarget, bool) {
+	head, rest, hasRest := strings.Cut(s, "#")
+	if strings.HasPrefix(head, hooks.SecretRefPrefix) {
+		hook := strings.TrimPrefix(head, hooks.SecretRefPrefix)
+		plugin, name, ok := strings.Cut(hook, "/")
+		if !hasRest || !ok || plugin == "" || name == "" || strings.Contains(name, "/") || len(hook) > maxSecretHookKey || strings.IndexFunc(hook, func(r rune) bool { return !unicode.IsPrint(r) || unicode.IsSpace(r) }) >= 0 || !validHookKey(rest) {
+			return usedByTarget{}, false
+		}
+		return usedByTarget{hook: hook, key: rest}, true
+	}
+	if !isSecretsPath(head) || !validHookKey(head) {
+		return usedByTarget{}, false
+	}
+	// The pointer holds what a secret_refs entry may: printable, bounded, as the
+	// hook key (it is echoed and audited once it validates).
+	if hasRest && (!strings.HasPrefix(rest, "/") || !validHookKey(rest)) {
+		return usedByTarget{}, false
+	}
+	return usedByTarget{file: head, pointer: rest}, true
+}
+
+// secretUsedBy answers which concepts cite a secret file, pointer or hook key.
+// It reads concept frontmatter only: it never stats, opens or decrypts a file
+// under secrets/, so an absent file, an uncited file and an uncited pointer
+// answer the same empty list and the call tells a caller nothing the pages do
+// not. A concept whose declaration does not parse is left out (as for the
+// listing). The audit records the validated, canonical target and nothing of a
+// refused one.
+func secretUsedBy(ctx requestContext, k *kb.KB, arg string) (ToolResult, error) {
+	t, ok := parseUsedBy(arg)
+	if !ok {
+		return errorResult(errUsedByTarget), nil
+	}
+	reg := hookRegistryFrom(ctx)
+	judge := auth.PrincipalFromContext(ctx).Policy.AllowsSecrets(kbName(k))
+	ids := []string{}
+	err := k.WalkConceptPaths(func(id okf.ConceptID, _, content string) error {
+		fmRaw, _, _ := okf.SplitFrontmatter(content)
+		fm, perr := okf.ParseFrontmatter(fmRaw)
+		if perr != nil {
+			return nil
+		}
+		cited := false
+		if raw, has := fm.Get("secret_refs"); has {
+			refs, hookRefs, err := parseSecretRefsJudging(raw, reg, judge)
+			if err != nil {
+				return nil
+			}
+			for _, r := range refs {
+				cited = cited || (t.hook == "" && r.SOPSFile == t.file && (t.pointer == "" || r.SOPSKey == t.pointer))
+			}
+			for _, r := range hookRefs {
+				cited = cited || (t.hook != "" && r.Hook == t.hook && r.Key == t.key)
+			}
+		} else if raw, has := fm.Get("secrets_source"); has && t.hook == "" && t.pointer == "" {
+			if sources, ok := secretsSources(raw); ok {
+				for _, s := range sources {
+					cited = cited || s == t.file
+				}
+			}
+		}
+		if cited {
+			ids = append(ids, string(id))
+		}
+		return nil
+	})
+	if err != nil {
+		return errorResult("secret_list: the KB cannot be read"), nil
+	}
+	sort.Strings(ids)
+	return withResultAudit(jsonResult(map[string]any{"used_by": t.canonical(), "concepts": ids}), map[string]string{"used_by": t.canonical()}), nil
 }

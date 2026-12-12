@@ -24,7 +24,7 @@ import (
 // registry of what exists.
 var denyTools = []string{
 	"concept_delete", "repair_revert", "concept_transfer",
-	"secret_resolve", "secret_set", "skill_install", "git_conflict_resolve",
+	"secret_resolve", "secret_set", "secret_list", "skill_install", "git_conflict_resolve",
 	"asset_delete", "map_delete", "sync_apply", "snapshot", "ingest_setup",
 }
 

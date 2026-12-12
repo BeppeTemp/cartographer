@@ -194,9 +194,10 @@ func TestSecretCacheIsBounded(t *testing.T) {
 	}
 }
 
-// The reason a resolver denies with goes to the server log only: the error the
-// caller gets is a fixed sentence (a secret error repeats nothing it was handed).
-func TestResolveSecrets_DenyReasonIsLoggedNotReturned(t *testing.T) {
+// The reason a resolver denies with goes nowhere: it is the resolver's own text
+// and may carry what it was sent. The caller gets a fixed sentence and the log
+// only the class of the answer.
+func TestResolveSecrets_DenyReasonIsNeitherLoggedNorReturned(t *testing.T) {
 	t.Parallel()
 	const reason = "SENTINEL-reason-7f3a"
 	s, _ := serve(t, answer(`{"version":1,"decision":"deny","reason":"`+reason+`"}`))
@@ -205,7 +206,20 @@ func TestResolveSecrets_DenyReasonIsLoggedNotReturned(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), reason) {
 		t.Fatalf("the refusal repeats the reason: %v", err)
 	}
-	if !strings.Contains(strings.Join(lg.lines, "\n"), reason) {
-		t.Errorf("the reason is not in the log: %v", lg.lines)
+	joined := strings.Join(lg.lines, "\n")
+	if strings.Contains(joined, reason) {
+		t.Errorf("the reason reached the log: %v", lg.lines)
+	}
+	if !strings.Contains(joined, "refused") {
+		t.Errorf("the refusal is not logged: %v", lg.lines)
+	}
+	// Normalize refuses dry_run for a resolver, but Decide must not log a
+	// resolver's reason in that mode either.
+	r.byName["acme/vault"].Mode = ModeDryRun
+	before := len(lg.lines)
+	r.Decide(context.Background(), "acme/vault", Request{})
+	dry := strings.Join(lg.lines[before:], "\n")
+	if strings.Contains(dry, reason) || !strings.Contains(dry, "would deny") {
+		t.Errorf("dry run log = %q, want the class and no reason", dry)
 	}
 }

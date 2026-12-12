@@ -165,7 +165,7 @@ checks (`rw`, `secrets: none`, redaction unless `reveal`). See
 |---|---|
 | `value` | the secret; required unless the answer denies |
 | `ttl_seconds` | optional: cache the value for this long (at most 300 s and the entry's `cache_ttl`), across requests for that long, only for the same `principal`, KB, concept, name and key; absent, nothing is cached |
-| `decision`, `reason` | `deny` refuses the resolution (the caller reads `refused by the resolver`; the `reason` goes to the server log only) |
+| `decision`, `reason` | `deny` refuses the resolution (the caller reads `refused by the resolver`; the `reason` is neither returned, audited nor logged) |
 
 <!-- hook-example: secret_resolver request -->
 ```json

@@ -264,7 +264,7 @@ error of a failed decrypt.
 
 ### Finding what a KB declares
 
-`secret_list` answers "which concepts declare secrets, under which names, pointing where" without reading each page: for every concept with `secret_refs` its names and targets, for one with the legacy `secrets_source` its file, each with `authority` (the caller may resolve and write them) and `decryptable` (the server's age key is among the recipients the file records in clear; it never runs `sops` and never opens a value). A declaration that does not parse is listed `invalid`, with no names. It shows a caller what `concept_read` shows that same caller, so a `secrets: none` caller may call it and reads `authority: false`; a caller scoped to maps, journals or types is refused (`needs_whole_kb`), as a partial list would mislead. `secret_resolve` then resolves the names it found.
+`secret_list` answers "which concepts declare secrets, under which names, pointing where" without reading each page: for every concept with `secret_refs` its names and targets, for one with the legacy `secrets_source` its file, each with `authority` (the caller may resolve and write them) and, for a caller with authority only, `decryptable` (the server's age key is among the recipients the file records in clear; it tells the state of a file, and it never runs `sops` and never opens a value). A declaration that does not parse is listed `invalid`, with no names; for a caller with authority that includes a hook reference whose resolver is not configured, while a caller without authority reads a configured and an unconfigured hook alike (it must not learn which resolvers the server has). It shows a caller what `concept_read` shows that same caller, so a `secrets: none` caller may call it and reads `authority: false` and no `decryptable`; a caller scoped to maps, journals or types is refused (`needs_whole_kb`), as a partial list would mislead. `secret_list` with `used_by` answers the reverse question, which concepts cite a file, a pointer or a hook key, from the pages alone (it never opens a file under `secrets/`, so an absent file and an uncited one answer alike). `secret_resolve` then resolves the names it found.
 
 `service_get(resolve_secrets=true)` requires:
 
@@ -300,7 +300,7 @@ by everything the hook is sent (hook, KB, concept, name, key and the whole `prin
 entries, never persisted nor logged: a cached value is reused only for the same caller asking the
 same reference from the same concept, and any other caller or concept asks the hook again. A failure
 (down, timeout, a wrong version, no `value`) is `secret_refs NAME: resolver unavailable`, a `deny`
-answer `secret_refs NAME: refused by the resolver` (the hook's `reason` is written to the server log, never returned or audited): a resolver is `fail_closed`, there is
+answer `secret_refs NAME: refused by the resolver` (the hook's `reason` is neither returned, audited nor logged: the log keeps only that the resolver refused): a resolver is `fail_closed`, there is
 nothing to open to. Everything before stays the core's: the `rw` scope, `secrets: none` (D1894,
 refused before any hook is asked), redaction unless `reveal: true` and its audit; the completion
 event records the resolver hooks asked (`secret_resolver`), never the key nor the value.

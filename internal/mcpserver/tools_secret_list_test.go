@@ -292,3 +292,187 @@ func TestFileRecipients_Shapes(t *testing.T) {
 		}
 	}
 }
+
+func (h *resolverHarness) usedBy(p auth.Principal, target string) ToolResult {
+	return h.call(p, "secret_list", map[string]any{"used_by": target})
+}
+
+func usedByIDs(t *testing.T, res ToolResult) []string {
+	t.Helper()
+	if res.IsError {
+		t.Fatalf("used_by: %s", resultText(res))
+	}
+	var out struct {
+		UsedBy   string   `json:"used_by"`
+		Concepts []string `json:"concepts"`
+	}
+	if err := json.Unmarshal([]byte(resultText(res)), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Concepts
+}
+
+// AC-secrets-discovery-11: a file gives every concept citing any of its
+// pointers and every secrets_source naming it; file#/pointer only the exact
+// citations; the hook form works.
+// AC-secrets-discovery-14: a target no concept cites is an empty list, a
+// malformed one an error.
+func TestSecretListUsedBy_Lookup(t *testing.T) {
+	t.Parallel()
+	h := secretListHarness(t)
+	join := func(ids []string) string { return strings.Join(ids, ",") }
+	if got := join(usedByIDs(t, h.usedBy(resolverAdmin, "secrets/open.sops.yaml"))); got != "legacy-open,refs-hook,refs-open" {
+		t.Errorf("file = %q (refs-bad and refs-dup do not parse)", got)
+	}
+	if got := join(usedByIDs(t, h.usedBy(resolverAdmin, "secrets/open.sops.yaml#/a"))); got != "refs-open" {
+		t.Errorf("pointer = %q", got)
+	}
+	if got := join(usedByIDs(t, h.usedBy(resolverAdmin, "hook:acme/vault#prod/api"))); got != "refs-hook" {
+		t.Errorf("hook = %q", got)
+	}
+	for _, target := range []string{"secrets/nobody.sops.yaml", "secrets/open.sops.yaml#/nope", "hook:acme/vault#other"} {
+		if got := usedByIDs(t, h.usedBy(resolverAdmin, target)); len(got) != 0 {
+			t.Errorf("%s = %v, want empty", target, got)
+		}
+	}
+	for _, bad := range []string{"", "x", "secrets/x.sops.yaml#nopointer", "secrets/x.txt", "hook:acme#k", "hook:acme/vault", "hook:acme/vault#", "../secrets/x.sops.yaml"} {
+		res := h.usedBy(resolverAdmin, bad)
+		if !res.IsError || resultText(res) != errUsedByTarget {
+			t.Errorf("%q: %q", bad, resultText(res))
+		}
+	}
+}
+
+// AC-secrets-discovery-12: the audit holds the validated target; a refused one
+// is in neither the result, the audit nor the log.
+func TestSecretListUsedBy_Audit(t *testing.T) {
+	h := secretListHarness(t)
+	logs := captureLog(t)
+	usedByIDs(t, h.usedBy(resolverAdmin, "secrets/open.sops.yaml#/a"))
+	for _, bad := range []string{secretListSentinel, "secrets/x.sops.yaml#" + secretListSentinel, "hook:" + secretListSentinel} {
+		res := h.usedBy(resolverAdmin, bad)
+		if !res.IsError || strings.Contains(resultText(res), secretListSentinel) {
+			t.Errorf("%q: %q", bad, resultText(res))
+		}
+	}
+	b, err := os.ReadFile(h.audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"used_by":"secrets/open.sops.yaml#/a"`) {
+		t.Errorf("the audit holds no validated target:\n%s", b)
+	}
+	if strings.Contains(string(b), secretListSentinel) || strings.Contains(logs.String(), secretListSentinel) {
+		t.Errorf("a refused target reached the audit or the log:\n%s\n%s", b, logs)
+	}
+	if _, ok := auditResourceFields["secret_list"]; ok {
+		t.Error("used_by must be audited through withResultAudit, not auditResourceFields")
+	}
+}
+
+// AC-secrets-discovery-13: three queries answer the same empty list, and the
+// lookup neither runs sops nor opens a file under secrets/.
+func TestSecretListUsedBy_NeverTouchesSecretsFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake sops")
+	}
+	marker := filepath.Join(t.TempDir(), "sops-ran")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sops"), []byte("#!/bin/sh\necho ran > '"+marker+"'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	h := secretListHarness(t)
+	// A file the lookup could not open: an unreadable directory (a no-op for root).
+	secrets := filepath.Join(h.k.Root, "secrets")
+	if err := os.Chmod(secrets, 0); err == nil {
+		t.Cleanup(func() { _ = os.Chmod(secrets, 0o755) })
+	}
+	var answers []string
+	for _, target := range []string{"secrets/absent-file.sops.yaml", "secrets/other.sops.yaml#/x", "secrets/open.sops.yaml#/uncited"} {
+		answers = append(answers, resultText(h.usedBy(resolverAdmin, target)))
+	}
+	for i, a := range answers {
+		if !strings.Contains(a, `"concepts":[],`) {
+			t.Errorf("answer %d = %s", i, a)
+		}
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the lookup ran sops")
+	}
+}
+
+// AC-secrets-discovery-5: the error of a concept with no declaration points at
+// secret_list.
+func TestSecretResolve_NoDeclarationNamesSecretList(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake sops")
+	}
+	// The resolution checks for the sops binary before it reads the declaration.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sops"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	h := secretListHarness(t)
+	res := h.call(resolverAdmin, "secret_resolve", map[string]any{"concept_id": "plain"})
+	if !res.IsError || !strings.Contains(resultText(res), "secret_list shows which concepts declare secrets") {
+		t.Errorf("error = %q", resultText(res))
+	}
+}
+
+// A caller without authority learns neither the state of a file nor which hook
+// resolvers the server has: decryptable is absent for it, and a configured and
+// an unconfigured hook read alike (list and used_by).
+func TestSecretList_NoAuthorityLearnsNoServerState(t *testing.T) {
+	t.Parallel()
+	h := secretListHarness(t)
+	none := auth.Principal{ID: "c", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-a", Write: true, NoSecrets: true}}}}
+
+	out, text := h.secretList(t, none)
+	if strings.Contains(text, `"decryptable"`) {
+		t.Errorf("decryptable reached a caller without authority: %s", text)
+	}
+	for _, id := range []string{"refs-hook", "refs-nohook"} {
+		row, ok := out.concept(id)
+		if !ok || row.Invalid || len(row.Names) == 0 {
+			t.Errorf("%s = %+v, want the same shape configured or not", id, row)
+		}
+	}
+	if got := strings.Join(usedByIDs(t, h.usedBy(none, "hook:nobody/none#k")), ","); got != "refs-nohook" {
+		t.Errorf("used_by an unconfigured hook = %q", got)
+	}
+	if got := strings.Join(usedByIDs(t, h.usedBy(none, "hook:acme/vault#prod/api")), ","); got != "refs-hook" {
+		t.Errorf("used_by a configured hook = %q", got)
+	}
+
+	// With authority the same two differ, and decryptable is there.
+	out, text = h.secretList(t, resolverAdmin)
+	if row, _ := out.concept("refs-nohook"); !row.Invalid {
+		t.Errorf("refs-nohook with authority = %+v, want invalid", row)
+	}
+	if row, _ := out.legacy("legacy-open"); row.Decryptable == nil {
+		t.Errorf("legacy-open with authority has no decryptable: %s", text)
+	}
+}
+
+// parseUsedBy applies the printable, bounded rules of a hook key to the pointer
+// and to the hook segments, so nothing odd is echoed or audited.
+func TestSecretListUsedBy_RefusesUnprintableAndOversized(t *testing.T) {
+	t.Parallel()
+	h := secretListHarness(t)
+	long := strings.Repeat("a", maxSecretHookKey+1)
+	for _, bad := range []string{
+		"secrets/open.sops.yaml#/a\x01b",
+		"secrets/open.sops.yaml#/a\u200bb",
+		"secrets/open.sops.yaml#/" + long,
+		"hook:acme/" + long + "#k",
+		"hook:acme/vault\x07#k",
+		"hook:acme/vault#" + long,
+	} {
+		res := h.usedBy(resolverAdmin, bad)
+		if !res.IsError || resultText(res) != errUsedByTarget {
+			t.Errorf("%q: %q", bad, resultText(res))
+		}
+	}
+}

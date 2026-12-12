@@ -196,7 +196,12 @@ func (r *Registry) Decide(ctx context.Context, name string, req Request) Outcome
 		out := Outcome{Hook: e.Name, DryRun: true}
 		if ans.Decision == Deny {
 			out.Verdict = "dry_run_deny"
-			r.logf("hook %s: dry run, would deny: %s", e.Name, ans.Reason)
+			if e.Point == PointSecretResolver {
+				// A resolver's reason may echo what it was sent (concept, name, key, principal).
+				r.logf("hook %s: dry run, would deny", e.Name)
+			} else {
+				r.logf("hook %s: dry run, would deny: %s", e.Name, ans.Reason)
+			}
 		}
 		return out
 	}

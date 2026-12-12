@@ -85,16 +85,21 @@ func TestCreatePassesRootConfigAndIgnoresNestedOne(t *testing.T) {
 	}
 }
 
-// #1303: the refusal names the path as the caller sent it.
-func TestCreateRefusalEchoesThePathAsSent(t *testing.T) {
+// #1303: the refusal judges the path as the caller sent it, and echoes none
+// of it (a path may be the secret's own name).
+func TestCreateRefusalNeverEchoesThePath(t *testing.T) {
 	t.Parallel()
-	for _, rel := range []string{"secrets/../x.sops.yaml", "x.sops.yaml", "../x.sops.yaml"} {
+	for _, rel := range []string{"secrets/../x\"é.sops.yaml", "x\"é.sops.yaml", "../x\"é.sops.yaml"} {
 		err := Create(t.TempDir(), rel, "/k", "v", "")
-		if err == nil || !strings.Contains(err.Error(), `path "`+rel+`" must be relative and inside the KB`) {
-			if err != nil && strings.Contains(err.Error(), "sops binary not found") {
-				t.Skip("sops not installed")
-			}
+		if err != nil && strings.Contains(err.Error(), "sops binary not found") {
+			t.Skip("sops not installed")
+		}
+		if err == nil || !strings.Contains(err.Error(), "the path must be relative and inside the KB") {
 			t.Errorf("Create(%q) = %v", rel, err)
+			continue
+		}
+		if strings.ContainsAny(err.Error(), "é") || strings.Contains(err.Error(), "x\"") || strings.Contains(err.Error(), `x\"`) {
+			t.Errorf("Create(%q) echoes the path: %v", rel, err)
 		}
 	}
 }

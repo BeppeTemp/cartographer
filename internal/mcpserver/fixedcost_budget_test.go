@@ -107,11 +107,15 @@ var fixedCostToolsListBudget = map[string]map[int]int{
 	// per tool): agent 41985, access=read 18551, access=read-min 6899.
 	// 33250 and 42950 since D-new-secret-list: secret_list joined the agent
 	// profile (measured +241 bytes at 1 KB, +429 at 9 KBs, rounded up to 50).
-	"agent": {1: 33250, 9: 42950},
+	// 33600 and 43300 since D-new-secret-list again: secret_list gained used_by
+	// and secret_resolve's targets a description (measured +339 bytes at 1 KB,
+	// +340 at 9 KBs, rounded up to 50).
+	"agent": {1: 33600, 9: 43300},
 	// Measured on v0.27.0 (#1206): 1 KB 13065 bytes, 9 KBs 15895.
 	// 14550 and 19950 since D-new-secret-list: secret_list is a read tool (the
 	// same +241 and +429 bytes).
-	"access=read": {1: 14550, 9: 19950},
+	// 14800 and 20200 since used_by (+214 and +215 bytes, rounded up to 50).
+	"access=read": {1: 14800, 9: 20200},
 	// Measured on v0.27.0 (#1206): 1 KB 5027 bytes, 9 KBs 6001. The 1-KB cell
 	// keeps the read-min budget of TestRoutedReadMin_Golden (D1184, 5100 on the wire, measured
 	// 4871); testdata/tools_list_read_min.json still pins the content.
