@@ -1,13 +1,13 @@
 # AGENTS.md — Cartographer
 
-Go MCP server for the *Agentic Wiki* (Karpathy pattern + OKF). The agent never touches files directly: it operates via MCP tools; the server enforces the invariants. → `docs/overview.md`
+Go MCP server for the *Agentic Wiki* (Karpathy pattern + OKF). The agent operates only via MCP tools; the server enforces the invariants. → `docs/overview.md`
 
 ## Commands
 
 ```
 make gate            # gofmt + vet + test + race: everything green before a PR
 make check           # fast tier (affected packages only)
-make signoff         # maintainer: gate, push, attest the sha (CI's gate)
+make signoff         # maintainer: gate, push, attest the sha
 make build           # → bin/cartographer (make help lists the other targets)
 make run             # stdio with demo KB
 make run-http        # HTTP on :39273 with demo KB
@@ -25,7 +25,7 @@ make dev [DATA=<data dir>]         # live instance: Go rebuilt on change, UI hot
 ./bin/cartographer serve --kb /path/to/kb             # local stdio server
 ./bin/cartographer serve --config config.yaml         # HTTP/stdio server (YAML)
 ./bin/cartographer connect|disconnect|status|sync     # multi-provider client (HTTP)
-./bin/cartographer                                    # short status + usage (TTY), otherwise usage
+./bin/cartographer                                    # status + usage
 ```
 
 Protocol: JSON-RPC 2.0, stdio newline-delimited, HTTP POST /mcp, logs on stderr.
@@ -87,6 +87,7 @@ internal/mcpprobe                 checks an MCP descriptor without launching it
 internal/mcpserver                implements the control plane
 internal/okf                      parser/serializer for the YAML subset used in OKF frontmatter
 internal/openapi                  builds an OpenAPI document from Go types
+internal/personaldata             finds personal data in text
 internal/plugin                   is the client side of a Cartographer plugin
 internal/plugin/core              is the half of the plugin system the server and the Surveyor link
 internal/plugin/star              runs the Starlark script of a plugin for a client
