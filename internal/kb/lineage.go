@@ -44,7 +44,7 @@ func Lineage(env RelationEnv, self *KB) ([]Ancestor, error) {
 		if node != self && env.Expand != nil && !env.Expand(node.MountName()) {
 			return nil, nil // a leaf: its settings.yaml is not the caller's to read
 		}
-		rels, err := node.Relations()
+		rels, err := env.relationsOf(node)
 		if err != nil {
 			return nil, err
 		}

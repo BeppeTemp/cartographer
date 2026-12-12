@@ -74,6 +74,26 @@ type RelationEnv struct {
 	Mounts   Mounts
 	Readable func(name string) bool
 	Expand   func(name string) bool
+	// Relations and Origin replace the reads of KB.Relations and
+	// KB.NormalizedOriginErr on every KB the resolution enters (nil: the KB's
+	// own memoized read). AncestorChain uses them to walk a KB the caller
+	// cannot read from memory alone.
+	Relations func(k *KB) ([]Relation, error)
+	Origin    func(k *KB) (string, bool, error)
+}
+
+func (env RelationEnv) relationsOf(k *KB) ([]Relation, error) {
+	if env.Relations != nil {
+		return env.Relations(k)
+	}
+	return k.Relations()
+}
+
+func (env RelationEnv) originOf(k *KB) (string, bool, error) {
+	if env.Origin != nil {
+		return env.Origin(k)
+	}
+	return k.NormalizedOriginErr()
 }
 
 type relationEdge struct {
@@ -91,7 +111,7 @@ func (env RelationEnv) edge(node *KB, rel Relation) (relationEdge, string, error
 		return relationEdge{}, RelationNotMounted, nil
 	}
 	cur := env.Mounts.Canonical(rel.Name)
-	own, ownOK, err := node.NormalizedOriginErr()
+	own, ownOK, err := env.originOf(node)
 	if err != nil {
 		return relationEdge{}, "", err
 	}
@@ -107,7 +127,7 @@ func (env RelationEnv) edge(node *KB, rel Relation) (relationEdge, string, error
 		// compared, so no remote_mismatch or no_remote says anything about it.
 		return relationEdge{target: t, name: cur}, "", nil
 	}
-	origin, ok, err := t.NormalizedOriginErr()
+	origin, ok, err := env.originOf(t)
 	if err != nil {
 		return relationEdge{}, "", &targetReadError{err}
 	}
@@ -148,7 +168,7 @@ func (env RelationEnv) walk(self *KB, start relationEdge, entered map[string]boo
 		if env.Expand != nil && !env.Expand(e.name) {
 			return nil
 		}
-		rels, err := e.target.Relations()
+		rels, err := env.relationsOf(e.target)
 		if err != nil {
 			return err
 		}

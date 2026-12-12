@@ -24,6 +24,7 @@ func TestChainForFollowsThePrincipal(t *testing.T) {
 	relGit(t, a, "add", kb.SettingsFile)
 	relGit(t, a, "commit", "-q", "-m", "descent")
 	relGit(t, a, "update-ref", "refs/remotes/origin/main", "HEAD")
+	rereadRelations(t, a)
 
 	modes := func(c kb.Chain) map[string]kb.Mode {
 		out := map[string]kb.Mode{}

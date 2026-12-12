@@ -25,6 +25,16 @@ func relGit(t testing.TB, k *kb.KB, args ...string) {
 	}
 }
 
+// rereadRelations is what a request finds after a commit made around the write
+// path: the memo forgotten and read again (kb.PeekRelations serves memory only).
+func rereadRelations(t testing.TB, k *kb.KB) {
+	t.Helper()
+	if err := k.WithGitLock(func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	k.WarmRelations()
+}
+
 // relFixture mounts the KBs of names, each with origin git.example.com/org/<name>
 // and, for a name in deps, the dependencies it declares (name -> remote repo).
 type relFixture struct {
@@ -52,6 +62,7 @@ func newRelFixtureTB(t testing.TB, mk func() Deps, names []string, deps map[stri
 	for _, n := range names {
 		k := kbtest.New(t)
 		t.Cleanup(func() { waitReadRefresh(k) })
+		t.Cleanup(k.WaitRelationsRefresh) // none outlives the directory
 		k.AuthName = n
 		relGit(t, k, "remote", "add", "origin", "https://git.example.com/org/"+n+".git")
 		if d := deps[n]; len(d) > 0 {

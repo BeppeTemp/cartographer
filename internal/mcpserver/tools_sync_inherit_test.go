@@ -35,7 +35,15 @@ func newInhFixture(t *testing.T, names []string, deps map[string][][2]string, fr
 		RegisterKBTools(s, f.byName[n], Deps{BundleFS: fstest.MapFS{}, ArtifactSigner: f.keys[n], SignerFor: func(x string) ed25519.PrivateKey { return f.keys[x] }})
 		f.srv[n] = s
 	}
+	f.warm()
 	return f
+}
+
+// warm reads what a request reads an unreadable KB from (kb.PeekRelations).
+func (f *inhFixture) warm() {
+	for _, k := range f.byName {
+		k.WarmRelations()
+	}
 }
 
 // commitFile writes rel under the KB's root and commits it (a tracked file).
@@ -56,6 +64,7 @@ func commitFile(t *testing.T, k *kb.KB, rel, content string) {
 	if err := k.WithGitLock(func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
+	k.WarmRelations()
 }
 
 func setDescent(t *testing.T, k *kb.KB, deps, descent string) {

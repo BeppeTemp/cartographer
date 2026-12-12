@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // descentKB is relKB whose settings.yaml also carries `descent: <descent>`,
@@ -32,6 +33,12 @@ func descentKB(t *testing.T, name, descent string, deps ...[2]string) *KB {
 
 func chainOf(t *testing.T, m Mounts, k *KB, readable func(string) bool) Chain {
 	t.Helper()
+	for _, n := range m.Names() { // a request reads an unreadable KB from memory
+		if x, ok := m.Lookup(n); ok {
+			x.WarmRelations()
+			t.Cleanup(x.WaitRelationsRefresh) // none outlives the test's directory
+		}
+	}
 	c, err := AncestorChain(ChainEnv{Mounts: m, Readable: readable}, k)
 	if err != nil {
 		t.Fatalf("AncestorChain: %v", err)
@@ -256,5 +263,153 @@ func TestChainUnreadableFailureIsAbsent(t *testing.T) {
 		if got := build(mode); string(got) != string(absent) {
 			t.Errorf("%s: %s, absent: %s", mode, got, absent)
 		}
+	}
+}
+
+// chainWithoutGit runs AncestorChain with every git read of the KBs in held
+// blocked (their memo mutex is held): a request that reads any of them, however
+// it is memoized, hangs, and the test fails on the timeout.
+func chainWithoutGit(t *testing.T, env ChainEnv, self *KB, held ...*KB) (Chain, error) {
+	t.Helper()
+	for _, k := range held {
+		k.relMemo.mu.Lock()
+	}
+	defer func() {
+		for _, k := range held {
+			k.relMemo.mu.Unlock()
+		}
+	}()
+	type res struct {
+		c   Chain
+		err error
+	}
+	done := make(chan res, 1)
+	go func() {
+		c, err := AncestorChain(env, self)
+		done <- res{c, err}
+	}()
+	select {
+	case r := <-done:
+		return r.c, r.err
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request path waited for a git read of a KB the caller cannot read")
+		return Chain{}, nil
+	}
+}
+
+// For a KB the caller cannot read the request path decides from memory: no git
+// read, warm or cold. A warm projected KB is projected; a cold one does not
+// consent for that request.
+func TestChainUnreadableDecidedFromMemory(t *testing.T) {
+	t.Parallel()
+	f := newFleet()
+	f.add("kb-self", relKB(t, "kb-self", [2]string{"kb-a", "kb-a"}))
+	a := descentKB(t, "kb-a", "projected")
+	f.add("kb-a", a)
+	env := ChainEnv{Mounts: f.mount(nil), Readable: readsOnlyNames("kb-self")}
+	f.warm()
+	t.Cleanup(a.WaitRelationsRefresh)
+	if !env.candidate(env.Readable)("kb-a") {
+		t.Fatal("candidate decides from the name alone")
+	}
+	// Warm: projected.
+	c, err := chainWithoutGit(t, env, f.byName["kb-self"], a)
+	if err != nil || !reflect.DeepEqual(names(c), []string{"kb-a"}) {
+		t.Fatalf("warm: %v, %v", names(c), err)
+	}
+	// Cold: nothing in memory, so no consent for this request, and no error.
+	a.relSnap.mu.Lock()
+	a.relSnap.haveRead, a.relSnap.haveOrigin = false, false
+	a.relSnap.mu.Unlock()
+	c, err = chainWithoutGit(t, env, f.byName["kb-self"], a)
+	if err != nil || len(c.Ancestors) != 0 {
+		t.Fatalf("cold: %v, %v", names(c), err)
+	}
+}
+
+// A KB with a snapshot is projected whatever the age of the snapshot: age only
+// starts a refresh, it never makes the KB unknown.
+func TestChainUnreadableOldSnapshotStillProjects(t *testing.T) {
+	t.Parallel()
+	f := newFleet()
+	f.add("kb-self", relKB(t, "kb-self", [2]string{"kb-a", "kb-a"}))
+	a := descentKB(t, "kb-a", "projected")
+	f.add("kb-a", a)
+	env := ChainEnv{Mounts: f.mount(nil), Readable: readsOnlyNames("kb-self")}
+	f.warm()
+	t.Cleanup(a.WaitRelationsRefresh)
+	old := time.Now().Add(-time.Hour)
+	a.relSnap.mu.Lock()
+	a.relSnap.readAt, a.relSnap.originAt = old, old
+	a.relSnap.mu.Unlock()
+	for i := 0; i < 2; i++ {
+		c, err := chainWithoutGit(t, env, f.byName["kb-self"], a)
+		if err != nil || !reflect.DeepEqual(names(c), []string{"kb-a"}) {
+			t.Fatalf("round %d: %v, %v", i, names(c), err)
+		}
+	}
+}
+
+// A descent revoked by a write is honoured by the very next request: the write
+// refreshes the snapshot, the caller who names the KB never does.
+func TestChainUnreadableRevokedDescentIsHonouredAfterTheWrite(t *testing.T) {
+	t.Parallel()
+	f := newFleet()
+	f.add("kb-self", relKB(t, "kb-self", [2]string{"kb-a", "kb-a"}))
+	a := descentKB(t, "kb-a", "projected")
+	f.add("kb-a", a)
+	env := ChainEnv{Mounts: f.mount(nil), Readable: readsOnlyNames("kb-self")}
+	f.warm()
+	t.Cleanup(a.WaitRelationsRefresh)
+	if c, err := AncestorChain(env, f.byName["kb-self"]); err != nil || len(c.Ancestors) != 1 {
+		t.Fatalf("before: %v, %v", names(c), err)
+	}
+	commitSettingsHere(t, a, "descent: full\n")
+	gitHere(t, a.Root, "update-ref", "refs/remotes/origin/main", "HEAD")
+	if err := a.WithGitLock(func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	c, err := chainWithoutGit(t, env, f.byName["kb-self"], a)
+	if err != nil || len(c.Ancestors) != 0 {
+		t.Fatalf("after the write: %v, %v", names(c), err)
+	}
+}
+
+// A KB the caller cannot read whose git stops answering keeps its last good
+// snapshot through one failed read, and is left out, with no error, after
+// relationsSnapFailures consecutive ones.
+func TestChainUnreadableBrokenIsLeftOut(t *testing.T) {
+	t.Parallel()
+	f := newFleet()
+	f.add("kb-self", relKB(t, "kb-self", [2]string{"kb-a", "kb-a"}))
+	a := descentKB(t, "kb-a", "projected")
+	f.add("kb-a", a)
+	env := ChainEnv{Mounts: f.mount(nil), Readable: readsOnlyNames("kb-self")}
+	f.warm()
+	t.Cleanup(a.WaitRelationsRefresh)
+	if err := os.Rename(filepath.Join(a.Root, ".git"), filepath.Join(a.Root, ".git-away")); err != nil {
+		t.Fatal(err)
+	}
+	// First failure, on the writer's path: the last good snapshot stands.
+	if err := a.WithGitLock(func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	c, err := AncestorChain(env, f.byName["kb-self"])
+	if err != nil || !reflect.DeepEqual(names(c), []string{"kb-a"}) {
+		t.Fatalf("one failure: %v, %v", names(c), err)
+	}
+	// Second one, on the refresh the age of the snapshot starts.
+	a.relSnap.mu.Lock()
+	old := time.Now().Add(-time.Hour)
+	a.relSnap.readAt, a.relSnap.originAt = old, old
+	a.relSnap.readFailAt, a.relSnap.originFailAt = old, old // the next failure is a new one
+	a.relSnap.mu.Unlock()
+	if _, err := AncestorChain(env, f.byName["kb-self"]); err != nil {
+		t.Fatal(err)
+	}
+	a.WaitRelationsRefresh()
+	c, err = AncestorChain(env, f.byName["kb-self"])
+	if err != nil || len(c.Ancestors) != 0 {
+		t.Fatalf("two failures: %v, %v", names(c), err)
 	}
 }

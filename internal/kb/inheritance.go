@@ -78,7 +78,29 @@ func AncestorChain(env ChainEnv, self *KB) (Chain, error) {
 	if err != nil {
 		return Chain{}, err
 	}
-	all, err := Lineage(RelationEnv{Mounts: env.Mounts, Readable: env.candidate(whole)}, self)
+	descentOf := env.DescentOf
+	if descentOf == nil {
+		descentOf = func(k *KB) (Descent, error) { return k.Descent() }
+	}
+	consents, peeked := env.consents(whole, descentOf)
+	cenv := RelationEnv{Mounts: env.Mounts, Readable: env.candidate(whole), Expand: env.expand(whole, consents)}
+	if peeked != nil {
+		// A KB the caller does not read whole is walked from the memory the
+		// decision was taken on, never from a git read.
+		cenv.Relations = func(k *KB) ([]Relation, error) {
+			if p, ok := peeked(k.MountName()); ok {
+				return p.Relations, nil
+			}
+			return k.Relations()
+		}
+		cenv.Origin = func(k *KB) (string, bool, error) {
+			if p, ok := peeked(k.MountName()); ok {
+				return p.Origin, p.OriginOK, nil
+			}
+			return k.NormalizedOriginErr()
+		}
+	}
+	all, err := Lineage(cenv, self)
 	if err != nil {
 		return Chain{}, err
 	}
@@ -89,10 +111,6 @@ func AncestorChain(env ChainEnv, self *KB) (Chain, error) {
 		if whole == nil || whole(a.Name) {
 			full[a.Name] = true
 		}
-	}
-	descentOf := env.DescentOf
-	if descentOf == nil {
-		descentOf = func(k *KB) (Descent, error) { return k.Descent() }
 	}
 	byName := make(map[string]Ancestor, len(all))
 	for _, a := range all {
@@ -117,15 +135,9 @@ func AncestorChain(env ChainEnv, self *KB) (Chain, error) {
 			case whole != nil && whole(a.Name):
 				mode[a.Name] = ModeProjected
 			default:
-				k, ok := env.Mounts.Lookup(a.Name)
-				if !ok {
-					rejected[a.Name] = true
-					continue
-				}
-				d, err := descentOf(k)
 				// This KB is not readable (a readable one never gets here):
 				// its failure is left out, not told.
-				if err != nil || d != DescentProjected {
+				if !consents(a.Name) {
 					rejected[a.Name] = true
 					continue
 				}
@@ -182,30 +194,69 @@ func AncestorChain(env ChainEnv, self *KB) (Chain, error) {
 }
 
 // candidate is the Readable of the walk that finds the candidates for
-// projection: every KB the caller reads, and every other KB whose own git reads
-// answer. A KB the caller cannot read and whose git does not answer is walked
-// as not mounted, so its error never reaches the caller (see AncestorChain).
+// projection. It answers from the name alone and reads nothing of any KB: a KB
+// the caller cannot read costs the same whether it is mounted or not, and
+// whether a mounted one is entered is decided by expand, after its descent.
 func (env ChainEnv) candidate(whole func(string) bool) func(string) bool {
 	if env.Readable == nil {
 		return nil
 	}
-	healthy := map[string]bool{}
-	return func(name string) bool {
-		if whole(name) {
-			return true
+	return func(string) bool { return true }
+}
+
+// expand is the Expand of that walk: a KB the caller reads whole is expanded,
+// any other one only when consents says so, otherwise it is a leaf of the walk
+// (its relations and origin are not read).
+func (env ChainEnv) expand(whole func(string) bool, consents func(string) bool) func(string) bool {
+	if env.Readable == nil {
+		return nil
+	}
+	return func(name string) bool { return whole(name) || consents(name) }
+}
+
+// consents reports whether a KB the caller does not read whole may be a
+// projected entry: it is mounted and its own settings.yaml, as last read,
+// says projected. On the request path it decides from memory alone
+// (KB.PeekRelations): no git read, and none awaited, whether the name is
+// mounted or not. A KB with no answer in memory, or one too old, does not
+// consent for this request and is refreshed in the background. Any failure is
+// a no, never an error: it would tell the caller, who may name any KB in a
+// depends_on, that the KB is mounted and what state it is in. Memoized.
+//
+// With a DescentOf in env (tests, a KB-kind layer) the descent comes from it
+// and the relations and origin from the KB's own reads, as for a KB read whole.
+// peeked, nil in that case, returns what the decision was taken on.
+func (env ChainEnv) consents(whole func(string) bool, descentOf func(*KB) (Descent, error)) (consents func(string) bool, peeked func(string) (RelationsPeek, bool)) {
+	memo := map[string]bool{}
+	peeks := map[string]RelationsPeek{}
+	if env.DescentOf == nil {
+		peeked = func(name string) (RelationsPeek, bool) {
+			if whole != nil && whole(name) {
+				return RelationsPeek{}, false
+			}
+			p, ok := peeks[name]
+			return p, ok
 		}
-		if ok, done := healthy[name]; done {
+	}
+	return func(name string) bool {
+		if ok, done := memo[name]; done {
 			return ok
 		}
 		ok := false
 		if k, found := env.Mounts.Lookup(name); found {
-			_, relErr := k.Relations()
-			_, _, originErr := k.NormalizedOriginErr()
-			ok = relErr == nil && originErr == nil
+			if peeked != nil {
+				if p, have := k.PeekRelations(); have && p.Descent == DescentProjected {
+					peeks[name], ok = p, true
+				}
+			} else if d, err := descentOf(k); err == nil && d == DescentProjected {
+				_, relErr := k.Relations()
+				_, _, originErr := k.NormalizedOriginErr()
+				ok = relErr == nil && originErr == nil
+			}
 		}
-		healthy[name] = ok
+		memo[name] = ok
 		return ok
-	}
+	}, peeked
 }
 
 // reachable reports whether a is a direct dependency of the KB itself or of an
