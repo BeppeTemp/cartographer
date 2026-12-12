@@ -19,6 +19,8 @@ type searchQuery struct {
 	// Wide is set when the call asked for `wide`: only the truncation note
 	// differs from a subtree call.
 	Wide bool
+	// WithHash fills each kept hit's content_hash.
+	WithHash bool
 
 	// onPass, set by a test, is called before each pass with the name of the
 	// KB it is about to read.
@@ -182,6 +184,29 @@ func searchLineage(ctx requestContext, k *kb.KB, plan lineagePlan, q searchQuery
 		ans.Kept[r.hit.KB] = append(ans.Kept[r.hit.KB], r.hit.ID)
 		if len(plan.Searched) > 0 && r.hit.KB == plan.Searched[0] {
 			ans.RelatedSeeds = append(ans.RelatedSeeds, r.hit)
+		}
+	}
+	if q.WithHash {
+		// The hash is of the page in the hit's own KB, never of the named
+		// KB's page with the same id: each kept hit is read through the KB
+		// that holds it, and only the hits the cut kept are read.
+		byKB := map[string]*kb.KB{}
+		for _, src := range sources {
+			byKB[src.name] = src.st.k
+		}
+		for i := range ans.Hits {
+			if i >= searchHashMaxHits {
+				break // the rest carry no hash; handleSearch says so
+			}
+			t := byKB[ans.Hits[i].KB]
+			if t == nil {
+				continue
+			}
+			one := []searchHit{ans.Hits[i]}
+			if err := fillContentHashes(ctx, t, one); err != nil {
+				return lineageAnswer{}, err
+			}
+			ans.Hits[i].ContentHash = one[0].ContentHash
 		}
 	}
 	return ans, nil

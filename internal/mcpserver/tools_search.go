@@ -31,7 +31,8 @@ var searchInputSchema = json.RawMessage(`{
 		"related": {"type": "integer"},
 		"lineage": {"type": "boolean"},
 		"subtree": {"type": "boolean"},
-		"wide": {"type": "boolean"}
+		"wide": {"type": "boolean"},
+		"with_hash": {"type": "boolean"}
 	}
 }`)
 
@@ -45,6 +46,32 @@ const snippetMaxChars = 200
 // instead of 20 misses the page that holds the answer). An explicit limit is
 // honoured as it is.
 const searchDefaultLimit = 20
+
+// searchHashMaxHits bounds the hits `with_hash` reads: an explicit limit is
+// honoured as it is, but each hash is a file read, so a huge limit must not
+// read every matching page in one call. The hits past it are returned
+// without a hash and the answer's note says so.
+const searchHashMaxHits = 100
+
+// searchFacetMaxBytes caps the type and status copied into a hit: they are
+// free frontmatter strings, and every hit would carry them whole.
+const searchFacetMaxBytes = 64
+
+// capFacet cuts s to searchFacetMaxBytes on a rune boundary.
+func capFacet(s string) string {
+	if len(s) <= searchFacetMaxBytes {
+		return s
+	}
+	n := searchFacetMaxBytes
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// onContentHashRead is a test seam: called with each id fillContentHashes is
+// about to read. Nil in production.
+var onContentHashRead func(id string)
 
 // searchCentralityBeta caps the centrality prior at +20% (D251): enough to
 // reorder near-ties, too little to lift a weak match over a strong one.
@@ -75,6 +102,10 @@ type searchHit struct {
 	// Archived marks a hit that is an archived concept (D322): only the
 	// archived fallback and include_archived return those.
 	Archived bool `json:"archived,omitempty"`
+	// Type and Status are the page's frontmatter type and status, from the
+	// same facets as Bytes; absent when empty.
+	Type   string `json:"type,omitempty"`
+	Status string `json:"status,omitempty"`
 	// Partial marks a hit that matched only some query terms (D343): it comes
 	// from the OR pass and ranks after every full match.
 	Partial bool `json:"partial,omitempty"`
@@ -86,6 +117,9 @@ type searchHit struct {
 	// Bytes is the concept file's size (D301, D779): what reading it whole
 	// costs, so an agent can choose outline or section before paying it.
 	Bytes int64 `json:"bytes"`
+	// ContentHash is the page's content_hash as concept_read gives it (the
+	// if_match of a write), set only by with_hash and only for a returned hit.
+	ContentHash string `json:"content_hash,omitempty"`
 }
 
 // unscoredHit is a hit as a caller who does not read the whole KB gets it:
@@ -133,7 +167,7 @@ func toolSearch(k *kb.KB, rec *searchReconciler, misses *searchMissLog, reads *r
 	if deps.SQLIndex != nil {
 		description = "Keyword search over concepts (SQLite FTS5, substring matching); returns IDs, best first."
 	}
-	description += " read: \"whole\" = read it whole. Glossary aliases match (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true adds the KBs this one depends on; subtree: true those it groups; wide: true searches every KB of this connection you can read."
+	description += " read: \"whole\" = read it whole. Glossary aliases match (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true adds the KBs this one depends on; subtree: true those it groups; wide: true searches every KB of this connection you can read. with_hash: true adds each hit's content_hash."
 
 	return Tool{
 		Name:        "search",
@@ -175,6 +209,8 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 		// Wide searches every KB of the connection the caller reads, after
 		// the related ones; lineage and subtree add nothing to it.
 		Wide bool `json:"wide"`
+		// WithHash adds each returned hit's content_hash.
+		WithHash bool `json:"with_hash"`
 		// Mode and UseSemantic are declared only to reject them: semantic and
 		// hybrid search are gone (D135), and a stale caller must fail loudly
 		// instead of silently receiving keyword results it did not ask for.
@@ -233,7 +269,7 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 		if err != nil {
 			return ToolResult{}, err
 		}
-		ans, err := searchLineage(ctx, k, plan, searchQuery{Query: params.Query, Limit: limit, IncludeArchived: params.IncludeArchived, Subtree: params.Subtree || params.Wide, Wide: params.Wide})
+		ans, err := searchLineage(ctx, k, plan, searchQuery{Query: params.Query, Limit: limit, IncludeArchived: params.IncludeArchived, Subtree: params.Subtree || params.Wide, Wide: params.Wide, WithHash: params.WithHash})
 		if err != nil {
 			return ToolResult{}, err
 		}
@@ -260,6 +296,11 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 			}
 		}
 		hits, mode, expandedTo = res.Hits, res.Mode, res.ExpandedTo
+		if params.WithHash {
+			if err := fillContentHashes(ctx, k, hits[:min(len(hits), searchHashMaxHits)]); err != nil {
+				return ToolResult{}, err
+			}
+		}
 	}
 	// A scope no visible concept starts with is a wrong argument, not an empty
 	// answer (D779): refused before the miss log, which would record a gap the
@@ -342,6 +383,9 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 			notes = append(notes, "some terms matched only partially")
 			break
 		}
+	}
+	if params.WithHash && len(hits) > searchHashMaxHits {
+		notes = append(notes, fmt.Sprintf("with_hash covers the first %d hits: the others carry no content_hash; read them with concept_read or search again with a narrower query", searchHashMaxHits))
 	}
 	if len(hits) == 0 && queryTooShort(params.Query) {
 		notes = append(notes, "no term of the query has 3 characters: the index matches terms of at least 3 characters, so a shorter query may find nothing; use a longer term")
@@ -474,9 +518,32 @@ func searchKB(ctx requestContext, st *kbSearchState, pass *searchPass, query str
 		f := k.ConceptFacets(okf.ConceptID(hits[i].ID))
 		hits[i].Archived = f.Status == kb.StatusArchived
 		hits[i].Bytes = f.Bytes
+		hits[i].Type = capFacet(f.Type)
+		hits[i].Status = capFacet(f.Status)
 		sections.annotate(&hits[i], f.Type)
 	}
 	return kbSearchResult{Hits: hits, Mode: mode, ExpandedTo: expandedTo}, nil
+}
+
+// fillContentHashes sets each hit's ContentHash to the hash concept_read gives
+// for the page (the same ReadConcept, so it is the page's if_match). It reads
+// the file, never the graph cache or the SQLite index, whose hashes can lag a
+// write. A page that vanished since the ranking leaves its hit without the
+// field. The hits are the ones the answer returns, already readable by the
+// caller. The caller bounds them (searchHashMaxHits).
+func fillContentHashes(ctx requestContext, k *kb.KB, hits []searchHit) error {
+	for i := range hits {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if onContentHashRead != nil {
+			onContentHashRead(hits[i].ID)
+		}
+		if c, err := k.ReadConcept(okf.ConceptID(hits[i].ID)); err == nil {
+			hits[i].ContentHash = c.ContentHash
+		}
+	}
+	return nil
 }
 
 // queryTooShort reports whether no term of query reaches the index's

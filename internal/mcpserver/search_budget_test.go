@@ -14,7 +14,15 @@ import (
 // is the measured average plus a margin, and moves only when the default does,
 // in a decision that says why. What the test still catches is the answer
 // growing by itself (a longer snippet, a new field on every hit).
+//
+// The single-KB fixture averages 4780 since D-new-search-hit-fields (every hit
+// carries type and status): it holds this 5000.
 const searchBudgetBytes = 5000
+
+// searchMergedBudgetBytes is the budget of the lineage, subtree and wide
+// answers, which add the `kb` of each hit: 5067, 5093 and 5086 on average on
+// the session-search base, so 5200 is the largest plus about 2%.
+const searchMergedBudgetBytes = 5200
 
 // searchBudgetKB generates about 40 concepts with realistic titles, ~200-char
 // snippets and links, so that a default query matches more pages than the
@@ -38,6 +46,7 @@ func searchBudgetKB() map[string]string {
 	return files
 }
 
+// AC-search-hit-fields-7
 func TestSearchDefaultAnswerBudget(t *testing.T) {
 	t.Parallel()
 	s, _ := graphToolKBWithKB(t, searchBudgetKB())

@@ -22,6 +22,7 @@
       "kb": "kb-c",
       "score": 0.05972531564093516,
       "snippet": "quokka wombat notes",
+      "type": "Note",
       "bytes": 39
     },
     {
@@ -29,6 +30,7 @@
       "kb": "kb-b",
       "score": 0.046209812037329684,
       "snippet": "quokka wombat beta",
+      "type": "Note",
       "bytes": 38
     },
     {
@@ -36,6 +38,7 @@
       "kb": "kb-c",
       "score": 0.023104906018664842,
       "snippet": "quokka only here",
+      "type": "Note",
       "partial": true,
       "bytes": 36
     }

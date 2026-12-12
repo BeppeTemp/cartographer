@@ -23,6 +23,7 @@ func TestAPIRoutes_StableRoutesAreTyped(t *testing.T) {
 
 // The live body of each stable route decodes into its declared type with no
 // unknown field: a key the handler writes and the type lacks fails here.
+// AC-search-hit-fields-6 (the search route body decodes into apiSearchResult with type and status; openapi.json and the stable-fields golden pin the schema)
 func TestAPIRoutes_BodiesDecodeIntoTheirResponseType(t *testing.T) {
 	t.Parallel()
 	h := newAPIHandler(t, auth.NewTokenStore(nil), false, true)

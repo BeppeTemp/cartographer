@@ -480,8 +480,8 @@ func TestSearchWideAnswerBudget(t *testing.T) {
 		}
 		total += len(text)
 	}
-	if avg := total / len(queries); avg > searchBudgetBytes {
-		t.Errorf("a default wide answer of 3 KBs averages %d bytes, budget %d", avg, searchBudgetBytes)
+	if avg := total / len(queries); avg > searchMergedBudgetBytes {
+		t.Errorf("a default wide answer of 3 KBs averages %d bytes, budget %d", avg, searchMergedBudgetBytes)
 	}
 }
 

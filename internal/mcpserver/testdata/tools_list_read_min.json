@@ -11,7 +11,7 @@
         "idempotentHint": false,
         "readOnlyHint": true
       },
-      "description": "Keyword search over concepts; returns IDs, best first (all terms preferred, then OR fallback). read: \"whole\" = read it whole. Glossary aliases match (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true adds the KBs this one depends on; subtree: true those it groups; wide: true searches every KB of this connection you can read.",
+      "description": "Keyword search over concepts; returns IDs, best first (all terms preferred, then OR fallback). read: \"whole\" = read it whole. Glossary aliases match (expanded_to). scope is a map name or id prefix, never a KB name. lineage: true adds the KBs this one depends on; subtree: true those it groups; wide: true searches every KB of this connection you can read. with_hash: true adds each hit's content_hash.",
       "inputSchema": {
         "properties": {
           "include_archived": {
@@ -39,6 +39,9 @@
             "type": "boolean"
           },
           "wide": {
+            "type": "boolean"
+          },
+          "with_hash": {
             "type": "boolean"
           }
         },

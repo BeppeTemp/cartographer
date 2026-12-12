@@ -24,6 +24,7 @@
       "kb": "kb-a",
       "score": 0.046209812037329684,
       "snippet": "quokka wombat kba",
+      "type": "Note",
       "bytes": 37
     },
     {
@@ -31,6 +32,7 @@
       "kb": "kb-b",
       "score": 0.046209812037329684,
       "snippet": "quokka wombat kbb",
+      "type": "Note",
       "bytes": 37
     },
     {
@@ -38,6 +40,7 @@
       "kb": "kb-c",
       "score": 0.046209812037329684,
       "snippet": "quokka wombat kbc",
+      "type": "Note",
       "bytes": 37
     },
     {
@@ -45,6 +48,7 @@
       "kb": "kb-d",
       "score": 0.046209812037329684,
       "snippet": "quokka wombat kbd",
+      "type": "Note",
       "bytes": 37
     },
     {
@@ -52,6 +56,7 @@
       "kb": "kb-e",
       "score": 0.046209812037329684,
       "snippet": "quokka wombat kbe",
+      "type": "Note",
       "bytes": 37
     },
     {
@@ -59,6 +64,7 @@
       "kb": "kb-f",
       "score": 0.046209812037329684,
       "snippet": "quokka wombat kbf",
+      "type": "Note",
       "bytes": 37
     }
   ]
