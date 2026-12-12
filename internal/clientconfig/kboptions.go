@@ -214,6 +214,71 @@ func (c *Config) DeclaredTransversalKBs(provider string) []string {
 	return flagged
 }
 
+// withoutExcluded is names minus the entries of exclude, order kept. A nil
+// exclude returns names unchanged.
+func withoutExcluded(names, exclude []string) []string {
+	if len(exclude) == 0 {
+		return names
+	}
+	var out []string
+	for _, n := range names {
+		if !containsString(exclude, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// TransversalKBsFor is TransversalKBs minus the binding's Exclude: the KBs the
+// folder of w gets. A trade KB is in it too (DeclaredTransversalKBs counts it).
+// A nil w, and a derived binding (its Exclude is empty), change nothing.
+func (c *Config) TransversalKBsFor(provider string, w *WorkspaceBinding) []string {
+	if w == nil {
+		return c.TransversalKBs(provider)
+	}
+	return withoutExcluded(c.TransversalKBs(provider), w.Exclude)
+}
+
+// TradeKBsFor is TradeKBs minus the binding's Exclude (see TransversalKBsFor).
+func (c *Config) TradeKBsFor(provider string, w *WorkspaceBinding) []string {
+	if w == nil {
+		return c.TradeKBs(provider)
+	}
+	return withoutExcluded(c.TradeKBs(provider), w.Exclude)
+}
+
+// DeclaredTradeKBsFor is DeclaredTradeKBs minus the binding's Exclude, so a held
+// trade KB the folder excludes keeps no file of the folder either.
+func (c *Config) DeclaredTradeKBsFor(provider string, w *WorkspaceBinding) []string {
+	if w == nil {
+		return c.DeclaredTradeKBs(provider)
+	}
+	return withoutExcluded(c.DeclaredTradeKBs(provider), w.Exclude)
+}
+
+// ExcludeMatches reports, for each entry of w.Exclude, whether it matches
+// something this binding could receive: a KB of the stored closure of its own
+// KBs (before Exclude is applied), a declared trade KB or a declared
+// transversal KB. An entry that matches nothing is the person's typo or a
+// leftover, and sync says so. The result is parallel to w.Exclude.
+func (c *Config) ExcludeMatches(provider string, w WorkspaceBinding) []bool {
+	out := make([]bool, len(w.Exclude))
+	for i, x := range w.Exclude {
+		switch {
+		case containsString(c.DeclaredTradeKBs(provider), x), containsString(c.DeclaredTransversalKBs(provider), x):
+			out[i] = true
+		default:
+			for _, own := range w.OwnKBs() {
+				if containsString(c.Lineage(own).Closure, x) {
+					out[i] = true
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
 // HeldTransversalKBs are the transversal KBs of provider that this run holds
 // (HeldKBs): the ones whose region and lock entries sync carries forward.
 func (c *Config) HeldTransversalKBs(provider string) []string {

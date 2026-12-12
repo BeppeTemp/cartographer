@@ -590,3 +590,63 @@ func TestTradeReadScope(t *testing.T) {
 		t.Fatalf("trade with transversal on one KB is a load error: %v", err)
 	}
 }
+
+// bindExcluding binds dir to kbs with an exclude list.
+func bindExcluding(t *testing.T, cfg *clientconfig.Config, dir string, kbs, exclude []string) {
+	t.Helper()
+	if err := cfg.BindWorkspaceWith("claude", dir, kbs, clientconfig.BindOptions{Exclude: exclude}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// AC-kb-reach-1: a binding's exclude keeps a trade KB out of its folder's
+// kbs= and readonly=; a sibling folder without the exclude still has it.
+func TestResolveExcludeWithholdsTradeKB(t *testing.T) {
+	root := mkdir(t, t.TempDir())
+	a, b := mkdir(t, root, "a"), mkdir(t, root, "b")
+	cfg := transversalConfig(t)
+	cfg.SetKBTransversal("kb-a", false)
+	if err := cfg.SetKBTrade("kb-a", true); err != nil {
+		t.Fatal(err)
+	}
+	bindExcluding(t, cfg, a, []string{"kb-b"}, []string{"kb-a"})
+	bind(t, cfg, b, "kb-b")
+	if s := Resolve(cfg, "claude", a); s.Query() != "kbs=kb-b" || s.Transversal != nil || s.ReadOnlyKBs != nil {
+		t.Errorf("excluding folder: scope = %+v query %q", s, s.Query())
+	}
+	if got := Resolve(cfg, "claude", b).Query(); got != "kbs=kb-a,kb-b&readonly=kb-a" {
+		t.Errorf("sibling folder: query = %q", got)
+	}
+}
+
+// AC-kb-reach-2: an excluded transversal KB is not in Scope.Transversal and is
+// not named by Describe.
+func TestResolveExcludeWithholdsTransversalKB(t *testing.T) {
+	root := mkdir(t, t.TempDir())
+	cfg := transversalConfig(t)
+	bindExcluding(t, cfg, root, []string{"kb-b"}, []string{"kb-a"})
+	s := Resolve(cfg, "claude", root)
+	if len(s.Transversal) != 0 || strings.Contains(s.Describe(), "kb-a") || strings.Contains(s.Query(), "kb-a") {
+		t.Errorf("scope = %+v describe %q", s, s.Describe())
+	}
+}
+
+// AC-kb-reach-5: in a roots session a trade KB excluded by one binding only
+// stays in the set; excluded by every binding it is out.
+func TestResolveRootsExcludeUnion(t *testing.T) {
+	root := mkdir(t, t.TempDir())
+	a, b := mkdir(t, root, "a"), mkdir(t, root, "b")
+	cfg := transversalConfig(t)
+	cfg.KnownKBs = []string{"kb-a", "kb-b", "kb-c"}
+	bindExcluding(t, cfg, a, []string{"kb-b"}, []string{"kb-a"})
+	bind(t, cfg, b, "kb-c")
+	s, ok := ResolveRoots(cfg, "claude", []string{fileURI(a), fileURI(b)})
+	if !ok || !reflect.DeepEqual(s.Transversal, []string{"kb-a"}) {
+		t.Fatalf("one binding excludes: roots = %+v ok=%v", s, ok)
+	}
+	bindExcluding(t, cfg, b, []string{"kb-c"}, []string{"kb-a"})
+	s, ok = ResolveRoots(cfg, "claude", []string{fileURI(a), fileURI(b)})
+	if !ok || len(s.Transversal) != 0 || !reflect.DeepEqual(s.KBs, []string{"kb-b", "kb-c"}) {
+		t.Errorf("every binding excludes: roots = %+v ok=%v", s, ok)
+	}
+}

@@ -81,8 +81,6 @@ func TestWorkspaceBindLineageUsageErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"no-lineage with exclude", []string{"--kb", "client-kb", "--no-lineage", "--exclude", "core-kb"}, "redundant"},
-		{"exclude with no-kb", []string{"--no-kb", "--exclude", "core-kb"}, "--no-kb"},
 		{"no-lineage with no-kb", []string{"--no-kb", "--no-lineage"}, "--no-kb"},
 		{"kb and exclude", []string{"--kb", "client-kb,core-kb", "--exclude", "core-kb"}, "both --kb and --exclude"},
 		{"exclude without value", []string{"--kb", "client-kb", "--exclude"}, "--exclude needs a value"},
@@ -93,6 +91,30 @@ func TestWorkspaceBindLineageUsageErrors(t *testing.T) {
 		if code != 2 || !strings.Contains(errOut, c.want) {
 			t.Errorf("%s: code=%d err=%q, want 2 and %q", c.name, code, errOut, c.want)
 		}
+	}
+}
+
+// AC-kb-reach-4: an exclude is meaningful with --no-lineage and with --no-kb
+// (it withholds a trade KB from the folder), while a KB in both --kb and
+// --exclude stays a usage error.
+func TestWorkspaceBindExcludeWithNoLineageAndNoKB(t *testing.T) {
+	_, ws := lineageHome(t)
+	for _, args := range [][]string{
+		{"--kb", "client-kb", "--no-lineage", "--exclude", "core-kb"},
+		{"--no-kb", "--exclude", "core-kb"},
+	} {
+		var code int
+		errOut := withStderr(t, func() { code = cmdWorkspaceBind(append([]string{"codex", ws}, args...)) })
+		if code != 0 {
+			t.Errorf("%v: code=%d err=%q, want 0", args, code, errOut)
+		}
+	}
+	var code int
+	errOut := withStderr(t, func() {
+		code = cmdWorkspaceBind([]string{"codex", ws, "--kb", "client-kb", "--exclude", "client-kb"})
+	})
+	if code != 2 || !strings.Contains(errOut, "both --kb and --exclude") {
+		t.Errorf("code=%d err=%q, want 2 and the both-flags error", code, errOut)
 	}
 }
 
