@@ -58,7 +58,7 @@ func TestTwoKBMove_ConceptTransferTargetIgnoreRuleLosesNoFile(t *testing.T) {
 	t.Parallel()
 	f := newTransferFixture(t)
 	xferWrite(t, f.a, "notes/dossier/index.md", "---\ntype: Note\ntitle: Dossier\n---\n![d](diagram.png)\n")
-	if err := os.WriteFile(filepath.Join(f.a.DataRoot(), "notes", "dossier", "diagram.png"), []byte{0, 1, 2, 0xff}, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(f.a.DataRoot(), "notes", "dossier", "diagram.png"), []byte("\x89PNG\r\n\x1a\n\x00\xff"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	xferCommit(t, f.a)
@@ -159,7 +159,7 @@ func TestTwoKBMove_TargetCommitFailureRemovesIgnoredCopies(t *testing.T) {
 	t.Parallel()
 	f := newTransferFixture(t)
 	xferWrite(t, f.a, "notes/dossier/index.md", "---\ntype: Note\ntitle: Dossier\n---\nd\n")
-	if err := os.WriteFile(filepath.Join(f.a.DataRoot(), "notes", "dossier", "diagram.png"), []byte{0, 1}, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(f.a.DataRoot(), "notes", "dossier", "diagram.png"), []byte("\x89PNG\r\n\x1a\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	xferCommit(t, f.a)

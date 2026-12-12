@@ -840,6 +840,15 @@ func runChecks(k *kb.KB, scope string, scopeNeighbors bool, opts Options) ([]Fin
 						}))
 						continue
 					}
+					// A mismatch is reported whether or not the file is cited, and
+					// an uncited one also reports orphan_asset. The read is bounded
+					// (CheckAssetAt); a symlink, a file past the cap or any error
+					// other than a mismatch is not this check's business.
+					if !asset.Oversized && kb.AssetHasSignature(asset.Path) {
+						if sigErr := k.CheckAssetFile(expandedID, asset.Path); errors.Is(sigErr, kb.ErrAssetSignature) {
+							findings = append(findings, newFinding("asset_signature", Finding{Path: assetPath, Message: sigErr.Error()}))
+						}
+					}
 					if referenced[assetPath] {
 						continue
 					}

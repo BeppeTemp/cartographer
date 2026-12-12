@@ -465,6 +465,17 @@ func planTransfer(view *callerView, src, dst *kb.KB, p transferParams) (*transfe
 			// carried, never a reason to refuse; the source directory is removed
 			// whole, so it goes with it (#1377, as artifact_move).
 			files = slices.DeleteFunc(files, func(f transferFile) bool { return kb.IsJunkPath(f.rel) })
+			// Assets travel verbatim, so the signature check of asset_write runs
+			// here too: every writer of asset bytes must call it (D2790).
+			// Not in collectTransferFilesBounded, which artifact_move shares.
+			for _, f := range files {
+				if strings.EqualFold(filepath.Ext(f.rel), ".md") || !kb.AssetHasSignature(f.rel) {
+					continue
+				}
+				if cerr := kb.CheckAssetAt(filepath.Join(srcLoc.Dir, filepath.FromSlash(f.rel)), f.rel); cerr != nil {
+					return nil, errRes(errorResult(fmt.Sprintf("concept_transfer: %q: %v", m.SourceID, cerr)))
+				}
+			}
 			if err := execFromIndex(src, srcLoc.Dir, files); err != nil {
 				return nil, errRes(errorResult(fmt.Sprintf("concept_transfer: %q: read the tracked file modes: %s", m.SourceID, relPathErr(err, src.Root))))
 			}

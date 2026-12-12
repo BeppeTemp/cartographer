@@ -155,7 +155,7 @@ func TestConceptTransfer_ExpandedConceptWithAssets(t *testing.T) {
 	f := newTransferFixture(t)
 	xferWrite(t, f.a, "notes/dossier/index.md", "---\ntype: Note\ntitle: Dossier\n---\n![d](diagram.png) and [sat](part.md) and [data](data.sops.yaml)\n")
 	xferWrite(t, f.a, "notes/dossier/part.md", "---\ntype: Note\ntitle: Part\n---\nsatellite\n")
-	bin := []byte{0, 1, 2, 0xff, 0xfe, 0, 'x', '\n'}
+	bin := []byte("\x89PNG\r\n\x1a\n\x00\x01\x02\xff\xfe\x00x\n")
 	if err := os.WriteFile(filepath.Join(f.a.DataRoot(), "notes", "dossier", "diagram.png"), bin, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +437,7 @@ func TestConceptTransfer_LinksBetweenMovedPagesAndToMovedAssets(t *testing.T) {
 	xferWrite(t, f.a, "notes/a.md", "---\ntype: Note\ntitle: A\n---\nsee [[notes/b]]\n")
 	xferWrite(t, f.a, "notes/b.md", "---\ntype: Note\ntitle: B\n---\nb\n")
 	xferWrite(t, f.a, "notes/dossier/index.md", "---\ntype: Note\ntitle: D\n---\n![d](diagram.png)\n")
-	xferWrite(t, f.a, "notes/dossier/diagram.png", "png")
+	xferWrite(t, f.a, "notes/dossier/diagram.png", "\x89PNG\r\n\x1a\n")
 	xferWrite(t, f.a, "notes/stays.md", "---\ntype: Note\ntitle: Stays\n---\n![d](dossier/diagram.png)\n")
 	xferCommit(t, f.a)
 

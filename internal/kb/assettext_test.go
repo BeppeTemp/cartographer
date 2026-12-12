@@ -22,9 +22,9 @@ func TestIndexableAssetText_Rules(t *testing.T) {
 	}
 	write("b/inventory.csv", []byte("host,mac\ngw1,aa:bb\n"))
 	write("a/notes.txt", []byte("first note"))
-	write("scan.png", []byte("pngdata"))           // extension not indexable
-	write("blob.json", []byte("{\"x\":\"\xff\"}")) // not UTF-8
-	write("nul.log", []byte("a\x00b"))             // NUL byte
+	write("scan.png", []byte("\x89PNG\r\n\x1a\npngdata")) // extension not indexable
+	write("blob.json", []byte("{\"x\":\"\xff\"}"))        // not UTF-8
+	write("nul.log", []byte("a\x00b"))                    // NUL byte
 	write("big.txt", []byte(strings.Repeat("a", AssetIndexMaxBytes)+"TAILMARKER"))
 
 	text, sig, err := k.IndexableAssetText("map/owner")
