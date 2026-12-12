@@ -255,9 +255,10 @@ func TestFixableChecksCoverEveryEmittedFix(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	seedDriftFixes(t, k)                             // D357
-	driftWrite(t, k, "legacy/_map.md", legacyMap)    // D907: a pre-D907 descriptor
-	writeKBSkill(t, k, "kb-create", legacySkillText) // D958: a pre-rename bundled skill
+	seedDriftFixes(t, k)                                   // D357
+	driftWrite(t, k, "ops/escaped.md", escapedFixturePage) // escaped_newlines
+	driftWrite(t, k, "legacy/_map.md", legacyMap)          // D907: a pre-D907 descriptor
+	writeKBSkill(t, k, "kb-create", legacySkillText)       // D958: a pre-rename bundled skill
 	// #1377: a junk file git tracks (junk is excluded locally, so -f).
 	if err := os.WriteFile(filepath.Join(k.Root, ".DS_Store"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)

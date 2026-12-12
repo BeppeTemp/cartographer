@@ -385,6 +385,13 @@ func applyFixes(k *kb.KB, id okf.ConceptID, fm *okf.Frontmatter, body *string, f
 				continue
 			}
 			*body = nb
+		case lint.FixUnescapeNewlines:
+			nb, ok := lint.UnescapeNewlines(*body)
+			if !ok {
+				changed-- // already unescaped: idempotent
+				continue
+			}
+			*body = nb
 		case lint.FixUnlinkRepeat:
 			nb, ok := lint.UnlinkRepeats(*body, fx.Field)
 			if !ok {
@@ -1480,7 +1487,9 @@ func parseRepairChecks(raw json.RawMessage) (checks []string, multi bool, err er
 		case c == "*":
 			multi = true
 			for _, f := range lint.FixableChecks {
-				want[f] = true
+				if !lint.ExplicitRepairOnly(f) {
+					want[f] = true
+				}
 			}
 		case fixable[c]:
 			want[c] = true
@@ -1490,7 +1499,7 @@ func parseRepairChecks(raw json.RawMessage) (checks []string, multi bool, err er
 	}
 	if len(unknown) > 0 {
 		return nil, false, fmt.Errorf("kb_repair: check %s emits no mechanical fix (unknown, or judgement-only: see its findings with the lint tool); checks that emit fixes: %s",
-			strings.Join(unknown, ", "), strings.Join(lint.FixableChecks, ", "))
+			strings.Join(unknown, ", "), fixableCheckList())
 	}
 	for _, c := range lint.AutoRepairOrder {
 		if want[c] {
@@ -1504,6 +1513,19 @@ func parseRepairChecks(raw json.RawMessage) (checks []string, multi bool, err er
 		}
 	}
 	return checks, multi, nil
+}
+
+// fixableCheckList names the checks kb_repair accepts; one that "*" leaves out
+// is marked "only when named".
+func fixableCheckList() string {
+	names := make([]string, 0, len(lint.FixableChecks))
+	for _, c := range lint.FixableChecks {
+		if lint.ExplicitRepairOnly(c) {
+			c += " (only when named)"
+		}
+		names = append(names, c)
+	}
+	return strings.Join(names, ", ")
 }
 
 // repairMany runs several checks in the server's order, planning each against
@@ -1647,7 +1669,7 @@ func toolKBRepair(k *kb.KB) Tool {
 		Name: "kb_repair",
 		// The fixable checks are not listed here: a finding carries its fix,
 		// and an unknown check is refused naming them (D301 budget).
-		Description: "Applies the mechanical fix a lint finding carries for one check, a list or * (all), " +
+		Description: "Applies the mechanical fix a lint finding carries for one check, a list or * (all but escaped_newlines, named only), " +
 			"in one commit. dry_run defaults to true. " +
 			"Changed concepts are skipped. Judgement fixes: kb_review. " +
 			"check \"auto\" (dry_run false, no scope or limit) runs the server's background repair now.",

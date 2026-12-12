@@ -54,6 +54,11 @@ const (
 	// (repeated_link, D357). In every paragraph, the occurrences after the first
 	// become their label text.
 	FixUnlinkRepeat = "unlink_repeat"
+	// FixUnescapeNewlines: Field = "body" (escaped_newlines). The literal \n and
+	// \r\n outside code become real line breaks, and \" becomes ". To is always
+	// empty in lint output (a finding never carries a copy of the body): the
+	// corrected text is computed by UnescapeNewlines.
+	FixUnescapeNewlines = "unescape_newlines"
 	// FixScaffoldMap: Field = a data/ folder with concepts and no _map.md, To =
 	// the title to give it (unmapped_folder, D357). The repair writes the
 	// descriptor map_create would, with no contract.
@@ -112,6 +117,13 @@ func (f *Fix) Removes() bool {
 // kb_repair accepts (D290). A check that gains a Fix is added here: the list
 // is the repair tool's contract, and a test pins it to what the checks emit.
 var FixableChecks = checkNames(func(s CheckSpec) bool { return len(s.FixKinds) > 0 })
+
+// ExplicitRepairOnly reports whether the check's fix is applied only by a
+// kb_repair that names it (kb_repair "*" leaves it out).
+func ExplicitRepairOnly(name string) bool {
+	s, ok := Spec(name)
+	return ok && s.ExplicitRepairOnly
+}
 
 // StandardFieldSynonyms maps each standard frontmatter field to the synonyms
 // KBs are known to use for it (nonstandard_field). Keys are matched
@@ -319,6 +331,8 @@ func frontmatterFindings(in conceptInput) []Finding {
 
 	// --- repeated_link (D357) ---
 	out = append(out, repeatedLinkFindings(in.RelPath, in.Body)...)
+	// --- escaped_newlines ---
+	out = append(out, escapedNewlineFindings(in.RelPath, in.Body)...)
 
 	// --- missing_required_field / invalid_field_value / forbidden_field ---
 	if in.Contract != nil {

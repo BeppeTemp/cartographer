@@ -164,8 +164,15 @@ func TestKBRepairMultiOrderIsTheServers(t *testing.T) {
 		t.Fatalf("order = %v, want %v", got, want)
 	}
 	star2, _, _ := parseRepairChecks(json.RawMessage(`"*"`))
-	if len(star2) != len(lint.FixableChecks) {
-		t.Fatalf("\"*\" expands to %d checks, want %d", len(star2), len(lint.FixableChecks))
+	// "*" is every fixable check but the explicit-only ones (escaped_newlines).
+	wantStar := 0
+	for _, c := range lint.FixableChecks {
+		if !lint.ExplicitRepairOnly(c) {
+			wantStar++
+		}
+	}
+	if len(star2) != wantStar {
+		t.Fatalf("\"*\" expands to %d checks, want %d", len(star2), wantStar)
 	}
 }
 
