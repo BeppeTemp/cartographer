@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/config"
@@ -51,4 +52,41 @@ func checkUnknownKeys(dir string) []doctorFinding {
 		}
 	}
 	return out
+}
+
+// checkClientTokenSecrets warns of the kind: client tokens of the installed
+// service's config file whose rules leave secret authority or secret-file
+// visibility implicit: 0.34 makes secrets: none their default
+// (config.ImplicitSecretClients). The file is read leniently
+// (config.AuthTokensFromYAML: no ${NAME} expansion, no validation), so a
+// machine without the token variables still sees the finding, and a role a
+// plugin supplies (from:) is not expanded here. A file that is absent or does
+// not decode is another check's finding; a remote server's tokens are not
+// visible. A token is named by its id or "#<index>", never by a value.
+func checkClientTokenSecrets() []doctorFinding {
+	path := serverConfigPathFn()
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	a, err := config.AuthTokensFromYAML(data)
+	if err != nil {
+		return nil
+	}
+	names := config.ImplicitSecretClients(a)
+	if len(names) == 0 {
+		return nil
+	}
+	quoted := make([]string, len(names))
+	for i, n := range names {
+		quoted[i] = escapeControl(fmt.Sprintf("%q", n))
+	}
+	return []doctorFinding{{
+		Check: "client-token-secrets", Severity: doctorWarning, Path: path,
+		Message: fmt.Sprintf("client token(s) %s leave secret authority or secret-file visibility implicit: 0.34 makes secrets: none the default for kind: client, so they would lose both", strings.Join(quoted, ", ")),
+		Fix:     "add secrets: allow to the role rules that need them to keep today's behaviour (write it only once every replica runs 0.33, and remove it before a rollback to 0.32); write an id on a token that has none",
+	}}
 }

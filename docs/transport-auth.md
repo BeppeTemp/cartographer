@@ -514,6 +514,24 @@ Surveyor's tool allowlist stays its own (D1257). A read-only token, such as a
 dashboard, is a `client` token with `r` scopes: read-only is the scope's
 decision, not the kind's.
 
+**Deprecated, removed in 0.34: the implicit secret authority and visibility of a
+`client` token.** A `client` token whose rules leave secrets unsaid (no
+`secrets:` key on an unselected rule, legacy `scopes` included, read-only
+rules too) keeps in 0.33 both what an `rw` rule gives (`secret_resolve`,
+`secret_set`, `service_get` with `resolve_secrets`, the concept fields that
+point at a secret) and what any rule gives (the KB's secret files in the Atlas).
+In 0.34 `secrets: none` becomes the default for a `client` token, read-only ones
+included, because `none` also hides those files. Write `secrets: allow` on the
+rules that need to keep them (the role value, `deployment.md` §Fine-grained
+roles): it compiles to exactly today's permission. Until then the server logs
+one line at start, and again whenever a reload changes the set, naming the
+tokens by `id` (or `#<index>` when a token has none: give it an `id`), and
+`cartographer doctor` reports a `client-token-secrets` warning for the local
+server's config file. Nothing changes what a token may do in this release.
+`human` tokens are not affected. The rollback rule: a server before 0.33 refuses
+`secrets: allow` at start, so write it only once every replica runs 0.33 and
+remove it before going back to 0.32.
+
 ### A token bound to a plugin
 
 A token may carry `plugin: <name>`, the name of a plugin pinned and enabled in
