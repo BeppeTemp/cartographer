@@ -230,6 +230,8 @@ func setsCheck(cl *ast.CompositeLit) bool {
 // whole-KB run give the same page-level findings for the same page. For every
 // concept of a KB that trips most of them, CheckConcept equals the OnWrite
 // LevelConcept subset of Run's findings for that path.
+// AC-pii-net-5: the fixture holds a page with personal data, so Run and
+// CheckConcept must report the same personal_data findings for it.
 func TestCheckConceptAgreesWithRun(t *testing.T) {
 	t.Parallel()
 	k := tempKB(t)
@@ -247,6 +249,7 @@ func TestCheckConceptAgreesWithRun(t *testing.T) {
 		"ops/stringy":   "---\ntype: Note\ntitle: L\nowner: me\ntags: \"[a, b]\"\n---\n# L\n",
 		"ops/malformed": "---\ntype: Note\ntitle: M\nowner: me\nrelated: x\n  - y\n---\n# M\n",
 		"ops/mangled":   "---\ntype: Note\ntitle: P\nowner: me\n---\n# P\n\nPath {{repo:}} and {{path:x\n",
+		"ops/personal":  "---\ntype: Note\ntitle: Pd\nowner: me\ncontact: jane.doe@acme-sample.it\n---\n# Pd\n\nMail jane.doe@acme-sample.it, account IT60X0542811101000000123456.\n",
 		"ops/openmark":  "---\ntype: Note\ntitle: O\nowner: me\n---\n# O\n\n- [ ] one\n- [ ] two\n",
 		"ops/big":       "---\ntype: Note\ntitle: Big\nowner: me\n---\n# Big\n\n" + strings.Repeat("padding line\n", 6000),
 		"plain/imp":     "---\ntype: Note\ntitle: Imp\nstatus: imported\nsecrets_source: [x]\n---\n# Imp\n",
@@ -281,7 +284,7 @@ func TestCheckConceptAgreesWithRun(t *testing.T) {
 		}
 	}
 	// The fixture must exercise the shared evaluator, not agree on nothing.
-	for _, check := range []string{"missing_title", "title_h1_mismatch", "invalid_field_value", "missing_required_field", "forbidden_field", "nonstandard_field", "tool_param_field", "stale_claim", "machine_path", "stringified_list", "malformed_frontmatter"} {
+	for _, check := range []string{"missing_title", "title_h1_mismatch", "invalid_field_value", "missing_required_field", "forbidden_field", "nonstandard_field", "tool_param_field", "stale_claim", "machine_path", "stringified_list", "malformed_frontmatter", "personal_data"} {
 		if !seen[check] {
 			t.Errorf("fixture never produced %s on the write path", check)
 		}

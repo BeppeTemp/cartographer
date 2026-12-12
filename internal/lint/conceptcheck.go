@@ -57,6 +57,9 @@ func conceptFindings(c conceptCtx) []Finding {
 	if c.wants("potential_secret") {
 		out = append(out, secretFindings(in)...)
 	}
+	if c.wants("personal_data") {
+		out = append(out, personalDataFindings(in)...)
+	}
 	if c.wants("legacy_path") {
 		out = append(out, legacyPathFindings(in.Body, in.RelPath, c.LegacyPaths)...)
 	}
