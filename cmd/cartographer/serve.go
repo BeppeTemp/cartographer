@@ -830,6 +830,9 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		proxy := proxyConfigFrom(authCfg.ProxyIdentity, authCfg.Roles)
 		store = auth.NewScopedTokenStore(scoped).SetProxy(proxy).RequireAuth()
 		store.SetRateLimit(rateLimitFrom(authCfg.RateLimit))
+		if auditLog != nil {
+			store.OnLockout(func(ev auth.LockoutEvent) { mcpserver.AuditAuthLockout(auditLog, ev) })
+		}
 		logExpiredTokens(scoped, time.Now())
 		logExpiringTokens(scoped, time.Now())
 		secretsWarn := newSecretsWarner()

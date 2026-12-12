@@ -1086,3 +1086,37 @@ func TestHealth_AuthenticatedRequestOutlivesTheProbeTimeout(t *testing.T) {
 		t.Fatal("the anonymous probe waited past its timeout")
 	}
 }
+
+// AC-auth-hardening-25: a 429 on each of the three request paths states the
+// Retry-After delay, is not an unauthorized error and carries no token value.
+func TestCall_TooManyRequests_NamesTheDelayAndIsNotUnauthorized(t *testing.T) {
+	const secret = "tok-canary-0123456789"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "30")
+		http.Error(w, "too many failed attempts; bearer "+secret, http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	c := client.New(srv.URL, secret)
+	calls := map[string]func() error{
+		"mcp call": func() error { _, err := c.Call("ok_tool", map[string]any{}); return err },
+		"health":   func() error { _, err := c.Health(time.Second); return err },
+		"api call": func() error { _, err := c.Heartbeat(map[string]any{"protocol": 1}, time.Second); return err },
+	}
+	for name, call := range calls {
+		err := call()
+		var re *client.RemoteError
+		if !errors.As(err, &re) {
+			t.Fatalf("%s: err = %v, want a *client.RemoteError", name, err)
+		}
+		if re.State != client.RemoteUnavailable || re.Code != client.CodeHTTPFailed || re.HTTPStatus != http.StatusTooManyRequests {
+			t.Errorf("%s: State/Code/HTTPStatus = %q/%q/%d", name, re.State, re.Code, re.HTTPStatus)
+		}
+		if errors.Is(err, client.ErrUnauthorized) {
+			t.Errorf("%s: a 429 reads as unauthorized", name)
+		}
+		if msg := err.Error(); !strings.Contains(msg, "retry in 30s") || strings.Contains(msg, secret) {
+			t.Errorf("%s: error text %q must name the delay and no token", name, msg)
+		}
+	}
+}

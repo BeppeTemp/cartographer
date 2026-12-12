@@ -54,6 +54,11 @@ const (
 	OutcomeInterrupted = "interrupted"
 )
 
+// ToolAuthLockout is the Tool of the pair written when the failed-authentication
+// brake locks a peer address: it is not a tool, there is no caller to name, and
+// the pair is told apart from a call by it.
+const ToolAuthLockout = "auth_lockout"
+
 // Entry is both the legacy (pre-D119) schema and the versioned D119 audit
 // event. Args and AgentID are legacy-only: new server code must use
 // AppendEvent, never the deprecated Append.
