@@ -334,7 +334,7 @@ func TestStatus_NamesAnAgentWithUnparsableFrontmatterAsHeld(t *testing.T) {
 	if strings.Contains(out, "not in the catalogue") {
 		t.Errorf("status lists the held agent as left out of the catalogue:\n%s", out)
 	}
-	for _, want := range []string{"agent/bad", "trust=needs_approval", "held for approval: its frontmatter is not valid YAML (", "mapping values are not allowed"} {
+	for _, want := range []string{"agent/bad", "pending approval agent/bad", "its frontmatter is not valid YAML (", "mapping values are not allowed"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}

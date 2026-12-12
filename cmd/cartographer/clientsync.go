@@ -1851,7 +1851,7 @@ func printUnknownRoots(w io.Writer, label string, roots []string) {
 // descriptors a client does not receive must pass them, and one that has none
 // says nil, so they cannot be dropped by omission.
 func printApplySummary(wr io.Writer, dir string, results map[string]provisioning.AppliedResult, dryRun bool, notReceived map[string][]mcpNotReceived) {
-	needsMCPApproval := false
+	pending := pendingApprovalsApplied(results)
 	// "wrote" / "would write", chosen once so every line of the pass agrees.
 	verb := func(done, planned string) string {
 		if dryRun {
@@ -1942,38 +1942,6 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 		for _, d := range r.Divergent {
 			fmt.Fprintf(wr, "[%s] diverged locally (%s): %s/%s at %s — `cartographer sync` restores it\n", p, escapeControl(d.Reason), escapeControl(d.Kind), escapeControl(d.Name), escapeControl(d.Path))
 		}
-		for _, na := range r.NeedsApproval {
-			// An MCP descriptor, a hook and an executable file wait for an approval
-			// (D906, D1141): the rest of what a KB ships is installed.
-			needsMCPApproval = true
-			fmt.Fprintf(wr, "[%s] needs_approval: %s/%s [%s]\n", p, escapeControl(na.Kind), escapeControl(na.Name), escapeControl(na.Source))
-			// An agent held for what it declares (a providers: block) says why,
-			// as status does, and the command that releases it (#2706).
-			if reason := heldAgentReason(na); reason != "" {
-				fmt.Fprintf(wr, "[%s]   held for approval: %s\n", p, escapeControl(reason))
-				cmd := approveHint(na.Kind, na.Name, strings.TrimPrefix(na.Source, "kb:"))
-				if cmd == "" {
-					cmd = noApproveCommand
-				}
-				fmt.Fprintf(wr, "[%s]   review and approve: %s\n", p, cmd)
-			}
-		}
-		// An approved artifact whose placeholders resolve elsewhere than they did
-		// at approval: what is installed stays, and the new approval says yes.
-		for _, h := range r.ResolutionHeld {
-			fmt.Fprintf(wr, "[%s] held: %s/%s [%s] — a placeholder it cites resolves differently from the approved one; what is installed stays as it is:\n", p, escapeControl(h.Artifact.Kind), escapeControl(h.Artifact.Name), escapeControl(h.Artifact.Source))
-			for _, c := range h.Changes {
-				fmt.Fprintf(wr, "[%s]   %s\n", p, escapeControl(c))
-			}
-			cmd := approveHint(h.Artifact.Kind, h.Artifact.Name, strings.TrimPrefix(h.Artifact.Source, "kb:"))
-			if plugin := provisioning.PluginName(h.Artifact.Source); plugin != "" {
-				cmd = pluginApproveHint(plugin)
-			}
-			if cmd == "" {
-				cmd = noApproveCommand
-			}
-			fmt.Fprintf(wr, "[%s]   review and approve: %s\n", p, cmd)
-		}
 		// A descriptor skipped for an unresolved placeholder is no unsupported
 		// kind: it says which keys, and that it waits for them.
 		for _, sk := range r.MCPSkipped {
@@ -2018,6 +1986,10 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 			fmt.Fprintf(wr, "[%s] warning: %s\n", p, escapeControl(w))
 		}
 	}
+	// An MCP descriptor, a hook and an executable file wait for an approval
+	// (D906, D1141): the rest of what a KB ships is installed. Once per
+	// artifact, naming the providers that hold it.
+	printPendingApprovalsApplied(wr, pending)
 	// One line for every placeholder no provider could resolve (D262), not
 	// one per provider and per occurrence: the same key missing for three
 	// clients is one problem with one fix.
@@ -2034,7 +2006,7 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 	for _, w := range registryWarningsAcross(results) {
 		fmt.Fprintf(wr, "warning: %s\n", escapeControl(w))
 	}
-	if needsMCPApproval {
+	if len(pending) > 0 {
 		fmt.Fprintln(wr, "Pending artifacts (MCP descriptors, hooks, executable files) require an approval: cartographer approve <kind> <name> --kb <kb>, then cartographer sync")
 	}
 }

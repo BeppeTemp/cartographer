@@ -174,6 +174,9 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 		fmt.Println(line)
 	}
 	printPendingDerivedStatus(os.Stdout, s.PendingDerived)
+	// One block for the approvals every provider waits for; the provider lists
+	// below keep a count and every other line.
+	printPendingApprovals(os.Stdout, pendingApprovals(s.Providers))
 	for _, p := range s.Providers {
 		if p.Skipped != "" {
 			fmt.Printf("[%s] skipped: %s\n", escapeControl(p.Name), escapeControl(p.Skipped))
@@ -231,11 +234,10 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 		}
 		for _, a := range p.Added {
 			trust := statusArtifactTrust(a)
-			fmt.Printf("  + %s/%s [%s] trust=%s\n", escapeControl(a.Kind), escapeControl(a.Name), escapeControl(a.Source), trust)
-			if a.HeldReason != "" {
-				fmt.Printf("    held for approval: %s\n", escapeControl(a.HeldReason))
+			if waitsForApproval(trust) {
+				continue // named once in the pending approval block above
 			}
-			printResolutionHeld(a)
+			fmt.Printf("  + %s/%s [%s] trust=%s\n", escapeControl(a.Kind), escapeControl(a.Name), escapeControl(a.Source), trust)
 			if a.Reach == "needs_network" {
 				fmt.Printf("    needs %s: unreachable now\n", escapeControl(a.Needs))
 			}
@@ -245,11 +247,10 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 		}
 		for _, a := range p.Updated {
 			trust := statusArtifactTrust(a)
-			fmt.Printf("  ~ %s/%s [%s] trust=%s\n", escapeControl(a.Kind), escapeControl(a.Name), escapeControl(a.Source), trust)
-			if a.HeldReason != "" {
-				fmt.Printf("    held for approval: %s\n", escapeControl(a.HeldReason))
+			if waitsForApproval(trust) {
+				continue
 			}
-			printResolutionHeld(a)
+			fmt.Printf("  ~ %s/%s [%s] trust=%s\n", escapeControl(a.Kind), escapeControl(a.Name), escapeControl(a.Source), trust)
 			if a.Reach == "needs_network" {
 				fmt.Printf("    needs %s: unreachable now\n", escapeControl(a.Needs))
 			}
@@ -260,8 +261,8 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 		for _, a := range p.Removed {
 			fmt.Printf("  - %s/%s (%s)\n", escapeControl(a.Kind), escapeControl(a.Name), escapeControl(a.Path))
 		}
-		for _, cmd := range approveCommands(p) {
-			fmt.Println("  approval required:", cmd)
+		if n := pendingCount(p); n > 0 {
+			fmt.Printf("  %d approval(s) pending, see above\n", n)
 		}
 	}
 
@@ -341,24 +342,6 @@ func driftHeader(p providerStatus) string {
 // registration, read from the exported accessors rather than a second table,
 // and asks nothing of the user. The file is relative to the scope's base
 // directory: a provider with no registration of its own prints nothing.
-// printResolutionHeld says what sync says of an approved artifact whose
-// placeholders resolve differently from the approval: the changes and the
-// command that approves them.
-func printResolutionHeld(a statusArtifact) {
-	if len(a.ResolutionChanges) == 0 {
-		return
-	}
-	fmt.Println("    held: a placeholder it cites resolves differently from the approved one; what is installed stays as it is:")
-	for _, c := range a.ResolutionChanges {
-		fmt.Printf("      %s\n", escapeControl(c))
-	}
-	if a.Approve == "" {
-		fmt.Printf("    review and approve: %s\n", noApproveCommand)
-		return
-	}
-	fmt.Printf("    review and approve: %s\n", escapeControl(a.Approve))
-}
-
 func printHookRegistrationHint(provider string, a statusArtifact, lead string) {
 	p := configurator.Provider(provider)
 	// The same resolution sync prints with (#1300): a derived workspace binding
@@ -632,23 +615,4 @@ func approveCommand(a statusArtifact) string {
 		}
 	}
 	return cmd
-}
-
-// approveCommands lists, once each and in order, the commands that approve the
-// artifacts of p that wait for an approval.
-func approveCommands(p providerStatus) []string {
-	var out []string
-	for _, list := range [][]statusArtifact{p.Added, p.Updated} {
-		for _, a := range list {
-			if t := statusArtifactTrust(a); t != "needs_approval" && t != "approval_stale" {
-				continue
-			}
-			if cmd := approveCommand(a); cmd != "" {
-				out = appendUnique(out, cmd)
-			} else {
-				out = appendUnique(out, fmt.Sprintf("%s/%s [%s] (%s)", escapeControl(a.Kind), escapeControl(a.Name), escapeControl(a.Source), noApproveCommand))
-			}
-		}
-	}
-	return out
 }
