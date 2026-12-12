@@ -31,14 +31,15 @@ func reloadFixture(t *testing.T, body string) (*authReloader, *auth.TokenStore, 
 		}
 	}
 	write(body)
+	tokenFiles := config.NewTokenFileState()
 	load := func() (config.AuthConfig, error) {
-		c, err := loadServeConfigAt(serveFlagSet(), config.FlagOverrides{}, path, true)
+		c, err := loadServeConfigState(serveFlagSet(), config.FlagOverrides{}, path, true, tokenFiles)
 		if err != nil {
 			return config.AuthConfig{}, err
 		}
 		return c.Auth, nil
 	}
-	cfg, err := loadServeConfig(serveFlagSet(), config.FlagOverrides{}, path)
+	cfg, err := loadServeConfigState(serveFlagSet(), config.FlagOverrides{}, path, false, tokenFiles)
 	if err != nil {
 		t.Fatal(err)
 	}
