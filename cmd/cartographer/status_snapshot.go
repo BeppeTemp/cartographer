@@ -308,6 +308,9 @@ type workspaceStatus struct {
 	// resolve (the same sentence for an absent and an unreadable KB).
 	Lineage           map[string][]string       `json:"lineage,omitempty"`
 	LineageUnresolved []lineageUnresolvedStatus `json:"lineage_unresolved,omitempty"`
+	// Subtree names each KB the folder serves read-only by subtree with the
+	// own KBs it was stored under.
+	Subtree map[string][]string `json:"subtree,omitempty"`
 	// Bind is the `workspace bind` command that rebinds the folder as it is
 	// bound, lineage options included (bindCommand); never serialized.
 	Bind string `json:"-"`

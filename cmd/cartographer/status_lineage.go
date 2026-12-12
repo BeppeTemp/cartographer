@@ -101,6 +101,26 @@ func printLineageLines(lineage map[string][]string, unresolved []lineageUnresolv
 	}
 }
 
+// subtreeStatus names each KB a workspace binding serves read-only by subtree
+// with the own KBs it was stored under (`subtree` in the JSON).
+func subtreeStatus(cfg *clientconfig.Config, w clientconfig.WorkspaceBinding) map[string][]string {
+	if len(w.SubtreeKBs) == 0 {
+		return nil
+	}
+	out := map[string][]string{}
+	for _, k := range w.SubtreeKBs {
+		out[k] = cfg.SubtreeSeeds(w, k)
+	}
+	return out
+}
+
+// printSubtreeLines prints the subtree KBs of a workspace.
+func printSubtreeLines(subtree map[string][]string) {
+	for _, k := range slices.Sorted(maps.Keys(subtree)) {
+		fmt.Printf("    subtree: %s (of %s)\n", escapeControl(k), escapeControl(strings.Join(subtree[k], ", ")))
+	}
+}
+
 // providerLineage is the lineage of a provider-scope binding by KB, as the
 // workspace one: each KB with the own KBs whose closure holds it.
 func providerLineage(cfg *clientconfig.Config, provider string) map[string][]string {
@@ -216,8 +236,11 @@ func lastChangeLine(c *clientconfig.DerivedChange) string {
 			where = "provider " + it.Provider
 		}
 		why := "paths.yaml of " + it.KB
-		if it.Via == clientconfig.LastChangeViaLineage {
+		switch it.Via {
+		case clientconfig.LastChangeViaLineage:
 			why = "lineage of " + it.From
+		case clientconfig.LastChangeViaSubtree:
+			why = "subtree of " + it.From
 		}
 		parts = append(parts, fmt.Sprintf("%s %s in %s (%s)", sign, escapeControl(it.KB), escapeControl(where), escapeControl(why)))
 	}

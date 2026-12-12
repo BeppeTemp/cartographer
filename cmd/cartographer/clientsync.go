@@ -988,10 +988,6 @@ func pullCandidatesAsking(cfg *clientconfig.Config, health *client.Health, kbNam
 			cs.DescendantsRefused = true
 		}
 	}
-	if cs.DescendantsRefused {
-		// Once per call, not per KB: the server is one.
-		fmt.Fprintln(os.Stderr, "note: the server predates the contained-KBs answer of sync_pull (--subtree): a binding with subtree serves its own KBs only until the server is upgraded")
-	}
 
 	seen := make(map[string]contract.Artifact)
 	failed := stale

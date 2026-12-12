@@ -26,12 +26,18 @@ type lineageServer struct {
 	mounted   []string
 	skipped   []string
 	relations map[string]*contract.Relations // nil value: the field is absent (an older server)
-	errKB     map[string]bool
-	wholeKB   map[string]bool           // sync_pull answers needs_whole_kb
-	noRead    map[string]bool           // relations_unavailable: the server could not read them
-	registry  map[string]map[string]any // KB -> path_registry
-	pulls     map[string]int            // sync_pull calls per KB
-	routed    string                    // routed endpoint path in /health, "" for none
+	// descendants answers a pull that asks for them; a KB with no entry answers
+	// without the field. noDesc: descendants_unavailable. refuseDesc: an older
+	// server, which refuses the argument with -32602.
+	descendants map[string]*contract.Descendants
+	noDesc      map[string]bool
+	refuseDesc  bool
+	errKB       map[string]bool
+	wholeKB     map[string]bool           // sync_pull answers needs_whole_kb
+	noRead      map[string]bool           // relations_unavailable: the server could not read them
+	registry    map[string]map[string]any // KB -> path_registry
+	pulls       map[string]int            // sync_pull calls per KB
+	routed      string                    // routed endpoint path in /health, "" for none
 	// instructions: every KB's pull also carries an instructions artifact.
 	instructions bool
 	// skillsLine: every KB's instructions carry the generated `Skills:` line
@@ -86,11 +92,20 @@ func newLineageServer(t *testing.T, mounted ...string) *lineageServer {
 			return
 		}
 		var req struct {
-			ID int `json:"id"`
+			ID     int `json:"id"`
+			Params struct {
+				Arguments map[string]any `json:"arguments"`
+			} `json:"params"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		kb := r.URL.Query().Get("kb")
 		text, isErr := "", false
+		_, asked := req.Params.Arguments["descendants"]
+		if asked && s.refuseDesc {
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{
+				"code": -32602, "message": "invalid params: unknown argument(s) descendants for tool sync_pull"}})
+			return
+		}
 		s.pulls[kb]++
 		if s.wholeKB[kb] {
 			text, isErr = "forbidden: needs_whole_kb: the token is scoped to maps, journals or types and this call needs an unscoped grant", true
@@ -194,6 +209,13 @@ func newLineageServer(t *testing.T, mounted ...string) *lineageServer {
 				m["inheritance_unavailable"] = true
 			} else if inh := s.inheritance[kb]; inh != nil {
 				m["inheritance"] = inh
+			}
+			if asked {
+				if s.noDesc[kb] {
+					m["descendants_unavailable"] = true
+				} else if d := s.descendants[kb]; d != nil {
+					m["descendants"] = d
+				}
 			}
 			if s.noRead[kb] {
 				m["relations_unavailable"] = true

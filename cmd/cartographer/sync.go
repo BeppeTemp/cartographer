@@ -746,7 +746,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	if len(followers) > 0 {
 		mountedCount = len(addedKBs)
 	}
-	printSyncWidening(out, syncWidening{Mounted: mountedCount, Derived: widened.countPaths(clientconfig.LastChangeViaPaths), Lineage: widened.count(clientconfig.LastChangeViaLineage)}, opts.DryRun)
+	printSyncWidening(out, syncWidening{Mounted: mountedCount, Derived: widened.countPaths(clientconfig.LastChangeViaPaths), Lineage: widened.count(clientconfig.LastChangeViaLineage), Subtree: widened.count(clientconfig.LastChangeViaSubtree)}, opts.DryRun)
 	// What the server left out of its catalogue (#1775): once per run, not once
 	// per provider.
 	for _, is := range manifestIssues(manifests) {
