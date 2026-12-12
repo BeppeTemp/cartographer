@@ -29,7 +29,7 @@ var (
 	approveInteractive = isInteractive
 )
 
-const approveUsage = "Usage: cartographer approve [revoke] <kind> <name> [--kb <kb>] [--yes] [--sync]   (kind: mcp, hook, skill, agent)\n       cartographer approve --pending [--kb <kb>] [--yes] [--sync]\n  --sync runs cartographer sync right after the approval (or the revoke) is written"
+const approveUsage = "Usage: cartographer approve [revoke] <kind> <name> [--kb <kb>] [--yes] [--sync]   (kind: mcp, hook, skill, agent)\n       cartographer approve --pending [--kb <kb>] [--yes] [--sync]\n  --pending reviews every pending artifact, MCP descriptors one by one ([y/N] each, never under --yes)\n  --sync runs cartographer sync right after the approval (or the revoke) is written"
 
 // approveSyncFollows is true while cmdApprove has --sync to run: the messages
 // then do not tell the operator to run the sync that is about to run.
@@ -482,11 +482,13 @@ func uncoveredMarkdownNamedIn(a contract.Artifact, f contract.ArtifactFile, file
 	return out
 }
 
-// cmdApprovePending lists every artifact sync would report as needs_approval and
-// approves them all after one confirmation (D1166). It reports whether it wrote an
-// approval: only then does --sync run. Each one is shown exactly as
-// the single form shows it (printApprovalPreview, D1141). An MCP descriptor is
-// left out and named: it receives the agent's data and is approved one by one.
+// cmdApprovePending lists every artifact sync would report as needs_approval:
+// the hooks, skills and agents are approved together after one confirmation
+// (D1166), then each MCP descriptor gets its own preview, diff, secret targets and
+// [y/N], across every KB. --yes approves the first group only and names each
+// descriptor (D906, D2042). It reports whether it wrote an approval: only then
+// does --sync run. Each one is shown exactly as the single form shows it
+// (printApprovalPreview, D1141).
 func cmdApprovePending(args []string) (code int, approved bool) {
 	var kbName string
 	yes := false
@@ -536,20 +538,15 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 			pending = append(pending, a)
 		}
 	}
-	for _, a := range mcps {
-		fmt.Println(pendingMCPLine(a))
-	}
-	if len(pending) == 0 {
-		if len(mcps) > 0 {
-			fmt.Printf("%d MCP descriptor(s) wait for a per-item approval: --pending does not approve them\n", len(mcps))
-			return 0, false
-		}
+	if len(pending) == 0 && len(mcps) == 0 {
 		fmt.Println("nothing is waiting for approval")
 		return 0, false
 	}
-	fmt.Printf("%d artifact(s) waiting for approval:\n\n", len(pending))
 	ropts := approvalResolveOptions(cfg, m)
 	placeholders := make([]map[string]string, len(pending))
+	if len(pending) > 0 {
+		fmt.Printf("%d artifact(s) waiting for approval:\n\n", len(pending))
+	}
 	for i, a := range pending {
 		placeholders[i], _ = provisioning.ApprovalBindingEntries(a, ropts)
 		if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, strings.TrimPrefix(a.Source, "kb:"), provisioning.ApprovalName(a)), nil, placeholders[i]); err != nil {
@@ -558,34 +555,116 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 		}
 		fmt.Println()
 	}
-	if !yes {
-		if !approveInteractive() {
-			fmt.Fprintln(os.Stderr, "Error: non-interactive approval requires --yes")
-			return 2, false
-		}
-		fmt.Print("Approve all of them, exactly as shown above? [y/N] ")
-		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-		answer := strings.ToLower(strings.TrimSpace(line))
-		if answer != "y" && answer != "yes" {
-			fmt.Println("not approved")
-			return 0, false
-		}
-	}
-	now := time.Now()
-	if err := withClientConfig(dir, func(c *clientconfig.Config) error {
-		for i, a := range pending {
-			source, name := strings.TrimPrefix(a.Source, "kb:"), provisioning.ApprovalName(a)
-			if err := c.ApproveBound(source, name, a.ContentHash, recordedApprovalHash(a), "", "", contract.PlaceholderBinding(placeholders[i]), placeholders[i], now); err != nil {
-				return err
-			}
-			c.SetApprovalFiles(source, name, approvedFilesOf(a))
-		}
-		return nil
-	}); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
+	if !yes && !approveInteractive() {
+		fmt.Fprintln(os.Stderr, "Error: non-interactive approval requires --yes")
 		return 2, false
 	}
-	fmt.Printf("approved %d artifact(s)%s\n", len(pending), syncAdvice("materialize them"))
+	// One reader for the whole run: a reader per prompt would swallow piped
+	// bytes, and type-ahead would answer a later descriptor unseen.
+	in := bufio.NewReader(os.Stdin)
+	ask := func(prompt string) (yesAnswer, eof bool) {
+		fmt.Print(prompt)
+		line, err := in.ReadString('\n')
+		if err != nil && line == "" {
+			fmt.Println()
+			return false, true
+		}
+		answer := strings.ToLower(strings.TrimSpace(line))
+		return answer == "y" || answer == "yes", false
+	}
+	batch := len(pending) > 0
+	stopped := false
+	if batch && !yes {
+		var ok bool
+		ok, stopped = ask("Approve all of them, exactly as shown above? [y/N] ")
+		if !ok {
+			fmt.Println("not approved")
+		}
+		batch = ok
+	}
+	// --yes never approves an MCP descriptor (D906, D2042): each is named with
+	// its single-item command and left for a reviewed approval.
+	type mcpAnswer struct {
+		a            contract.Artifact
+		targets      map[string]string
+		placeholders map[string]string
+	}
+	var approvedMCPs []mcpAnswer
+	skipped := 0
+	if yes {
+		for _, a := range mcps {
+			fmt.Println(pendingMCPLine(a))
+		}
+	} else if !stopped {
+		for i, a := range mcps {
+			targets, terr := approvalSecretTargets(a)
+			if terr != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v: not approved\n", terr)
+				skipped++
+				continue
+			}
+			ph, _ := provisioning.ApprovalBindingEntries(a, ropts)
+			source, _ := approvalSource(a)
+			if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, source, provisioning.ApprovalName(a)), targets, ph); err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %s %s: %v\n", escapeControl(a.Kind), escapeControl(a.Name), err)
+				skipped++
+				continue
+			}
+			ok, eof := ask(fmt.Sprintf("Approve MCP %s from KB %s? [y/N] ", escapeControl(a.Name), escapeControl(source)))
+			if eof {
+				skipped += len(mcps) - i
+				break
+			}
+			if !ok {
+				skipped++
+				continue
+			}
+			approvedMCPs = append(approvedMCPs, mcpAnswer{a, targets, ph})
+		}
+	}
+	written := 0
+	if batch || len(approvedMCPs) > 0 {
+		now := time.Now()
+		if err := withClientConfig(dir, func(c *clientconfig.Config) error {
+			if batch {
+				for i, a := range pending {
+					source, name := strings.TrimPrefix(a.Source, "kb:"), provisioning.ApprovalName(a)
+					if err := c.ApproveBound(source, name, a.ContentHash, recordedApprovalHash(a), "", "", contract.PlaceholderBinding(placeholders[i]), placeholders[i], now); err != nil {
+						return err
+					}
+					c.SetApprovalFiles(source, name, approvedFilesOf(a))
+				}
+			}
+			for _, r := range approvedMCPs {
+				source, _ := approvalSource(r.a)
+				if err := c.ApproveBound(source, provisioning.ApprovalName(r.a), r.a.ContentHash, recordedApprovalHash(r.a), approvalContent(r.a), contract.SecretBinding(r.targets), contract.PlaceholderBinding(r.placeholders), r.placeholders, now); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return 2, false
+		}
+		if batch {
+			written += len(pending)
+		}
+		written += len(approvedMCPs)
+	}
+	if written == 0 {
+		if yes && len(mcps) > 0 {
+			fmt.Printf("%d MCP descriptor(s) left for a per-item approval: --yes does not approve them\n", len(mcps))
+		}
+		return 0, false
+	}
+	fmt.Printf("approved %d artifact(s)", written)
+	if skipped > 0 {
+		fmt.Printf(", skipped %d MCP descriptor(s)", skipped)
+	}
+	if yes && len(mcps) > 0 {
+		fmt.Printf(", left %d MCP descriptor(s) to a per-item approval", len(mcps))
+	}
+	fmt.Println(syncAdvice("materialize them"))
 	return 0, true
 }
 
