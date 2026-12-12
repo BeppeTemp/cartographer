@@ -719,6 +719,8 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 			if lockFile, lerr := provisioning.ReadLockFile(lockFilePath(dir)); lerr == nil {
 				migratePreApprovalInstalls(out, cfg, lockFile, manifests, projections, len(pullFailures) == 0)
 			}
+			// Approvals that still stand move to the approval hash with no prompt.
+			fillApprovalHashes(cfg, manifests, len(pullFailures) == 0)
 			approvals = cfg.ApprovedMCPHashes()
 			err := clientconfig.Save(dir, cfg)
 			cfg.KnownKBs = mounted

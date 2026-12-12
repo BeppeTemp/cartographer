@@ -1790,6 +1790,15 @@ every non-printable character escaped (`\n`, `\x1b`, `\u202e`), so a name cannot
 
 For an MCP descriptor that was approved before, the preview also prints a diff of the changed lines against the approved text (`unchanged since approved on <date>` when the hash and the secret targets are the same; when the descriptor is unchanged but that approval recorded no secret targets, it says so and that approving binds them; when only the target of a `${secret:}` reference moved, it says the descriptor is unchanged but the secret targets changed, as the approval binds them). Every form of `approve` and `approve revoke` takes `--sync`: it runs `cartographer sync` after a successful write and exits with its code; a declined or failed approval never syncs.
 
+**Migration to the approval hash (D2772).** An approval recorded before the approval hash existed
+(only a `content_hash`), or under an older scheme, keeps standing while the content is unchanged, and the next
+`cartographer approve` of that artifact or the next `sync` where it still stands stores the current `approval_hash`
+beside it, recomputed from the files the client received (never the server's value), with no prompt and no other field
+of the entry touched; an upgrade asks for nothing again. `approve` and `approve --pending` record both hashes. A `sync`
+that could not pull every KB, a `--dry-run`, an unreadable machine file and an artifact without files migrate nothing.
+The preview adds `note: this file refers to <path>, which is not covered by the approval` when a shown file names a
+Markdown file of the artifact that the approval hash leaves out (an edit of it is not asked again).
+
 **One-time migration (D1166).** The first `sync` of a client configuration that has never run it approves,
 by itself, a hook, skill or agent that needs approval, has no approval recorded and is already installed
 with the same content hash the KB serves now (the lockfile entry says so), and prints one line per artifact:

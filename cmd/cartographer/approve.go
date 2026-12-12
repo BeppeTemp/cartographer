@@ -2,11 +2,13 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"maps"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -179,7 +181,7 @@ func cmdApprove(args []string) int {
 	// Reloaded under the lock: the preview and the prompt above can take as
 	// long as the operator does, and a sync may have saved meanwhile (D172).
 	if err := withClientConfig(dir, func(c *clientconfig.Config) error {
-		return c.ApproveBound(source, approvalEntryName(kind, name), a.ContentHash, "", content, contract.SecretBinding(targets), contract.PlaceholderBinding(placeholders), placeholders, time.Now())
+		return c.ApproveBound(source, approvalEntryName(kind, name), a.ContentHash, recordedApprovalHash(a), content, contract.SecretBinding(targets), contract.PlaceholderBinding(placeholders), placeholders, time.Now())
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
@@ -435,6 +437,9 @@ func printApprovalFiles(w io.Writer, a contract.Artifact, files []contract.Artif
 		}
 		lines := strings.Split(strings.TrimRight(string(f.Content), "\n"), "\n")
 		fmt.Fprintf(w, "--- %s ---\n", escapeControl(f.Path))
+		for _, g := range uncoveredMarkdownNamedIn(a, f, files) {
+			fmt.Fprintf(w, "note: this file refers to %s, which is not covered by the approval\n", escapeControl(g))
+		}
 		for i, l := range lines {
 			if i == maxApprovalLines {
 				fmt.Fprintf(w, "... %d more line(s) not shown; read the whole file before approving\n", len(lines)-i)
@@ -443,6 +448,32 @@ func printApprovalFiles(w io.Writer, a contract.Artifact, files []contract.Artif
 			fmt.Fprintln(w, escapeControl(l))
 		}
 	}
+}
+
+// uncoveredMarkdownNamedIn lists the Markdown files of the artifact, other than
+// f, whose name f's content mentions and that the approval hash leaves out
+// whole: a script that reads one is not re-asked when it changes.
+func uncoveredMarkdownNamedIn(a contract.Artifact, f contract.ArtifactFile, files []contract.ArtifactFile) []string {
+	items := contract.ApprovalItems(a.Kind, files)
+	if len(items) == 0 {
+		return nil // a kind with no approval hash (a plugin) names nothing as uncovered
+	}
+	covered := map[string]bool{}
+	for _, it := range items {
+		if it.Part == contract.ApprovalPartFile {
+			covered[it.Path] = true
+		}
+	}
+	var out []string
+	for _, g := range files {
+		if g.Path == f.Path || covered[g.Path] || !strings.EqualFold(path.Ext(g.Path), ".md") {
+			continue
+		}
+		if bytes.Contains(f.Content, []byte(path.Base(g.Path))) {
+			out = append(out, g.Path)
+		}
+	}
+	return out
 }
 
 // cmdApprovePending lists every artifact sync would report as needs_approval and
@@ -537,7 +568,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 	now := time.Now()
 	if err := withClientConfig(dir, func(c *clientconfig.Config) error {
 		for i, a := range pending {
-			if err := c.ApproveBound(strings.TrimPrefix(a.Source, "kb:"), provisioning.ApprovalName(a), a.ContentHash, "", "", "", contract.PlaceholderBinding(placeholders[i]), placeholders[i], now); err != nil {
+			if err := c.ApproveBound(strings.TrimPrefix(a.Source, "kb:"), provisioning.ApprovalName(a), a.ContentHash, recordedApprovalHash(a), "", "", contract.PlaceholderBinding(placeholders[i]), placeholders[i], now); err != nil {
 				return err
 			}
 		}

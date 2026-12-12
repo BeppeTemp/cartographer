@@ -57,7 +57,7 @@ func migratePreApprovals(w io.Writer, verb string, cfg *clientconfig.Config, loc
 			if done[key] || !provisioning.InstalledBeforeApprovals(a, lock, opts) {
 				continue
 			}
-			source := strings.TrimPrefix(a.Source, "kb:")
+			source, _ := approvalSource(a)
 			if err := cfg.ApproveMCP(source, provisioning.ApprovalName(a), a.ContentHash, time.Now()); err != nil {
 				continue
 			}
@@ -66,4 +66,72 @@ func migratePreApprovals(w io.Writer, verb string, cfg *clientconfig.Config, loc
 		}
 	}
 	return true
+}
+
+// approvalSource is the KB name an approval of a is stored under, and false for
+// an artifact that is not a KB's (a plugin or the bundle has no approval entry).
+func approvalSource(a contract.Artifact) (string, bool) {
+	return strings.CutPrefix(a.Source, "kb:")
+}
+
+// recordedApprovalHash is the approval hash an approval of a records: recomputed
+// from the files in hand under the current scheme, never the value the server
+// sent. "" when a has no files or covers nothing, which leaves the approval on
+// its content hash alone.
+func recordedApprovalHash(a contract.Artifact) string {
+	a, _ = a.Origin()
+	return contract.ApprovalHashFiles(a.Kind, a.Files)
+}
+
+// fillApprovalHashes is the lazy migration to the approval hash (D2772):
+// an approval stored with no approval hash, or under a scheme other than the
+// current one, that still stands on the artifact the manifests serve (its content
+// hash is equal, or the hash recomputed under its own scheme is) gets the current
+// hash, recomputed from the artifact's own files. It changes nothing else of the
+// entry, so no prompt follows. An artifact without files fills nothing whatever
+// ApprovalHash it claims, and a run that did not pull every KB fills nothing for
+// any: its manifests are incomplete. cfg is modified in memory (an unreadable
+// machine file holds no approval here, and Save refuses to replace it); the
+// caller saves it and skips this on a dry run. It reports whether cfg changed.
+func fillApprovalHashes(cfg *clientconfig.Config, manifests map[string]contract.Manifest, complete bool) bool {
+	if !complete || len(cfg.MCPApprovals) == 0 {
+		return false
+	}
+	// filled is, per approval key, the hash every manifest copy of the artifact
+	// recomputes; "" marks a key whose copies disagree or cannot be hashed.
+	filled := map[string]string{}
+	for _, m := range manifests {
+		for _, a := range m.Artifacts {
+			source, ok := approvalSource(a)
+			if !ok {
+				continue
+			}
+			o, _ := a.Origin()
+			entry, has := cfg.MCPApprovals[source][provisioning.ApprovalName(a)]
+			if !has || strings.HasPrefix(entry.ApprovalHash, contract.ApprovalSchemeCurrent+":") {
+				continue
+			}
+			key := source + "\x00" + provisioning.ApprovalName(a)
+			hash := ""
+			if provisioning.StoredApprovalStands(o, entry.ContentHash, entry.ApprovalHash) {
+				hash = recordedApprovalHash(o)
+			}
+			if prev, seen := filled[key]; seen && prev != hash {
+				hash = ""
+			}
+			filled[key] = hash
+		}
+	}
+	changed := false
+	for key, hash := range filled {
+		source, name, _ := strings.Cut(key, "\x00")
+		entry := cfg.MCPApprovals[source][name]
+		if hash == "" || entry.ApprovalHash == hash {
+			continue
+		}
+		entry.ApprovalHash = hash
+		cfg.MCPApprovals[source][name] = entry
+		changed = true
+	}
+	return changed
 }
