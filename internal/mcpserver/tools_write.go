@@ -3813,7 +3813,7 @@ func toolConceptDelete(k *kb.KB) Tool {
 				},
 				"force": {
 					"type": "boolean",
-					"description": "Skip the inbound_links check, cross-KB included (a git KB's write gate still refuses broken internal links); allow deleting an expanded concept's assets"
+					"description": "Skip the inbound_links check, cross-KB included (a git KB's write gate still refuses broken internal links); allow deleting an expanded concept's assets; not for a drafts-only token"
 				}
 			}
 		}`),

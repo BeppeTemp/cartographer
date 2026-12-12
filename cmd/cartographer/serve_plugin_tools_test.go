@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"log"
+	"os"
 	"strings"
 	"testing"
 
@@ -59,7 +60,7 @@ func TestStartRefusesAToolItCannotServe(t *testing.T) {
 func TestStartLogNamesTheToolsAndTheirKBs(t *testing.T) {
 	var buf bytes.Buffer
 	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(nil) })
+	t.Cleanup(func() { log.SetOutput(os.Stderr) }) // never nil: the next log.Printf of any test would panic
 	p := scriptPlugin("acme", `tool("t", f, "d")`, `tool("u", f, "d")`)
 	p.Digest = strings.Repeat("a", 64)
 	tools, err := pluginTools(pinsFor(map[string][]string{"acme": {"docs", "wiki"}}), []*core.Plugin{p})
