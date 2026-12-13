@@ -172,8 +172,9 @@ func RegisterKBTools(s *Server, k *kb.KB, deps Deps) {
 	register(withCrossRewrite(deps, k, toolConceptTransfer(k, deps)))
 	register(withCrossRewrite(deps, k, gitWrap(k, toolConceptArchive(k))))
 	register(gitWrap(k, toolConceptBatch(k, facts)))
-	// Stages in local state only (importstore.go): not gitWrap, no KB lock.
-	register(toolImportSession(k))
+	// The stage actions use local state only (importstore.go): no KB lock; its
+	// commit action runs through gitWrap inside the tool.
+	register(toolImportSession(k, facts))
 	register(gitWrap(k, toolConceptDelete(k)))
 	register(gitWrap(k, toolConflictResolve(k)))
 	cc := &conformanceCache{}

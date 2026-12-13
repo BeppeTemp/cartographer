@@ -123,7 +123,9 @@ var fixedCostToolsListBudget = map[string]map[int]int{
 	// of the words trimmed from its description (measured on the cells above: 34307 bytes, 9 KBs 43539).
 	// 34800 and 44250 since D-new-import-session: import_session joined the agent profile (measured
 	// +485 bytes at 1 KB, +661 at 9 KBs on the cells above: 34792 bytes, 9 KBs 44200).
-	"agent": {1: 34800, 9: 44250},
+	// 35000 and 44450 since its commit action (dry_run, plan_hash, reason and a sentence): measured
+	// +203 bytes at 1 KB and at 9 KBs on the cells above (34995 bytes, 9 KBs 44403).
+	"agent": {1: 35000, 9: 44450},
 	// Measured on v0.27.0 (#1206): 1 KB 13065 bytes, 9 KBs 15895.
 	// 14550 and 19950 since D-new-secret-list: secret_list is a read tool (the
 	// same +241 and +429 bytes).

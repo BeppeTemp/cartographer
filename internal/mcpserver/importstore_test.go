@@ -74,10 +74,11 @@ func TestImportStoreRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Chunks) != 2 || state.Ops != 2 || state.Bytes != 30 || len(state.Staged) != 1 {
+	// The first chunk held only the superseded id: it is gone.
+	if len(state.Chunks) != 1 || state.Chunks[0].N != 2 || state.Ops != 2 || state.Bytes != 30 || len(state.Staged) != 1 {
 		t.Fatalf("state = %+v", state)
 	}
-	if string(state.Chunks[0].Ops) != string(ops) {
+	if string(state.Chunks[0].Ops) != string(ops) { // the surviving chunk
 		t.Fatalf("operations not kept as received: %s", state.Chunks[0].Ops)
 	}
 	if ok, err := f.st.abort(ownerA, meta.Session, false); err != nil || !ok {
@@ -423,5 +424,82 @@ func TestImportStoreSweepRemovesStraysAndOrphans(t *testing.T) {
 	}
 	if _, err := f.st.load(ownerA, meta.Session); err != nil {
 		t.Fatalf("the live session went with the strays: %v", err)
+	}
+}
+
+// The add, change, add loop: each add supersedes the id and the chunk that held
+// only that id goes, so the session directory does not grow with the loop.
+func TestImportStoreRemovesAChunkEverySupersessionEmpties(t *testing.T) {
+	t.Parallel()
+	f := newImportFixture(t)
+	meta, err := f.st.begin(ownerA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := json.RawMessage(`[{"op":"write","id":"imp/x"}]`)
+	var supersedes []string
+	for i := 0; i < 40; i++ {
+		s := staged("imp/x", 1, 30)
+		s[0].Hash = "h" + strings.Repeat("x", i)
+		if _, err := f.st.addChunk(ownerA, meta.Session, op, s, supersedes); err != nil {
+			t.Fatalf("add %d: %v", i, err)
+		}
+		supersedes = []string{"imp/x"}
+	}
+	chunks, _ := filepath.Glob(filepath.Join(importDirOf(f.k), meta.Session, "chunk-*.json"))
+	if len(chunks) != 1 {
+		t.Fatalf("%d chunk files after 40 re-stagings of one id", len(chunks))
+	}
+	state, err := f.st.load(ownerA, meta.Session)
+	if err != nil || state.Ops != 1 || len(state.Chunks) != 1 {
+		t.Fatalf("state = %+v, %v", state, err)
+	}
+}
+
+// A chunk a later add only partly supersedes stays, and the files on disk are
+// bounded by importSessionMaxDisk whatever the supersessions.
+func TestImportStoreBoundsTheChunkFilesOnDisk(t *testing.T) {
+	t.Parallel()
+	f := newImportFixture(t)
+	meta, _ := f.st.begin(ownerA)
+	// Two ids per chunk; each later add supersedes one of them, so no chunk empties.
+	pad := strings.Repeat("a", 1<<20)
+	op := json.RawMessage(`[{"op":"write","id":"imp/p","body":"` + pad + `"},{"op":"write","id":"imp/q"}]`)
+	var failed error
+	for i := 0; i < 40 && failed == nil; i++ {
+		id := "imp/p" + strings.Repeat("0", i%2)
+		s := []importStaged{{ID: id, Kinds: []string{"write"}, Hash: "absent", Ops: 1, Bytes: 10}, {ID: "imp/q" + strings.Repeat("0", i), Kinds: []string{"write"}, Hash: "absent", Ops: 1, Bytes: 10}}
+		_, failed = f.st.addChunk(ownerA, meta.Session, op, s, nil)
+	}
+	var ie *importError
+	if !errors.As(failed, &ie) || ie.Code != "import_session_full" {
+		t.Fatalf("40 chunks of 1 MiB stayed under the disk bound: %v", failed)
+	}
+	state, _ := f.st.load(ownerA, meta.Session)
+	if state.Disk > importSessionMaxDisk {
+		t.Fatalf("disk = %d, bound %d", state.Disk, importSessionMaxDisk)
+	}
+}
+
+// An entry that extends a live one (an expand joining an earlier create) is
+// counted once against the limits.
+func TestImportStoreCountsAnExtendedEntryOnce(t *testing.T) {
+	t.Parallel()
+	f := newImportFixture(t)
+	meta, _ := f.st.begin(ownerA)
+	op := json.RawMessage(`[{"op":"write","id":"imp/x"}]`)
+	if _, err := f.st.addChunk(ownerA, meta.Session, op, staged("imp/x", 1, 100), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.addChunk(ownerA, meta.Session, op, staged("imp/y", importSessionMaxOps-2, 100), nil); err != nil {
+		t.Fatal(err)
+	}
+	joined := staged("imp/x", 2, 150) // the earlier operation plus its expand
+	after, err := f.st.addChunk(ownerA, meta.Session, json.RawMessage(`[{"op":"expand","id":"imp/x"}]`), joined, nil)
+	if err != nil {
+		t.Fatalf("a session at %d of %d operations was refused: %v", importSessionMaxOps, importSessionMaxOps, err)
+	}
+	if after.Ops != importSessionMaxOps || after.Bytes != 250 {
+		t.Fatalf("ops %d bytes %d", after.Ops, after.Bytes)
 	}
 }

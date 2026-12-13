@@ -3443,6 +3443,9 @@ type batchCaps struct {
 	maxBytes int // aggregate decoded content per call
 	// overHint ends the two over-cap refusals: where to go for more than one call.
 	overHint string
+	// opLabel, when set, words the operation at index i in refusals in place of
+	// "operation <i+1> of <n>" (the commit of a staged import names the chunk).
+	opLabel func(i int) string
 }
 
 // checkCount refuses an empty operation list or one over the operation cap.
@@ -3519,6 +3522,9 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 
 	for i, raw := range raws {
 		label := fmt.Sprintf("operation %d of %d", i+1, len(raws))
+		if caps.opLabel != nil {
+			label = caps.opLabel(i)
+		}
 
 		var op batchOperationRequest
 		if err := unmarshalKeepNumbers(raw, &op); err != nil {
@@ -3854,12 +3860,26 @@ func batchApply(ctx requestContext, k *kb.KB, facts *factFinder, prep *preparedB
 
 	entries := make([]batchResultEntry, 0, len(results)+len(prep.folded))
 	factBudget := newFactBudget() // one lookup budget for the whole batch
+	// A call with more results than concept_batch accepts (a staged import)
+	// lints the written pages once: one scoped check per page rebuilds what
+	// the whole KB is, which is quadratic over thousands of pages.
+	var once *onceFindings
+	if len(results) > conceptBatchMaxOps {
+		once = lintWrittenOnce(ctx, k, results, deleting)
+	}
 	for _, r := range results {
 		if deleting[r.ID] {
 			entries = append(entries, batchResultEntry{ID: r.ID, Deleted: true})
 			continue
 		}
-		findings, repaired, hashes := repairWritten(k, []string{r.ID}, nil, newCallerView(ctx, k))
+		var findings []findingOut
+		var repaired []repairedOut
+		var hashes map[string]string
+		if once != nil {
+			findings, hashes = once.byID[r.ID], once.hashes
+		} else {
+			findings, repaired, hashes = repairWritten(k, []string{r.ID}, nil, newCallerView(ctx, k))
+		}
 		findings = append(findings, droppedByID[r.ID]...)
 		findings = withFacts(findings, facts, ctx, r.ID, prevByID[r.ID], factBudget)
 		hash := r.ContentHash
@@ -3878,7 +3898,13 @@ func batchApply(ctx requestContext, k *kb.KB, facts *factFinder, prep *preparedB
 		}
 		entries = append(entries, entry)
 	}
+	if once != nil {
+		entries = append(entries, once.extra...)
+	}
 	response := map[string]interface{}{"results": entries}
+	if once != nil && len(once.repaired) > 0 {
+		response["repaired"] = once.repaired
+	}
 	if dangling = uniqueSorted(dangling); len(dangling) > 0 {
 		response["cross_kb"] = map[string][]string{"dangling": dangling}
 	}
