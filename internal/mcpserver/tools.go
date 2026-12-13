@@ -70,6 +70,9 @@ func RegisterKBTools(s *Server, k *kb.KB, deps Deps) {
 	s.guideBundle = deps.BundleFS
 	s.kbArtifacts = artifactSource{signer: deps.ArtifactSigner}
 	installPolicy(s, k)
+	// A session a restart left, or one that expired meanwhile: dropped, or its
+	// timer re-armed (importstore.go).
+	sweepImports(k)
 	register := func(t Tool) {
 		t.ResourceClass = resourceClassForTool(t.Name)
 		if t.ResourceClass == "" {
