@@ -3329,15 +3329,17 @@ type batchResultEntry struct {
 	Findings    []findingOut  `json:"findings,omitempty"`
 	Repaired    []repairedOut `json:"repaired,omitempty"`
 	Deleted     bool          `json:"deleted,omitempty"`
+	// Expanded marks the entry of an expand operation.
+	Expanded bool `json:"expanded,omitempty"`
 }
 
 func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 	return Tool{
 		Name: "concept_batch",
-		Description: "All-or-nothing write/patch/delete of distinct concepts: one commit, a failure changes nothing. " +
+		Description: "All-or-nothing write/patch/delete/expand of distinct concepts: one commit. " +
 			fmt.Sprintf("At most %d operations and %s of content per call (a patch counts its edits). ", conceptBatchMaxOps, byteBudget(conceptBatchMaxTotalBytes)) +
-			"Each op is 'write' (frontmatter, body; no if_match = create-only), 'patch' (if_match required; the concept_patch fields) or 'delete' (id; links from batch-deleted pages do not block). " +
-			"A creating 'write' may set index_entry. Not covered: move, expand, assets, index edits. Returns id, content_hash, findings per op. " +
+			"Each op is 'write' (frontmatter, body; no if_match = create-only), 'patch' (if_match required; the concept_patch fields), 'delete' (id) or 'expand' (id; after a creating write of that id, creates it expanded). " +
+			"A creating 'write' may set index_entry. Not covered: move, assets, index edits. Returns id, content_hash, findings per op. " +
 			"A write losing half a page or a ## is refused (degraded_rewrite) unless force. dry_run previews (plan_hash).",
 		Previews: batchDryRun,
 		InputSchema: json.RawMessage(`{
@@ -3474,6 +3476,8 @@ type preparedBatch struct {
 	deleting     map[string]bool   // ids of the batch's delete operations (D1327)
 	forced       map[string]bool   // delete operations with force: the cross-KB refusal is lifted
 	dangling     []string          // KBs a forced delete leaves links in
+	expanded     map[string]bool   // ids of the kb operations that expand (create-and-expand or expand of a flat page)
+	folded       map[string]bool   // ids whose creating write and expand operation are one kb operation: two result entries
 }
 
 // batchLogMessage is the log entry of a batch: prefix, the operation count and
@@ -3496,6 +3500,9 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 		return nil, err
 	}
 	_ = staged
+	creating := map[string]int{}  // id of a creating write -> its index in ops, the one an expand may fold into
+	folded := map[string]bool{}   // creating writes an expand operation folded into
+	expanded := map[string]bool{} // ids of the kb operations that expand
 	ops := make([]kb.BatchWriteOp, 0, len(raws))
 	seen := make(map[string]bool, len(raws))
 	totalBytes := 0
@@ -3518,8 +3525,32 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 		if id, err := okf.PathToID(op.ID + ".md"); err != nil || string(id) != op.ID {
 			return nil, refusal(fmt.Sprintf("%s (%s): invalid ConceptID (use kebab-case path segments)", label, op.ID))
 		}
+		var rawFields map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &rawFields)
 		if seen[op.ID] {
-			return nil, refusal(fmt.Sprintf("%s (%s): duplicate id in batch", label, op.ID))
+			// The one exception: an expand may follow the write that creates
+			// its id, and is folded into it as one create-and-expand.
+			if op.Op != "expand" {
+				return nil, refusal(fmt.Sprintf("%s (%s): duplicate id in batch", label, op.ID))
+			}
+			label = fmt.Sprintf("%s (%s)", label, op.ID)
+			if deleting[op.ID] {
+				return nil, refusal(fmt.Sprintf("%s: %s cannot be expanded in the batch that deletes it", label, op.ID))
+			}
+			at, ok := creating[op.ID]
+			if !ok || folded[op.ID] {
+				return nil, refusal(fmt.Sprintf("%s: duplicate id in batch", label))
+			}
+			if err := checkExpandOperation(op, rawFields, label); err != nil {
+				return nil, err
+			}
+			if op.IfMatch != "" {
+				return nil, refusal(fmt.Sprintf("stale_write: %s: file not found", label))
+			}
+			ops[at].Expand = true
+			folded[op.ID] = true
+			expanded[op.ID] = true
+			continue
 		}
 		seen[op.ID] = true
 		label = fmt.Sprintf("%s (%s)", label, op.ID)
@@ -3527,8 +3558,6 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 		if op.Force && op.Op != "delete" && op.Op != "write" {
 			return nil, refusal(fmt.Sprintf("%s: force applies to delete and write operations only", label))
 		}
-		var rawFields map[string]json.RawMessage
-		_ = json.Unmarshal(raw, &rawFields)
 		_, hasEdits := rawFields["edits"]
 		hasSingle := op.OldString != "" || op.NewString != "" || op.ReplaceAll
 
@@ -3657,10 +3686,24 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 			ops = append(ops, kb.BatchWriteOp{ID: okf.ConceptID(op.ID), Delete: true})
 			continue
 
+		case "expand":
+			if err := checkExpandOperation(op, rawFields, label); err != nil {
+				return nil, err
+			}
+			if !existed {
+				return nil, refusal(fmt.Sprintf("%s: not found", label))
+			}
+			if op.IfMatch != "" && existing.ContentHash != op.IfMatch {
+				return nil, refusal(fmt.Sprintf("stale_write: %s: content_hash does not match if_match%s", label, staleConceptSuffix(ctx, k, op.ID)))
+			}
+			expanded[op.ID] = true
+			ops = append(ops, kb.BatchWriteOp{ID: okf.ConceptID(op.ID), Expand: true, IfMatch: op.IfMatch})
+			continue
+
 		case "":
 			return nil, refusal(fmt.Sprintf("%s: 'op' is required (\"write\", \"patch\" or \"delete\")", label))
 		default:
-			msg := fmt.Sprintf("%s: invalid 'op' %q (must be \"write\", \"patch\" or \"delete\")", label, op.Op)
+			msg := fmt.Sprintf("%s: invalid 'op' %q (must be \"write\", \"patch\", \"delete\" or \"expand\")", label, op.Op)
 			switch strings.ToLower(op.Op) {
 			case "move", "rename", "mv":
 				msg += "; to move or rename a concept use concept_move"
@@ -3696,6 +3739,9 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 			return nil, refusal(fmt.Sprintf("%s: aggregate batch content exceeds %d bytes", label, caps.maxBytes))
 		}
 
+		if op.Op == "write" && !existed {
+			creating[op.ID] = len(ops)
+		}
 		ops = append(ops, kb.BatchWriteOp{ID: okf.ConceptID(op.ID), FM: fm, Body: body, IfMatch: op.IfMatch})
 	}
 
@@ -3748,7 +3794,22 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 	}
 
 	return &preparedBatch{ops: ops, indexPending: indexPending, droppedByID: droppedByID, prevByID: prevByID,
-		deleting: deleting, forced: forced, dangling: dangling}, nil
+		deleting: deleting, forced: forced, dangling: dangling, expanded: expanded, folded: folded}, nil
+}
+
+// checkExpandOperation judges the shape of an expand operation: an id of two
+// segments (the rule and the text of concept_expand) and no field but 'id' and
+// 'if_match'. label names the operation.
+func checkExpandOperation(op batchOperationRequest, rawFields map[string]json.RawMessage, label string) *batchRefusal {
+	for key := range rawFields {
+		if key != "op" && key != "id" && key != "if_match" {
+			return refusal(fmt.Sprintf("%s: an expand operation takes only 'id' and 'if_match'", label))
+		}
+	}
+	if n := len(strings.Split(op.ID, "/")); n != 2 {
+		return refusal(fmt.Sprintf("%s: concept_expand requires an id with exactly 2 segments (map/concept), got %d: %s", label, n, op.ID))
+	}
+	return nil
 }
 
 // batchApply writes a prepared batch in one WriteConceptBatch (curated index
@@ -3780,11 +3841,11 @@ func batchApply(ctx requestContext, k *kb.KB, facts *factFinder, prep *preparedB
 		return nil, refusal(batchWriteError(ctx, k, ops, err))
 	}
 
-	entries := make([]batchResultEntry, len(results))
+	entries := make([]batchResultEntry, 0, len(results)+len(prep.folded))
 	factBudget := newFactBudget() // one lookup budget for the whole batch
-	for i, r := range results {
+	for _, r := range results {
 		if deleting[r.ID] {
-			entries[i] = batchResultEntry{ID: r.ID, Deleted: true}
+			entries = append(entries, batchResultEntry{ID: r.ID, Deleted: true})
 			continue
 		}
 		findings, repaired, hashes := repairWritten(k, []string{r.ID}, nil, newCallerView(ctx, k))
@@ -3794,7 +3855,17 @@ func batchApply(ctx requestContext, k *kb.KB, facts *factFinder, prep *preparedB
 		if h, ok := hashes[r.ID]; ok {
 			hash = h
 		}
-		entries[i] = batchResultEntry{ID: r.ID, ContentHash: hash, Findings: findings, Repaired: repaired}
+		entry := batchResultEntry{ID: r.ID, ContentHash: hash, Findings: findings, Repaired: repaired}
+		switch {
+		case prep.folded[r.ID]:
+			// One kb operation, two request operations: the write entry, then
+			// the expand one, both with the final hash.
+			entries = append(entries, entry)
+			entry = batchResultEntry{ID: r.ID, ContentHash: hash, Expanded: true}
+		case prep.expanded[r.ID]:
+			entry.Expanded = true
+		}
+		entries = append(entries, entry)
 	}
 	response := map[string]interface{}{"results": entries}
 	if dangling = uniqueSorted(dangling); len(dangling) > 0 {
@@ -3903,6 +3974,9 @@ func batchLogLines(ops []kb.BatchWriteOp, indexed map[string]bool) []string {
 		lines[i] = "- " + string(op.ID)
 		if op.Delete {
 			lines[i] += " (deleted)"
+		}
+		if op.Expand {
+			lines[i] += " (expanded)"
 		}
 		if indexed[string(op.ID)] {
 			lines[i] += " (+ index entry)"

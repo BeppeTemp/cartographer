@@ -170,6 +170,19 @@ func authorizeShaped(policy auth.Policy, k *kb.KB, name, tool string, args json.
 // allowedWrite, drafts-only rule included, and a denial names no operation.
 // name is the KB's name.
 func authorizeBatchOps(policy auth.Policy, k *kb.KB, name string, rawOps []json.RawMessage) error {
+	// The type an expand is judged on when a write of the same id creates the
+	// page in this list: the page does not exist yet, so the stored type is none.
+	creatingType := map[string]string{}
+	for _, opRaw := range rawOps {
+		var f map[string]json.RawMessage
+		if json.Unmarshal(opRaw, &f) == nil && stringField(f, "op") == "write" {
+			if id := stringField(f, "id"); id != "" {
+				if _, ok := creatingType[id]; !ok {
+					creatingType[id] = frontmatterType(f["frontmatter"])
+				}
+			}
+		}
+	}
 	for _, opRaw := range rawOps {
 		var opFields map[string]json.RawMessage
 		if json.Unmarshal(opRaw, &opFields) != nil {
@@ -178,10 +191,18 @@ func authorizeBatchOps(policy auth.Policy, k *kb.KB, name string, rawOps []json.
 		id := stringField(opFields, "id")
 		proposedType := frontmatterType(opFields["frontmatter"])
 		intent := writeIntent{proposedType: proposedType}
-		// A forced delete is refused only inside the perimeter, after
-		// allowedWrite: outside it the answer stays the generic one.
+		// A forced delete and an expand are refused under a drafts-only rule
+		// only inside the perimeter, after allowedWrite: outside it the answer
+		// stays the generic one.
 		var forceDenied bool
 		switch stringField(opFields, "op") {
+		case "expand":
+			// An expand leaves the status alone, which a drafts-only rule
+			// admits only through concept_expand, closed under that rule: the
+			// batch must not open it.
+			intent.status = statusUntouched
+			intent.proposedType = creatingType[id]
+			forceDenied = draftsOnlyOnly(policy, name)
 		case "delete":
 			intent.status = statusUntouched
 			forceDenied = forceRequested(opFields) && draftsOnlyOnly(policy, name)
