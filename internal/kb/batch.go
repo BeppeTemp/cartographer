@@ -31,6 +31,12 @@ type BatchWriteOp struct {
 	// deleted only when the same batch deletes every satellite under it and it
 	// owns no asset (D1327).
 	Delete bool
+	// Expand makes the op an expand (the semantics of ExpandConcept, on a
+	// 2-segment id): with FM it creates the concept expanded, "<id>/index.md"
+	// and no flat file, the id being absent; without FM it expands the existing
+	// flat concept, IfMatch compared with its hash when set. A write under the
+	// same expanded id in the batch gets no stub: the batch provides index.md.
+	Expand bool
 }
 
 // BatchWriteResult reports one applied operation's resulting content-hash,
@@ -149,7 +155,21 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 			deleting[op.ID] = true
 		}
 	}
+	expanding := make(map[string]bool)
+	for _, op := range ops {
+		if op.Expand && !op.Delete {
+			expanding[string(op.ID)] = true
+		}
+	}
 	for i, op := range ops {
+		if op.Expand {
+			plan, err := kb.prepareExpandOp(op)
+			if err != nil {
+				return nil, fmt.Errorf("batch op %d (%s): %w", i, op.ID, err)
+			}
+			plans[i] = plan
+			continue
+		}
 		if op.Delete {
 			abs, expandedDir, err := kb.prepareDeleteConcept(op.ID, ops, deleting)
 			if err != nil {
@@ -164,6 +184,11 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 		plan, err := kb.prepareWriteConcept(op.ID, op.FM, op.Body, op.IfMatch, false)
 		if err != nil {
 			return nil, fmt.Errorf("batch op %d (%s): %w", i, op.ID, err)
+		}
+		if plan.newExpandedDir != "" {
+			if segs := strings.Split(string(op.ID), "/"); len(segs) > 2 && expanding[strings.Join(segs[:2], "/")] {
+				plan.newExpandedDir = "" // the batch writes the parent's index.md itself
+			}
 		}
 		plans[i] = plan
 	}
@@ -200,6 +225,9 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 			continue
 		}
 		if err := snapshotOnce(plan.absPath); err != nil {
+			return nil, fmt.Errorf("batch: %w", err)
+		}
+		if err := snapshotOnce(plan.removeAbs); err != nil {
 			return nil, fmt.Errorf("batch: %w", err)
 		}
 		if plan.newExpandedDir != "" {
@@ -258,6 +286,16 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 		if plan.newExpandedDir != "" {
 			stubbed[plan.newExpandedDir] = true
 		}
+		if plan.removeAbs != "" {
+			// writeFileAtomic leaves the temp file's 0600: index.md takes the
+			// flat file's mode, as ExpandConcept does.
+			if err := os.Chmod(plan.absPath, plan.perm); err != nil {
+				return nil, rollback(fmt.Errorf("batch op %d (%s): chmod: %w", i, ops[i].ID, err))
+			}
+			if err := os.Remove(plan.removeAbs); err != nil {
+				return nil, rollback(fmt.Errorf("batch op %d (%s): move: %w", i, ops[i].ID, err))
+			}
+		}
 		results[i] = BatchWriteResult{ID: string(ops[i].ID), ContentHash: hash}
 	}
 
@@ -280,6 +318,70 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 	}
 
 	return results, nil
+}
+
+// prepareExpandOp prepares an op with Expand set, touching nothing: the plan
+// writes "<id>/index.md" and, for an expand of an existing flat concept, names
+// the flat file to remove afterwards. The id rules and error texts are those
+// of ExpandConcept.
+func (kb *KB) prepareExpandOp(op BatchWriteOp) (*writeConceptPlan, error) {
+	id := op.ID
+	if op.Delete {
+		return nil, fmt.Errorf("%w: an expand cannot also delete %s", okf.ErrInvalidConcept, id)
+	}
+	if err := okf.ValidateID(string(id)); err != nil {
+		return nil, err
+	}
+	if n := len(strings.Split(string(id), "/")); n != 2 {
+		return nil, fmt.Errorf("%w: concept_expand requires an id with exactly 2 segments (map/concept), got %d: %s",
+			okf.ErrInvalidPath, n, id)
+	}
+	direct := okf.IDToPath(id)
+	for _, rel := range []string{direct, string(id)} {
+		if err := kb.RejectSymlinkedConceptPath(rel); err != nil {
+			return nil, err
+		}
+	}
+	directAbs, err := kb.ResolvePath(direct)
+	if err != nil {
+		return nil, err
+	}
+	dirAbs, err := kb.ResolvePath(string(id))
+	if err != nil {
+		return nil, err
+	}
+	if _, statErr := os.Stat(dirAbs); statErr == nil {
+		return nil, fmt.Errorf("already_expanded: %s is already expanded", id)
+	}
+	if op.FM != nil {
+		// Create-and-expand: written as if flat, then rebased like an expand.
+		plan, err := kb.prepareWriteConcept(id, op.FM, op.Body, op.IfMatch, true)
+		if err != nil {
+			return nil, err
+		}
+		plan.content = []byte(kb.expandedContent(id, string(plan.content)))
+		return plan, nil
+	}
+	info, statErr := os.Stat(directAbs)
+	if os.IsNotExist(statErr) {
+		return nil, fmt.Errorf("%w: concept %s", okf.ErrNotFound, id)
+	}
+	if statErr != nil {
+		return nil, fmt.Errorf("expand %s: stat: %w", id, statErr)
+	}
+	raw, err := os.ReadFile(directAbs)
+	if err != nil {
+		return nil, fmt.Errorf("expand %s: read: %w", id, err)
+	}
+	if op.IfMatch != "" && okf.ContentHash(string(raw)) != op.IfMatch {
+		return nil, fmt.Errorf("%w", okf.ErrStaleWrite)
+	}
+	return &writeConceptPlan{
+		absPath:   filepath.Join(dirAbs, "index.md"),
+		content:   []byte(kb.expandedContent(id, string(raw))),
+		removeAbs: directAbs,
+		perm:      info.Mode().Perm(),
+	}, nil
 }
 
 // prepareDeleteConcept validates a batch delete and returns the absolute path

@@ -1604,6 +1604,11 @@ type writeConceptPlan struct {
 	absPath        string
 	content        []byte
 	newExpandedDir string // absolute path of a new expanded-concept dir to stub, or ""
+	// removeAbs and perm are set only by a batch expand of an existing flat
+	// concept: the flat file to remove once index.md is written, and the mode
+	// index.md takes from it.
+	removeAbs string
+	perm      os.FileMode
 }
 
 // prepareWriteConcept performs every WriteConcept validation and content
@@ -1916,23 +1921,7 @@ func (kb *KB) ExpandConcept(id okf.ConceptID) error {
 	if readErr != nil {
 		return fmt.Errorf("ExpandConcept: read %s: %w", id, readErr)
 	}
-	oldBase := string(id) + ".md"
-	newBase := string(id) + "/index.md"
-	content := string(raw)
-	// SplitFrontmatter normalises CRLF, so its body is not a suffix of CRLF
-	// content (a Windows clone with core.autocrlf): the rebase is computed on
-	// the LF form and the line endings are restored afterwards.
-	crlf := strings.Contains(content, "\r\n")
-	norm := strings.ReplaceAll(content, "\r\n", "\n")
-	_, body, _ := okf.SplitFrontmatter(norm)
-	out := content
-	if rebased, n := rewriteOutboundLinks(body, oldBase, newBase, nil, kb.danglingAssetLink); n > 0 && strings.HasSuffix(norm, body) {
-		// Splice the body back so the frontmatter keeps its exact bytes.
-		out = norm[:len(norm)-len(body)] + rebased
-		if crlf {
-			out = strings.ReplaceAll(out, "\n", "\r\n")
-		}
-	}
+	out := kb.expandedContent(id, string(raw))
 
 	// Write the final file first, then remove the source: an error at any
 	// step leaves "<id>.md" as it was and no "<id>/" behind, so the retry
@@ -1960,6 +1949,34 @@ func (kb *KB) ExpandConcept(id okf.ConceptID) error {
 		return fmt.Errorf("ExpandConcept: move %s: %w", id, err)
 	}
 	return nil
+}
+
+// expandedContent turns the content of the flat concept "<id>.md" into the
+// content of "<id>/index.md" (D77 WP2, D295, #759): ExpandConcept and the
+// batch write (WriteConceptBatch) share it, so both rebase the same way.
+//
+// Relative markdown links are rebased before the file moves one directory
+// deeper: a link written as "other.md" or "../m2/z.md" relative to
+// "<map>/<c>.md" must be rewritten for "<map>/<c>/index.md", otherwise every
+// outbound link silently breaks. Wiki-links are root-relative and untouched.
+func (kb *KB) expandedContent(id okf.ConceptID, content string) string {
+	oldBase := string(id) + ".md"
+	newBase := string(id) + "/index.md"
+	// SplitFrontmatter normalises CRLF, so its body is not a suffix of CRLF
+	// content (a Windows clone with core.autocrlf): the rebase is computed on
+	// the LF form and the line endings are restored afterwards.
+	crlf := strings.Contains(content, "\r\n")
+	norm := strings.ReplaceAll(content, "\r\n", "\n")
+	_, body, _ := okf.SplitFrontmatter(norm)
+	out := content
+	if rebased, n := rewriteOutboundLinks(body, oldBase, newBase, nil, kb.danglingAssetLink); n > 0 && strings.HasSuffix(norm, body) {
+		// Splice the body back so the frontmatter keeps its exact bytes.
+		out = norm[:len(norm)-len(body)] + rebased
+		if crlf {
+			out = strings.ReplaceAll(out, "\n", "\r\n")
+		}
+	}
+	return out
 }
 
 // expandWriteFile and expandRemoveFile are the two disk steps of
