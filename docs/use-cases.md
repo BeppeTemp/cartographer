@@ -24,8 +24,8 @@ prevents an older session from overwriting a newer revision.
 
 ## Import an existing notes directory
 
-`cartographer import` creates resumable `status: imported` drafts. Work through
-them incrementally:
+`cartographer import` reads an existing folder of notes and creates resumable
+`status: imported` drafts. Work through them incrementally:
 
 1. inventory with `concept_list`;
 2. search/read a bounded group;

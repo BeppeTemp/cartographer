@@ -18,6 +18,14 @@ same write gate, but skips the pull and the commit of external changes, refuses 
 clean, and restores `HEAD` instead of committing: no commit, no push, no `log.md` line, no search
 index change. Its audit pair is `read_only` with the resource `dry_run`. The previewed pages are on disk, and visible to readers that take no lock, until the restore.
 
+A staged import (`import_session` `commit`) is one transaction and one commit held under the same
+lock: the apply, the index regeneration, the write gate over the whole set and the commit run with the
+lock held, so the session limits (`importSessionMaxOps`, `importSessionMaxBytes`) are chosen to keep that
+time under the advisory process lock window (`processLockTimeout`, D155), the sync-in and the push, which
+are network, excluded. Any refusal or failure, the gate's included, rolls the tree back to `HEAD` and keeps
+the session, which is removed only after a commit that held. The stage actions (`begin`, `add`, `status`,
+`abort`) take no KB lock.
+
 `concept_batch` (D125) runs its whole multi-concept transaction under this
 same single per-KB lock — it does not acquire a second one. Every operation
 is validated and its content materialized in memory before the first byte is

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,9 +34,14 @@ const (
 	// importSessionTTL runs from `begin`; an `add` does not extend it.
 	importSessionTTL = time.Hour
 	// What a session holds: live operations, content bytes, chunk files.
-	importSessionMaxOps    = 5000
-	importSessionMaxBytes  = 64 << 20
+	importSessionMaxOps    = 125
+	importSessionMaxBytes  = 1 << 20
 	importSessionMaxChunks = 1000
+	// importSessionMaxDisk bounds the chunk files on disk, the dead operations
+	// of a chunk a later add only partly supersedes included: a chunk whose
+	// operations are all superseded is removed, so add, change, add cannot grow
+	// past it.
+	importSessionMaxDisk = 2 * importSessionMaxBytes
 
 	importDirName    = "import"
 	importMarkerName = "open"
@@ -105,6 +111,7 @@ type importChunk struct {
 	Ops        json.RawMessage `json:"ops"`
 	Staged     []importStaged  `json:"staged"`
 	Supersedes []string        `json:"supersedes,omitempty"`
+	size       int64           // bytes of the file as read; not part of it
 }
 
 // importState is a session as the chunks derive it.
@@ -115,6 +122,8 @@ type importState struct {
 	Staged map[string]importStaged
 	Ops    int
 	Bytes  int
+	// Disk is the size of the chunk files.
+	Disk int64
 }
 
 type importStore struct {
@@ -295,6 +304,9 @@ func (st *importStore) loadLocked(owner importOwner, id string) (*importState, e
 		state.Ops += e.Ops
 		state.Bytes += e.Bytes
 	}
+	for _, c := range chunks {
+		state.Disk += c.size
+	}
 	return state, nil
 }
 
@@ -309,8 +321,16 @@ func readImportChunks(dir string) ([]importChunk, error) {
 			continue
 		}
 		var c importChunk
-		if err := readJSONFile(filepath.Join(dir, e.Name()), 2*importSessionMaxBytes+(1<<20), &c); err != nil {
+		path := filepath.Join(dir, e.Name())
+		err := readJSONFile(path, importSessionMaxDisk+(1<<20), &c)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // removed by an add that superseded all of it
+		}
+		if err != nil {
 			return nil, fmt.Errorf("import_session_corrupt: %s", e.Name())
+		}
+		if fi, err := os.Lstat(path); err == nil {
+			c.size = fi.Size()
 		}
 		chunks = append(chunks, c)
 	}
@@ -337,10 +357,25 @@ func (st *importStore) addChunk(owner importOwner, id string, ops json.RawMessag
 		}
 	}
 	for _, e := range staged {
+		// An entry that extends a live one (an expand joining the page an
+		// earlier chunk creates) carries the earlier part too: count it once.
+		if old, ok := state.Staged[e.ID]; ok && !slices.Contains(supersedes, e.ID) {
+			liveOps -= old.Ops
+			liveBytes -= old.Bytes
+		}
 		liveOps += e.Ops
 		liveBytes += e.Bytes
 	}
-	if liveOps > importSessionMaxOps || liveBytes > importSessionMaxBytes || len(state.Chunks) >= importSessionMaxChunks {
+	dead := deadImportChunks(state.Chunks, supersedes)
+	disk := state.Disk
+	for _, c := range state.Chunks {
+		if dead[c.N] {
+			disk -= c.size
+		}
+	}
+	probe, _ := json.Marshal(importChunk{N: 1 + len(state.Chunks), Ops: ops, Staged: staged, Supersedes: supersedes})
+	if liveOps > importSessionMaxOps || liveBytes > importSessionMaxBytes || len(state.Chunks)-len(dead) >= importSessionMaxChunks ||
+		disk+int64(len(probe)) > importSessionMaxDisk {
 		return nil, &importError{Code: "import_session_full", Msg: fmt.Sprintf("the session holds at most %d operations, %d bytes and %d chunks", importSessionMaxOps, importSessionMaxBytes, importSessionMaxChunks)}
 	}
 	dir := st.sessionDir(id)
@@ -357,17 +392,81 @@ func (st *importStore) addChunk(owner importOwner, id string, ops json.RawMessag
 		}
 		err = createExclusive(filepath.Join(dir, "chunk-"+strconv.Itoa(next)+".json"), data)
 		if err == nil {
+			for _, c := range state.Chunks {
+				if dead[c.N] {
+					os.Remove(filepath.Join(dir, "chunk-"+strconv.Itoa(c.N)+".json")) // a leftover is swept with the session
+				}
+			}
 			return st.loadLocked(owner, id)
 		}
 		if !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
-		// Another process took this number: look at the next one, a little later.
-		next++
+		// Another process took this number, and may be taking the ones after it
+		// while this one waits: start again from the highest on disk, a little later.
+		next = max(next+1, lastImportChunkNumber(dir)+1)
 		st.sleep(wait)
 		wait *= 2
 	}
 	return nil, &importError{Code: "import_session_busy", Msg: "another writer is adding to the session", RetryAfter: time.Second}
+}
+
+// lastImportChunkNumber is the highest chunk number in the session directory
+// (0 when none or unreadable): one ReadDir, no file read.
+func lastImportChunkNumber(dir string) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	last := 0
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, "chunk-") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		if n, err := strconv.Atoi(name[len("chunk-") : len(name)-len(".json")]); err == nil && n > last {
+			last = n
+		}
+	}
+	return last
+}
+
+// deadImportChunks lists the chunks (by number) none of whose operations is
+// live once the chunks in order and then supersedes are applied: nothing can
+// need them again, so the add that supersedes the last of them removes the file.
+func deadImportChunks(chunks []importChunk, supersedes []string) map[int]bool {
+	live := map[int]int{}
+	byID := map[string][]int{}
+	drop := func(ids []string) {
+		for _, sid := range ids {
+			for _, n := range byID[sid] {
+				live[n]--
+			}
+			delete(byID, sid)
+		}
+	}
+	for _, c := range chunks {
+		drop(c.Supersedes)
+		var raws []json.RawMessage
+		if json.Unmarshal(c.Ops, &raws) != nil || len(raws) == 0 {
+			live[c.N] = 1 // not understood, or nothing to supersede: kept
+			continue
+		}
+		for _, raw := range raws {
+			var h importOpHead
+			_ = json.Unmarshal(raw, &h)
+			byID[h.ID] = append(byID[h.ID], c.N)
+			live[c.N]++
+		}
+	}
+	drop(supersedes)
+	dead := map[int]bool{}
+	for _, c := range chunks {
+		if live[c.N] <= 0 {
+			dead[c.N] = true
+		}
+	}
+	return dead
 }
 
 // createExclusive writes path whole or not at all, never over a file: a private
@@ -412,6 +511,27 @@ func (st *importStore) abort(owner importOwner, id string, admin bool) (bool, er
 		return false, err
 	}
 	return true, st.removeLocked(id)
+}
+
+// finish removes the session a commit applied. A removal that fails (a file a
+// scanner or another process holds open) can pass: it is tried again after a
+// growing wait, and the last error is returned; the session then waits for its
+// expiry, and its staged hashes no longer match the committed pages, so a
+// second commit of it is refused as stale rather than applied twice.
+func (st *importStore) finish(id string) error {
+	var err error
+	wait := importChunkBackoff
+	for try := 0; try < importChunkTries; try++ {
+		st.mu.Lock()
+		err = st.removeLocked(id)
+		st.mu.Unlock()
+		if err == nil {
+			return nil
+		}
+		st.sleep(wait)
+		wait *= 2
+	}
+	return err
 }
 
 func (st *importStore) removeLocked(id string) error {

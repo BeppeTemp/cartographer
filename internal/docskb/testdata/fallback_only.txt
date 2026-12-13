@@ -7,7 +7,6 @@ what should the agent ask the user before installing anything?	using-cartographe
 how do I back up a server and recover from a disaster?	using-cartographer/deployment/backup-and-disaster-recovery
 how does sync detect drift on the client?	using-cartographer/sync/detection-and-triggers-layered-model
 how do I keep a runbook current during an incident?	using-cartographer/use-cases/maintain-a-runbook-during-an-incident
-how do I import an existing folder of notes?	using-cartographer/use-cases/import-an-existing-notes-directory
 which principles guide the design of Cartographer?	internals-contributing/overview/principles
 how do bearer tokens and per-KB scopes work?	internals-contributing/transport-auth/per-kb-scopes
 why should an agent record unknowns as gaps?	internals-contributing/loop/record-unknowns-as-gaps

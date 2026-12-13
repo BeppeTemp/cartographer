@@ -106,7 +106,7 @@ with its fix. Write what the gate accepts:
   true` on its creating write, and a link to it from the page that owns the nearest subject. The
   map's index is not a link: a page no concept links to is an orphan (one at the map's top level
   escapes only by linking out). More pages than one `concept_batch` call holds are staged with
-  `import_session` (`begin`, `add`, `status`).
+  `import_session` (`begin`, `add`, `status`, then `commit` with `dry_run` before the real `commit`).
 - **Link, don't copy**: a fact another page owns is a `[[id]]` link to that page, not a second copy; a fact owned by a page of another mounted KB is `[[kb:<name>/<id>]]` (a link only if that KB is readable and served on the connection, otherwise plain text).
 - Open work is a checkbox (`- [ ] …`) on the page that owns it, never a `TODO`/`TBD`/`FIXME`
   marker; an unknown is a `Contradiction`, or the checkbox fallback of step 7.

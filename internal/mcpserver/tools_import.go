@@ -19,24 +19,31 @@ const importStatusStaleMax = 100
 
 // toolImportSession is the staged import: operations arrive in chunks that each
 // obey the per-call limits of concept_batch, are validated on arrival and are
-// parked in the store (importstore.go). Every action here touches local state
-// only: no KB lock, no commit, no sync. It is OwnsCommit for the write veto,
-// and WritesNothing for the actions that stage.
-func toolImportSession(k *kb.KB) Tool {
-	return Tool{
+// parked in the store (importstore.go). The stage actions touch local state
+// only: no KB lock, no commit, no sync. `commit` goes through gitWrap, so the
+// tool is OwnsCommit for the write veto, WritesNothing for the actions that
+// stage, and Previews for a commit with dry_run (never WritesNothing).
+func toolImportSession(k *kb.KB, facts *factFinder) Tool {
+	// The commit action is the one that writes: it runs through gitWrap (sync,
+	// one gate, one commit, one push); the stage actions never reach it.
+	commit := gitWrap(k, importCommitTool(k, facts))
+	t := Tool{
 		Name: "import_session",
 		Description: "Stage an import larger than one concept_batch call. One session per KB, one hour. " +
 			"action: begin; add (session, operations: the concept_batch operations, checked on arrival, replaced by id); " +
-			"status (session); abort (session).",
+			"status (session); abort (session); commit (session, dry_run, plan_hash): all of it, one gate, one commit.",
 		OwnsCommit:    true,
 		WritesNothing: importStagesOnly,
+		Previews:      importCommitDryRun,
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["action"],
 			"properties": {
-				"action": {"type": "string", "enum": ["begin", "add", "status", "abort"]},
+				"action": {"type": "string", "enum": ["begin", "add", "status", "abort", "commit"]},
 				"session": {"type": "string"},
-				"operations": {"type": "array", "items": {"type": "object"}}
+				"operations": {"type": "array", "items": {"type": "object"}},
+				"dry_run": {"type": "boolean"},
+				"plan_hash": {"type": "string"}
 			}
 		}`),
 		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
@@ -63,8 +70,10 @@ func toolImportSession(k *kb.KB) Tool {
 				res, err = importStatus(k, st, owner, params.Session)
 			case "abort":
 				res, err = importAbort(st, owner, params.Session, p.Policy.Admin)
+			case "commit":
+				return commit.Handler(ctx, args)
 			default:
-				return errorResult("'action' must be begin, add, status or abort"), nil
+				return errorResult("'action' must be begin, add, status, abort or commit"), nil
 			}
 			if err != nil {
 				return errorResult(err.Error()), nil
@@ -72,6 +81,9 @@ func toolImportSession(k *kb.KB) Tool {
 			return res, nil
 		},
 	}
+	t.InputSchema = withReasonProperty(t.Name, t.InputSchema)
+	t.GitWrapped = true // accepts `reason`, which the commit carries
+	return t
 }
 
 // importStagesOnly is WritesNothing: the actions that stage write local state,

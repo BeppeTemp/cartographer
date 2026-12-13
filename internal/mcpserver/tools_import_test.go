@@ -19,7 +19,7 @@ func importCtx(id string, admin bool) context.Context {
 // importCall runs the tool's handler and decodes a JSON result.
 func importCall(t *testing.T, k *kb.KB, ctx context.Context, args string) (map[string]interface{}, string) {
 	t.Helper()
-	res, err := toolImportSession(k).Handler(ctx, json.RawMessage(args))
+	res, err := toolImportSession(k, nil).Handler(ctx, json.RawMessage(args))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,11 +72,11 @@ func TestImportSessionAddStagesChunksAndRefusesAWholeBadChunk(t *testing.T) {
 	ctx := importCtx("token-a", false)
 	id := beginImport(t, k, ctx)
 	for c := 0; c < 3; c++ {
-		out, msg := importCall(t, k, ctx, fmt.Sprintf(`{"action":"add","session":%q,"operations":%s}`, id, importOpsJSON(50, fmt.Sprintf("c%d", c))))
+		out, msg := importCall(t, k, ctx, fmt.Sprintf(`{"action":"add","session":%q,"operations":%s}`, id, importOpsJSON(40, fmt.Sprintf("c%d", c))))
 		if msg != "" {
 			t.Fatalf("chunk %d: %s", c, msg)
 		}
-		if int(out["staged_ops"].(float64)) != 50*(c+1) {
+		if int(out["staged_ops"].(float64)) != 40*(c+1) {
 			t.Fatalf("chunk %d: %v", c, out)
 		}
 	}
@@ -179,7 +179,7 @@ func TestImportSessionStageActionsWriteNoTreeAndSkipTheVeto(t *testing.T) {
 	if now, _ := gitx.HeadSHA(k.Root); now != head {
 		t.Fatalf("HEAD moved: %s -> %s", head, now)
 	}
-	tool := toolImportSession(k)
+	tool := toolImportSession(k, nil)
 	for _, a := range []string{"begin", "add", "status", "abort"} {
 		if callWrites(&tool, json.RawMessage(`{"action":"`+a+`"}`)) {
 			t.Errorf("%s is judged by the write veto", a)

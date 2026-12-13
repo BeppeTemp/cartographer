@@ -653,7 +653,9 @@ with backlink rewriting across the whole KB (D72); `concept_batch` batches
 `write`/`patch`/`delete` operations across several **distinct** concepts as one
 atomic logical operation — one commit, one summary `log.md` entry, and a
 full rollback of every already-written file if any later step (including an
-index update) fails (D125). Sequential `concept_write`/`concept_patch` calls
+index update) fails (D125). An import too large for one call stages its
+operations through `import_session` and commits them as the same kind of
+batch, once: one commit, one `log.md` entry (§Pending import sessions). Sequential `concept_write`/`concept_patch` calls
 remain the right tool for independent, unrelated edits; `concept_batch`
 exists so an interrupted multi-page refactor cannot leave a partially
 realigned KB.
