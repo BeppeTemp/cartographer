@@ -165,6 +165,45 @@ func authorizeShaped(policy auth.Policy, k *kb.KB, name, tool string, args json.
 	return authorizeRules(policy, k, name, tool, args, shape)
 }
 
+// authorizeBatchOps is the per-operation rule of a call that carries a list of
+// concept operations (concept_batch): every operation must individually pass
+// allowedWrite, drafts-only rule included, and a denial names no operation.
+// name is the KB's name.
+func authorizeBatchOps(policy auth.Policy, k *kb.KB, name string, rawOps []json.RawMessage) error {
+	for _, opRaw := range rawOps {
+		var opFields map[string]json.RawMessage
+		if json.Unmarshal(opRaw, &opFields) != nil {
+			return deny(denyBadArguments)
+		}
+		id := stringField(opFields, "id")
+		proposedType := frontmatterType(opFields["frontmatter"])
+		intent := writeIntent{proposedType: proposedType}
+		// A forced delete is refused only inside the perimeter, after
+		// allowedWrite: outside it the answer stays the generic one.
+		var forceDenied bool
+		switch stringField(opFields, "op") {
+		case "delete":
+			intent.status = statusUntouched
+			forceDenied = forceRequested(opFields) && draftsOnlyOnly(policy, name)
+		case "patch":
+			intent.status = statusPatch
+			intent.mentionsStatus = patchMentionsStatus(opFields)
+		default:
+			// "write", and an unknown op as the strictest: the handler
+			// rejects the unknown one anyway.
+			intent.status = statusFullWrite
+			intent.fm = frontmatterMap(opFields["frontmatter"])
+		}
+		if err := writeDenial(allowedWrite(policy, k, name, id, intent), deny(denyOutsideScope, "an operation is outside the maps, journals or types the token grants")); err != nil {
+			return err
+		}
+		if forceDenied {
+			return deny(denyDraftsOnly)
+		}
+	}
+	return nil
+}
+
 // authorizeRules is the body of authorizeShaped once the closed-tool step has
 // passed.
 func authorizeRules(policy auth.Policy, k *kb.KB, name, tool string, args json.RawMessage, shape toolShape) error {
@@ -352,38 +391,7 @@ func authorizeRules(policy auth.Policy, k *kb.KB, name, tool string, args json.R
 		if json.Unmarshal(args, &batchArgs) != nil || len(batchArgs.Operations) == 0 {
 			return deny(denyBadArguments)
 		}
-		for _, opRaw := range batchArgs.Operations {
-			var opFields map[string]json.RawMessage
-			if json.Unmarshal(opRaw, &opFields) != nil {
-				return deny(denyBadArguments)
-			}
-			id := stringField(opFields, "id")
-			proposedType := frontmatterType(opFields["frontmatter"])
-			intent := writeIntent{proposedType: proposedType}
-			// A forced delete is refused only inside the perimeter, after
-			// allowedWrite: outside it the answer stays the generic one.
-			var forceDenied bool
-			switch stringField(opFields, "op") {
-			case "delete":
-				intent.status = statusUntouched
-				forceDenied = forceRequested(opFields) && draftsOnlyOnly(policy, name)
-			case "patch":
-				intent.status = statusPatch
-				intent.mentionsStatus = patchMentionsStatus(opFields)
-			default:
-				// "write", and an unknown op as the strictest: the handler
-				// rejects the unknown one anyway.
-				intent.status = statusFullWrite
-				intent.fm = frontmatterMap(opFields["frontmatter"])
-			}
-			if err := writeDenial(allowedWrite(policy, k, name, id, intent), deny(denyOutsideScope, "an operation is outside the maps, journals or types the token grants")); err != nil {
-				return err
-			}
-			if forceDenied {
-				return deny(denyDraftsOnly)
-			}
-		}
-		return nil
+		return authorizeBatchOps(policy, k, name, batchArgs.Operations)
 	}
 	// index_patch addresses a bounded root/Map/Journal resource, not a
 	// concept: it is authorized against that resource directly rather than

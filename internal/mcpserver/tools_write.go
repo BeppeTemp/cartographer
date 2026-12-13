@@ -3392,11 +3392,9 @@ func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 			if err := json.Unmarshal(args, &params); err != nil {
 				return errorResult("invalid params: " + err.Error()), nil
 			}
-			if len(params.Operations) == 0 {
-				return errorResult("'operations' cannot be empty"), nil
-			}
-			if len(params.Operations) > conceptBatchMaxOps {
-				return errorResult(fmt.Sprintf("'operations' has %d entries, exceeding the max of %d", len(params.Operations), conceptBatchMaxOps)), nil
+			caps := batchCaps{maxOps: conceptBatchMaxOps, maxBytes: conceptBatchMaxTotalBytes}
+			if err := caps.checkCount(len(params.Operations)); err != nil {
+				return errorResult(err.Error()), nil
 			}
 			// plan_hash pre-pass: under the KB lock gitWrap holds, on the state
 			// the write starts from. Only a dry run or a call that passes a
@@ -3419,318 +3417,393 @@ func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 				planHash = h
 			}
 
-			ops := make([]kb.BatchWriteOp, 0, len(params.Operations))
-			seen := make(map[string]bool, len(params.Operations))
-			totalBytes := 0
-			droppedByID := map[string][]findingOut{}
-			prevByID := map[string]string{} // body before the batch: read before the write (D351)
-			var indexPending []pendingIndexEntry
-			deleting := map[string]bool{} // ids of the batch's delete operations (D1327)
-			forced := map[string]bool{}   // delete operations with force: the cross-KB refusal is lifted
-
-			for i, raw := range params.Operations {
-				label := fmt.Sprintf("operation %d of %d", i+1, len(params.Operations))
-
-				var op batchOperationRequest
-				if err := unmarshalKeepNumbers(raw, &op); err != nil {
-					return errorResult(fmt.Sprintf("%s: invalid params: %v", label, err)), nil
-				}
-				if op.ID == "" {
-					return errorResult(fmt.Sprintf("%s: 'id' is required", label)), nil
-				}
-				if id, err := okf.PathToID(op.ID + ".md"); err != nil || string(id) != op.ID {
-					return errorResult(fmt.Sprintf("%s (%s): invalid ConceptID (use kebab-case path segments)", label, op.ID)), nil
-				}
-				if seen[op.ID] {
-					return errorResult(fmt.Sprintf("%s (%s): duplicate id in batch", label, op.ID)), nil
-				}
-				seen[op.ID] = true
-				label = fmt.Sprintf("%s (%s)", label, op.ID)
-
-				if op.Force && op.Op != "delete" && op.Op != "write" {
-					return errorResult(fmt.Sprintf("%s: force applies to delete and write operations only", label)), nil
-				}
-				var rawFields map[string]json.RawMessage
-				_ = json.Unmarshal(raw, &rawFields)
-				_, hasEdits := rawFields["edits"]
-				hasSingle := op.OldString != "" || op.NewString != "" || op.ReplaceAll
-
-				existing, readErr := k.ReadConcept(okf.ConceptID(op.ID))
-				existed := readErr == nil
-				if existed {
-					prevByID[op.ID] = existing.Body
-				}
-				if readErr != nil && !errors.Is(readErr, okf.ErrNotFound) {
-					return errorResult(fmt.Sprintf("%s: %v", label, readErr)), nil
-				}
-
-				var fm *okf.Frontmatter
-				var body string
-
-				switch op.Op {
-				case "write":
-					if hasEdits || hasSingle {
-						return errorResult(fmt.Sprintf("%s: 'old_string'/'new_string'/'replace_all'/'edits' are patch-only fields", label)), nil
-					}
-					if op.Frontmatter == nil {
-						return errorResult(fmt.Sprintf("%s: 'frontmatter' is required for a write operation", label)), nil
-					}
-					if err := rejectToolParamKeys(op.Frontmatter, false); err != nil {
-						return errorResult(fmt.Sprintf("%s: %v", label, relPathErr(err, k.Root))), nil
-					}
-					if existed && op.IfMatch == "" {
-						return errorResult(fmt.Sprintf("%s: if_match is required to update an existing concept", label)), nil
-					}
-					if op.IfMatch != "" {
-						if !existed {
-							return errorResult(fmt.Sprintf("stale_write: %s: file not found", label)), nil
-						}
-						if existing.ContentHash != op.IfMatch {
-							return errorResult(fmt.Sprintf("stale_write: %s: content_hash does not match if_match%s", label, staleConceptSuffix(ctx, k, op.ID))), nil
-						}
-					}
-					if existed && !op.Force {
-						if d, bad := checkDegradedRewrite(k, existing, op.Body); bad {
-							return errorResult(degradedRewriteError(label, d)), nil
-						}
-					}
-					var err error
-					fm, err = okf.ParseFrontmatter("")
-					if err != nil {
-						return errorResult(fmt.Sprintf("%s: internal frontmatter error: %v", label, relPathErr(err, k.Root))), nil
-					}
-					if err := applyFrontmatterMap(fm, op.Frontmatter); err != nil {
-						return errorResult(fmt.Sprintf("%s: %v", label, relPathErr(err, k.Root))), nil
-					}
-					body = op.Body
-
-				case "patch":
-					if op.IfMatch == "" {
-						return errorResult(fmt.Sprintf("%s: 'if_match' is required for a patch operation: %s", label, ifMatchHowTo)), nil
-					}
-					if !existed {
-						return errorResult(fmt.Sprintf("%s: not found", label)), nil
-					}
-					if existing.ContentHash != op.IfMatch {
-						return errorResult(fmt.Sprintf("stale_write: %s: content_hash does not match if_match%s", label, staleConceptSuffix(ctx, k, op.ID))), nil
-					}
-					if hasEdits && hasSingle {
-						return errorResult(fmt.Sprintf("%s: 'edits' is mutually exclusive with top-level 'old_string'/'new_string'/'replace_all'", label)), nil
-					}
-					// Frontmatter-only is legitimate, as in concept_patch (#321).
-					pfm := patchFrontmatter{Merge: op.Frontmatter, Append: op.FMAppend, Remove: op.FMRemove, Unset: op.Unset}
-					hasFM := pfm.any()
-					if !hasEdits && !hasSingle && !hasFM {
-						return errorResult(fmt.Sprintf("%s: 'old_string' is required (or provide 'edits' for a batch of edits, or 'frontmatter'/'frontmatter_append'/'frontmatter_remove'/'unset' alone)", label)), nil
-					}
-					if hasEdits && len(op.Edits) == 0 && !hasFM {
-						return errorResult(fmt.Sprintf("%s: 'edits' cannot be empty", label)), nil
-					}
-					if hasSingle && op.OldString == "" {
-						return errorResult(fmt.Sprintf("%s: 'old_string' is required", label)), nil
-					}
-
-					body = existing.Body
-					if hasEdits {
-						for ei, e := range op.Edits {
-							if e.OldString == "" {
-								return errorResult(fmt.Sprintf("%s, edit %d of %d: 'old_string' is required", label, ei+1, len(op.Edits))), nil
-							}
-							newBody, _, editErr := applyPatchEdit(body, e.OldString, e.NewString, e.ReplaceAll)
-							if editErr != nil {
-								return errorResult(fmt.Sprintf("%s, edit %d of %d: %v%s", label, ei+1, len(op.Edits), editErr, editChainNote(ei+1))), nil
-							}
-							body = newBody
-						}
-					} else if hasSingle {
-						newBody, _, editErr := applyPatchEdit(body, op.OldString, op.NewString, op.ReplaceAll)
-						if editErr != nil {
-							return errorResult(fmt.Sprintf("%s: %v", label, editErr)), nil
-						}
-						body = newBody
-					}
-
-					var err error
-					fm, err = okf.ParseFrontmatter(existing.FrontmatterRaw)
-					if err != nil {
-						return errorResult(fmt.Sprintf("%s: parse frontmatter: %v", label, err)), nil
-					}
-					dropped, err := applyPatchFrontmatter(fm, pfm)
-					if err != nil {
-						return errorResult(fmt.Sprintf("%s: %v", label, relPathErr(err, k.Root))), nil
-					}
-					if msg := droppedFinding(op.ID, dropped); msg != nil {
-						droppedByID[op.ID] = msg
-					}
-
-				case "delete":
-					if hasEdits || hasSingle || op.Frontmatter != nil || op.FMAppend != nil || op.FMRemove != nil || len(op.Unset) > 0 || op.Body != "" || op.IndexEntry {
-						return errorResult(fmt.Sprintf("%s: a delete operation takes only 'id', 'if_match' and 'force'", label)), nil
-					}
-					if !existed {
-						return errorResult(fmt.Sprintf("%s: not found", label)), nil
-					}
-					if op.IfMatch != "" && existing.ContentHash != op.IfMatch {
-						return errorResult(fmt.Sprintf("stale_write: %s: content_hash does not match if_match%s", label, staleConceptSuffix(ctx, k, op.ID))), nil
-					}
-					deleting[op.ID] = true
-					if op.Force {
-						forced[op.ID] = true
-					}
-					ops = append(ops, kb.BatchWriteOp{ID: okf.ConceptID(op.ID), Delete: true})
-					continue
-
-				case "":
-					return errorResult(fmt.Sprintf("%s: 'op' is required (\"write\", \"patch\" or \"delete\")", label)), nil
-				default:
-					msg := fmt.Sprintf("%s: invalid 'op' %q (must be \"write\", \"patch\" or \"delete\")", label, op.Op)
-					switch strings.ToLower(op.Op) {
-					case "move", "rename", "mv":
-						msg += "; to move or rename a concept use concept_move"
-					}
-					return errorResult(msg), nil
-				}
-
-				if fm.Type() == "" {
-					return errorResult(fmt.Sprintf("%s: type field is required", label)), nil
-				}
-				if err := mapContractViolation(k, op.ID, fm); err != nil {
-					return errorResult(fmt.Sprintf("%s: %v", label, relPathErr(err, k.Root))), nil
-				}
-
-				if op.IndexEntry {
-					if op.Op == "write" {
-						if cerr := k.CheckNewConceptID(okf.ConceptID(op.ID)); cerr != nil {
-							return errorResult(fmt.Sprintf("%s: %v", label, relPathErr(cerr, k.Root))), nil
-						}
-					}
-					if op.Op != "write" || existed || op.IfMatch != "" {
-						return errorResult(fmt.Sprintf("%s: 'index_entry' applies only to a creation", label)), nil
-					}
-					p, planErr := planIndexEntry(k, op.ID)
-					if planErr != nil {
-						return errorResult(fmt.Sprintf("%s: %v", label, planErr)), nil
-					}
-					indexPending = append(indexPending, p)
-				}
-
-				totalBytes += batchOpBytes(op, hasEdits, body, fm)
-				if totalBytes > conceptBatchMaxTotalBytes {
-					return errorResult(fmt.Sprintf("%s: aggregate batch content exceeds %d bytes", label, conceptBatchMaxTotalBytes)), nil
-				}
-
-				ops = append(ops, kb.BatchWriteOp{ID: okf.ConceptID(op.ID), FM: fm, Body: body, IfMatch: op.IfMatch})
-			}
-
-			// A delete is blocked by a link from a page the batch does not
-			// delete: the pages deleted together may link each other (D1327).
-			written := map[string]bool{} // ids of the batch's write and patch operations
-			for _, op := range ops {
-				if !op.Delete {
-					written[string(op.ID)] = true
-				}
-			}
-			var dangling []string // KBs a forced delete leaves links in
-			for _, op := range ops {
-				if !op.Delete {
-					continue
-				}
-				// Links from other KBs the caller can write: no page of this
-				// batch is theirs, so none is exempt; force lifts this part only.
-				if cross := crossDeleteBlockers(ctx, k, string(op.ID)); len(cross) > 0 {
-					if !forced[string(op.ID)] {
-						return errorResult(fmt.Sprintf("inbound_links: %d page(s) of other KBs still link to %s: %s. "+
-							"Relink them there, set force: true on this delete operation to leave them dangling, or use concept_delete; nothing was deleted",
-							len(cross), op.ID, formatIDList(cross))), nil
-					}
-					dangling = append(dangling, crossKBsOf(cross)...)
-				}
-				linkers, err := deleteBlockers(ctx, k, string(op.ID))
-				if err != nil {
-					return errorResult(fmt.Sprintf("operation (%s): read links: %v", op.ID, relPathErr(err, k.Root))), nil
-				}
-				// A linker the batch deletes does not block; one it writes or
-				// patches is judged on its content after the batch (D1327).
-				var outside []string
-				for _, l := range linkers {
-					if !deleting[l] && !written[l] {
-						outside = append(outside, l)
-					}
-				}
-				for _, w := range ops {
-					if !w.Delete && batchOpLinksTo(k, w, string(op.ID)) {
-						outside = append(outside, string(w.ID))
-					}
-				}
-				sort.Strings(outside)
-				if len(outside) > 0 {
-					return errorResult(fmt.Sprintf("inbound_links: %d concept(s) outside the batch still link to %s: %s. "+
-						"Delete or relink them in the same batch, or use supersede (retire the page but keep it); nothing was deleted",
-						len(outside), op.ID, formatIDList(outside))), nil
-				}
-			}
-
-			indexed := map[string]bool{}
-			for _, p := range indexPending {
-				if p.add {
-					indexed[p.id] = true
-				}
-			}
-			logMessage := fmt.Sprintf("concept_batch (%d operation(s)):\n%s", len(ops), strings.Join(batchLogLines(ops, indexed), "\n"))
-
-			// TRAP (D714): WriteConceptBatch restores only the files and log it
-			// wrote; applyIndexEntries restores the indexes it patched itself
-			// before returning its error, which then rolls the rest back.
-			var dropNotes []string
-			results, err := k.WriteConceptBatch(ops, logMessage, func([]kb.BatchWriteResult) error {
-				if err := applyIndexEntries(k, indexPending); err != nil {
-					return err
-				}
-				// The deleted concepts' lines leave their curated indexes in the
-				// same commit (#1764); a failed edit is a note, so it needs no undo.
-				for _, op := range ops {
-					if op.Delete {
-						if note := dropDeletedEntry(ctx, k, string(op.ID)); note != "" {
-							dropNotes = append(dropNotes, note)
-						}
-					}
-				}
-				return nil
-			})
+			prep, err := batchPreflight(ctx, k, params.Operations, caps, nil)
 			if err != nil {
-				return errorResult(batchWriteError(ctx, k, ops, err)), nil
+				return errorResult(err.Error()), nil
 			}
-
-			entries := make([]batchResultEntry, len(results))
-			factBudget := newFactBudget() // one lookup budget for the whole batch
-			for i, r := range results {
-				if deleting[r.ID] {
-					entries[i] = batchResultEntry{ID: r.ID, Deleted: true}
-					continue
-				}
-				findings, repaired, hashes := repairWritten(k, []string{r.ID}, nil, newCallerView(ctx, k))
-				findings = append(findings, droppedByID[r.ID]...)
-				findings = withFacts(findings, facts, ctx, r.ID, prevByID[r.ID], factBudget)
-				hash := r.ContentHash
-				if h, ok := hashes[r.ID]; ok {
-					hash = h
-				}
-				entries[i] = batchResultEntry{ID: r.ID, ContentHash: hash, Findings: findings, Repaired: repaired}
+			response, err := batchApply(ctx, k, facts, prep, batchLogMessage("concept_batch", prep))
+			if err != nil {
+				return errorResult(err.Error()), nil
 			}
-			response := map[string]interface{}{"results": entries}
 			if params.DryRun {
 				response["dry_run"] = true
 				response["plan_hash"] = planHash
 			}
-			if dangling = uniqueSorted(dangling); len(dangling) > 0 {
-				response["cross_kb"] = map[string][]string{"dangling": dangling}
-			}
-			if notes := append(indexEntryNotes(indexPending), dropNotes...); len(notes) > 0 {
-				response["curated_indexes"] = notes
-			}
 			return jsonResult(response), nil
 		},
 	}
+}
+
+// batchCaps are the limits one batchPreflight call enforces: concept_batch
+// passes its two constants, a staged import passes its own.
+type batchCaps struct {
+	maxOps   int // operations per call
+	maxBytes int // aggregate decoded content per call
+}
+
+// checkCount refuses an empty operation list or one over the operation cap.
+func (c batchCaps) checkCount(n int) *batchRefusal {
+	if n == 0 {
+		return refusal("'operations' cannot be empty")
+	}
+	if n > c.maxOps {
+		return refusal(fmt.Sprintf("'operations' has %d entries, exceeding the max of %d", n, c.maxOps))
+	}
+	return nil
+}
+
+// stagedIDs maps an id to what an earlier chunk of a staged import staged for
+// it, so a later chunk can tell a page an earlier chunk creates from an unknown
+// one. concept_batch passes nil; batchPreflight only threads it through.
+type stagedIDs map[string]string
+
+// batchRefusal is a refusal of a batch with the exact text the handler answers
+// (errorResult). Nothing was written when it is returned.
+type batchRefusal struct{ msg string }
+
+func (r *batchRefusal) Error() string { return r.msg }
+
+func refusal(msg string) *batchRefusal { return &batchRefusal{msg: msg} }
+
+// preparedBatch is a batch that passed batchPreflight: what batchApply writes.
+type preparedBatch struct {
+	ops          []kb.BatchWriteOp
+	indexPending []pendingIndexEntry
+	droppedByID  map[string][]findingOut
+	prevByID     map[string]string // body before the batch: read before the write (D351)
+	deleting     map[string]bool   // ids of the batch's delete operations (D1327)
+	forced       map[string]bool   // delete operations with force: the cross-KB refusal is lifted
+	dangling     []string          // KBs a forced delete leaves links in
+}
+
+// batchLogMessage is the log entry of a batch: prefix, the operation count and
+// one line per id.
+func batchLogMessage(prefix string, p *preparedBatch) string {
+	indexed := map[string]bool{}
+	for _, ip := range p.indexPending {
+		if ip.add {
+			indexed[ip.id] = true
+		}
+	}
+	return fmt.Sprintf("%s (%d operation(s)):\n%s", prefix, len(p.ops), strings.Join(batchLogLines(p.ops, indexed), "\n"))
+}
+
+// batchPreflight validates every operation of a batch against the KB as it is
+// and plans the writes, touching nothing. A refusal is a *batchRefusal.
+// staged is not read yet (nil for concept_batch).
+func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps batchCaps, staged stagedIDs) (*preparedBatch, error) {
+	if err := caps.checkCount(len(raws)); err != nil {
+		return nil, err
+	}
+	_ = staged
+	ops := make([]kb.BatchWriteOp, 0, len(raws))
+	seen := make(map[string]bool, len(raws))
+	totalBytes := 0
+	droppedByID := map[string][]findingOut{}
+	prevByID := map[string]string{} // body before the batch: read before the write (D351)
+	var indexPending []pendingIndexEntry
+	deleting := map[string]bool{} // ids of the batch's delete operations (D1327)
+	forced := map[string]bool{}   // delete operations with force: the cross-KB refusal is lifted
+
+	for i, raw := range raws {
+		label := fmt.Sprintf("operation %d of %d", i+1, len(raws))
+
+		var op batchOperationRequest
+		if err := unmarshalKeepNumbers(raw, &op); err != nil {
+			return nil, refusal(fmt.Sprintf("%s: invalid params: %v", label, err))
+		}
+		if op.ID == "" {
+			return nil, refusal(fmt.Sprintf("%s: 'id' is required", label))
+		}
+		if id, err := okf.PathToID(op.ID + ".md"); err != nil || string(id) != op.ID {
+			return nil, refusal(fmt.Sprintf("%s (%s): invalid ConceptID (use kebab-case path segments)", label, op.ID))
+		}
+		if seen[op.ID] {
+			return nil, refusal(fmt.Sprintf("%s (%s): duplicate id in batch", label, op.ID))
+		}
+		seen[op.ID] = true
+		label = fmt.Sprintf("%s (%s)", label, op.ID)
+
+		if op.Force && op.Op != "delete" && op.Op != "write" {
+			return nil, refusal(fmt.Sprintf("%s: force applies to delete and write operations only", label))
+		}
+		var rawFields map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &rawFields)
+		_, hasEdits := rawFields["edits"]
+		hasSingle := op.OldString != "" || op.NewString != "" || op.ReplaceAll
+
+		existing, readErr := k.ReadConcept(okf.ConceptID(op.ID))
+		existed := readErr == nil
+		if existed {
+			prevByID[op.ID] = existing.Body
+		}
+		if readErr != nil && !errors.Is(readErr, okf.ErrNotFound) {
+			return nil, refusal(fmt.Sprintf("%s: %v", label, readErr))
+		}
+
+		var fm *okf.Frontmatter
+		var body string
+
+		switch op.Op {
+		case "write":
+			if hasEdits || hasSingle {
+				return nil, refusal(fmt.Sprintf("%s: 'old_string'/'new_string'/'replace_all'/'edits' are patch-only fields", label))
+			}
+			if op.Frontmatter == nil {
+				return nil, refusal(fmt.Sprintf("%s: 'frontmatter' is required for a write operation", label))
+			}
+			if err := rejectToolParamKeys(op.Frontmatter, false); err != nil {
+				return nil, refusal(fmt.Sprintf("%s: %v", label, relPathErr(err, k.Root)))
+			}
+			if existed && op.IfMatch == "" {
+				return nil, refusal(fmt.Sprintf("%s: if_match is required to update an existing concept", label))
+			}
+			if op.IfMatch != "" {
+				if !existed {
+					return nil, refusal(fmt.Sprintf("stale_write: %s: file not found", label))
+				}
+				if existing.ContentHash != op.IfMatch {
+					return nil, refusal(fmt.Sprintf("stale_write: %s: content_hash does not match if_match%s", label, staleConceptSuffix(ctx, k, op.ID)))
+				}
+			}
+			if existed && !op.Force {
+				if d, bad := checkDegradedRewrite(k, existing, op.Body); bad {
+					return nil, refusal(degradedRewriteError(label, d))
+				}
+			}
+			var err error
+			fm, err = okf.ParseFrontmatter("")
+			if err != nil {
+				return nil, refusal(fmt.Sprintf("%s: internal frontmatter error: %v", label, relPathErr(err, k.Root)))
+			}
+			if err := applyFrontmatterMap(fm, op.Frontmatter); err != nil {
+				return nil, refusal(fmt.Sprintf("%s: %v", label, relPathErr(err, k.Root)))
+			}
+			body = op.Body
+
+		case "patch":
+			if op.IfMatch == "" {
+				return nil, refusal(fmt.Sprintf("%s: 'if_match' is required for a patch operation: %s", label, ifMatchHowTo))
+			}
+			if !existed {
+				return nil, refusal(fmt.Sprintf("%s: not found", label))
+			}
+			if existing.ContentHash != op.IfMatch {
+				return nil, refusal(fmt.Sprintf("stale_write: %s: content_hash does not match if_match%s", label, staleConceptSuffix(ctx, k, op.ID)))
+			}
+			if hasEdits && hasSingle {
+				return nil, refusal(fmt.Sprintf("%s: 'edits' is mutually exclusive with top-level 'old_string'/'new_string'/'replace_all'", label))
+			}
+			// Frontmatter-only is legitimate, as in concept_patch (#321).
+			pfm := patchFrontmatter{Merge: op.Frontmatter, Append: op.FMAppend, Remove: op.FMRemove, Unset: op.Unset}
+			hasFM := pfm.any()
+			if !hasEdits && !hasSingle && !hasFM {
+				return nil, refusal(fmt.Sprintf("%s: 'old_string' is required (or provide 'edits' for a batch of edits, or 'frontmatter'/'frontmatter_append'/'frontmatter_remove'/'unset' alone)", label))
+			}
+			if hasEdits && len(op.Edits) == 0 && !hasFM {
+				return nil, refusal(fmt.Sprintf("%s: 'edits' cannot be empty", label))
+			}
+			if hasSingle && op.OldString == "" {
+				return nil, refusal(fmt.Sprintf("%s: 'old_string' is required", label))
+			}
+
+			body = existing.Body
+			if hasEdits {
+				for ei, e := range op.Edits {
+					if e.OldString == "" {
+						return nil, refusal(fmt.Sprintf("%s, edit %d of %d: 'old_string' is required", label, ei+1, len(op.Edits)))
+					}
+					newBody, _, editErr := applyPatchEdit(body, e.OldString, e.NewString, e.ReplaceAll)
+					if editErr != nil {
+						return nil, refusal(fmt.Sprintf("%s, edit %d of %d: %v%s", label, ei+1, len(op.Edits), editErr, editChainNote(ei+1)))
+					}
+					body = newBody
+				}
+			} else if hasSingle {
+				newBody, _, editErr := applyPatchEdit(body, op.OldString, op.NewString, op.ReplaceAll)
+				if editErr != nil {
+					return nil, refusal(fmt.Sprintf("%s: %v", label, editErr))
+				}
+				body = newBody
+			}
+
+			var err error
+			fm, err = okf.ParseFrontmatter(existing.FrontmatterRaw)
+			if err != nil {
+				return nil, refusal(fmt.Sprintf("%s: parse frontmatter: %v", label, err))
+			}
+			dropped, err := applyPatchFrontmatter(fm, pfm)
+			if err != nil {
+				return nil, refusal(fmt.Sprintf("%s: %v", label, relPathErr(err, k.Root)))
+			}
+			if msg := droppedFinding(op.ID, dropped); msg != nil {
+				droppedByID[op.ID] = msg
+			}
+
+		case "delete":
+			if hasEdits || hasSingle || op.Frontmatter != nil || op.FMAppend != nil || op.FMRemove != nil || len(op.Unset) > 0 || op.Body != "" || op.IndexEntry {
+				return nil, refusal(fmt.Sprintf("%s: a delete operation takes only 'id', 'if_match' and 'force'", label))
+			}
+			if !existed {
+				return nil, refusal(fmt.Sprintf("%s: not found", label))
+			}
+			if op.IfMatch != "" && existing.ContentHash != op.IfMatch {
+				return nil, refusal(fmt.Sprintf("stale_write: %s: content_hash does not match if_match%s", label, staleConceptSuffix(ctx, k, op.ID)))
+			}
+			deleting[op.ID] = true
+			if op.Force {
+				forced[op.ID] = true
+			}
+			ops = append(ops, kb.BatchWriteOp{ID: okf.ConceptID(op.ID), Delete: true})
+			continue
+
+		case "":
+			return nil, refusal(fmt.Sprintf("%s: 'op' is required (\"write\", \"patch\" or \"delete\")", label))
+		default:
+			msg := fmt.Sprintf("%s: invalid 'op' %q (must be \"write\", \"patch\" or \"delete\")", label, op.Op)
+			switch strings.ToLower(op.Op) {
+			case "move", "rename", "mv":
+				msg += "; to move or rename a concept use concept_move"
+			}
+			return nil, refusal(msg)
+		}
+
+		if fm.Type() == "" {
+			return nil, refusal(fmt.Sprintf("%s: type field is required", label))
+		}
+		if err := mapContractViolation(k, op.ID, fm); err != nil {
+			return nil, refusal(fmt.Sprintf("%s: %v", label, relPathErr(err, k.Root)))
+		}
+
+		if op.IndexEntry {
+			if op.Op == "write" {
+				if cerr := k.CheckNewConceptID(okf.ConceptID(op.ID)); cerr != nil {
+					return nil, refusal(fmt.Sprintf("%s: %v", label, relPathErr(cerr, k.Root)))
+				}
+			}
+			if op.Op != "write" || existed || op.IfMatch != "" {
+				return nil, refusal(fmt.Sprintf("%s: 'index_entry' applies only to a creation", label))
+			}
+			p, planErr := planIndexEntry(k, op.ID)
+			if planErr != nil {
+				return nil, refusal(fmt.Sprintf("%s: %v", label, planErr))
+			}
+			indexPending = append(indexPending, p)
+		}
+
+		totalBytes += batchOpBytes(op, hasEdits, body, fm)
+		if totalBytes > caps.maxBytes {
+			return nil, refusal(fmt.Sprintf("%s: aggregate batch content exceeds %d bytes", label, caps.maxBytes))
+		}
+
+		ops = append(ops, kb.BatchWriteOp{ID: okf.ConceptID(op.ID), FM: fm, Body: body, IfMatch: op.IfMatch})
+	}
+
+	// A delete is blocked by a link from a page the batch does not
+	// delete: the pages deleted together may link each other (D1327).
+	written := map[string]bool{} // ids of the batch's write and patch operations
+	for _, op := range ops {
+		if !op.Delete {
+			written[string(op.ID)] = true
+		}
+	}
+	var dangling []string // KBs a forced delete leaves links in
+	for _, op := range ops {
+		if !op.Delete {
+			continue
+		}
+		// Links from other KBs the caller can write: no page of this
+		// batch is theirs, so none is exempt; force lifts this part only.
+		if cross := crossDeleteBlockers(ctx, k, string(op.ID)); len(cross) > 0 {
+			if !forced[string(op.ID)] {
+				return nil, refusal(fmt.Sprintf("inbound_links: %d page(s) of other KBs still link to %s: %s. "+
+					"Relink them there, set force: true on this delete operation to leave them dangling, or use concept_delete; nothing was deleted",
+					len(cross), op.ID, formatIDList(cross)))
+			}
+			dangling = append(dangling, crossKBsOf(cross)...)
+		}
+		linkers, err := deleteBlockers(ctx, k, string(op.ID))
+		if err != nil {
+			return nil, refusal(fmt.Sprintf("operation (%s): read links: %v", op.ID, relPathErr(err, k.Root)))
+		}
+		// A linker the batch deletes does not block; one it writes or
+		// patches is judged on its content after the batch (D1327).
+		var outside []string
+		for _, l := range linkers {
+			if !deleting[l] && !written[l] {
+				outside = append(outside, l)
+			}
+		}
+		for _, w := range ops {
+			if !w.Delete && batchOpLinksTo(k, w, string(op.ID)) {
+				outside = append(outside, string(w.ID))
+			}
+		}
+		sort.Strings(outside)
+		if len(outside) > 0 {
+			return nil, refusal(fmt.Sprintf("inbound_links: %d concept(s) outside the batch still link to %s: %s. "+
+				"Delete or relink them in the same batch, or use supersede (retire the page but keep it); nothing was deleted",
+				len(outside), op.ID, formatIDList(outside)))
+		}
+	}
+
+	return &preparedBatch{ops: ops, indexPending: indexPending, droppedByID: droppedByID, prevByID: prevByID,
+		deleting: deleting, forced: forced, dangling: dangling}, nil
+}
+
+// batchApply writes a prepared batch in one WriteConceptBatch (curated index
+// entries, delete index lines, all-or-nothing rollback) and assembles the
+// response. A failure is a *batchRefusal and leaves the KB untouched.
+func batchApply(ctx requestContext, k *kb.KB, facts *factFinder, prep *preparedBatch, logMessage string) (map[string]interface{}, error) {
+	ops, indexPending, droppedByID, prevByID := prep.ops, prep.indexPending, prep.droppedByID, prep.prevByID
+	deleting, dangling := prep.deleting, prep.dangling
+	// TRAP (D714): WriteConceptBatch restores only the files and log it
+	// wrote; applyIndexEntries restores the indexes it patched itself
+	// before returning its error, which then rolls the rest back.
+	var dropNotes []string
+	results, err := k.WriteConceptBatch(ops, logMessage, func([]kb.BatchWriteResult) error {
+		if err := applyIndexEntries(k, indexPending); err != nil {
+			return err
+		}
+		// The deleted concepts' lines leave their curated indexes in the
+		// same commit (#1764); a failed edit is a note, so it needs no undo.
+		for _, op := range ops {
+			if op.Delete {
+				if note := dropDeletedEntry(ctx, k, string(op.ID)); note != "" {
+					dropNotes = append(dropNotes, note)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, refusal(batchWriteError(ctx, k, ops, err))
+	}
+
+	entries := make([]batchResultEntry, len(results))
+	factBudget := newFactBudget() // one lookup budget for the whole batch
+	for i, r := range results {
+		if deleting[r.ID] {
+			entries[i] = batchResultEntry{ID: r.ID, Deleted: true}
+			continue
+		}
+		findings, repaired, hashes := repairWritten(k, []string{r.ID}, nil, newCallerView(ctx, k))
+		findings = append(findings, droppedByID[r.ID]...)
+		findings = withFacts(findings, facts, ctx, r.ID, prevByID[r.ID], factBudget)
+		hash := r.ContentHash
+		if h, ok := hashes[r.ID]; ok {
+			hash = h
+		}
+		entries[i] = batchResultEntry{ID: r.ID, ContentHash: hash, Findings: findings, Repaired: repaired}
+	}
+	response := map[string]interface{}{"results": entries}
+	if dangling = uniqueSorted(dangling); len(dangling) > 0 {
+		response["cross_kb"] = map[string][]string{"dangling": dangling}
+	}
+	if notes := append(indexEntryNotes(indexPending), dropNotes...); len(notes) > 0 {
+		response["curated_indexes"] = notes
+	}
+	return response, nil
 }
 
 // batchDryRun is Tool.Previews of concept_batch: the call has dry_run true. An
