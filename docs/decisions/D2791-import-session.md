@@ -40,3 +40,21 @@ topic: control-plane
 - A counter or index file: two processes would race on it; derived state cannot be wrong.
 - An in-memory store: a restart would lose an hour of staging, and a second process on the clone would not see the session.
 - Staging in the tracked tree or a git ref: the next write's external-changes commit would take it in.
+
+## One visible tool, `import_session`, with an `action`
+
+**Decision.** The staged import is one tool, `import_session`, with an `action` argument (`begin`, `add`, `status`, `abort`) rather than one tool per action: the fewest tools for the fixed per-call cost (D285). It stays in the agent profile (the bundled `cartographer-kb-ingest` and `cartographer-kb-import` skills name it, and a skill that lists a hidden tool fails `TestBundledSkillToolListsAreAdvertised`). The agent cells of `fixedCostToolsListBudget` rose by the measured 487 bytes (1 KB) and 661 (9 KBs), to 34650 and 44050; the `access=read` cells did not move (the tool is not read-only).
+
+**Staging.** `begin` returns the session id, its expiry and the limits. `add` runs the operations of a `concept_batch` call through `batchPreflight` with the same two per-call caps, against the live KB: shape, id, strict ontology, `if_match`, `index_entry` and delete blockers are judged on arrival, a refusal rejects the chunk whole under its `operation N of M (<id>)` label, and the session is unchanged. Links between staged pages are not checked here. Each operation is authorized through `authorizeBatchOps`, the helper `concept_batch` uses, so a scoped token, a `secrets: none` token and a drafts-only token get the same answers and a denial names no operation; `begin`, `status` and `abort` need the write grant on the KB. The tool is in `draftsWriteTools`, `secretFieldTools` and `gatedTool`.
+
+**Hash at add, re-staging.** A staged id records the live page's content hash (or `absent`) read when its operation was added. An `add` for an id staged and still at that hash is `duplicate id in import session`, except one `expand` of a page an earlier chunk creates, which joins that entry (`batchPreflight` reads it from `stagedIDs`, so the expand of a page that does not exist yet passes). An id whose live hash differs is stale: the new operations replace the staged ones, the chunk records the id as superseded and the reply lists it in `restaged`; a creating write and its expand are replaced together. `status` lists the stale ids without content.
+
+**Principal.** The session is bound to the principal that opened it (`ID` and `Via`); `abort` without a session id is for an admin only, so a lost id cannot lock the KB for the hour. A non-admin who omits the id is told `'session' is required`, which reveals no session.
+
+**Stage actions write no tree.** The tool is `OwnsCommit` and `WritesNothing` for the four actions, so the write veto does not judge them; none takes the KB lock, commits or syncs. A temporary store error (`import_session_busy`) reaches the caller with its retry delay.
+
+**Over-cap pointer.** The over-cap refusals of `concept_batch` end with `; for an import larger than one call use import_session (begin, add, commit)`, carried by `batchCaps.overHint`; an `add` over the same caps carries none.
+
+**Alternatives rejected.**
+- Four tools, one per action: four descriptions and schemas in every `tools/list`.
+- Hiding the tool from the agent profile: a descriptor-bound host could not call what its skill prescribes (D123).

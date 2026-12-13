@@ -43,6 +43,7 @@ var auditResourceFields = map[string][]string{
 	"concept_new":          {"id", "template"},
 	"concept_patch":        {"id"},
 	"concept_expand":       {"id"},
+	"import_session":       {"action"},
 	"concept_collapse":     {"id"},
 	"concept_merge":        {"satellite_id"},
 	"concept_delete":       {"id"},

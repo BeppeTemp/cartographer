@@ -93,7 +93,7 @@ func TestDraftsOnlyClosesEveryOtherWriteTool(t *testing.T) {
 	RegisterKBTools(s, k, Deps{})
 	p := draftsPolicy()
 	unrestricted := draftsPolicy(auth.Permission{KB: "docs", Write: true, DraftsOnly: true}, auth.Permission{KB: "docs", Write: true})
-	admitted := map[string]bool{"concept_new": true, "concept_write": true, "concept_patch": true, "concept_batch": true, "concept_delete": true, "concept_move": true}
+	admitted := map[string]bool{"concept_new": true, "concept_write": true, "concept_patch": true, "concept_batch": true, "import_session": true, "concept_delete": true, "concept_move": true}
 	if len(draftsWriteTools) != len(admitted) {
 		t.Fatalf("draftsWriteTools = %v, want %v", draftsWriteTools, admitted)
 	}

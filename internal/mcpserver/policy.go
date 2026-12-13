@@ -100,7 +100,7 @@ func resourceClassForTool(name string) string {
 		return resourceExact
 	case "concept_move", "concept_archive", "concept_transfer":
 		return resourceMove
-	case "concept_batch":
+	case "concept_batch", "import_session":
 		return resourceBatch
 	case "index_patch":
 		return resourceCuratedIndex
@@ -413,6 +413,28 @@ func authorizeRules(policy auth.Policy, k *kb.KB, name, tool string, args json.R
 			return deny(denyBadArguments)
 		}
 		return authorizeBatchOps(policy, k, name, batchArgs.Operations)
+	}
+	// import_session: `add` stages a list of operations, each judged as in
+	// concept_batch (the drafts rule included, a denial naming none); every
+	// other action needs the write grant on the KB.
+	if tool == "import_session" {
+		var sessionArgs struct {
+			Action     string            `json:"action"`
+			Operations []json.RawMessage `json:"operations"`
+		}
+		if json.Unmarshal(args, &sessionArgs) != nil {
+			return deny(denyBadArguments)
+		}
+		if sessionArgs.Action == "add" {
+			if len(sessionArgs.Operations) == 0 {
+				return deny(denyBadArguments)
+			}
+			return authorizeBatchOps(policy, k, name, sessionArgs.Operations)
+		}
+		if !policy.HasKBAccess(name, true) {
+			return deny(denyNoKBAccess)
+		}
+		return nil
 	}
 	// index_patch addresses a bounded root/Map/Journal resource, not a
 	// concept: it is authorized against that resource directly rather than
@@ -787,6 +809,7 @@ var secretTools = map[string]bool{"secret_resolve": true, "secret_set": true, "s
 var secretFieldTools = map[string]bool{
 	"concept_write": true, "concept_new": true, "concept_patch": true,
 	"concept_batch": true, "concept_merge": true, "concept_expand": true,
+	"import_session": true,
 }
 
 // secretCarryingTools take a concept by id and keep or move its frontmatter, so
@@ -1079,6 +1102,7 @@ var draftsWriteTools = map[string]bool{
 	"concept_write":  true,
 	"concept_patch":  true,
 	"concept_batch":  true,
+	"import_session": true,
 	"concept_delete": true,
 	"concept_move":   true,
 }

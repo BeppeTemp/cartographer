@@ -63,6 +63,8 @@ func TestSecretsNoneTools(t *testing.T) {
 		{"concept_new", `{"id":"a/b","template":"t","fields":{"secret_refs":[]}}`},
 		{"concept_patch", `{"id":"a/b","new_string":"secret_refs: x"}`},
 		{"concept_batch", `{"operations":[{"op":"write","id":"a/b","frontmatter":{"secrets_source":"x"}}]}`},
+		// AC-import-session-21: staging is a write of frontmatter like concept_batch.
+		{"import_session", `{"action":"add","session":"s","operations":[{"op":"write","id":"a/b","frontmatter":{"secrets_source":"x"}}]}`},
 		{"concept_patch", `{"id":"a/b","frontmatter":{"secret_refs":{"k":"secrets/x.sops.yaml#/a"}}}`},
 		{"concept_patch", `{"id":"a/b","frontmatter_append":{"secret_refs":["k"]}}`},
 		{"concept_merge", `{"id":"a/b","satellite_id":"a/b","frontmatter":{"secrets_source":"x"}}`},
