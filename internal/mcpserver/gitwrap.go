@@ -60,6 +60,8 @@ func gitWrap(k *kb.KB, t Tool) Tool {
 		if msg := identityRefusal(ctx, k); msg != "" && !isUnattended(ctx) {
 			return errorResult(msg), nil
 		}
+		// Staged import content that expired goes before any write, one ReadDir.
+		sweepImports(k)
 		var res ToolResult
 		var handlerErr error
 		var syncInDur, handlerDur, commitDur, pushDur time.Duration

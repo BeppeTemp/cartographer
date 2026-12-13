@@ -351,6 +351,12 @@ dir that does not survive a restart, `kb_status.usage` reports `no_data` with `n
 the `usage` section of `kb_status` and the Atlas Artifacts panel's "Last used"
 column, and lint reads it for `artifact_unused` (`lint.md` §Artifact checks, D1043). Written only by `POST /api/component/v1/usage` (or its 0.28 alias `/api/usage`) (`docs/control-plane.md` §Usage reports).
 
+## Pending import sessions (`.cartographer/import/`)
+
+`<root>/.cartographer/import/` holds the sessions of staged imports: operations parked in chunks, outside the tracked tree, until one call applies them. Like the rest of `.cartographer/` it is local state, **never committed** and not replicated, and it is private: the directories are 0700 and the files 0600 (a chunk holds what a page can hold). The store (`internal/mcpserver/importstore.go`) keeps one session per KB: `import/open` is created exclusively and names the session and its expiry, so a second `begin`, from this process or another one on the same clone, is refused without naming the opener. A session is `import/<session>/session.json` (the principal, `opened_at`, `expires_at`, on the server's clock) and one `chunk-<n>.json` per `add`, created at the next free number whole or not at all; the staged index and the counters are derived from the chunks, no file of them exists. A session lives one hour from `begin` and is bounded (operations, bytes, chunks); a chunk past a bound is refused whole.
+
+Two guards keep it safe. `begin` asks git whether `.cartographer/import/` is ignored and refuses when it is not (a linked worktree, whose `.git` is a file, has no `info/exclude` entry: the next write's external-changes commit would take the chunks in); a KB that is not a git repository skips the check. The directory and its parent are never followed through a link. An expired session is removed at mount, before every write handler, on every session call and by a timer armed at `begin`, so staged content does not outlive its hour on an idle server.
+
 ## The path placeholder registry (`paths.yaml`)
 
 A KB may declare, in `paths.yaml` at its root (beside `instructions.md`), the

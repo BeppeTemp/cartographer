@@ -41,7 +41,14 @@ func ensureLocalStateDir(path string) error {
 
 // writeLocalStateFile replaces path with data atomically: a temporary created
 // with a random name (O_EXCL, so never through a link) beside it, then renamed.
+// The file is 0644; staged content that may hold what a page holds goes through
+// writeLocalStateFileMode with 0600.
 func writeLocalStateFile(path string, data []byte) error {
+	return writeLocalStateFileMode(path, data, 0o644)
+}
+
+// writeLocalStateFileMode is writeLocalStateFile with the file's mode given.
+func writeLocalStateFileMode(path string, data []byte, mode os.FileMode) error {
 	if err := ensureLocalStateDir(path); err != nil {
 		return err
 	}
@@ -59,7 +66,7 @@ func writeLocalStateFile(path string, data []byte) error {
 		os.Remove(name)
 		return err
 	}
-	if err := os.Chmod(name, 0o644); err != nil {
+	if err := os.Chmod(name, mode); err != nil {
 		os.Remove(name)
 		return err
 	}
