@@ -3394,7 +3394,7 @@ func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 			if err := json.Unmarshal(args, &params); err != nil {
 				return errorResult("invalid params: " + err.Error()), nil
 			}
-			caps := batchCaps{maxOps: conceptBatchMaxOps, maxBytes: conceptBatchMaxTotalBytes}
+			caps := batchCaps{maxOps: conceptBatchMaxOps, maxBytes: conceptBatchMaxTotalBytes, overHint: importSessionHint}
 			if err := caps.checkCount(len(params.Operations)); err != nil {
 				return errorResult(err.Error()), nil
 			}
@@ -3441,6 +3441,8 @@ func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 type batchCaps struct {
 	maxOps   int // operations per call
 	maxBytes int // aggregate decoded content per call
+	// overHint ends the two over-cap refusals: where to go for more than one call.
+	overHint string
 }
 
 // checkCount refuses an empty operation list or one over the operation cap.
@@ -3449,15 +3451,19 @@ func (c batchCaps) checkCount(n int) *batchRefusal {
 		return refusal("'operations' cannot be empty")
 	}
 	if n > c.maxOps {
-		return refusal(fmt.Sprintf("'operations' has %d entries, exceeding the max of %d", n, c.maxOps))
+		return refusal(fmt.Sprintf("'operations' has %d entries, exceeding the max of %d%s", n, c.maxOps, c.overHint))
 	}
 	return nil
 }
 
 // stagedIDs maps an id to what an earlier chunk of a staged import staged for
 // it, so a later chunk can tell a page an earlier chunk creates from an unknown
-// one. concept_batch passes nil; batchPreflight only threads it through.
+// one: stagedCreated is the one value batchPreflight reads (an expand of such a
+// page is accepted). concept_batch passes nil.
 type stagedIDs map[string]string
+
+// stagedCreated marks an id an earlier chunk creates and does not expand yet.
+const stagedCreated = "created"
 
 // batchRefusal is a refusal of a batch with the exact text the handler answers
 // (errorResult). Nothing was written when it is returned.
@@ -3494,12 +3500,11 @@ func batchLogMessage(prefix string, p *preparedBatch) string {
 
 // batchPreflight validates every operation of a batch against the KB as it is
 // and plans the writes, touching nothing. A refusal is a *batchRefusal.
-// staged is not read yet (nil for concept_batch).
+// staged is nil for concept_batch.
 func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps batchCaps, staged stagedIDs) (*preparedBatch, error) {
 	if err := caps.checkCount(len(raws)); err != nil {
 		return nil, err
 	}
-	_ = staged
 	creating := map[string]int{}  // id of a creating write -> its index in ops, the one an expand may fold into
 	folded := map[string]bool{}   // creating writes an expand operation folded into
 	expanded := map[string]bool{} // ids of the kb operations that expand
@@ -3690,6 +3695,12 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 			if err := checkExpandOperation(op, rawFields, label); err != nil {
 				return nil, err
 			}
+			if !existed && staged[op.ID] == stagedCreated && op.IfMatch == "" {
+				// The page an earlier chunk creates: the commit folds the
+				// expand into that write.
+				expanded[op.ID] = true
+				continue
+			}
 			if !existed {
 				return nil, refusal(fmt.Sprintf("%s: not found", label))
 			}
@@ -3736,7 +3747,7 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 
 		totalBytes += batchOpBytes(op, hasEdits, body, fm)
 		if totalBytes > caps.maxBytes {
-			return nil, refusal(fmt.Sprintf("%s: aggregate batch content exceeds %d bytes", label, caps.maxBytes))
+			return nil, refusal(fmt.Sprintf("%s: aggregate batch content exceeds %d bytes%s", label, caps.maxBytes, caps.overHint))
 		}
 
 		if op.Op == "write" && !existed {

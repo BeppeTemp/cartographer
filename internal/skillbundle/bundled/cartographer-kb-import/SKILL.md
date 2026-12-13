@@ -85,6 +85,10 @@ to each other, set `index_entry: true` on every creating write, keep a link to a
 batch creates as plain text (step 5 restores it), and write placeholders for home paths from the
 start — the rest of the procedure is unchanged.
 
+An import larger than one `concept_batch` call is staged with `import_session` (`begin`, then
+`add` in chunks of up to 50 operations; `status` shows what is staged, `abort` drops it): each chunk
+is checked as it arrives, so a page and the page that links to it can arrive in different chunks.
+
 ### 4. Verify the import
 - `atlas_overview` — structure matches the approved plan;
 - `lint` on the imported scope — expect a backlog of `imported_draft` warnings (that is the
@@ -123,7 +127,7 @@ skill.
 ## Reference
 
 - Tools: `atlas_overview`, `map_create`, `concept_expand`, `concept_read`, `concept_write`,
-  `concept_patch`, `concept_batch`, `concept_move`, `concept_list`, `supersede`, `lint`, `search`,
+  `concept_patch`, `concept_batch`, `import_session`, `concept_move`, `concept_list`, `supersede`, `lint`, `search`,
   `log_append`; `artifact_read`/`artifact_write` for the KB's `paths.yaml`.
 - CLI: `cartographer import` (see D74 WP2), `cartographer-kb-create` skill for a brand-new target KB,
   for authoring artifacts (`references/artifacts.md`) and for the SOPS flow

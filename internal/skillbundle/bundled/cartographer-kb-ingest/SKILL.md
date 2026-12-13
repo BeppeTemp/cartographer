@@ -105,7 +105,8 @@ with its fix. Write what the gate accepts:
 - A new page lands with its way in, in **one** `concept_batch` (atomic, one commit): `index_entry:
   true` on its creating write, and a link to it from the page that owns the nearest subject. The
   map's index is not a link: a page no concept links to is an orphan (one at the map's top level
-  escapes only by linking out).
+  escapes only by linking out). More pages than one `concept_batch` call holds are staged with
+  `import_session` (`begin`, `add`, `status`).
 - **Link, don't copy**: a fact another page owns is a `[[id]]` link to that page, not a second copy; a fact owned by a page of another mounted KB is `[[kb:<name>/<id>]]` (a link only if that KB is readable and served on the connection, otherwise plain text).
 - Open work is a checkbox (`- [ ] …`) on the page that owns it, never a `TODO`/`TBD`/`FIXME`
   marker; an unknown is a `Contradiction`, or the checkbox fallback of step 7.
@@ -172,7 +173,7 @@ A feed only this client can read (a mailbox, a chat reached through its own conn
 
 - Tools: `source_register`, `source_list`, `search`, `graph_context`, `link_suggest`,
   `concept_read`, `concept_history`, `concept_patch`, `concept_new`, `concept_write`,
-  `concept_batch`, `map_list`, `index_get`, `concept_list`, `gate_check`, `log_append`, `secret_set`, `conflict_resolve` (`conflict_resolve` is not in `tools/list`, callable by name).
+  `concept_batch`, `import_session`, `map_list`, `index_get`, `concept_list`, `gate_check`, `log_append`, `secret_set`, `conflict_resolve` (`conflict_resolve` is not in `tools/list`, callable by name).
 - Per-kind guidance: `references/source-kinds.md`.
 - Trust and the authority order between sources: `references/source-authority.md`.
 - Rationale: decisions D278 (source ledger), D272 (`reason`), D273 (gaps), D274

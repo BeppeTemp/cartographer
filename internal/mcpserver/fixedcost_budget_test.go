@@ -121,13 +121,9 @@ var fixedCostToolsListBudget = map[string]map[int]int{
 	// AC-write-guards-20: 34350 and 43550 since D-new-write-guards: concept_write gains `force` and one
 	// sentence, concept_batch one sentence, a description of its `force` and dry_run named again, net
 	// of the words trimmed from its description (measured on the cells above: 34307 bytes, 9 KBs 43539).
-	// 33950 since D-new-batch-dry-run: concept_batch gains `dry_run` and `plan_hash`, with a short
-	// description each (measured on the main it lands on: 33910 bytes, 9 KBs 43142).
-	// D-new-write-guards: kb_repair says "*" leaves escaped_newlines out (+33 bytes: 33943, 9 KBs
-	// 43175, within the cell).
-	// AC-write-guards-20: 34250 and 43500 since D-new-write-guards: concept_write gains `force` and one
-	// of the words trimmed from its description (measured on the cells above: 34230 bytes, 9 KBs 43462).
-	"agent": {1: 34350, 9: 43550},
+	// 34800 and 44250 since D-new-import-session: import_session joined the agent profile (measured
+	// +485 bytes at 1 KB, +661 at 9 KBs on the cells above: 34792 bytes, 9 KBs 44200).
+	"agent": {1: 34800, 9: 44250},
 	// Measured on v0.27.0 (#1206): 1 KB 13065 bytes, 9 KBs 15895.
 	// 14550 and 19950 since D-new-secret-list: secret_list is a read tool (the
 	// same +241 and +429 bytes).

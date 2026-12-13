@@ -71,7 +71,7 @@ func TestBatchPreflightRefusalsEqualTheHandler(t *testing.T) {
 				b, _ := json.Marshal(op)
 				raws = append(raws, b)
 			}
-			caps := batchCaps{maxOps: conceptBatchMaxOps, maxBytes: conceptBatchMaxTotalBytes}
+			caps := batchCaps{maxOps: conceptBatchMaxOps, maxBytes: conceptBatchMaxTotalBytes, overHint: importSessionHint}
 			prep, err := batchPreflight(authLocalContext(), k, raws, caps, nil)
 			var ref *batchRefusal
 			if prep != nil || !errors.As(err, &ref) {
