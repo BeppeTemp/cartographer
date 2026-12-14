@@ -24,7 +24,7 @@ export default defineConfig({
   // enter the bundle's provenance hash and fail web-check in CI.
   server: {
     proxy: Object.fromEntries(
-      ["/api", "/health"].map((path) => [
+      ["/api", "/health", "/ui/plugin-pages"].map((path) => [
         path,
         {
           target: process.env.CARTOGRAPHER_DEV_API ?? "http://127.0.0.1:39273",

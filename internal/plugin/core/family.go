@@ -108,5 +108,8 @@ func builtinFamilies() []Family {
 	l = addFamily(l, Family{Side: SideAtlas, Name: "views", Level: 1, Dirs: []string{"views"}})
 	l = addFamily(l, Family{Side: SideAtlas, Name: "apps", Level: 1, Dirs: []string{"apps"}})
 	l = addFamily(l, Family{Side: SideAtlas, Name: "branding", Level: 1, Dirs: []string{"branding"}})
+	// page: the plugin's own page, static files the Atlas serves sandboxed on an
+	// opaque origin (atlasext/page.go), only with the pin's atlas_page.
+	l = addFamily(l, Family{Side: SideAtlas, Name: "page", Level: 1, Dirs: []string{"page"}})
 	return l
 }

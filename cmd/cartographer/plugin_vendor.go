@@ -112,6 +112,10 @@ func pluginVendor(args []string) int {
 		fmt.Printf("\n# pin the %s side in the %s config:\nplugins_dir: %s\nplugins:\n  %s:\n    digest: %s\n", s, s, quoteYAML(dir), name, p.Digest)
 		if s == core.SideServer {
 			printServerPinKeys(os.Stdout, &p)
+			if len(p.Contributions["page"]) > 0 {
+				// Commented: a page is code in the browser, so serving it is a second, deliberate consent.
+				fmt.Println("    # atlas_page: true  # serves page/ in the Atlas, sandboxed (code that runs in the browser)")
+			}
 		}
 	}
 	return 0

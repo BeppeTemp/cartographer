@@ -150,6 +150,10 @@ var apiRoutes = buildAPIRoutes([]apiRoute{
 		Handler: func(m *MultiKBServer, w http.ResponseWriter, r *http.Request, _ string, _ *Server) {
 			m.uiExtensions(w, r)
 		}},
+	{Pattern: "/plugins/{plugin}/page", Tier: tierInternal, Summary: "A capability URL for a plugin's sandboxed Atlas page", Response: uiPluginPageBody{},
+		Handler: func(m *MultiKBServer, w http.ResponseWriter, r *http.Request, _ string, _ *Server) {
+			m.uiPluginPage(w, r)
+		}},
 	{Pattern: "/branding", Tier: tierInternal, Summary: "Read the plugin branding the Atlas wears", Response: uiBrandingBody{},
 		Handler: func(m *MultiKBServer, w http.ResponseWriter, r *http.Request, _ string, _ *Server) {
 			m.uiBranding(w, r)

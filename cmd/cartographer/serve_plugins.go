@@ -4,11 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
 
-	_ "github.com/BeppeTemp/cartographer/internal/atlasext" // registers the views/ and apps/ points of the atlas side
+	_ "github.com/BeppeTemp/cartographer/internal/atlasext" // registers the views/, apps/ and page/ points of the atlas side
 	"github.com/BeppeTemp/cartographer/internal/branding"
 	"github.com/BeppeTemp/cartographer/internal/config"
 	"github.com/BeppeTemp/cartographer/internal/kb"
@@ -83,6 +84,38 @@ func installPersonalData(plugins []*core.Plugin) error {
 // atlasPlugins are the pinned plugins that have an atlas side, set once at
 // start and handed to the Atlas (MultiKBServer.SetAtlasPlugins).
 var atlasPlugins []*core.Plugin
+
+// atlasPages are the pages of the atlas plugins whose pin says atlas_page:
+// true, set once at start (MultiKBServer.SetPluginPages).
+var atlasPages []*mcpserver.PluginPage
+
+// pinnedPages are the pages the Atlas serves. A page is code, so the approved
+// digest is not enough: the pin must also say atlas_page: true, and a pin that
+// says it of a plugin without a page stops the start (a typo, or the wrong
+// plugin). A page without the key is reported and not served.
+func pinnedPages(cfg *config.Config, plugins []*core.Plugin) ([]*mcpserver.PluginPage, error) {
+	has := map[string]*mcpserver.PluginPage{}
+	for _, p := range plugins {
+		if pg := mcpserver.NewPluginPage(p); pg != nil {
+			has[p.Manifest.Name] = pg
+		}
+	}
+	var out []*mcpserver.PluginPage
+	for _, name := range slices.Sorted(maps.Keys(cfg.Plugins)) {
+		pin, pg := cfg.Plugins[name], has[name]
+		switch {
+		case !pin.Enabled:
+			// A disabled pin is not loaded: its atlas_page is moot, and disabling stays a safe off switch.
+		case pin.AtlasPage && pg == nil:
+			return nil, fmt.Errorf("plugins.%s.atlas_page: the plugin has no page/ on its atlas side", name)
+		case pg != nil && !pin.AtlasPage:
+			log.Printf("plugin %s: its Atlas page is not served (plugins.%s.atlas_page is not true)", name, name)
+		case pg != nil:
+			out = append(out, pg)
+		}
+	}
+	return out, nil
+}
 
 // loadPinnedPlugins opens the plugins pinned in the server config through the
 // read-only store at plugins_dir, once per side the Meridian serves: server

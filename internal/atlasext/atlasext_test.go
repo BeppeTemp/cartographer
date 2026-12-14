@@ -157,7 +157,7 @@ func TestTreeProblems(t *testing.T) {
 	}
 }
 
-// The atlas side's point set is exactly {views, apps}.
+// The atlas side's point set is exactly {views, apps, page}.
 func TestAtlasPointSet(t *testing.T) {
 	var got []string
 	for _, p := range core.RegisteredPoints() {
@@ -165,7 +165,7 @@ func TestAtlasPointSet(t *testing.T) {
 			got = append(got, p.Dir)
 		}
 	}
-	if strings.Join(got, ",") != "apps,views" {
+	if strings.Join(got, ",") != "apps,page,views" {
 		t.Fatalf("atlas points = %v", got)
 	}
 }

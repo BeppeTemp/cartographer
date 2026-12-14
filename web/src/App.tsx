@@ -60,6 +60,7 @@ import { Inspector } from "./components/Inspector";
 import { LeftRail } from "./components/LeftRail";
 import { useComponents } from "./components/Surveyors";
 import { ExtensionView, useExtensions } from "./components/ExtensionView";
+import { PluginPage } from "./components/PluginPage";
 import { expectedSilent } from "./lib/health";
 import { Sheet, useMediaQuery } from "./components/Sheet";
 import { Splitter } from "./components/Splitter";
@@ -1000,7 +1001,10 @@ export function App() {
 
   // Each history entry and tab reads as what it shows: KB · panel · concept.
   const conceptTitle = view.concept ? (concept?.id === view.concept ? concept.title : nodeTitles.get(view.concept)) : null;
-  const extTitle = view.panel === "ext" ? extensions.views.find((v) => `${v.plugin}/${v.name}` === view.ext)?.title : null;
+  // A plugin page is "page:<plugin>"; a view is "<plugin>/<name>".
+  const extPage = view.panel === "ext" ? (extensions.pages ?? []).find((p) => `page:${p.plugin}` === view.ext) : undefined;
+  const extTitle =
+    view.panel === "ext" ? (extPage?.title ?? extensions.views.find((v) => `${v.plugin}/${v.name}` === view.ext)?.title) : null;
   useEffect(() => {
     document.title = viewTitle(view, conceptTitle, extTitle);
   }, [view, conceptTitle, extTitle]);
@@ -1032,12 +1036,12 @@ export function App() {
   // A link to a view that is not (or no longer) approved lands on the Atlas with a notice, never an error page.
   const extView = view.panel === "ext" ? extensions.views.find((v) => `${v.plugin}/${v.name}` === view.ext) : undefined;
   useEffect(() => {
-    if (view.panel !== "ext" || !extensionsLoaded || extView) return;
+    if (view.panel !== "ext" || !extensionsLoaded || extView || extPage) return;
     const next = { ...view, panel: "atlas" as const, ext: null };
     setView(next);
     replaceView(next);
     announce("That view is not available: showing the Atlas.");
-  }, [view, extensionsLoaded, extView, announce]);
+  }, [view, extensionsLoaded, extView, extPage, announce]);
 
   /** Follows a link to a page of another KB: that KB's Atlas, on that page. */
   const openCross = useCallback(
@@ -1389,7 +1393,9 @@ export function App() {
             />
 
           ) : view.panel === "ext" ? (
-            extView ? (
+            extPage ? (
+              <PluginPage key={`${view.ext}\u0000${activeKB}`} page={extPage} kb={activeKB} />
+            ) : extView ? (
               <ExtensionView
                 key={`${view.ext}\u0000${activeKB}`}
                 view={extView}

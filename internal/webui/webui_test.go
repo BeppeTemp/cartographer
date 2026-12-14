@@ -219,6 +219,9 @@ func TestHandlerSetsAStrictContentSecurityPolicy(t *testing.T) {
 // shippedCSP is the whole policy, directive by directive. A directive missing
 // here is a directive that must not exist: frame-src, child-src, worker-src and
 // script-src-elem stay absent unless a reviewed change adds them here too.
+// default-src 'self' is also the frame-src of a plugin page's iframe: it is what
+// stops a page navigating its own frame to another site with what it was shown
+// (D2793), so a frame-src wider than 'self' reopens that.
 var shippedCSP = map[string]string{
 	"default-src":     "'self'",
 	"script-src":      "'self'",

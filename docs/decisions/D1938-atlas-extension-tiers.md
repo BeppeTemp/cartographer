@@ -1,5 +1,6 @@
 ---
 topic: architecture
+amended_by: D2793
 ---
 
 # D1938 — The Atlas is extended by data, never by third-party JavaScript

@@ -99,3 +99,5 @@
 {"q": "which call never reads kb_status for a core tool?", "want": ["using-cartographer/plugins-exports/server-plugins-tools-server-depends"]}
 {"q": "how do the dashboards of a preset come back as ready ops for dashboard_patch?", "want": ["using-cartographer/plugins-server-data/roles-presets-and-personal-data-patterns"]}
 {"q": "loader bounds the rest of a personal-data pattern: RE2, 300 characters, no named group", "want": ["using-cartographer/plugins-server-data/roles-presets-and-personal-data-patterns"]}
+{"q": "the files page/ may hold have which extensions?", "want": ["using-cartographer/plugins-atlas-page/the-tree"]}
+{"q": "is a page served only when its pin says atlas_page: true?", "want": ["using-cartographer/plugins-atlas-page/serving-it"]}

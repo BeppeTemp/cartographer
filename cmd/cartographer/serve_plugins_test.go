@@ -16,6 +16,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"github.com/BeppeTemp/cartographer/internal/pluginserver"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
 const serverOnlyPlugin = "schema: 2\nname: team-data\nversion: 1.2.0\ndisplay_name: Team data\ndescription: Server data.\ncartographer: \">=0.29.0\"\ncomponents:\n  server: {}\n"
@@ -317,5 +318,31 @@ func TestPinnedPluginPersonalDataReachesTheLint(t *testing.T) {
 	logServerPlugins(plugins, nil)
 	if !strings.Contains(line.String(), "personal data 1") {
 		t.Errorf("start log = %q", line.String())
+	}
+}
+
+// A page is served only when its pin says atlas_page: true; the key on a
+// plugin without a page stops the start.
+func TestPinnedPagesNeedTheConsentOfThePin(t *testing.T) {
+	withPage := &core.Plugin{Manifest: core.Manifest{Name: "with-page"}, Digest: strings.Repeat("a", 64),
+		Contributions: map[string][]core.Contribution{"page": {{Point: "page", Name: "page",
+			Files: []contract.ArtifactFile{{Path: "index.html", Content: []byte("x")}}}}}}
+	plain := &core.Plugin{Manifest: core.Manifest{Name: "plain"}, Digest: strings.Repeat("b", 64)}
+	cfg := &config.Config{Plugins: map[string]config.PluginPin{"with-page": {Enabled: true}, "plain": {Enabled: true}}}
+	if got, err := pinnedPages(cfg, []*core.Plugin{withPage, plain}); err != nil || len(got) != 0 {
+		t.Fatalf("without the key: %v %v", got, err)
+	}
+	cfg.Plugins["with-page"] = config.PluginPin{AtlasPage: true, Enabled: true}
+	if got, err := pinnedPages(cfg, []*core.Plugin{withPage, plain}); err != nil || len(got) != 1 || got[0].Plugin != "with-page" {
+		t.Fatalf("with the key: %v %v", got, err)
+	}
+	// A disabled pin is never loaded, so its atlas_page is not checked against a page.
+	cfg.Plugins["plain"] = config.PluginPin{AtlasPage: true, Enabled: false}
+	if got, err := pinnedPages(cfg, []*core.Plugin{withPage}); err != nil || len(got) != 1 {
+		t.Fatalf("a disabled pin: %v %v", got, err)
+	}
+	cfg.Plugins["plain"] = config.PluginPin{AtlasPage: true, Enabled: true}
+	if _, err := pinnedPages(cfg, []*core.Plugin{withPage, plain}); err == nil || !strings.Contains(err.Error(), "plugins.plain.atlas_page") {
+		t.Fatalf("on a plugin without a page: %v", err)
 	}
 }

@@ -29,6 +29,10 @@ type PluginPin struct {
 	AllowPrivateHosts []string
 	AllowInsecureHTTP bool
 	CallTimeout       time.Duration
+	// AtlasPage is the operator's consent to serve the page/ of the plugin's
+	// atlas side in the Atlas: without it the page is never served, whatever
+	// the approved digest holds (a page is code that runs in the browser).
+	AtlasPage bool
 	// Line is the line of the entry in the file, for a refusal at start.
 	Line int
 }
@@ -45,11 +49,13 @@ type rawPluginPin struct {
 	AllowPrivateHosts []string `yaml:"allow_private_hosts"`
 	AllowInsecureHTTP bool     `yaml:"allow_insecure_http"`
 	CallTimeout       string   `yaml:"call_timeout"`
+
+	AtlasPage bool `yaml:"atlas_page"`
 }
 
 // pluginPinKeys are the keys of an entry; any other is refused, because a
 // misspelled `digest` would otherwise pin nothing.
-var pluginPinKeys = map[string]bool{"digest": true, "enabled": true, "settings": true}
+var pluginPinKeys = map[string]bool{"digest": true, "enabled": true, "settings": true, "atlas_page": true}
 
 // serverPinKeys are the keys that exist only with the server scripts family:
 // without it they are as unknown as a misspelling.
@@ -124,7 +130,7 @@ func pluginPins(dir string, raw map[string]rawPluginPin) (map[string]PluginPin, 
 	out := make(map[string]PluginPin, len(raw))
 	for _, n := range names {
 		r := raw[n]
-		pin := PluginPin{Digest: r.Digest, Enabled: r.Enabled == nil || *r.Enabled, Settings: r.Settings}
+		pin := PluginPin{Digest: r.Digest, Enabled: r.Enabled == nil || *r.Enabled, Settings: r.Settings, AtlasPage: r.AtlasPage}
 		if err := core.CheckPin(n, core.Pin{Digest: pin.Digest}); err != nil {
 			return nil, fmt.Errorf("plugins.%s: %w", n, err)
 		}

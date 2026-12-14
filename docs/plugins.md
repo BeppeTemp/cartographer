@@ -104,6 +104,7 @@ has no row here):
 | server | `scripts` | 1 | 0.32.0 | `server.star`: tools Meridian serves on the KBs of a pin ([plugins-server-scripts](plugins-server-scripts.md)) |
 | atlas | `apps` | 1 | 0.29.0 | `apps/`: external-app entries in the Atlas rail |
 | atlas | `branding` | 1 | 0.29.0 | `branding/branding.yaml` and its images: the company name and logos |
+| atlas | `page` | 1 | 0.33.0 | `page/`: the plugin's own Atlas page, sandboxed on an opaque origin ([plugins-atlas-page](plugins-atlas-page.md)) |
 | atlas | `views` | 1 | 0.29.0 | `views/`: read-only views over a public API route |
 
 The other contracts a plugin meets have their own version: the hook protocol (`Cartographer-Hook-Version`,
@@ -680,9 +681,11 @@ of the tree.
 
 ## The Atlas side
 
-A plugin's atlas side (`components.atlas.sdk: {views: 1, apps: 1}`) is **data only: no code ever runs in the Atlas**. Two
-points, loaded by `internal/atlasext` (which imports `internal/plugin/core` and `internal/provisioning/contract`, no data plane); the registered point set of the side
-that `internal/atlasext` registers is exactly `{views, apps}` (`TestAtlasPointSet`); the binary also registers a third
+A plugin's atlas side (`components.atlas.sdk: {views: 1, apps: 1}`) is **data: no code of it runs on the Atlas's origin**. Two
+data points, loaded by `internal/atlasext` (which imports `internal/plugin/core` and `internal/provisioning/contract`, no data plane), and a third,
+`page/` (`components.atlas.sdk: {page: 1}`), the plugin's own page: code, served sandboxed on an opaque origin, only with the pin's
+`atlas_page: true` ([plugins-atlas-page](plugins-atlas-page.md)). The registered point set of the side
+that `internal/atlasext` registers is exactly `{views, apps, page}` (`TestAtlasPointSet`); the binary also registers a third
 atlas point, `branding/`, from `internal/pluginserver` (§Atlas branding), declared as `components.atlas.sdk: {branding: 1}`
 (a plugin may declare `branding`, `views` and `apps` together). Each file is `views/<name>.yaml` or `apps/<name>.yaml`, `<name>` matching
 `^[a-z][a-z0-9-]{0,39}$`, read as strictly as the manifest: an unknown key, a YAML alias, a second document, a file over 8 KiB

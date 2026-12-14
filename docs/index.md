@@ -26,6 +26,7 @@ only the pages relevant to your task.
 | [plugins.md](plugins.md) | Plugins: a git repository or folder that adds clients, skills, subagents, hooks, commands and MCP tools; manifest, approval per version, the Starlark script model and its permissions, a worked example; the plugins film is at the top |
 | [plugins-server-scripts.md](plugins-server-scripts.md) | Plugins: the server side's script (`server.star`): the family, the permissions of the server side, hosts and env, `kb.call` as the caller, the served tools |
 | [plugins-server-data.md](plugins-server-data.md) | Plugins: the server side's data families: roles (`from:` templates for `auth.roles`), presets, personal-data patterns for the `personal_data` lint check |
+| [plugins-atlas-page.md](plugins-atlas-page.md) | Plugins: the atlas side's `page/`, a plugin's own Atlas page: the sandbox, the files it may hold, the message it receives, the pin's `atlas_page` |
 | [plugins-exports.md](plugins-exports.md) | Plugins: `export` and `plugins.call` between plugins that depend on each other: the rules, whose permissions the callee runs with, what the approval preview shows |
 | [use-cases.md](use-cases.md) | Executable patterns for runbooks, imports, source ingest, KB conformance, binary originals, agent-kept feeds, IDs derived from an external key, provider sharing, multi-KB separation and confidential pages in a Map of their own |
 
@@ -109,6 +110,7 @@ page that was not touched; the table and the file change together, and a test
 | A server plugin's data families: roles, presets, `personal_data` patterns (`internal/pluginserver`, `internal/config`, `internal/lint`) | `plugins-server-data.md` |
 | A hook point, its payload or the hook transport (`internal/hooks`, `internal/hooks/hooktest`) | `hooks.md` + its schema in `docs/schemas/hooks/` (`TestDocsHookExamplesValidate`, `TestRecordedRequestsValidate`) + `deployment.md` (the `hooks:` keys) |
 | Atlas branding plugin point: the branding folder (`internal/branding`) | `plugins.md` §Atlas branding |
+| A plugin's Atlas page: `page/`, its serving and the message it receives (`internal/atlasext/page.go`, `internal/mcpserver/uiapi_pluginpage.go`, `web/src/components/PluginPage.tsx`) | `plugins-atlas-page.md` |
 | Client or service subcommands (`setup`/`agents`/`connect`/`disconnect`/`reconnect`/`status`/`sync`/`call`/`docs`/`doctor`/`service`…), `docsfs.go` and `internal/docskb` (the embedded docs and their generated KB), or server YAML config | `configurator.md` (Compass) / `deployment.md` (Meridian config) |
 | Token/scope format or enforcement (`kb:<name>:r\|rw`), git identity (author, committer, `Cartographer-Token`) or SOPS | `transport-auth.md` (auth/scopes) + `deployment.md` (server config, `KBSpec`) |
 | New provisioning `kind` (beyond skill/agent/hook) or per-provider destination | `configurator.md` (client) + `sync.md` (manifest/diff) + its `KindInfo` in `contract.Kinds` (the Atlas lists it; a test fails without it, D864) |
