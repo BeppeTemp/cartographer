@@ -147,8 +147,10 @@ documentation over a commit range or an area, run before a release candidate, an
 `cartographer-acceptance-sandbox`, the tester of the `cartographer-acceptance` skill, which writes only under its scratch directory.
 Each pins a Claude model (`cartographer-source-reader` runs on Haiku 5.5, the others on Sonnet 5.5:
 the plan writer drafts after the design decisions are taken, so its work is verification and anchors),
-and the read-only ones (the reviewers, the plan writer, the source reader, the investigator and the docs auditor) carry `tools: Read, Grep, Glob, Bash`;
-`TestClaudeSubagentsPinAModelAndReadOnlyOnesCannotEdit` checks both. The procedure itself stays in the skill (D327).
+the read-only ones (the reviewers, the plan writer, the source reader, the investigator and the docs auditor) carry `tools: Read, Grep, Glob, Bash`,
+and the ones that write code (the three implementers and the advisory fixer) carry `tools: Read, Edit, Write, Bash, Grep, Glob, Monitor, TaskStop`
+(without a list an agent gets every tool, about 22k tokens more per turn).
+`TestClaudeSubagentsPinAModelAndReadOnlyOnesCannotEdit` checks all three. The procedure itself stays in the skill (D327).
 
 Working on more than one plan at a time? A subagent shares your working copy, so use a worktree per plan:
 

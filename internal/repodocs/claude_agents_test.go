@@ -26,6 +26,20 @@ var readOnlyAgents = map[string]bool{
 	"cartographer-source-reader":     true,
 }
 
+// The agents that write code carry an explicit list too: an agent without one
+// gets every tool, the skill listing and the MCP tools, and starts each turn
+// ~22k tokens heavier (38k against 16k, measured on Claude Code 2.1.347). They
+// read their skill as a file, so they need no Skill tool; Monitor and TaskStop
+// cover their background commands.
+const writerTools = "Read, Edit, Write, Bash, Grep, Glob, Monitor, TaskStop"
+
+var writerAgents = map[string]bool{
+	"cartographer-advisory-fixer":   true,
+	"cartographer-fix-implementer":  true,
+	"cartographer-live-implementer": true,
+	"cartographer-plan-implementer": true,
+}
+
 func TestClaudeSubagentsPinAModelAndReadOnlyOnesCannotEdit(t *testing.T) {
 	root := repoRoot(t)
 	mds, err := filepath.Glob(filepath.Join(root, ".claude", "agents", "*.md"))
@@ -63,6 +77,17 @@ func TestClaudeSubagentsPinAModelAndReadOnlyOnesCannotEdit(t *testing.T) {
 		}
 		if readOnlyAgents[name] && fm.Tools != "Read, Grep, Glob, Bash" {
 			t.Errorf(".claude/agents/%s.md: `tools` is %q, want `Read, Grep, Glob, Bash` (no Edit, no Write)", name, fm.Tools)
+		}
+		if writerAgents[name] && fm.Tools != writerTools {
+			t.Errorf(".claude/agents/%s.md: `tools` is %q, want `%s`: without a list Claude Code loads every tool, the skill listing and the MCP tools, ~22k tokens re-read on every turn of the agent", name, fm.Tools, writerTools)
+		}
+		if !readOnlyAgents[name] && !writerAgents[name] && fm.Tools == "" {
+			t.Errorf(".claude/agents/%s.md: no `tools`: an agent without a list loads every tool; give it one and add it to readOnlyAgents or writerAgents", name)
+		}
+	}
+	for name := range writerAgents {
+		if !seen[name] {
+			t.Errorf(".claude/agents/%s.md is missing", name)
 		}
 	}
 	for name := range readOnlyAgents {
