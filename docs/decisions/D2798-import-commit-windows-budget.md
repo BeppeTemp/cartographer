@@ -1,6 +1,7 @@
 ---
 topic: control-plane
 amends: D2791
+amended_by: D100001
 ---
 
 # D2798 — The commit hold-time budget is 28 s on Windows
