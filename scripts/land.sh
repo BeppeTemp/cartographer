@@ -29,9 +29,10 @@
 # after the last pick (D2304): the picks keep the `D-new-<slug>` placeholders; a citation must be
 # numbered on main or added by a member of the change's own unit (earlier or later) or by an
 # earlier unit, else that change is rejected and the queue composed again. Then each pending
-# decision a change adds (`docs/decisions/D-new-<slug>.md`) gets the next number above both the
-# highest on the tree and the newest issue or PR number (a contributor's decision takes its PR's
-# number, D672: numbers above the counter keep the two apart and in time order), in commit order,
+# decision a change adds (`docs/decisions/D-new-<slug>.md`) gets the next number of a range
+# disjoint from the issue and PR counter: above the highest on the tree at or over BASE (100000),
+# else BASE (a contributor's decision takes its PR's number, D672, always below BASE; no query
+# to GitHub numbers), in commit order,
 # and every `D-new-<slug>` citation is rewritten, each commit of the train being created again
 # with its own tree (same message, author and dates). A citation of one whose
 # change already landed (main holds `D<n>-<slug>.md`) reads as `D<n>`; an edit of its
@@ -182,6 +183,7 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+DECISION_BASE=100000 # the first number the lander gives a pending decision; the issue/PR counter stays below
 log() { echo "land: $(date -u +%Y-%m-%dT%H:%M:%SZ) $*" >&2; }
 die() { log "$*"; ST_WHY=$*; exit 1; }
 
@@ -1013,7 +1015,7 @@ citation_check() {
 }
 
 # number_train: the pending decisions of the whole train, in commit order then file order, each the
-# next number above the highest on the tree and FLOOR; then every commit is created again in order
+# next number at or over BASE (above the highest on the tree there); then every commit is created again in order
 # (same message, author and dates; parent the previous re-created one) with its own tree, every
 # pending file the train added so far renamed and the placeholders rewritten (the path form first,
 # then the whole word: the one for slug `a` must not rewrite the one for `ab`) in the files the
@@ -1028,9 +1030,8 @@ number_train() {
   local i j n ph c f pair num prev sofar rebuilt=false need slug newc cited
   BUILD_FAIL=
   MAP= newc=()
-  n=$(ls docs/decisions | sed -nE 's/^D([0-9]+)-.*/\1/p' | sort -n | tail -n 1)
-  n=${n:-0}
-  [ "${FLOOR:-0}" -le "$n" ] || n=$FLOOR
+  n=$(ls docs/decisions | sed -nE 's/^D([0-9]+)-.*/\1/p' | awk -v b="$DECISION_BASE" '$1 >= b' | sort -n | tail -n 1)
+  [ -n "$n" ] || n=$((DECISION_BASE - 1))
   for ((i = 0; i < k; i++)); do
     for ph in ${CADDS[i]}; do n=$((n + 1)); MAP="$MAP $ph=D$n"; done
   done
@@ -1990,9 +1991,12 @@ while :; do
   $dry || echo "$branch" >>"$state/branch" # this machine's train, until it is cleaned up (never by the exit trap)
   base=$(git rev-parse HEAD) # the main this train is gated on, and the only one it merges onto
   MAP= PEND= WEBC=
-  # The newest issue or PR number: pending decisions are numbered above it.
-  FLOOR=$(gh api "repos/$repo/issues?state=all&sort=created&direction=desc&per_page=1" --jq '.[0].number // 0' 2>/dev/null || true)
-  [[ "$FLOOR" =~ ^[0-9]+$ ]] || FLOOR=0
+  # The newest issue or PR number, read only to refuse a counter that reached the lander's range
+  # (the numbers of the decisions do not depend on it; an unanswered query is no proof of either).
+  counter=$(gh api "repos/$repo/issues?state=all&sort=created&direction=desc&per_page=1" --jq '.[0].number // 0' 2>/dev/null || true)
+  if [[ "$counter" =~ ^[0-9]+$ ]] && [ "$counter" -ge "$DECISION_BASE" ]; then
+    die "the issue and PR counter ($counter) reached $DECISION_BASE, where the lander numbers decisions: move DECISION_BASE up before landing"
+  fi
   landed= commits=() cunit=() cur= skip= upend= uweb=
   # reject_member <slug> <sha> <reason>: a member of the unit being picked is rejected. The unit
   # goes whole: the train is reset to the commit before its first pick, its earlier members leave

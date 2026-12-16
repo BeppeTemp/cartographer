@@ -200,10 +200,10 @@ func TestLanderNumbersBothSidesOfARelation(t *testing.T) {
 	if out, ok := e.land(); !ok {
 		t.Fatalf("land failed\n%s", out)
 	}
-	if got := e.upGit("show", "main:"+relDir+"D10-old.md"); !strings.Contains(got, "\nsuperseded_by: D11\n") {
+	if got := e.upGit("show", "main:"+relDir+"D10-old.md"); !strings.Contains(got, "\nsuperseded_by: "+d0+"\n") {
 		t.Errorf("the older record names its successor by its number, got\n%s", got)
 	}
-	if got := e.upGit("show", "main:"+relDir+"D11-rel.md"); !strings.Contains(got, "\nsupersedes: D10\n") || !strings.Contains(got, "# D11 — Rel") {
+	if got := e.upGit("show", "main:"+relDir+d0+"-rel.md"); !strings.Contains(got, "\nsupersedes: D10\n") || !strings.Contains(got, "# "+d0+" — Rel") {
 		t.Errorf("the pending record lands numbered, its relation intact, got\n%s", got)
 	}
 }

@@ -405,24 +405,24 @@ func TestLanderLandsATrainInOrderAndNumbersItsDecisions(t *testing.T) {
 		t.Fatalf("main holds %q, want one then two\n%s", got, out)
 	}
 	// Numbered in file order above D10: one-two sorts first.
-	if got := e.upGit("show", "main:"+dec+"D11-one-two.md"); !strings.Contains(got, "# D11 — One two") {
-		t.Errorf("the first pending decision must become D11 with its heading, got\n%s", got)
+	if got := e.upGit("show", "main:"+dec+d0+"-one-two.md"); !strings.Contains(got, "# "+d0+" — One two") {
+		t.Errorf("the first pending decision must become "+d0+" with its heading, got\n%s", got)
 	}
-	if got := e.upGit("show", "main:"+dec+"D12-one.md"); !strings.Contains(got, "# D12 — One") {
-		t.Errorf("the second pending decision must become D12 with its heading, got\n%s", got)
+	if got := e.upGit("show", "main:"+dec+d1+"-one.md"); !strings.Contains(got, "# "+d1+" — One") {
+		t.Errorf("the second pending decision must become "+d1+" with its heading, got\n%s", got)
 	}
-	if got := e.upGit("show", "main:notes.md"); got != "see D12 and D11" {
+	if got := e.upGit("show", "main:notes.md"); got != "see "+d1+" and "+d0 {
 		t.Errorf("a citation is rewritten as a whole word only, got %q", got)
 	}
 	// A link names the file, which is D<n>-<slug>.md, not the bare number.
-	if got := e.upGit("show", "main:links.md"); got != "[a](decisions/D12-one.md) and [b](decisions/D11-one-two.md#x), D12" {
+	if got := e.upGit("show", "main:links.md"); got != "[a](decisions/"+d1+"-one.md) and [b](decisions/"+d0+"-one-two.md#x), "+d1 {
 		t.Errorf("a link to a pending decision must follow the renamed file, got %q", got)
 	}
-	if got := e.upGit("show", "main:two.txt"); got != "follows D12" {
+	if got := e.upGit("show", "main:two.txt"); got != "follows "+d1 {
 		t.Errorf("a later change's citation follows the number, got %q", got)
 	}
 	// The decision belongs to the commit that added it.
-	if got := e.upGit("show", "--name-only", "--format=", "main~1"); !strings.Contains(got, dec+"D12-one.md") {
+	if got := e.upGit("show", "--name-only", "--format=", "main~1"); !strings.Contains(got, dec+d1+"-one.md") {
 		t.Errorf("the numbered file must be in change one's commit, got %s", got)
 	}
 	msgs := e.upGit("log", "--format=%B", "main")
@@ -564,19 +564,39 @@ func TestLanderTakesUnitsWhosePrechecksRun(t *testing.T) {
 
 // A change that breaks the gate is found by bisection and rejected with the
 // reason; the green prefix lands, the rest lands in the next train.
-// A pending decision is numbered above the newest issue or PR too, so it never takes
-// the number a contributor's PR, and its decision, will have.
-func TestLanderNumbersDecisionsAboveTheIssueCounter(t *testing.T) {
+// A pending decision is numbered from a range disjoint from the issue and PR counter (the lander's range
+// and up), whatever contributor numbers the tree holds near the counter: the next numbers GitHub
+// hands out stay free for a contributor's PR, and a number the lander gave earlier is followed.
+func TestLanderNumbersDecisionsInARangeApartFromTheIssueCounter(t *testing.T) {
 	e := newLandEnv(t)
 	dec := "docs/" + "decisions/"
+	e.git("checkout", "-q", "main")
+	for _, f := range []string{"D40-contrib.md", "D41-contrib.md", d7 + "-lander.md"} {
+		e.write(filepath.Join(e.work, "docs", "decisions", f), "---\ntopic: x\n---\n\n# "+f+"\n")
+	}
+	e.git("add", ".")
+	e.git("commit", "-q", "-m", "docs: numbers on the tree")
+	e.git("push", "-q", "origin", "main")
 	e.queue("one", "docs: one\n", "2026-01-01T10:00:00Z", map[string]string{
 		dec + "D-new-one.md": "---\ntopic: x\n---\n\n# D-new-one — One\n",
 	})
 	if out, ok := e.land("FAKE_GH_LAST=40"); !ok {
 		t.Fatalf("land failed\n%s", out)
 	}
-	if got := e.upGit("show", "main:"+dec+"D41-one.md"); !strings.Contains(got, "# D41 — One") {
-		t.Fatalf("the decision is not D41 above issue #40:\n%s", got)
+	if got := e.upGit("show", "main:"+dec+d8+"-one.md"); !strings.Contains(got, "# "+d8+" — One") {
+		t.Fatalf("the decision is not "+d8+", above the lander's own "+d7+" and apart from #40:\n%s", got)
+	}
+}
+
+// A counter that reached the lander's range stops the lander loudly: nothing is numbered.
+func TestLanderRefusesAnIssueCounterThatReachedItsRange(t *testing.T) {
+	e := newLandEnv(t)
+	e.queue("one", "docs: one\n", "2026-01-01T10:00:00Z", map[string]string{
+		"docs/" + "decisions/D-new-one.md": "---\ntopic: x\n---\n\n# D-new-one — One\n",
+	})
+	out, ok := e.land("FAKE_GH_LAST=100000")
+	if ok || !strings.Contains(out, "the issue and PR counter (100000) reached 100000") || e.refs("ready/") != "one" {
+		t.Fatalf("the lander must stop on the counter, change still queued (ok=%v ready=%q):\n%s", ok, e.refs("ready/"), out)
 	}
 }
 
@@ -2655,8 +2675,8 @@ func TestLanderForgetsTheNumbersOfARejectedChain(t *testing.T) {
 	if got := strings.Join(e.mainSubjects(), " | "); got != "feat(client): z | feat(client): x" {
 		t.Fatalf("main holds %q, want z then x\n%s", got, out)
 	}
-	if files := e.upGit("ls-tree", "--name-only", "main", dec); !strings.Contains(files, dec+"D12-x.md") || strings.Contains(files, "-a.md") {
-		t.Errorf("x takes D12, the number a gave back:\n%s", files)
+	if files := e.upGit("ls-tree", "--name-only", "main", dec); !strings.Contains(files, dec+d1+"-x.md") || strings.Contains(files, "-a.md") {
+		t.Errorf("x takes "+d1+", the number a gave back:\n%s", files)
 	}
 }
 
