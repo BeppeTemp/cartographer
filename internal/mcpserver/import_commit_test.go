@@ -479,9 +479,16 @@ func TestImportAddExpandJoiningAnEarlierChunkNeedsTheTypeInTheSameAdd(t *testing
 }
 
 // AC-import-session-32: the commit of a session at its limits holds the KB lock
-// under 20 seconds (28 on Windows, whose runner measures about 12 times the
-// build host: D-new-import-commit-windows-budget, amending D2791), the network
-// excluded (this KB has no remote).
+// for work that does not grow with the page count (git runs and graph
+// validations, counted) and, off Windows, under 20 seconds; the network
+// excluded (this KB has no remote). D-new-import-commit-hold-counted amends
+// D2798: the hosted Windows runner varies 7 to 34 s for the same commit.
+// Ceilings of the counted work; set after measuring (see the test log line).
+const (
+	importCommitMaxGitRuns          = 40
+	importCommitMaxGraphValidations = 8
+)
+
 func TestImportCommitHoldTime(t *testing.T) {
 	if testing.Short() || raceEnabled {
 		t.Skip("a timing test: not under -short or the race detector")
@@ -516,18 +523,31 @@ func TestImportCommitHoldTime(t *testing.T) {
 		}
 	}
 	flush()
+	gitBefore, graphBefore := gitx.RunCount(), k.GraphValidations()
 	start := time.Now()
 	_, msg := impCall(t, s, fmt.Sprintf(`{"action":"commit","session":%q}`, session))
 	held := time.Since(start)
-	t.Logf("commit of %d operations, %d bytes of body: %s", importSessionMaxOps, importSessionMaxOps*bodyLen, held)
+	gitRuns, graphRuns := gitx.RunCount()-gitBefore, k.GraphValidations()-graphBefore
+	t.Logf("commit of %d operations, %d bytes of body: %s, %d git runs, %d graph validations",
+		importSessionMaxOps, importSessionMaxOps*bodyLen, held, gitRuns, graphRuns)
 	if msg != "" {
 		t.Fatal(msg)
 	}
-	budget := 20 * time.Second
-	if runtime.GOOS == "windows" {
-		budget = 28 * time.Second // under the 30 s lock window of D155
+	// The work done under the lock, counted instead of timed. gitx.RunCount
+	// sees only the git runs of the counted runner (runGitEnv), not the
+	// direct exec paths, and is process-global: it holds because this test is
+	// serial and the ceiling leaves a margin of 17 over the measured 23. The
+	// graph-validation bound is the one that catches a lintWrittenOnce
+	// regression (a pass per page, 125 or more against a measured 3).
+	if gitRuns > importCommitMaxGitRuns {
+		t.Fatalf("the commit ran git %d times under the lock, over %d: a call per page?", gitRuns, importCommitMaxGitRuns)
 	}
-	if held > budget {
-		t.Fatalf("the commit held the lock for %s, over the budget of %s", held, budget)
+	if graphRuns > importCommitMaxGraphValidations {
+		t.Fatalf("the commit validated the graph %d times under the lock, over %d: a pass per page?", graphRuns, importCommitMaxGraphValidations)
+	}
+	// Wall clock only where it is steady: the hosted Windows runner measured
+	// 7 to 34 s for the same commit (D-new-import-commit-hold-counted).
+	if runtime.GOOS != "windows" && held > 20*time.Second {
+		t.Fatalf("the commit held the lock for %s, over the budget of 20s", held)
 	}
 }
