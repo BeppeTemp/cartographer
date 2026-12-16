@@ -1,5 +1,6 @@
 ---
 topic: control-plane
+amended_by: D2798
 ---
 
 # D2791 — A batch write can create a concept expanded, or expand an existing one
