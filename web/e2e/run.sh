@@ -168,6 +168,88 @@ if [ -z "$EXT_DIGEST" ]; then
     exit 1
 fi
 
+# A second plugin carries a page and a server side (pluginpage.spec.ts): a read-only
+# atlas=True tool, a writes=True one and a plain one. Its page asks its plugin for
+# each over the port, tries its own fetch, reads its origin and the parent's
+# document, and tries to navigate its own frame to the app origin. The page is a
+# file, not inline: the page CSP allows script-src 'self' only.
+PAGE_SRC="${TMP}/ext-page-plugin"
+mkdir -p "${PAGE_SRC}/page"
+cat >"${PAGE_SRC}/cartographer-plugin.yaml" <<EOF
+schema: 2
+name: e2e-page
+version: 1.0.0
+display_name: E2E page
+description: A page that calls its own plugin.
+cartographer: ">=0.29.0"
+components:
+  server:
+    sdk: {scripts: 1}
+    permissions: {kb: read}
+  atlas:
+    sdk: {page: 1}
+EOF
+cat >"${PAGE_SRC}/server.star" <<'EOF'
+def reply(args):
+    return "tool answered"
+
+tool("list", reply, "A read-only tool its page may call.", atlas=True)
+tool("wr", reply, "A writing tool.", writes=True)
+tool("plain", reply, "A read-only tool its page may not call.")
+EOF
+cat >"${PAGE_SRC}/page/index.html" <<'EOF'
+<!doctype html>
+<meta charset="utf-8">
+<title>E2E page</title>
+<body><button id="go">go</button><pre id="out"></pre><script src="app.js"></script></body>
+EOF
+cat >"${PAGE_SRC}/page/app.js" <<EOF
+var APP = "http://127.0.0.1:${APP_PORT}/board/";
+EOF
+cat >>"${PAGE_SRC}/page/app.js" <<'EOF'
+var out = document.getElementById("out");
+function show(key, value) {
+  var line = document.createElement("div");
+  line.id = key;
+  line.textContent = key + "=" + value;
+  out.appendChild(line);
+}
+show("booted", "1");
+window.onerror = function (message) { show("error", message); };
+function probe() {
+  show("origin", self.origin);
+  try { show("parent", String(window.parent.document.title)); } catch (e) { show("parent", "blocked"); }
+  fetch("/api/ui/v1/kbs").then(function () { show("fetch", "ok"); }, function () { show("fetch", "failed"); });
+}
+// The navigation attempt waits for a click of the spec: a refused navigation may replace
+// the document with an error page, and the spec must have read the rest by then.
+document.getElementById("go").addEventListener("click", function () { location.href = APP; });
+window.addEventListener("message", function (event) {
+  if (!event.data || event.data.type !== "cartographer:init") return;
+  var port = event.ports[0];
+  show("init", event.data.version + " " + event.data.plugin + " " + event.data.kb + " " + event.data.theme);
+  port.onmessage = function (m) {
+    var d = m.data;
+    if (d.type === "cartographer:theme") { show("theme", d.theme); return; }
+    show("answer" + d.id, d.error ? "error:" + d.error.message : "result:" + d.result);
+  };
+  ["list", "wr", "plain"].forEach(function (tool, i) { port.postMessage({ id: i + 1, tool: tool }); });
+  probe();
+});
+window.parent.postMessage({ type: "cartographer:ready", version: 2 }, "*");
+EOF
+if ! "$EXT_BIN" plugin vendor "$PAGE_SRC" --to "${TMP}/plugins" >"${TMP}/vendor-page.out" 2>&1; then
+    echo "[e2e-web] plugin vendor (page) failed:" >&2
+    cat "${TMP}/vendor-page.out" >&2
+    exit 1
+fi
+PAGE_DIGEST="$(sed -n 's/^digest \([0-9a-f]\{64\}\)$/\1/p' "${TMP}/vendor-page.out")"
+if [ -z "$PAGE_DIGEST" ]; then
+    echo "[e2e-web] plugin vendor (page) printed no digest:" >&2
+    cat "${TMP}/vendor-page.out" >&2
+    exit 1
+fi
+
 # The public API (/api/v1) is off unless asked for, and the view reads it.
 cat >"${TMP}/ext.yaml" <<EOF
 http: "127.0.0.1:${EXT_PORT}"
@@ -183,6 +265,11 @@ plugins:
   e2e-board:
     digest: ${EXT_DIGEST}
     enabled: true
+  e2e-page:
+    digest: ${PAGE_DIGEST}
+    enabled: true
+    kbs: [atlas, annex]
+    atlas_page: true
 EOF
 env -u CARTOGRAPHER_TOKENS -u CARTOGRAPHER_AUTH -u CARTOGRAPHER_API_ENABLED \
     CARTOGRAPHER_CREDENTIALS_DIR="${TMP}/ext-credentials" CARTOGRAPHER_AUDIT_LOG="${TMP}/ext-audit/audit.log" \

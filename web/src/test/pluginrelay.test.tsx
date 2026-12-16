@@ -1,0 +1,162 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const calls = vi.hoisted(() => ({ fn: vi.fn() }));
+vi.mock("../api/client", () => ({
+  fetchPluginPage: vi.fn().mockResolvedValue({ plugin: "acme", url: "/ui/plugin-pages/cap/index.html", expires_at: "" }),
+  callPluginTool: calls.fn,
+}));
+
+import { PluginPage } from "../components/PluginPage";
+
+const READY = { type: "cartographer:ready", version: 2 };
+
+/** Mounts the page and stubs the frame window's postMessage, which carries the init message and the port. */
+async function mount(kb = "kb-a") {
+  const view = render(<PluginPage page={{ plugin: "acme", title: "Acme" }} kb={kb} />);
+  const frame = (await waitFor(() => screen.getByTitle("Acme"))) as HTMLIFrameElement;
+  const post = vi.fn();
+  Object.defineProperty(frame.contentWindow!, "postMessage", { value: post, configurable: true });
+  const send = (data: unknown, opts: { source?: unknown; origin?: string } = {}) =>
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data, origin: opts.origin ?? "null", source: (opts.source ?? frame.contentWindow) as MessageEventSource }));
+    });
+  return { view, frame, post, send };
+}
+
+/** The page's end of the port the Atlas handed over. */
+function pageEnd(post: ReturnType<typeof vi.fn>) {
+  const port = ((post.mock.calls[0] as unknown[])[2] as MessagePort[])[0]!;
+  const got: unknown[] = [];
+  port.onmessage = (e) => got.push(e.data);
+  return { port, got };
+}
+
+beforeEach(() => {
+  calls.fn.mockReset();
+  calls.fn.mockResolvedValue({ result: "ok" });
+});
+
+describe("the page handshake (AC-plugin-page-calls-7)", () => {
+  it("answers one ready from the framed window with init v2 and one port", async () => {
+    const { post, send } = await mount();
+    send(READY);
+    expect(post).toHaveBeenCalledTimes(1);
+    const [msg, target, transfer] = post.mock.calls[0] as [Record<string, unknown>, string, unknown[]];
+    expect(Object.keys(msg).sort()).toEqual(["kb", "plugin", "theme", "type", "version"]);
+    expect(msg).toMatchObject({ type: "cartographer:init", version: 2, plugin: "acme", kb: "kb-a" });
+    expect(target).toBe("*");
+    expect(transfer).toHaveLength(1);
+  });
+
+  it("ignores another source, another origin, an extra key and version 1", async () => {
+    const { post, send } = await mount();
+    send(READY, { source: window });
+    send(READY, { origin: "http://localhost" });
+    send({ ...READY, extra: 1 });
+    send({ type: "cartographer:ready", version: 1 });
+    send({ type: "cartographer:ready" });
+    expect(post).not.toHaveBeenCalled();
+    send(READY);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a second handshake and every window message after the first", async () => {
+    const { post, send } = await mount();
+    send(READY);
+    send(READY);
+    send({ type: "anything" });
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("a remount (a KB change) closes the old port and accepts one new handshake", async () => {
+    const first = await mount();
+    first.send(READY);
+    const { port } = pageEnd(first.post);
+    const closeSpy = vi.spyOn(port, "close");
+    first.view.unmount();
+    const second = await mount("kb-b");
+    second.send(READY);
+    second.send(READY);
+    expect(second.post).toHaveBeenCalledTimes(1);
+    expect((second.post.mock.calls[0] as unknown[])[0]).toMatchObject({ kb: "kb-b" });
+    expect(((second.post.mock.calls[0] as unknown[])[2] as MessagePort[])[0]).not.toBe(port);
+    // The Atlas's end of the first channel is closed on unmount: a message on it is never answered.
+    port.postMessage({ id: 1, tool: "list" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls.fn).not.toHaveBeenCalled();
+    void closeSpy;
+  });
+});
+
+describe("the relay (AC-plugin-page-calls-8, 9)", () => {
+  async function ready() {
+    const m = await mount();
+    m.send(READY);
+    return { ...m, ...pageEnd(m.post) };
+  }
+
+  it("answers a malformed, oversized or foreign-tool message with {id, error} and never calls the network", async () => {
+    const { port, got } = await ready();
+    const huge = { id: "big", tool: "list", args: { a: "x".repeat(70 << 10) } };
+    for (const m of [
+      { id: {}, tool: "list" },
+      { id: "a", tool: 5 },
+      { id: "b", tool: "list", args: [] },
+      { id: "c", tool: "list", extra: 1 },
+      huge,
+      { id: "d", tool: "other:x" },
+      { id: "e", tool: "../x" },
+      { id: "f", tool: "Acme_list" },
+    ])
+      port.postMessage(m);
+    await waitFor(() => expect(got).toHaveLength(8));
+    expect(calls.fn).not.toHaveBeenCalled();
+    for (const g of got as { id: unknown; error: { message: string } }[]) expect(typeof g.error.message).toBe("string");
+    expect((got as { id: unknown }[]).map((g) => g.id)).toEqual([null, "a", "b", "c", "big", "d", "e", "f"]);
+  });
+
+  it("relays with the framed plugin and the open KB, whatever the message says", async () => {
+    const { port, got } = await ready();
+    port.postMessage({ id: 1, tool: "list", args: { n: 2 }, plugin: "evil", kb: "kb-x" });
+    await waitFor(() => expect(got).toHaveLength(1));
+    expect(got[0]).toEqual({ id: 1, error: { message: "bad request" } }); // an extra key is refused
+    port.postMessage({ id: 2, tool: "list", args: { n: 2 } });
+    await waitFor(() => expect(got).toHaveLength(2));
+    expect(calls.fn).toHaveBeenCalledWith("acme", "kb-a", "list", { n: 2 }, expect.anything());
+    expect(got[1]).toEqual({ id: 2, result: "ok" });
+  });
+
+  it("hands the page no status, code or token on a failure", async () => {
+    const { port, got } = await ready();
+    calls.fn.mockRejectedValueOnce(Object.assign(new Error("not found"), { status: 404, code: "not_found" }));
+    calls.fn.mockResolvedValueOnce({ error: "the tool failed" });
+    port.postMessage({ id: 1, tool: "list" });
+    port.postMessage({ id: 2, tool: "list" });
+    await waitFor(() => expect(got).toHaveLength(2));
+    expect(got).toContainEqual({ id: 1, error: { message: "not found" } });
+    expect(got).toContainEqual({ id: 2, error: { message: "the tool failed" } });
+  });
+
+  it("refuses the ninth concurrent request", async () => {
+    const { port, got } = await ready();
+    calls.fn.mockReturnValue(new Promise(() => {}));
+    for (let i = 0; i < 9; i++) port.postMessage({ id: i, tool: "list" });
+    await waitFor(() => expect(got).toHaveLength(1));
+    expect(got[0]).toEqual({ id: 8, error: { message: "too many requests" } });
+    expect(calls.fn).toHaveBeenCalledTimes(8);
+  });
+});
+
+describe("the theme (AC-plugin-page-calls-16)", () => {
+  it("is re-sent over the port, never as a window message", async () => {
+    const { post, send } = await mount();
+    document.documentElement.dataset.theme = "light";
+    send(READY);
+    const { got } = pageEnd(post);
+    document.documentElement.dataset.theme = "dark";
+    await waitFor(() => expect(got).toContainEqual({ type: "cartographer:theme", theme: "dark" }));
+    expect(post).toHaveBeenCalledTimes(1);
+    delete document.documentElement.dataset.theme;
+  });
+});
