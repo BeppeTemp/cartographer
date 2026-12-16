@@ -90,7 +90,7 @@ landed_slug() {
     while IFS=$'\t' read -r s tip; do
       [ "$s" = "$1" ] && [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || continue
       git merge-base --is-ancestor "$tip" "$2" 2>/dev/null || continue
-      if [ -z "$({ echo "$2"; echo "^$tip"; sed 's/^/^/' <<<"$tips"; } | git rev-list --no-merges --stdin 2>/dev/null | head -n 1)" ]; then ok=1; break; fi
+      if [ -z "$({ echo "$2"; echo "^$tip"; sed 's/^/^/' <<<"$tips"; } | git rev-list --no-merges --stdin 2>/dev/null | sed -n 1p)" ]; then ok=1; break; fi
     done <<<"$landed_pairs"
   fi
   [ "$ok" = 1 ] || return 1

@@ -471,7 +471,7 @@ export SIGNOFF_GATE=$gate_mode
 
 # The queue, oldest first: "<slug> <sha>" lines.
 queue() { g for-each-ref --sort=committerdate --format='%(refname:lstrip=4) %(objectname)' refs/remotes/origin/ready/; }
-trailer() { g log -1 --format=%B "$2" | git interpret-trailers --parse | sed -n "s/^$1: *//p" | head -n 1; }
+trailer() { g log -1 --format=%B "$2" | git interpret-trailers --parse | sed -n "s/^$1: *//p" | sed -n 1p; }
 # The review record of a queued commit: its LAST `Review` trailer, the one `make ready REVIEW=`
 # appended; ready.sh dropped every other `Review` line of the message, any spacing and case.
 # tier_rank <tier>: light 1, fast 2, standard 3, full 4; 0 for anything else.
@@ -884,7 +884,7 @@ bundle_pick() {
 # the decision the lander numbered when the change that added it landed; nothing otherwise.
 landed_decision() {
   g ls-tree --name-only "$base" docs/decisions/ 2>/dev/null |
-    sed -nE "s#^docs/decisions/(D[0-9]+)-$1\\.md\$#\\1#p" | head -n 1
+    sed -nE "s#^docs/decisions/(D[0-9]+)-$1\\.md\$#\\1#p" | sed -n 1p
 }
 
 # remap_pick <sha>: cherry-picks a change that edits docs/decisions/D-new-<slug>.md although
@@ -1379,7 +1379,7 @@ issue_flaky() { # $1 = names, one per line, $2 = what happened, $3 = body
 # `flaky: ` otherwise and when the list cannot be read.
 flaky_head() { # $1 = names, one per line
   local first since n
-  first=$(safe_names 60 <<<"$1" | head -n 1)
+  first=$(safe_names 60 <<<"$1" | sed -n 1p)
   since=$(date -u -v-14d +%F 2>/dev/null || date -u -d '14 days ago' +%F 2>/dev/null) || since=
   n=0
   if [ -n "$first" ] && [ -n "$since" ]; then

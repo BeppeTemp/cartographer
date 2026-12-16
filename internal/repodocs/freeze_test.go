@@ -354,3 +354,34 @@ func TestAwkIntervalsCatchesTheShape(t *testing.T) {
 		}
 	}
 }
+
+// TRAP pinned here: `echo "$pending" | head -1` under pipefail failed with 141
+// (SIGPIPE) now and then when head left before echo finished writing (#2778). The
+// pick of the oldest of several candidates runs many times: every run must exit 0.
+func TestFreezeOpenCandidateNeverSigpipes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the script runs on ubuntu only; bash on Windows may be WSL")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not on PATH")
+	}
+	// The failure needs more than a pipe buffer (64 KB) to write: long counters keep the
+	// list short, so the script's own loop over the tags stays fast.
+	pad := strings.Repeat("0", 600)
+	var rels []string
+	for i := 1; i <= 150; i++ {
+		rels = append(rels, fmt.Sprintf("v0.9.0-rc.20260101.%s%d:false", pad, i))
+	}
+	rels = append(rels, "v0.8.0:false")
+	want := "v0.9.0-rc.20260101." + pad + "1"
+	for i := 0; i < 5; i++ {
+		cmd := exec.Command(bash, "scripts/freeze-open.sh", "--candidate")
+		cmd.Dir = repoRoot(t)
+		cmd.Env = append(cmd.Environ(), "GH_REPO=example/repo", "FREEZE_RELEASES="+strings.Join(rels, " "))
+		out, err := cmd.Output()
+		if err != nil || strings.TrimSpace(string(out)) != want {
+			t.Fatalf("run %d: err %v, out %.60q", i, err, out)
+		}
+	}
+}
