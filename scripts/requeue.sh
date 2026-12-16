@@ -52,7 +52,7 @@ g fetch -q --no-tags --prune origin main '+refs/heads/ready/*:refs/remotes/origi
 main_ref=refs/remotes/origin/main
 
 # As scripts/land.sh reads a trailer: the first one, the space after the colon optional.
-trailer() { g log -1 --format=%B "$2" | git interpret-trailers --parse | sed -n "s/^$1: *//p" | head -n 1; }
+trailer() { g log -1 --format=%B "$2" | git interpret-trailers --parse | sed -n "s/^$1: *//p" | sed -n 1p; }
 queue=$(g for-each-ref --sort=committerdate --format='%(refname:lstrip=4) %(objectname)' refs/remotes/origin/ready/)
 failed=$(g for-each-ref --format='%(refname:lstrip=4)' refs/remotes/origin/failed/)
 listing() { echo "queued: $(cut -d' ' -f1 <<<"$queue" | tr '\n' ' ')" >&2; echo "rejected: $(tr '\n' ' ' <<<"$failed")" >&2; }

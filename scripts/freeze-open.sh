@@ -70,7 +70,7 @@ done <<<"$cands"
 pending=$(grep -F "$top-rc." <<<"$newer_cands" | sort -t. -k4,4n -k5,5n)
 
 case "$mode" in
-  --candidate) echo "$pending" | head -1 ;;
+  --candidate) head -n 1 <<<"$pending" ;;
   --candidates) echo "$pending" ;;
   --state) echo open ;;
 esac

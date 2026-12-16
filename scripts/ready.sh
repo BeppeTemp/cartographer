@@ -176,7 +176,7 @@ fi
 # else's body is public text, never copied into a commit. Each line is checked for its shape here
 # and by trailers-lint.sh below; nothing is copied when gh cannot answer.
 if head -n 1 "$full" | grep -qE '^fix(\(|!|:)' && ! grep -qiE '^(found-by|introduced-by)[[:space:]]*:' "$full" &&
-  issue=$(grep -oE '^Closes #[0-9]+' "$full" | head -n 1 | tr -dc 0-9) && [ -n "$issue" ]; then
+  issue=$(grep -oE '^Closes #[0-9]+' "$full" | sed -n 1p | tr -dc 0-9) && [ -n "$issue" ]; then
   if ib=$(gh api "repos/$repo/issues/$issue" --jq '.user.login + " " + .author_association + "\n" + (.body // "")' 2>/dev/null); then
     case "$(sed -n 1p <<<"$ib")" in "github-actions[bot] "* | *" OWNER" | *" MEMBER" | *" COLLABORATOR") trusted=1 ;; *) trusted= ;; esac
     if [ -n "$trusted" ]; then

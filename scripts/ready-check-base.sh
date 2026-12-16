@@ -51,7 +51,7 @@ main() {
     chain=("$c" "${chain[@]+"${chain[@]}"}")
     paths+=$(git diff --name-only "$c^" "$c")$'\n'
     # As the lander reads it (scripts/land.sh trailer): the first Lander-After trailer.
-    a=$(git log -1 --format=%B "$c" | git interpret-trailers --parse | sed -n 's/^Lander-After: *//p' | head -n 1)
+    a=$(git log -1 --format=%B "$c" | git interpret-trailers --parse | sed -n 's/^Lander-After: *//p' | sed -n 1p)
     # The lander links by a plain slug match: anything else (`a~1`, `a^{/x}`) links nothing.
     [[ "$a" =~ ^[a-z0-9][a-z0-9-]*$ ]] || break
     case "$seen" in *" $a "*) echo "ready-check: the Lander-After lines loop at $a" >&2; exit 1 ;; esac
