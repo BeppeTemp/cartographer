@@ -126,11 +126,23 @@ func TestFetchGit(t *testing.T) {
 		t.Skip("git not in PATH")
 	}
 	work := t.TempDir()
+	hooks := t.TempDir()
+	// Hermetic: no global/system config, signing or hooks of the host (internal/gitx isolates its runs the same way).
+	gitEnv := append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0")
+	gitOut := func(args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Env = gitEnv
+		out, err := cmd.CombinedOutput()
+		return fmt.Sprintf("%v: %q", err, out)
+	}
 	run := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", work}, args...)...)
+		full := append([]string{"-C", work, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + hooks}, args...)
+		cmd := exec.Command("git", full...)
+		cmd.Env = gitEnv
 		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
+			locks, _ := filepath.Glob(filepath.Join(work, ".git", "*.lock"))
+			t.Fatalf("git %q: %v\noutput: %q\nstatus: %s\nlocks: %q", args, err, out, gitOut("-C", work, "status"), locks)
 		}
 	}
 	for p, c := range map[string]string{core.ManifestFile: validManifest, "skills/helper/SKILL.md": skillMD, "README.md": "x", "docs/page.txt": "x"} {
