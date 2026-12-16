@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func repoWithCommit(t *testing.T) string {
@@ -589,5 +590,53 @@ func TestDiscardChanges_KeepsLFUnderAutocrlf(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "a.md")); string(b) != "a\n" {
 		t.Fatalf("a.md = %q, want HEAD's bytes", b)
+	}
+}
+
+// A foreign index.lock that clears while the add waits does not fail the commit;
+// one that stays gives the usual error naming the lock (#2776).
+func TestCommit_WaitsForAForeignIndexLockToClear(t *testing.T) {
+	dir := repoWithCommit(t)
+	lock := filepath.Join(dir, ".git", "index.lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.md"), []byte("b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldWait, oldPoll := IndexLockWait, IndexLockPoll
+	t.Cleanup(func() {
+		WhileWaitingForIndexLock = nil
+		IndexLockWait, IndexLockPoll = oldWait, oldPoll
+	})
+	IndexLockPoll = time.Millisecond
+	IndexLockWait = time.Minute
+	pauses := 0
+	WhileWaitingForIndexLock = func() {
+		if pauses++; pauses == 3 {
+			if err := os.Remove(lock); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if err := Commit(dir, "second", "User", "user@example.com"); err != nil {
+		t.Fatalf("the commit failed on a lock that cleared: %v", err)
+	}
+	if pauses < 3 {
+		t.Fatalf("the add never waited (%d pauses)", pauses)
+	}
+
+	// A lock that stays: the wait ends and the error is the usual one.
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "c.md"), []byte("c\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	WhileWaitingForIndexLock = nil
+	IndexLockWait = 20 * time.Millisecond
+	err := Commit(dir, "third", "User", "user@example.com")
+	if err == nil || !namesLock(filepath.ToSlash(err.Error()), lock) {
+		t.Fatalf("want the lock error, got %v", err)
 	}
 }
