@@ -575,9 +575,8 @@ one line at start, and again whenever a reload changes the set, naming the
 tokens by `id` (or `#<index>` when a token has none: give it an `id`), and
 `cartographer doctor` reports a `client-token-secrets` warning for the local
 server's config file. Nothing changes what a token may do in this release.
-`human` tokens are not affected. The rollback rule: a server before 0.33 refuses
-`secrets: allow` at start, so write it only once every replica runs 0.33 and
-remove it before going back to 0.32.
+`human` tokens are not affected. The rollback rule: write it only once every replica runs 0.33, and remove it
+before a rollback to 0.32 (a server before 0.33 refuses it at start).
 
 ### A token bound to a plugin
 
