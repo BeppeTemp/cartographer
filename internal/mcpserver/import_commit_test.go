@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -478,7 +479,9 @@ func TestImportAddExpandJoiningAnEarlierChunkNeedsTheTypeInTheSameAdd(t *testing
 }
 
 // AC-import-session-32: the commit of a session at its limits holds the KB lock
-// under 20 seconds, the network excluded (this KB has no remote).
+// under 20 seconds (28 on Windows, whose runner measures about 12 times the
+// build host: D-new-import-commit-windows-budget, amending D2791), the network
+// excluded (this KB has no remote).
 func TestImportCommitHoldTime(t *testing.T) {
 	if testing.Short() || raceEnabled {
 		t.Skip("a timing test: not under -short or the race detector")
@@ -520,7 +523,11 @@ func TestImportCommitHoldTime(t *testing.T) {
 	if msg != "" {
 		t.Fatal(msg)
 	}
-	if held > 20*time.Second {
-		t.Fatalf("the commit held the lock for %s", held)
+	budget := 20 * time.Second
+	if runtime.GOOS == "windows" {
+		budget = 28 * time.Second // under the 30 s lock window of D155
+	}
+	if held > budget {
+		t.Fatalf("the commit held the lock for %s, over the budget of %s", held, budget)
 	}
 }
