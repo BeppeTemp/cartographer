@@ -38,6 +38,7 @@ import type {
   ComponentsResponse,
   SurveyorHistoryResponse,
   Extensions,
+  PluginPageURL,
   Branding,
   ReportCandidateList,
   ReportDraft,
@@ -483,12 +484,19 @@ export async function fetchExtensions(signal?: AbortSignal): Promise<Extensions>
   try {
     const body = await get<Partial<Extensions>>("/extensions", signal);
     const list = <T,>(v: T[] | undefined) => (Array.isArray(v) ? v : []);
-    return { views: list(body?.views), apps: list(body?.apps), plugins: list(body?.plugins), reported: Array.isArray(body?.reported) ? body.reported : undefined };
+    return { views: list(body?.views), apps: list(body?.apps), plugins: list(body?.plugins), pages: list(body?.pages), reported: Array.isArray(body?.reported) ? body.reported : undefined };
   } catch (err) {
     // Only a 404 (an older server, the static demo) means "no extensions"; any other failure is the caller's to ride out.
     if (err instanceof ApiError && err.isNotFound) return { views: [], apps: [], plugins: [] };
     throw err;
   }
+}
+
+/** A capability URL for a plugin's sandboxed page; it lives below /ui/plugin-pages/ and nowhere else. */
+export async function fetchPluginPage(plugin: string, signal?: AbortSignal): Promise<PluginPageURL> {
+  const body = await get<PluginPageURL>(`/plugins/${encodeURIComponent(plugin)}/page`, signal);
+  if (typeof body?.url !== "string" || !body.url.startsWith("/ui/plugin-pages/")) throw new ApiError(0, "invalid", "unexpected page URL");
+  return body;
 }
 
 /** The branding the Atlas wears; a 404 is "no branding" (null), any other failure rejects. */

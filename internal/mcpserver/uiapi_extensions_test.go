@@ -181,7 +181,7 @@ func TestUIAPI_ExtensionsBodyShape(t *testing.T) {
 		sort.Strings(out)
 		return strings.Join(out, ",")
 	}
-	if got := keys(body); got != "apps,generated_at,plugins,reported,views" {
+	if got := keys(body); got != "apps,generated_at,pages,plugins,reported,views" {
 		t.Errorf("body keys = %s", got)
 	}
 	view := body["views"].([]interface{})[0].(map[string]interface{})

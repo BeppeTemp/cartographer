@@ -50,13 +50,14 @@ var derivedRestRows = []derivedViewRow{
 
 // Exemptions, each checked against its handler: none reads a page of a KB.
 var derivedRestExempt = map[string]string{
-	"/whoami":              "no KB content: the caller's own permission rules",
-	"/extensions":          "public by design: server-level plugin views and apps, no KB page",
-	"/branding":            "public by design: the plugin branding, no KB page",
-	"/branding/logo-light": "public by design: a branding image",
-	"/branding/logo-dark":  "public by design: a branding image",
-	"/releases":            "public by design: release notes of the server",
-	"/tokens/last-use":     "no KB content: the token roster with its last audited use, admin only (404 to anyone else)",
+	"/whoami":                "no KB content: the caller's own permission rules",
+	"/extensions":            "public by design: server-level plugin views and apps, no KB page",
+	"/branding":              "public by design: the plugin branding, no KB page",
+	"/branding/logo-light":   "public by design: a branding image",
+	"/branding/logo-dark":    "public by design: a branding image",
+	"/releases":              "public by design: release notes of the server",
+	"/plugins/{plugin}/page": "no KB content: a capability URL for a plugin's static page files",
+	"/tokens/last-use":       "no KB content: the token roster with its last audited use, admin only (404 to anyone else)",
 }
 
 // AC-derived-view-confidentiality-6: every route of this list is a row (bytes

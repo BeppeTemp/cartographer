@@ -393,3 +393,8 @@ api:
 #     and covering the wait for the one-call slot. YAML only.
 #     Values: 1s to 5m · needs a restart
 #     call_timeout: the tool timeout
+#
+#     Serve the page/ of the plugin's atlas side in the Atlas, sandboxed on an
+#     opaque origin; without it the page is never served. YAML only.
+#     Needs a restart
+#     atlas_page: false

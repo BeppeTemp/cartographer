@@ -5321,3 +5321,14 @@ a.rail__panel { text-decoration: none; }
   background: var(--surface-2);
   color: var(--text-secondary);
 }
+
+/* --- A plugin's own page: framed sandboxed on an opaque origin (uiapi_pluginpage.go) --- */
+
+.plugin-page__frame {
+  display: block;
+  width: 100%;
+  min-height: 70vh;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--surface-1);
+}

@@ -166,6 +166,9 @@ func cmdServe(args []string) int {
 		log.Fatal(err)
 	}
 	atlasPlugins = atlasOnes
+	if atlasPages, err = pinnedPages(cfg, atlasOnes); err != nil {
+		log.Fatal(err)
+	}
 	if cfg.Auth, err = config.ExpandPluginRoles(cfg.Auth, serverPlugins, time.Time{}); err != nil {
 		log.Fatal(err)
 	}
@@ -990,6 +993,7 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 			log.Fatal(err)
 		}
 		multi.SetBranding(serverBranding)
+		multi.SetPluginPages(atlasPages)
 		multi.SetReleasesSource(serverReleasesSource(settingsCfg, version))
 		// serverInfo.name (D102) identifies the mounted KB only when more than
 		// one is mounted — a single-KB HTTP server keeps the historical bare

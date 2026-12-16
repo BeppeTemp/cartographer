@@ -48,6 +48,7 @@ var docsNonTools = map[string]bool{
 	"git_base_branch": true, "git_forge": true, "git_working_branch": true, "git_branch": true,
 	"artifact_prefix":    true, // settings.yaml key (D-new-artifact-prefix), not a tool
 	"kb_aliases":         true, // server config key (D772), not a tool
+	"atlas_page":         true, // plugins.<name> pin key (D2793), not a tool
 	"kb_options":         true, // client config key (D1408), not a tool
 	"kb_change":          true, // state file and `status --output json` field (the last mount change), not a tool
 	"search_misses":      true, // kb_status field (D247), not a tool

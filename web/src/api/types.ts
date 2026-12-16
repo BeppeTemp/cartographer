@@ -1050,10 +1050,16 @@ export interface ExtensionPlugin {
   description?: string;
   components: ExtensionComponent[];
 }
+/** A plugin's own Atlas page: plugin code, framed sandboxed on an opaque origin (uiapi_pluginpage.go). */
+export interface ExtensionPage { plugin: string; title: string; description?: string }
+/** GET /plugins/<plugin>/page: a short-lived capability URL of the page's entry document. */
+export interface PluginPageURL { plugin: string; url: string; expires_at: string }
 export interface Extensions {
   views: ExtensionView[];
   apps: ExtensionApp[];
   plugins: ExtensionPlugin[];
+  /** The plugin pages the Atlas frames: an older server omits it. */
+  pages?: ExtensionPage[];
   /** The components whose plugins the list holds: an older server omits it. */
   reported?: string[];
 }

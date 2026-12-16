@@ -130,6 +130,8 @@ type uiExtensionsBody struct {
 	Views   []uiExtView   `json:"views"`
 	Apps    []uiExtApp    `json:"apps"`
 	Plugins []uiExtPlugin `json:"plugins"`
+	// Pages are the plugin pages the Atlas frames (pin atlas_page: true).
+	Pages []uiExtPage `json:"pages"`
 	// Reported names the components whose plugins the list holds: "meridian"
 	// always, "compass" when a client report of the caller carried its plugins
 	// (an older client omits them: its plugins are unknown, not none).
@@ -307,6 +309,6 @@ func (m *MultiKBServer) uiExtensions(w http.ResponseWriter, r *http.Request) {
 	if apps == nil {
 		apps = []uiExtApp{}
 	}
-	writeUIJSON(w, http.StatusOK, uiExtensionsBody{Views: views, Apps: apps, Plugins: plugins,
+	writeUIJSON(w, http.StatusOK, uiExtensionsBody{Views: views, Apps: apps, Plugins: plugins, Pages: m.extPages(),
 		Reported: reported, GeneratedAt: time.Now().UTC().Format(time.RFC3339)})
 }

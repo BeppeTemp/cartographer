@@ -181,7 +181,7 @@ export function LeftRail({
         </li>
       </ul>
 
-      {extensions && extensions.views.length + extensions.apps.length > 0 && (
+      {extensions && extensions.views.length + extensions.apps.length + (extensions.pages?.length ?? 0) > 0 && (
         <section className="rail__ext" aria-label="Extensions">
           <h2 className="rail__title">Extensions</h2>
           <ul className="rail__ext-list">
@@ -198,6 +198,23 @@ export function LeftRail({
                     onClick={() => onExtension?.(id)}
                   >
                     <RailGlyph name={v.icon} fallback="extension" label={v.title} />
+                  </button>
+                </li>
+              );
+            })}
+            {(extensions.pages ?? []).map((p) => {
+              const id = `page:${p.plugin}`;
+              return (
+                <li key={id}>
+                  <button
+                    type="button"
+                    className="rail__panel"
+                    aria-label={p.title}
+                    title={collapsed ? p.title : undefined}
+                    aria-current={panel === "ext" && activeExt === id ? "page" : undefined}
+                    onClick={() => onExtension?.(id)}
+                  >
+                    <RailGlyph name="extension" fallback="extension" label={p.title} />
                   </button>
                 </li>
               );

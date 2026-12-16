@@ -286,6 +286,8 @@ type KBCapability struct {
 // MultiKBServer wraps multiple KB instances served by a single HTTP server.
 type MultiKBServer struct {
 	servers map[string]*Server // one MCP server per KB
+	// pages are the plugin pages the Atlas may frame (uiapi_pluginpage.go).
+	pages pluginPages
 	// background counts the goroutines serve must see end before it returns
 	// (WarmUI, the push-health refresher): WaitBackground.
 	background sync.WaitGroup
@@ -851,6 +853,12 @@ func (m *MultiKBServer) Handler() http.Handler {
 		// The embedded UI (D227). The SPA owns everything below /ui/ and
 		// nothing outside it, which is what stops the client-routing fallback
 		// from swallowing /mcp, /health, /ready, /clients or /api.
+		// A plugin's page (uiapi_pluginpage.go): plugin code, served sandboxed
+		// on an opaque origin and never by the SPA, whose CSP is the Atlas's.
+		case m.web != nil && strings.HasPrefix(r.URL.Path, PluginPagePrefix):
+			m.servePluginPageFile(w, r)
+			return
+
 		case m.web != nil && m.web.Static != nil && strings.HasPrefix(r.URL.Path, webui.MountPath):
 			m.web.Static.ServeHTTP(w, r)
 			return
