@@ -499,6 +499,52 @@ export async function fetchPluginPage(plugin: string, signal?: AbortSignal): Pro
   return body;
 }
 
+/** The answer of a relayed plugin tool call: the tool's text, or the text of its failure. */
+export type PluginCallAnswer = { result: string } | { error: string };
+
+/**
+ * One call of a plugin's atlas=True read-only tool, made by the Atlas for the plugin's page (the page has no
+ * network and no credential). The one POST of the UI API; the headers are its CSRF defences, which the server
+ * checks. The plugin and the KB come from the Atlas's own state, never from the page.
+ */
+export async function callPluginTool(
+  plugin: string,
+  kb: string,
+  tool: string,
+  args: Record<string, unknown> | undefined,
+  signal?: AbortSignal,
+): Promise<PluginCallAnswer> {
+  if (STATIC_MODE) throw new ApiError(404, "not_found", "not found");
+  const headers: Record<string, string> = { Accept: "application/json", "Content-Type": "application/json", "X-Cartographer-Relay": "1" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let response: Response;
+  try {
+    response = await fetch(`${BASE}/plugins/${encodeURIComponent(plugin)}/call`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(args === undefined ? { kb, tool } : { kb, tool, args }),
+      signal,
+      credentials: "same-origin",
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    throw new ApiError(0, "offline", "Meridian is unreachable");
+  }
+  if (!response.ok) {
+    let code = "error";
+    let message = `request failed with status ${response.status}`;
+    try {
+      const body = (await response.json()) as { error?: { code?: string; message?: string } };
+      code = body.error?.code ?? code;
+      message = body.error?.message ?? message;
+    } catch {
+      // A non-JSON body keeps the generic message.
+    }
+    throw new ApiError(response.status, code, message);
+  }
+  return (await response.json()) as PluginCallAnswer;
+}
+
 /** The branding the Atlas wears; a 404 is "no branding" (null), any other failure rejects. */
 export async function fetchBranding(signal?: AbortSignal): Promise<Branding | null> {
   try {

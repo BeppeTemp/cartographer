@@ -684,8 +684,8 @@ of the tree.
 A plugin's atlas side (`components.atlas.sdk: {views: 1, apps: 1}`) is **data: no code of it runs on the Atlas's origin**. Two
 data points, loaded by `internal/atlasext` (which imports `internal/plugin/core` and `internal/provisioning/contract`, no data plane), and a third,
 `page/` (`components.atlas.sdk: {page: 1}`), the plugin's own page: code, served sandboxed on an opaque origin, only with the pin's
-`atlas_page: true` ([plugins-atlas-page](plugins-atlas-page.md)); a server tool registered `atlas=True` is callable on behalf of the plugin's page
-(`POST /api/ui/v1/plugins/{plugin}/call`); `plugin update` flags a new page and a new atlas tool as added permissions. The registered point set of the side
+`atlas_page: true` ([plugins-atlas-page](plugins-atlas-page.md)); its only channel to its plugin is a port the Atlas hands it, which reaches the
+server tools registered `atlas=True`; `plugin update` flags a new page and a new atlas tool as added permissions. The registered point set of the side
 that `internal/atlasext` registers is exactly `{views, apps, page}` (`TestAtlasPointSet`); the binary also registers a third
 atlas point, `branding/`, from `internal/pluginserver` (§Atlas branding), declared as `components.atlas.sdk: {branding: 1}`
 (a plugin may declare `branding`, `views` and `apps` together). Each file is `views/<name>.yaml` or `apps/<name>.yaml`, `<name>` matching

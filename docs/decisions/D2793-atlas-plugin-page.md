@@ -1,6 +1,7 @@
 ---
 topic: architecture
 amends: D1938
+amended_by: D100000
 ---
 
 # D2793 — A plugin's own Atlas page runs sandboxed, never on the Atlas origin

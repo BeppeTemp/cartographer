@@ -18,8 +18,8 @@ modal, download or top-level navigation. So the page:
   server that serves it;
 - loads scripts, styles and images only from its own files (`'self'`), images also as `data:`; inline `<script>` and
   `eval` are refused, inline `style` attributes are allowed; no web font loads (it is a CORS request);
-- receives from the Atlas one message with the KB and the theme, and no credential; it has no channel to its plugin
-  ([#2788](https://github.com/BeppeTemp/cartographer/issues/2788)).
+- receives from the Atlas the KB, the theme and one `MessagePort`, and no credential; the port is its only channel, and
+  it reaches the page's own plugin's `atlas=True` read-only tools ([Calling the plugin](#calling-the-plugin)).
 
 ## The tree
 
@@ -46,25 +46,53 @@ and is refused.
 
 ## The message
 
-When the frame loads, the Atlas posts one message to the page's window:
+The page asks, the Atlas answers once. When its listener is installed, the page posts to its parent:
 
 ```js
-{ type: "cartographer:init", version: 1, plugin: "<name>", kb: "<kb>", theme: "light" | "dark" }
+window.parent.postMessage({ type: "cartographer:ready", version: 2 }, "*");
 ```
 
-When the user picks another KB, the Atlas loads the page again and posts the new KB.
+The Atlas accepts that message only from the window it framed, with the opaque origin `"null"` and exactly those two
+keys, and answers on the same window, with one `MessagePort` in the transfer list:
 
-## The call route
+```js
+{ type: "cartographer:init", version: 2, plugin: "<name>", kb: "<kb>", theme: "light" | "dark" }   // event.ports[0]
+```
 
-The server has a route that runs a tool of the page's plugin for a signed-in session, so a page can be given a way to read
-from its plugin without a network of its own (the page never makes the request; the Atlas does, in a later change). Only a
-tool of the server side registered `atlas=True` and `writes=False` is reachable
-([plugins-server-scripts](plugins-server-scripts.md) §Tools in the bridge), of the plugin whose page is served (the pin says
-`atlas_page: true`), on a KB the caller sees. `POST /api/ui/v1/plugins/<plugin>/call` takes `{kb, tool, args?}`, `tool` being
-the name the script registered, and runs it through the KB server's own tool call: authorization, the write veto, the audit
-pair and the pin's permissions are those of an MCP call. The route and its defences are in
-[control-plane](control-plane.md) §Read-only UI API and [transport-auth](transport-auth.md) §Origin. It does not use the
-30-minute capability, which only loads files.
+There is one handshake per frame element; a second `ready` is ignored. When the user picks another KB the Atlas mounts the
+page again, which is a new frame, a new handshake and a new port. A page that navigates between its own files keeps the
+frame element and so has no second port: keep its state in one document. Theme changes arrive over the port, as
+`{type: "cartographer:theme", theme}`, never as a window message.
+
+## Calling the plugin
+
+A tool of the page's own plugin's server side, registered `atlas=True` and `writes=False`
+([plugins-server-scripts](plugins-server-scripts.md) §Tools in the bridge), can be called over the port:
+
+```js
+window.addEventListener("message", (event) => {
+  if (event.data?.type !== "cartographer:init") return;
+  const port = event.ports[0];
+  port.onmessage = (m) => {
+    if (m.data.type === "cartographer:theme") return document.documentElement.dataset.theme = m.data.theme;
+    document.getElementById("out").textContent = m.data.error ? "failed: " + m.data.error.message : m.data.result;
+  };
+  port.postMessage({ id: 1, tool: "list", args: { limit: 5 } });   // the plugin acme's tool `list`
+});
+window.parent.postMessage({ type: "cartographer:ready", version: 2 }, "*");
+```
+
+The request is `{id, tool, args?}`: `id` a string of at most 64 characters or an integer, `tool` the name the script
+registered (not the served `acme_list`), `args` an object. A message is at most 64 KiB and at most 8 requests are in flight
+(a ninth gets an error). The answer is `{id, result}` with the tool's text, or `{id, error: {message}}`, for a tool that
+failed, for a request the Atlas or the server refused and for one that is malformed; a status, a code or a token never
+reaches the page. The Atlas sends the call with the plugin it framed and the KB it has open, whatever the message says, as
+the signed-in user: the call is audited and authorized like an MCP call. A tool that is not `atlas=True`, or that writes, or
+is not the page's plugin's, or is not on the open KB, is an error.
+
+The 30-minute capability only loads the page's files. Calls use the Atlas's own session, so a page that has been open for
+longer keeps calling; one that loads a file after a restart or a new approval gets a 404 until the user opens it again.
+Streams, the client side and write calls are out of scope.
 
 ## Serving it
 
