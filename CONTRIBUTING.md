@@ -386,7 +386,7 @@ nothing about the DCO.
   (an invariant, an interface, a rejected alternative a reader would otherwise
   re-propose) gets **one** decision file. A maintainer's change writes it as pending,
   `make decisions-new SLUG=<slug> TOPIC=<topic>` → `docs/decisions/D-new-<slug>.md`, and cites
-  it as `D-new-<slug>` (a link as `D-new-<slug>.md`): the lander gives it the next free number and rewrites the citations
+  it as `D-new-<slug>` (a link as `D-new-<slug>.md`): the lander gives it the next number of its own range (100000 and up, apart from the issue and PR numbers) and rewrites the citations
   in the change's own files (D1706); a citation or an edit of one whose change already landed
   follows the number it was given, and a second `D-new-<slug>` for a landed slug is rejected. A contributor's PR numbers it after the PR (D672):
   `make decisions-new N=<n> SLUG=<slug> TOPIC=<topic>`.

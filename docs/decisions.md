@@ -32,7 +32,8 @@ them resolves.
 1. **Only for an architectural or contract choice** — an invariant, an
    interface, an alternative a reader would otherwise re-propose. Smaller
    choices live in the PR. **The number is the PR's** (D672, D1458): nothing to
-   reserve, and parallel sessions cannot collide. Older records carry the number of
+   reserve, and parallel sessions cannot collide; the lander numbers a maintainer's
+   decisions from 100000 up, so the two never meet. Older records carry the number of
    their plan issue; records up to D371 were numbered sequentially, and the numbers
    between the last of them and the first issue-numbered record are simply unused.
 

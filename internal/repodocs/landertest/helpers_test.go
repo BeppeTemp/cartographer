@@ -98,3 +98,12 @@ func needsOf(v any) []string {
 	}
 	return nil
 }
+
+// The numbers the lander gives a train's decisions (DECISION_BASE and up, D-new-lander-decision-range),
+// written apart so no source line cites a record that main does not hold.
+const (
+	d0 = "D" + "100000"
+	d1 = "D" + "100001"
+	d7 = "D" + "100007"
+	d8 = "D" + "100008"
+)
