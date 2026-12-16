@@ -43,6 +43,9 @@ type Tool struct {
 	// when ReadOnly is false, and the dispatch gates read that through
 	// Server.toolShape, never the static name table.
 	Plugin string
+	// Atlas is set only by RegisterPluginTools, from a tool registered atlas=True:
+	// with Plugin and ReadOnly, the one input of the Atlas relay (uiapi_pluginrelay.go).
+	Atlas bool
 	// ReadOnly marks tools that never mutate KB content (safe under a read-only
 	// scope token). See ToolRequiresWrite and the readOnlyTools golden test.
 	ReadOnly bool

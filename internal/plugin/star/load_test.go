@@ -464,3 +464,16 @@ func TestRenderersRefuseWhatWouldOverflow(t *testing.T) {
 		t.Errorf("cycle and plain value: %q %v", res.Text, err)
 	}
 }
+
+// AC-plugin-page-calls-1: the client's tool has no atlas keyword (the registrar is shared,
+// its kind is the server's too), and Line shows the attribute.
+func TestAtlasKeywordIsServerOnly(t *testing.T) {
+	_, err := Load(entry("def f(args):\n    return {}\n\ntool(\"a\", f, \"A.\", atlas=True)\n"))
+	if err == nil || !strings.Contains(err.Error(), "atlas") {
+		t.Errorf("a client tool with atlas=True: %v", err)
+	}
+	r := starcore.Registration{Kind: KindTool, Name: "list", Atlas: true}
+	if got := Line(r, "acme-page"); got != "tool acme_page_list (atlas)" {
+		t.Errorf("Line = %q", got)
+	}
+}

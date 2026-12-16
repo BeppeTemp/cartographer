@@ -313,6 +313,8 @@ func buildAPIRoutes(routes []apiRoute) []apiRoute {
 // that mutates anything, so a bearer token that could write still cannot here.
 // A route outside tiers, an unknown path and a KB the caller cannot see all
 // answer the same 404.
+// The one POST of the UI API, a plugin page's tool relay, is not in this table
+// (handleUIAPI branches before here, uiapi_pluginrelay.go): a table of reads stays one.
 func (m *MultiKBServer) serveAPI(w http.ResponseWriter, r *http.Request, prefix string, tiers apiTier) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")

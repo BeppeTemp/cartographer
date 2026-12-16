@@ -101,3 +101,25 @@ func TestServerScriptExports(t *testing.T) {
 		t.Errorf("%q %v", out, err)
 	}
 }
+
+// AC-plugin-page-calls-1: atlas=True registers on a server tool, needs writes=False,
+// and is not a keyword of export. The client's tool lacks it (star's load test).
+func TestAtlasToolRegistration(t *testing.T) {
+	prog, err := LoadScript(scriptFiles("def f(args):\n    return {}\n\ntool(\"a\", f, \"A.\", atlas=True)\ntool(\"b\", f, \"B.\")\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := prog.Tools()
+	if len(tools) != 2 || !tools[0].Atlas || tools[1].Atlas {
+		t.Fatalf("tools: %+v", tools)
+	}
+	for src, want := range map[string]string{
+		`tool("a", f, "A.", atlas=True, writes=True)`: "atlas=True needs writes=False",
+		`export("a", f, "A.", atlas=True)`:            "atlas",
+	} {
+		_, err := LoadScript(scriptFiles("def f(args):\n    return {}\n\n" + src + "\n"))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want one naming %q", src, err, want)
+		}
+	}
+}

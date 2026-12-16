@@ -151,3 +151,26 @@ func TestServerDependsShowInThePreviewAndTheDiff(t *testing.T) {
 		t.Errorf("preview:\n%s", buf.String())
 	}
 }
+
+// AC-plugin-page-calls-12: a version that gains the atlas page family is an added permission.
+func TestDiffFlagsAGainedAtlasPage(t *testing.T) {
+	head := "schema: 2\nname: acme-page\nversion: 0.1.0\ndisplay_name: Page\ndescription: A page.\ncartographer: \">=0.29.0\"\ncomponents:\n  atlas:\n"
+	parse := func(sdk string) core.Plugin {
+		m, probs := core.ParseManifest([]byte(head+sdk), v2Opts)
+		if len(probs) != 0 {
+			t.Fatal(probs)
+		}
+		return core.Plugin{Manifest: m}
+	}
+	without, with := parse("    sdk: {views: 1}\n"), parse("    sdk: {views: 1, page: 1}\n")
+	var buf bytes.Buffer
+	DiffPrint(&buf, "acme-page", Diff(without, with, core.ProviderEnv{}))
+	if !strings.Contains(buf.String(), "!! PERMISSION ADDED: atlas page: page/, code that runs in the Atlas, sandboxed") {
+		t.Errorf("gaining the page:\n%s", buf.String())
+	}
+	buf.Reset()
+	DiffPrint(&buf, "acme-page", Diff(with, with, core.ProviderEnv{}))
+	if strings.Contains(buf.String(), "PERMISSION") || !Diff(with, with, core.ProviderEnv{}).Empty() {
+		t.Errorf("an unchanged page:\n%s", buf.String())
+	}
+}

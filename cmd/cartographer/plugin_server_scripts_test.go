@@ -91,3 +91,55 @@ func TestPluginVendorShowsTheServerScript(t *testing.T) {
 		}
 	}
 }
+
+const atlasToolScript = "def lookup(args):\n    return {}\n\ntool(\"lookup\", lookup, \"Look a term up.\", atlas=True)\n"
+
+const atlasPageManifest = "schema: 2\nname: acme-svc\nversion: 0.1.0\ndisplay_name: Svc\ndescription: A service.\ncartographer: \">=0.29.0\"\ncomponents:\n  atlas:\n    sdk: {page: 1}\n"
+
+const serverAtlasManifest = "schema: 2\nname: acme-svc\nversion: 0.1.0\ndisplay_name: Svc\ndescription: A service.\ncartographer: \">=0.29.0\"\ncomponents:\n  server:\n    sdk: {scripts: 1}\n    permissions: {kb: read}\n  atlas:\n    sdk: {page: 1}\n"
+
+const pageHint = "# atlas_page: true"
+
+// AC-plugin-page-calls-1: validate (text and JSON) and the vendor preview show (atlas).
+func TestPluginValidateAndVendorShowAnAtlasTool(t *testing.T) {
+	pluginFixture(t)
+	dir := writeTree(t, map[string]string{"cartographer-plugin.yaml": serverScriptManifest, "server.star": atlasToolScript})
+	code, out := runPlugin(t, "validate", dir, "--output", "json")
+	if code != 0 || !strings.Contains(out, "tool acme_svc_lookup (atlas)  (server.star:4)") {
+		t.Errorf("validate json: exit %d\n%s", code, out)
+	}
+	code, out = runPlugin(t, "vendor", dir, "--to", filepath.Join(t.TempDir(), "store"))
+	if code != 0 || !strings.Contains(out, "tool acme_svc_lookup (atlas)") {
+		t.Errorf("vendor: exit %d\n%s", code, out)
+	}
+}
+
+// AC-plugin-page-calls-13: the commented atlas_page hint, once, for an atlas-only
+// plugin with page/ and under the server pin of a server+atlas one; none without page/.
+func TestPluginVendorHintsTheAtlasPageOnce(t *testing.T) {
+	pluginFixture(t)
+	page := "<!doctype html>"
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  int
+		extra string
+	}{
+		"atlas only":   {map[string]string{"cartographer-plugin.yaml": atlasPageManifest, "page/index.html": page}, 1, "loaded by the server from its plugins pin"},
+		"server+atlas": {map[string]string{"cartographer-plugin.yaml": serverAtlasManifest, "server.star": atlasToolScript, "page/index.html": page}, 1, "pinned with the server side above"},
+		"no page":      {map[string]string{"cartographer-plugin.yaml": serverScriptManifest, "server.star": serverScriptTools}, 0, ""},
+	} {
+		code, out := runPlugin(t, "vendor", writeTree(t, c.files), "--to", filepath.Join(t.TempDir(), "store"))
+		if code != 0 {
+			t.Fatalf("%s: exit %d\n%s", name, code, out)
+		}
+		if n := strings.Count(out, pageHint); n != c.want {
+			t.Errorf("%s: hint %d times, want %d\n%s", name, n, c.want, out)
+		}
+		if c.extra != "" && !strings.Contains(out, c.extra) {
+			t.Errorf("%s lacks %q\n%s", name, c.extra, out)
+		}
+		if name == "server+atlas" && !strings.Contains(out, "tool acme_svc_lookup (atlas)") {
+			t.Errorf("%s: the preview lacks the atlas tool\n%s", name, out)
+		}
+	}
+}

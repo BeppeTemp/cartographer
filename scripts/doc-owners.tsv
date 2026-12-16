@@ -38,5 +38,6 @@ internal/branding/*.go	docs/plugins.md	Atlas branding plugin point
 internal/atlasext/page.go	docs/plugins-atlas-page.md	A plugin's Atlas page
 internal/mcpserver/uiapi_pluginpage.go	docs/plugins-atlas-page.md	A plugin's Atlas page
 web/src/components/PluginPage.tsx	docs/plugins-atlas-page.md	A plugin's Atlas page
+internal/mcpserver/uiapi_pluginrelay.go	docs/plugins-atlas-page.md	A plugin's Atlas page
 docsfs.go	docs/configurator.md	Client subcommands (the embedded docs behind cartographer docs)
 internal/docskb/*.go	docs/configurator.md	Client subcommands (the embedded docs behind cartographer docs)

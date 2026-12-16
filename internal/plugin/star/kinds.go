@@ -95,6 +95,9 @@ func Line(r Registration, plug string) string {
 		return fmt.Sprintf("command %s %s", plug, r.Name)
 	case KindTool:
 		s := "tool " + plugin.ToolName(plug, r.Name)
+		if r.Atlas {
+			s += " (atlas)"
+		}
 		if r.Writes {
 			s += " (writes)"
 		}

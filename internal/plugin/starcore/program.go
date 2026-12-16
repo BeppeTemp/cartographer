@@ -32,6 +32,8 @@ type Registration struct {
 	// Params is a tool's JSON schema (an object schema), as JSON.
 	Params []byte
 	Writes bool
+	// Atlas marks a server tool its plugin's Atlas page may call (atlas=True, never with Writes).
+	Atlas bool
 	// Pos is where the Registering call stands, "file:line".
 	Pos string
 

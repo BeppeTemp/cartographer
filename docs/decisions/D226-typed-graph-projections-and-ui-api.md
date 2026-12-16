@@ -1,6 +1,6 @@
 ---
 topic: control-plane
-amended_by: D244
+amended_by: D244, D100000
 ---
 
 # D226 — Typed read projections and a read-only UI API
