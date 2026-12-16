@@ -156,6 +156,7 @@ func TestNoDecisionFileKeepsATemplatePlaceholder(t *testing.T) {
 // (`supersedes`/`superseded_by`, `amends`/`amended_by`). No guard against finding no
 // relation: a tree with none is valid, and the fixtures of
 // internal/repodocs/landertest/decision_relations_test.go prove the check bites.
+// AC-plugin-page-calls-11: it accepts D-new-atlas-page-tools and the amended_by mirror on D226.
 func TestDecisionRelationsHold(t *testing.T) {
 	root := repoRoot(t)
 	decisions, err := LoadDecisions(root)

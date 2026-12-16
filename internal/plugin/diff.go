@@ -103,6 +103,10 @@ func dependLines(m map[string]string) []string {
 // consent the operator of that server reads again.
 func allPermissionLines(m core.Manifest) []string {
 	out := permissionLines(m.Permissions)
+	// A page is plugin code that runs in the Atlas (sandboxed, D2793).
+	if atlas, ok := m.Components[core.SideAtlas]; ok && atlas.SDK["page"] > 0 {
+		out = append(out, "atlas page: page/, code that runs in the Atlas, sandboxed")
+	}
 	srv, ok := m.Components[core.SideServer]
 	if !ok {
 		return out

@@ -86,6 +86,13 @@ func (m *MultiKBServer) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 	// The Atlas is the operator's own surface: it keeps the full texts (D1101).
 	r = r.WithContext(withOperator(r.Context()))
 	uiGzip(func(w http.ResponseWriter, r *http.Request) {
+		// The one POST of the UI API (uiapi_pluginrelay.go): a plugin page's tool
+		// call, relayed by the Atlas. It is not an entry of apiRoutes, which is
+		// read-only by construction; every other POST keeps serveAPI's 405.
+		if plugin, ok := relayPlugin(r.URL.Path); ok {
+			m.uiPluginCall(w, r, plugin)
+			return
+		}
 		m.serveAPI(w, r, UIAPIPrefix, tierAll)
 	})(w, r)
 }

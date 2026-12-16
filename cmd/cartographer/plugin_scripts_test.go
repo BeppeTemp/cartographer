@@ -197,3 +197,34 @@ func TestPluginProgramSkipsAnUnloadableClientSide(t *testing.T) {
 		}
 	}
 }
+
+// AC-plugin-page-calls-12: a server tool that gains atlas=True (or is new with it) is
+// an added permission; an unchanged atlas tool prints nothing.
+func TestPluginUpdateFlagsAGainedAtlasTool(t *testing.T) {
+	plain := "def f(args):\n    return {}\n\ntool(\"lookup\", f, \"Look up.\")\n"
+	atlas := strings.Replace(plain, `"Look up.")`, `"Look up.", atlas=True)`, 1)
+	plugin := func(script string) core.Plugin {
+		return core.Plugin{Manifest: core.Manifest{Name: "acme-svc"}, Sides: []core.Side{core.SideServer},
+			Files: []core.TreeFile{{Path: core.ServerScript, Content: []byte(script)}}}
+	}
+	print := func(old, next core.Plugin) string {
+		var b strings.Builder
+		printScriptChanges(&b, old, next)
+		return b.String()
+	}
+	const flag = "!! PERMISSION ADDED: atlas tool acme_svc_lookup: callable from the plugin's Atlas page"
+	if out := print(plugin(plain), plugin(atlas)); !strings.Contains(out, "registers, changed: tool acme_svc_lookup (atlas)") || !strings.Contains(out, flag) {
+		t.Errorf("a tool gaining atlas=True:\n%s", out)
+	}
+	if out := print(plugin(""), plugin(atlas)); !strings.Contains(out, "registers, added: tool acme_svc_lookup (atlas)") || !strings.Contains(out, flag) {
+		t.Errorf("a new atlas tool:\n%s", out)
+	}
+	same := plugin(atlas)
+	same.Files = append(same.Files, core.TreeFile{Path: "README.md", Content: []byte("x")})
+	if out := print(plugin(atlas), same); strings.Contains(out, "PERMISSION") || strings.Contains(out, "registers") {
+		t.Errorf("an unchanged atlas tool:\n%s", out)
+	}
+	if out := print(plugin(atlas), plugin(plain)); strings.Contains(out, "PERMISSION") {
+		t.Errorf("a tool losing atlas=True:\n%s", out)
+	}
+}

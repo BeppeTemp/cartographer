@@ -10,6 +10,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/plugin"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"github.com/BeppeTemp/cartographer/internal/plugin/star"
+	"github.com/BeppeTemp/cartographer/internal/plugin/starcore"
 	"github.com/BeppeTemp/cartographer/internal/pluginserver"
 )
 
@@ -203,32 +204,68 @@ func printScriptChanges(w io.Writer, old, next core.Plugin) {
 	}
 	oldProg, _ := pluginProgram(old)
 	newProg, err := pluginProgram(next)
-	if err != nil || (oldProg == nil && newProg == nil) {
+	if err == nil && (oldProg != nil || newProg != nil) {
+		var o, n []starcore.Registration
+		if oldProg != nil {
+			o = oldProg.Sorted()
+		}
+		if newProg != nil {
+			n = newProg.Sorted()
+		}
+		printRegistrationChanges(w, o, n, next.Manifest.Name, false)
+	}
+	// The server side's script is compared the same way, and a tool that gains
+	// atlas=True is a permission: its plugin's page may then call it.
+	oldSrv, _ := serverProgram(old)
+	newSrv, err := serverProgram(next)
+	if err != nil || (oldSrv == nil && newSrv == nil) {
 		return
 	}
-	// A registration is compared whole: its line (kind, name, writes) and
-	// everything else the user approved (help, usage, params schema).
-	index := func(prog *star.Program) (keys []string, detail map[string]string, line map[string]string) {
+	var o, n []starcore.Registration
+	if oldSrv != nil {
+		o = oldSrv.Sorted()
+	}
+	if newSrv != nil {
+		n = newSrv.Sorted()
+	}
+	printRegistrationChanges(w, o, n, next.Manifest.Name, true)
+}
+
+// printRegistrationChanges prints the registrations a version adds, changes or
+// drops. A registration is compared whole: its line (kind, name, atlas, writes)
+// and everything else the user approved (help, usage, params schema).
+func printRegistrationChanges(w io.Writer, before, after []starcore.Registration, plug string, server bool) {
+	index := func(regs []starcore.Registration) (keys []string, detail map[string]string, line map[string]string) {
 		detail, line = map[string]string{}, map[string]string{}
-		if prog == nil {
-			return
-		}
-		for _, r := range prog.Sorted() {
+		for _, r := range regs {
 			k := r.Kind + " " + r.Name
 			keys = append(keys, k)
-			line[k] = star.Line(r, next.Manifest.Name)
+			line[k] = star.Line(r, plug)
 			detail[k] = fmt.Sprintf("%s\x00%q\x00%q\x00%s", line[k], r.Help, r.Usage, r.Params)
 		}
 		return
 	}
-	beforeKeys, beforeD, beforeL := index(oldProg)
-	afterKeys, afterD, afterL := index(newProg)
+	atlas := map[string]bool{}
+	for _, r := range before {
+		atlas[r.Kind+" "+r.Name] = r.Atlas
+	}
+	nowAtlas := map[string]bool{}
+	for _, r := range after {
+		nowAtlas[r.Kind+" "+r.Name] = r.Atlas
+	}
+	beforeKeys, beforeD, beforeL := index(before)
+	afterKeys, afterD, afterL := index(after)
 	for _, k := range afterKeys {
 		switch d, ok := beforeD[k]; {
 		case !ok:
 			fmt.Fprintf(w, "  registers, added: %s\n", escapeControl(afterL[k]))
 		case d != afterD[k]:
 			fmt.Fprintf(w, "  registers, changed: %s\n", escapeControl(afterL[k]))
+		default:
+			continue
+		}
+		if server && nowAtlas[k] && !atlas[k] {
+			fmt.Fprintf(w, "  !! PERMISSION ADDED: atlas tool %s: callable from the plugin's Atlas page\n", escapeControl(plugin.ToolName(plug, strings.TrimPrefix(k, star.KindTool+" "))))
 		}
 	}
 	for _, k := range beforeKeys {

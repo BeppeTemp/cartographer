@@ -266,7 +266,7 @@ func sameRegistrations(a, b []Registration) bool {
 	for i := range a {
 		x, y := a[i], b[i]
 		if x.Kind != y.Kind || x.Name != y.Name || x.Help != y.Help || x.Usage != y.Usage ||
-			!bytes.Equal(x.Params, y.Params) || x.Writes != y.Writes || x.Pos != y.Pos {
+			!bytes.Equal(x.Params, y.Params) || x.Writes != y.Writes || x.Atlas != y.Atlas || x.Pos != y.Pos {
 			return false
 		}
 	}

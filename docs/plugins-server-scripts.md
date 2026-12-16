@@ -56,7 +56,11 @@ under each callee's own pin: [plugins-exports](plugins-exports.md) §On the serv
 
 Meridian now has plugin tools of its own: a server script's tools are served as `<plugin>_<tool>` on the KBs of the
 pin, listed by `tools/list`, and read-only (`readOnlyHint`) exactly when registered `writes=False`
-([control-plane](control-plane.md) §Plugin tools). A client plugin that registers a tool of the same served name loses
+([control-plane](control-plane.md) §Plugin tools). A tool of `server.star` (not `export`, not a client's `tool`) may also be
+registered `atlas=True` (default false, needs `writes=False`, else the script does not load): a call for the plugin's own Atlas page may
+then reach it ([plugins-atlas-page](plugins-atlas-page.md) §The call route). `plugin validate` and the install and update
+preview show it as `tool <plugin>_<name> (atlas)`, which is the approver's consent, and `plugin update` flags a tool that gains
+it as `!! PERMISSION ADDED`. A client plugin that registers a tool of the same served name loses
 it: the bridge drops a name Meridian serves (D1757).
 
 ## Updates

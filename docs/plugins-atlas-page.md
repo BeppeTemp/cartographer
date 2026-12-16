@@ -54,6 +54,18 @@ When the frame loads, the Atlas posts one message to the page's window:
 
 When the user picks another KB, the Atlas loads the page again and posts the new KB.
 
+## The call route
+
+The server has a route that runs a tool of the page's plugin for a signed-in session, so a page can be given a way to read
+from its plugin without a network of its own (the page never makes the request; the Atlas does, in a later change). Only a
+tool of the server side registered `atlas=True` and `writes=False` is reachable
+([plugins-server-scripts](plugins-server-scripts.md) §Tools in the bridge), of the plugin whose page is served (the pin says
+`atlas_page: true`), on a KB the caller sees. `POST /api/ui/v1/plugins/<plugin>/call` takes `{kb, tool, args?}`, `tool` being
+the name the script registered, and runs it through the KB server's own tool call: authorization, the write veto, the audit
+pair and the pin's permissions are those of an MCP call. The route and its defences are in
+[control-plane](control-plane.md) §Read-only UI API and [transport-auth](transport-auth.md) §Origin. It does not use the
+30-minute capability, which only loads files.
+
 ## Serving it
 
 The approved digest is not enough: a page is served only when its pin also says so, in the server config.

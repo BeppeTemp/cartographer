@@ -45,6 +45,8 @@ type PluginTool struct {
 	Description string
 	Params      json.RawMessage // the object schema of the arguments
 	Writes      bool
+	// Atlas: the plugin's Atlas page may call the tool (registered atlas=True, never with Writes).
+	Atlas bool
 	// Run calls the script with the arguments of the request and the KB the
 	// call is on, and returns the text of the result. An error is shown to the
 	// caller as the tool's error; a *PluginInternalError as an internal error.
@@ -93,6 +95,7 @@ func RegisterPluginTools(s *Server, k *kb.KB, tools []PluginTool) {
 			ResourceClass: resourceWhole,
 			ReadOnly:      !t.Writes,
 			Plugin:        t.Plugin,
+			Atlas:         t.Atlas,
 			InputSchema:   t.Params,
 			Handler: func(ctx context.Context, args json.RawMessage) (ToolResult, error) {
 				text, err := t.Run(ctx, args, pluginKB{s: s, name: s.kbLabel(k)})
