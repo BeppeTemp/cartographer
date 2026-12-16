@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/gitx"
+	"golang.org/x/sync/errgroup"
 )
 
 // tempFilePrefix names the temporary file writeFileAtomic creates next to its
@@ -35,40 +36,133 @@ var (
 // directory sync is best effort (syncDir), as is its failure here: the data is
 // already in place.
 func writeFileAtomic(dest string, data []byte) error {
-	dir := filepath.Dir(dest)
-	tmp, err := os.CreateTemp(dir, tempFilePrefix)
+	tmp, err := writeTemp(dest, data)
 	if err != nil {
-		return fmt.Errorf("writeFileAtomic: create temp: %w", err)
-	}
-	tmpName := tmp.Name()
-
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return fmt.Errorf("writeFileAtomic: write: %w", err)
-	}
-	// CreateTemp makes the file 0600 and the rename would keep it: the file
-	// keeps the permission bits of the one it replaces, 0644 for a new one,
-	// as files that arrive through git have them.
-	if err := tmp.Chmod(destMode(dest)); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return fmt.Errorf("writeFileAtomic: chmod: %w", err)
+		return err
 	}
 	if err := syncTempFile(tmp); err != nil {
 		tmp.Close()
-		os.Remove(tmpName)
+		os.Remove(tmp.Name())
 		return fmt.Errorf("writeFileAtomic: sync: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
+		os.Remove(tmp.Name())
 		return fmt.Errorf("writeFileAtomic: close: %w", err)
 	}
-	if err := renameTemp(tmpName, dest); err != nil {
-		os.Remove(tmpName)
+	if err := renameTemp(tmp.Name(), dest); err != nil {
+		os.Remove(tmp.Name())
 		return fmt.Errorf("writeFileAtomic: rename: %w", err)
 	}
-	_ = syncParent(dir)
+	_ = syncParent(filepath.Dir(dest))
+	return nil
+}
+
+// writeTemp writes data to a temp file next to dest with the mode dest keeps
+// (0644 for a new one) and returns it open; on an error none is left.
+func writeTemp(dest string, data []byte) (*os.File, error) {
+	tmp, err := os.CreateTemp(filepath.Dir(dest), tempFilePrefix)
+	if err != nil {
+		return nil, fmt.Errorf("writeFileAtomic: create temp: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return nil, fmt.Errorf("writeFileAtomic: write: %w", err)
+	}
+	if err := tmp.Chmod(destMode(dest)); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return nil, fmt.Errorf("writeFileAtomic: chmod: %w", err)
+	}
+	return tmp, nil
+}
+
+// pendingSync stages a batch's files: all temp files are written and synced
+// together first (the data syncs overlap, #2799), then renamed one by one by
+// writeFileAtomicDeferred, and the directories are synced once. Per file the
+// order stays sync, rename, directory sync; no destination is reopened.
+type pendingSync struct {
+	staged map[string]string // dest -> synced temp file not yet renamed
+	dirs   map[string]bool   // directories to sync once
+}
+
+type stagedWrite struct {
+	dest string
+	data []byte
+}
+
+// stage writes the temp files and syncs them 8 at a time; on an error none is left.
+func (p *pendingSync) stage(files []stagedWrite) error {
+	p.staged, p.dirs = map[string]string{}, map[string]bool{}
+	var g errgroup.Group
+	g.SetLimit(8)
+	var handles []*os.File
+	err := func() error {
+		for _, w := range files {
+			if err := os.MkdirAll(filepath.Dir(w.dest), 0o755); err != nil {
+				return fmt.Errorf("writeFileAtomic: mkdir: %w", err)
+			}
+			tmp, err := writeTemp(w.dest, w.data)
+			if err != nil {
+				return err
+			}
+			handles = append(handles, tmp)
+			p.staged[w.dest] = tmp.Name()
+			g.Go(func() error {
+				if err := syncTempFile(tmp); err != nil {
+					return fmt.Errorf("writeFileAtomic: sync: %w", err)
+				}
+				return nil
+			})
+		}
+		return nil
+	}()
+	if werr := g.Wait(); err == nil {
+		err = werr
+	}
+	for _, h := range handles {
+		if cerr := h.Close(); err == nil && cerr != nil {
+			err = fmt.Errorf("writeFileAtomic: close: %w", cerr)
+		}
+	}
+	if err != nil {
+		p.discard()
+	}
+	return err
+}
+
+// flush syncs the directories renamed into, once (best effort).
+func (p *pendingSync) flush() {
+	for d := range p.dirs {
+		_ = syncParent(d)
+	}
+	p.dirs = nil
+}
+
+// discard removes the temp files not renamed yet.
+func (p *pendingSync) discard() {
+	for dest, name := range p.staged {
+		os.Remove(name)
+		delete(p.staged, dest)
+	}
+}
+
+// writeFileAtomicDeferred renames dest's staged temp file when pend has one
+// (pend.flush syncs the directory), else it is writeFileAtomic.
+func writeFileAtomicDeferred(dest string, data []byte, pend *pendingSync) error {
+	name, ok := "", false
+	if pend != nil {
+		name, ok = pend.staged[dest]
+	}
+	if !ok {
+		return writeFileAtomic(dest, data)
+	}
+	delete(pend.staged, dest)
+	if err := renameTemp(name, dest); err != nil {
+		os.Remove(name)
+		return fmt.Errorf("writeFileAtomic: rename: %w", err)
+	}
+	pend.dirs[filepath.Dir(dest)] = true
 	return nil
 }
 

@@ -1792,11 +1792,15 @@ func (kb *KB) storedTypeMissing(relPath string) bool {
 // validated plan: mkdir, atomic write, and expanded-index stub. Mirrors
 // WriteConcept's former commit tail exactly.
 func (kb *KB) commitWriteConceptPlan(plan *writeConceptPlan) (string, error) {
+	return kb.commitWriteConceptPlanDeferred(plan, nil)
+}
+
+func (kb *KB) commitWriteConceptPlanDeferred(plan *writeConceptPlan, pend *pendingSync) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(plan.absPath), 0o755); err != nil {
 		return "", fmt.Errorf("WriteConcept: mkdir: %w", err)
 	}
 
-	if err := writeFileAtomic(plan.absPath, plan.content); err != nil {
+	if err := writeFileAtomicDeferred(plan.absPath, plan.content, pend); err != nil {
 		return "", fmt.Errorf("WriteConcept: %w", err)
 	}
 

@@ -243,7 +243,9 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 		return nil, fmt.Errorf("batch: %w", err)
 	}
 
+	var pend pendingSync
 	rollback := func(cause error) error {
+		pend.discard() // a temp file left in a directory would keep it from being pruned
 		var errs []string
 		for i := len(order) - 1; i >= 0; i-- {
 			if err := snapshots[order[i]].restore(); err != nil {
@@ -258,6 +260,17 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 
 	results := make([]BatchWriteResult, len(ops))
 	stubbed := make(map[string]bool, len(plans))
+	// Temp files are synced together before the renames (#2799).
+	var stage []stagedWrite
+	for _, plan := range plans {
+		if plan != nil {
+			stage = append(stage, stagedWrite{plan.absPath, plan.content})
+		}
+	}
+	defer pend.discard()
+	if err := pend.stage(stage); err != nil {
+		return nil, rollback(fmt.Errorf("batch: %w", err))
+	}
 	for i, plan := range plans {
 		if plan == nil {
 			if err := os.Remove(deleteAbs[i]); err != nil {
@@ -273,13 +286,13 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 			if err := os.MkdirAll(filepath.Dir(plan.absPath), 0o755); err != nil {
 				return nil, rollback(fmt.Errorf("batch op %d (%s): mkdir: %w", i, ops[i].ID, err))
 			}
-			if err := writeFileAtomic(plan.absPath, plan.content); err != nil {
+			if err := writeFileAtomicDeferred(plan.absPath, plan.content, &pend); err != nil {
 				return nil, rollback(fmt.Errorf("batch op %d (%s): %w", i, ops[i].ID, err))
 			}
 			results[i] = BatchWriteResult{ID: string(ops[i].ID), ContentHash: okf.ContentHash(string(plan.content))}
 			continue
 		}
-		hash, err := kb.commitWriteConceptPlan(plan)
+		hash, err := kb.commitWriteConceptPlanDeferred(plan, &pend)
 		if err != nil {
 			return nil, rollback(fmt.Errorf("batch op %d (%s): %w", i, ops[i].ID, err))
 		}
@@ -298,6 +311,8 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 		}
 		results[i] = BatchWriteResult{ID: string(ops[i].ID), ContentHash: hash}
 	}
+
+	pend.flush()
 
 	if err := kb.AppendLog(logMessage, time.Now()); err != nil {
 		return nil, rollback(fmt.Errorf("batch: log append: %w", err))
