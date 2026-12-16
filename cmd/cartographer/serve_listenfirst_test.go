@@ -63,8 +63,10 @@ func TestServeHTTPListensBeforeBootstrap(t *testing.T) {
 	ln.Close()
 
 	release := make(chan struct{})
+	cloning := make(chan struct{})
 	boot := func(phase func(string)) kbBootstrap {
 		phase("cloning")
+		close(cloning)
 		<-release
 		dest, err := ensureClonedKB(remote, "kb-a", dataDir, "")
 		if err != nil {
@@ -99,6 +101,15 @@ func TestServeHTTPListensBeforeBootstrap(t *testing.T) {
 	})
 
 	base := "http://" + addr
+	// serveHTTP starts Serve and boot in two goroutines: /health answers with
+	// an empty phase until boot has called phase("cloning"). Wait for that
+	// signal before polling, or a loaded host answers first and the phase
+	// assertion below loses the race (#2791).
+	select {
+	case <-cloning:
+	case <-time.After(gitxtest.Deadline(5 * time.Second)):
+		t.Fatal("the bootstrap never reached the cloning phase")
+	}
 	deadline := time.Now().Add(gitxtest.Deadline(5 * time.Second))
 	var code int
 	var health map[string]interface{}
