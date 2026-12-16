@@ -58,6 +58,7 @@ wait leaves the files, and the KB remembers those paths with a fingerprint of th
 the next write discards each one still unchanged (`KB.DiscardLeftovers`, before the "external changes"
 commit) and logs a line, so a write answered "not saved" never reaches HEAD without the gate (#2241); a path
 edited since is a genuine external edit and is committed as such. A restart forgets the remembered paths.
+The `git add -A` that stages a commit waits the same way: when git refuses it on an `index.lock` that clears within `gitx.IndexLockWait`, it is run again (polling `gitx.IndexLockPoll`), so a lock a scanner holds briefly on Windows does not fail the write (#2776); a lock that stays gives the same error.
 While a remembered path is still held by the lock, nothing sweeps it in (#2254): `KB.CommitOpAs` (every commit
 site: writes, external changes, repair, moves) discards the leftovers first and refuses with
 `ErrLeftoversPending` while any remain, `gitWrap` refuses a write before its handler runs (a failure on that

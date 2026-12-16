@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/procattr"
 )
@@ -214,7 +215,7 @@ func stageAll(dir string, env []string) error {
 	if len(inspected) > 0 {
 		args = append(append(args, "--", "."), inspected...)
 	}
-	if out, err := runGitEnv(dir, env, args...); err != nil {
+	if out, err := addWaitingForLock(dir, env, args); err != nil {
 		return fmt.Errorf("git add -A: %w: %s%s", err, out, indexLockHint(dir, out))
 	}
 	paths, err := newGitlinks(dir, env)
@@ -229,4 +230,23 @@ func stageAll(dir string, env []string) error {
 		return fmt.Errorf("git reset (unstage %s): %w: %s", strings.Join(paths, ", "), err, out)
 	}
 	return &GitlinkError{Paths: paths}
+}
+
+// addWaitingForLock runs the add and, when git refused it on an index.lock, runs
+// it again while the lock may still clear, for up to IndexLockWait: on Windows a
+// virus scanner or indexer holds a lock briefly after a previous git (#2776). The
+// add is idempotent, so a repeat is safe; any other failure, or a lock that
+// outlasts the wait, returns the last attempt's output unchanged.
+func addWaitingForLock(dir string, env, args []string) (string, error) {
+	deadline := time.Now().Add(IndexLockWait)
+	for {
+		out, err := runGitEnv(dir, env, args...)
+		if err == nil || !indexLockRe.MatchString(out) || !time.Now().Before(deadline) {
+			return out, err
+		}
+		if WhileWaitingForIndexLock != nil {
+			WhileWaitingForIndexLock()
+		}
+		time.Sleep(IndexLockPoll)
+	}
 }
