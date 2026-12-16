@@ -32,7 +32,7 @@ owns). A foreign tree is **scaffold-only** when `data/` holds no concept page (a
 | yes | yes | not mounted, reason `foreign_tree`, unless `kbs[].allow_foreign` |
 | yes | no | mounted; `kb_status` carries `foreign_tree` |
 
-A `--kb`/`CARTOGRAPHER_KB` folder is never judged. A Makefile, Dockerfile or CI config is not a manifest: a KB
+The check is an accident guard, not a security boundary: a manifest outside the table is a false negative (D2774). A `--kb`/`CARTOGRAPHER_KB` folder is never judged. A Makefile, Dockerfile or CI config is not a manifest: a KB
 repository legitimately has them. The check is read-only and runs before the KB is opened. `kb list` shows the same
 judgement (`foreign_tree`, `scaffold_only`, a `FOREIGN` column) without opening anything.
 

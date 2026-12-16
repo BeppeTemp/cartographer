@@ -2054,10 +2054,7 @@ A `surveyor` token always has it.
 the permission it has without the key, on a write rule, a read rule and a `writes: drafts` rule (there it grants visibility only,
 since a drafts-only rule holds no secret authority). A `surveyor` token or a token bound to a plugin ignores it (both are
 forced to `none`). It is accepted in a role a plugin supplies. Nothing changes for any token today; write it on the roles of a
-`kind: client` token that has to keep its secret authority or its secret files in the Atlas. A server before 0.33
-refuses a file that carries it at start: write it only once every replica of the deployment runs 0.33 (a ConfigMap shared
-during a rolling upgrade stops the old replicas at their next restart), and remove it before a rollback to 0.32 (a server before 0.33 refuses it at start). A plugin
-role that carries `secrets: allow` needs a server of 0.33 or later.
+`kind: client` token that has to keep its secret authority or its secret files in the Atlas. A server before 0.33 refuses a file that carries it at start: write it only once every replica of the deployment runs 0.33 (a ConfigMap shared during a rolling upgrade stops the old replicas at their next restart), and remove it before a rollback to 0.32. A plugin role that carries `secrets: allow` needs a server of 0.33 or later.
 
 `writes: drafts` is the same shape for page status: the rule grants what its `access` grants except writing a page that is
 not a draft, and never changing a status. It is a narrower allow, unioned with the token's other rules: a second rule without
