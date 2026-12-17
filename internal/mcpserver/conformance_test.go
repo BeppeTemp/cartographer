@@ -52,7 +52,7 @@ func TestWriteToolsRejectToolParamKeys(t *testing.T) {
 	t.Parallel()
 	s := graphToolKB(t, map[string]string{"ops/existing.md": "Body.\n"})
 	hash := decodeJSON(t, mustText(t, s, "concept_read", `{"id":"ops/existing"}`))["content_hash"].(string)
-	wantErr := `frontmatter key "if_match" is a tool parameter, not a field — pass it as a top-level argument`
+	wantErr := `tool_param_field: frontmatter key "if_match" is a tool parameter, not a field — pass it as a top-level argument`
 
 	cases := map[string]struct{ tool, args string }{
 		"write":       {"concept_write", `{"id":"ops/n","frontmatter":{"type":"Note","title":"N","if_match":"x"},"body":"b"}`},

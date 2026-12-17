@@ -319,7 +319,7 @@ func TestScrubErr_KeepsTheChainAndHidesThePath(t *testing.T) {
 	}
 
 	stale := scrubErr(fmt.Errorf("%w", okf.ErrStaleWrite), k.Root, root)
-	wrapped := fmt.Errorf("batch op 0 (pages/fresh): %w", fmt.Errorf("pages/index.md: %w", stale))
+	wrapped := fmt.Errorf("operation 1 of 1 (pages/fresh): %w", fmt.Errorf("pages/index.md: %w", stale))
 	if !errors.Is(wrapped, okf.ErrStaleWrite) {
 		t.Fatalf("a stale index write lost its identity: %v", wrapped)
 	}

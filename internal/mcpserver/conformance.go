@@ -249,7 +249,7 @@ func rejectToolParamKeys(fm map[string]interface{}, allowNull bool) error {
 	sort.Strings(keys)
 	for _, k := range keys {
 		if lint.IsToolParamField(k) && !(allowNull && fm[k] == nil) {
-			return fmt.Errorf("frontmatter key %q is a tool parameter, not a field — pass it as a top-level argument", k)
+			return fmt.Errorf("tool_param_field: frontmatter key %q is a tool parameter, not a field — pass it as a top-level argument", k)
 		}
 	}
 	return nil
