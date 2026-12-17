@@ -242,8 +242,46 @@ func (s *Server) unknownArgumentsError(tool *Tool, args json.RawMessage) error {
 	sort.Strings(unknown)
 	return &jsonrpc.Error{
 		Code:    jsonrpc.CodeInvalidParams,
-		Message: fmt.Sprintf("invalid params: unknown argument(s) %s for tool %s", strings.Join(unknown, ", "), name),
+		Message: fmt.Sprintf("invalid params: unknown argument(s) %s for tool %s", strings.Join(unknown, ", "), name) + didYouMean(unknown, decl.Properties),
 	}
+}
+
+// didYouMean names the declared property an unknown key abbreviates (#2850):
+// a key that is a prefix, or a "_"-suffix, of exactly one declared property
+// (`id` for `concept_id`). A key with no match or with two matches gets no
+// hint, and the refusal text is otherwise unchanged. The unknown list is
+// sorted, so the hint is deterministic.
+func didYouMean(unknown []string, props map[string]json.RawMessage) string {
+	type hint struct{ key, prop string }
+	var hints []hint
+	for _, k := range unknown {
+		if len(k) < 2 { // `q` or an empty key is a prefix of too much to be a hint
+			continue
+		}
+		var match string
+		n := 0
+		for p := range props {
+			if strings.HasPrefix(p, k) || strings.HasSuffix(p, "_"+k) {
+				match = p
+				n++
+			}
+		}
+		if n == 1 {
+			hints = append(hints, hint{k, match})
+		}
+	}
+	var parts []string
+	for _, h := range hints {
+		if len(hints) == 1 {
+			parts = append(parts, "did you mean "+h.prop+"?")
+		} else {
+			parts = append(parts, h.key+": did you mean "+h.prop+"?")
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "; " + strings.Join(parts, " ")
 }
 
 // callTool performs one tools/call end to end: the unknown-tool answer, the
