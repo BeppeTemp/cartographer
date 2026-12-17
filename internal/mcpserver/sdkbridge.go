@@ -249,7 +249,9 @@ func (s *Server) unknownArgumentsError(tool *Tool, args json.RawMessage) error {
 // didYouMean names the declared property an unknown key abbreviates (#2850):
 // a key that is a prefix, or a "_"-suffix, of exactly one declared property
 // (`id` for `concept_id`). A key with no match or with two matches gets no
-// hint, and the refusal text is otherwise unchanged. The unknown list is
+// hint, and the refusal text is otherwise unchanged. A key that equals a
+// declared property once underscores and case are ignored (`dryrun` for
+// `dry_run`, #2857) is a match too. The unknown list is
 // sorted, so the hint is deterministic.
 func didYouMean(unknown []string, props map[string]json.RawMessage) string {
 	type hint struct{ key, prop string }
@@ -261,7 +263,7 @@ func didYouMean(unknown []string, props map[string]json.RawMessage) string {
 		var match string
 		n := 0
 		for p := range props {
-			if strings.HasPrefix(p, k) || strings.HasSuffix(p, "_"+k) {
+			if strings.HasPrefix(p, k) || strings.HasSuffix(p, "_"+k) || foldArgName(p) == foldArgName(k) {
 				match = p
 				n++
 			}
@@ -282,6 +284,12 @@ func didYouMean(unknown []string, props map[string]json.RawMessage) string {
 		return ""
 	}
 	return "; " + strings.Join(parts, " ")
+}
+
+// foldArgName drops the underscores and the case of an argument name, so
+// `dryrun` and `DryRun` fold to what `dry_run` folds to (#2857).
+func foldArgName(s string) string {
+	return strings.ToLower(strings.ReplaceAll(s, "_", ""))
 }
 
 // callTool performs one tools/call end to end: the unknown-tool answer, the
