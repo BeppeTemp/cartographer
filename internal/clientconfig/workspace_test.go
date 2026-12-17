@@ -399,6 +399,48 @@ func TestGitRemoteOrigin_IgnoresInheritedRepoPins(t *testing.T) {
 	}
 }
 
+// A global insteadOf rule must not change what the origin reads as (#2821):
+// the raw configured URL is the one compared, and a binding stored under the
+// rewritten form still passes the remote guard.
+func TestGitRemoteOrigin_InsteadOf(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	gcfg := filepath.Join(t.TempDir(), "gitconfig")
+	rule := "[url \"ssh://git@example.com/\"]\n\tinsteadOf = https://example.com/\n"
+	if err := os.WriteFile(gcfg, []byte(rule), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", gcfg)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "https://example.com/user/ws.git"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Skipf("git %v: %v %s", args, err, out)
+		}
+	}
+	if got := gitRemoteOrigin(dir); got != "example.com/user/ws" {
+		t.Errorf("gitRemoteOrigin = %q, want the configured (unrewritten) origin", got)
+	}
+	if err := CheckWorkspaceRemote(WorkspaceBinding{Path: dir, Remote: "example.com/user/ws"}); err != nil {
+		t.Errorf("raw binding: %v", err)
+	}
+	// A rewrite that changes the host, so the two forms differ once normalized.
+	rule = "[url \"https://mirror.example.com/\"]\n\tinsteadOf = https://example.com/\n"
+	if err := os.WriteFile(gcfg, []byte(rule), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitRemoteOrigin(dir); got != "example.com/user/ws" {
+		t.Errorf("gitRemoteOrigin with host rewrite = %q", got)
+	}
+	if err := CheckWorkspaceRemote(WorkspaceBinding{Path: dir, Remote: "mirror.example.com/user/ws"}); err != nil {
+		t.Errorf("binding stored under the rewrite: %v", err)
+	}
+	if err := CheckWorkspaceRemote(WorkspaceBinding{Path: dir, Remote: "example.com/user/other"}); err == nil {
+		t.Error("another remote passed the guard")
+	}
+}
+
 // TestWorktreesOption: the opt-in is stored, omitted from the YAML when off,
 // and a rebind without it turns it off (the binding is replaced whole).
 func TestWorktreesOption(t *testing.T) {

@@ -165,10 +165,24 @@ func dirReadErr(dir string) error {
 }
 
 // gitRemoteOrigin returns the normalized `origin` URL of the repository
-// containing dir, or "" when dir is not in a git repository (which is a legal
-// workspace: a plain directory binds fine, it simply carries no guard).
+// containing dir as configured (`remote.origin.url`, before git's
+// `url.<base>.insteadOf` rewriting), or "" when dir is not in a git repository
+// (which is a legal workspace: a plain directory binds fine, it simply carries
+// no guard). The raw value is what a KB declares and what a user typed: a
+// global insteadOf rule must not make the declared repository look foreign.
 func gitRemoteOrigin(dir string) string {
-	cmd := procattr.Hide(exec.Command("git", "-C", dir, "remote", "get-url", "origin"))
+	return gitRemoteQuery(dir, "config", "--get", "remote.origin.url")
+}
+
+// gitRemoteRewrittenFn is the origin after insteadOf rewriting, indirected for
+// tests. Bindings stored before gitRemoteOrigin read the raw value hold this
+// form, so CheckWorkspaceRemote accepts it too.
+var gitRemoteRewrittenFn = func(dir string) string {
+	return gitRemoteQuery(dir, "remote", "get-url", "origin")
+}
+
+func gitRemoteQuery(dir string, args ...string) string {
+	cmd := procattr.Hide(exec.Command("git", append([]string{"-C", dir}, args...)...))
 	cmd.Env = gitx.Env() // -C names the repository: a hook's GIT_DIR must not
 	out, err := cmd.Output()
 	if err != nil {
@@ -537,7 +551,9 @@ func CheckWorkspaceRemote(w WorkspaceBinding) error {
 			Detail: fmt.Sprintf("%v — its git remote cannot be checked; %s", err, GrantAccessHint),
 		}
 	}
-	if got := gitRemoteFn(w.Path); got != w.Remote {
+	// The configured origin, or its insteadOf-rewritten form: a binding stored
+	// under a rewrite rule (before the raw read) must not read as moved.
+	if got := gitRemoteFn(w.Path); got != w.Remote && gitRemoteRewrittenFn(w.Path) != w.Remote {
 		return &WorkspaceLookupError{
 			Path: w.Path, Reason: "git remote changed since it was bound",
 			Detail: fmt.Sprintf("bound to %s, found %q — rebind deliberately rather than projecting another perimeter's artifacts here", gitx.RedactRemoteURL(w.Remote), gitx.RedactRemoteURL(got)),
