@@ -151,6 +151,11 @@ func cmdApprove(args []string) int {
 		fmt.Fprintf(os.Stderr, "Error: %s %s is installed without approval\n", kind, name)
 		return 2
 	}
+	// Refuse before the preview: nobody can answer it without a terminal.
+	if !yes && !approveInteractive() {
+		fmt.Fprintln(os.Stderr, "Error: non-interactive approval requires --yes")
+		return 2
+	}
 	// An MCP descriptor that cites secrets is approved with where each
 	// reference points now: shown below, recorded with the approval, and
 	// checked again at every launch.
@@ -165,10 +170,6 @@ func cmdApprove(args []string) int {
 		return 2
 	}
 	if !yes {
-		if !approveInteractive() {
-			fmt.Fprintln(os.Stderr, "Error: non-interactive approval requires --yes")
-			return 2
-		}
 		fmt.Print("Approve this exact content? [y/N] ")
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		answer := strings.ToLower(strings.TrimSpace(line))
@@ -567,6 +568,12 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 		fmt.Println("nothing is waiting for approval")
 		return 0, false
 	}
+	// Refuse before any preview: a person who cannot answer gains nothing from
+	// a page of content followed by an error.
+	if !yes && !approveInteractive() {
+		fmt.Fprintln(os.Stderr, "Error: non-interactive approval requires --yes")
+		return 2, false
+	}
 	ropts := approvalResolveOptions(cfg, m)
 	placeholders := make([]map[string]string, len(pending))
 	if len(pending) > 0 {
@@ -579,10 +586,6 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 			return 2, false
 		}
 		fmt.Println()
-	}
-	if !yes && !approveInteractive() {
-		fmt.Fprintln(os.Stderr, "Error: non-interactive approval requires --yes")
-		return 2, false
 	}
 	// One reader for the whole run: a reader per prompt would swallow piped
 	// bytes, and type-ahead would answer a later descriptor unseen.
@@ -599,11 +602,15 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 	}
 	batch := len(pending) > 0
 	stopped := false
+	declined := 0
 	if batch && !yes {
 		var ok bool
 		ok, stopped = ask("Approve all of them, exactly as shown above? [y/N] ")
 		if !ok {
 			fmt.Println("not approved")
+			if !stopped {
+				declined += len(pending)
+			}
 		}
 		batch = ok
 	}
@@ -616,7 +623,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 		placeholders map[string]string
 	}
 	var approvedMCPs []mcpAnswer
-	skipped, failed := 0, 0
+	unreached, failed := 0, 0
 	if yes {
 		for _, a := range mcps {
 			fmt.Println(pendingItemLine(a))
@@ -630,7 +637,6 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 			targets, terr := approvalSecretTargets(a)
 			if terr != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v: not approved\n", terr)
-				skipped++
 				failed++
 				continue
 			}
@@ -638,17 +644,16 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 			source, _ := approvalSource(a)
 			if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, source, provisioning.ApprovalName(a)), targets, ph); err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %s %s: %v\n", escapeControl(a.Kind), escapeControl(a.Name), err)
-				skipped++
 				failed++
 				continue
 			}
 			ok, eof := ask(fmt.Sprintf("Approve %s %s from KB %s? [y/N] ", perItemLabel(a), escapeControl(a.Name), escapeControl(source)))
 			if eof {
-				skipped += len(mcps) - i
+				unreached += len(mcps) - i
 				break
 			}
 			if !ok {
-				skipped++
+				declined++
 				continue
 			}
 			approvedMCPs = append(approvedMCPs, mcpAnswer{a, targets, ph})
@@ -686,20 +691,34 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 		}
 		written += len(approvedMCPs)
 	}
+	// The counts are disjoint: approved, declined, could not be reviewed (an
+	// error), not reached (input ended).
+	counts := func() string {
+		out := ""
+		if declined > 0 {
+			out += fmt.Sprintf(", declined %d", declined)
+		}
+		if failed > 0 {
+			out += fmt.Sprintf(", %d %s could not be reviewed (see the errors above)", failed, perItemNoun(mcps))
+		}
+		if unreached > 0 {
+			out += fmt.Sprintf(", %d %s not reached (input ended)", unreached, perItemNoun(mcps))
+		}
+		return out
+	}
 	if written == 0 {
 		if yes && len(mcps) > 0 {
 			fmt.Printf("%d %s left for a per-item approval: --yes does not approve them\n", len(mcps), perItemNoun(mcps))
 		}
+		if c := counts(); c != "" {
+			fmt.Println("approved 0" + c)
+		}
 		if failed > 0 {
-			fmt.Printf("nothing approved: %d %s could not be reviewed (see the errors above)\n", failed, perItemNoun(mcps))
 			return 1, false
 		}
 		return 0, false
 	}
-	fmt.Printf("approved %d artifact(s)", written)
-	if skipped > 0 {
-		fmt.Printf(", skipped %d %s", skipped, perItemNoun(mcps))
-	}
+	fmt.Printf("approved %d artifact(s)%s", written, counts())
 	if yes && len(mcps) > 0 {
 		fmt.Printf(", left %d %s to a per-item approval", len(mcps), perItemNoun(mcps))
 	}
