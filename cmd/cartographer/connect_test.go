@@ -27,6 +27,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/defaults"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/service"
 )
 
@@ -439,6 +440,13 @@ func TestDoConnect_MigratesLegacyDefaultURL(t *testing.T) {
 		return serverFacts{}, errors.New("connection refused")
 	}
 	t.Cleanup(func() { enumerateKBs = previous })
+	// The pull is stubbed as well: a service answering on the default endpoint
+	// (401 for a client without a token) would fail the connect (#2852).
+	previousPull := connectPull
+	connectPull = func(*clientconfig.Config, []syncProjection) (map[string]contract.Manifest, error) {
+		return nil, errors.New("connection refused")
+	}
+	t.Cleanup(func() { connectPull = previousPull })
 	dir := t.TempDir()
 	if _, err := doConnect(connectOptions{Providers: []string{"claude"}, Dir: dir, ServerURL: "http://localhost:39273/mcp", Name: "cartographer"}); err != nil {
 		t.Fatalf("doConnect: %v", err)

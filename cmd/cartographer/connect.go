@@ -231,6 +231,10 @@ func connectOffersInstall(st service.Status) bool {
 // connectServiceBackend is the backend an install would use; a seam for tests.
 var connectServiceBackend = func() service.Backend { return service.NewManager().Backend() }
 
+// connectPull is the sync_pull step of connect; a test replaces it to keep a
+// connect on the default endpoint off a local server (#2852).
+var connectPull = manifestsForProjections
+
 // installService installs the service and prints Install's warnings (a cron
 // host without a running crond must hear that the server will not survive a
 // reboot).
@@ -1450,7 +1454,7 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 	if projErr != nil {
 		return connectResult{}, projErr
 	}
-	manifests, pullErr := manifestsForProjections(pullCfg, projections)
+	manifests, pullErr := connectPull(pullCfg, projections)
 	if errors.Is(pullErr, provisioning.ErrSignature) {
 		// The server answered; what failed is a pin. Nothing was written, so the
 		// wrong key is not kept in .cartographer.yaml (#1282).
