@@ -191,7 +191,14 @@ func doReconnect(opts reconnectOptions) (reconnectResult, error) {
 	// disconnected: a connect that would stop (a server that mounts several
 	// KBs and a binding that does not say which, a server that does not answer
 	// to the credential) must leave every provider as it is.
-	if !opts.DryRun {
+	// The dry run decides it too, so it reports the refusal the real command
+	// gives; it saved no seed, so there is nothing to revert.
+	{
+		revert := func() {
+			if !opts.DryRun {
+				revertSeededBindings(opts.Dir, seed)
+			}
+		}
 		pre := connectOpts(providers, true)
 		pre.Out = io.Discard
 		// A connect defers on a server that does not answer (documented, and
@@ -199,14 +206,21 @@ func doReconnect(opts reconnectOptions) (reconnectResult, error) {
 		// providers and write nothing back, so for reconnect an unreachable
 		// server is a rebuild that cannot proceed.
 		if _, herr := enumerateKBs(pre.ServerURL, pre.Auth, pre.Token, pre.insecureHTTPAllowed()); herr != nil && !isRejectedCredential(herr) {
-			revertSeededBindings(opts.Dir, seed)
+			revert()
 			return res, fmt.Errorf("the rebuild cannot proceed, nothing was disconnected: the server at %s is unreachable (%v); run reconnect again once it is up", redactURL(pre.ServerURL), herr)
 		}
-		if _, err := doConnectLocked(pre); err != nil {
-			revertSeededBindings(opts.Dir, seed)
+		preRes, err := doConnectLocked(pre)
+		if err != nil {
+			revert()
 			msg := strings.TrimSuffix(err.Error(), "; the server is reachable; nothing was written")
 			msg = strings.TrimSuffix(msg, "; nothing was written")
 			return res, fmt.Errorf("the rebuild cannot proceed, nothing was disconnected: %s", msg)
+		}
+		// A configured KB the server no longer advertises comes back as a
+		// deferral, not an error: the rebuild would prune and write nothing.
+		if preRes.Deferred && preRes.DeferredErr != nil {
+			revert()
+			return res, fmt.Errorf("the rebuild cannot proceed, nothing was disconnected: %v", preRes.DeferredErr)
 		}
 	}
 
