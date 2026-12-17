@@ -697,6 +697,19 @@ func TestCheckCapabilities(t *testing.T) {
 		}
 	})
 
+	t.Run("collapses discovered mounts into one line", func(t *testing.T) {
+		var kbs []string
+		for i := 0; i < 12; i++ {
+			kbs = append(kbs, fmt.Sprintf(`{"name":"kb-%02d","capabilities":{"mount":{"state":"discovered","setting":"kbs[]"}}}`, i))
+		}
+		srv := newServer(`{"status":"ok","version":"0.8.3","kbs":[` + strings.Join(kbs, ",") + `]}`)
+		defer srv.Close()
+		findings := capabilitiesFor(t, &clientconfig.Config{ServerURL: srv.URL})
+		if len(findings) != 1 || !strings.Contains(findings[0].Message, "12 KB(s)") || findings[0].Path != "" {
+			t.Fatalf("findings = %+v, want one summary line with no client-config path", findings)
+		}
+	})
+
 	t.Run("silent when everything is on", func(t *testing.T) {
 		srv := newServer(`{"status":"ok","version":"0.8.3","kbs":[{"name":"kb","capabilities":{"secrets":{"state":"enabled","setting":"credentials_dir"},"mount":{"state":"configured","setting":"kbs[]"}}}]}`)
 		defer srv.Close()

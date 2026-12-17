@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"encoding/pem"
 	"errors"
 	"net/http"
@@ -276,5 +277,21 @@ func TestCanonicalHostDefaultsThePort(t *testing.T) {
 	}
 	if ServerRoots("example.com:8443") != nil {
 		t.Error("another port is another endpoint")
+	}
+}
+
+// Whatever the text of a timeout, only an established connection says the
+// server is up (#2819).
+func TestIsSlowRequestNeedsAConnection(t *testing.T) {
+	for _, text := range []string{
+		"Client.Timeout exceeded while awaiting headers",
+		"net/http: request canceled while waiting for connection (Client.Timeout exceeded while awaiting headers)",
+	} {
+		if isSlowRequest(errors.New(text), false) {
+			t.Fatalf("%q without a connection was read as a slow server", text)
+		}
+	}
+	if !isSlowRequest(context.DeadlineExceeded, true) {
+		t.Fatal("a deadline after the connection must be slow")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1118,5 +1119,53 @@ func TestCall_TooManyRequests_NamesTheDelayAndIsNotUnauthorized(t *testing.T) {
 		if msg := err.Error(); !strings.Contains(msg, "retry in 30s") || strings.Contains(msg, secret) {
 			t.Errorf("%s: error text %q must name the delay and no token", name, msg)
 		}
+	}
+}
+
+// A dial that never completes reached no server: with a Client.Timeout or a
+// context deadline alike it is "could not reach", never "the server is up"
+// (#2819). A dial that completes and then gets no headers is the slow server.
+// Both are decided by the connection, so no timing picks the message.
+func TestCall_DialNeverCompletesIsUnreachable(t *testing.T) {
+	for _, viaContext := range []bool{false, true} {
+		c := client.New("http://example.com:39900/mcp", "")
+		c.AllowInsecureHTTP = true
+		c.HTTP = &http.Client{Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+		}}
+		var err error
+		if viaContext {
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			_, err = c.CallContext(ctx, "kb_status", map[string]any{})
+			cancel()
+		} else {
+			c.HTTP.Timeout = 100 * time.Millisecond
+			_, err = c.Call("kb_status", map[string]any{})
+		}
+		if err == nil {
+			t.Fatal("Call succeeded without a connection")
+		}
+		var re *client.RemoteError
+		if !errors.As(err, &re) || re.Slow || !strings.Contains(err.Error(), "could not reach") || strings.Contains(err.Error(), "did not answer in time") {
+			t.Fatalf("viaContext=%v: error = %q (slow=%v), want could not reach", viaContext, err, re != nil && re.Slow)
+		}
+	}
+}
+
+func TestCall_ConnectedButNoHeadersIsSlow(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	c := client.New("http://"+ln.Addr().String()+"/mcp", "")
+	c.HTTP.Timeout = 300 * time.Millisecond
+	_, err = c.Call("kb_status", map[string]any{})
+	var re *client.RemoteError
+	if !errors.As(err, &re) || !re.Slow || !strings.Contains(err.Error(), "did not answer in time") {
+		t.Fatalf("error = %v, want the server named as up but slow", err)
 	}
 }

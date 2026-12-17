@@ -1248,8 +1248,8 @@ func checkCapabilities(dir string, cfg *clientconfig.Config, facts serverFacts, 
 	if err != nil {
 		return nil
 	}
-	configPath := filepath.Join(dir, clientconfig.FileName)
 	var out []doctorFinding
+	var discovered []string
 	for _, kbInfo := range facts.KBs {
 		names := make([]string, 0, len(kbInfo.Capabilities))
 		for name := range kbInfo.Capabilities {
@@ -1260,19 +1260,34 @@ func checkCapabilities(dir string, cfg *clientconfig.Config, facts serverFacts, 
 			c := kbInfo.Capabilities[name]
 			switch {
 			case c.State == "disabled":
+				// The setting lives in the server's config, not in this
+				// directory's client file: no Path.
 				out = append(out, doctorFinding{
-					Check: "capability", Severity: doctorInfo, Path: configPath,
+					Check: "capability", Severity: doctorInfo,
 					Message: fmt.Sprintf("KB %q has %s disabled", kbInfo.Name, name),
 					Fix:     "set " + c.Setting + " for that KB in the server config",
 				})
 			case name == "mount" && c.State == "discovered":
-				out = append(out, doctorFinding{
-					Check: "capability", Severity: doctorInfo, Path: configPath,
-					Message: fmt.Sprintf("KB %q was discovered under data:, so no kbs[] entry governs it; its policy is its own settings.yaml", kbInfo.Name),
-					Fix:     "add a kbs[] entry only to set its remote, name or branch for this server",
-				})
+				discovered = append(discovered, kbInfo.Name)
 			}
 		}
+	}
+	// One line for the documented default layout: a server with many KBs
+	// would otherwise print one line each.
+	if len(discovered) > 0 {
+		shown := discovered
+		if len(shown) > 5 {
+			shown = shown[:5]
+		}
+		list := escapeControl(strings.Join(shown, ", "))
+		if len(discovered) > len(shown) {
+			list += fmt.Sprintf(", and %d more", len(discovered)-len(shown))
+		}
+		out = append(out, doctorFinding{
+			Check: "capability", Severity: doctorInfo,
+			Message: fmt.Sprintf("%d KB(s) were discovered under data:, so no kbs[] entry governs them; the policy of each is its own settings.yaml (%s)", len(discovered), list),
+			Fix:     "add a kbs[] entry to the server config only to set a KB's remote, name or branch for this server",
+		})
 	}
 	return out
 }

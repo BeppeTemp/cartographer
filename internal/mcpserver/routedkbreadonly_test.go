@@ -240,3 +240,17 @@ func TestRoutedKBReadOnly_EveryWriteToolIsRefused(t *testing.T) {
 		t.Fatal("no write tool found")
 	}
 }
+
+// A KB the folder reaches by a binding's subtree is read-only for that reason:
+// the refusal names it, not only the access and transversal ones (#2819).
+func TestDenyReadOnlyKBNamesSubtree(t *testing.T) {
+	if err := deny(denyReadOnlyKB); !strings.Contains(err.Error(), "subtree") {
+		t.Fatalf("hint = %v, want the subtree reason named", err)
+	}
+}
+
+func TestKBsReadOnlyInstructionsNameSubtree(t *testing.T) {
+	if !strings.Contains(kbsReadOnlyInstructions, "subtree") {
+		t.Fatal("the all-read-only instructions do not name the subtree reason")
+	}
+}
