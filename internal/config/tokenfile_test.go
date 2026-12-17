@@ -166,15 +166,19 @@ func TestResolveTokenFilesNewBadPathRefusesAndStateFollowsTheConfig(t *testing.T
 	}
 }
 
-// AC-token-files-2: the error names the entry and the class, never the value.
+// AC-token-files-2: the error names the entry, the file, the class and the rule
+// it breaks, never the value.
 func TestResolveTokenFilesStrictErrorsCarryNoContent(t *testing.T) {
 	p := writeTokenFile(t, "sekret value with spaces")
 	_, _, err := ResolveTokenFiles([]TokenSpec{{ID: "ci", TokenFile: p}}, nil, true)
 	if err == nil || !strings.Contains(err.Error(), "bad_format") || !strings.Contains(err.Error(), `"ci"`) {
 		t.Fatalf("err = %v", err)
 	}
-	if strings.Contains(err.Error(), "sekret") || strings.Contains(err.Error(), p) {
-		t.Errorf("content or path in the error: %v", err)
+	if !strings.Contains(err.Error(), p) || !strings.Contains(err.Error(), "no whitespace") || strings.Contains(err.Error(), "sekret") {
+		t.Errorf("want the path and the rule, never the content: %v", err)
+	}
+	if strings.Contains(err.Error(), "\n") {
+		t.Errorf("not one line: %q", err)
 	}
 }
 

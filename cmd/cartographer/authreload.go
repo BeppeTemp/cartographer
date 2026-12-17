@@ -327,7 +327,7 @@ func (r *authReloader) afterReload(why string, force bool) {
 	for id, class := range kept {
 		ids = append(ids, id)
 		if force || r.keptTokens[id] != class {
-			log.Printf("auth reload (%s): token_file for %s kept the previous token: %s", why, id, class)
+			log.Printf("auth reload (%s): token_file for %s kept the previous token: %s (%s)", why, id, class, config.TokenFileRule(class))
 		}
 	}
 	configured := map[string]bool{}
