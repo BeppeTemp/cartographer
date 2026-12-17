@@ -547,7 +547,7 @@ func TestStatus_UnreadableWorkspaceNamesTheCause(t *testing.T) {
 			t.Errorf("cmdStatus with an unreadable workspace = %d, want 1", code)
 		}
 	})
-	if !strings.Contains(out, ws) || !strings.Contains(out, "bound directory cannot be read") || !strings.Contains(out, "grant the process access") {
+	if !strings.Contains(out, ws) || !strings.Contains(out, "bound directory cannot be read") || !strings.Contains(out, clientconfig.GrantAccessHint) {
 		t.Errorf("output = %q, want the workspace, the cause and the hint", out)
 	}
 }

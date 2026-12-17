@@ -1,6 +1,7 @@
 package clientconfig
 
 import (
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -51,7 +52,7 @@ func TestDeriveBindings_BlockedProbeIsBoundedAndSharesTheDeadline(t *testing.T) 
 		t.Fatalf("out=%+v bad=%+v", out, bad)
 	}
 	for _, u := range bad {
-		if !strings.Contains(u.Reason, "cannot be read") || !strings.Contains(u.Reason, "no answer after") || !strings.Contains(u.Reason, GrantAccessHint) {
+		if !strings.Contains(u.Reason, "cannot be read") || !strings.Contains(u.Reason, "no answer after") || !strings.Contains(u.Reason, timeoutMessage(runtime.GOOS, 0)[len("no answer after 0s"):]) {
 			t.Fatalf("reason = %q", u.Reason)
 		}
 	}
@@ -74,5 +75,35 @@ func TestDeriveBindings_BlockedProbeIsBoundedAndSharesTheDeadline(t *testing.T) 
 			t.Fatalf("goroutines did not end: closed=%d ended=%d", closed.Load(), ended.Load())
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// #2874: the privacy prompt and the macOS settings are named on macOS only.
+func TestAccessWording_PerOS(t *testing.T) {
+	d := 10 * time.Second
+	for _, tc := range []struct {
+		goos        string
+		mac         bool
+		hint, tmout string
+	}{
+		{"darwin", true, accessHint("darwin"), timeoutMessage("darwin", d)},
+		{"linux", false, accessHint("linux"), timeoutMessage("linux", d)},
+		{"windows", false, accessHint("windows"), timeoutMessage("windows", d)},
+	} {
+		for _, m := range []string{tc.hint, tc.tmout} {
+			for _, w := range []string{"macOS", "Files and Folders", "Full Disk Access"} {
+				if strings.Contains(m, w) != tc.mac {
+					t.Errorf("%s: %q contains %q = %v, want %v", tc.goos, m, w, !tc.mac, tc.mac)
+				}
+			}
+		}
+		if strings.Contains(tc.tmout, "privacy prompt") != tc.mac {
+			t.Errorf("%s: timeout %q", tc.goos, tc.tmout)
+		}
+		if !tc.mac {
+			if !strings.Contains(tc.hint, "permissions") || !strings.Contains(tc.tmout, "unreachable network or removable mount") {
+				t.Errorf("%s: hint %q, timeout %q", tc.goos, tc.hint, tc.tmout)
+			}
+		}
 	}
 }

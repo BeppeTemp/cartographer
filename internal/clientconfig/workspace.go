@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -188,11 +189,11 @@ func dirReadErr(dir string) error {
 }
 
 // dirProbeTimeoutError is a probe that got no answer. Its message already
-// carries GrantAccessHint, which the callers then do not repeat.
+// carries its own hint, which the callers then do not repeat.
 type dirProbeTimeoutError struct{ wait time.Duration }
 
 func (e *dirProbeTimeoutError) Error() string {
-	return fmt.Sprintf("no answer after %s (a macOS privacy prompt may be waiting): %s", e.wait, GrantAccessHint)
+	return timeoutMessage(runtime.GOOS, e.wait)
 }
 
 // withAccessHint appends the hint to a probe error that does not carry it.
@@ -594,7 +595,25 @@ func linkedWorktreeRoot(bound, target string) string {
 
 // GrantAccessHint is what an operator does about a bound directory the process
 // may not list (#2105).
-const GrantAccessHint = "grant the process access to it (macOS: Files and Folders, or Full Disk Access) and retry"
+//
+// Only macOS has a privacy prompt and the Files and Folders / Full Disk Access
+// settings; elsewhere a refusal is a plain permission (#2874).
+var GrantAccessHint = accessHint(runtime.GOOS)
+
+func accessHint(goos string) string {
+	if goos == "darwin" {
+		return "grant the process access to it (macOS: Files and Folders, or Full Disk Access) and retry"
+	}
+	return "check the directory's permissions and retry"
+}
+
+// timeoutMessage says a probe got no answer, and what to do, for goos.
+func timeoutMessage(goos string, wait time.Duration) string {
+	if goos == "darwin" {
+		return fmt.Sprintf("no answer after %s (a macOS privacy prompt may be waiting): %s", wait, accessHint(goos))
+	}
+	return fmt.Sprintf("no answer after %s (the directory did not answer; an unreachable network or removable mount?): check that it is reachable and retry", wait)
+}
 
 // WorkspaceUnreadable says why the directory of a binding that exists cannot be
 // listed, with the hint, or "" when it can (#2135). sync skips such a workspace

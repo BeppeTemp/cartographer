@@ -413,7 +413,7 @@ func TestSync_UnreadableWorkspaceIsSkippedAndExits3(t *testing.T) {
 			t.Errorf("no warning naming %s:\n%s", w, stderr)
 		}
 	}
-	if !strings.Contains(stderr, "grant the process access") || !strings.Contains(stderr, "sync skipped unreadable workspaces") {
+	if !strings.Contains(stderr, clientconfig.GrantAccessHint) || !strings.Contains(stderr, "sync skipped unreadable workspaces") {
 		t.Errorf("hint or exit line missing:\n%s", stderr)
 	}
 	lf, err := provisioning.ReadLockFile(lockFilePath(home))
