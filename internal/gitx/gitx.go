@@ -3111,6 +3111,37 @@ func IsProtectedBranchRejection(output string) bool {
 		strings.Contains(l, "pre-receive hook declined")
 }
 
+// NamesProtectedBranch reports whether the remote's own reason in the output
+// of a refused push names a protected branch (GH006, "protected branch",
+// "rejected by policy: protected"), as opposed to a hook decline whose reason
+// is something else ("author not a member") or absent. Only the remote's reason
+// lines are read (a "remote:" line, the parenthesis of a "! [remote rejected]"
+// line), never git's own framing: the "To <url>" line and the ref names can
+// carry "protected" ("…/protected-kb.git") without the remote saying it. The
+// word is matched whole, so "unprotected" does not count. The protected-branch
+// wording of a report is justified only by this; the other declines are the
+// remote's rules (#2875, D100011).
+func NamesProtectedBranch(output string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		var reason string
+		if i := strings.Index(line, "remote:"); i >= 0 {
+			reason = line[i+len("remote:"):]
+		} else if strings.Contains(line, "[remote rejected]") {
+			if o, c := strings.LastIndex(line, "("), strings.LastIndex(line, ")"); o >= 0 && c > o {
+				reason = line[o+1 : c]
+			}
+		}
+		if protectedWord.MatchString(reason) {
+			return true
+		}
+	}
+	return false
+}
+
+// protectedWord matches the remote's naming of a protection: GH006 or the
+// whole word "protected" (not "unprotected", not a part of a longer name).
+var protectedWord = regexp.MustCompile(`(?i)\bgh006\b|(^|[^\pL\pN_-])protected($|[^\pL\pN_-])`)
+
 // IsBareHookDecline reports whether the output of a failed push carries no
 // reason of the remote's own: besides git's framing ("git push ...: exit
 // status", "To <url>", "error: failed to push some refs", hints) its only

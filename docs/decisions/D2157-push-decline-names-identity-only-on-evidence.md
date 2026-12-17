@@ -1,5 +1,6 @@
 ---
 topic: concurrency-git
+amended_by: D100011
 ---
 
 # D2157 — A declined push names identity only on the remote's wording or on bare-decline evidence
