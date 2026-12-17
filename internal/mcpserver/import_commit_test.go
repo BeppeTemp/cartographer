@@ -551,3 +551,114 @@ func TestImportCommitHoldTime(t *testing.T) {
 		t.Fatalf("the commit held the lock for %s, over the budget of 20s", held)
 	}
 }
+
+// A refused commit keeps the session and the corrected add replaces the
+// staged page (D-new-import-session-add-replaces-staged): its chunk file goes, the old plan_hash is stale, the
+// second commit lands, and the refusal speaks of add, not of concept_batch.
+func TestImportCorrectedAddReplacesTheStagedPageThenCommits(t *testing.T) {
+	t.Parallel()
+	k, _ := setupGitKB(t)
+	s := impServer(t, k)
+	session := impBegin(t, s)
+	if msg := impAdd(t, s, session, impPage("imp/a", "imp/missing")); msg != "" {
+		t.Fatal(msg)
+	}
+	_, msg := impCall(t, s, fmt.Sprintf(`{"action":"commit","session":%q}`, session))
+	if !strings.Contains(msg, "write_gate: refused") || strings.Contains(msg, "concept_batch is atomic") || !strings.Contains(msg, "add the corrected pages") {
+		t.Fatalf("commit = %q", msg)
+	}
+	out, msg := impCall(t, s, fmt.Sprintf(`{"action":"add","session":%q,"operations":[%s]}`, session, impPage("imp/a", "")))
+	if msg != "" {
+		t.Fatal(msg)
+	}
+	if r, _ := out["restaged"].([]interface{}); len(r) != 1 || r[0] != "imp/a" || out["staged_ops"].(float64) != 1 {
+		t.Fatalf("add = %v", out)
+	}
+	chunks, _ := filepath.Glob(filepath.Join(importDirOf(k), session, "chunk-*.json"))
+	if len(chunks) != 1 {
+		t.Fatalf("chunk files after the replacement = %v", chunks)
+	}
+	dry, msg := impCall(t, s, fmt.Sprintf(`{"action":"commit","session":%q,"dry_run":true}`, session))
+	if msg != "" {
+		t.Fatal(msg)
+	}
+	hash := dry["plan_hash"].(string)
+	if msg := impAdd(t, s, session, strings.Replace(impPage("imp/a", ""), "# imp/a", "# imp/a again", 1)); msg != "" {
+		t.Fatal(msg)
+	}
+	if _, msg := impCall(t, s, fmt.Sprintf(`{"action":"commit","session":%q,"plan_hash":%q}`, session, hash)); !strings.HasPrefix(msg, "stale_plan:") {
+		t.Fatalf("plan_hash after the replacement = %q", msg)
+	}
+	if _, msg := impCall(t, s, fmt.Sprintf(`{"action":"commit","session":%q}`, session)); msg != "" {
+		t.Fatalf("commit after the correction: %s", msg)
+	}
+}
+
+// A staged create replaced by a different create, with another staged page
+// linking to it: the commit lands with no broken_link, and the old plan_hash
+// is refused after the replacement.
+func TestImportReplacedCreateKeepsLinksFromOtherStagedPages(t *testing.T) {
+	t.Parallel()
+	k, _ := setupGitKB(t)
+	s := impServer(t, k)
+	session := impBegin(t, s)
+	if msg := impAdd(t, s, session, impPage("imp/a", ""), impPage("imp/b", "imp/a")); msg != "" {
+		t.Fatal(msg)
+	}
+	dry, msg := impCall(t, s, fmt.Sprintf(`{"action":"commit","session":%q,"dry_run":true}`, session))
+	if msg != "" {
+		t.Fatal(msg)
+	}
+	hash := dry["plan_hash"].(string)
+	different := strings.Replace(impPage("imp/a", ""), "[[anchor]]", "[[anchor]]\\n\\nrewritten", 1)
+	out, msg := impCall(t, s, fmt.Sprintf(`{"action":"add","session":%q,"operations":[%s]}`, session, different))
+	if msg != "" {
+		t.Fatal(msg)
+	}
+	if r, _ := out["restaged"].([]interface{}); len(r) != 1 || r[0] != "imp/a" || out["staged_ops"].(float64) != 2 {
+		t.Fatalf("add = %v", out)
+	}
+	if _, msg := impCall(t, s, fmt.Sprintf(`{"action":"commit","session":%q,"plan_hash":%q}`, session, hash)); !strings.HasPrefix(msg, "stale_plan:") {
+		t.Fatalf("old plan_hash = %q", msg)
+	}
+	_, msg = impCall(t, s, fmt.Sprintf(`{"action":"commit","session":%q}`, session))
+	if msg != "" || strings.Contains(msg, "broken_link") {
+		t.Fatalf("commit = %q", msg)
+	}
+	c, err := k.ReadConcept("imp/a")
+	if err != nil || !strings.Contains(c.Body, "rewritten") {
+		t.Fatalf("imp/a = %v, %v", c, err)
+	}
+}
+
+// An expand of a live page staged alone is replaced by a corrected expand; an
+// expand alone over a staged write is refused (it would drop the write).
+func TestImportExpandReplacementRules(t *testing.T) {
+	t.Parallel()
+	k, _ := setupGitKB(t)
+	s := impServer(t, k)
+	ctx := importCtx("token-a", false)
+	for _, id := range []string{"imp/live", "imp/w"} {
+		if res, err := toolConceptBatch(k, nil).Handler(ctx, json.RawMessage(fmt.Sprintf(`{"operations":[{"op":"write","id":%q,"frontmatter":{"type":"Note","title":"L"},"body":"live"}]}`, id))); err != nil || res.IsError {
+			t.Fatalf("live write: %v %v", res, err)
+		}
+	}
+	session := impBegin(t, s)
+	if msg := impAdd(t, s, session, `{"op":"expand","id":"imp/live"}`); msg != "" {
+		t.Fatal(msg)
+	}
+	out, msg := impCall(t, s, fmt.Sprintf(`{"action":"add","session":%q,"operations":[{"op":"expand","id":"imp/live","if_match":%q}]}`, session, readHash(t, k, "imp/live")))
+	if msg != "" {
+		t.Fatalf("corrected expand = %q", msg)
+	}
+	if r, _ := out["restaged"].([]interface{}); len(r) != 1 || r[0] != "imp/live" || out["staged_ops"].(float64) != 1 || !strings.Contains(out["note"].(string), "imp/live") {
+		t.Fatalf("add = %v", out)
+	}
+	// A staged write over a live page, then an expand alone: refused.
+	if msg := impAdd(t, s, session, fmt.Sprintf(`{"op":"write","id":"imp/w","if_match":%q,"frontmatter":{"type":"Note","title":"W"},"body":"staged"}`, readHash(t, k, "imp/w"))); msg != "" {
+		t.Fatal(msg)
+	}
+	if msg := impAdd(t, s, session, `{"op":"expand","id":"imp/w"}`); !strings.Contains(msg, "duplicate id in import session: imp/w") {
+		t.Fatalf("expand alone over a staged write = %q", msg)
+	}
+}

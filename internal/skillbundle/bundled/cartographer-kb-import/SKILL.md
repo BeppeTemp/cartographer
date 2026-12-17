@@ -89,7 +89,7 @@ An import larger than one `concept_batch` call is staged with `import_session` (
 `add` in chunks of up to 50 operations; `status` shows what is staged, `abort` drops it): each chunk
 is checked as it arrives, so a page and the page that links to it can arrive in different chunks.
 Then `commit` with `dry_run: true` first (it judges the whole set once and returns a `plan_hash`),
-and `commit` again with that `plan_hash`: one gate, one commit. A refusal keeps the session.
+and `commit` again with that `plan_hash`: one gate, one commit. A refusal keeps the session: `add` the corrected pages (an `add` of an id already staged replaces its operations) and `commit` again, no need to abort and restage.
 A session holds a limited number of operations: when `import_session` answers that the session is full, `commit` what is staged and continue in a new session.
 
 ### 4. Verify the import

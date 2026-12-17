@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/kb"
@@ -32,7 +33,7 @@ func toolImportSession(k *kb.KB, facts *factFinder) Tool {
 	t := Tool{
 		Name: "import_session",
 		Description: "Stage an import over one concept_batch call. One session per KB, one hour. " +
-			"action: begin; add (session, operations: as concept_batch, checked on arrival; a staged id again: no-op if identical, else refused unless its page changed); " +
+			"action: begin; add (session, operations: as concept_batch, checked on arrival; a staged id again: no-op if identical, else its staged operations are replaced); " +
 			"status; abort; commit (dry_run, plan_hash): one gate, one commit.",
 		OwnsCommit:    true,
 		WritesNothing: importStagesOnly,
@@ -173,25 +174,37 @@ func importAdd(ctx requestContext, k *kb.KB, st *importStore, owner importOwner,
 	// What the earlier chunks staged and still holds: an id whose live page
 	// moved since is stale and the new operations replace it.
 	staged := stagedIDs{}
-	var supersedes []string
+	var supersedes, replaced []string
 	merged := map[string]importStaged{} // an expand of a page an earlier chunk creates joins that entry
 	for i, h := range heads {
 		e, ok := state.Staged[h.ID]
 		if !ok || h.ID == "" {
 			continue
 		}
+		if containsString(supersedes, h.ID) {
+			continue // an earlier operation of this call already replaces it
+		}
 		if e.Hash != importLiveHash(k, h.ID) {
-			if !containsString(supersedes, h.ID) {
-				supersedes = append(supersedes, h.ID)
+			supersedes = append(supersedes, h.ID)
+			continue
+		}
+		if h.Op == "expand" {
+			if e.Created && !e.Expanded && !seenBefore(heads, i, h.ID) {
+				staged[h.ID] = stagedCreated
+				merged[h.ID] = e
+				continue
 			}
-			continue
+			// An expand alone would drop a staged write it follows; over a staged
+			// expand-only entry (or with a write in this call) it is a replacement.
+			if expandOnlyIn(heads, h.ID) && slices.ContainsFunc(e.Kinds, func(kind string) bool { return kind != "expand" }) {
+				return ToolResult{}, refusal(fmt.Sprintf("operation %d of %d: duplicate id in import session: %s is already staged and expanded; add its write with the expand to replace the staged operations, or drop this operation", i+1, len(raws), h.ID))
+			}
 		}
-		if h.Op == "expand" && e.Created && !e.Expanded && !seenBefore(heads, i, h.ID) {
-			staged[h.ID] = stagedCreated
-			merged[h.ID] = e
-			continue
-		}
-		return ToolResult{}, refusal(fmt.Sprintf("operation %d of %d: duplicate id in import session: %s is already staged with different operations and its page did not change; to replace it abort the session and stage again, or drop this operation", i+1, len(raws), h.ID))
+		// Other operations on a staged id whose page did not move: the caller
+		// corrects a staged page (a refused commit writes nothing, so the page
+		// never moves): they replace the staged ones (D100008).
+		supersedes = append(supersedes, h.ID)
+		replaced = append(replaced, h.ID)
 	}
 	if _, err := batchPreflight(ctx, k, raws, caps, staged); err != nil {
 		return ToolResult{}, err
@@ -213,6 +226,9 @@ func importAdd(ctx requestContext, k *kb.KB, st *importStore, owner importOwner,
 	}
 	if len(already) > 0 {
 		res["already_staged"] = already
+	}
+	if len(replaced) > 0 {
+		res["note"] = "replaced the staged operations of " + strings.Join(replaced, ", ") + " with this add's"
 	}
 	return jsonResult(res), nil
 }
@@ -368,4 +384,14 @@ func importAbort(st *importStore, owner importOwner, session string, admin bool)
 		return ToolResult{}, err
 	}
 	return jsonResult(map[string]interface{}{"aborted": removed}), nil
+}
+
+// expandOnlyIn reports whether every operation of the add on id is an expand.
+func expandOnlyIn(heads []importOpHead, id string) bool {
+	for _, h := range heads {
+		if h.ID == id && h.Op != "expand" {
+			return false
+		}
+	}
+	return true
 }
