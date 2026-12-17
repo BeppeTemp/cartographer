@@ -2,6 +2,7 @@ package sops
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,6 +124,51 @@ func TestSetFailureNamesTheStepWithoutSOPSOutput(t *testing.T) {
 	err := Set(root, "secrets/app.sops.yaml", "/pw", "v")
 	if err == nil || err.Error() != "sops set failed on secrets/app.sops.yaml" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// #2847: a sops older than 3.11 rejects `set --value-stdin`; secret_set names
+// the cause and the floor like decrypt does (#2826), without sops's output.
+func TestSetOldSOPSNamesTheMinimumVersion(t *testing.T) {
+	fakeSOPS(t, "echo 'Error: unknown flag: --value-stdin secret-diagnostic' >&2; exit 1\n")
+	root := kbWithSecret(t, "pw: ENC[old]\nsops:\n  mac: x\n")
+	err := Set(root, "secrets/app.sops.yaml", "/pw", "v")
+	if !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), MinVersion) || strings.Contains(err.Error(), "secret-diagnostic") {
+		t.Fatalf("err = %v", err)
+	}
+	// The detail reaches the server log: the marker is in no error of the chain.
+	if d := Detail(err); strings.Contains(d, "secret-diagnostic") || strings.Contains(fmt.Sprintf("%+v", err), "secret-diagnostic") {
+		t.Fatalf("detail holds sops output: %q", d)
+	}
+	for e := error(err); e != nil; e = errors.Unwrap(e) {
+		if strings.Contains(e.Error(), "secret-diagnostic") {
+			t.Fatalf("chain holds sops output: %q", e.Error())
+		}
+	}
+}
+
+// #2847: the create path of secret_set names the floor too, and keeps sops's
+// stderr out of every error of the chain.
+func TestCreateOldSOPSNamesTheMinimumVersion(t *testing.T) {
+	root := t.TempDir()
+	const pub = "age1examplepublickeyexamplepublickeyexamplepublickeyexamplepub"
+	keyFile := filepath.Join(t.TempDir(), "k.age")
+	if err := os.WriteFile(keyFile, []byte("# public key: "+pub+"\nAGE-SECRET-KEY-NOTREAL\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, root, "creation_rules:\n  - path_regex: ^secrets/.*\\.sops\\.yaml$\n    age: "+pub+"\n")
+	fakeSOPS(t, "echo 'Error: unknown flag: --filename-override secret-diagnostic' >&2; exit 1\n")
+	err := Create(root, "secrets/app.sops.yaml", "/PW", "v", keyFile)
+	if !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), MinVersion) {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(Detail(err), "secret-diagnostic") || strings.Contains(fmt.Sprintf("%+v", err), "secret-diagnostic") {
+		t.Fatalf("detail holds sops output: %q", Detail(err))
+	}
+	for e := error(err); e != nil; e = errors.Unwrap(e) {
+		if strings.Contains(e.Error(), "secret-diagnostic") {
+			t.Fatalf("chain holds sops output: %q", e.Error())
+		}
 	}
 }
 
