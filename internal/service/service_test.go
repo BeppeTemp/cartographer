@@ -1151,11 +1151,13 @@ func TestReplace_MalformedHealthFailsFast(t *testing.T) {
 
 	m, _ := newTestManager()
 	start := time.Now()
-	err := m.Replace(ReplaceOptions{ConfigPath: configPath, ExpectedVersion: "v1.2.3", Timeout: 5 * time.Second, PollInterval: 10 * time.Millisecond})
+	err := m.Replace(ReplaceOptions{ConfigPath: configPath, ExpectedVersion: "v1.2.3", Timeout: 30 * time.Second, PollInterval: 10 * time.Millisecond})
 	if err == nil {
 		t.Fatal("Replace should fail on a malformed /health response")
 	}
-	if elapsed := time.Since(start); elapsed > time.Second {
+	// The bound only tells "verdict at the first answer" from "retried until
+	// Timeout": a loaded Windows runner took 2s for one probe (#2839).
+	if elapsed := time.Since(start); elapsed > 15*time.Second {
 		t.Errorf("malformed /health should fail fast, took %s", elapsed)
 	}
 }
