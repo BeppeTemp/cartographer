@@ -223,8 +223,10 @@ func prunedFilesOf(baseDir, provider string, managed []ManagedFile, whole, confi
 	}
 	if configFiles {
 		if d, ok := configurator.Lookup(configurator.Provider(provider)); ok && d.MCPConfigPath != "" {
-			// Only a file that is there: a run that deletes nothing leaves the directory.
-			if MCPConfigFileExists(baseDir, configurator.Provider(provider)) && configurator.MayDeleteEmpty(d, baseDir, d.MCPConfigPath) {
+			// A file the run deletes, or one that is not there (the real run climbs from
+			// its path all the same and the ledger decides what goes, #2809); a file
+			// the run leaves keeps its directory.
+			if !MCPConfigFileExists(baseDir, configurator.Provider(provider)) || configurator.MayDeleteEmpty(d, baseDir, d.MCPConfigPath) {
 				add(d.MCPConfigPath)
 			}
 		}

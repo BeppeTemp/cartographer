@@ -264,7 +264,6 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 	for _, p := range opts.Providers {
 		pr := disconnectProviderResult{Provider: p}
 
-		configExisted := provisioning.MCPConfigFileExists(opts.Dir, configurator.Provider(p))
 		_, removed, err := removeMCPEntries(cfg.ServerName, cfg.KnownKBs, []string{p}, opts.Dir, claudeDirs, cfg.Auth, cfg.TokenEnv(), opts.DryRun, nil)
 		if provisioning.IsRefusal(err) {
 			// One provider's symlinked config does not stop the others.
@@ -279,11 +278,13 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 			return disconnectResult{}, fmt.Errorf("remove config for %s: %w", p, err)
 		}
 		pr.ConfigRemoved = removed[p]
-		if !opts.DryRun && configExisted {
+		if !opts.DryRun {
 			// The configurator removes the config file but never a root; one the file
 			// left empty goes here, announced (a dry run predicts it with the prune).
-			// Only when this run deleted the file: an empty directory that held none
-			// is the user's.
+			// Whether the directory is ours is the created-files ledger's call, not
+			// the file's: a root it lists goes even when this run deleted no file (an
+			// untrusted Codex workspace has no config.toml, #2809), and the user's own
+			// empty directory, which the ledger does not list, stays.
 			pr.RemovedRoots = append(pr.RemovedRoots, provisioning.PruneConfigFileParents(opts.Dir, configurator.Provider(p))...)
 		}
 
