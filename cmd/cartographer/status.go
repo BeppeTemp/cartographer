@@ -520,8 +520,9 @@ func mountModeLabel(mode string) string {
 // instructions block is over the threshold (D1182). It reads the lockfile the
 // apply just wrote, so a block that was not written (a refused write, a derived
 // workspace binding) is not measured; a dry run wrote nothing and prints
-// nothing. Informational: never an exit code.
-func printInstructionsSizeWarnings(w io.Writer, dir string, results map[string]provisioning.AppliedResult, dryRun bool) {
+// nothing. skipped are the workspaces the probe reported unreadable: not read
+// (#2873). Informational: never an exit code.
+func printInstructionsSizeWarnings(w io.Writer, dir string, results map[string]provisioning.AppliedResult, dryRun bool, skipped []string) {
 	if dryRun {
 		return
 	}
@@ -531,6 +532,10 @@ func printInstructionsSizeWarnings(w io.Writer, dir string, results map[string]p
 	}
 	// snapshotInstructionsBlocks walks every projection of a provider, so a
 	// provider is visited once however many workspaces it was applied to.
+	skip := map[string]bool{}
+	for _, w := range skipped {
+		skip[w] = true
+	}
 	seen := map[string]bool{}
 	for _, key := range sortedKeys(results) {
 		name, _ := splitProjectionKey(key)
@@ -538,7 +543,7 @@ func printInstructionsSizeWarnings(w io.Writer, dir string, results map[string]p
 			continue
 		}
 		seen[name] = true
-		for _, b := range snapshotInstructionsBlocks(lockFile, name, dir) {
+		for _, b := range snapshotInstructionsBlocks(lockFile, name, dir, skip) {
 			if b.Over {
 				fmt.Fprintln(w, instructionsSizeLine(name, b))
 			}

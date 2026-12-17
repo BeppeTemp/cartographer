@@ -755,7 +755,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	for _, is := range manifestIssues(manifests) {
 		fmt.Fprintf(errw, "warning: %s\n", escapeControl(is))
 	}
-	printInstructionsSizeWarnings(out, dir, results, opts.DryRun)
+	printInstructionsSizeWarnings(out, dir, results, opts.DryRun, unreadable)
 	printSyncRevisions(out, results, targets, opts.DryRun)
 	if opts.OnApplied != nil && !opts.DryRun && len(pullFailures) == 0 && len(providerFailures) == 0 &&
 		len(unreadable) == 0 && len(pruneDenied) == 0 && len(writeDenied) == 0 && len(skippedParts(refusedMCP, nil, results)) == 0 {

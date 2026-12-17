@@ -235,15 +235,37 @@ type instructionsBlockStatus struct {
 	ReachBytes int `json:"reach_bytes,omitempty"`
 }
 
+// measureInstructionsFn is indirected for tests: a read under a skipped
+// workspace must be provable absent.
+var measureInstructionsFn = provisioning.MeasureInstructionsBlock
+
+// underSkipped says whether path is a skipped workspace or lies under one.
+func underSkipped(skip map[string]bool, path string) bool {
+	if path == "" {
+		return false
+	}
+	for w := range skip {
+		if rel, err := filepath.Rel(w, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
 // snapshotInstructionsBlocks measures, for provider, the block of every
 // projection the lockfile records as having written one (the global one and
 // each workspace's). A projection that wrote none (a derived binding, D1019, or
 // a refused write, D148) has no instructions entry and measures nothing.
-func snapshotInstructionsBlocks(lockFile provisioning.LockFile, provider, dir string) []instructionsBlockStatus {
+// skip names the workspaces whose bound directory the bounded probe reported
+// unreadable (#2873): the projections whose workspace is one of them, or under
+// one, are left out (a linked worktree's own projection is not), since reading
+// their steering file has no time bound and would hold the command (and, in
+// sync, the client lock) for good.
+func snapshotInstructionsBlocks(lockFile provisioning.LockFile, provider, dir string, skip map[string]bool) []instructionsBlockStatus {
 	var out []instructionsBlockStatus
 	seen := map[string]bool{}
 	for _, proj := range lockFile.Projections() {
-		if proj.Provider != provider {
+		if proj.Provider != provider || underSkipped(skip, proj.Workspace) {
 			continue
 		}
 		lock := lockFile.ForProjection(proj)
@@ -257,7 +279,7 @@ func snapshotInstructionsBlocks(lockFile provisioning.LockFile, provider, dir st
 				continue
 			}
 			seen[path] = true
-			size := provisioning.MeasureInstructionsBlock(path)
+			size := measureInstructionsFn(path)
 			if size.Bytes == 0 {
 				continue
 			}
@@ -905,7 +927,7 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 		p.Kinds = formatKindStatus(pm, lockFile.ForProvider(p.Name), p.ShadowedInstructions != "",
 			provisioning.SessionHookLimit(configurator.Provider(p.Name)))
 		if p.ShadowedInstructions == "" {
-			p.InstructionsBlocks = snapshotInstructionsBlocks(lockFile, p.Name, dir)
+			p.InstructionsBlocks = snapshotInstructionsBlocks(lockFile, p.Name, dir, nil)
 		}
 
 		// On-disk verification (D139): the manifest↔lockfile comparison says

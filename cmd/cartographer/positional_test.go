@@ -9,8 +9,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
@@ -534,5 +537,88 @@ func TestStatus_UnreadableWorkspaceIsNoAccessNotMoved(t *testing.T) {
 	b.Write(out)
 	if strings.Contains(b.String(), "[moved]") || !strings.Contains(b.String(), "[no access]") {
 		t.Errorf("status lines:\n%s", b.String())
+	}
+}
+
+// #2873: a workspace the probe reported unreadable is skipped by every later
+// step of the run. The instructions-size measurement read its managed file
+// with no time bound, so a read that never answers held sync, and the client
+// lock, for good. The measurement here stands for that read: it blocks on a
+// path under the skipped directory, and sync must return without calling it.
+func TestSync_UnreadableWorkspaceIsNotReadAfterTheProbe(t *testing.T) {
+	skipUnlessModeEnforced(t)
+	home, _, plain, _ := unreadableWorkspaceSetup(t)
+	key := provisioning.Projection{Provider: "codex", Workspace: plain}
+	lf, err := provisioning.ReadLockFile(lockFilePath(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lf.SetProjection(key, provisioning.Lock{Managed: []provisioning.ManagedFile{{Path: "AGENTS.md", Kind: "instructions"}}, BaseDir: plain})
+	if err := provisioning.WriteLockFile(lockFilePath(home), lf); err != nil {
+		t.Fatal(err)
+	}
+	hang := make(chan struct{})
+	t.Cleanup(func() { close(hang) })
+	var mu sync.Mutex
+	var read []string
+	prev := measureInstructionsFn
+	measureInstructionsFn = func(path string) provisioning.InstructionsBlockSize {
+		mu.Lock()
+		read = append(read, path)
+		mu.Unlock()
+		if strings.HasPrefix(path, plain) {
+			<-hang
+		}
+		return prev(path)
+	}
+	t.Cleanup(func() { measureInstructionsFn = prev })
+
+	done := make(chan int, 1)
+	go func() {
+		withStderr(t, func() { withStdout(t, func() { done <- cmdSync(nil) }) })
+	}()
+	select {
+	case code := <-done:
+		if code != 3 {
+			t.Errorf("exit = %d, want 3", code)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("sync did not return: it read under the skipped workspace")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, p := range read {
+		if strings.HasPrefix(p, plain) {
+			t.Errorf("read %s under the skipped workspace", p)
+		}
+	}
+	// The client lock is free again.
+	unlock, err := lockClient(home)
+	if err != nil {
+		t.Fatalf("the client lock is still held: %v", err)
+	}
+	unlock()
+}
+
+// snapshotInstructionsBlocks leaves out the projections whose workspace is a
+// skipped directory or under it, and nothing else: a linked worktree is a
+// sibling directory with its own projection, still measured.
+func TestInstructionsBlocks_SkipsUnreadableWorkspaces(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	ws, wt := filepath.Join(root, "ws"), filepath.Join(root, "ws-wt")
+	lf := provisioning.LockFile{}
+	for _, w := range []string{ws, filepath.Join(ws, "sub"), wt} {
+		lf.SetProjection(provisioning.Projection{Provider: "codex", Workspace: w}, provisioning.Lock{BaseDir: w, Managed: []provisioning.ManagedFile{{Path: "AGENTS.md", Kind: "instructions"}}})
+	}
+	var read []string
+	prev := measureInstructionsFn
+	measureInstructionsFn = func(path string) provisioning.InstructionsBlockSize {
+		read = append(read, path)
+		return provisioning.InstructionsBlockSize{}
+	}
+	t.Cleanup(func() { measureInstructionsFn = prev })
+	snapshotInstructionsBlocks(lf, "codex", home, map[string]bool{ws: true})
+	if want := []string{filepath.Join(wt, "AGENTS.md")}; !slices.Equal(read, want) {
+		t.Errorf("read %v, want %v", read, want)
 	}
 }
