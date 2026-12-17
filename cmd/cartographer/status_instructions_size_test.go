@@ -35,7 +35,7 @@ func blockFile(t *testing.T, home string, regions map[string]int, terminate bool
 func TestInstructionsBlocks_UnderAndOver(t *testing.T) {
 	home := t.TempDir()
 	lf := blockFile(t, home, map[string]int{"kb-a": 500}, true)
-	got := snapshotInstructionsBlocks(lf, "codex", home)
+	got := snapshotInstructionsBlocks(lf, "codex", home, nil)
 	if len(got) != 1 || got[0].Over || got[0].Threshold != provisioning.InstructionsBlockWarnBytes {
 		t.Fatalf("under the threshold: %+v", got)
 	}
@@ -45,7 +45,7 @@ func TestInstructionsBlocks_UnderAndOver(t *testing.T) {
 	}
 
 	lf = blockFile(t, home, map[string]int{"kb-a": 9000, "kb-b": 7000, "kb-c": 2000, "kb-d": 1000}, true)
-	got = snapshotInstructionsBlocks(lf, "codex", home)
+	got = snapshotInstructionsBlocks(lf, "codex", home, nil)
 	if len(got) != 1 || !got[0].Over {
 		t.Fatalf("over the threshold: %+v", got)
 	}
@@ -72,14 +72,14 @@ func TestInstructionsBlocks_UnderAndOver(t *testing.T) {
 func TestInstructionsBlocks_NothingToMeasure(t *testing.T) {
 	home := t.TempDir()
 	lf := provisioning.LockFile{Providers: map[string]provisioning.Lock{"codex": {Managed: []provisioning.ManagedFile{{Kind: "instructions", Name: "kb-a", Path: "AGENTS.md"}}}}}
-	if got := snapshotInstructionsBlocks(lf, "codex", home); len(got) != 0 {
+	if got := snapshotInstructionsBlocks(lf, "codex", home, nil); len(got) != 0 {
 		t.Errorf("missing file: %+v", got)
 	}
 	lf = blockFile(t, home, map[string]int{"kb-a": 20000}, false)
-	if got := snapshotInstructionsBlocks(lf, "codex", home); len(got) != 0 {
+	if got := snapshotInstructionsBlocks(lf, "codex", home, nil); len(got) != 0 {
 		t.Errorf("unterminated block: %+v", got)
 	}
-	if got := snapshotInstructionsBlocks(provisioning.LockFile{}, "codex", home); len(got) != 0 {
+	if got := snapshotInstructionsBlocks(provisioning.LockFile{}, "codex", home, nil); len(got) != 0 {
 		t.Errorf("no lock entry (derived binding): %+v", got)
 	}
 }
@@ -91,17 +91,17 @@ func TestSync_InstructionsSizeWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 	results := map[string]provisioning.AppliedResult{"codex": {}}
-	if out := withStdout(t, func() { printInstructionsSizeWarnings(os.Stdout, home, results, false) }); !strings.Contains(out, "[codex] instructions block") {
+	if out := withStdout(t, func() { printInstructionsSizeWarnings(os.Stdout, home, results, false, nil) }); !strings.Contains(out, "[codex] instructions block") {
 		t.Errorf("sync must print the line when over: %q", out)
 	}
-	if out := withStdout(t, func() { printInstructionsSizeWarnings(os.Stdout, home, results, true) }); out != "" {
+	if out := withStdout(t, func() { printInstructionsSizeWarnings(os.Stdout, home, results, true, nil) }); out != "" {
 		t.Errorf("a dry run prints nothing: %q", out)
 	}
 	lf = blockFile(t, home, map[string]int{"kb-a": 500}, true)
 	if err := provisioning.WriteLockFile(lockFilePath(home), lf); err != nil {
 		t.Fatal(err)
 	}
-	if out := withStdout(t, func() { printInstructionsSizeWarnings(os.Stdout, home, results, false) }); out != "" {
+	if out := withStdout(t, func() { printInstructionsSizeWarnings(os.Stdout, home, results, false, nil) }); out != "" {
 		t.Errorf("no line when under: %q", out)
 	}
 }
@@ -119,7 +119,7 @@ func TestInstructionsSizeRemedyFollowsTheCause(t *testing.T) {
 			t.Fatal(err)
 		}
 		lock := provisioning.Lock{Provider: "codex", Managed: []provisioning.ManagedFile{{Kind: "instructions", Name: "kb-a", Path: "AGENTS.md"}}}
-		got := snapshotInstructionsBlocks(provisioning.LockFile{Providers: map[string]provisioning.Lock{"codex": lock}}, "codex", home)
+		got := snapshotInstructionsBlocks(provisioning.LockFile{Providers: map[string]provisioning.Lock{"codex": lock}}, "codex", home, nil)
 		if len(got) != 1 || !got[0].Over {
 			t.Fatalf("over the threshold: %+v", got)
 		}
@@ -172,7 +172,7 @@ func TestInstructionsBlocks_ReachLineIsCountedApart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := snapshotInstructionsBlocks(lf, "codex", home)[0]; got.ReachKBs != 0 || got.ReachBytes != 0 || got.Regions != 3 {
+	if got := snapshotInstructionsBlocks(lf, "codex", home, nil)[0]; got.ReachKBs != 0 || got.ReachBytes != 0 || got.Regions != 3 {
 		t.Fatalf("a block with no line: %+v", got)
 	}
 	line := strings.TrimRight(contract.ReachSentence([]string{"kb-r1", "kb-r2", "kb-r3", "kb-r4"}, 4), "\n")
@@ -180,7 +180,7 @@ func TestInstructionsBlocks_ReachLineIsCountedApart(t *testing.T) {
 	if err := os.WriteFile(path, []byte(withLine), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := snapshotInstructionsBlocks(lf, "codex", home)
+	got := snapshotInstructionsBlocks(lf, "codex", home, nil)
 	if len(got) != 1 {
 		t.Fatalf("snapshot: %+v", got)
 	}
@@ -197,7 +197,7 @@ func TestInstructionsBlocks_ReachLineIsCountedApart(t *testing.T) {
 	if err := os.WriteFile(path, []byte(inRegion), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := snapshotInstructionsBlocks(lf, "codex", home)[0]; got.ReachKBs != 0 {
+	if got := snapshotInstructionsBlocks(lf, "codex", home, nil)[0]; got.ReachKBs != 0 {
 		t.Errorf("a region's own text is no reach line: %+v", got)
 	}
 }
