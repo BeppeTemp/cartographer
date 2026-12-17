@@ -215,9 +215,9 @@ resolve without printing any of them. The key names themselves, and every
 value, never enter the audit trail.
 
 A secret error never repeats what the caller typed (a name, a `path`, a `key`, a `concept_id`, a `secret_refs` or hook entry): it names the argument, its position and the expected form, and `unknown name` lists only the names the concept declares; `secret_set` answers `created`/`updated` without the path and its audit records only the validated path. Errors of the secrets tools carry no server path and no raw sops output: a failed
-decryption reads `age key missing or invalid for <kb>`, a broken reference
-`reference X: secrets/missing.sops.yaml not found`, a failed `sops set`
-`sops set failed on secrets/app.sops.yaml` (or, when sops rejects the arguments, the same "sops 3.11.0 or later is required" answer as decryption); the full detail goes to the server log.
+decryption reads `age key missing or invalid for <kb>` (followed by the step, `could not decrypt <file>`), a broken reference
+`reference X: secrets/missing.sops.yaml not found`, a failed `sops set` `secret_set: sops set failed on <arg>`
+(the path the caller typed is masked as `<arg>`; when sops rejects the arguments, `secret_set: the sops binary failed on <arg>: it does not accept the arguments Cartographer passes (sops 3.11.0 or later is required)`, the same answer decryption gives with its own file); the full detail goes to the server log.
 `concept_write` refuses a `secret_refs` entry whose file or key does not exist
 (`secret_ref_broken`, [lint](lint.md)).
 
