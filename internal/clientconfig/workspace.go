@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
+	"time"
 	"unicode"
 
 	"github.com/BeppeTemp/cartographer/internal/gitx"
@@ -153,16 +155,84 @@ var gitRemoteFn = gitRemoteOrigin
 var dirReadErrFn = dirReadErr
 
 func dirReadErr(dir string) error {
-	f, err := os.Open(dir)
-	if err == nil {
-		_, err = f.Readdirnames(1)
-		_ = f.Close()
+	wait := dirProbeTimeout
+	if dirProbeStalled.Load() {
+		wait = dirProbeStalledWait
+	}
+	type result struct{ err error }
+	done := make(chan result, 1)
+	go func() {
+		f, err := openDirFn(dir)
+		if err == nil {
+			_, err = f.Readdirnames(1)
+			// The close is here, not in the caller: an open that answers
+			// after the caller gave up must not leak its descriptor.
+			_ = f.Close()
+		}
+		done <- result{err}
+	}()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	var err error
+	select {
+	case r := <-done:
+		err = r.err
+	case <-timer.C:
+		dirProbeStalled.Store(true)
+		return &dirProbeTimeoutError{wait: wait}
 	}
 	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	return err
 }
+
+// dirProbeTimeoutError is a probe that got no answer. Its message already
+// carries GrantAccessHint, which the callers then do not repeat.
+type dirProbeTimeoutError struct{ wait time.Duration }
+
+func (e *dirProbeTimeoutError) Error() string {
+	return fmt.Sprintf("no answer after %s (a macOS privacy prompt may be waiting): %s", e.wait, GrantAccessHint)
+}
+
+// withAccessHint appends the hint to a probe error that does not carry it.
+func withAccessHint(err error) string {
+	var t *dirProbeTimeoutError
+	if errors.As(err, &t) {
+		return err.Error()
+	}
+	return fmt.Sprintf("%v — %s", err, GrantAccessHint)
+}
+
+func remoteCheckDetail(err error) string {
+	var t *dirProbeTimeoutError
+	if errors.As(err, &t) {
+		return fmt.Sprintf("%v — its git remote cannot be checked", err)
+	}
+	return fmt.Sprintf("%v — its git remote cannot be checked; %s", err, GrantAccessHint)
+}
+
+// openDirFn is indirected for tests: a fake that blocks stands for the open(2)
+// that a macOS consent prompt nobody answers holds for good (#2866).
+var openDirFn = func(dir string) (interface {
+	Readdirnames(int) ([]string, error)
+	Close() error
+}, error) {
+	return os.Open(dir)
+}
+
+// dirProbeTimeout bounds one probe: sync holds the client lock while it runs,
+// so a read that never answers must not hold it for good (#2866). Tests shrink it.
+var dirProbeTimeout = 10 * time.Second
+
+// dirProbeStalledWait is the wait of every probe after one has timed out in this
+// process: the process is blocked on a consent prompt, and N declared clones
+// must not cost N times dirProbeTimeout. A short wait, not none, so a clone
+// that answers at once is still read.
+var dirProbeStalledWait = 500 * time.Millisecond
+
+// dirProbeStalled is set by the first probe that timed out.
+var dirProbeStalled atomic.Bool
 
 // gitRemoteOrigin returns the normalized `origin` URL of the repository
 // containing dir as configured (`remote.origin.url`, before git's
@@ -531,7 +601,7 @@ const GrantAccessHint = "grant the process access to it (macOS: Files and Folder
 // rather than fail every provider over it.
 func WorkspaceUnreadable(path string) string {
 	if err := dirReadErrFn(path); err != nil {
-		return fmt.Sprintf("bound directory cannot be read: %v — %s", err, GrantAccessHint)
+		return "bound directory cannot be read: " + withAccessHint(err)
 	}
 	return ""
 }
@@ -548,7 +618,7 @@ func CheckWorkspaceRemote(w WorkspaceBinding) error {
 	if err := dirReadErrFn(w.Path); err != nil {
 		return &WorkspaceLookupError{
 			Path: w.Path, Reason: "bound directory cannot be read",
-			Detail: fmt.Sprintf("%v — its git remote cannot be checked; %s", err, GrantAccessHint),
+			Detail: remoteCheckDetail(err),
 		}
 	}
 	// The configured origin, or its insteadOf-rewritten form: a binding stored
