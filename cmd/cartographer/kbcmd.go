@@ -616,6 +616,12 @@ func writePushRefusalHints(w io.Writer, gitOut, remote, authorName, authorEmail 
 		// reason stays a protected branch below.
 		fmt.Fprintf(w, "Hint: the remote gave no reason for declining the push (only the generic \"hook declined\"); the commits carry the server's fallback identity, %s <%s>, and git has no identity of yours, so an author rule is the likely cause (inferred).\n", authorName, authorEmail)
 		fmt.Fprintln(w, "Hint: set a git identity the forge knows (git config --global user.email \"<an email of your forge account>\", or a per-folder identity), then re-author the commit as printed below. A protected branch or another hook would give the same output: if the identity is already right, check the branch protection too.")
+	case gitx.IsProtectedBranchRejection(gitOut) && !gitx.NamesProtectedBranch(gitOut):
+		// A decline that does not say it is a branch protection (#2875): the
+		// remote's rule may be about the author or about the branch.
+		fmt.Fprintln(w, "Hint: the remote refused the push by one of its own rules (its reason is quoted above) and did not say it is a branch protection.")
+		fmt.Fprintf(w, "Hint: if the rule is about the author (%s <%s>), re-author the commit with an identity the forge knows: git config --global user.email \"<an email of your forge account>\", then git commit --amend --reset-author --no-edit in the KB (or, once the KB is mounted, cartographer kb reauthor <kb>).\n", authorName, authorEmail)
+		fmt.Fprintln(w, "Hint: otherwise it is the branch protection: push with an account allowed to, or ask for the rule to be lifted on this branch.")
 	case gitx.IsProtectedBranchRejection(gitOut):
 		fmt.Fprintln(w, "Hint: the branch is protected for this account: the remote refuses a direct push to it. Push with an account allowed to, or ask for the protection to be lifted on this branch.")
 	default:

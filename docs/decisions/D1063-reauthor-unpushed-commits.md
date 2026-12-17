@@ -1,6 +1,6 @@
 ---
 topic: concurrency-git
-amended_by: D100006, D100010
+amended_by: D100006, D100010, D100011
 ---
 
 # D1063 — An identity refusal is its own error, and unpushed commits are re-authored by an offline operator command

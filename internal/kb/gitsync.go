@@ -827,11 +827,32 @@ type ErrProtectedBranch struct {
 // RemoteText: see ErrPushRefused.RemoteText.
 func (e *ErrProtectedBranch) RemoteText() string { return e.Error() + "\n" + e.Git }
 
-func (e *ErrProtectedBranch) Error() string {
-	return fmt.Sprintf("the remote refused the push to branch %q: it is protected, or a server-side hook declined it. "+
-		"Cartographer pushes to the branch directly and never opens a pull request: unprotect the branch, or set `branch` in settings.yaml "+
+func (e *ErrProtectedBranch) Error() string { return e.text(true) }
+
+// NeutralText is Error() for a reader that is not the server's operator
+// (D1101): the rules variant names no `cartographer` command.
+func (e *ErrProtectedBranch) NeutralText() string { return e.text(false) }
+
+// text words the refusal. Only an output that names a protected branch
+// (gitx.NamesProtectedBranch) is worded as one; any other decline (a hook with
+// a reason of its own, or none) is a refusal by the remote's rules, whose
+// cause may be the author or the branch protection, and both ways out are
+// named (#2875, D1063).
+func (e *ErrProtectedBranch) text(operator bool) string {
+	if gitx.NamesProtectedBranch(e.Git) {
+		return fmt.Sprintf("the remote refused the push to branch %q: it is protected, or a server-side hook declined it. "+
+			"Cartographer pushes to the branch directly and never opens a pull request: unprotect the branch, or set `branch` in settings.yaml "+
+			"(committed on the remote's default branch) to write to another one. The change is committed and safe in the local clone. Git said: %s",
+			e.Branch, firstLines(e.Git, 3))
+	}
+	author := "if the rule is about the commits' author, have them re-authored with an identity the remote accepts (the server's operator, on the server host)"
+	if operator {
+		author = "if the rule is about the commits' author, run `cartographer kb reauthor <kb>` on the server host"
+	}
+	return fmt.Sprintf("the remote refused the push to branch %q by one of its own rules, which it did not say is a branch protection. "+
+		"%s; otherwise lift or adjust the rule or the branch protection on the forge, or set `branch` in settings.yaml "+
 		"(committed on the remote's default branch) to write to another one. The change is committed and safe in the local clone. Git said: %s",
-		e.Branch, firstLines(e.Git, 3))
+		e.Branch, author, firstLines(e.Git, 3))
 }
 
 // ErrPushRefused is the error of a push that fails for a reason a retry does not

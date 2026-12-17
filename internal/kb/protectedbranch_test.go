@@ -20,7 +20,7 @@ func TestSyncOut_ProtectedBranchRejectionIsReportedAsSuch(t *testing.T) {
 	for name, message := range map[string]string{
 		"github":  "remote: error: GH006: Protected branch update failed for refs/heads/main.",
 		"gitlab":  "remote: GitLab: You are not allowed to push code to protected branches on this project.",
-		"generic": "remote: push rules declined by the pre-receive hook",
+		"generic": "remote: push rules declined by the pre-receive hook, protected",
 	} {
 		message := message
 		t.Run(name, func(t *testing.T) {
@@ -95,5 +95,38 @@ func TestSyncOutDebounceForCloudRun(t *testing.T) {
 	}
 	if got := SyncOutDebounceFor(env(map[string]string{"K_SERVICE": "cartographer-demo"})); got != 0 {
 		t.Errorf("on Cloud Run the debounce = %v, want 0: the push is made before the response returns", got)
+	}
+}
+
+// #2875: a hook decline whose reason names neither a protected branch nor an
+// identity is a refusal by the remote's rules: it quotes the reason and names
+// both ways out, `kb reauthor` for an author rule and the branch protection.
+func TestSyncOut_UnclassifiedHookDeclineIsARuleRefusal(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, bare := setupKBWithRemote(t)
+	k.SetDefaultIdentity("Ada Example", "ada@example.test")
+	if err := k.SyncOut(); err != nil {
+		t.Fatal(err)
+	}
+	protectBranch(t, bare, "remote: author not a member: Cartographer")
+	commitLocal(t, k, "a.md", "tok-1", "ada@example.test")
+	err := k.SyncOut()
+	var pb *ErrProtectedBranch
+	if !errors.As(err, &pb) {
+		t.Fatalf("SyncOut err = %v, want *ErrProtectedBranch", err)
+	}
+	for _, want := range []string{"author not a member: Cartographer", "own rules", "cartographer kb reauthor <kb>", "branch protection"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "it is protected") || strings.Contains(err.Error(), "unprotect the branch") {
+		t.Errorf("a text that names no protected branch is worded as one: %v", err)
+	}
+	if n := pb.NeutralText(); strings.Contains(n, "cartographer kb") {
+		t.Errorf("neutral text names a command: %s", n)
 	}
 }
