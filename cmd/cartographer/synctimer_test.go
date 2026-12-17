@@ -240,7 +240,7 @@ func TestEnsureSyncTimer_InstallsForKiro(t *testing.T) {
 	c := stubTimer(t, false)
 	dir := t.TempDir()
 	writeOptOut(t, dir, false)
-	out := withStdout(t, func() { ensureSyncTimer(dir, []string{"claude", "kiro"}) })
+	out := withStdout(t, func() { ensureSyncTimer(dir, []string{"claude", "kiro"}, false) })
 	if c.installs != 1 {
 		t.Fatalf("installs = %d, want 1 (output %q)", c.installs, out)
 	}
@@ -253,7 +253,7 @@ func TestEnsureSyncTimer_RespectsOptOut(t *testing.T) {
 	c := stubTimer(t, false)
 	dir := t.TempDir()
 	writeOptOut(t, dir, true)
-	out := withStdout(t, func() { ensureSyncTimer(dir, []string{"kiro"}) })
+	out := withStdout(t, func() { ensureSyncTimer(dir, []string{"kiro"}, false) })
 	if c.installs != 0 {
 		t.Errorf("an explicit opt-out was overridden (output %q)", out)
 	}
@@ -270,7 +270,7 @@ func TestEnsureSyncTimer_CorruptConfigInstallsNothing(t *testing.T) {
 	if err := os.WriteFile(clientconfig.Path(dir), []byte("agents: [unclosed"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	withStdout(t, func() { ensureSyncTimer(dir, []string{"kiro"}) })
+	withStdout(t, func() { ensureSyncTimer(dir, []string{"kiro"}, false) })
 	if c.installs != 0 {
 		t.Error("a corrupt client config must not trigger an install")
 	}
@@ -279,7 +279,7 @@ func TestEnsureSyncTimer_CorruptConfigInstallsNothing(t *testing.T) {
 func TestEnsureSyncTimer_NoTimerWhenAllHaveHooks(t *testing.T) {
 	c := stubTimer(t, false)
 	dir := t.TempDir()
-	withStdout(t, func() { ensureSyncTimer(dir, []string{"claude", "codex"}) })
+	withStdout(t, func() { ensureSyncTimer(dir, []string{"claude", "codex"}, false) })
 	if c.installs != 0 {
 		t.Error("no provider needs the timer, none must be installed")
 	}
@@ -287,7 +287,7 @@ func TestEnsureSyncTimer_NoTimerWhenAllHaveHooks(t *testing.T) {
 
 func TestEnsureSyncTimer_AlreadyInstalled(t *testing.T) {
 	c := stubTimer(t, true)
-	withStdout(t, func() { ensureSyncTimer(t.TempDir(), []string{"kiro"}) })
+	withStdout(t, func() { ensureSyncTimer(t.TempDir(), []string{"kiro"}, false) })
 	if c.installs != 0 {
 		t.Error("an installed timer must not be installed again")
 	}
@@ -384,5 +384,40 @@ func TestSetClientOptOut_KeepsTheMachineFileWithoutYAML(t *testing.T) {
 	}
 	if !cfg.SyncTimerOptOut || !cfg.TrayOptOut || !cfg.ApprovalsMigrated || cfg.MCPApprovals["kb-a"]["hook/guard"].ContentHash != "h1" {
 		t.Errorf("machine data lost: %+v", cfg)
+	}
+}
+
+// #2833: connect and reconnect share printConnectResult; a dry run applies the
+// same opt-out as the real run and prints the same note, installing nothing.
+func TestPrintConnectResult_DryRunSyncTimerHonoursOptOut(t *testing.T) {
+	kiro := []string{"kiro"}
+	for _, optOut := range []bool{true, false} {
+		c := stubTimer(t, false)
+		dir := t.TempDir()
+		writeOptOut(t, dir, optOut)
+		out := withStdout(t, func() {
+			printConnectResult(dir, kiro, connectOptions{Providers: kiro, DryRun: true}, connectResult{Providers: kiro})
+		})
+		if optOut {
+			if strings.Contains(out, "would install the sync timer") || !strings.Contains(out, "explicitly uninstalled — not reinstalling") {
+				t.Errorf("opted out: dry run = %q", out)
+			}
+		} else if !strings.Contains(out, "[dry-run] would install the sync timer") {
+			t.Errorf("not opted out: dry run = %q", out)
+		}
+		if c.installs != 0 {
+			t.Errorf("installs = %d", c.installs)
+		}
+	}
+	// an installed timer is not "would install" either
+	c := stubTimer(t, true)
+	out := withStdout(t, func() {
+		printConnectResult(t.TempDir(), kiro, connectOptions{Providers: kiro, DryRun: true}, connectResult{Providers: kiro})
+	})
+	if strings.Contains(out, "sync timer") {
+		t.Errorf("installed timer: %q", out)
+	}
+	if c.installs != 0 {
+		t.Errorf("installed timer: installs = %d", c.installs)
 	}
 }
