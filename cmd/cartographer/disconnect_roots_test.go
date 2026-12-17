@@ -210,10 +210,129 @@ func TestDisconnectKeepsAnEmptyConfigDirItDidNotEmpty(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, ".kiro", "settings"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The directory is the user's: the ledger of the fixture's connect does not list it.
+	for _, rel := range []string{".kiro/settings", ".kiro"} {
+		if err := configurator.ForgetCreatedDir(dir, rel); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := doDisconnect(disconnectOptions{Providers: []string{"kiro"}, Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Stat(filepath.Join(dir, ".kiro", "settings")); err != nil || !fi.IsDir() {
 		t.Fatalf("the user's empty .kiro/settings was removed: %v", err)
+	}
+}
+
+// #2809: Codex does not trust the workspace, so no config.toml was written, but the
+// connect made .codex and the ledger lists it: disconnect removes it, as its dry run
+// says, and the ledger with its last entry.
+func TestDisconnectRemovesALedgeredEmptyRootWithNoConfigFile(t *testing.T) {
+	dir := setupDisconnectFixture(t)
+	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := configurator.NoteCreatedDirs(dir, []string{".codex"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := doDisconnect(disconnectOptions{Providers: []string{"codex"}, Dir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, ".codex")); !os.IsNotExist(err) {
+		t.Fatalf("the ledgered empty .codex is left: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, configurator.CreatedLedgerName)); !os.IsNotExist(err) {
+		t.Fatalf("the ledger outlived its last entry: %v", err)
+	}
+}
+
+// The converse: an empty .codex the ledger does not list is the user's.
+func TestDisconnectKeepsAnUnledgeredEmptyRootWithNoConfigFile(t *testing.T) {
+	dir := setupDisconnectFixture(t)
+	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := doDisconnect(disconnectOptions{Providers: []string{"codex"}, Dir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, ".codex")); err != nil || !fi.IsDir() {
+		t.Fatalf("the user's empty .codex was removed: %v", err)
+	}
+}
+
+// #2809: in the untrusted-workspace case (no config file, a ledgered empty .codex)
+// the dry run predicts the root the real run removes, and the dry run removes nothing.
+func TestDisconnectDryRunMatchesRealRootsWithNoConfigFile(t *testing.T) {
+	for _, hook := range []bool{true, false} {
+		t.Run(map[bool]string{true: "hook", false: "nothing managed"}[hook], func(t *testing.T) { noConfigFileCase(t, hook) })
+	}
+}
+
+func noConfigFileCase(t *testing.T, hook bool) {
+	t.Helper()
+	dir := setupDisconnectFixture(t, "codex")
+	// No config.toml, as in a workspace Codex does not trust; the bootstrap hook is
+	// what the prediction names the root through.
+	if err := os.Remove(filepath.Join(dir, ".codex", "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+	if !hook {
+		// Nothing managed under .codex: only the ledger names the root.
+		if err := os.RemoveAll(filepath.Join(dir, ".codex")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(dir, ".codex"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		lf := provisioning.LockFile{Providers: map[string]provisioning.Lock{}}
+		if err := provisioning.WriteLockFile(lockFilePath(dir), lf); err != nil {
+			t.Fatal(err)
+		}
+		noteTree(t, dir, ".codex")
+		runNoConfigFile(t, dir)
+		return
+	}
+	lockPath := lockFilePath(dir)
+	lf, err := provisioning.ReadLockFile(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := provisioning.EnsureBootstrapHook(dir, configurator.Provider("codex"), lf.ForProvider("codex"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lf.SetProvider("codex", lock)
+	if err := provisioning.WriteLockFile(lockPath, lf); err != nil {
+		t.Fatal(err)
+	}
+	noteTree(t, dir, ".codex")
+	runNoConfigFile(t, dir)
+}
+
+func runNoConfigFile(t *testing.T, dir string) {
+	t.Helper()
+	opts := disconnectOptions{Providers: []string{"codex"}, Dir: dir}
+	opts.DryRun = true
+	dry, err := doDisconnect(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".codex")); err != nil {
+		t.Fatalf("the dry run touched .codex: %v", err)
+	}
+	opts.DryRun = false
+	real, err := doDisconnect(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := func(res disconnectResult) []string {
+		var out []string
+		for _, pr := range res.Providers {
+			out = append(out, pr.RemovedRoots...)
+		}
+		return out
+	}
+	if want := []string{".codex"}; !reflect.DeepEqual(roots(dry), want) || !reflect.DeepEqual(roots(real), want) {
+		t.Fatalf("dry run %v, real run %v, want %v", roots(dry), roots(real), want)
 	}
 }

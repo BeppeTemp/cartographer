@@ -1,5 +1,6 @@
 ---
 topic: client-configurator
+amended_by: D100003
 ---
 
 # D2409 — The created-files ledger records the provider roots Cartographer created

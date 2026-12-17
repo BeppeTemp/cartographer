@@ -314,9 +314,11 @@ func MCPConfigFileExists(baseDir string, provider configurator.Provider) bool {
 // deleted it, removing the levels it left empty and, as the prune does, a
 // provisioning root the ledger lists as created and that is now empty. It returns
 // the roots it removed, for the caller to announce: the configurator itself never
-// removes a root. Call it only when this run deleted the file (it existed before
-// and not after): a directory that was already empty, with no config file in it, is
-// the user's. A config file still on disk, or a provider without one, does nothing.
+// removes a root. The ledger decides what goes, not whether the file was there: a
+// directory it lists (a root Cartographer made, such as .codex in a workspace Codex
+// does not trust, where no config.toml was ever written) goes once empty, and one it
+// does not list, such as the user's own empty directory, stays. A config file still
+// on disk, or a provider without one, does nothing.
 func PruneConfigFileParents(baseDir string, provider configurator.Provider) []string {
 	d, ok := configurator.Lookup(provider)
 	if !ok || d.MCPConfigPath == "" || MCPConfigFileExists(baseDir, provider) {
