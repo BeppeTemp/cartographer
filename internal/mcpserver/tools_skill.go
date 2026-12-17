@@ -85,7 +85,7 @@ func toolServiceGet(k *kb.KB) Tool {
 		// as a special case in the authorizer (policy.go's authorizeTool, D47)
 		// that inspects arguments.resolve_secrets directly.
 		ReadOnly:    true,
-		Description: "Reads a concept of type Service. Returns frontmatter (YAML) and body. With resolve_secrets=true, also decrypts the service's secrets and lists their key names with values redacted (requires rw scope); pass reveal: true as well to return the values, which then appear in the transcript and in any log that captures it.",
+		Description: "Reads a concept of type Service. Returns frontmatter (YAML) and body. With resolve_secrets=true, also decrypts the service's secrets and lists their key names with values redacted (requires rw scope); reveal: true also prints them, a last resort (see secret_resolve).",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["service_id"],
@@ -496,7 +496,7 @@ func secretsSources(raw any) (sources []string, ok bool) {
 }
 
 func toolSecretResolve(k *kb.KB) Tool {
-	return Tool{Name: "secret_resolve", Description: "Resolves declared secret_refs (SOPS or resolver hook) for any concept (requires rw scope). Names only, values redacted; reveal: true returns the values into the transcript and any log of it.", InputSchema: json.RawMessage(`{"type":"object","required":["concept_id"],"properties":{"concept_id":{"type":"string"},"names":{"type":"array","items":{"type":"string"}},"reveal":{"type":"boolean","description":"Return the secret values instead of <redacted>; they will appear in the transcript"},"targets":{"type":"boolean","description":"Also return where each name points (file#pointer or hook:<plugin>/<name>), never a value"}}}`), Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
+	return Tool{Name: "secret_resolve", Description: "Resolves declared secret_refs (SOPS or resolver hook) for any concept (requires rw scope). Values redacted. To use one unprinted, run a skill declaring it in `run_env` with `cartographer run` (with the Cartographer client installed); reveal: true prints them, a last resort.", InputSchema: json.RawMessage(`{"type":"object","required":["concept_id"],"properties":{"concept_id":{"type":"string"},"names":{"type":"array","items":{"type":"string"}},"reveal":{"type":"boolean","description":"Last resort: values go into the transcript"},"targets":{"type":"boolean","description":"Also return where each name points (file#pointer or hook:<plugin>/<name>), never a value"}}}`), Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
 		var p struct {
 			ConceptID string   `json:"concept_id"`
 			Names     []string `json:"names"`

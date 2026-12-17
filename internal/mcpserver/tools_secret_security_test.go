@@ -189,3 +189,18 @@ func TestSecretResolve_DescriptionNamesTheRedaction(t *testing.T) {
 		}
 	}
 }
+
+// #2848: the description and the reveal property steer to the run of a skill
+// before reveal, conditional on the client, in every tools/list.
+func TestSecretResolve_DescriptionSteersToCartographerRun(t *testing.T) {
+	t.Parallel()
+	tool := toolSecretResolve(nil)
+	for _, want := range []string{"run_env", "`cartographer run` (with the Cartographer client installed)", "a last resort"} {
+		if !strings.Contains(tool.Description, want) {
+			t.Errorf("description lacks %q: %s", want, tool.Description)
+		}
+	}
+	if !strings.Contains(string(tool.InputSchema), "Last resort") {
+		t.Errorf("reveal property does not say it is the last resort: %s", tool.InputSchema)
+	}
+}

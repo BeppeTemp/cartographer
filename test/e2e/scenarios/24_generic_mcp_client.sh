@@ -460,13 +460,18 @@ echo "--- H: nothing received sends a generic agent to a CLI ---"
 # internal hook command.
 SUBS="$("$BIN" help 2>&1 | awk '/^  [a-z]/ && $1 != "cartographer" && $1 != "(none)" {print $1}' | sort -u)
 hook"
+# #2848: the one exception is `cartographer run` stated as conditional on the
+# client being installed (the secrets steer); any other use of it still hits.
+GENERIC_H="$(mktemp)"
+sed -e 's/`cartographer run` (with the Cartographer client installed)//g' -e 's/cartographer run (with the Cartographer client installed)//g' "$GENERIC_LOG" > "$GENERIC_H"
 HITS=""
 while IFS= read -r sub; do
     [[ -z "$sub" ]] && continue
-    if grep -qE "cartographer ${sub}([^A-Za-z0-9_-]|$)" "$GENERIC_LOG"; then
+    if grep -qE "cartographer ${sub}([^A-Za-z0-9_-]|$)" "$GENERIC_H"; then
         HITS="${HITS} ${sub}"
     fi
 done <<< "$SUBS"
+rm -f "$GENERIC_H"
 if [[ -z "$HITS" ]]; then
     _assert_pass "H generic.log has no 'cartographer <subcommand>'"
 else

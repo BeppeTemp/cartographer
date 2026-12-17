@@ -255,7 +255,7 @@ sending it over the network, and a process of the same user can read the keychai
 environment. What it defends is the transcript, against an agent that never sees the value, not a
 script that exfiltrates it.
 
-**How an agent uses it.** The agent lists what a KB declares with the `secret_list` tool (names and
+**How an agent uses it.** Every caller with secrets authority is told so, on any connection: the guide's secrets line and the `secret_resolve` description name `cartographer run` as conditional on the client being installed, `reveal: true` as the last resort (D100007). The agent lists what a KB declares with the `secret_list` tool (names and
 targets, never values), picks the skill that cites them and calls `cartographer run <kb>/<skill>/<script>
 [args...]` from its shell (`docs/configurator.md` §`cartographer run`). The skill declares the
 variables in `run_env` (above); the secrets named there are read at each start, never cached, and the

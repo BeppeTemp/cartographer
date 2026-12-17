@@ -21,7 +21,7 @@ func guideForCtx(t *testing.T, h *resolverHarness, ctx context.Context) string {
 	if !ok {
 		t.Fatal("no guide")
 	}
-	return contract.RenderGuide([]contract.GuideKB{g}, contract.GuideOptions{Operator: addressesOperator(ctx)})
+	return contract.RenderGuide([]contract.GuideKB{g}, contract.GuideOptions{})
 }
 
 // AC-secrets-discovery-15: a KB with sops files and an authorised caller carries
@@ -72,18 +72,19 @@ func TestGuide_SecretsLinePerCaller(t *testing.T) {
 			t.Errorf("%s: names a CLI command", r.name)
 		}
 	}
-	// #2825: a provisioned connection is steered to `cartographer run` before
-	// reveal, the last resort; a generic one gets the last-resort wording and no
-	// CLI command (D1101).
-	got := guideForCtx(t, h, withProvisioned(auth.ContextWithPrincipal(context.Background(), resolverAdmin)))
-	run, reveal := strings.Index(got, "`cartographer run`"), strings.Index(got, "`reveal: true`")
-	if run < 0 || reveal < run || !strings.Contains(got, "a last resort") || !strings.Contains(got, "`run_env`") {
-		t.Errorf("provisioned authority line does not steer to cartographer run before reveal as a last resort:\n%s", got)
+	// #2848: every caller with the authority case is steered to
+	// `cartographer run` before reveal, the last resort, conditional on the client.
+	for name, ctx := range map[string]context.Context{
+		"provisioned": withProvisioned(auth.ContextWithPrincipal(context.Background(), resolverAdmin)),
+		"generic":     auth.ContextWithPrincipal(context.Background(), resolverAdmin),
+	} {
+		got := guideForCtx(t, h, ctx)
+		run, reveal := strings.Index(got, "`cartographer run`"), strings.Index(got, "`reveal: true`")
+		if run < 0 || reveal < run || !strings.Contains(got, "a last resort") || !strings.Contains(got, "`run_env`") || !strings.Contains(got, "with the Cartographer client installed") {
+			t.Errorf("%s authority line does not steer to cartographer run before reveal as a last resort:\n%s", name, got)
+		}
 	}
 	generic := guideFor(t, h, resolverAdmin)
-	if !strings.Contains(generic, "`reveal: true` prints the values into the transcript, a last resort") {
-		t.Errorf("generic authority line lacks the last-resort wording:\n%s", generic)
-	}
 	assertNoCLICommand(t, "generic secrets line", generic)
 	// A KB that declares no secrets carries none, whoever asks.
 	none := &resolverHarness{k: setupTestKB(t)}

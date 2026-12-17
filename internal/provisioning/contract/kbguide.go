@@ -337,15 +337,12 @@ const (
 )
 
 // secretsSentence is the one line of a case, a paragraph of its own after the
-// KB's routing paragraph. The authority line names `cartographer run` only when
-// operator is set (addressesOperator, D1101): a generic connection is told no CLI command (#2825).
-func secretsSentence(c SecretsCase, operator bool) string {
+// KB's routing paragraph. The authority line names `cartographer run` for every
+// caller, stated as conditional on the client being installed (#2848).
+func secretsSentence(c SecretsCase) string {
 	switch c {
 	case SecretsAuthority:
-		if operator {
-			return "This KB has secrets: secret_list shows which concepts declare them and their names; secret_resolve reads them (to use a value, run an approved skill script that declares it in `run_env` with `cartographer run`: the value stays out of the transcript; `reveal: true` prints it there, a last resort).\n\n"
-		}
-		return "This KB has secrets: secret_list shows which concepts declare them and their names; secret_resolve reads them (`reveal: true` prints the values into the transcript, a last resort).\n\n"
+		return "This KB has secrets: secret_list shows which concepts declare them and their names; secret_resolve reads them (to use a value, run an approved skill script that declares it in `run_env` with `cartographer run` (with the Cartographer client installed); `reveal: true` prints it into the transcript, a last resort).\n\n"
 	case SecretsRestrictedWhole:
 		return "This KB has secrets your token holds no authority over: secret_resolve and secret_set refuse it; secret_list shows which concepts declare them.\n\n"
 	case SecretsRestrictedScoped:
@@ -403,9 +400,6 @@ type GuideOptions struct {
 	// least one KB in kbs: the line needs an anchor, a guide of reach KBs alone
 	// is the one without it. Empty: the output is the one without a line.
 	Reach []string
-	// Operator is addressesOperator of the request: the text may name a
-	// `cartographer` command (D1101).
-	Operator bool
 }
 
 // ProcedureLine is one served procedure in the guide's list (#1316).
@@ -444,7 +438,7 @@ func RenderGuide(kbs []GuideKB, opts GuideOptions) string {
 			sb.WriteString(coldStartSection())
 		}
 		if !k.SkipPreamble {
-			sb.WriteString(secretsSentence(k.Secrets, opts.Operator))
+			sb.WriteString(secretsSentence(k.Secrets))
 		}
 		allOptOut = allOptOut && k.SkipPreamble
 	}

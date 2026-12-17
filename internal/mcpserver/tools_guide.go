@@ -118,7 +118,6 @@ func renderKBGuide(ctx requestContext, k *kb.KB, bundle fs.FS, feedbackMode feed
 			Relations:  anyDeclaresRelations(ctx, readableServedKBs(ctx, k), map[*kb.KB][]string{k: g.Under}),
 			Procedures: procedureLines(bundle),
 			Feedback:   string(feedbackMode),
-			Operator:   addressesOperator(ctx),
 		}))
 	}
 	if WholeVisible(ctx, k, false) {
