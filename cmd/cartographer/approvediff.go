@@ -94,6 +94,27 @@ func printApprovalFilesDiff(w io.Writer, prev *clientconfig.MCPApproval, items [
 	for _, f := range old {
 		was[key{f.Path, f.Part}] = f
 	}
+	// A path on both sides under another part (a SKILL.md whose coverage
+	// switched between frontmatter and whole file) is added and removed at
+	// once: the part is named, else the two lines read as a contradiction.
+	nowParts := map[string]bool{}
+	for _, it := range items {
+		nowParts[it.Path] = true
+	}
+	wasParts := map[string]bool{}
+	for _, f := range old {
+		wasParts[f.Path] = true
+	}
+	partName := func(path, part string) string {
+		l := escapeControl(path)
+		if !nowParts[path] || !wasParts[path] {
+			return l
+		}
+		if part == contract.ApprovalPartFrontmatter {
+			return l + " (frontmatter)"
+		}
+		return l + " (whole file)"
+	}
 	var lines []string
 	unchanged := 0
 	seen := map[key]bool{}
@@ -103,7 +124,7 @@ func printApprovalFilesDiff(w io.Writer, prev *clientconfig.MCPApproval, items [
 		p, had := was[k]
 		switch {
 		case !had:
-			lines = append(lines, fmt.Sprintf("  added    %s", escapeControl(it.Path)))
+			lines = append(lines, fmt.Sprintf("  added    %s", partName(it.Path, it.Part)))
 		case p.SHA256 != it.SHA256 || p.Exec != it.Exec:
 			if p.SHA256 != it.SHA256 && it.Part == contract.ApprovalPartFrontmatter {
 				lines = append(lines, fmt.Sprintf("  frontmatter  %s", escapeControl(it.Path)))
@@ -119,7 +140,7 @@ func printApprovalFilesDiff(w io.Writer, prev *clientconfig.MCPApproval, items [
 	}
 	for _, f := range old {
 		if !seen[key{f.Path, f.Part}] {
-			lines = append(lines, fmt.Sprintf("  removed  %s", escapeControl(f.Path)))
+			lines = append(lines, fmt.Sprintf("  removed  %s", partName(f.Path, f.Part)))
 		}
 	}
 	if len(lines) > 0 {

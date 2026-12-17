@@ -57,3 +57,20 @@ func TestCheckUnknownKeys_NoServerFile(t *testing.T) {
 		t.Errorf("findings = %+v, want none", got)
 	}
 }
+
+// A server config that exists but cannot be read gets one info line naming it
+// and saying its checks were skipped; an absent one stays silent.
+func TestCheckServerConfigReadable(t *testing.T) {
+	doctorStubs(t, nil, false)
+	unreadable := t.TempDir() // a directory: ReadFile fails on every OS
+	serverConfigPathFn = func() string { return unreadable }
+	got := checkServerConfigReadable()
+	if len(got) != 1 || got[0].Severity != doctorInfo || got[0].Path != unreadable ||
+		!strings.Contains(got[0].Message, unreadable) || !strings.Contains(got[0].Message, "skipped") {
+		t.Fatalf("findings = %+v, want one info naming the file and the skip", got)
+	}
+	serverConfigPathFn = func() string { return filepath.Join(t.TempDir(), "absent.yaml") }
+	if got := checkServerConfigReadable(); len(got) != 0 {
+		t.Errorf("absent file: findings = %+v, want none", got)
+	}
+}

@@ -187,3 +187,37 @@ func reflectEqualFiles(a, b []clientconfig.ApprovedFile) bool {
 	}
 	return true
 }
+
+// A SKILL.md whose coverage switches is both added and removed: each line names
+// its part.
+func TestPrintApprovalFilesDiff_NamesThePartWhenCoverageSwitches(t *testing.T) {
+	a := skillWithScript("#!/bin/sh\necho 1\n")
+	prev := approvalOf(a)
+	items := contract.ApprovalItems(a.Kind, a.Files)
+	var sk *contract.ApprovalItem
+	for i := range items {
+		if items[i].Path == "SKILL.md" {
+			sk = &items[i]
+		}
+	}
+	if sk == nil {
+		t.Fatal("no SKILL.md item")
+	}
+	// Flip the stored side to the other coverage.
+	other := contract.ApprovalPartFrontmatter
+	if sk.Part == contract.ApprovalPartFrontmatter {
+		other = contract.ApprovalPartFile
+	}
+	for i := range prev.Files {
+		if prev.Files[i].Path == "SKILL.md" {
+			prev.Files[i].Part = other
+		}
+	}
+	var b bytes.Buffer
+	printApprovalFilesDiff(&b, prev, items)
+	got := b.String()
+	names := map[string]string{contract.ApprovalPartFrontmatter: "(frontmatter)", contract.ApprovalPartFile: "(whole file)"}
+	if !strings.Contains(got, "added    SKILL.md "+names[sk.Part]) || !strings.Contains(got, "removed  SKILL.md "+names[other]) {
+		t.Errorf("diff does not name the parts:\n%s", got)
+	}
+}

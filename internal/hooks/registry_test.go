@@ -145,7 +145,7 @@ func TestRegistryStartRefusals(t *testing.T) {
 	}{
 		"no predicate":       {Options{CredentialsDir: dir}, "not an approved plugin"},
 		"unapproved":         {Options{CredentialsDir: dir, Approved: func(string, string) bool { return false }}, "not an approved plugin"},
-		"missing credential": {Options{CredentialsDir: dir, Approved: yes}, "not readable"},
+		"missing credential": {Options{CredentialsDir: dir, Approved: yes}, `credential file "missing.token": unreadable (the file cannot be opened or read)`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := NewRegistry([]Hook{h}, tc.o)
@@ -153,6 +153,13 @@ func TestRegistryStartRefusals(t *testing.T) {
 				t.Fatalf("got %v", err)
 			}
 		})
+	}
+	if err := os.WriteFile(filepath.Join(dir, "missing.token"), []byte(strings.Repeat("a", CredentialMaxBytes+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := NewRegistry([]Hook{h}, Options{CredentialsDir: dir, Approved: yes})
+	if err == nil || strings.Contains(err.Error(), "not readable") || !strings.Contains(err.Error(), "too_long (the file must be at most 4096 bytes)") {
+		t.Fatalf("a too long credential: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "missing.token"), []byte("  \n"), 0o600); err != nil {
 		t.Fatal(err)
