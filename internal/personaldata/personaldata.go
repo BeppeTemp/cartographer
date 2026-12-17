@@ -131,6 +131,12 @@ func countEmails(line string) int {
 		if reservedEmailDomain(domain) || !alphaTLD(domain) {
 			continue
 		}
+		// An SSH login (ssh -T git@host, a Host block, `git@host:` closing a
+		// line or followed by a space) is not a person's address, whatever
+		// follows it: the scp check below sees only one shape of it.
+		if tok[:strings.LastIndexByte(tok, '@')] == "git" {
+			continue
+		}
 		// URL userinfo (https://user@host/): the word holds a scheme
 		// separator before the match.
 		for ; pos < loc[0]; pos++ {
