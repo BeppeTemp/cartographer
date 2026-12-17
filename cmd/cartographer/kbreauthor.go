@@ -34,7 +34,10 @@ type reauthorReport struct {
 	KB       string `json:"kb"`
 	Branch   string `json:"branch"`
 	Upstream string `json:"upstream"`
-	Identity string `json:"identity"`
+	// NoUpstream is set when the branch was never pushed: Upstream is empty and
+	// every local commit is listed, from the root; --apply pushes it as a first push.
+	NoUpstream bool   `json:"no_upstream,omitempty"`
+	Identity   string `json:"identity"`
 	// IdentityMissing is set on a preview run with no identity to re-author as:
 	// the key to set before --apply can rewrite anything.
 	IdentityMissing string           `json:"identity_missing,omitempty"`
@@ -280,19 +283,30 @@ func planKBReauthor(k *kb.KB, name, idName, idEmail string, errOut io.Writer) (*
 	if err := gitx.Fetch(root, "origin", k.GitEnv...); err != nil {
 		return refuse("git fetch origin failed, so what is only local cannot be proven: %v", err)
 	}
-	if !gitx.RemoteBranchExists(root, "origin", branch) {
-		return refuse("origin/%s does not exist: the branch was never pushed, there is no upstream to compare with", branch)
+	// A branch never pushed has no upstream: every local commit is unpublished
+	// and the range is the whole history, from the root (upstream "").
+	upstream, behind := "", 0
+	noUpstream := !gitx.RemoteBranchExists(root, "origin", branch)
+	if !noUpstream {
+		upstream = "origin/" + branch
+		var err error
+		_, behind, _, err = gitx.AheadBehind(root, "origin", branch)
+		if err != nil {
+			return refuse("%v", err)
+		}
 	}
-	upstream := "origin/" + branch
-	_, behind, _, err := gitx.AheadBehind(root, "origin", branch)
-	if err != nil {
-		return refuse("%v", err)
+	label := upstream
+	if noUpstream {
+		label = "origin/" + branch + " (never pushed)"
 	}
 	// Behind is not a refusal (#2841): the checks below read the range
 	// upstream..HEAD, which holds only the commits ahead, and --apply rebases
 	// them onto the upstream first.
 	if err := gitx.CheckLinear(root, upstream); err != nil {
 		if errors.Is(err, gitx.ErrNotLinear) {
+			if noUpstream {
+				return refuse("the history of %s holds a merge, which cannot be rewritten", branch)
+			}
 			return refuse("the commits ahead of %s hold a merge or a root commit, which cannot be rewritten", upstream)
 		}
 		return refuse("%v", err)
@@ -302,13 +316,13 @@ func planKBReauthor(k *kb.KB, name, idName, idEmail string, errOut io.Writer) (*
 		return refuse("%v", err)
 	}
 	if inRange != unpublished {
-		return refuse("%d of the commits ahead of %s already exist on another remote ref: published history is never rewritten", inRange-unpublished, upstream)
+		return refuse("%d of the commits ahead of %s already exist on another remote ref: published history is never rewritten", inRange-unpublished, label)
 	}
 	commits, err := gitx.LocalCommits(root, upstream)
 	if err != nil {
 		return refuse("%v", err)
 	}
-	rep := &reauthorReport{KB: name, Branch: branch, Upstream: upstream, Behind: behind, Commits: []reauthorCommit{}}
+	rep := &reauthorReport{KB: name, Branch: branch, Upstream: upstream, NoUpstream: noUpstream, Behind: behind, Commits: []reauthorCommit{}}
 	if idName != "" {
 		rep.Identity = idName + " <" + idEmail + ">"
 	}
@@ -361,7 +375,11 @@ func printReauthorReport(w io.Writer, rep *reauthorReport, asJSON bool) {
 	if ident == "" {
 		ident = "(none)"
 	}
-	fmt.Fprintf(w, "%s: %s ahead of %s, identity %s\n", rep.KB, plural(len(rep.Commits), "commit"), rep.Upstream, ident)
+	if rep.NoUpstream {
+		fmt.Fprintf(w, "%s: no upstream yet (origin/%s does not exist, the branch was never pushed): %s to re-author from the root and push as a first push, identity %s\n", rep.KB, rep.Branch, plural(len(rep.Commits), "commit"), ident)
+	} else {
+		fmt.Fprintf(w, "%s: %s ahead of %s, identity %s\n", rep.KB, plural(len(rep.Commits), "commit"), rep.Upstream, ident)
+	}
 	for _, c := range rep.Commits {
 		mark := " "
 		if c.Rewrite {

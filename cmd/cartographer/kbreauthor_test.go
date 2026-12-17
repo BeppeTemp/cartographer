@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -176,11 +177,13 @@ func TestKBReauthorRefusals(t *testing.T) {
 		commitInKB(t, e.root, "a.md", "tok-1", "cartographer@host.example.test")
 		refused(t, e, "git.identities.default")
 	})
-	t.Run("no upstream", func(t *testing.T) {
+	// A branch never pushed whose commits exist on another remote ref is
+	// published history, not a first push (#2863).
+	t.Run("never pushed but on another remote ref", func(t *testing.T) {
 		e := newReauthorEnv(t, true)
 		reauthorGit(t, e.root, "checkout", "-q", "-b", "other")
 		commitInKB(t, e.root, "a.md", "tok-1", "cartographer@host.example.test")
-		refused(t, e, "never pushed")
+		refused(t, e, "published history")
 	})
 	t.Run("detached", func(t *testing.T) {
 		e := newReauthorEnv(t, true)
@@ -444,3 +447,92 @@ func TestKBReauthorAppliedReportDescribesTheRun(t *testing.T) {
 		t.Errorf("report = %+v", rep)
 	}
 }
+
+// newNeverPushedEnv is a KB clone whose branch was never pushed: the remote is
+// an empty bare repository guarded by the membership rule, so the scaffold's
+// first push is what it refuses (#2863).
+func newNeverPushedEnv(t *testing.T) reauthorEnv {
+	t.Helper()
+	base := t.TempDir()
+	e := reauthorEnv{data: filepath.Join(base, "data"), config: filepath.Join(base, "config.yaml"), bare: filepath.Join(base, "remote.git")}
+	e.root = filepath.Join(e.data, "kb-a")
+	if _, err := kb.Init(e.root); err != nil {
+		t.Fatal(err)
+	}
+	reauthorGit(t, base, "init", "-q", "--bare", e.bare)
+	reauthorGit(t, e.root, "remote", "add", "origin", e.bare)
+	hook, err := os.ReadFile(filepath.Join("..", "..", "test", "forge", "pre-receive.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range map[string][]byte{
+		filepath.Join(e.bare, "hooks", "pre-receive"):        hook,
+		filepath.Join(e.bare, "hooks", "allowed-identities"): []byte("ada@example.test\n"),
+		e.config: []byte("http: \"127.0.0.1:0\"\ngit:\n  identities:\n    default: \"" + reauthorAda + "\"\n"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mode := os.FileMode(0o644)
+		if strings.HasSuffix(path, "pre-receive") {
+			mode = 0o755
+		}
+		if err := os.WriteFile(path, body, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e
+}
+
+// A branch never pushed: the preview lists every commit from the root and says
+// there is no upstream yet; --apply re-authors them all, keeps dates, messages
+// and trailers, and the push creates origin/<branch> (#2863).
+func TestKBReauthorNeverPushedBranch(t *testing.T) {
+	e := newNeverPushedEnv(t)
+	commitInKB(t, e.root, "a.md", "tok-1", "cartographer@host.example.test")
+	branch := reauthorGit(t, e.root, "branch", "--show-current")
+	total := reauthorGit(t, e.root, "rev-list", "--count", "HEAD")
+	datesBefore := reauthorGit(t, e.root, "log", "--reverse", "--format=%ad|%cd", "--date=raw")
+	msgsBefore := reauthorGit(t, e.root, "log", "--reverse", "--format=%B")
+	head := reauthorGit(t, e.root, "rev-parse", "HEAD")
+
+	out, errOut, code := e.run(t, false, false)
+	if code != 0 || !strings.Contains(out, "no upstream yet") || !strings.Contains(out, "would be re-authored") {
+		t.Fatalf("preview code=%d out=%q err=%q", code, out, errOut)
+	}
+	out, _, code = e.run(t, false, true)
+	var rep reauthorReport
+	if code != 0 || json.Unmarshal([]byte(out), &rep) != nil {
+		t.Fatalf("json code=%d out=%s", code, out)
+	}
+	if !rep.NoUpstream || rep.Upstream != "" || strings.TrimSpace(total) != itoa(len(rep.Commits)) || !rep.Commits[0].Rewrite {
+		t.Errorf("report = %+v, total %s", rep, total)
+	}
+	if reauthorGit(t, e.root, "rev-parse", "HEAD") != head {
+		t.Fatal("the preview moved HEAD")
+	}
+
+	if _, errOut, code = e.run(t, true, false); code != 0 {
+		t.Fatalf("apply code=%d stderr=%s", code, errOut)
+	}
+	if got := reauthorGit(t, e.bare, "rev-parse", "--verify", branch); got == "" {
+		t.Fatal("the branch was not created on the remote")
+	}
+	if !gitx.RemoteBranchExists(e.root, "origin", branch) {
+		t.Error("origin/" + branch + " does not exist after the push")
+	}
+	if got := reauthorGit(t, e.bare, "log", branch, "--format=%an <%ae> | %cn <%ce>"); strings.Contains(got, "T <") || strings.Count(got, reauthorAda+" | "+reauthorAda) != len(rep.Commits) {
+		t.Errorf("remote identities = %q", got)
+	}
+	if reauthorGit(t, e.bare, "log", "--reverse", "--format=%ad|%cd", "--date=raw", branch) != datesBefore {
+		t.Error("a date changed")
+	}
+	if reauthorGit(t, e.bare, "log", "--reverse", "--format=%B", branch) != msgsBefore {
+		t.Error("a message or trailer changed")
+	}
+	if out, _, code := e.run(t, true, false); code != 0 || !strings.Contains(out, "nothing to re-author") {
+		t.Errorf("second run: code=%d out=%s", code, out)
+	}
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }

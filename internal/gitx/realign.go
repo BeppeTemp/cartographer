@@ -48,8 +48,19 @@ func RealignCommitters(dir, upstream, serverName, serverEmail, defName, defEmail
 // Rewritten is one commit a history rewrite replaced: its id before and after.
 type Rewritten struct{ Old, New string }
 
+// rangeOf is the revision range of the commits above upstream; an empty
+// upstream means a branch that was never pushed, so every commit reachable from
+// head (the root included) is the range.
+func rangeOf(upstream, head string) string {
+	if upstream == "" {
+		return head
+	}
+	return upstream + ".." + head
+}
+
 // ReauthorCommits rewrites the local commits above upstream (upstream..HEAD,
-// never a published one) so that name <email> is both the author and the
+// never a published one; an empty upstream means a branch never pushed, whose
+// whole history from the root commit is the range) so that name <email> is both the author and the
 // committer of every one that is not already (D1063). Unlike RealignCommitters
 // it replaces a token-authored commit's author too: it is the operator's
 // explicit repair, not a sync step. It keeps messages (and so the
@@ -122,13 +133,13 @@ func rewriteLinear(dir, upstream, reflogMsg string, env []string,
 	if err != nil {
 		return nil, err
 	}
-	if out, err := runGit(dir, "rev-list", "--merges", upstream+".."+oldHead); err != nil {
+	if out, err := runGit(dir, "rev-list", "--merges", rangeOf(upstream, oldHead)); err != nil {
 		return nil, fmt.Errorf("git rev-list --merges: %w: %s", err, out)
 	} else if strings.TrimSpace(out) != "" {
 		return nil, ErrNotLinear
 	}
 	out, err := gitStdout(dir, "log", "--reverse", "--date=raw",
-		"--format=%H%x00%P%x00%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd", upstream+".."+oldHead)
+		"--format=%H%x00%P%x00%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd", rangeOf(upstream, oldHead))
 	if err != nil {
 		return nil, fmt.Errorf("git log %s..HEAD: %w", upstream, err)
 	}
@@ -141,7 +152,7 @@ func rewriteLinear(dir, upstream, reflogMsg string, env []string,
 			continue
 		}
 		sha, parent := f[0], f[1]
-		if parent == "" {
+		if parent == "" && upstream != "" {
 			// A root commit above upstream: nothing this rewrite may touch.
 			return nil, ErrNotLinear
 		}
@@ -170,7 +181,12 @@ func rewriteLinear(dir, upstream, reflogMsg string, env []string,
 		if err != nil {
 			return nil, fmt.Errorf("git rev-parse %s^{tree}: %w", sha, err)
 		}
-		cmd := procattr.Hide(exec.Command("git", "-C", dir, "commit-tree", strings.TrimSpace(tree), "-p", newParent, "-F", "-"))
+		// An empty parent is the root commit of a never-pushed branch (upstream "").
+		args := []string{"-C", dir, "commit-tree", strings.TrimSpace(tree)}
+		if newParent != "" {
+			args = append(args, "-p", newParent)
+		}
+		cmd := procattr.Hide(exec.Command("git", append(args, "-F", "-")...))
 		cmd.Env = gitEnv(append(append([]string{}, env...),
 			"GIT_AUTHOR_NAME="+an, "GIT_AUTHOR_EMAIL="+ae, "GIT_AUTHOR_DATE="+ad,
 			"GIT_COMMITTER_NAME="+cn, "GIT_COMMITTER_EMAIL="+ce, "GIT_COMMITTER_DATE="+cd))
@@ -195,10 +211,15 @@ func rewriteLinear(dir, upstream, reflogMsg string, env []string,
 
 // CheckLinear returns ErrNotLinear when upstream..HEAD holds a merge or a root
 // commit, nil otherwise: the check a rewrite makes before it starts, for a
-// caller that wants to refuse it up front.
+// caller that wants to refuse it up front. An empty upstream (a branch never
+// pushed) accepts the root commit and refuses only a merge.
 func CheckLinear(dir, upstream string) error {
-	for _, args := range [][]string{{"--merges"}, {"--max-parents=0"}} {
-		out, err := runGit(dir, append(append([]string{"rev-list"}, args...), upstream+"..HEAD")...)
+	checks := [][]string{{"--merges"}, {"--max-parents=0"}}
+	if upstream == "" {
+		checks = checks[:1]
+	}
+	for _, args := range checks {
+		out, err := runGit(dir, append(append([]string{"rev-list"}, args...), rangeOf(upstream, "HEAD"))...)
 		if err != nil {
 			return fmt.Errorf("git rev-list %s: %w: %s", args[0], err, out)
 		}
@@ -219,9 +240,10 @@ type LocalCommit struct {
 	Subject        string
 }
 
-// LocalCommits lists upstream..HEAD, oldest first.
+// LocalCommits lists upstream..HEAD, oldest first; an empty upstream lists the
+// whole history.
 func LocalCommits(dir, upstream string) ([]LocalCommit, error) {
-	out, err := gitStdout(dir, "log", "--reverse", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%s", upstream+"..HEAD")
+	out, err := gitStdout(dir, "log", "--reverse", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%s", rangeOf(upstream, "HEAD"))
 	if err != nil {
 		return nil, fmt.Errorf("git log %s..HEAD: %w", upstream, err)
 	}
@@ -238,7 +260,8 @@ func LocalCommits(dir, upstream string) ([]LocalCommit, error) {
 
 // UnpublishedCommitCount counts the commits in upstream..HEAD, and how many of
 // them are not reachable from any remote-tracking ref: the two are equal when
-// the range holds only commits that exist nowhere else.
+// the range holds only commits that exist nowhere else. An empty upstream
+// counts the whole history.
 func UnpublishedCommitCount(dir, upstream string) (inRange, unpublished int, err error) {
 	count := func(args ...string) (int, error) {
 		out, err := gitStdout(dir, append([]string{"rev-list", "--count"}, args...)...)
@@ -247,10 +270,10 @@ func UnpublishedCommitCount(dir, upstream string) (inRange, unpublished int, err
 		}
 		return strconv.Atoi(strings.TrimSpace(out))
 	}
-	if inRange, err = count(upstream + "..HEAD"); err != nil {
+	if inRange, err = count(rangeOf(upstream, "HEAD")); err != nil {
 		return 0, 0, err
 	}
-	if unpublished, err = count(upstream+"..HEAD", "--not", "--remotes"); err != nil {
+	if unpublished, err = count(rangeOf(upstream, "HEAD"), "--not", "--remotes"); err != nil {
 		return 0, 0, err
 	}
 	return inRange, unpublished, nil
