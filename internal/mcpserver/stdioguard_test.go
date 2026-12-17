@@ -73,6 +73,33 @@ func TestGuardStdioPassesValidLinesUnchanged(t *testing.T) {
 	}
 }
 
+// #2820: an id with no method, result or error is answered -32600 with its id;
+// a response message is forwarded.
+func TestGuardStdioIDWithoutMethodIsInvalidRequest(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	pr, _, done := guardStdioDrain(strings.NewReader(`{"jsonrpc":"2.0","id":5}`+"\n"+`{"jsonrpc":"2.0","id":6,"result":null}`+"\n"), &out, 0)
+	got, _ := io.ReadAll(pr)
+	<-done
+	if !strings.Contains(out.String(), `"id":5`) || !strings.Contains(out.String(), `"code":-32600`) {
+		t.Fatalf("want -32600 with id 5, got %q", out.String())
+	}
+	if strings.Contains(string(got), `"id":5`) || !strings.Contains(string(got), `"id":6`) {
+		t.Fatalf("forwarded %q", got)
+	}
+}
+
+// #2820: valid JSON with no id and no method is -32600 on stdio, as on HTTP.
+func TestGuardStdioNoIDNoMethodIsInvalidRequest(t *testing.T) {
+	t.Parallel()
+	if code, _ := classifyStdioLine([]byte(`{"jsonrpc":"2.0"}`)); code != ErrCodeInvalidRequest {
+		t.Fatalf("code %d, want %d", code, ErrCodeInvalidRequest)
+	}
+	if code, _ := classifyStdioLine([]byte(`{bad`)); code != ErrCodeParseError {
+		t.Fatalf("unparsable: code %d, want %d", code, ErrCodeParseError)
+	}
+}
+
 func TestGuardStdioErrorLineThenNormalResponseBothArrive(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer

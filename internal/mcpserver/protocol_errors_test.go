@@ -23,6 +23,9 @@ func TestMCPProtocolErrorsAreJSONRPC(t *testing.T) {
 		{"wrong version", `{"jsonrpc":"1.0","id":1,"method":"tools/list"}`, ErrCodeInvalidRequest, "null"},
 		{"object id", `{"jsonrpc":"2.0","id":{"a":1},"method":"tools/list"}`, ErrCodeInvalidRequest, "null"},
 		{"not an object", `"x"`, ErrCodeInvalidRequest, "null"},
+		{"no id, no method", `{"jsonrpc":"2.0"}`, ErrCodeInvalidRequest, "null"},
+		{"id without method", `{"jsonrpc":"2.0","id":5}`, ErrCodeInvalidRequest, "5"},
+		{"string id without method", `{"jsonrpc":"2.0","id":"a"}`, ErrCodeInvalidRequest, `"a"`},
 		{"unknown method", `{"jsonrpc":"2.0","id":7,"method":"nope/x"}`, ErrCodeMethodNotFound, "7"},
 	} {
 		rr := postMCP(t, h, tc.body, nil)
@@ -74,5 +77,21 @@ func TestMCPUnknownToolArgumentIsInvalidParams(t *testing.T) {
 	ok := postMCP(t, h, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"work_list","arguments":{"limit":1}}}`, nil)
 	if strings.Contains(ok.Body.String(), `"error":{`) {
 		t.Errorf("a declared argument was refused: %.200s", ok.Body.String())
+	}
+}
+
+// #2820: a response message (result or error, even null) stays accepted; only
+// an id with no method, result or error is invalid.
+func TestMCPResponseMessagesStayAccepted(t *testing.T) {
+	t.Parallel()
+	h := openHandler(newEraServer(t))
+	for _, body := range []string{
+		`{"jsonrpc":"2.0","id":5,"result":{}}`,
+		`{"jsonrpc":"2.0","id":5,"result":null}`,
+		`{"jsonrpc":"2.0","id":5,"error":{"code":-32000,"message":"x"}}`,
+	} {
+		if rr := postMCP(t, h, body, nil); rr.Code != http.StatusAccepted {
+			t.Errorf("%s: status %d, want 202", body, rr.Code)
+		}
 	}
 }
