@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -52,6 +53,26 @@ func checkUnknownKeys(dir string) []doctorFinding {
 		}
 	}
 	return out
+}
+
+// checkServerConfigReadable says once that the server config exists but cannot
+// be read, so the checks that read it (unknown keys, token secrets, admin token
+// exposure) were skipped, not passed. An absent file or no installed service is
+// silent: there is nothing to skip. The OS error text is not printed (it can
+// carry the path twice and nothing else useful).
+func checkServerConfigReadable() []doctorFinding {
+	path := serverConfigPathFn()
+	if path == "" {
+		return nil
+	}
+	if _, err := os.ReadFile(path); err == nil || errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return []doctorFinding{{
+		Check: "server-config", Severity: doctorInfo, Path: path,
+		Message: fmt.Sprintf("server config %s cannot be read: its checks (unknown keys, client token secrets, admin token exposure) were skipped", escapeControl(path)),
+		Fix:     "make the file readable by this user, or run doctor as the user the service runs as",
+	}}
 }
 
 // checkClientTokenSecrets warns of the kind: client tokens of the installed

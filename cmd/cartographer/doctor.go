@@ -261,6 +261,7 @@ func runDoctor(dir, only string) doctorReport {
 		findings = append(findings, checkWSL()...)
 		findings = append(findings, checkPathBinaries()...)
 		findings = append(findings, checkUnknownKeys(dir)...)
+		findings = append(findings, checkServerConfigReadable()...)
 		findings = append(findings, checkAdminTokenExposure()...)
 		findings = append(findings, checkClientTokenSecrets()...)
 		findings = append(findings, checkTriggerCoverage(dir, providers)...)

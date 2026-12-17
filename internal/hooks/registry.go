@@ -84,6 +84,20 @@ func NewRegistry(hs []Hook, o Options) (*Registry, error) {
 	return r, nil
 }
 
+// credentialRule says in one line what a failed credential file class breaks,
+// the rule and never the content; the wording parallels the token_file one.
+func credentialRule(class string) string {
+	switch class {
+	case FileUnreadable:
+		return "the file cannot be opened or read"
+	case FileNotRegular:
+		return "the path must be a regular file (or a link to one)"
+	case FileTooLong:
+		return fmt.Sprintf("the file must be at most %d bytes", CredentialMaxBytes)
+	}
+	return class
+}
+
 // CredentialMaxBytes is the size cap of a hook credential file.
 const CredentialMaxBytes = 4096
 
@@ -117,7 +131,7 @@ func (r *Registry) ReloadCredentials() error {
 			if class == "empty" {
 				failed = append(failed, fmt.Sprintf("hook %q: credential file %q is empty", e.Name, e.Credential))
 			} else {
-				failed = append(failed, fmt.Sprintf("hook %q: credential file %q is not readable: %s", e.Name, e.Credential, class))
+				failed = append(failed, fmt.Sprintf("hook %q: credential file %q: %s (%s)", e.Name, e.Credential, class, credentialRule(class)))
 			}
 			continue
 		}
