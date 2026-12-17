@@ -152,6 +152,14 @@ func authorizeTransferTarget(ctx context.Context, src, dst *kb.KB, dstName strin
 		if okf.ValidateID(m.TargetID) != nil || okf.ValidateID(m.SourceID) != nil {
 			return deny(denyBadArguments)
 		}
+		for _, side := range []struct {
+			k  *kb.KB
+			id string
+		}{{src, m.SourceID}, {dst, m.TargetID}} {
+			if _, bad := reservedIDRefusal(side.k, "concept_transfer", side.id); bad {
+				return deny(denyBadArguments)
+			}
+		}
 		// Every satellite of an expanded concept lands in dst too, with its own type.
 		for _, pair := range movePairs(src, m.SourceID, m.TargetID) {
 			// The frontmatter of the concept and of every satellite travels
@@ -419,6 +427,14 @@ func planTransfer(view *callerView, src, dst *kb.KB, p transferParams) (*transfe
 			return nil, errRes(errorResult("duplicate target_id in batch: " + m.TargetID))
 		}
 		seenTo[m.TargetID] = true
+		for _, side := range []struct {
+			k  *kb.KB
+			id string
+		}{{src, m.SourceID}, {dst, m.TargetID}} {
+			if res, bad := reservedIDRefusal(side.k, "concept_transfer", side.id); bad {
+				return nil, errRes(res)
+			}
+		}
 		if _, err := okf.PathToID(m.TargetID + ".md"); err != nil {
 			return nil, errRes(errorResult("invalid target_id: " + m.TargetID))
 		}

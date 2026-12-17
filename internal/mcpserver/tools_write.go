@@ -76,6 +76,9 @@ func toolConceptWrite(k *kb.KB, sim *similarFinder, facts *factFinder) Tool {
 			if params.Frontmatter == nil {
 				return errorResult("'frontmatter' is required"), nil
 			}
+			if res, bad := reservedIDRefusal(k, "concept_write", params.ID); bad {
+				return res, nil
+			}
 			if err := rejectToolParamKeys(params.Frontmatter, false); err != nil {
 				return errorResult("concept_write: " + relPathErr(err, k.Root)), nil
 			}
@@ -192,6 +195,9 @@ func toolConceptNew(k *kb.KB, sim *similarFinder, facts *factFinder) Tool {
 			}
 			if params.Template == "" {
 				return errorResult("'template' is required"), nil
+			}
+			if res, bad := reservedIDRefusal(k, "concept_new", params.ID); bad {
+				return res, nil
 			}
 			if params.ID == "" {
 				return errorResult("'id' is required"), nil
@@ -703,6 +709,9 @@ func toolConceptPatch(k *kb.KB, facts *factFinder) Tool {
 				return errorResult("'old_string' is required"), nil
 			}
 
+			if res, bad := reservedIDRefusal(k, "concept_patch", params.ID); bad {
+				return res, nil
+			}
 			data, err := k.ReadConcept(okf.ConceptID(params.ID))
 			if err != nil {
 				if errors.Is(err, okf.ErrNotFound) {
@@ -1705,6 +1714,9 @@ func toolConceptExpand(k *kb.KB) Tool {
 				return errorResult("'id' is required"), nil
 			}
 
+			if res, bad := reservedIDRefusal(k, "concept_expand", params.ID); bad {
+				return res, nil
+			}
 			if err := k.ExpandConcept(okf.ConceptID(params.ID)); err != nil {
 				return errorResult(fmt.Sprintf("concept_expand %q: %v", params.ID, relPathErr(err, k.Root))), nil
 			}
@@ -1865,6 +1877,12 @@ func toolSupersede(k *kb.KB) Tool {
 			}
 			if params.TargetID == params.SourceID {
 				return errorResult("supersede: a concept cannot supersede itself"), nil
+			}
+			if res, bad := reservedIDRefusal(k, "supersede", params.SourceID); bad {
+				return res, nil
+			}
+			if res, bad := reservedIDRefusal(k, "supersede", params.TargetID); bad {
+				return res, nil
 			}
 			// One text for a missing and a hidden successor: no existence
 			// oracle (D243).
@@ -2084,6 +2102,11 @@ func applyConceptMoves(k *kb.KB, moves []conceptMoveEntry, rewriteLinks bool, op
 		seenTargets[m.TargetID] = true
 		if _, err := okf.PathToID(m.TargetID + ".md"); err != nil {
 			return nil, errRes(errorResult("invalid target_id: " + m.TargetID))
+		}
+		for _, rid := range []string{m.SourceID, m.TargetID} {
+			if res, bad := reservedIDRefusal(k, "concept_move", rid); bad {
+				return nil, errRes(res)
+			}
 		}
 
 		// Both ends are resolved by the KB, never joined onto
@@ -2447,6 +2470,9 @@ func toolConceptMerge(k *kb.KB) Tool {
 			if err := json.Unmarshal(args, &params); err != nil {
 				return errorResult("invalid params: " + err.Error()), nil
 			}
+			if res, bad := reservedIDRefusal(k, "concept_merge", params.SatelliteID); bad {
+				return res, nil
+			}
 			parts := strings.Split(params.SatelliteID, "/")
 			if len(parts) != 3 {
 				return errorResult(fmt.Sprintf("concept_merge %q: not a satellite — expected 3 segments (map/concept/child)", params.SatelliteID)), nil
@@ -2549,6 +2575,9 @@ func toolConceptCollapse(k *kb.KB) Tool {
 				return errorResult("invalid params: " + err.Error()), nil
 			}
 			id := okf.ConceptID(params.ID)
+			if res, bad := reservedIDRefusal(k, "concept_collapse", params.ID); bad {
+				return res, nil
+			}
 			if len(strings.Split(params.ID, "/")) != 2 {
 				return errorResult(fmt.Sprintf("concept_collapse %q: expected exactly 2 segments (map/concept)", params.ID)), nil
 			}
@@ -3535,6 +3564,9 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 		if op.ID == "" {
 			return nil, refusal(fmt.Sprintf("%s: 'id' is required", label))
 		}
+		if res, bad := reservedIDRefusal(k, "concept_batch", op.ID); bad {
+			return nil, refusal(fmt.Sprintf("%s: %s", label, res.Content[0].Text))
+		}
 		if id, err := okf.PathToID(op.ID + ".md"); err != nil || string(id) != op.ID {
 			return nil, refusal(fmt.Sprintf("%s (%s): invalid ConceptID (use kebab-case path segments)", label, op.ID))
 		}
@@ -4150,6 +4182,9 @@ func toolConceptDelete(k *kb.KB) Tool {
 				return errorResult("'id' is required"), nil
 			}
 
+			if res, bad := reservedIDRefusal(k, "concept_delete", params.ID); bad {
+				return res, nil
+			}
 			if params.IfMatch != "" {
 				data, err := k.ReadConcept(okf.ConceptID(params.ID))
 				if err != nil {

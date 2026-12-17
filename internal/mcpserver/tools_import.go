@@ -125,6 +125,9 @@ func importBegin(st *importStore, owner importOwner) (ToolResult, error) {
 
 // importLiveHash is the content hash of the live page, or "absent".
 func importLiveHash(k *kb.KB, id string) string {
+	if _, bad := reservedIDRefusal(k, "", id); bad {
+		return "absent" // a reserved file is no page: its hash is not told
+	}
 	c, err := k.ReadConcept(okf.ConceptID(id))
 	if err != nil {
 		return "absent"

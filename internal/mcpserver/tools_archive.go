@@ -52,6 +52,9 @@ func toolConceptArchive(k *kb.KB) Tool {
 			if params.ID == "" {
 				return errorResult("'id' is required"), nil
 			}
+			if res, bad := reservedIDRefusal(k, "concept_archive", params.ID); bad {
+				return res, nil
+			}
 			if params.IfMatch == "" {
 				return errorResult(ifMatchRequiredMsg), nil
 			}
