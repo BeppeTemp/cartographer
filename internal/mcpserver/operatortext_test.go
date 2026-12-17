@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/config"
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/kb"
@@ -18,7 +20,7 @@ import (
 // labels of run in cmd/cartographer/main.go, kept as a literal list: a new
 // command is added here), or one of the bare forms the messages used to carry.
 // Capital-C "Cartographer" in prose and the hyphenated skill names do not match.
-var cliCommandRE = regexp.MustCompile("cartographer (serve|setup|kb|version|update|hook|help|agents|connect|disconnect|reconnect|status|sync|approve|service|upgrade-repair|import|resolve|paths|audit|doctor|reindex|config|client|workspace|mcp)\\b" +
+var cliCommandRE = regexp.MustCompile("cartographer (serve|setup|kb|version|update|hook|help|agents|connect|disconnect|reconnect|status|sync|approve|service|upgrade-repair|import|resolve|paths|audit|doctor|reindex|config|client|workspace|mcp|run)\\b" +
 	"|kb reauthor|kb repair|workspace bind|workspace resolve|client bind|service restart")
 
 func assertNoCLICommand(t *testing.T, what, text string) {
@@ -91,6 +93,18 @@ func TestGenericConnectionIsNeverToldToRunACLICommand(t *testing.T) {
 	}
 	if !strings.Contains(rig.everyText(t, generic)["kb_status"], "re-synchronizes") {
 		t.Error("the generic connection hint is missing")
+	}
+
+	// A KB that declares secrets (#2825): the guide's authority line, for the
+	// generic connection, names no command; the provisioned twin names the run.
+	sh := secretListHarness(t)
+	if g := guideFor(t, sh, resolverAdmin); !strings.Contains(g, "This KB has secrets") {
+		t.Fatalf("the harness KB declares no secrets line:\n%s", g)
+	} else {
+		assertNoCLICommand(t, "secrets guide line", g)
+	}
+	if g := guideForCtx(t, sh, withProvisioned(auth.ContextWithPrincipal(context.Background(), resolverAdmin))); !strings.Contains(g, "cartographer run") {
+		t.Errorf("a provisioned guide lost the cartographer run line:\n%s", g)
 	}
 
 	// Static texts: conflicts_list and the write's conflict error.

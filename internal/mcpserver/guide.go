@@ -187,7 +187,7 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 	if !readOnly && !writesAnyKB(ctx, names) {
 		readOnly = true
 	}
-	return contract.RenderGuide(kbs, contract.GuideOptions{Routed: routed, ReadOnly: readOnly, CrossLinks: len(names) >= 2, More: more, Relations: anyDeclaresRelations(ctx, served, under), Reach: reached, Procedures: procedureLines(s.guideBundle), Feedback: string(s.feedbackDestination().Mode())})
+	return contract.RenderGuide(kbs, contract.GuideOptions{Routed: routed, ReadOnly: readOnly, CrossLinks: len(names) >= 2, More: more, Relations: anyDeclaresRelations(ctx, served, under), Reach: reached, Operator: addressesOperator(ctx), Procedures: procedureLines(s.guideBundle), Feedback: string(s.feedbackDestination().Mode())})
 }
 
 // entryInstructions is what a provisioned connection receives first
