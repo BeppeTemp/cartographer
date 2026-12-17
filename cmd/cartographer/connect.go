@@ -1164,6 +1164,17 @@ type connectResult struct {
 	Skipped map[string][]string
 }
 
+// anyMachineWide reports whether at least one provider projects its KBs
+// machine-wide (not workspace-scoped).
+func anyMachineWide(cfg *clientconfig.Config, providers []string) bool {
+	for _, p := range providers {
+		if cfg.WorkspaceScope(p) != clientconfig.ScopeWorkspace {
+			return true
+		}
+	}
+	return false
+}
+
 func (o connectOptions) out() io.Writer {
 	if o.Out == nil {
 		return os.Stdout
@@ -1400,9 +1411,11 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 				warnNoWorkspaceDestination(os.Stderr, provider)
 			}
 		}
-	} else if len(selected) > 0 && len(kbs) > 1 && !opts.DryRun {
+	} else if len(selected) > 0 && len(kbs) > 1 && !opts.DryRun && anyMachineWide(existing, opts.Providers) {
 		// Name the alternative once, where the operator is deciding. Silence
 		// here is how a machine-wide catalogue becomes the default nobody chose.
+		// A provider already in workspace scope projects into its workspaces
+		// only, so the note would be false for it (#2858).
 		fmt.Fprintln(opts.out(), "note: these KBs will be readable from every directory on this machine.")
 		fmt.Fprintln(opts.out(), "      pass --workspace <repo> to confine them to one repository instead (docs/sync.md §Workspace scope).")
 	}
