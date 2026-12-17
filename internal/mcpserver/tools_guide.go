@@ -110,8 +110,10 @@ func renderKBGuide(ctx requestContext, k *kb.KB, bundle fs.FS, feedbackMode feed
 			sb.WriteString("This is the text already sent in the `initialize` instructions.\n\n")
 		}
 		sb.WriteString(contract.RenderGuide([]contract.GuideKB{g}, contract.GuideOptions{
-			Routed:     len(routedSetFrom(ctx)) >= 2,
-			ReadOnly:   !writesAnyKB(ctx, []string{name}),
+			Routed: len(routedSetFrom(ctx)) >= 2,
+			// #2836: a KB this request reaches read-only (readonly=, reach=)
+			// is guided as read-only, whatever the token may write.
+			ReadOnly:   !writesAnyKB(ctx, []string{name}) || containsString(routedReadOnly(ctx), name),
 			CrossLinks: readableServed(ctx) >= 2,
 			Relations:  anyDeclaresRelations(ctx, readableServedKBs(ctx, k), map[*kb.KB][]string{k: g.Under}),
 			Procedures: procedureLines(bundle),

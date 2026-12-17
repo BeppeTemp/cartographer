@@ -204,11 +204,12 @@ func (m *MultiKBServer) buildRouted(set []string, mode routedMode) *Server {
 			// names never live on the cached view). A tokenReadOnly view leaves
 			// the refusal to the target KB (read_only_token).
 			if routed.toolWrites(tool) {
+				target, hit := writesReadOnlyKB(ctx, set, args)
 				if mode == routedKBsReadOnly {
-					return deny(denyReadOnlyKB)
+					return deny(denyReadOnlyKB, readOnlyKBHint(ctx, target))
 				}
-				if mode == routedNormal && writesReadOnlyKB(ctx, set, args) {
-					return deny(denyReadOnlyKB)
+				if mode == routedNormal && hit {
+					return deny(denyReadOnlyKB, readOnlyKBHint(ctx, target))
 				}
 			}
 			return nil
@@ -290,14 +291,14 @@ func routedReach(ctx context.Context) []string {
 // routedHandler infers it, renamed names resolved) or its `target_kb`
 // (concept_transfer, artifact_move). Arguments that do not decode are not this
 // check's business: they fall through to the existing path.
-func writesReadOnlyKB(ctx context.Context, set []string, args json.RawMessage) bool {
+func writesReadOnlyKB(ctx context.Context, set []string, args json.RawMessage) (string, bool) {
 	ro := routedReadOnly(ctx)
 	if len(ro) == 0 {
-		return false
+		return "", false
 	}
 	var raw map[string]json.RawMessage
 	if json.Unmarshal(args, &raw) != nil {
-		return false
+		return "", false
 	}
 	name := func(key string) string {
 		var v string
@@ -312,12 +313,31 @@ func writesReadOnlyKB(ctx context.Context, set []string, args json.RawMessage) b
 	}
 	if kbName := name(routedKBArgument); kbName != "" {
 		if containsString(ro, kbName) {
-			return true
+			return kbName, true
 		}
 	} else if len(set) == 1 && containsString(ro, set[0]) {
-		return true
+		return set[0], true
 	}
-	return containsString(ro, name("target_kb"))
+	if t := name("target_kb"); containsString(ro, t) {
+		return t, true
+	}
+	return "", false
+}
+
+// readOnlyKBHint is the reason of a read_only_kb refusal of KB name (#2836):
+// the cause the request itself knows. A request that carried reach= says which
+// of its read-only KBs the folder only reaches (subtree, trade, transversal)
+// and which the client set read (access: read); without reach= the cause is not
+// known and the generic text stays. It names no KB: the caller named this one.
+func readOnlyKBHint(ctx context.Context, name string) string {
+	reach := routedReach(ctx)
+	if name == "" || len(reach) == 0 {
+		return denyHints[denyReadOnlyKB]
+	}
+	if containsString(reach, name) {
+		return "this KB is read-only on this connection: the folder reaches it only through the subtree of a bound KB, a trade relation or as a transversal KB, and is not bound to it (D2410); the other KBs of the connection stay writable"
+	}
+	return "this KB is read-only on this connection: its access is read on the client (knowledge_bases access: read); the other KBs of the connection stay writable"
 }
 
 // provisionedKey marks a request whose client declared itself provisioned
