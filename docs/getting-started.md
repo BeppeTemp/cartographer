@@ -230,7 +230,8 @@ Upgrades of a native local install repair themselves: `install.sh update` and
 re-synchronize the configured providers in place; `brew upgrade` runs no
 Cartographer code, so there the next `cartographer sync` — the session-start
 hook, the scheduled task, or a manual run — replaces a service still running the
-previous binary. On Windows the update lands even while the service is running
+previous build of this same binary (a service running another binary is left alone, and sync names
+`cartographer upgrade-repair`). On Windows the update lands even while the service is running
 from the file it replaces (see [Windows](#windows) above).
 
 You hear about a new release from your agent: at session start it is told once,

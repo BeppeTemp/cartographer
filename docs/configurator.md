@@ -875,7 +875,7 @@ workspace bindings and scope stay in `.cartographer.yaml` through both halves (t
 does not drop them), so the rebuild never asks for `--kb`. A provider on the default binding while several KBs are
 known gets the `all` marker, so it keeps following the server: a KB mounted later reaches it. Whether the rebuild
 can proceed is checked with a dry-run connect **before** anything is disconnected: if it cannot, the command exits 2
-with `the rebuild cannot proceed, nothing was disconnected` and every provider stays connected. A server that does not answer is such a case for `reconnect` (a first `connect` still defers its skill sync): nothing is pruned, and the message says to run `reconnect` again once the server is up.
+with `the rebuild cannot proceed, nothing was disconnected` and every provider stays connected. The check also refuses when a configured KB is no longer advertised by the server, and it runs under `--dry-run` too, so a dry run refuses where the real command does. A server that does not answer is such a case for `reconnect` (a first `connect` still defers its skill sync): nothing is pruned, and the message says to run `reconnect` again once the server is up.
 
 **It is never automatic.** No upgrade path invokes it: the reasoning is D121's ("automatic repair
 never invents an approval, never broadens trust"), and removing and rewriting provider configuration
@@ -1089,7 +1089,7 @@ and an MCP descriptor still needs the local approval an unattended job cannot gi
 session hook, or one limited to some sessions (D325); `setup` lists it in its plan. `uninstall` is
 the explicit opt-out, remembered as `sync_timer_opt_out` in the machine file (so `connect` does
 not reinstall it, and `doctor`'s `trigger` check is info rather than a warning); `install` clears
-it. `disconnect` removes the timer when no remaining client needs it, without an opt-out. `status`
+it. `connect --dry-run` and `reconnect --dry-run` take the same decision as the real run (opt-out, unreadable config, timer present) and print `[dry-run] would install the sync timer` only when it would install. `disconnect` removes the timer when no remaining client needs it, without an opt-out. `status`
 only names the command.
 
 On Windows the trigger is a repetition at the configured interval with *start-when-available*
@@ -1972,7 +1972,7 @@ additive.
 brings the file up to date, under the client-state lock: a removed key is dropped, a value that switched
 a feature off is reset to the default, the comments above are written, every other value, comment and key
 order stays, and the original is kept beside it as `.cartographer.yaml.bak-<version>` (a numeric suffix
-when one of that name exists). `sync` prints what it changed; a second run changes nothing and writes no
+when one of that name exists; `service install` realigns the file first too, so it leaves the same copy of an older file). `sync` prints what it changed; a second run changes nothing and writes no
 backup, and `sync --dry-run` writes nothing. The registry of removed keys is `Retired` in
 `internal/clientconfig/realign.go`, next to the schema. A removed key met later, edited back in by hand,
 is ignored with a warning that names its replacement; it is never an error.
