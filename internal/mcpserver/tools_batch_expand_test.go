@@ -122,8 +122,8 @@ func TestConceptBatch_ExpandExisting(t *testing.T) {
 
 	// Expanding it again, and an absent id, are refused.
 	res = batchFixtureCall(t, s, 5, []map[string]any{{"op": "expand", "id": "batch/flat"}})
-	if !res.IsError || !strings.Contains(res.Content[0].Text, "already_expanded") {
-		t.Errorf("second expand: %+v", res.Content)
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "operation 1 of 1 (batch/flat): already_expanded") {
+		t.Errorf("second expand (one label, 1-based): %+v", res.Content)
 	}
 	res = batchFixtureCall(t, s, 6, []map[string]any{{"op": "expand", "id": "batch/ghost"}})
 	if !res.IsError || !strings.Contains(res.Content[0].Text, "not found") {
@@ -274,5 +274,42 @@ func TestPolicyConceptBatch_ExpandClosedUnderDraftsOnly(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), denyDraftsOnly) {
 			t.Errorf("%s: want drafts_only, got %v", name, err)
 		}
+	}
+}
+
+// A kb-level refusal names the operation as the caller numbered it, not by the
+// kb operation list a folded create-and-expand shortens (#2814).
+func TestConceptBatch_KBRefusalKeepsTheCallersLabel(t *testing.T) {
+	t.Parallel()
+	k, _ := setupGitKB(t)
+	s := New("test")
+	RegisterKBTools(s, k, Deps{})
+	note := map[string]any{"type": "Note", "title": "Flat"}
+	if r := batchFixtureCall(t, s, 2, []map[string]any{{"op": "write", "id": "batch/flat", "frontmatter": note, "body": "# Flat\n\nbody\n"}}); r.IsError {
+		t.Fatal(r.Content[0].Text)
+	}
+	if r := batchFixtureCall(t, s, 3, []map[string]any{{"op": "expand", "id": "batch/flat"}}); r.IsError {
+		t.Fatal(r.Content[0].Text)
+	}
+	res := batchFixtureCall(t, s, 4, []map[string]any{
+		{"op": "write", "id": "batch/fresh", "frontmatter": note, "body": "# Fresh\n\nbody\n"},
+		{"op": "expand", "id": "batch/fresh"},
+		{"op": "expand", "id": "batch/flat"},
+	})
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "operation 3 of 3 (batch/flat): already_expanded") {
+		t.Errorf("got %+v", res.Content)
+	}
+}
+
+func TestRelabelBatchError_UsesTheStagedImportLabel(t *testing.T) {
+	t.Parallel()
+	labels := []string{"chunk 1, operation 1 of 2 (a/x)", "chunk 2, operation 1 of 3 (a/y)"}
+	got := relabelBatchError("concept_batch: operation 2 of 2 (a/y): already_expanded: a/y is already expanded", labels)
+	want := "concept_batch: chunk 2, operation 1 of 3 (a/y): already_expanded: a/y is already expanded"
+	if got != want {
+		t.Errorf("got %q", got)
+	}
+	if msg := "operation 9 of 9 (z): x"; relabelBatchError(msg, labels) != msg {
+		t.Error("an index out of range must stay as it is")
 	}
 }

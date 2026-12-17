@@ -316,7 +316,7 @@ func toolConceptNew(k *kb.KB, sim *similarFinder, facts *factFinder) Tool {
 			body = renderTemplateText(body, scalars)
 			for _, key := range fm.Keys() {
 				if lint.IsToolParamField(key) {
-					return errorResult(fmt.Sprintf("concept_new: template %q: frontmatter key %q is a tool parameter, not a field — pass it as a top-level argument", params.Template, key)), nil
+					return errorResult(fmt.Sprintf("concept_new: template %q: tool_param_field: frontmatter key %q is a tool parameter, not a field — pass it as a top-level argument", params.Template, key)), nil
 				}
 			}
 			// Stamped after rendering, over any shape the template carries: the
@@ -3479,6 +3479,7 @@ func refusal(msg string) *batchRefusal { return &batchRefusal{msg: msg} }
 // preparedBatch is a batch that passed batchPreflight: what batchApply writes.
 type preparedBatch struct {
 	ops          []kb.BatchWriteOp
+	labels       []string // labels[i] words ops[i] as the caller numbered it (a folded expand shifts the kb index)
 	indexPending []pendingIndexEntry
 	droppedByID  map[string][]findingOut
 	prevByID     map[string]string // body before the batch: read before the write (D351)
@@ -3512,6 +3513,7 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 	folded := map[string]bool{}   // creating writes an expand operation folded into
 	expanded := map[string]bool{} // ids of the kb operations that expand
 	ops := make([]kb.BatchWriteOp, 0, len(raws))
+	var labels []string
 	seen := make(map[string]bool, len(raws))
 	totalBytes := 0
 	droppedByID := map[string][]findingOut{}
@@ -3695,6 +3697,7 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 				forced[op.ID] = true
 			}
 			ops = append(ops, kb.BatchWriteOp{ID: okf.ConceptID(op.ID), Delete: true})
+			labels = append(labels, label)
 			continue
 
 		case "expand":
@@ -3715,6 +3718,7 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 			}
 			expanded[op.ID] = true
 			ops = append(ops, kb.BatchWriteOp{ID: okf.ConceptID(op.ID), Expand: true, IfMatch: op.IfMatch})
+			labels = append(labels, label)
 			continue
 
 		case "":
@@ -3760,6 +3764,7 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 			creating[op.ID] = len(ops)
 		}
 		ops = append(ops, kb.BatchWriteOp{ID: okf.ConceptID(op.ID), FM: fm, Body: body, IfMatch: op.IfMatch})
+		labels = append(labels, label)
 	}
 
 	// A delete is blocked by a link from a page the batch does not
@@ -3810,7 +3815,7 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 		}
 	}
 
-	return &preparedBatch{ops: ops, indexPending: indexPending, droppedByID: droppedByID, prevByID: prevByID,
+	return &preparedBatch{ops: ops, labels: labels, indexPending: indexPending, droppedByID: droppedByID, prevByID: prevByID,
 		deleting: deleting, forced: forced, dangling: dangling, expanded: expanded, folded: folded}, nil
 }
 
@@ -3855,7 +3860,7 @@ func batchApply(ctx requestContext, k *kb.KB, facts *factFinder, prep *preparedB
 		return nil
 	})
 	if err != nil {
-		return nil, refusal(batchWriteError(ctx, k, ops, err))
+		return nil, refusal(relabelBatchError(batchWriteError(ctx, k, ops, err), prep.labels))
 	}
 
 	entries := make([]batchResultEntry, 0, len(results)+len(prep.folded))

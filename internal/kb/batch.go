@@ -165,7 +165,7 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 		if op.Expand {
 			plan, err := kb.prepareExpandOp(op)
 			if err != nil {
-				return nil, fmt.Errorf("batch op %d (%s): %w", i, op.ID, err)
+				return nil, fmt.Errorf("operation %d of %d (%s): %w", i+1, len(ops), op.ID, err)
 			}
 			plans[i] = plan
 			continue
@@ -173,7 +173,7 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 		if op.Delete {
 			abs, expandedDir, err := kb.prepareDeleteConcept(op.ID, ops, deleting)
 			if err != nil {
-				return nil, fmt.Errorf("batch op %d (%s): %w", i, op.ID, err)
+				return nil, fmt.Errorf("operation %d of %d (%s): %w", i+1, len(ops), op.ID, err)
 			}
 			deleteAbs[i] = abs
 			if expandedDir != "" {
@@ -183,7 +183,7 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 		}
 		plan, err := kb.prepareWriteConcept(op.ID, op.FM, op.Body, op.IfMatch, false)
 		if err != nil {
-			return nil, fmt.Errorf("batch op %d (%s): %w", i, op.ID, err)
+			return nil, fmt.Errorf("operation %d of %d (%s): %w", i+1, len(ops), op.ID, err)
 		}
 		if plan.newExpandedDir != "" {
 			if segs := strings.Split(string(op.ID), "/"); len(segs) > 2 && expanding[strings.Join(segs[:2], "/")] {
@@ -274,7 +274,7 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 	for i, plan := range plans {
 		if plan == nil {
 			if err := os.Remove(deleteAbs[i]); err != nil {
-				return nil, rollback(fmt.Errorf("batch op %d (%s): delete: %w", i, ops[i].ID, err))
+				return nil, rollback(fmt.Errorf("operation %d of %d (%s): delete: %w", i+1, len(ops), ops[i].ID, err))
 			}
 			results[i] = BatchWriteResult{ID: string(ops[i].ID)}
 			continue
@@ -284,17 +284,17 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 			// brand-new expanded directory (two siblings created together):
 			// commit only the concept file itself, mkdir is idempotent.
 			if err := os.MkdirAll(filepath.Dir(plan.absPath), 0o755); err != nil {
-				return nil, rollback(fmt.Errorf("batch op %d (%s): mkdir: %w", i, ops[i].ID, err))
+				return nil, rollback(fmt.Errorf("operation %d of %d (%s): mkdir: %w", i+1, len(ops), ops[i].ID, err))
 			}
 			if err := writeFileAtomicDeferred(plan.absPath, plan.content, &pend); err != nil {
-				return nil, rollback(fmt.Errorf("batch op %d (%s): %w", i, ops[i].ID, err))
+				return nil, rollback(fmt.Errorf("operation %d of %d (%s): %w", i+1, len(ops), ops[i].ID, err))
 			}
 			results[i] = BatchWriteResult{ID: string(ops[i].ID), ContentHash: okf.ContentHash(string(plan.content))}
 			continue
 		}
 		hash, err := kb.commitWriteConceptPlanDeferred(plan, &pend)
 		if err != nil {
-			return nil, rollback(fmt.Errorf("batch op %d (%s): %w", i, ops[i].ID, err))
+			return nil, rollback(fmt.Errorf("operation %d of %d (%s): %w", i+1, len(ops), ops[i].ID, err))
 		}
 		if plan.newExpandedDir != "" {
 			stubbed[plan.newExpandedDir] = true
@@ -303,10 +303,10 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 			// writeFileAtomic leaves the temp file's 0600: index.md takes the
 			// flat file's mode, as ExpandConcept does.
 			if err := os.Chmod(plan.absPath, plan.perm); err != nil {
-				return nil, rollback(fmt.Errorf("batch op %d (%s): chmod: %w", i, ops[i].ID, err))
+				return nil, rollback(fmt.Errorf("operation %d of %d (%s): chmod: %w", i+1, len(ops), ops[i].ID, err))
 			}
 			if err := os.Remove(plan.removeAbs); err != nil {
-				return nil, rollback(fmt.Errorf("batch op %d (%s): move: %w", i, ops[i].ID, err))
+				return nil, rollback(fmt.Errorf("operation %d of %d (%s): move: %w", i+1, len(ops), ops[i].ID, err))
 			}
 		}
 		results[i] = BatchWriteResult{ID: string(ops[i].ID), ContentHash: hash}
