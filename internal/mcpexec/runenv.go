@@ -136,8 +136,10 @@ func ResolveEnv(ctx context.Context, d Deps, kb, approvalName string, entries []
 		switch {
 		case !runEnvName.MatchString(e.Name):
 			return nil, errors.New("run_env: an entry has no portable variable name")
+		case tokenEnv != "" && sameEnvKey(e.Name, tokenEnv):
+			return nil, fmt.Errorf("run_env[%s]: this variable carries the Cartographer token, which the script never receives, so it cannot be set", e.Name)
 		case runForbiddenName(e.Name, tokenEnv):
-			return nil, fmt.Errorf("run_env[%s]: this variable loads code into the script or carries the token and cannot be set", e.Name)
+			return nil, fmt.Errorf("run_env[%s]: this variable loads code into the script before it runs and cannot be set", e.Name)
 		case seen[e.Name]:
 			return nil, fmt.Errorf("run_env names %s twice", e.Name)
 		}

@@ -43,7 +43,7 @@ func TestValidateSkillFile_RunEnv(t *testing.T) {
 		{"ENV template", []string{`  - "ENV=${HOME}/x"`}, "loads code"},
 		{"LD_PRELOAD", []string{`  - "LD_PRELOAD=/tmp/x.so"`}, "loads code"},
 		{"DYLD", []string{`  - "DYLD_INSERT_LIBRARIES=/tmp/x"`}, "loads code"},
-		{"token variable", []string{`  - "CARTOGRAPHER_TOKENS=${HOME}"`}, "loads code"},
+		{"token variable", []string{`  - "CARTOGRAPHER_TOKENS=${HOME}"`}, "carries the Cartographer token"},
 		{"over the cap", many, "the cap is"},
 	}
 	for _, c := range cases {

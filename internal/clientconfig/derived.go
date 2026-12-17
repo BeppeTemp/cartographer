@@ -142,6 +142,11 @@ type DerivedState struct {
 	// Subtree is keyed by seed KB: the names of the KBs it contains, as the
 	// server last reported them to sync. Names only; applied at read time.
 	Subtree map[string][]string `json:"subtree,omitempty"`
+
+	// SubtreePredatesNoted is set once sync has said the server predates
+	// --subtree, so the note is not repeated on every sync; cleared when the
+	// server answers the argument again.
+	SubtreePredatesNoted bool `json:"subtree_predates_noted,omitempty"`
 }
 
 // DerivedPath is where the derived bindings are stored.

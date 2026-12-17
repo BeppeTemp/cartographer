@@ -621,3 +621,26 @@ func TestCallRefusesAnUnknownProviderAndAMissingDir(t *testing.T) {
 		t.Errorf("%d requests for a refused command", cs.count())
 	}
 }
+
+func TestResponseResultInvalidParamsNotDoubledAndWideNamesTheOlderServer(t *testing.T) {
+	resp := []byte(`{"error":{"code":-32602,"message":"invalid params: unknown argument(s) wide for tool search"}}`)
+	_, err := responseResult(resp)
+	if err == nil || strings.Count(err.Error(), "invalid params") != 1 || !strings.Contains(err.Error(), "predates") || !strings.Contains(err.Error(), "upgrade it") {
+		t.Errorf("err = %v", err)
+	}
+	resp = []byte(`{"error":{"code":-32602,"message":"invalid params: unknown argument(s) foo for tool search"}}`)
+	if _, err = responseResult(resp); err == nil || strings.Contains(err.Error(), "predates") || strings.Count(err.Error(), "invalid params") != 1 {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestResponseResultWideDetectionIsSearchOnlyAndTakesSeveralArguments(t *testing.T) {
+	_, err := responseResult([]byte(`{"error":{"code":-32602,"message":"invalid params: unknown argument(s) foo, wide for tool search"}}`))
+	if err == nil || !strings.Contains(err.Error(), "predates") {
+		t.Errorf("foo, wide on search: %v", err)
+	}
+	_, err = responseResult([]byte(`{"error":{"code":-32602,"message":"invalid params: unknown argument(s) wide for tool concept_read"}}`))
+	if err == nil || strings.Contains(err.Error(), "predates") {
+		t.Errorf("wide on another tool: %v", err)
+	}
+}

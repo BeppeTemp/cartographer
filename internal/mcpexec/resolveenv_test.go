@@ -209,3 +209,14 @@ func TestResolveEnvNamesAnUnsetVariable(t *testing.T) {
 		t.Fatalf("unset variable: %v", err)
 	}
 }
+
+func TestResolveEnvTokenRefusalGivesTheTokenReason(t *testing.T) {
+	_, err := ResolveEnv(context.Background(), runEnvDeps(), "kb-a", "skill/tool", []EnvEntry{{Name: "CARTOGRAPHER_TOKENS", Value: "x"}})
+	if err == nil || !strings.Contains(err.Error(), "carries the Cartographer token") || strings.Contains(err.Error(), "loads code") {
+		t.Errorf("token refusal = %v", err)
+	}
+	_, err = ResolveEnv(context.Background(), runEnvDeps(), "kb-a", "skill/tool", []EnvEntry{{Name: "LD_PRELOAD", Value: "x"}})
+	if err == nil || !strings.Contains(err.Error(), "loads code") {
+		t.Errorf("loader refusal = %v", err)
+	}
+}
