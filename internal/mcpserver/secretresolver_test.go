@@ -187,3 +187,69 @@ func TestSecretResolver_SecretsNoneNeverReachesTheHook(t *testing.T) {
 		t.Fatalf("secrets: none = %q (hits %d)", resultText(res), h.hits.Load())
 	}
 }
+
+// A refused secret_resolve never writes the argument that was refused: not a
+// flag that is not a boolean, nor a concept_id that names no concept, in the
+// attempt or in the completion record. A resolved concept_id is recorded.
+func TestSecretResolveAuditNeverLogsRefusedArguments(t *testing.T) {
+	t.Parallel()
+	const sentinel = "sentinel-s3cr3t-value"
+	h := resolverServer(t, "")
+	writeSecretConcept(t, h.k.Root, "dossier", "type: Dossier\nsecret_refs:\n  - API=hook:acme/vault#prod/api\n")
+	for _, args := range []map[string]any{
+		{"concept_id": "dossier", "reveal": sentinel},
+		{"concept_id": sentinel},
+		{"concept_id": "notes/" + sentinel},
+		{"concept_id": sentinel, "reveal": sentinel},
+	} {
+		if res := h.call(resolverAdmin, "secret_resolve", args); !res.IsError {
+			t.Fatalf("%v was not refused", args)
+		}
+	}
+	b, err := os.ReadFile(h.audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), sentinel) {
+		t.Errorf("a refused argument reached the audit:\n%s", b)
+	}
+	if !strings.Contains(string(b), `"reveal":"invalid"`) {
+		t.Errorf("a reveal that is not a boolean is not marked:\n%s", b)
+	}
+	if res := h.call(resolverAdmin, "secret_resolve", map[string]any{"concept_id": "dossier"}); res.IsError {
+		t.Fatal(resultText(res))
+	}
+	b, _ = os.ReadFile(h.audit)
+	if !strings.Contains(string(b), `"concept_id":"dossier"`) {
+		t.Errorf("a resolved concept_id is not audited:\n%s", b)
+	}
+}
+
+// A refused or unknown service_id never reaches an audit record; a Service that
+// was read is recorded.
+func TestServiceGetAuditNeverLogsRefusedServiceID(t *testing.T) {
+	t.Parallel()
+	const sentinel = "sentinel-s3cr3t-value"
+	h := resolverServer(t, "")
+	writeSecretConcept(t, h.k.Root, "dossier", "type: Dossier\n")
+	writeSecretConcept(t, h.k.Root, "svc-vault", "type: Service\nsecret_refs:\n  - API=hook:acme/vault#prod/api\n")
+	for _, id := range []string{sentinel, "services/" + sentinel, "dossier"} {
+		if res := h.call(resolverAdmin, "service_get", map[string]any{"service_id": id}); !res.IsError {
+			t.Fatalf("%q was not refused", id)
+		}
+	}
+	b, err := os.ReadFile(h.audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), sentinel) || strings.Contains(string(b), `"service_id"`) {
+		t.Errorf("a refused service_id reached the audit:\n%s", b)
+	}
+	if res := h.call(resolverAdmin, "service_get", map[string]any{"service_id": "svc-vault"}); res.IsError {
+		t.Fatal(resultText(res))
+	}
+	b, _ = os.ReadFile(h.audit)
+	if !strings.Contains(string(b), `"service_id":"svc-vault"`) {
+		t.Errorf("a read Service is not audited:\n%s", b)
+	}
+}

@@ -80,12 +80,14 @@ var auditResourceFields = map[string][]string{
 	// service_get's "resolve_secrets" and "reveal" are recorded for the same
 	// reason as secret_resolve's "reveal": decrypting, and then printing, a
 	// credential is the event the trail exists for (D261).
-	"service_get": {"service_id", "resolve_secrets", "reveal"},
+	// service_id is attached to the result once it names a Service (withResultAudit).
+	"service_get": {"resolve_secrets", "reveal"},
 	// secret_resolve's "names" and secret_set's "key" are secret field
 	// names, not resource identifiers — deliberately excluded.
 	// "reveal" is recorded: the argument name is not secret, and the decision
 	// to print a credential is exactly what an audit trail is for (D158).
-	"secret_resolve": {"concept_id", "reveal"},
+	// concept_id is attached to the result once it names a concept (withResultAudit).
+	"secret_resolve": {"reveal"},
 	// secret_set's "path" is attached to the result once validated
 	// (withResultAudit), never read raw from the call (R178).
 	// secrets_init: the recipient is public but needs no logging, only force.
@@ -94,6 +96,15 @@ var auditResourceFields = map[string][]string{
 	"conflict_resolve":     {"contradiction_id"},
 	"git_conflict_resolve": {"concept_id"},
 }
+
+// auditBoolFields are the allow-listed fields that are flags: they are recorded
+// only when the argument is a JSON boolean. Any other value (a string, a number,
+// an object) is never logged as given, since a caller may have put a credential
+// there by mistake: the record carries auditInvalidMarker instead.
+var auditBoolFields = map[string]bool{"reveal": true, "resolve_secrets": true, "force": true}
+
+// auditInvalidMarker stands for the value of a flag argument that is not a boolean.
+const auditInvalidMarker = "invalid"
 
 // auditListMaxItems and auditListMaxBytes bound what an array argument adds to
 // an audit entry: a call may name many identifiers, and the trail must not grow
@@ -176,6 +187,15 @@ func extractResources(tool string, args json.RawMessage) map[string]string {
 		var s string
 		var b bool
 		switch {
+		case auditBoolFields[f]:
+			if string(v) == "null" {
+				continue
+			}
+			if json.Unmarshal(v, &b) != nil {
+				s = auditInvalidMarker
+			} else {
+				s = strconv.FormatBool(b)
+			}
 		case json.Unmarshal(v, &s) == nil:
 			if s == "" {
 				continue
