@@ -110,6 +110,24 @@ func ReadTokenFile(path string) (string, string) {
 	return v, ""
 }
 
+// TokenFileRule says in one line what a token file class breaks: the rule, never
+// the content. An unknown class comes back as is.
+func TokenFileRule(class string) string {
+	switch class {
+	case hooks.FileUnreadable:
+		return "the file cannot be opened or read"
+	case hooks.FileNotRegular:
+		return "the path must be a regular file (or a link to one)"
+	case hooks.FileTooLong:
+		return fmt.Sprintf("the file must be at most %d bytes", TokenFileMaxBytes)
+	case TokenFileEmpty:
+		return "the file must hold a token, not only whitespace"
+	case TokenFileBadFormat:
+		return "the content must be valid UTF-8 with no whitespace or control character inside the token"
+	}
+	return class
+}
+
 func tokenFileWhere(i int, id string) string {
 	if id != "" {
 		return fmt.Sprintf("auth.tokens[%d] (id %q)", i, id)
@@ -165,8 +183,8 @@ func realOrClean(p string) string {
 // no longer in specs leaves it. Authentication is never relaxed by a bad file:
 // the entry keeps its token.
 //
-// No value, content or path ever enters an error: only the entry (index or id)
-// and the class.
+// No value or content ever enters an error: only the entry (index or id), the
+// configured path, the class and the rule it breaks.
 func ResolveTokenFiles(specs []TokenSpec, state *TokenFileState, strict bool) ([]TokenSpec, []TokenFileResult, error) {
 	out, results, commit, err := ResolveTokenFilesCandidate(specs, state, strict)
 	if err != nil {
@@ -203,7 +221,7 @@ func ResolveTokenFilesCandidate(specs []TokenSpec, state *TokenFileState, strict
 		}
 		prev, ok := state.last[s.TokenFile]
 		if strict || !ok {
-			return nil, nil, nil, fmt.Errorf("%s: token_file: %s", tokenFileWhere(i, s.ID), class)
+			return nil, nil, nil, fmt.Errorf("%s: token_file %s: %s (%s)", tokenFileWhere(i, s.ID), s.TokenFile, class, TokenFileRule(class))
 		}
 		out[i].Token = prev
 		results = append(results, TokenFileResult{Index: i, ID: s.ID, Kept: true, Class: class})

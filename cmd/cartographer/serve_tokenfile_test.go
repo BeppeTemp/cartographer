@@ -59,6 +59,9 @@ func TestStartRefusesAnUnusableTokenFile(t *testing.T) {
 				if !strings.Contains(msg, `"ci"`) || !strings.Contains(msg, class) {
 					t.Errorf("error = %v, want the entry and %q", err, class)
 				}
+				if !strings.Contains(msg, p) || !strings.Contains(msg, config.TokenFileRule(class)) {
+					t.Errorf("error = %v, want the file and the rule", err)
+				}
 				if strings.Contains(msg, "sekret") || strings.Contains(msg, "ssss") {
 					t.Errorf("content in the error: %v", err)
 				}
