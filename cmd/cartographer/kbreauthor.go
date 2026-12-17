@@ -39,7 +39,13 @@ type reauthorReport struct {
 	// the key to set before --apply can rewrite anything.
 	IdentityMissing string           `json:"identity_missing,omitempty"`
 	Commits         []reauthorCommit `json:"commits"`
-	Applied         bool             `json:"apply"`
+	// Behind is how many commits the upstream has that the clone lacks: --apply
+	// rebases the commits ahead onto them before it re-authors (#2841).
+	Behind int `json:"behind"`
+	// Rebased is how many upstream commits --apply rebased the commits ahead
+	// onto (Behind is then 0).
+	Rebased int  `json:"rebased,omitempty"`
+	Applied bool `json:"apply"`
 	// Rewritten is how many commits --apply replaced; Pushed says whether the
 	// push that followed succeeded, and Error is why not (both explicit, so
 	// stdout alone tells a rewrite that worked from a push that did not).
@@ -129,6 +135,33 @@ func runKBReauthor(name, dataDir, configPath string, apply, asJSON bool, out, er
 	}
 
 	if apply && len(rep.Commits) > 0 {
+		if rep.Behind > 0 {
+			// Only behind: the commits ahead are linear and unpublished (the plan
+			// proved it), so the rebase the next sync would do is done here, under
+			// the same lock; the rewrite below then moves the branch by
+			// compare-and-swap as before. A conflict aborts the rebase and
+			// changes nothing. The rebase commits as the configured identity (a
+			// rebase needs a committer, and a machine without one is this
+			// command's case). It does not share the server's reserved-file
+			// auto-resolution (internal/kb pullRebase): that one settles a conflict
+			// with a merge commit, and a range holding a merge cannot be
+			// re-authored, so a conflict in a reserved file is refused too.
+			if err := gitx.RebaseOntoAutostash(root, "origin", rep.Branch, k.GitCommandEnv()...); err != nil {
+				if errors.Is(err, gitx.ErrRebaseConflict) {
+					files := ""
+					var rce *gitx.RebaseConflictError
+					if errors.As(err, &rce) && len(rce.Files) > 0 {
+						files = " (" + strings.Join(rce.Files, ", ") + ")"
+					}
+					return fail("refusing to re-author %q: a conflict%s with the %d commit(s) %s gained stops the rebase of its %s ahead; nothing was changed. "+
+						"Run any write through the server (or restart the service) so its sync records the conflict, settle it with the conflicts_list and git_conflict_resolve tools, "+
+						"then run `cartographer kb reauthor %s --apply` again", name, files, rep.Behind, rep.Upstream, plural(len(rep.Commits), "commit"), name)
+				}
+				return fail("refusing to re-author %q: the commits ahead could not be rebased onto %s (%v); nothing was changed. Run `cartographer kb reauthor %s --apply` again once that is fixed", name, rep.Upstream, err, name)
+			}
+			rep.Rebased, rep.Behind = rep.Behind, 0
+			fmt.Fprintf(errOut, "rebased %s onto %s (%d commit(s) behind) before re-authoring\n", plural(len(rep.Commits), "commit"), rep.Upstream, rep.Rebased)
+		}
 		if rewrites > 0 {
 			done, err := gitx.ReauthorCommits(root, rep.Upstream, idName, idEmail, k.GitEnv...)
 			if err != nil {
@@ -136,6 +169,28 @@ func runKBReauthor(name, dataDir, configPath string, apply, asJSON bool, out, er
 			}
 			rep.Rewritten = len(done)
 			fmt.Fprintf(errOut, "re-authored %d commit(s) as %s (recorded in the branch reflog)\n", len(done), rep.Identity)
+		}
+		if rep.Behind > 0 || rewrites > 0 {
+			// The report describes what is pushed: the commits as they are now
+			// (new SHAs, the ones the rebase dropped as already upstream gone),
+			// read before the push empties the range.
+			if cs, err := reauthorCommitsOf(root, rep.Upstream, idName, idEmail); err == nil {
+				// Rewrite says what the run did: a commit now carrying the
+				// identity was rewritten when its subject was marked before.
+				marked := map[string]int{}
+				for _, c := range rep.Commits {
+					if c.Rewrite {
+						marked[c.Subject]++
+					}
+				}
+				for i := range cs {
+					if marked[cs[i].Subject] > 0 {
+						marked[cs[i].Subject]--
+						cs[i].Rewrite = true
+					}
+				}
+				rep.Commits = cs
+			}
 		}
 		// Commits that already carry the identity are pushed too: the push
 		// may be what still fails, and the next write would not retry it
@@ -228,9 +283,9 @@ func planKBReauthor(k *kb.KB, name, idName, idEmail string, errOut io.Writer) (*
 	if err != nil {
 		return refuse("%v", err)
 	}
-	if behind > 0 {
-		return refuse("the branch has diverged from %s (%d commit(s) behind): let the server sync first", upstream, behind)
-	}
+	// Behind is not a refusal (#2841): the checks below read the range
+	// upstream..HEAD, which holds only the commits ahead, and --apply rebases
+	// them onto the upstream first.
 	if err := gitx.CheckLinear(root, upstream); err != nil {
 		if errors.Is(err, gitx.ErrNotLinear) {
 			return refuse("the commits ahead of %s hold a merge or a root commit, which cannot be rewritten", upstream)
@@ -248,12 +303,27 @@ func planKBReauthor(k *kb.KB, name, idName, idEmail string, errOut io.Writer) (*
 	if err != nil {
 		return refuse("%v", err)
 	}
-	rep := &reauthorReport{KB: name, Branch: branch, Upstream: upstream, Commits: []reauthorCommit{}}
+	rep := &reauthorReport{KB: name, Branch: branch, Upstream: upstream, Behind: behind, Commits: []reauthorCommit{}}
 	if idName != "" {
 		rep.Identity = idName + " <" + idEmail + ">"
 	}
+	rep.Commits = reauthorCommitList(commits, idName, idEmail)
+	return rep, 0
+}
+
+// reauthorCommitsOf lists the commits ahead of upstream as they are now.
+func reauthorCommitsOf(root, upstream, idName, idEmail string) ([]reauthorCommit, error) {
+	commits, err := gitx.LocalCommits(root, upstream)
+	if err != nil {
+		return nil, err
+	}
+	return reauthorCommitList(commits, idName, idEmail), nil
+}
+
+func reauthorCommitList(commits []gitx.LocalCommit, idName, idEmail string) []reauthorCommit {
+	out := []reauthorCommit{}
 	for _, c := range commits {
-		rep.Commits = append(rep.Commits, reauthorCommit{
+		out = append(out, reauthorCommit{
 			SHA:       shortSHA(c.SHA),
 			Author:    c.Author + " <" + c.AuthorEmail + ">",
 			Committer: c.Committer + " <" + c.CommitterEmail + ">",
@@ -261,7 +331,7 @@ func planKBReauthor(k *kb.KB, name, idName, idEmail string, errOut io.Writer) (*
 			Rewrite:   c.Author != idName || c.AuthorEmail != idEmail || c.Committer != idName || c.CommitterEmail != idEmail,
 		})
 	}
-	return rep, 0
+	return out
 }
 
 // reauthorIdentityHint is what a preview without an identity says: only the
@@ -295,6 +365,12 @@ func printReauthorReport(w io.Writer, rep *reauthorReport, asJSON bool) {
 		fmt.Fprintf(w, "  %s %s  author %s  committer %s  %s\n", mark, c.SHA, c.Author, c.Committer, c.Subject)
 	}
 	fmt.Fprintln(w, "(* = the author or the committer changes)")
+	if rep.Rebased > 0 {
+		fmt.Fprintf(w, "rebased onto %s first (%s of the remote's)\n", rep.Upstream, plural(rep.Rebased, "commit"))
+	}
+	if rep.Behind > 0 && len(rep.Commits) > 0 {
+		fmt.Fprintf(w, "%s behind: --apply rebases the commits ahead onto %s first, and refuses only on a conflict\n", plural(rep.Behind, "commit"), rep.Upstream)
+	}
 }
 
 func plural(n int, noun string) string {
