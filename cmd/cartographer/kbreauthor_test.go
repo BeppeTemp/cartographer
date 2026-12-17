@@ -145,6 +145,20 @@ func TestKBReauthorApplyPublishes(t *testing.T) {
 	}
 }
 
+// An unknown name is refused in the wording of kb secrets init and kb unmount,
+// listing the mounted KBs, even when no identity is configured (#2846).
+func TestKBReauthorUnknownKBNamesTheMountedOnes(t *testing.T) {
+	for _, withIdentity := range []bool{true, false} {
+		e := newReauthorEnv(t, withIdentity)
+		var out, errOut bytes.Buffer
+		code := runKBReauthor("nope", e.data, e.config, true, false, &out, &errOut)
+		want := `no KB named "nope" in ` + e.data + `; mounted: kb-a`
+		if code != 2 || !strings.Contains(errOut.String(), want) || strings.Contains(errOut.String(), "not an OKF KB") || strings.Contains(errOut.String(), "git.identities") {
+			t.Errorf("identity=%v code=%d stderr=%q, want exit 2 saying %q", withIdentity, code, errOut.String(), want)
+		}
+	}
+}
+
 func TestKBReauthorRefusals(t *testing.T) {
 	refused := func(t *testing.T, e reauthorEnv, want string) {
 		t.Helper()

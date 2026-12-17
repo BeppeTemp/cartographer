@@ -94,6 +94,11 @@ func runKBReauthor(name, dataDir, configPath string, apply, asJSON bool, out, er
 	if err := validateKBName(name); err != nil {
 		return fail("%v", err)
 	}
+	// An unknown name is the wording of kb secrets init and kb unmount (#2846),
+	// before the config is read: the identity refusal must not hide it.
+	if !isLocalKB(dataDir, name) {
+		return fail("%v", noLocalKBError(name, dataDir))
+	}
 	cfg, err := loadReauthorConfig(configPath)
 	if err != nil {
 		return fail("%v", err)
