@@ -55,6 +55,22 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The SDK refuses a malformed message with a plain-text 400; a client
 	// parses a JSON-RPC error body (#1279), so those refusals are rewritten.
+	// An id with no method, result or error is no response: the SDK would
+	// take it for one and answer 202 (#2820). Only a body that fits the sniff
+	// prefix is judged, the same bound as the notification sniff.
+	prefix, err := io.ReadAll(io.LimitReader(r.Body, notificationSniffLimit))
+	rest := r.Body
+	if err == nil && len(prefix) < notificationSniffLimit && bodyHasIDOnly(prefix) {
+		_ = rest.Close()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(errorResponse(requestID(prefix), ErrCodeInvalidRequest, idOnlyMessage))
+		return
+	}
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(prefix), rest), rest}
 	tee := &prefixTee{rc: r.Body}
 	r.Body = tee
 	rw := &protocolErrorWriter{ResponseWriter: w, body: tee}
@@ -155,7 +171,10 @@ func protocolErrorCode(msg string) int {
 	case strings.Contains(msg, "JSON RPC not handled"):
 		return ErrCodeMethodNotFound
 	case strings.Contains(msg, "empty batch"), strings.Contains(msg, "invalid message version tag"),
-		strings.Contains(msg, "invalid ID type"), strings.Contains(msg, "cannot unmarshal"):
+		strings.Contains(msg, "invalid ID type"), strings.Contains(msg, "cannot unmarshal"),
+		// Valid JSON that is no request ({"jsonrpc":"2.0"}): the SDK prefixes it
+		// "malformed payload", but it is -32600, not a parse error (#2820).
+		msg == "malformed payload: invalid request":
 		return ErrCodeInvalidRequest
 	case strings.HasPrefix(msg, "malformed payload"), strings.HasPrefix(msg, "POST requires a non-empty body"):
 		return ErrCodeParseError

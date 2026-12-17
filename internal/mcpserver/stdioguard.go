@@ -229,6 +229,49 @@ func classifyStdioLine(line []byte) (int, string) {
 			}
 			return code, fmt.Sprint(err)
 		}
+		if isIDOnly(raw) {
+			return ErrCodeInvalidRequest, idOnlyMessage
+		}
 	}
 	return 0, ""
+}
+
+// idOnlyMessage is the text of the -32600 a message with an id and neither a
+// method nor an outcome gets (#2820).
+const idOnlyMessage = "invalid request: an id without a method, result or error"
+
+// isIDOnly reports whether raw is a JSON object with an id and none of method,
+// result, error. The SDK decodes it as a response and drops it: HTTP answered
+// 202 and stdio said nothing, while the sender waits for an answer to a request
+// it believes it made. A real response carries result or error, even a null one.
+func isIDOnly(raw []byte) bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	for _, k := range []string{"method", "result", "error"} {
+		if _, ok := m[k]; ok {
+			return false
+		}
+	}
+	_, ok := m["id"]
+	return ok
+}
+
+// bodyHasIDOnly reports whether a whole POST body, or a batch's element, is
+// such a message. A body that is not valid JSON is left to the SDK.
+func bodyHasIDOnly(body []byte) bool {
+	if !json.Valid(body) {
+		return false
+	}
+	var batch []json.RawMessage
+	if json.Unmarshal(body, &batch) != nil {
+		batch = []json.RawMessage{body}
+	}
+	for _, raw := range batch {
+		if isIDOnly(raw) {
+			return true
+		}
+	}
+	return false
 }
