@@ -126,17 +126,34 @@ func TestEscapedNewlinesRegistry(t *testing.T) {
 	}
 }
 
-// A 1 MiB body of \n\" repeated has ~250k line breaks and as many \" cuts:
-// the merge of the two lists must not be quadratic.
+// A body of \n\" repeated has as many line breaks as \" cuts: the merge of the
+// two lists must stay linear. The check is the ratio of the time on 4n
+// repetitions to the time on n (about 4 when linear, about 16 when quadratic),
+// not an absolute bound that a loaded or race-instrumented host can exceed.
 func TestUnescapeNewlinesLargeBodyIsFast(t *testing.T) {
 	t.Parallel()
-	body := "# T\\n\\n" + strings.Repeat(`\n\"`, (1<<20)/4)
-	start := time.Now()
-	got, ok := UnescapeNewlines(body)
-	if d := time.Since(start); d > 2*time.Second {
-		t.Fatalf("UnescapeNewlines took %v", d)
+	const n = 16 << 10
+	mk := func(reps int) string { return "# T\\n\\n" + strings.Repeat(`\n\"`, reps) }
+	best := func(body string) time.Duration {
+		var min time.Duration
+		for i := 0; i < 5; i++ {
+			start := time.Now()
+			got, ok := UnescapeNewlines(body)
+			d := time.Since(start)
+			if !ok || !strings.HasPrefix(got, "# T\n\n\n\"") || strings.Contains(got, `\`) {
+				t.Fatalf("unexpected output %q", got[:20])
+			}
+			if i == 0 || d < min {
+				min = d
+			}
+		}
+		return min
 	}
-	if !ok || !strings.HasPrefix(got, "# T\n\n\n\"") || strings.Contains(got, `\`) {
-		t.Fatalf("unexpected output %q", got[:20])
+	small, large := best(mk(n)), best(mk(4*n))
+	if small <= 0 {
+		small = time.Microsecond
+	}
+	if ratio := float64(large) / float64(small); ratio > 8 {
+		t.Fatalf("UnescapeNewlines is not linear: %d reps took %v, %d reps took %v (ratio %.1f)", n, small, 4*n, large, ratio)
 	}
 }
