@@ -153,3 +153,48 @@ func TestUnknownArgumentHintEdges(t *testing.T) {
 		t.Errorf("wire: %.300s", rr.Body.String())
 	}
 }
+
+// #2857: a key that equals a declared property once underscores and case are
+// ignored is named; a far key still gets no hint.
+func TestUnknownArgumentNamesTheDeclaredOneWithoutUnderscores(t *testing.T) {
+	t.Parallel()
+	s := newEraServer(t)
+	tool := &Tool{Name: "probe", InputSchema: json.RawMessage(`{"type":"object","properties":{"dry_run":{},"with_hash":{},"concept_id":{}}}`)}
+	for _, c := range []struct{ key, want string }{
+		{"dryrun", "dry_run"},
+		{"withhash", "with_hash"},
+		{"conceptid", "concept_id"},
+		{"DryRun", "dry_run"},
+		{"concept__id", "concept_id"},
+		{"zzzzz", ""},
+	} {
+		err := s.unknownArgumentsError(tool, json.RawMessage(`{"`+c.key+`":1}`))
+		var je *jsonrpc.Error
+		if !errors.As(err, &je) {
+			t.Fatalf("%s: err = %v", c.key, err)
+		}
+		want := "unknown argument(s) " + c.key + " for tool probe"
+		if c.want != "" {
+			want += "; did you mean " + c.want + "?"
+		}
+		if !strings.HasSuffix(je.Message, want) || (c.want == "" && strings.Contains(je.Message, "did you mean")) {
+			t.Errorf("%s: %q, want suffix %q", c.key, je.Message, want)
+		}
+	}
+}
+
+// #2857: two declared properties that fold to the same name are ambiguous, so
+// a key folding onto both gets no hint.
+func TestUnknownArgumentFoldingOntoTwoDeclaredGetsNoHint(t *testing.T) {
+	t.Parallel()
+	s := newEraServer(t)
+	tool := &Tool{Name: "probe", InputSchema: json.RawMessage(`{"type":"object","properties":{"dry_run":{},"dryrun":{}}}`)}
+	err := s.unknownArgumentsError(tool, json.RawMessage(`{"DryRun":1}`))
+	var je *jsonrpc.Error
+	if !errors.As(err, &je) {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(je.Message, "did you mean") {
+		t.Errorf("hinted: %q", je.Message)
+	}
+}
