@@ -207,11 +207,90 @@ func TestCmdApprovePending_EveryDescriptorFailingExitsOne(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit %d, want 1:\n%s", code, out)
 	}
-	if !strings.Contains(out, "nothing approved: 2 MCP descriptor(s) could not be reviewed") {
+	if !strings.Contains(out, "approved 0, declined 1, 2 MCP descriptor(s) could not be reviewed") {
 		t.Errorf("no closing line:\n%s", out)
 	}
 	cfg, _ := clientconfig.Load(home)
 	if len(cfg.MCPApprovals) != 0 {
 		t.Errorf("approvals = %+v", cfg.MCPApprovals)
+	}
+}
+
+func TestCmdApprovePending_SummaryCountsDeclinedAndFailed(t *testing.T) {
+	twoKBFixture(t, true)
+	calls := 0
+	approvalSecretTargets = func(contract.Artifact) (map[string]string, error) {
+		calls++
+		if calls == 1 {
+			return nil, errors.New("cannot bind")
+		}
+		return map[string]string{}, nil
+	}
+	withStdin(t, "n\nn\n") // decline the batch, then the second descriptor
+	var code int
+	out := withStdout(t, func() { code = cmdApprove([]string{"--pending"}) })
+	if code != 1 {
+		t.Fatalf("exit %d, want 1:\n%s", code, out)
+	}
+	if strings.Contains(out, "nothing approved") || !strings.Contains(out, "approved 0, declined 2, 1 MCP descriptor(s) could not be reviewed") {
+		t.Errorf("summary must count the decline apart from the failure:\n%s", out)
+	}
+}
+
+func TestCmdApprovePending_NonInteractiveRefusesBeforeAnyPreview(t *testing.T) {
+	twoKBFixture(t, false)
+	var code int
+	out := withStdout(t, func() { code = cmdApprove([]string{"--pending"}) })
+	if code != 2 {
+		t.Fatalf("exit %d, want 2", code)
+	}
+	if strings.Contains(out, "waiting for approval") {
+		t.Errorf("a preview was printed before the refusal:\n%s", out)
+	}
+}
+
+func TestCmdApprovePending_SummaryIsDisjointWhenSomethingWasApproved(t *testing.T) {
+	twoKBFixture(t, true)
+	calls := 0
+	approvalSecretTargets = func(contract.Artifact) (map[string]string, error) {
+		calls++
+		if calls == 1 {
+			return nil, errors.New("cannot bind")
+		}
+		return nil, nil
+	}
+	withStdin(t, "y\nn\n") // approve the batch, fail the first descriptor, decline the second
+	var code int
+	out := withStdout(t, func() { code = cmdApprove([]string{"--pending"}) })
+	if code != 0 {
+		t.Fatalf("exit %d, want 0:\n%s", code, out)
+	}
+	if strings.Contains(out, "skipped") || !strings.Contains(out, "approved 1 artifact(s), declined 1, 1 MCP descriptor(s) could not be reviewed") {
+		t.Errorf("counts must be disjoint:\n%s", out)
+	}
+}
+
+func TestCmdApprovePending_SummaryWithoutApprovalsCountsDeclinesAndUnreached(t *testing.T) {
+	twoKBFixture(t, true)
+	withStdin(t, "n\nn\n") // decline the batch and the first descriptor, input ends at the second
+	var code int
+	out := withStdout(t, func() { code = cmdApprove([]string{"--pending"}) })
+	if code != 0 {
+		t.Fatalf("exit %d, want 0:\n%s", code, out)
+	}
+	if want := "approved 0, declined 2, 1 MCP descriptor(s) not reached (input ended)"; !strings.Contains(out, want) {
+		t.Errorf("missing %q:\n%s", want, out)
+	}
+}
+
+func TestCmdApproveSingle_NonInteractiveRefusesBeforeThePreview(t *testing.T) {
+	approveFixture(t, false)
+	var code int
+	out := withStdout(t, func() { code = cmdApprove([]string{"hook", "guard", "--kb", "kb-a"}) })
+	if code != 2 {
+		t.Fatalf("exit %d, want 2", code)
+	}
+	if strings.Contains(out, "SCRIPT-BODY") || strings.Contains(out, "Approve hook guard") {
+		t.Errorf("a preview was printed before the refusal:\n%s", out)
 	}
 }

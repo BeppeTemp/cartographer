@@ -158,8 +158,8 @@ func TestCmdApprovePending_NonInteractiveNeedsYes(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("exit %d, want 2", code)
 	}
-	if !strings.Contains(out, "Approve hook guard") || strings.Contains(out, "plain") {
-		t.Errorf("listing wrong:\n%s", out)
+	if strings.Contains(out, "Approve hook guard") || strings.Contains(out, "waiting for approval") {
+		t.Errorf("a preview was printed before the refusal:\n%s", out)
 	}
 	cfg, _ := clientconfig.Load(home)
 	if len(cfg.MCPApprovals) != 0 {
