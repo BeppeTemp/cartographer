@@ -151,8 +151,34 @@ start_gitlab() {
     api DELETE "/projects/$PID/protected_branches/main" >/dev/null
     api POST "/projects/$PID/protected_branches?name=main&push_access_level=0&merge_access_level=40" >/dev/null
     # GitLab applies the rule after the API answers: a write right after can
-    # still go through. Wait, bounded, until the API reports nobody may push.
+    # still go through. Wait, bounded, until the API reports nobody may push...
     wait_for "the protection of main" 60 main_is_locked
+    # ...and then until the push path refuses a write: it reads a cached view
+    # that lags the API by a moment (a write 0.2 s after the API wait went through).
+    local prev; prev=$(remote_head)
+    wait_for "the push path refusing main" 120 main_push_refused "$prev"
+    [ "$(remote_head)" = "$prev" ] || { echo "[ERROR] a probe push moved main off $prev" >&2; exit 1; }
+  }
+  remote_head() { # the sha of main on the forge
+    api GET "/projects/$PID/repository/commits?ref_name=main&per_page=1" | json "d[0]['id']"
+  }
+  # main_push_refused PREV: push a throwaway commit to main with the token; 0 when
+  # the forge refuses it. A probe the forge accepted is undone at once (main is
+  # forced back to PREV, the rule not biting yet) and the probe counts as not refused.
+  main_push_refused() {
+    local prev=$1 probe="$WORK/probe" out
+    [ -d "$probe/.git" ] || git -c credential.helper="!f() { echo username=token; echo password=$TOKEN; }; f" \
+      clone -q "$REMOTE" "$probe" || return 1
+    local g=(git -C "$probe" -c "credential.helper=!f() { echo username=token; echo password=$TOKEN; }; f"
+      -c user.name=Probe -c user.email=probe@example.test)
+    "${g[@]}" reset -q --hard "$prev" || return 1
+    "${g[@]}" commit -q --allow-empty -m "probe: refused when main is protected" || return 1
+    if out=$("${g[@]}" push origin HEAD:main 2>&1); then
+      "${g[@]}" push -q --force origin "$prev:main" >/dev/null 2>&1 || true
+      return 1
+    fi
+    # only a refusal by the forge counts, not a network or auth failure
+    grep -q 'remote rejected' <<<"$out"
   }
   main_is_locked() { # wait_for ignores the status of a failed read
     [ "$(api GET "/projects/$PID/protected_branches/main" | json "d['push_access_levels'][0]['access_level']")" = 0 ]
