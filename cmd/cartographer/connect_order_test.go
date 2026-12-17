@@ -186,3 +186,17 @@ func TestDoConnect_KeepsAMachineFileWithoutYAML(t *testing.T) {
 		t.Errorf("machine file replaced by defaults: %+v", cfg)
 	}
 }
+
+// #2822: connect says, as call does, that a long unset --token-env argument
+// looks like a pasted token, without echoing it, and sends nothing.
+func TestConnectLongUnsetTokenEnvSaysItLooksLikeAValue(t *testing.T) {
+	const pasted = "a3f9c2d1e8b7a3f9c2d1e8b7a3f9"
+	t.Setenv(pasted, "")
+	var code int
+	stderr := withStderr(t, func() {
+		code = cmdConnect([]string{"claude", "--no-input", "--dry-run", "--token-env", pasted})
+	})
+	if code != 2 || strings.Contains(stderr, pasted) || !strings.Contains(stderr, "NAME of a variable") || !strings.Contains(stderr, "looks like a token value") {
+		t.Errorf("code %d, stderr %q", code, stderr)
+	}
+}

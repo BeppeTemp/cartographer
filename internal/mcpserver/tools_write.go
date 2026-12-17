@@ -3044,7 +3044,7 @@ func planIndexEntry(k *kb.KB, id string) (pendingIndexEntry, error) {
 		return p, fmt.Errorf("'index_entry': %s/index.md unreadable: %s", mapName, relPathErr(err, k.Root, k.DataRoot()))
 	}
 	if contract.Index == kb.IndexGenerated {
-		p.note = fmt.Sprintf("%s/index.md is generated: it lists %s already", mapName, id)
+		p.note = fmt.Sprintf("%s/index.md is generated: it will list %s", mapName, id)
 		return p, nil
 	}
 	content, _, err := k.IndexHash(mapName)

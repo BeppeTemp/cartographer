@@ -77,7 +77,7 @@ func TestConceptWrite_IndexEntry_GeneratedAndAlreadyLinked(t *testing.T) {
 	s := New("test")
 	RegisterKBTools(s, k, Deps{})
 	text, isErr := callJSON(t, s, adminCtx, "concept_write", cwArgs("gen/new", "New", "# New\n", map[string]any{"index_entry": true}))
-	if isErr || !strings.Contains(text, "gen/index.md is generated: it lists gen/new already") {
+	if isErr || !strings.Contains(text, "gen/index.md is generated: it will list gen/new") {
 		t.Fatalf("generated: %v %s", isErr, text)
 	}
 	if strings.Contains(readIdx(t, k, "gen"), "New pages") {

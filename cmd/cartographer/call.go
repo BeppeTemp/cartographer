@@ -373,6 +373,17 @@ func readToolResult(tool string, result json.RawMessage) (toolOutcome, error) {
 	return o, nil
 }
 
+// escapeLines is escapeControl that keeps a refusal's line breaks: each line is
+// escaped alone and a continuation is indented, so a server-chosen line cannot
+// pass for a line of the client's own ("Error: ...").
+func escapeLines(s string) string {
+	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	for i, l := range lines {
+		lines[i] = escapeControl(l)
+	}
+	return strings.Join(lines, "\n  ")
+}
+
 // printToolResult writes a tools/call result and returns the exit code.
 func printToolResult(tool string, result json.RawMessage, output string) int {
 	o, err := readToolResult(tool, result)
@@ -387,7 +398,7 @@ func printToolResult(tool string, result json.RawMessage, output string) int {
 	// server-chosen message. The success path below is the tool's normal output
 	// (KB content the caller asked for) and is printed as it is.
 	if o.isError {
-		fmt.Fprintln(os.Stderr, escapeControl(o.text))
+		fmt.Fprintln(os.Stderr, escapeLines(o.text))
 		return 1
 	}
 	if output == "json" {

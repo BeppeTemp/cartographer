@@ -285,3 +285,25 @@ func TestResolveTargetFixedScopeOnlyWithoutConfig(t *testing.T) {
 		t.Errorf("outside the scope: %v", err)
 	}
 }
+
+func TestResolveTargetUnsetLongTokenEnvSaysItLooksLikeAValue(t *testing.T) {
+	targetEnv(t)
+	stub := newHealthStub(t, true)
+	const pasted = "a3f9c2d1e8b7a3f9c2d1e8b7a3f9"
+	_, err := resolveTarget(&directFlags{URL: stub.srv.URL, TokenEnv: pasted}, "", t.TempDir())
+	if err == nil || strings.Contains(err.Error(), pasted) || !strings.Contains(err.Error(), "NAME of a variable") || !strings.Contains(err.Error(), "looks like a token value") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestResolveTargetHealth401WithoutTokenSaysToPassTokenEnv(t *testing.T) {
+	targetEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+	_, err := resolveTarget(&directFlags{URL: srv.URL}, "", t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "pass --token-env <VAR>") {
+		t.Errorf("err = %v", err)
+	}
+}
