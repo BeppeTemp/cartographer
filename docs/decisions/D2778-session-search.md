@@ -1,6 +1,7 @@
 ---
 topic: control-plane
 amends: D2587, D2597
+amended_by: D100004
 ---
 
 # D2778 — `search` reads every KB of the session with `wide`

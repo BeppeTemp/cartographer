@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/okf"
 	"github.com/BeppeTemp/cartographer/internal/search"
@@ -337,6 +338,17 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 	}
 	if hits == nil {
 		hits = []searchHit{} // a list is [] when empty, never null (D1327)
+	}
+	// A connection that serves several KBs: each hit of a search of one KB names
+	// it, so an agent that runs one search per KB never pairs results by
+	// position (#2823). A single-KB connection pays no bytes for it.
+	if lin == nil && k.AuthName != "" && mountedReadableInSet(ctx, k) >= 2 {
+		named := make([]searchHit, len(hits))
+		for i, h := range hits {
+			h.KB = k.AuthName
+			named[i] = h
+		}
+		hits = named
 	}
 	result := map[string]interface{}{
 		"query":   params.Query,
@@ -1074,4 +1086,27 @@ func rebuildSQLIndex(k *kb.KB, ix *sqlindex.Index) (written, failed int) {
 // EnsureSQLIndexFresh reconciles SQLite FTS5 with the KB files at startup.
 func EnsureSQLIndexFresh(k *kb.KB, ix *sqlindex.Index) (ReconcileStats, error) {
 	return ReconcileIndex(k, nil, ix)
+}
+
+// mountedReadableInSet counts the KBs of the connection's routed set that are
+// mounted here and that the caller reads: a name the set lists but nothing
+// serves (`?kbs=a,gone`) makes no multi-KB connection (#2823).
+func mountedReadableInSet(ctx requestContext, k *kb.KB) int {
+	m := k.Mounts()
+	n := 0
+	for _, name := range routedSetFrom(ctx) {
+		if !auth.PrincipalFromContext(ctx).Policy.HasKBAccess(name, false) {
+			continue
+		}
+		if name != k.AuthName {
+			if m == nil {
+				continue
+			}
+			if _, ok := m.Lookup(name); !ok {
+				continue
+			}
+		}
+		n++
+	}
+	return n
 }

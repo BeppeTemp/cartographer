@@ -89,6 +89,12 @@ func TestEntryInstructions_Budget(t *testing.T) {
 		}
 	}
 	assertNoCLICommand(t, "entry paragraph", entryInstructions)
+	// #2823: it names the one-call search across KBs and what to do when it is cut.
+	for _, w := range []string{"`wide: true`", "lineage.left_out"} {
+		if !strings.Contains(entryInstructions, w) {
+			t.Errorf("entryInstructions does not name %s", w)
+		}
+	}
 }
 
 // Under a budget that picks tools by size (OpenCode's inline catalog, Pi's
