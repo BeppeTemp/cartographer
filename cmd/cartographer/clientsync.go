@@ -1874,7 +1874,7 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 	}
 	printLeftOutCells(wr)
 	// An MCP descriptor a bound client does not receive says why (mcpreach.go).
-	printMCPNotReceived(wr, notReceived, dryRun)
+	printMCPNotReceived(wr, notReceived, dryRun, reportedMCPOf(pending))
 	for _, key := range sortedKeys(results) {
 		r := results[key]
 		p := projectionLabel(key)

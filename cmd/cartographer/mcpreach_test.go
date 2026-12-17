@@ -41,12 +41,12 @@ func TestMCPNotReceivedReasons(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	printMCPNotReceived(&out, got, false)
+	printMCPNotReceived(&out, got, false, nil)
 	if n := strings.Count(out.String(), "mcp tracker: not written:"); n != 2 {
 		t.Errorf("want two lines, got %d:\n%s", n, out.String())
 	}
 	out.Reset()
-	printMCPNotReceived(&out, got, true)
+	printMCPNotReceived(&out, got, true, nil)
 	if !strings.Contains(out.String(), "mcp tracker: would not write:") {
 		t.Errorf("dry run wording:\n%s", out.String())
 	}
@@ -131,7 +131,7 @@ func TestMCPNotReceivedReasonsOfPluginProviders(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	printMCPNotReceived(&out, got, false)
+	printMCPNotReceived(&out, got, false, nil)
 	for _, want := range []string{"[fork-cli] mcp tracker: not written: fork-cli reaches Cartographer through `cartographer call`", "[fork-none] mcp tracker: not written:", "[fork-glob] mcp tracker: not written:"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("sync output lacks %q:\n%s", want, out.String())
@@ -161,5 +161,63 @@ func TestMCPNotReceivedReasonPrintsOnlyPlainWords(t *testing.T) {
 	got := mcpNotReceivedReasons(ps, map[string]contract.Manifest{"opencode\x00/ws": m}, map[string]string{}, t.TempDir())["opencode\x00/ws"]
 	if len(got) != 1 || strings.Contains(got[0].Reason, "approve mcp x;id") || !strings.Contains(got[0].Reason, "no command is printed") {
 		t.Errorf("%+v", got)
+	}
+}
+
+func pendingMCP(name string) pendingApproval {
+	return pendingApproval{Kind: "mcp", Name: name, Source: "kb:kb-a"}
+}
+
+// A pending approval the grouped block names is not repeated per provider;
+// another reason on the same descriptor kind keeps its line; a descriptor the
+// block does not name keeps its line too (a derived projection that skips MCP).
+func TestMCPNotReceivedPendingApprovalNotRepeated(t *testing.T) {
+	manifests, _ := reachFixture(true)
+	ps := []syncProjection{
+		{Provider: "claude-code", Scope: contract.ScopeGlobal, KBs: []string{"kb-a"}},
+		{Provider: "codex", Workspace: "/ws", BaseDir: "/ws", Scope: contract.ScopeProject, KBs: []string{"kb-a"}},
+	}
+	pendingReasons := mcpNotReceivedReasons(ps[:1], manifests, map[string]string{}, t.TempDir())
+	if r := pendingReasons["claude-code"]; len(r) != 1 || !strings.HasPrefix(r[0].Reason, "needs approval") {
+		t.Fatalf("claude-code should hold the descriptor for approval: %+v", r)
+	}
+	approved, approvals := reachFixture(true)
+	mixed := mcpNotReceivedReasons(ps, approved, approvals, t.TempDir())
+	for k, v := range pendingReasons {
+		mixed[k] = v
+	}
+	var out bytes.Buffer
+	printMCPNotReceived(&out, mixed, false, reportedMCPOf([]pendingApproval{pendingMCP("tracker")}))
+	if strings.Contains(out.String(), "needs approval") {
+		t.Errorf("pending approval repeated:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "does not trust this project") {
+		t.Errorf("the other reason must stay:\n%s", out.String())
+	}
+	for name, rep := range map[string]reportedMCP{"other descriptor": reportedMCPOf([]pendingApproval{pendingMCP("other")}), "no block": nil} {
+		out.Reset()
+		printMCPNotReceived(&out, pendingReasons, false, rep)
+		if !strings.Contains(out.String(), "mcp tracker: not written: needs approval") {
+			t.Errorf("%s: the per-provider line must stay:\n%s", name, out.String())
+		}
+	}
+	if st := snapshotMCPNotReceived(ps[:1], manifests, map[string]string{}, t.TempDir()); len(st) != 1 || !strings.HasPrefix(st[0].Reason, "needs approval") {
+		t.Errorf("status JSON must keep the reason: %+v", st)
+	}
+}
+
+// The status text path follows the same rule.
+func TestStatusMCPNotReceivedLinesPendingApproval(t *testing.T) {
+	p := providerStatus{Name: "claude-code", MCPNotReceived: []mcpNotReceivedStatus{
+		{Name: "tracker", Source: "kb:kb-a", Reason: "needs approval: cartographer approve mcp tracker --kb kb-a"},
+		{Name: "other", Source: "kb:kb-a", Reason: "needs approval: cartographer approve mcp other --kb kb-a"},
+		{Name: "third", Source: "kb:kb-a", Reason: "codex does not trust this project"},
+	}}
+	out := withStdout(t, func() { printMCPNotReceivedLines(p, reportedMCPOf([]pendingApproval{pendingMCP("tracker")})) })
+	if strings.Contains(out, "mcp tracker") {
+		t.Errorf("reported descriptor repeated:\n%s", out)
+	}
+	if !strings.Contains(out, "mcp other not written") || !strings.Contains(out, "mcp third not written") {
+		t.Errorf("unreported lines must stay:\n%s", out)
 	}
 }
