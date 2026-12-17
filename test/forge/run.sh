@@ -10,7 +10,8 @@
 # release PR, on a PR that touches test/forge/ and on workflow_dispatch (job
 # `forge`); by hand, run it from the repository root. FORGE_KEEP=1 leaves the
 # container up. Pinned images (forgejo by its major tag from its own registry, gitlab by full version), never
-# `latest`; bump them here.
+# `latest`; bump them here. Forgejo's key call (POST /user/keys) needs basic auth
+# since 15.0.14, the token is refused there.
 set -euo pipefail
 
 FORGE=${1:-}
@@ -117,7 +118,12 @@ start_forgejo() {
     api POST "/repos/$USERNAME/kb-rules/branch_protections" \
       '{"branch_name":"main","rule_name":"main","enable_push":false,"enable_push_whitelist":false,"apply_to_admins":true}' >/dev/null
   }
-  add_ssh_key() { api POST "/user/keys" "{\"title\":\"ci\",\"key\":\"$(cat "$1")\"}" >/dev/null; }
+  # POST /user/keys needs basic auth since Forgejo 15.0.14: the token is refused.
+  add_ssh_key() {
+    curl -sf -u "$USERNAME:$PASSWORD" -X POST "$BASE/api/v1/user/keys" -H 'content-type: application/json' \
+      -d "{\"title\":\"ci\",\"key\":\"$(cat "$1")\"}" >/dev/null \
+      || { echo "[ERROR] POST /user/keys (basic auth) was refused by the forge: the SSH key is not registered" >&2; exit 1; }
+  }
   SSH_REMOTE="ssh://git@127.0.0.1:$SSH_PORT/$USERNAME/kb-rules.git"
 }
 
@@ -315,8 +321,10 @@ if [ -n "$SSH_REMOTE" ]; then
   MCP="http://127.0.0.1:$SRV_PORT/mcp?kb=kb-ssh"
   call map_create '{"name":"rules","title":"Rules"}' "$ADA" >/dev/null
   OUT=$(page one "Over SSH." "$ADA")
-  check "a write over SSH lands" no_warning "$OUT"
   read -r AE CE SHA_S <<<"$(remote_commit kb-ssh)"
+  check "a write over SSH lands" no_warning "$OUT"
+  check "the forge's head is the clone's head after the write over SSH" \
+    [ "$SHA_S" = "$(git -C "$DATA/kb-ssh" rev-parse HEAD)" ]
   check "the forge shows the header's author over SSH" [ "$AE $CE" = "$EMAIL $EMAIL" ]
 fi
 
