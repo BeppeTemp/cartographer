@@ -5,10 +5,13 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
@@ -613,5 +616,72 @@ func TestDoReconnect_UnreachableServerDisconnectsNothing(t *testing.T) {
 		if after[name] != content {
 			t.Errorf("%s changed", name)
 		}
+	}
+}
+
+// A dry run refuses like the real command when the server does not answer.
+func TestDoReconnect_DryRunRefusesWhenServerDown(t *testing.T) {
+	srv := multiKBServer(t, reconnectThreeKBs)
+	dir := defaultBindingClient(t, srv.URL)
+	srv.Close()
+
+	res, err := doReconnect(reconnectOptions{Target: "all", Dir: dir, DryRun: true})
+	if err == nil {
+		t.Fatal("dry run planned a rebuild against a closed port")
+	}
+	if !strings.Contains(err.Error(), "nothing was disconnected") || !strings.Contains(err.Error(), "unreachable") || res.Disconnected != nil {
+		t.Errorf("err = %v, res = %+v", err, res)
+	}
+}
+
+// A reachable server that no longer advertises a configured KB is a rebuild
+// that cannot proceed: nothing is pruned, in a dry run too.
+func TestDoReconnect_StaleKBDisconnectsNothing(t *testing.T) {
+	for _, dry := range []bool{false, true} {
+		health := reconnectThreeKBs
+		var mu sync.Mutex
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/health" {
+				mu.Lock()
+				h := health
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(h))
+				return
+			}
+			var req struct {
+				ID int `json:"id"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+				"content": []map[string]string{{"type": "text", "text": `{"revision":"test","artifacts":[]}`}},
+			}})
+		}))
+		dir := t.TempDir()
+		if _, err := doConnect(connectOptions{Providers: []string{"claude"}, Dir: dir, ServerURL: srv.URL + "/mcp", Name: "cartographer", KBs: []string{"kb-a", "kb-c"}}); err != nil {
+			t.Fatalf("doConnect: %v", err)
+		}
+		before := treeSnapshot(t, dir)
+		mu.Lock()
+		health = `{"status":"ok","version":"1.4.0","kbs":[{"name":"kb-a"},{"name":"kb-b"}]}`
+		mu.Unlock()
+
+		res, err := doReconnect(reconnectOptions{Target: "all", Dir: dir, DryRun: dry})
+		if err == nil {
+			t.Fatalf("dry=%v: doReconnect succeeded with kb-c no longer advertised", dry)
+		}
+		if !strings.Contains(err.Error(), "nothing was disconnected") || !strings.Contains(err.Error(), "kb-c") || res.Disconnected != nil {
+			t.Errorf("dry=%v: err = %v, res = %+v", dry, err, res)
+		}
+		after := treeSnapshot(t, dir)
+		if len(before) != len(after) {
+			t.Errorf("dry=%v: files pruned: %d before, %d after", dry, len(before), len(after))
+		}
+		for name, content := range before {
+			if after[name] != content {
+				t.Errorf("dry=%v: %s changed", dry, name)
+			}
+		}
+		srv.Close()
 	}
 }
