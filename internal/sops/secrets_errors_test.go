@@ -178,3 +178,13 @@ func TestResolveNamedRepeatedNameIsResolvedOnce(t *testing.T) {
 		t.Fatalf("got %v, %v", got, err)
 	}
 }
+
+// #2826: sops's own usage error is ErrUsage, never ErrDecrypt, and names the floor.
+func TestDecryptUsageErrorIsNotADecryptFailure(t *testing.T) {
+	fakeSOPS(t, "echo 'Error: no file specified' >&2; exit 1\n")
+	root := kbWithSecret(t, "k: ENC[x]\nsops:\n  age:\n    - recipient: age1aaa\n      enc: x\n  lastmodified: now\n  mac: ENC[m]\n  version: 3.9.4\n")
+	_, err := Decrypt(root, "secrets/app.sops.yaml")
+	if !errors.Is(err, ErrUsage) || errors.Is(err, ErrDecrypt) || !strings.Contains(err.Error(), MinVersion) {
+		t.Fatalf("err = %v", err)
+	}
+}

@@ -42,6 +42,31 @@ type SecretFile struct {
 // recipient of the file. A caller maps it to its own words (which KB).
 var ErrDecrypt = errors.New("sops decrypt failed")
 
+// MinVersion is the oldest sops whose command line this package drives: `sops
+// decrypt` and `sops encrypt` read stdin from 3.10.0 and `sops set
+// --value-stdin` exists from 3.11.0 (their release notes), so the newest of the
+// two is the floor. An older sops answers with its usage text, which is no key
+// problem.
+const MinVersion = "3.11.0"
+
+// ErrUsage marks a sops that rejected the command line Cartographer gave it
+// (typically `Error: no file specified` from a sops older than MinVersion): the
+// binary is at fault, not the age key.
+var ErrUsage = errors.New("sops rejected its arguments")
+
+// usageMarkers are what a sops that does not know a flag or the stdin form
+// prints on stderr.
+var usageMarkers = []string{"no file specified", "Incorrect Usage", "flag provided but not defined", "unknown flag"}
+
+func isUsageError(stderr string) bool {
+	for _, m := range usageMarkers {
+		if strings.Contains(stderr, m) {
+			return true
+		}
+	}
+	return false
+}
+
 // ErrUnknownName marks a name asked of ResolveNamed that no reference
 // declares. It carries no text of the call: the tool words the answer from the
 // names the concept declares (a secret error never repeats what the caller typed).
@@ -161,6 +186,9 @@ func Decrypt(kbRoot, relativePath string, env ...string) (*SecretFile, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
+		if isUsageError(stderr.String()) {
+			return nil, newError(ErrUsage, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String())), "the sops binary failed on %s: it does not accept the arguments Cartographer passes (sops %s or later is required)", relativePath, MinVersion)
+		}
 		return nil, newError(ErrDecrypt, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String())), "could not decrypt %s", relativePath)
 	}
 	values, err := parseYAMLFlat(stdout.Bytes())

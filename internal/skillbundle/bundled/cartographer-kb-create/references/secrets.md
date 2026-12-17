@@ -46,7 +46,8 @@ age-keygen -o <credentials_dir>/<kb-name>.age
 
 `age-keygen` 1.4 or later makes a post-quantum key (recipient `age1pq1…`, about 1960
 characters) by default; `kb secrets init` accepts it, but the `sops` the server runs must
-support it: sops 3.13.3 or later is known to work. On an older `sops`, generate a classic key
+support it: sops 3.13.3 or later is known to work (the server needs sops 3.11.0 or later
+at all). On an older `sops`, generate a classic key
 with `age-keygen -pq=false -o <credentials_dir>/<kb-name>.age`.
 
 `<credentials_dir>` is the server's credentials directory (`credentials_dir`,
