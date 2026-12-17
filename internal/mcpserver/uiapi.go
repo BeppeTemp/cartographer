@@ -478,6 +478,9 @@ func uiConcept(w http.ResponseWriter, r *http.Request, k *kb.KB, srv *Server) {
 		writeUINotFound(w)
 		return
 	}
+	if isLogConcept(k, id) {
+		data = redactLogData(ctx, data)
+	}
 
 	frontmatter := map[string]interface{}{}
 	var title string

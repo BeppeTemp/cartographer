@@ -51,6 +51,30 @@ func IsReserved(name string) bool {
 	return reservedNames[name]
 }
 
+// ReservedIDFile returns the reserved file a ConceptID's last segment names,
+// whatever its case: "log", "infra/Log" and "LOG" all name log.md, which a
+// case-insensitive filesystem opens through any of them. ok is false for an id
+// that names no reserved file. The lowercase segment "agents" is a concept id,
+// not AGENTS.md.
+func ReservedIDFile(id string) (file string, ok bool) {
+	seg := strings.ReplaceAll(id, "\\", "/")
+	if i := strings.LastIndex(seg, "/"); i >= 0 {
+		seg = seg[i+1:]
+	}
+	for name := range reservedNames {
+		if !strings.EqualFold(seg+".md", name) {
+			continue
+		}
+		// AGENTS.md is reserved by its exact name only: the kebab-case id
+		// "agents" ("team/agents") is a legal concept that was always writable.
+		if seg+".md" != name && seg == strings.ToLower(seg) && name == "AGENTS.md" {
+			continue
+		}
+		return name, true
+	}
+	return "", false
+}
+
 // isKebabSegment checks that a single path segment is valid kebab-case.
 // Allowed characters: lowercase letters, digits, hyphens, dots (for extensions),
 // underscores (for _archive.md), and the "." prefix for hidden directories.

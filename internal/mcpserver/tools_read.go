@@ -307,6 +307,11 @@ func toolConceptRead(k *kb.KB, reads *readAccessLog) Tool {
 					return errorResult(fmt.Sprintf("concept_read %q: %v", params.ID, relPathErr(err, k.Root))), nil
 				}
 			}
+			if isLogConcept(k, params.ID) {
+				// The log carries the other KB of a cross-KB move: one the
+				// caller cannot reach is cut to the tool name, as in the history.
+				data = redactLogData(ctx, data)
+			}
 			reads.record(params.ID) // D322: the concept reached the agent
 			withRev := func(m map[string]interface{}) map[string]interface{} {
 				if params.Rev != "" {
@@ -735,7 +740,7 @@ func toolLogTail(k *kb.KB) Tool {
 				}
 				return jsonResult(note), nil
 			}
-			return textResult(content), nil
+			return textResult(redactLogText(ctx, content)), nil
 		},
 	}
 }

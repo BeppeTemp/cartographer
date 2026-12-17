@@ -488,12 +488,18 @@ func uiDiffFiles(ctx context.Context, kbr *kb.KB, id string, base, head *uiDiffR
 			if err != nil {
 				return nil, false, err
 			}
+			if isLogPathBase(b.Path) {
+				t = redactCutLogText(ctx, t, cut)
+			}
 			f.Before, f.Truncated, f.Binary = t, cut, bin
 		}
 		if hasH {
 			t, cut, bin, err := uiDiffText(kbr.Root, h)
 			if err != nil {
 				return nil, false, err
+			}
+			if isLogPathBase(h.Path) {
+				t = redactCutLogText(ctx, t, cut)
 			}
 			f.After, f.Truncated, f.Binary = t, f.Truncated || cut, f.Binary || bin
 		}
@@ -574,7 +580,11 @@ func uiDiff(w http.ResponseWriter, r *http.Request, srv *Server) {
 			writeUINotFound(w)
 			return
 		}
-		after, cut := uiDiffCut(data.Content, uiDiffMaxText)
+		content := data.Content
+		if isLogConcept(srv.kbRef, id) {
+			content = redactLogText(r.Context(), content)
+		}
+		after, cut := uiDiffCut(content, uiDiffMaxText)
 		out["note"], out["path"], out["truncated"] = hist.Note, mainPath, cut
 		out["files"] = []uiDiffFile{{Path: mainPath, Status: "added", After: after, Truncated: cut}}
 		writeUIJSON(w, http.StatusOK, out)
@@ -649,7 +659,7 @@ func uiJournal(w http.ResponseWriter, r *http.Request, k *kb.KB) {
 		writeUIInternal(w, "journal", err)
 		return
 	}
-	writeUIJSON(w, http.StatusOK, map[string]interface{}{"text": text})
+	writeUIJSON(w, http.StatusOK, map[string]interface{}{"text": redactLogText(r.Context(), text)})
 }
 
 // --- sources ---
@@ -924,3 +934,6 @@ func (m *MultiKBServer) uiWhoami(w http.ResponseWriter, r *http.Request) {
 	}
 	writeUIJSON(w, http.StatusOK, uiWhoamiBody{Admin: p.Policy.Admin, ID: p.ID, Permissions: rules})
 }
+
+// isLogPathBase reports whether a git path names a log.md.
+func isLogPathBase(p string) bool { return path.Base(p) == "log.md" }
