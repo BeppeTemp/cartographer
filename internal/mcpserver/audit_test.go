@@ -248,8 +248,8 @@ func TestExtractResourcesRecordsAllowListedBooleans(t *testing.T) {
 		if got["reveal"] != "true" {
 			t.Errorf("Resources[reveal] = %q, want \"true\" (all: %v)", got["reveal"], got)
 		}
-		if got["concept_id"] != "svc" {
-			t.Errorf("Resources[concept_id] = %q, want \"svc\"", got["concept_id"])
+		if _, ok := got["concept_id"]; ok {
+			t.Errorf("concept_id is recorded only once resolved, never from the raw call: %v", got)
 		}
 		if _, ok := got["names"]; ok {
 			t.Errorf("secret names reached the audit: %v", got)
@@ -265,8 +265,8 @@ func TestExtractResourcesRecordsAllowListedBooleans(t *testing.T) {
 
 	t.Run("service_get records resolve_secrets and reveal", func(t *testing.T) {
 		got := extractResources("service_get", json.RawMessage(`{"service_id":"svc","resolve_secrets":true,"reveal":true}`))
-		if got["resolve_secrets"] != "true" || got["reveal"] != "true" || got["service_id"] != "svc" {
-			t.Errorf("Resources = %v, want service_id, resolve_secrets and reveal", got)
+		if got["resolve_secrets"] != "true" || got["reveal"] != "true" || got["service_id"] != "" {
+			t.Errorf("Resources = %v, want resolve_secrets and reveal, no service_id", got)
 		}
 	})
 
@@ -279,8 +279,22 @@ func TestExtractResourcesRecordsAllowListedBooleans(t *testing.T) {
 
 	t.Run("other JSON types stay dropped", func(t *testing.T) {
 		got := extractResources("service_get", json.RawMessage(`{"service_id":"svc","resolve_secrets":1,"reveal":null}`))
-		if len(got) != 1 || got["service_id"] != "svc" {
-			t.Errorf("Resources = %v, want only service_id", got)
+		if len(got) != 1 || got["resolve_secrets"] != auditInvalidMarker {
+			t.Errorf("Resources = %v, want only resolve_secrets=%s", got, auditInvalidMarker)
+		}
+	})
+
+	t.Run("a flag that is not a boolean is never logged as given", func(t *testing.T) {
+		for _, raw := range []string{`"s3cr3t-value"`, `["s3cr3t-value"]`, `{"k":"s3cr3t-value"}`, `42`} {
+			got := extractResources("secret_resolve", json.RawMessage(`{"concept_id":"svc","reveal":`+raw+`}`))
+			if got["reveal"] != auditInvalidMarker {
+				t.Errorf("reveal=%s: Resources[reveal] = %q, want %q", raw, got["reveal"], auditInvalidMarker)
+			}
+			for k, v := range got {
+				if strings.Contains(v, "s3cr3t") {
+					t.Errorf("reveal=%s: Resources[%s] carries the value: %q", raw, k, v)
+				}
+			}
 		}
 	})
 }

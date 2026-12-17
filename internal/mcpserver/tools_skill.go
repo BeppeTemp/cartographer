@@ -144,11 +144,14 @@ func toolServiceGet(k *kb.KB) Tool {
 			sb.WriteString("\n---\n\n")
 			sb.WriteString(data.Body)
 
+			// The audit records service_id only now that it names a Service.
+			idAudit := map[string]string{"service_id": params.ServiceID}
 			if !params.ResolveSecrets {
-				return textResult(sb.String()), nil
+				return withResultAudit(textResult(sb.String()), idAudit), nil
 			}
 
 			res, err := resolveFrontmatterSecrets(ctx, k, params.ServiceID, fm, nil)
+			res.audit = withAuditResources(res.audit, idAudit)
 			if err != nil {
 				return withResultAudit(errorResult("service_get: resolve_secrets: "+err.Error()), res.audit), nil
 			}
@@ -518,6 +521,10 @@ func toolSecretResolve(k *kb.KB) Tool {
 			return errorResult("secret_resolve: the concept's frontmatter does not parse"), nil
 		}
 		res, err := resolveFrontmatterSecrets(ctx, k, p.ConceptID, fm, p.Names)
+		// The audit records concept_id only now that it names a readable concept
+		// with parsing frontmatter: an argument that resolves to nothing is never
+		// logged as given.
+		res.audit = withAuditResources(res.audit, map[string]string{"concept_id": p.ConceptID})
 		if err != nil {
 			return withResultAudit(errorResult("secret_resolve: "+err.Error()), res.audit), nil
 		}
