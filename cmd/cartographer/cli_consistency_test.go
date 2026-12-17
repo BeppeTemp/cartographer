@@ -189,7 +189,7 @@ func TestEnsureSyncTimerSandboxHomeIsNotAWarning(t *testing.T) {
 	writeOptOut(t, dir, false)
 	var out string
 	errOut := withStderr(t, func() {
-		out = withStdout(t, func() { ensureSyncTimer(dir, []string{"kiro"}) })
+		out = withStdout(t, func() { ensureSyncTimer(dir, []string{"kiro"}, false) })
 	})
 	if !strings.Contains(out, "sync timer not installed: HOME is not this account's home (expected in tests)") {
 		t.Errorf("stdout = %q", out)

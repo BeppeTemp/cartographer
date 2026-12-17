@@ -870,13 +870,11 @@ func printConnectResult(dir string, providers []string, opts connectOptions, res
 		fmt.Printf("warning: skill sync deferred (%s); run `cartographer sync` once the server is up\n", deferralReason(res.DeferredErr))
 	}
 	if !opts.DryRun {
-		ensureSyncTimer(dir, providers)
+		ensureSyncTimer(dir, providers, false)
 		removeLegacyDoctorTimer()
 		ensureClientTray(opts, res)
 	} else {
-		if hookless := hooklessProviders(providers); len(hookless) > 0 {
-			fmt.Printf("[dry-run] would install the sync timer: %s\n", describeHookless(hookless))
-		}
+		ensureSyncTimer(dir, providers, true)
 		if wouldInstallClientTray(opts, res) {
 			fmt.Println("[dry-run] would install the status icon")
 		}
@@ -1018,8 +1016,10 @@ func caFileProblem(e *client.CAFileError) string {
 // silently. An explicit `service sync-timer uninstall` is remembered
 // (clientconfig.SyncTimerOptOut) and respected. The opt-out is read BEFORE
 // anything is installed, and a config that cannot be read counts as opted out:
-// a corrupt file must never be the reason a background job appears.
-func ensureSyncTimer(dir string, providers []string) {
+// a corrupt file must never be the reason a background job appears. A dry run
+// takes the same decision and prints the same notes, then says `[dry-run] would
+// install` instead of installing (#2833).
+func ensureSyncTimer(dir string, providers []string, dryRun bool) {
 	hookless, _ := providersNeedingSyncTimer(providers)
 	if len(hookless) == 0 {
 		return // every provider has a hook, or the timer already covers them
@@ -1031,6 +1031,10 @@ func ensureSyncTimer(dir string, providers []string) {
 	}
 	if cfg != nil && cfg.SyncTimerOptOut {
 		fmt.Printf("note: %s, but the sync timer was explicitly uninstalled — not reinstalling (reset with `cartographer service sync-timer install`)\n", describeHookless(hookless))
+		return
+	}
+	if dryRun {
+		fmt.Printf("[dry-run] would install the sync timer: %s\n", describeHookless(hookless))
 		return
 	}
 	fmt.Printf("installing the sync timer: %s\n", describeHookless(hookless))
