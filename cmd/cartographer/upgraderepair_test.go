@@ -1295,3 +1295,31 @@ func TestWaitAfterSwitch_NoHealthListenerSkipsWait(t *testing.T) {
 		t.Errorf("waited %s with no health listener", d)
 	}
 }
+
+// A stale service running another binary is not switched by sync, but sync
+// names the command that does (#2831).
+func TestRepairStaleServiceBeforeSync_OtherBinaryNamesUpgradeRepair(t *testing.T) {
+	staleServiceFixture(t, "v1.2.0")
+	failIfReplaceCalled(t)
+	repairSameBinaryFn = func(string) bool { return false }
+	out, serr := "", ""
+	out = withStdout(t, func() { serr = withStderr(t, func() { repairStaleServiceBeforeSync("http://127.0.0.1:39273/mcp") }) })
+	if serr != "" {
+		t.Errorf("the advisory belongs on stdout, stderr got %q", serr)
+	}
+	if !strings.Contains(out, "cartographer upgrade-repair") || !strings.Contains(out, "another binary") {
+		t.Errorf("sync must name upgrade-repair for a stale service on another binary, got %q", out)
+	}
+}
+
+// A service on another binary that already reports the current version has
+// nothing to repair: sync stays silent.
+func TestRepairStaleServiceBeforeSync_OtherBinaryAlreadyCurrentIsSilent(t *testing.T) {
+	staleServiceFixture(t, "v1.3.0")
+	failIfReplaceCalled(t)
+	repairSameBinaryFn = func(string) bool { return false }
+	out := withStdout(t, func() { repairStaleServiceBeforeSync("http://127.0.0.1:39273/mcp") })
+	if out != "" {
+		t.Errorf("a current service must not be mentioned, got %q", out)
+	}
+}

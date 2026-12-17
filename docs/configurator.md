@@ -209,8 +209,9 @@ cartographer setup --remote <url> --dry-run                          # the plan,
 
 The install scripts end a first install on `Next: cartographer setup`. The Homebrew cask cannot
 tell a first install from an upgrade, and its caveat names both: `First install: cartographer
-setup`, and for an upgrade that the next `cartographer sync` switches the service to the new binary
-or `cartographer upgrade-repair` does it now (D280). Bare `cartographer` prints the same hint on its `next` line while a loopback server has no service
+setup`, and for an upgrade that the next `cartographer sync` restarts a service running this same binary on the
+new version, and that a service running another binary is switched only by `cartographer
+upgrade-repair` (sync prints a line naming it, D1321). Bare `cartographer` prints the same hint on its `next` line while a loopback server has no service
 behind it or answers with no KB mounted.
 
 ### `cartographer agents`

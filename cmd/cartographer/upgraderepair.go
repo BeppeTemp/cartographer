@@ -229,7 +229,9 @@ func ensureServiceCurrent(configPath, httpAddr, expectedBuild string) error {
 // the previous binary. It acts only on unambiguous evidence: an installed,
 // running service whose program is this very binary, reached over the
 // loopback endpoint this client syncs against, answering /health with a
-// different version. Anything else — an unreachable or unhealthy service
+// different version. A stale service that runs another binary is not
+// switched (D1321): sync prints one advisory line on stdout naming
+// `cartographer upgrade-repair`. Anything else — an unreachable or unhealthy service
 // included — is left to sync's own diagnostics, and a failed replacement is a
 // warning: the sync proceeds either way.
 func repairStaleServiceBeforeSync(serverURL string) {
@@ -247,15 +249,17 @@ func repairStaleServiceBeforeSync(serverURL string) {
 	if ok, _ := upgradeRepairSyncEligible(serverURL, st.HTTPAddr); !ok {
 		return
 	}
-	// A service running another binary (an install.sh copy next to a Cask,
-	// a dev build) would never report this version: replacing it would
-	// restart it on every sync without ever converging.
-	if !repairSameBinaryFn(st.ServiceBinPath) {
-		return
-	}
 	// A /health read on the health listener when TLS is on (config.TLSHealthAddr).
 	hs, err := repairProbeHealthFn(st.ProbeTarget(), repairHealthProbeTimeout)
 	if err != nil || hs.Status != "ok" || hs.Version == "" || versionAlreadyCurrent(hs, expectedBuildFor(true)) {
+		return
+	}
+	// A service running another binary (an install.sh copy next to a Cask,
+	// a dev build) would never report this version: replacing it would
+	// restart it on every sync without ever converging. Sync never switches
+	// the binary (D1321); it says so, once the service is known to be stale.
+	if !repairSameBinaryFn(st.ServiceBinPath) {
+		fmt.Printf("native service runs %s from another binary (%s) than this one (%s) — sync does not switch it; run: cartographer upgrade-repair\n", hs.Version, st.ServiceBinPath, st.BinPath)
 		return
 	}
 	if hs.Version == version {

@@ -470,7 +470,7 @@ dispatched by hand with one of three actions.
   `curl -fsSL https://raw.githubusercontent.com/BeppeTemp/cartographer/main/install.sh | CARTOGRAPHER_INSTALL_TAG=v<next>-rc.<YYYYMMDD>.<n> sh`
   (Windows: `$env:CARTOGRAPHER_INSTALL_TAG='v<next>-rc.<YYYYMMDD>.<n>'` before
   `install.ps1`) installs that tag, checksum-verified like any release, over a stable
-  install; the next `cartographer sync` replaces the native service with it (D199) and
+  install; `cartographer upgrade-repair` switches the native service to it (the next `cartographer sync` only restarts a service already running that binary, D1321) and
   its schema migrations run as a stable upgrade's would. Back to stable: `install.sh`
   with `update` and without the variable installs the newest **stable** release (a
   downgrade while `v<next>` is not out), or `brew reinstall --cask cartographer` for a
