@@ -377,11 +377,16 @@ func authorizeRules(policy auth.Policy, k *kb.KB, name, tool string, args json.R
 		}
 		// Link rewriting walks and writes arbitrary inbound concepts. A bounded
 		// source/destination grant is sufficient only when it is disabled.
+		draftsRewrite := false
 		if (moves.RewriteLinks == nil || *moves.RewriteLinks) && !policy.AllowsWholeKB(name, true) {
 			if only, other := policy.HoldsDraftsOnlyWrite(name); only && !other {
-				return deny(denyDraftsOnly, "pass rewrite_links=false: link rewriting writes pages of any status")
+				// D100005: allowed when no concept page links to a
+				// moved page (checked below, once the pairs pass); the server
+				// rewrites the index lines itself.
+				draftsRewrite = true
+			} else {
+				return deny(denyNeedsWholeKB, "pass rewrite_links=false for a scoped token")
 			}
-			return deny(denyNeedsWholeKB, "pass rewrite_links=false for a scoped token")
 		}
 		pairs := moves.Moves
 		if len(pairs) == 0 {
@@ -397,6 +402,13 @@ func authorizeRules(policy auth.Policy, k *kb.KB, name, tool string, args json.R
 			if err := writeDenial(allowedMoveWrite(policy, k, name, pair.SourceID, pair.TargetID), deny(denyOutsideScope)); err != nil {
 				return err
 			}
+		}
+		if draftsRewrite {
+			var mps []movePair
+			for _, pair := range pairs {
+				mps = append(mps, movePair{pair.SourceID, pair.TargetID})
+			}
+			return draftsMoveLinkers(policy, k, name, mps)
 		}
 		return nil
 	}
@@ -1035,6 +1047,99 @@ func allowedMoveWrite(policy auth.Policy, k *kb.KB, name, sourceID, targetID str
 		}
 	}
 	return verdict
+}
+
+// draftsMoveLinkers is the extra condition of a link-rewriting move under a
+// drafts-only rule: link rewriting writes the linking pages, whatever their
+// status, so it is admitted only when no concept page outside the moved set
+// links to a moved page, and no index.md (root or map) outside the caller's
+// write grant does either (the server rewrites the index lines of the maps the
+// token may write, as on create and delete). It runs again under the git lock,
+// on the post-sync graph. The denial names the linkers the caller may read,
+// never a count, and says only that others exist when none is readable.
+func draftsMoveLinkers(policy auth.Policy, k *kb.KB, name string, pairs []movePair) error {
+	moved := map[okf.ConceptID]bool{}
+	moveMap := map[string]string{}
+	var olds []okf.ConceptID
+	for _, p := range pairs {
+		for _, mp := range movePairs(k, p.from, p.to) {
+			id := okf.ConceptID(mp.from)
+			moved[id] = true
+			olds = append(olds, id)
+			moveMap[mp.from] = mp.to
+		}
+	}
+	var visible []string
+	hidden := false
+	failed := func() error {
+		return deny(denyDraftsOnly, "could not list the pages linking to the moved drafts; pass rewrite_links=false only for a draft nothing links to")
+	}
+	err := k.WalkConceptsLinkingTo(olds, nil, func(id okf.ConceptID, _, _ string) error {
+		if moved[id] {
+			return nil
+		}
+		if allowedID(policy, k, name, string(id), false, "") {
+			visible = append(visible, string(id))
+		} else {
+			hidden = true
+		}
+		return nil
+	})
+	if err != nil {
+		return failed()
+	}
+	maps, err := k.ListArchives()
+	if err != nil {
+		return failed()
+	}
+	for _, mapName := range append([]string{""}, maps...) {
+		if unrestricted, draftsOnly := policy.WriteMatch(name, mapName, "", ""); unrestricted || draftsOnly {
+			continue // inside the grant: the server rewrites its lines
+		}
+		content, _, ierr := k.IndexHash(mapName)
+		if ierr != nil {
+			continue
+		}
+		_, body, _ := okf.SplitFrontmatter(content)
+		base := "index.md"
+		if mapName != "" {
+			base = mapName + "/index.md"
+		}
+		if _, n := kb.RewriteLinks(body, base, moveMap, k.AssetExists); n == 0 {
+			continue
+		}
+		readable := policy.AllowsWholeKB(name, false)
+		if mapName != "" {
+			readable = policy.AllowsCollection(name, mapName, "", false)
+		}
+		if readable {
+			visible = append(visible, base)
+		} else {
+			hidden = true
+		}
+	}
+	if len(visible) == 0 && !hidden {
+		return nil
+	}
+	msg := "link rewriting writes pages outside what this token may write, and "
+	if len(visible) == 0 {
+		msg += "other pages you cannot read link to a moved draft"
+	} else {
+		shown := visible
+		if len(shown) > 5 {
+			shown = shown[:5]
+		}
+		msg += "these pages link to a moved draft: " + strings.Join(shown, ", ")
+		switch {
+		case len(visible) > len(shown) && hidden:
+			msg += " and more, and other pages you cannot read"
+		case len(visible) > len(shown):
+			msg += " and more"
+		case hidden:
+			msg += " and other pages you cannot read"
+		}
+	}
+	return deny(denyDraftsOnly, msg+"; ask a token that may write them to move the draft, or remove those links first")
 }
 
 // movePair is one concept that changes ID when sourceID moves to targetID.
