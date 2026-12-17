@@ -98,3 +98,58 @@ func TestUnknownArgumentIsAuditedAsDenial(t *testing.T) {
 		t.Fatalf("no denied audit record: %+v", auditEntries(t, path))
 	}
 }
+
+// #2850: an unknown key that is a prefix or `_`-suffix of exactly one declared
+// property gets a hint; no match leaves the text as it was; two matches, none.
+func TestUnknownArgumentNamesTheDeclaredOneClose(t *testing.T) {
+	t.Parallel()
+	s := newEraServer(t)
+	tool := &Tool{Name: "probe", InputSchema: json.RawMessage(`{"type":"object","properties":{"concept_id":{},"limit":{},"scope_a":{},"scope_b":{}}}`)}
+	for _, c := range []struct{ args, want string }{
+		{`{"id":"x"}`, "unknown argument(s) id for tool probe; did you mean concept_id?"},
+		{`{"lim":1}`, "unknown argument(s) lim for tool probe; did you mean limit?"},
+		{`{"zzz":1}`, "unknown argument(s) zzz for tool probe"},
+		{`{"scope":1}`, "unknown argument(s) scope for tool probe"},
+	} {
+		err := s.unknownArgumentsError(tool, json.RawMessage(c.args))
+		var je *jsonrpc.Error
+		if !errors.As(err, &je) {
+			t.Fatalf("%s: err = %v", c.args, err)
+		}
+		if strings.Contains(c.want, "did you mean") {
+			if !strings.HasSuffix(je.Message, c.want) {
+				t.Errorf("%s: %q, want suffix %q", c.args, je.Message, c.want)
+			}
+		} else if !strings.HasSuffix(je.Message, c.want) || strings.Contains(je.Message, "did you mean") {
+			t.Errorf("%s: %q, want no hint", c.args, je.Message)
+		}
+	}
+}
+
+// #2850: a one-character or empty key never hints; two hinted keys each name
+// theirs; the hint reaches the wire message of a real tools/call.
+func TestUnknownArgumentHintEdges(t *testing.T) {
+	t.Parallel()
+	s := newEraServer(t)
+	tool := &Tool{Name: "probe", InputSchema: json.RawMessage(`{"type":"object","properties":{"concept_id":{},"limit":{},"query":{}}}`)}
+	msg := func(args string) string {
+		var je *jsonrpc.Error
+		if err := s.unknownArgumentsError(tool, json.RawMessage(args)); !errors.As(err, &je) {
+			t.Fatalf("%s: no refusal", args)
+		}
+		return je.Message
+	}
+	for _, args := range []string{`{"q":1}`, `{"":1}`, `{"l":1}`} {
+		if m := msg(args); strings.Contains(m, "did you mean") {
+			t.Errorf("%s: hinted: %q", args, m)
+		}
+	}
+	if m := msg(`{"id":1,"lim":2}`); !strings.HasSuffix(m, "; id: did you mean concept_id? lim: did you mean limit?") {
+		t.Errorf("two keys: %q", m)
+	}
+	h := openHandler(newEraServer(t))
+	rr := postMCP(t, h, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"concept_read","arguments":{"id":"x","sect":"y"}}}`, nil)
+	if !strings.Contains(rr.Body.String(), "-32602") || !strings.Contains(rr.Body.String(), "for tool concept_read; did you mean section?") {
+		t.Errorf("wire: %.300s", rr.Body.String())
+	}
+}

@@ -634,6 +634,14 @@ func TestResponseResultInvalidParamsNotDoubledAndWideNamesTheOlderServer(t *test
 	}
 }
 
+// #2850: a server's "; did you mean …?" after the tool name keeps the note.
+func TestResponseResultWideDetectionSurvivesADidYouMeanHint(t *testing.T) {
+	_, err := responseResult([]byte(`{"error":{"code":-32602,"message":"invalid params: unknown argument(s) wide for tool search; did you mean wide_x?"}}`))
+	if err == nil || !strings.Contains(err.Error(), "predates") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestResponseResultWideDetectionIsSearchOnlyAndTakesSeveralArguments(t *testing.T) {
 	_, err := responseResult([]byte(`{"error":{"code":-32602,"message":"invalid params: unknown argument(s) foo, wide for tool search"}}`))
 	if err == nil || !strings.Contains(err.Error(), "predates") {

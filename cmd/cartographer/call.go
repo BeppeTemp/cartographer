@@ -322,7 +322,7 @@ func responseResult(resp json.RawMessage) (json.RawMessage, error) {
 			// The sentinel already reads "invalid params": the server's own
 			// prefix is not repeated.
 			detail := strings.TrimSpace(strings.TrimPrefix(msg, "invalid params:"))
-			if args, tool, ok := strings.Cut(strings.TrimPrefix(detail, "unknown argument(s) "), " for tool "); strings.HasPrefix(detail, "unknown argument(s) ") && ok && tool == "search" && slices.Contains(strings.FieldsFunc(args, func(r rune) bool { return r == ',' || r == ' ' }), "wide") {
+			if args, tool, ok := strings.Cut(strings.TrimPrefix(detail, "unknown argument(s) "), " for tool "); strings.HasPrefix(detail, "unknown argument(s) ") && ok && toolBeforeHint(tool) == "search" && slices.Contains(strings.FieldsFunc(args, func(r rune) bool { return r == ',' || r == ' ' }), "wide") {
 				detail += "; this server predates the wide search argument: upgrade it"
 			}
 			return nil, fmt.Errorf("%w: %s", errInvalidParams, detail)
@@ -708,4 +708,11 @@ func (l *lockedBuf) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+// toolBeforeHint drops the "; did you mean …?" a server appends to an unknown
+// argument refusal (#2850); an older server sends no ";".
+func toolBeforeHint(tool string) string {
+	name, _, _ := strings.Cut(tool, ";")
+	return name
 }
