@@ -288,6 +288,11 @@ func judgeWrite(k *kb.KB, toolName string, view *callerView) *ToolResult {
 	if toolName == "source_register" {
 		advice = sourceRegisterAdvice(introduced)
 	}
+	if toolName == "import_session" {
+		// The session is kept: the fix is to stage the corrected pages again (an
+		// add of a staged id replaces it, D100008), then commit again.
+		advice = "Fix each one as its message and fix say: add the corrected pages to the session (an add of an id already staged replaces its operations) and the page, link, index entry or target they need, then commit again; the session is kept. A new page in a map with a curated index needs index_entry: true on its creating write."
+	}
 	for _, f := range introduced {
 		if f.Check == "personal_data" {
 			advice += " For personal_data, remove the value or replace it with a placeholder; this KB's settings.yaml personal_data key (warn, block, off) decides whether it blocks."

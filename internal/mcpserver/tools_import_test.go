@@ -102,8 +102,8 @@ func TestImportSessionAddStagesChunksAndRefusesAWholeBadChunk(t *testing.T) {
 	}
 }
 
-// AC-import-session-24: a duplicate of a current staged id is refused, an id
-// whose live page changed is replaced.
+// AC-import-session-24: a changed add of a staged id replaces it, a duplicate
+// inside one call is refused.
 func TestImportSessionRestagesAStaleIDAndRefusesADuplicate(t *testing.T) {
 	t.Parallel()
 	k, _ := setupGitKB(t)
@@ -121,10 +121,19 @@ func TestImportSessionRestagesAStaleIDAndRefusesADuplicate(t *testing.T) {
 	if msg != "" || again["accepted"].(float64) != 0 || again["staged_ops"].(float64) != 1 || !strings.Contains(again["note"].(string), "already staged, unchanged") {
 		t.Fatalf("identical re-add = %v, %q", again, msg)
 	}
-	// Other operations on the same id, page unchanged: refused, with the way out.
+	// Other operations on the same id, page unchanged: they replace the staged ones.
 	other := `[{"op":"write","id":"imp/page","frontmatter":{"type":"Note","title":"T"},"body":"y"}]`
-	if _, msg := importCall(t, k, ctx, fmt.Sprintf(`{"action":"add","session":%q,"operations":%s}`, id, other)); !strings.Contains(msg, "duplicate id in import session: imp/page") || !strings.Contains(msg, "abort the session") {
-		t.Fatalf("duplicate = %q", msg)
+	rep, msg := importCall(t, k, ctx, fmt.Sprintf(`{"action":"add","session":%q,"operations":%s}`, id, other))
+	if msg != "" || rep["staged_ops"].(float64) != 1 || !strings.Contains(rep["note"].(string), "imp/page") {
+		t.Fatalf("replace = %v, %q", rep, msg)
+	}
+	if r, _ := rep["restaged"].([]interface{}); len(r) != 1 || r[0] != "imp/page" {
+		t.Fatalf("restaged = %v", rep["restaged"])
+	}
+	// A duplicate id inside one add call stays refused.
+	dup := `[{"op":"write","id":"imp/page","frontmatter":{"type":"Note","title":"T"},"body":"p"},{"op":"write","id":"imp/page","frontmatter":{"type":"Note","title":"T"},"body":"q"}]`
+	if _, msg := importCall(t, k, ctx, fmt.Sprintf(`{"action":"add","session":%q,"operations":%s}`, id, dup)); !strings.Contains(msg, "duplicate") {
+		t.Fatalf("duplicate in one call = %q", msg)
 	}
 	// Someone creates the page: the staged operation is stale.
 	if res, err := toolConceptBatch(k, nil).Handler(ctx, json.RawMessage(`{"operations":[{"op":"write","id":"imp/page","frontmatter":{"type":"Note","title":"Live"},"body":"live"}]}`)); err != nil || res.IsError {
