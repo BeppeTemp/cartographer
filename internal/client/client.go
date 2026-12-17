@@ -1302,6 +1302,12 @@ func tooManyAttempts(target string, resp *http.Response) *RemoteError {
 		Message: fmt.Sprintf("%s refused the request: too many failed attempts; %s (a stale token is the usual cause)", target, wait)}
 }
 
+// TooManyAttempts is tooManyAttempts for the stdio bridge, which answers a 429
+// with the words every client path prints.
+func TooManyAttempts(target string, resp *http.Response) *RemoteError {
+	return tooManyAttempts(target, resp)
+}
+
 // serverErrorMessage is the `error.message` of an error body, on one line and
 // at most 200 bytes; empty when the body is not an error object.
 func serverErrorMessage(raw []byte) string {

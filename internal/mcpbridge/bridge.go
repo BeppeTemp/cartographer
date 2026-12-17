@@ -867,6 +867,10 @@ func (b *Bridge) forward(ctx context.Context, scope Scope, raw []byte, m message
 			msg += " (no token was sent: pass --token-env <VAR>)"
 		}
 		b.writeError(m.ID, -32000, msg)
+	case resp.StatusCode == http.StatusTooManyRequests:
+		// The attempt limiter: the same words, with Retry-After, as the client's
+		// other paths; the message never carries the body (#2815).
+		b.writeError(m.ID, -32000, client.TooManyAttempts(reqURL, resp).Error())
 	case resp.StatusCode >= 300 && b.isolatedUnconfirmed(scope):
 		// An older server ignores isolated=1 and its error text can name KBs
 		// outside the folder (a 400 listing everything the token mounts): until

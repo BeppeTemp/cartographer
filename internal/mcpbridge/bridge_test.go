@@ -337,6 +337,33 @@ func TestBridgeBadTokenNamesTheVariable(t *testing.T) {
 	}
 }
 
+// The attempt limiter's 429 reaches the caller with the retry delay, the same
+// words as the client's other paths (#2815), and never the server's body.
+func TestBridgeTooManyAttemptsNamesTheDelay(t *testing.T) {
+	for _, tc := range []struct{ name, retryAfter, want string }{
+		{"delay", "17", "retry in 17s (a stale token"},
+		{"missing", "", "retry later (a stale token"},
+		{"invalid", "soon", "retry later (a stale token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rs := &routedServer{}
+			rs.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
+				http.Error(w, "too many failed attempts from this address", http.StatusTooManyRequests)
+			}))
+			t.Cleanup(rs.Close)
+			b := &Bridge{Cfg: bridgeConfig(rs), Provider: "claude", Dir: t.TempDir(), Token: "wrong"}
+			got := exchange(t, b, initMsg)
+			msg, _ := got["1"]["error"].(map[string]any)["message"].(string)
+			if !strings.Contains(msg, "too many failed attempts; "+tc.want) {
+				t.Fatalf("error = %v", got["1"])
+			}
+		})
+	}
+}
+
 // A client that declares roots while the working directory is bound to nothing
 // is scoped by its roots (an IDE host that spawns outside the workspace).
 func TestBridgeRootsFallback(t *testing.T) {
