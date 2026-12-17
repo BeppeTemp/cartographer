@@ -1,6 +1,7 @@
 ---
 topic: sync-provisioning
 amends: D71
+amended_by: D100002
 ---
 
 # D2777 — A shell with a command string is refused at the write gate, shown at approval and observed by lint, never rejected by the parser
