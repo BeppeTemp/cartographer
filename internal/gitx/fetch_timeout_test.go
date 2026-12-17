@@ -131,7 +131,12 @@ func TestPush_SilentRemoteTimesOut(t *testing.T) {
 	if !errors.As(err, &rte) {
 		t.Fatalf("Push = %v, want a RemoteTimeoutError", err)
 	}
-	if took := time.Since(start); took > 5*time.Second {
+	// Same bound as Fetch: a loaded Windows runner took 5.5s to kill the tree (#2839).
+	bound := 5 * time.Second
+	if runtime.GOOS == "windows" {
+		bound = 20 * time.Second
+	}
+	if took := time.Since(start); took > bound {
 		t.Fatalf("Push took %s, want it bounded by PushTimeout", took)
 	}
 }
