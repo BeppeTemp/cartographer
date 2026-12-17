@@ -116,7 +116,14 @@ func TestImportSessionRestagesAStaleIDAndRefusesADuplicate(t *testing.T) {
 	if _, msg := add(); msg != "" {
 		t.Fatal(msg)
 	}
-	if _, msg := add(); !strings.Contains(msg, "duplicate id in import session: imp/page") {
+	// The same operations again: a no-op that says so.
+	again, msg := add()
+	if msg != "" || again["accepted"].(float64) != 0 || again["staged_ops"].(float64) != 1 || !strings.Contains(again["note"].(string), "already staged, unchanged") {
+		t.Fatalf("identical re-add = %v, %q", again, msg)
+	}
+	// Other operations on the same id, page unchanged: refused, with the way out.
+	other := `[{"op":"write","id":"imp/page","frontmatter":{"type":"Note","title":"T"},"body":"y"}]`
+	if _, msg := importCall(t, k, ctx, fmt.Sprintf(`{"action":"add","session":%q,"operations":%s}`, id, other)); !strings.Contains(msg, "duplicate id in import session: imp/page") || !strings.Contains(msg, "abort the session") {
 		t.Fatalf("duplicate = %q", msg)
 	}
 	// Someone creates the page: the staged operation is stale.
@@ -266,5 +273,36 @@ func TestImportSessionAddUnderADraftsOnlyToken(t *testing.T) {
 		if err := authorizeTool(p, k, "docs", "import_session", json.RawMessage(add(bad))); err != nil && strings.Contains(err.Error(), "manutenzione/") {
 			t.Errorf("the denial names the operation: %v", err)
 		}
+	}
+}
+
+// An identical re-add is a no-op whatever the escaping of its text, and a
+// mixed add stages only what is new.
+func TestImportSessionIdenticalReAddForms(t *testing.T) {
+	t.Parallel()
+	k, _ := setupGitKB(t)
+	ctx := importCtx("token-a", false)
+	id := beginImport(t, k, ctx)
+	call := func(ops string) (map[string]interface{}, string) {
+		return importCall(t, k, ctx, fmt.Sprintf(`{"action":"add","session":%q,"operations":%s}`, id, ops))
+	}
+	esc := `{"op":"write","id":"imp/esc","frontmatter":{"type":"Note","title":"E"},"body":"a < b & c > d \u2028"}`
+	pair := `{"op":"write","id":"imp/par","frontmatter":{"type":"Note","title":"P"},"body":"x"},{"op":"expand","id":"imp/par"}`
+	if _, msg := call(`[` + esc + `,` + pair + `]`); msg != "" {
+		t.Fatal(msg)
+	}
+	out, msg := call(`[` + esc + `]`)
+	if msg != "" || out["accepted"].(float64) != 0 || out["staged_ops"].(float64) != 3 {
+		t.Fatalf("escaped re-add = %v, %q", out, msg)
+	}
+	out, msg = call(`[` + pair + `]`)
+	if msg != "" || out["accepted"].(float64) != 0 || out["staged_ops"].(float64) != 3 {
+		t.Fatalf("joined pair re-add = %v, %q", out, msg)
+	}
+	fresh := `{"op":"write","id":"imp/new","frontmatter":{"type":"Note","title":"N"},"body":"n"}`
+	out, msg = call(`[` + esc + `,` + fresh + `]`)
+	got, _ := out["already_staged"].([]interface{})
+	if msg != "" || out["accepted"].(float64) != 1 || out["staged_ops"].(float64) != 4 || len(got) != 1 || got[0] != "imp/esc" {
+		t.Fatalf("mixed add = %v, %q", out, msg)
 	}
 }

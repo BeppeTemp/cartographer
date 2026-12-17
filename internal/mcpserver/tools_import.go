@@ -1,9 +1,11 @@
 package mcpserver
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
@@ -29,9 +31,9 @@ func toolImportSession(k *kb.KB, facts *factFinder) Tool {
 	commit := gitWrap(k, importCommitTool(k, facts))
 	t := Tool{
 		Name: "import_session",
-		Description: "Stage an import larger than one concept_batch call. One session per KB, one hour. " +
-			"action: begin; add (session, operations: the concept_batch operations, checked on arrival, replaced by id); " +
-			"status (session); abort (session); commit (session, dry_run, plan_hash): all of it, one gate, one commit.",
+		Description: "Stage an import over one concept_batch call. One session per KB, one hour. " +
+			"action: begin; add (session, operations: as concept_batch, checked on arrival; a staged id again: no-op if identical, else refused unless its page changed); " +
+			"status; abort; commit (dry_run, plan_hash): one gate, one commit.",
 		OwnsCommit:    true,
 		WritesNothing: importStagesOnly,
 		Previews:      importCommitDryRun,
@@ -149,6 +151,22 @@ func importAdd(ctx requestContext, k *kb.KB, st *importStore, owner importOwner,
 	for i, raw := range raws {
 		_ = json.Unmarshal(raw, &heads[i]) // a malformed one is the preflight's to word
 	}
+	// An id whose operations are exactly those already staged, on a live page
+	// that did not move, is staged: drop it and say so.
+	var already []string
+	raws, heads, already = dropStagedIdentical(k, state, raws, heads)
+	if len(raws) == 0 {
+		return jsonResult(map[string]interface{}{
+			"session":        session,
+			"accepted":       0,
+			"already_staged": already,
+			"note":           "already staged, unchanged: nothing to do",
+			"staged_ops":     state.Ops,
+			"staged_bytes":   state.Bytes,
+			"remaining_ops":  max(importSessionMaxOps-state.Ops, 0),
+			"restaged":       []string{},
+		}), nil
+	}
 	// What the earlier chunks staged and still holds: an id whose live page
 	// moved since is stale and the new operations replace it.
 	staged := stagedIDs{}
@@ -170,7 +188,7 @@ func importAdd(ctx requestContext, k *kb.KB, st *importStore, owner importOwner,
 			merged[h.ID] = e
 			continue
 		}
-		return ToolResult{}, refusal(fmt.Sprintf("operation %d of %d: duplicate id in import session: %s", i+1, len(raws), h.ID))
+		return ToolResult{}, refusal(fmt.Sprintf("operation %d of %d: duplicate id in import session: %s is already staged with different operations and its page did not change; to replace it abort the session and stage again, or drop this operation", i+1, len(raws), h.ID))
 	}
 	if _, err := batchPreflight(ctx, k, raws, caps, staged); err != nil {
 		return ToolResult{}, err
@@ -182,14 +200,84 @@ func importAdd(ctx requestContext, k *kb.KB, st *importStore, owner importOwner,
 	if err != nil {
 		return ToolResult{}, err
 	}
-	return jsonResult(map[string]interface{}{
+	res := map[string]interface{}{
 		"session":       session,
 		"accepted":      len(raws),
 		"staged_ops":    after.Ops,
 		"staged_bytes":  after.Bytes,
 		"remaining_ops": max(importSessionMaxOps-after.Ops, 0),
 		"restaged":      supersedes,
-	}), nil
+	}
+	if len(already) > 0 {
+		res["already_staged"] = already
+	}
+	return jsonResult(res), nil
+}
+
+// dropStagedIdentical removes from the add the ids whose operations equal, in
+// order, the ones the session holds for them, on a live page still at the
+// recorded hash; it returns what is left and the dropped ids.
+func dropStagedIdentical(k *kb.KB, state *importState, raws []json.RawMessage, heads []importOpHead) ([]json.RawMessage, []importOpHead, []string) {
+	held := map[string][]string{} // id -> compact operations since its last supersession
+	for _, c := range state.Chunks {
+		for _, id := range c.Supersedes {
+			delete(held, id)
+		}
+		var ops []json.RawMessage
+		if json.Unmarshal(c.Ops, &ops) != nil {
+			continue
+		}
+		for _, op := range ops {
+			var h importOpHead
+			if json.Unmarshal(op, &h) != nil || h.ID == "" {
+				continue
+			}
+			held[h.ID] = append(held[h.ID], compactJSON(op))
+		}
+	}
+	mine := map[string][]string{}
+	for i, h := range heads {
+		mine[h.ID] = append(mine[h.ID], compactJSON(raws[i]))
+	}
+	same := map[string]bool{}
+	var already []string
+	for id, ops := range mine {
+		e, ok := state.Staged[id]
+		if !ok || id == "" || e.Hash != importLiveHash(k, id) || !slices.Equal(ops, held[id]) {
+			continue
+		}
+		same[id] = true
+		already = append(already, id)
+	}
+	sort.Strings(already)
+	var outRaws []json.RawMessage
+	var outHeads []importOpHead
+	for i, h := range heads {
+		if !same[h.ID] {
+			outRaws = append(outRaws, raws[i])
+			outHeads = append(outHeads, h)
+		}
+	}
+	return outRaws, outHeads, already
+}
+
+// compactJSON is the canonical text of an operation: decoded and encoded
+// again with sorted keys and no HTML escaping, so the stored (escaped) form and
+// the received one compare equal.
+func compactJSON(raw json.RawMessage) string {
+	var v interface{}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if dec.Decode(&v) != nil {
+		return string(raw)
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(v) != nil {
+		return string(raw)
+	}
+	return b.String()
 }
 
 // seenBefore reports whether an earlier operation of the chunk has the id.
