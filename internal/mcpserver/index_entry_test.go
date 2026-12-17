@@ -171,7 +171,7 @@ func TestConceptBatch_IndexEntry_GeneratedAndAlreadyLinked(t *testing.T) {
 		t.Fatalf("%+v", tr.Content)
 	}
 	notes := fmt.Sprint(out["curated_indexes"])
-	if !strings.Contains(notes, "gen/index.md is generated: it lists gen/new already") || !strings.Contains(notes, "already links docs/old") {
+	if !strings.Contains(notes, "gen/index.md is generated: it will list gen/new") || !strings.Contains(notes, "already links docs/old") {
 		t.Fatalf("notes = %s", notes)
 	}
 	// gitWrap regenerates the block; the handler must not add its own heading.
@@ -255,7 +255,7 @@ func TestConceptNew_IndexEntry(t *testing.T) {
 		t.Fatalf("commits = %d, want 1", got)
 	}
 
-	if tr = call("gen/fresh"); tr.IsError || !containsText(tr, "is generated: it lists gen/fresh already") {
+	if tr = call("gen/fresh"); tr.IsError || !containsText(tr, "is generated: it will list gen/fresh") {
 		t.Fatalf("generated: %+v", tr.Content)
 	}
 

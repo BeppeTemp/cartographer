@@ -474,3 +474,10 @@ func TestCallBatchWritesNothing(t *testing.T) {
 		t.Errorf("read-only HOME, --instructions: exit %d %s", code, e)
 	}
 }
+
+func TestEscapeLinesKeepsLineBreaksAndEscapesTheRest(t *testing.T) {
+	got := escapeLines("refused:\nline two\x1b[2J\r\nEnd")
+	if want := "refused:\n  line two\\x1b[2J\n  End"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

@@ -399,7 +399,7 @@ fixed-scope run the config is not read at all, so a broken file never blocks it.
 `--token-env <VAR>` names the variable that holds the bearer token and is the only way one is sent: a
 token flag does not exist, a value that is not a variable name is refused without being echoed, an
 empty variable is an error, and `CARTOGRAPHER_TOKENS` is never read implicitly (on the server it is the
-whole token table). A 401 with no token says to pass `--token-env <VAR>`. `--ca-file` and
+whole token table). A 401 with no token says to pass `--token-env <VAR>`. An unset `--token-env` variable says the flag takes the NAME of a variable and, when the argument is 24 characters or more, that it looks like a token value (never printed); `connect` says the same before it runs. `--ca-file` and
 `--allow-insecure-http` (or `CARTOGRAPHER_CA_FILE`, `CARTOGRAPHER_ALLOW_INSECURE_HTTP=1`) are as for
 `connect`; the https rule is the same, and `--url` with a `kb` query parameter or a password is refused.
 The routed endpoint is learned from `/health` when the config records none (this also serves a

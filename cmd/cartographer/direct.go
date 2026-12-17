@@ -129,6 +129,21 @@ func directKBNames(sel repeatedString) ([]string, error) {
 	return names, nil
 }
 
+// tokenEnvValueLen is the length from which an unset --token-env argument is
+// said to look like a pasted token rather than a variable name.
+const tokenEnvValueLen = 24
+
+// unsetTokenEnvError words an unset or empty --token-env variable for every
+// subcommand that takes the flag (call, mcp, connect). It never prints the
+// argument: a pasted token can pass the name check.
+func unsetTokenEnvError(name string) error {
+	msg := "the variable given to --token-env is unset or empty, so no bearer token would be sent: --token-env takes the NAME of a variable that holds the token"
+	if len(name) >= tokenEnvValueLen {
+		msg += "; the argument is long and looks like a token value, not a variable name"
+	}
+	return errors.New(msg)
+}
+
 // tokenFromEnv validates --token-env and reads it. An empty variable is an
 // error that does not repeat the argument (a pasted token may pass the name
 // check).
@@ -139,7 +154,7 @@ func tokenFromEnv(name string) (string, error) {
 	v := os.Getenv(name)
 	if v == "" {
 		// Never the argument: a pasted token can pass the name check.
-		return "", errors.New("the variable given to --token-env is unset or empty, so no bearer token would be sent")
+		return "", unsetTokenEnvError(name)
 	}
 	return v, nil
 }
@@ -269,6 +284,10 @@ func finishTarget(cfg *clientconfig.Config, token string, strict bool) error {
 	if err != nil {
 		if !strict {
 			return nil
+		}
+		if token == "" && errors.Is(err, client.ErrUnauthorized) {
+			// A fixed-scope run sends a bearer only for an explicit --token-env.
+			return fmt.Errorf("%w (no token was sent: pass --token-env <VAR>)", err)
 		}
 		return err
 	}

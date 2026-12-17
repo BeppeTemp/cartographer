@@ -488,6 +488,12 @@ func cmdConnect(args []string) int {
 	// server_name is already present in .cartographer.yaml (escape hatch).
 	passed := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { passed[f.Name] = true })
+	// A long --token-env argument that names no set variable is a pasted token:
+	// say so before the run, as `call` does (#2822), never echoing it.
+	if passed["token-env"] && len(*tokenEnv) >= tokenEnvValueLen && os.Getenv(*tokenEnv) == "" {
+		fmt.Fprintln(os.Stderr, "Error: --token-env:", unsetTokenEnvError(*tokenEnv))
+		return 2
+	}
 
 	var existing *clientconfig.Config
 	if c, err := loadConfigForWrite(dir); err != nil {
