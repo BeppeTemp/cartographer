@@ -400,7 +400,17 @@ event records the resolver hooks asked (`secret_resolver`), never the key nor th
 `age-keygen` 1.4 and later makes a post-quantum identity by default, whose recipient starts with
 `age1pq1`; `cartographer kb secrets init` accepts it like a classic `age1…` one. The `sops` the
 server runs must support age post-quantum recipients (sops 3.13.3 or later is known
-to work); a team on an older `sops` generates a classic key with `age-keygen -pq=false -o <file>`.
+to work, see below); a team on an older `sops` generates a classic key with `age-keygen -pq=false -o <file>`.
+
+### Minimum sops version
+
+The server needs **sops 3.11.0 or later**. It was established from the command lines the code runs
+(`internal/sops`): `sops decrypt` and `sops encrypt` fed on stdin with `--filename-override`, which
+sops supports from 3.10.0 ("Allow to encrypt and decrypt from stdin", its 3.10.0 release notes), and
+`sops set --value-stdin`, added in 3.11.0 (its release notes); the newer of the two is the floor.
+Nightly tests pin 3.13.3. A sops before 3.10 answers `Error: no file specified` (seen with 3.9.4): the
+tool then says the sops binary failed and names the minimum, not the age key. Post-quantum age
+recipients need a newer sops still (above).
 
 ### The operator/Cartographer boundary
 

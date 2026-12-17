@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/kb"
+	"github.com/BeppeTemp/cartographer/internal/sops"
 )
 
 // setupServiceTestKB builds a temp KB (via setupTestKB) plus a Service
@@ -325,6 +326,26 @@ func TestSecretResolve_DecryptFailureNamesTheAgeKeyNotThePaths(t *testing.T) {
 		if strings.Contains(text, leak) {
 			t.Errorf("error leaks %q: %q", leak, text)
 		}
+	}
+}
+
+// #2826: an old sops that prints its usage error is a binary problem, not a key one.
+func TestSecretResolve_OldSopsIsNotReportedAsABadAgeKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake sops script requires a POSIX shell")
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho \"Error: no file specified\" >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "sops"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	k := secretRefsKB(t)
+	k.AuthName = "kb-a"
+	res := callSecretTool(t, toolSecretResolve(k), map[string]any{"concept_id": "svc-refs", "names": []string{"PW"}})
+	text := res.Content[0].Text
+	if !res.IsError || strings.Contains(text, "age key") || !strings.Contains(text, "sops binary failed") || !strings.Contains(text, sops.MinVersion) {
+		t.Fatalf("error = %q", text)
 	}
 }
 

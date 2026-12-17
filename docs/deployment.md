@@ -2045,7 +2045,8 @@ perimeter, `rw` on the perimeter's KBs, `artifacts: r`, no other KB. Declare the
 `secrets: none` (D1894) is the same shape for secrets: the rule grants what its `access` grants except `secret_resolve`,
 `secret_set`, `service_get` with `resolve_secrets`, and any `concept_write`, `concept_new`, `concept_patch`,
 `concept_batch`, `concept_merge` or `concept_expand` whose arguments name `secret_refs` or `secrets_source` (a
-conservative scan: a false positive denies). They answer `secrets_restricted`. An unselected rule (no maps, journals or types) of the token without the key
+conservative scan: a false positive denies). They answer `secrets_restricted` at call time: the tools stay in `tools/list`
+(a client builds its tool list from it, D1191), only the call is refused. An unselected rule (no maps, journals or types) of the token without the key
 restores them; on an `access: r` rule it holds no authority but still decides what the Atlas shows: without the key, or with
 `secrets: allow`, the KB's secret files (names, pointers and ciphertext) stay visible, with `secrets: none` they are hidden.
 A `surveyor` token always has it.
