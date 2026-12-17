@@ -232,9 +232,14 @@ func Create(kbRoot, relativePath, pointer, value, keyFile string, env ...string)
 	cmd.Dir = realRoot
 	cmd.Stdin = bytes.NewReader(plain)
 	cmd.Env = childEnv
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout // stderr is dropped: sops diagnostics may echo the value
+	// stderr only classifies the failure and is never kept: sops diagnostics may
+	// echo the value.
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
+		if isUsageError(stderr.String()) {
+			return newUsageError(err, "", relativePath)
+		}
 		return newError(nil, err, "sops encrypt failed on %s", relativePath)
 	}
 	root, err := yamlDocument(stdout.Bytes())

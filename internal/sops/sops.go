@@ -67,6 +67,19 @@ func isUsageError(stderr string) bool {
 	return false
 }
 
+// newUsageError is the answer when sops rejects the arguments Cartographer
+// passes: the cause and the floor, never sops's own text (kept in the detail).
+//
+// stderr is the detail kept for the log: Decrypt passes its stderr, Set passes
+// "" because the combined output of `sops set` may hold decrypted material.
+func newUsageError(err error, stderr, relativePath string) *Error {
+	detail := err
+	if stderr != "" {
+		detail = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr))
+	}
+	return newError(ErrUsage, detail, "the sops binary failed on %s: it does not accept the arguments Cartographer passes (sops %s or later is required)", relativePath, MinVersion)
+}
+
 // ErrUnknownName marks a name asked of ResolveNamed that no reference
 // declares. It carries no text of the call: the tool words the answer from the
 // names the concept declares (a secret error never repeats what the caller typed).
@@ -187,7 +200,7 @@ func Decrypt(kbRoot, relativePath string, env ...string) (*SecretFile, error) {
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		if isUsageError(stderr.String()) {
-			return nil, newError(ErrUsage, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String())), "the sops binary failed on %s: it does not accept the arguments Cartographer passes (sops %s or later is required)", relativePath, MinVersion)
+			return nil, newUsageError(err, stderr.String(), relativePath)
 		}
 		return nil, newError(ErrDecrypt, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String())), "could not decrypt %s", relativePath)
 	}
@@ -391,9 +404,13 @@ func Set(kbRoot, relativePath, pointer, value string, env ...string) error {
 	cmd.Dir = kbRoot
 	cmd.Stdin = bytes.NewReader(encoded)
 	cmd.Env = childEnv
-	_, err = cmd.CombinedOutput()
+	out, err := cmd.CombinedOutput()
 	if err != nil {
-		// SOPS may include decrypted material in diagnostics. Never surface it.
+		// SOPS may include decrypted material in diagnostics. Never surface it:
+		// the output only classifies the failure, as in Decrypt.
+		if isUsageError(string(out)) {
+			return newUsageError(err, "", relativePath)
+		}
 		return newError(nil, err, "sops set failed on %s", relativePath)
 	}
 	updated, err := os.ReadFile(tmpName)
