@@ -1449,10 +1449,20 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 	}
 	// Clients travels with it: connecting a provider must not pull or
 	// materialize a KB it is not bound to (D170).
-	pullCfg := &clientconfig.Config{ServerURL: opts.ServerURL, ServerName: opts.Name, Auth: opts.Auth, Token: opts.Token, AllowInsecureHTTP: opts.AllowInsecureHTTP, CAFilePath: opts.CAFile, KnownKBs: pullKBs, Clients: existing.Clients, SigningKeys: existing.SigningKeys}
-	projections, projErr := allProjections(pullCfg, opts.Providers, opts.Dir)
-	if projErr != nil {
-		return connectResult{}, projErr
+	pullCfg := connectPullConfig(existing, opts, pullKBs)
+	// The holds sync applies (heldKBs): a KB the server could not mount now is
+	// kept, not pruned, and out of the pull set.
+	var held []heldKB
+	if healthErr == nil && facts.health != nil {
+		held = heldKBs(existing.KnownKBs, kbs, facts.health.SkippedKBs, declaredTransversal(pullCfg, opts.Providers))
+		pullCfg.HeldKBs = heldNames(held)
+	}
+	// A provider whose projections cannot be resolved (an explicit workspace
+	// that is gone) costs only itself, as in sync (#1502).
+	projections, providerFailures := allProjectionsPartial(pullCfg, opts.Providers, opts.Dir)
+	var holdWarnings []string
+	for _, f := range providerFailures {
+		holdWarnings = append(holdWarnings, fmt.Sprintf("%s: not projected: %v", f.Provider, f.Err))
 	}
 	manifests, pullErr := connectPull(pullCfg, projections)
 	if errors.Is(pullErr, provisioning.ErrSignature) {
@@ -1562,13 +1572,31 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 		}
 	}
 	mcpEntries := allEntryNames(written)
-	res := connectResult{Providers: opts.Providers, ConfigsWritten: configsWritten, MCPEntries: mcpEntries, Warnings: configWarnings}
+	res := connectResult{Providers: opts.Providers, ConfigsWritten: configsWritten, MCPEntries: mcpEntries, Warnings: append(slices.Clone(configWarnings), holdWarnings...)}
 	if pullErr != nil {
 		res.Deferred = true
 		res.DeferredErr = pullErr
 	} else {
 		materialize := func() (map[string]provisioning.AppliedResult, error) {
-			return materializeForProviders(manifests, projections, opts.Dir, facts.Version, opts.DryRun, false /* noHeal */, portabilityOptions{SearchRoots: existing.ScanRoots(), Paths: existing.Paths, Streams: syncStreams{Out: opts.Out, Err: opts.Out}, HeldPlugins: heldPlugins(existing), MCPTokenEnv: tokenEnvName(pullCfg), MCPReservedNames: []string{pullCfg.ServerName}}, kbOrderForProviders(pullCfg, opts.Providers), existing.ApprovedMCPHashes())
+			// The placeholder step below fills existing.Paths after the pull.
+			pullCfg.Paths = existing.Paths
+			var pruneDenied []string
+			var writeDenied []writeDenial
+			heldTransversal := map[string][]string{}
+			for _, p := range opts.Providers {
+				if names := pullCfg.HeldTransversalKBs(p); len(names) > 0 {
+					heldTransversal[p] = names
+				}
+			}
+			port := portabilityFor(pullCfg, syncStreams{Out: opts.Out, Err: opts.Out}, held, followingProviders(pullCfg, opts.Providers), heldTransversal).collecting(&pruneDenied, &writeDenied)
+			out, err := materializeForProviders(manifests, projections, opts.Dir, facts.Version, opts.DryRun, false /* noHeal */, port, kbOrderForProviders(pullCfg, opts.Providers), existing.ApprovedMCPHashes())
+			if len(pruneDenied) > 0 {
+				res.Warnings = appendUnique(res.Warnings, "could not remove files of unbound workspaces (permission denied; retried next sync): "+escapeControl(strings.Join(pruneDenied, ", ")))
+			}
+			if len(writeDenied) > 0 {
+				res.Warnings = appendUnique(res.Warnings, writeDeniedSummary(denialLines(writeDenied)))
+			}
+			return out, err
 		}
 		applied, err := materialize()
 		if err != nil {
@@ -1867,4 +1895,18 @@ func printRestartHints(w io.Writer, providers []string) {
 	if len(cli) > 0 {
 		fmt.Fprintf(w, "restart the %s sessions to load the skills and instructions\n", strings.Join(cli, ", "))
 	}
+}
+
+// connectPullConfig is the configuration the connect half projects and pulls
+// from: a copy of the one loaded, with the server settings of this run and the
+// KBs it pulls. It is a copy and not a hand-picked subset: a field the
+// projections read (the scope, the workspace bindings, the derived state, the
+// KB options) that was left out made connect and reconnect project a
+// workspace-scoped provider at user scope until the next sync (#2845).
+func connectPullConfig(existing *clientconfig.Config, opts connectOptions, pullKBs []string) *clientconfig.Config {
+	pull := *existing
+	pull.ServerURL, pull.ServerName, pull.Auth, pull.Token = opts.ServerURL, opts.Name, opts.Auth, opts.Token
+	pull.AllowInsecureHTTP, pull.CAFilePath = opts.AllowInsecureHTTP, opts.CAFile
+	pull.KnownKBs = pullKBs
+	return &pull
 }

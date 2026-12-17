@@ -1408,6 +1408,21 @@ type portabilityOptions struct {
 	WriteDenied *[]writeDenial
 }
 
+// portabilityFor is the options of one materialize pass, shared by sync and
+// connect so the two never differ in what they hold: the derived repositories
+// waiting for consent, the plugins and KBs that cannot be read this run, and the
+// transversal KBs held per provider (#2845).
+func portabilityFor(cfg *clientconfig.Config, streams syncStreams, held []heldKB, followers []string, heldTransversal map[string][]string) portabilityOptions {
+	return portabilityOptions{HeldDerived: cfg.HeldDerivedPaths(), SearchRoots: cfg.ScanRoots(), Paths: cfg.Paths, Streams: streams, HeldPlugins: heldPlugins(cfg), HeldKBs: heldSet(held, followers), HeldFolders: heldNames(held), HeldTransversal: heldTransversal, HeldFor: stringSet(followers), MCPTokenEnv: tokenEnvName(cfg), MCPReservedNames: []string{cfg.ServerName}}
+}
+
+// collecting makes a denied prune or write a collected denial instead of a
+// fatal error.
+func (p portabilityOptions) collecting(prune *[]string, write *[]writeDenial) portabilityOptions {
+	p.PruneDenied, p.WriteDenied = prune, write
+	return p
+}
+
 // kbOrder, keyed by provider, is the KB names in that provider's explicit
 // binding order (D182 WP2) — omitted or nil for a provider entry means no
 // explicit binding, so its instructions block keeps the alphabetical
