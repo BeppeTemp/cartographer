@@ -287,3 +287,36 @@ func TestSubtreeChangeNamesTheSeed(t *testing.T) {
 		t.Fatalf("subtree changes = %+v, want client-kb from team-kb", got)
 	}
 }
+
+// The older-server note is printed on the first sync only, until the server
+// answers the argument again.
+func TestSyncSubtreePredatesNoteIsSaidOnce(t *testing.T) {
+	const note = "server predates --subtree"
+	e, _ := subtreeEnv(t)
+	e.srv.set(func(s *lineageServer) { s.refuseDesc = true })
+	_, first, _ := e.syncOut(t, syncOptions{})
+	_, second, _ := e.syncOut(t, syncOptions{})
+	if strings.Count(first, note) != 1 || strings.Contains(second, note) {
+		t.Errorf("first:\n%s\nsecond:\n%s", first, second)
+	}
+}
+
+// A run that did not ask the server (no prefetch) neither says the older-server
+// note nor counts as the server answering the argument: the remembered note
+// stays; a seed answered with descendants is what clears it.
+func TestComputeSubtreeAnsweredOnlyWhenTheServerAnswered(t *testing.T) {
+	cfg := &clientconfig.Config{KnownKBs: []string{"seed-kb", "ok-kb"}, Agents: []string{"claude"},
+		Workspaces: map[string][]clientconfig.WorkspaceBinding{"claude": {{Path: t.TempDir(), KBs: []string{"seed-kb"}, Subtree: true}}}}
+	cfg.SetWorkspaceScope("claude", clientconfig.ScopeWorkspace)
+	var next clientconfig.DerivedState
+	if n := computeSubtree(cfg, nil, &next); n.Answered || n.Predates {
+		t.Errorf("a run that asked nothing: %+v", n)
+	}
+	pre := &prefetched{cs: candidateSet{
+		Named:       map[string][]contract.Artifact{"seed-kb": nil},
+		Descendants: map[string]contract.Descendants{"seed-kb": {Names: []string{"ok-kb"}}},
+	}, kbs: map[string]bool{"seed-kb": true}}
+	if n := computeSubtree(cfg, pre, &next); !n.Answered {
+		t.Errorf("an answered seed: %+v", n)
+	}
+}

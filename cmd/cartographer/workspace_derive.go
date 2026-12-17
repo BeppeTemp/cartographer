@@ -109,8 +109,14 @@ func deriveWorkspaceBindings(cfg *clientconfig.Config, targets []string, dir str
 		fmt.Fprintf(errw, "subtree of %s is cut at %d KBs: the farthest are not served\n", escapeControl(kb), clientconfig.MaxLineageClosure)
 	}
 	if subtreeNotes.Predates {
-		fmt.Fprintln(errw, "server predates --subtree: a binding with subtree serves its own KBs only until the server is upgraded")
+		// Said once: the machine file remembers it until the server answers.
+		if !cfg.Derived().SubtreePredatesNoted {
+			fmt.Fprintln(errw, "server predates --subtree: a binding with subtree serves its own KBs only until the server is upgraded")
+		}
 	}
+	// Carried forward on a run that did not ask the server (pre == nil), and
+	// cleared only when a seed was actually answered with descendants.
+	next.SubtreePredatesNoted = subtreeNotes.Predates || (cfg.Derived().SubtreePredatesNoted && !subtreeNotes.Answered)
 	for _, kb := range notes.Held {
 		fmt.Fprintf(errw, "held %s: the server could not mount it\n", escapeControl(kb))
 	}
@@ -394,6 +400,7 @@ func subtreeIdle(cfg *clientconfig.Config, targets []string) []string {
 type subtreeNotes struct {
 	Unavailable []string // seeds whose descendants the server could not read
 	Capped      []string // seeds whose list reached the cap
+	Answered    bool     // a seed was answered with its descendants: the server knows the argument
 	Predates    bool     // an older server: it refused the argument, or a seed with a stored entry answered no field
 }
 
@@ -443,6 +450,7 @@ func computeSubtree(cfg *clientconfig.Config, pre *prefetched, next *clientconfi
 			keep()
 			continue
 		}
+		notes.Answered = true
 		var names []string
 		capped := d.Truncated
 		for _, n := range d.Names {

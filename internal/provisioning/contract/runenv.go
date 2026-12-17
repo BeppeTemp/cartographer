@@ -103,6 +103,9 @@ func ParseRunEnv(list []string) ([]RunEnvEntry, error) {
 		}
 		seen[name] = true
 		if forbiddenRunEnvName(name) {
+			if strings.HasPrefix(name, tokenEnvPrefix) {
+				return nil, fmt.Errorf("run_env[%s]: this variable carries the Cartographer token, which the script never receives, so it cannot be set", name)
+			}
 			return nil, fmt.Errorf("run_env[%s]: this variable loads code into the script before it runs and cannot be set", name)
 		}
 		if strings.ContainsAny(value, "\x00\n\r") {

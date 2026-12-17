@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -318,7 +319,13 @@ func responseResult(resp json.RawMessage) (json.RawMessage, error) {
 			// tool's own refusal: exit 1. The other -32602 answers, "unknown
 			// tool" and "no Cartographer tool is available in this folder",
 			// are not arguments and stay exit 2.
-			return nil, fmt.Errorf("%w: %s", errInvalidParams, msg)
+			// The sentinel already reads "invalid params": the server's own
+			// prefix is not repeated.
+			detail := strings.TrimSpace(strings.TrimPrefix(msg, "invalid params:"))
+			if args, tool, ok := strings.Cut(strings.TrimPrefix(detail, "unknown argument(s) "), " for tool "); strings.HasPrefix(detail, "unknown argument(s) ") && ok && tool == "search" && slices.Contains(strings.FieldsFunc(args, func(r rune) bool { return r == ',' || r == ' ' }), "wide") {
+				detail += "; this server predates the wide search argument: upgrade it"
+			}
+			return nil, fmt.Errorf("%w: %s", errInvalidParams, detail)
 		}
 		return nil, errors.New(msg)
 	}
