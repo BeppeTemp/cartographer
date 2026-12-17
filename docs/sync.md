@@ -125,7 +125,8 @@ session-start syncs replace it once. It runs the very same in-process sync as pl
 authorization, pinned keys and point approvals. Automatic
 repair never invents an approval and never broadens trust; it also
 never disconnects or reconnects a provider. It only runs when Compass is configured against
-that same native service over loopback HTTP; any other endpoint is skipped rather than contacted.
+that same native service over loopback HTTP; any other endpoint is skipped rather than contacted. A stale service
+running another binary is never switched by sync: it prints a line naming `cartographer upgrade-repair`, which does.
 
 ### What a provider that follows the server reports
 

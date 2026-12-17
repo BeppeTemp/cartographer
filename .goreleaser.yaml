@@ -105,8 +105,9 @@ homebrew_casks:
     # stanza is written verbatim through `custom_block` and no `hooks` are set.
     # These steps run in Homebrew's sandbox — temporary HOME, the real one
     # unreadable, no network — which is why the Cask no longer calls
-    # `cartographer upgrade-repair`: the next `cartographer sync` replaces a
-    # native service still running the previous binary (D199, amends D121).
+    # `cartographer upgrade-repair`: the next `cartographer sync` restarts a
+    # native service still running the previous build of this same binary (D199,
+    # amends D121); a service on another install path needs upgrade-repair (D1321).
     # The one command a first install needs next (D253). Homebrew prints the
     # caveat after `brew install`, after every `brew upgrade` and under
     # `brew info`, and cannot tell the three apart, so it names both next
@@ -114,7 +115,7 @@ homebrew_casks:
     # only on a fresh install. Naming upgrade-repair here is text for the
     # user, not a step Homebrew runs: the guard's no-upgrade-repair check
     # skips this line.
-    caveats: "First install: cartographer setup   (server, first knowledge base and agents, in one guided step)\nUpgrade:       nothing to do — the next cartographer sync switches the service to the new binary; cartographer upgrade-repair does it now"
+    caveats: "First install: cartographer setup   (server, first knowledge base and agents, in one guided step)\nUpgrade:       nothing to do — the next cartographer sync restarts the service on the new version; if it runs another install's binary, run cartographer upgrade-repair"
     custom_block: |
       postflight_steps do
         on_macos do

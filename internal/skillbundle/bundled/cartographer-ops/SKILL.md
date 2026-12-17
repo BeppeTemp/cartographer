@@ -95,8 +95,9 @@ Use the channel the binary came from; installing over it from another one leaves
 Cartographers on `PATH`.
 
 - macOS: `brew upgrade --cask beppetemp/tap/cartographer`. The next `cartographer sync` (every
-  agent session start runs one) replaces the running service with the new binary, so **no
-  follow-up command is needed**; run `cartographer upgrade-repair` to do it immediately.
+  agent session start runs one) replaces the running service when it runs this same binary, so **no
+  follow-up command is needed**; a service running another binary (an `install.sh` copy) is
+  left alone, sync says so, and `cartographer upgrade-repair` switches it (or does it at once).
 - Windows: `install.ps1 update`, from PowerShell:
   `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BeppeTemp/cartographer/main/install.ps1))) update`.
   It verifies the checksum, swaps the binary even while the service runs from it, and runs
