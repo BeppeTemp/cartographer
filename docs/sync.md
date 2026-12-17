@@ -698,10 +698,10 @@ are pending once after upgrade and need one accept.
 - **`sync` applies the lineage in the same run and says what it widened.** The KBs the effective
   bindings and provider sets hold by lineage and no pull covered are pulled once, right after the
   lineage is stored, and merged into the pulls the manifest build reuses (a KB is pulled once per run,
-  and the lineage KBs' own `relations` are not read). Their artifacts, instructions and MCP scope reach
-  the repository or the provider in that run: the routed `?kbs=` and the per-KB entries are built after
-  the derivation, so they carry them too. A lineage KB whose pull fails skips every projection that holds
-  it, like a hand-bound KB (#350), and the stored entry of each seed that names it is put back as it was.
+  and the lineage KBs' own `relations` are not read). Their instructions, agents, hooks, MCP scope and the
+  skills they mark `inherit: true` (the others are dropped, `docs/kb-inheritance.md`) reach the repository or
+  the provider in that run: the routed `?kbs=` and the per-KB entries are built after
+  the derivation, so they carry them too. A lineage KB whose pull fails skips every projection that holds it, like a hand-bound KB (#350), and the stored entry of each seed that names it is put back as it was.
   Before the apply, `sync` prints `bound by paths.yaml: <kb> in <path>`, `bound by lineage: <kb> (from
   <seed>) in <path>` and `<provider>: <kb> bound by lineage (from <seed>)` (and the `no longer bound
   by ...` forms) for what changed against the previous derived file, under the `[dry-run]` prefix in a
