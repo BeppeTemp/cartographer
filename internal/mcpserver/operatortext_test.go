@@ -25,6 +25,9 @@ var cliCommandRE = regexp.MustCompile("cartographer (serve|setup|kb|version|upda
 
 func assertNoCLICommand(t *testing.T, what, text string) {
 	t.Helper()
+	// #2848: `cartographer run` stated as conditional on the client being
+	// installed is the one command a generic text may name (secrets steer).
+	text = strings.NewReplacer("`cartographer run` (with the Cartographer client installed)", "", "cartographer run (with the Cartographer client installed)", "", "`cartographer run`, with the Cartographer client installed", "").Replace(text)
 	if m := cliCommandRE.FindString(text); m != "" {
 		t.Errorf("%s tells a generic connection to run %q: %.600s", what, m, text)
 	}
@@ -96,7 +99,7 @@ func TestGenericConnectionIsNeverToldToRunACLICommand(t *testing.T) {
 	}
 
 	// A KB that declares secrets (#2825): the guide's authority line, for the
-	// generic connection, names no command; the provisioned twin names the run.
+	// generic connection, names `cartographer run` only as conditional on the client.
 	sh := secretListHarness(t)
 	if g := guideFor(t, sh, resolverAdmin); !strings.Contains(g, "This KB has secrets") {
 		t.Fatalf("the harness KB declares no secrets line:\n%s", g)

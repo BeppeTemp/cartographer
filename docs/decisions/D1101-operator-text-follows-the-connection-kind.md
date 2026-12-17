@@ -1,6 +1,7 @@
 ---
 topic: control-plane
 amends: D299
+amended_by: D100007
 ---
 
 # D1101 — Operator-directed text follows the connection kind
