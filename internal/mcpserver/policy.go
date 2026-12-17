@@ -59,7 +59,7 @@ var denyHints = map[string]string{
 	denyDeniedByHook:     "a hook the operator configured refused this write",
 	denyHookUnavailable:  "a hook the operator configured could not be reached and its failure policy is fail_closed: retry later or ask the operator",
 	denyDraftsOnly:       "the token's rule for this KB carries writes: drafts, which allows creating, changing and deleting only pages whose status is draft, and never changing a status",
-	denyReadOnlyKB:       "this KB is read-only on this connection: its access is read on the client (knowledge_bases access: read), or it is a transversal KB and this session's folder is not bound to it (knowledge_bases transversal, D2410); the other KBs of the connection stay writable",
+	denyReadOnlyKB:       "this KB is read-only on this connection: its access is read on the client (knowledge_bases access: read), or the folder reaches it only by a binding's subtree, or it is a transversal KB the folder is not bound to (knowledge_bases transversal, D2410); the other KBs of the connection stay writable",
 	denyReadOnlyProfile:  "this connection was opened read-only (access=read-min): connect without it to write",
 	denyUnboundFolder: "this session is read-only because the folder it was started in is bound to no KB: " +
 		"bind the folder (cartographer workspace bind <provider> <path> --kb <name>) or declare its repository in a KB's paths.yaml, then start a new agent session",

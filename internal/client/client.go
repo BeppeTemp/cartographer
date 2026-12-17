@@ -117,17 +117,17 @@ func (e *RemoteError) Error() string {
 // working through a RemoteError.
 func (e *RemoteError) Unwrap() error { return e.Cause }
 
-// unreachableMessage words a failed request. A timeout while awaiting headers
-// means the server accepted the request and is still working on it -- in
-// practice a KB whose git remote is slow or down (#348) -- so "could not
-// reach" would send the operator after a healthy local server. net/http has
-// no typed error for that phase, only this text.
+// unreachableMessage words a failed request. A timeout after the connection
+// was established means the server accepted the request and is still working
+// on it -- in practice a KB whose git remote is slow or down (#348) -- so
+// "could not reach" would send the operator after a healthy local server.
 //
-// The text is not enough: a deadline that falls while the transport is still
-// finishing the request surfaces as a bare "context deadline exceeded". The
-// caller therefore also tells whether the whole request was written (an
-// httptrace WroteRequest without error), which is the same proof the server
-// has it (#2416).
+// "The server is up" is decided from a fact, never from the error text: the
+// caller passes whether the transport got a connection (an httptrace GotConn).
+// The text of a Client.Timeout is the same ("awaiting headers") whether the
+// deadline fell during the dial or after it, so it proves nothing (#2819).
+// A caller with no trace (UnreachableMessage) has no such fact and says "could
+// not reach", with the cause appended.
 func unreachableMessage(reqURL string, err error) string {
 	return unreachableMessageSent(reqURL, err, false)
 }
@@ -162,19 +162,20 @@ func plainHTTPURL(reqURL string) string {
 }
 
 // isSlowRequest reports whether err is a server that accepted the request and
-// did not answer in time (see unreachableMessage).
-func isSlowRequest(err error, sent bool) bool {
-	return strings.Contains(err.Error(), "awaiting headers") ||
-		(sent && (errors.Is(err, context.DeadlineExceeded) || isTimeout(err)))
+// did not answer in time (see unreachableMessage): a timeout with a connection
+// actually established.
+func isSlowRequest(err error, connected bool) bool {
+	return connected && (errors.Is(err, context.DeadlineExceeded) || isTimeout(err))
 }
 
-// traceSent returns req with an httptrace that sets the flag once the whole
-// request was written without error.
+// traceSent returns req with an httptrace that sets the flag once the
+// transport got a connection to the server (GotConn fires only on success,
+// after any TLS handshake).
 func traceSent(req *http.Request) (*http.Request, *atomic.Bool) {
-	var sent atomic.Bool
+	var connected atomic.Bool
 	return req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
-		WroteRequest: func(i httptrace.WroteRequestInfo) { sent.Store(i.Err == nil) },
-	})), &sent
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	})), &connected
 }
 
 // unreachableError is the RemoteError of a request that got no answer, slow
