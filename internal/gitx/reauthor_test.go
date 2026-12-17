@@ -238,3 +238,56 @@ func TestLogNameStatusSurveyorTrailerIsTheAuthor(t *testing.T) {
 		t.Errorf("commits = %+v", commits)
 	}
 }
+
+// An empty upstream is a branch never pushed: the root commit is rewritten too,
+// without parents, and tree, dates and messages stay.
+func TestReauthorCommits_FromTheRootWhenNeverPushed(t *testing.T) {
+	t.Parallel()
+	dir := realignRepo(t)
+	commitAs(t, dir, "a.txt", "one\n\nCartographer-Token: tok", "tok-1", "cartographer@host", "tok-1", "cartographer@host")
+	if err := CheckLinear(dir, ""); err != nil {
+		t.Fatalf("CheckLinear(\"\") = %v, want nil on a root commit", err)
+	}
+	if err := CheckLinear(dir, "origin/main"); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := LocalCommits(dir, "")
+	if err != nil || len(cs) != 2 || cs[0].Subject != "base" {
+		t.Fatalf("LocalCommits = %v, %v", cs, err)
+	}
+	datesBefore := mustGit(t, dir, "log", "--reverse", "--format=%ad|%cd", "--date=raw")
+	msgBefore := mustGit(t, dir, "log", "--reverse", "--format=%B")
+	treeBefore := mustGit(t, dir, "rev-parse", "HEAD^{tree}")
+	done, err := ReauthorCommits(dir, "", "Ada", "ada@example.test")
+	if err != nil || len(done) != 2 {
+		t.Fatalf("done=%v err=%v, want both commits rewritten", done, err)
+	}
+	if got := identities(t, dir, "HEAD"); strings.Contains(got, "Base") || strings.Contains(got, "tok-1") {
+		t.Errorf("identities = %q", got)
+	}
+	if mustGit(t, dir, "rev-list", "--max-parents=0", "HEAD") != done[0].New {
+		t.Error("the new root is not the rewritten root commit")
+	}
+	if mustGit(t, dir, "rev-parse", "HEAD^{tree}") != treeBefore ||
+		mustGit(t, dir, "log", "--reverse", "--format=%ad|%cd", "--date=raw") != datesBefore ||
+		mustGit(t, dir, "log", "--reverse", "--format=%B") != msgBefore {
+		t.Error("tree, dates or messages changed")
+	}
+}
+
+// A merge is refused from the root too.
+func TestReauthorCommits_NeverPushedMerge(t *testing.T) {
+	t.Parallel()
+	dir := realignRepo(t)
+	mustGit(t, dir, "checkout", "-q", "-b", "side")
+	commitAs(t, dir, "s.txt", "side", "Bob", "bob@example.test", "Bob", "bob@example.test")
+	mustGit(t, dir, "checkout", "-q", "main")
+	commitAs(t, dir, "m.txt", "main", "Bob", "bob@example.test", "Bob", "bob@example.test")
+	mustGit(t, dir, "-c", "user.name=Bob", "-c", "user.email=bob@example.test", "merge", "-q", "--no-ff", "-m", "merge", "side")
+	if err := CheckLinear(dir, ""); !errors.Is(err, ErrNotLinear) {
+		t.Errorf("CheckLinear = %v, want ErrNotLinear", err)
+	}
+	if _, err := ReauthorCommits(dir, "", "Ada", "ada@example.test"); !errors.Is(err, ErrNotLinear) {
+		t.Errorf("ReauthorCommits = %v, want ErrNotLinear", err)
+	}
+}
