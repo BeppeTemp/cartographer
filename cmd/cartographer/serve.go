@@ -667,12 +667,27 @@ func applyKBPolicy(k *kb.KB, cfg *config.Config, server config.KBSpec, name stri
 		log.Printf("warning: KB %q: %s: %s", name, kb.SettingsFile, f)
 	}
 	if sops.Declared(k.Root) && k.SopsAgeKey() == "" {
-		log.Printf("warning: KB %q holds sops files under secrets/ but no age key is configured for it (create %s.age or default.age in credentials_dir)", name, name)
+		log.Print(missingAgeKeyWarning(name, cfg.CredentialsPath()))
 	}
 	if refresh {
 		log.Printf("KB %q: settings.yaml changed, effective settings re-resolved (git workflow keys apply at the next start)", name)
 	}
 	return eff
+}
+
+// missingAgeKeyWarning is the log line of a KB with sops files and no age key.
+// It names the directory the server reads keys from, absolute, because with
+// --kb <folder> that is not the folder `kb secrets init --data <dir>` wrote to
+// (#2861); the MCP error never carries it (a server path is not the caller's
+// to know), it points here instead. A folder session has no such directory.
+func missingAgeKeyWarning(name, credDir string) string {
+	if credDir == "" {
+		return fmt.Sprintf("warning: KB %q holds sops files under secrets/ but no age key is configured for it: this session (--kb with no data) has no credentials directory; start with --data <dir> (key in <dir>/credentials/%s.age) or set credentials_dir", name, name)
+	}
+	if abs, err := filepath.Abs(credDir); err == nil {
+		credDir = abs
+	}
+	return fmt.Sprintf("warning: KB %q holds sops files under secrets/ but no age key is configured for it: this server reads keys from %s (create %s.age or default.age there)", name, credDir, name)
 }
 
 // runServe opens/bootstraps all configured KBs and starts the server.

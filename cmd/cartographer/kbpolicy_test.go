@@ -187,3 +187,17 @@ func TestCmdKBCreateWritesACommentedSettingsFile(t *testing.T) {
 		}
 	}
 }
+
+// The missing-key warning names the directory the server reads keys from, or
+// says a folder session has none (#2861).
+func TestMissingAgeKeyWarning_NamesTheCredentialsDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "credentials")
+	got := missingAgeKeyWarning("kb-a", dir)
+	if !strings.Contains(got, dir) || !strings.Contains(got, "kb-a.age") {
+		t.Errorf("warning does not name the directory: %q", got)
+	}
+	none := missingAgeKeyWarning("kb-a", "")
+	if !strings.Contains(none, "no credentials directory") || !strings.Contains(none, "--data") {
+		t.Errorf("folder session warning: %q", none)
+	}
+}
