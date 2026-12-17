@@ -196,3 +196,36 @@ func TestDoConnect_AGoneWorkspaceDoesNotFailTheOtherProviders(t *testing.T) {
 		t.Errorf("no warning names the provider: %v", res.Warnings)
 	}
 }
+
+// #2858: the machine-wide note is printed only when a provider the command
+// touches projects machine-wide.
+func TestDoConnect_MachineWideNoteOnlyForMachineWideProviders(t *testing.T) {
+	srv := newLineageServer(t, "kb-a", "kb-b")
+	home := t.TempDir()
+	setHome(t, home)
+	const note = "readable from every directory on this machine"
+	run := func(providers []string) string {
+		var out bytes.Buffer
+		opts := connectOptions{Providers: providers, Dir: home, ServerURL: srv.URL + "/mcp", Name: "cartographer", KBs: []string{"kb-a", "kb-b"}, Out: &out}
+		if _, err := doConnect(opts); err != nil {
+			t.Fatalf("doConnect: %v", err)
+		}
+		return out.String()
+	}
+	if got := run([]string{"claude"}); !strings.Contains(got, note) {
+		t.Errorf("machine-wide connect lacks the note:\n%s", got)
+	}
+	cfg := mustLoad(t, home)
+	if err := cfg.BindWorkspaceWith("claude", t.TempDir(), []string{"kb-a"}, clientconfig.BindOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.SetWorkspaceScope("claude", clientconfig.ScopeWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	if err := clientconfig.Save(home, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := run([]string{"claude"}); strings.Contains(got, note) {
+		t.Errorf("workspace-scoped connect prints the note:\n%s", got)
+	}
+}
