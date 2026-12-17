@@ -184,7 +184,9 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 	printPendingDerivedStatus(os.Stdout, s.PendingDerived)
 	// One block for the approvals every provider waits for; the provider lists
 	// below keep a count and every other line.
-	printPendingApprovals(os.Stdout, pendingApprovals(s.Providers))
+	pendingList := pendingApprovals(s.Providers)
+	printPendingApprovals(os.Stdout, pendingList)
+	reported := reportedMCPOf(pendingList)
 	for _, p := range s.Providers {
 		if p.Skipped != "" {
 			fmt.Printf("[%s] skipped: %s\n", escapeControl(p.Name), escapeControl(p.Skipped))
@@ -203,7 +205,7 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 			printShadowedInstructionsLine(p)
 			printPromptFileLines(p)
 			printInstructionsSizeLines(p)
-			printMCPNotReceivedLines(p)
+			printMCPNotReceivedLines(p, reported)
 			printRefusedLines(p)
 			printResolverNoteLines(os.Stdout, p)
 			continue
@@ -233,7 +235,7 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 		printShadowedInstructionsLine(p)
 		printPromptFileLines(p)
 		printInstructionsSizeLines(p)
-		printMCPNotReceivedLines(p)
+		printMCPNotReceivedLines(p, reported)
 		printRefusedLines(p)
 		printResolverNoteLines(os.Stdout, p)
 		for _, d := range p.Diverged {
@@ -422,8 +424,11 @@ func printPromptFileLines(p providerStatus) {
 }
 
 // printMCPNotReceivedLines says why a bound client got no MCP descriptor.
-func printMCPNotReceivedLines(p providerStatus) {
+func printMCPNotReceivedLines(p providerStatus, reported reportedMCP) {
 	for _, r := range p.MCPNotReceived {
+		if reported.covers(r.Name, r.Source, r.Reason) {
+			continue // the pending-approval block names it once
+		}
 		where := ""
 		if r.Workspace != "" {
 			where = " in " + escapeControl(r.Workspace)

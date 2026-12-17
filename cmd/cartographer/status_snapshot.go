@@ -1702,6 +1702,8 @@ type mcpNotReceivedStatus struct {
 	Workspace string `json:"workspace,omitempty"`
 	Name      string `json:"name"`
 	Reason    string `json:"reason"`
+	// Source matches the line against the pending-approval block; not serialized.
+	Source string `json:"-"`
 }
 
 // snapshotMCPNotReceived is mcpNotReceivedReasons, the function sync prints
@@ -1711,7 +1713,7 @@ func snapshotMCPNotReceived(ps []syncProjection, manifests map[string]contract.M
 	var out []mcpNotReceivedStatus
 	for _, sp := range ps {
 		for _, r := range reasons[projectionKey(sp)] {
-			out = append(out, mcpNotReceivedStatus{Workspace: sp.Workspace, Name: r.Name, Reason: r.Reason})
+			out = append(out, mcpNotReceivedStatus{Workspace: sp.Workspace, Name: r.Name, Reason: r.Reason, Source: r.Source})
 		}
 	}
 	return out

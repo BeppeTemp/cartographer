@@ -19,6 +19,9 @@ import (
 type mcpNotReceived struct {
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
+	// Source is the descriptor's source ("kb:<kb>"); it only matches the line
+	// against the grouped block, so it is not serialized.
+	Source string `json:"-"`
 }
 
 // trackedMCPNote is the text `workspace status` and sync share for an MCP file a
@@ -49,7 +52,7 @@ func mcpNotReceivedReasons(projections []syncProjection, manifests map[string]co
 			case !mcpCellSupported(p.Scope, provider):
 				reason = fmt.Sprintf("%s has no MCP file for a workspace projection (see docs/harnesses.md)", p.Provider)
 			case provisioning.PendingApproval(a, provisioning.ApplyOptions{Provider: provider, Scope: p.Scope, ApprovedMCP: approvals}):
-				reason = "needs approval: " + cmp.Or(approveHint("mcp", a.Name, kb), noApproveCommand)
+				reason = pendingApprovalReason + cmp.Or(approveHint("mcp", a.Name, kb), noApproveCommand)
 			case p.Derived && slices.Contains(p.SkipKinds, "mcp"):
 				reason = strings.TrimPrefix(trackedMCPNote(p.SharedSkipped, p.Provider, p.Workspace, p.ownKBs()), "not written: ")
 			case provider == configurator.ProviderCodex && p.Workspace != "" &&
@@ -58,7 +61,7 @@ func mcpNotReceivedReasons(projections []syncProjection, manifests map[string]co
 			default:
 				continue
 			}
-			out[projectionKey(p)] = append(out[projectionKey(p)], mcpNotReceived{Name: a.Name, Reason: reason})
+			out[projectionKey(p)] = append(out[projectionKey(p)], mcpNotReceived{Name: a.Name, Reason: reason, Source: a.Source})
 		}
 		sort.Slice(out[projectionKey(p)], func(i, j int) bool { return out[projectionKey(p)][i].Name < out[projectionKey(p)][j].Name })
 	}
@@ -103,8 +106,38 @@ func mcpCellSupported(scope contract.Scope, provider configurator.Provider) bool
 	return ok && !d.Unsupported
 }
 
-// printMCPNotReceived prints one line per descriptor a client does not receive.
-func printMCPNotReceived(wr io.Writer, reasons map[string][]mcpNotReceived, dryRun bool) {
+// pendingApprovalReason is the reason prefix of a descriptor held for approval.
+const pendingApprovalReason = "needs approval: "
+
+// reportedMCP is the set of MCP descriptors (name and source) the grouped
+// pending-approval block of the same output names.
+type reportedMCP map[string]bool
+
+func reportedMCPKey(name, source string) string { return name + "\x00" + source }
+
+// reportedMCPOf is the MCP descriptors of pending, as the grouped block prints them.
+func reportedMCPOf(pending []pendingApproval) reportedMCP {
+	set := reportedMCP{}
+	for _, p := range pending {
+		if p.Kind == "mcp" {
+			set[reportedMCPKey(p.Name, p.Source)] = true
+		}
+	}
+	return set
+}
+
+// covers is whether the per-provider line of a pending approval for this
+// descriptor would only repeat a line printed above: its reason is a pending
+// approval and the grouped block names that exact descriptor. Any other case
+// (another reason, a descriptor the block does not name, as in a derived
+// projection that skips MCP) keeps its line.
+func (r reportedMCP) covers(name, source, reason string) bool {
+	return strings.HasPrefix(reason, pendingApprovalReason) && r[reportedMCPKey(name, source)]
+}
+
+// printMCPNotReceived prints one line per descriptor a client does not receive,
+// except a pending approval: the grouped line already reports it.
+func printMCPNotReceived(wr io.Writer, reasons map[string][]mcpNotReceived, dryRun bool, reported reportedMCP) {
 	verb := "not written"
 	if dryRun {
 		verb = "would not write"
@@ -116,6 +149,9 @@ func printMCPNotReceived(wr io.Writer, reasons map[string][]mcpNotReceived, dryR
 	sort.Strings(keys)
 	for _, k := range keys {
 		for _, r := range reasons[k] {
+			if reported.covers(r.Name, r.Source, r.Reason) {
+				continue
+			}
 			fmt.Fprintf(wr, "[%s] mcp %s: %s: %s\n", projectionLabel(k), escapeControl(r.Name), verb, escapeControl(r.Reason))
 		}
 	}
