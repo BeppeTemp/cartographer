@@ -2112,7 +2112,9 @@ with --public-key <hex>)`, or `unsigned` with a warning that says why.
 A session started with `serve --kb <folder>` and no `data` (stdio, development and tests) keeps no audit
 log and no credentials directory in the home directory: the log runs only if `audit.log` is set, and the start
 logs `audit log: off` otherwise (`audit.mode: required` then does not start). Credentials are read from
-`credentials_dir` when it is set. A server with `data` or `kbs[]` is unchanged.
+`credentials_dir` when it is set; otherwise there is no credentials directory at all, so a key that
+`kb secrets init --data <dir>` wrote to `<dir>/credentials/<kb>.age` is not found (`serve --data <dir>` or
+`credentials_dir` finds it), and the start warns "no age key" naming the directory read, or that there is none (#2861). A server with `data` or `kbs[]` is unchanged.
 
 Rollout notes:
 
