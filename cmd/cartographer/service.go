@@ -219,6 +219,27 @@ func setClientOptOut(optOut bool, field func(*clientconfig.Config) *bool) bool {
 	return clientconfig.Save(dir, cfg) == nil && optOut
 }
 
+// realignClientConfigForInstall gives an older client config the same
+// versioned backup a sync leaves, before the install rewrites it (#2808): the
+// opt-out writers below save through clientconfig.Save, which renders the
+// schema's comments. It takes the client lock for the realignment only and
+// releases it before they take it again; best effort, an install never fails on it.
+func realignClientConfigForInstall() {
+	dir, err := clientconfig.TargetDir()
+	if err != nil {
+		return
+	}
+	if _, err := os.Stat(clientconfig.Path(dir)); err != nil {
+		return // nothing to back up
+	}
+	release, err := lockClient(dir)
+	if err != nil {
+		return
+	}
+	defer release()
+	realignClientConfig(dir)
+}
+
 func cmdServiceInstall(args []string) int {
 	fs := flag.NewFlagSet("service install", flag.ExitOnError)
 	defaultConfig, _ := service.ConfigPath()
@@ -233,6 +254,8 @@ func cmdServiceInstall(args []string) int {
 
 	passed := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { passed[f.Name] = true })
+
+	realignClientConfigForInstall()
 
 	m := service.NewManager()
 	opts := service.InstallOptions{

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/buildid"
+	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/service"
 )
 
@@ -448,5 +449,27 @@ func TestPrintServiceStatus_TLSProbeTarget(t *testing.T) {
 	printServiceStatus(&sb, service.Status{Installed: true, TLS: true, HTTPAddr: "0.0.0.0:443", HealthSkipReason: service.HealthSkipNoHealthListener}, "")
 	if out := sb.String(); strings.Contains(out, "no_health_listener") || !strings.Contains(out, "set tls.health_addr") {
 		t.Errorf("skip reason not explained:\n%s", out)
+	}
+}
+
+// #2808: `service install` rewrites an older client config (the opt-out writers
+// save with the schema's comments), so it leaves the versioned backup a sync does.
+func TestServiceInstallBacksUpAnOlderClientConfig(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	old := "update: {check: false}\n"
+	writeClientConfig(t, home, old)
+	cfg := filepath.Join(home, ".config", "cartographer", "server.yaml")
+	withStdout(t, func() {
+		if code := cmdServiceInstall([]string{"--config-only", "--config", cfg, "--data", filepath.Join(home, "data")}); code != 0 {
+			t.Fatalf("exit = %d", code)
+		}
+	})
+	baks, _ := filepath.Glob(clientconfig.Path(home) + ".bak-*")
+	if len(baks) != 1 {
+		t.Fatalf("backups = %v, want one", baks)
+	}
+	if kept, _ := os.ReadFile(baks[0]); !strings.Contains(string(kept), old) {
+		t.Errorf("the backup is not the original:\n%s", kept)
 	}
 }
