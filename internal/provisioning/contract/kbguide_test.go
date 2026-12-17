@@ -100,3 +100,25 @@ func TestGuideHierarchyIsBoundedInBytes(t *testing.T) {
 		t.Error("the sweep never reached the closing line")
 	}
 }
+
+// #2823: the wide-search line follows CrossLinks, on a read-only connection
+// too, and names the two things agents missed.
+func TestWideSearchBullet(t *testing.T) {
+	kbs := []GuideKB{{Name: "kb-a"}, {Name: "kb-b"}}
+	for _, o := range []GuideOptions{{CrossLinks: true}, {CrossLinks: true, ReadOnly: true}} {
+		if got := RenderGuide(kbs, o); !strings.Contains(got, wideSearchBullet) {
+			t.Errorf("%+v: the guide lacks the wide-search line", o)
+		}
+	}
+	if got := RenderGuide(kbs, GuideOptions{}); strings.Contains(got, wideSearchBullet) {
+		t.Error("a connection that does not serve several KBs carries the wide-search line")
+	}
+	for _, w := range []string{"`wide: true`", "lineage.left_out"} {
+		if !strings.Contains(wideSearchBullet, w) {
+			t.Errorf("wideSearchBullet lacks %s", w)
+		}
+	}
+	if n := len(wideSearchBullet); n > 160 {
+		t.Errorf("wideSearchBullet is %d bytes, want at most 160", n)
+	}
+}

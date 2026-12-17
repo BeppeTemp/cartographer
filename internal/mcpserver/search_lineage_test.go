@@ -487,3 +487,34 @@ func TestSearchLineageRelatedRowsNameTheirKB(t *testing.T) {
 		}
 	})
 }
+
+// #2823: on a connection that serves several KBs, a search of one KB (no
+// lineage) names that KB on each hit, so an agent that runs one search per KB
+// never pairs results by position; a single-KB connection carries no field.
+func TestSearchOneKBNamesItOnAMultiKBConnection(t *testing.T) {
+	lsBackends(t, func(t *testing.T, mk func(*testing.T) Deps) {
+		pages := lsWith(map[string][]lsPage{"kb-c": {{"ops/c-one", "quokka wombat gamma"}}})
+		f := newLSRig(t, mk, lsChain, pages)
+		multi := withRoutedSet(lineageAdmin(), []string{"kb-c", "kb-b"})
+		a := lsDecode(t, lsText(t, lsSearch(t, f, multi, `{"query":"quokka"}`)))
+		if len(a.Results) == 0 {
+			t.Fatal("no hit")
+		}
+		for _, h := range a.Results {
+			if h.KB != "kb-c" {
+				t.Errorf("hit %q carries kb %q, want kb-c", h.ID, h.KB)
+			}
+		}
+		for _, ctx := range []context.Context{lineageAdmin(), withRoutedSet(lineageAdmin(), []string{"kb-c"}),
+			// `?kbs=kb-c,gone`: a name nothing serves is no second KB.
+			withRoutedSet(lineageAdmin(), []string{"kb-c", "gone"}),
+			// a second KB the caller cannot read is none either.
+			withRoutedSet(principal(auth.Permission{KB: "kb-c"}), []string{"kb-c", "kb-b"})} {
+			for _, h := range lsDecode(t, lsText(t, lsSearch(t, f, ctx, `{"query":"quokka"}`))).Results {
+				if h.KB != "" {
+					t.Errorf("single-KB connection: hit %q carries kb %q", h.ID, h.KB)
+				}
+			}
+		}
+	})
+}

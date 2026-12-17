@@ -205,7 +205,9 @@ func wideDecode(t *testing.T, text string) wideAnswer {
 
 var wideAll = []string{"kb-a", "kb-b", "kb-c", "kb-d", "kb-e", "kb-f"}
 
-// AC-session-search-5
+// AC-session-search-5, as amended by D-new-search-names-kb-on-multi-kb: a call
+// without wide has no lineage block, and names the KB on each hit on a connection
+// that serves several (D2778 said byte for byte).
 func TestSearchWithoutWideUnchanged(t *testing.T) {
 	lsBackends(t, func(t *testing.T, mk func(*testing.T) Deps) {
 		f := wideRig(t, mk, wideAll, wideTree, nil, nil)
@@ -214,12 +216,14 @@ func TestSearchWithoutWideUnchanged(t *testing.T) {
 		if off := lsText(t, stSearch(t, f, ctx, `{"query":"quokka","wide":false}`)); off != plain {
 			t.Fatalf("wide:false differs:\n%s\n%s", off, plain)
 		}
-		for _, w := range []string{`"kb"`, `"lineage"`, `"left_out"`} {
+		// #2823: each hit names its KB on a connection that serves several, the
+		// only field a plain search gained; the lineage block stays wide-only.
+		for _, w := range []string{`"lineage"`, `"left_out"`} {
 			if strings.Contains(plain, w) {
 				t.Fatalf("a search without wide carries %s: %s", w, plain)
 			}
 		}
-		if a := lsDecode(t, plain); a.Count != 1 {
+		if a := lsDecode(t, plain); a.Count != 1 || len(a.Results) != 1 || a.Results[0].KB != "kb-a" {
 			t.Fatalf("answer = %s", plain)
 		}
 	})

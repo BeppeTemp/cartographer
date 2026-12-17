@@ -200,7 +200,7 @@ func (s *Server) connectionGuide(ctx context.Context) string {
 // the guide's own budget (TestRenderGuide_Budget) has no room for a second
 // copy. A test pins the byte budget.
 const entryInstructions = "Cartographer knowledge base: consult it before answering on history, decisions or architecture. " +
-	"Start with `search`, then `concept_read` on a hit; `graph_context` gathers the linked pages around a question and `atlas_overview` orients. " +
+	"Start with `search`, then `concept_read` on a hit; `graph_context` gathers linked pages and `atlas_overview` orients. Across KBs, `search` with `wide: true`, then any `lineage.left_out` KBs. " +
 	// #1945: an agent asked to show the KB answers with the Atlas link.
 	"The Atlas is the browser view of the KB: its URL is `ui_url` in `kb_status`, when the server serves it."
 

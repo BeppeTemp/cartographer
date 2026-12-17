@@ -451,6 +451,10 @@ func RenderGuide(kbs []GuideKB, opts GuideOptions) string {
 	writeHierarchy(&sb, kbs)
 	if !allOptOut {
 		sb.WriteString(GuideOperational(opts.ReadOnly, opts.Procedures, opts.Feedback))
+		// ReachSentence already names `wide: true` for the reach KBs.
+		if opts.CrossLinks && len(opts.Reach) == 0 {
+			sb.WriteString(wideSearchBullet)
+		}
 		if opts.CrossLinks && !opts.ReadOnly {
 			sb.WriteString(crossLinkBullet)
 		}
@@ -562,6 +566,11 @@ func writeInherited(sb *strings.Builder, kbs []GuideKB, routed bool) {
 		sb.WriteString("\n\n")
 	}
 }
+
+// wideSearchBullet is the guide line on a question across KBs (#2823), rendered
+// with CrossLinks: agents ran one `search` per KB and never searched the KBs a
+// capped wide search reported as left out.
+const wideSearchBullet = "- a question across the KBs: one `search` with `wide: true`, not one per KB; when `lineage.truncated`, search the `lineage.left_out` KBs next\n"
 
 // crossLinkBullet is the guide line on cross-KB links, rendered when the
 // connection serves two or more KBs.
