@@ -390,7 +390,7 @@ api:
 #     allow_insecure_http: false
 #
 #     Server scripts only: the deadline of one tool call, counted from the request
-#     and covering the wait for the one-call slot. YAML only.
+#     and covering the wait for a script slot. YAML only.
 #     Values: 1s to 5m · needs a restart
 #     call_timeout: the tool timeout
 #

@@ -201,7 +201,7 @@ var Schema = settingschema.Schema{Keys: []settingschema.Key{
 	{Path: "plugins.{name}.allow_insecure_http", Scope: settingschema.ScopeServer, Type: "bool", Default: "false", Restart: true,
 		Description: "Server scripts only: lets the script use http (not https) to hosts its effective net list already allows. YAML only."},
 	{Path: "plugins.{name}.call_timeout", Scope: settingschema.ScopeServer, Type: "duration", Values: "1s to 5m", Default: "the tool timeout", Restart: true,
-		Description: "Server scripts only: the deadline of one tool call, counted from the request and covering the wait for the one-call slot. YAML only."},
+		Description: "Server scripts only: the deadline of one tool call, counted from the request and covering the wait for a script slot. YAML only."},
 	{Path: "plugins.{name}.atlas_page", Scope: settingschema.ScopeServer, Type: "bool", Default: "false", Restart: true,
 		Description: "Serve the page/ of the plugin's atlas side in the Atlas, sandboxed on an opaque origin; without it the page is never served. YAML only."},
 
