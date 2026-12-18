@@ -51,6 +51,7 @@ var (
 	repairTaskOwnerFn        = func() ([]string, error) { return service.NewManager().RefreshTaskOwners() }
 	repairTaskDACLFn         = func() (bool, error) { return service.NewManager().RepairServeTaskDACL() }
 	repairSwitchBinaryFn     = func(configPath string) error { return service.NewManager().SwitchBinary(configPath) }
+	repairStartFn            = func() error { return service.NewManager().Start() }
 )
 
 // cmdUpgradeRepair implements `cartographer upgrade-repair` (D121): a
@@ -122,6 +123,23 @@ func cmdUpgradeRepair(args []string) int {
 	if err := repairEnsureTrayFn(); err != nil {
 		fmt.Fprintln(os.Stderr, "Warning: could not refresh the status icon:", err)
 	}
+	if !st.Running && service.ClearRepairMarker() {
+		// The service is down because the previous repair's switch failed after
+		// unloading it, not because its user stopped it (#2885): start it.
+		fmt.Println("native service was left stopped by a previous failed upgrade-repair — starting it")
+		if err := repairStartFn(); err != nil {
+			service.SetRepairMarker()
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			fmt.Fprintln(os.Stderr, "native service is still stopped: start it with `cartographer service start`, then rerun `cartographer upgrade-repair`")
+			return exitRepairServiceFailure
+		}
+		if st, err = repairServiceStatusFn(configPath); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return exitRepairServiceFailure
+		}
+	} else if st.Running {
+		service.ClearRepairMarker() // a stale marker: the service runs
+	}
 	if !st.Running {
 		fmt.Println("native service is stopped — leaving it stopped; start it intentionally (`cartographer service start`), then run `cartographer sync`")
 		return exitRepairOK
@@ -151,10 +169,14 @@ func cmdUpgradeRepair(args []string) int {
 		} else {
 			fmt.Printf("native service definition passes arguments %s does not render — rewriting it\n", st.BinPath)
 		}
+		// The switch itself records the marker once it unloads the job (macOS):
+		// when the load then fails the service stays stopped, and the next run starts it.
 		if err := repairSwitchBinaryFn(configPath); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
+			fmt.Fprintln(os.Stderr, "the service may now be stopped because of this switch: start it with `cartographer service start`; `cartographer upgrade-repair` can be rerun and starts it too")
 			return exitRepairServiceFailure
 		}
+		service.ClearRepairMarker()
 		def, _ := repairDefinitionPathFn()
 		fmt.Printf("rewrote %s for %s; hand edits to it are replaced\n", def, st.BinPath)
 		switched = true

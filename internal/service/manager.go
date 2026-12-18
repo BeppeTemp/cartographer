@@ -58,6 +58,9 @@ type Manager struct {
 	// runOut runs a command and returns its standard output only (stderr is
 	// carried in the error). nil means run: test fakes do not tell the streams apart.
 	runOut runFunc
+	// beforeUnload, when set, runs just before install boots the job out on
+	// darwin (SwitchBinary records the repair marker there, #2885).
+	beforeUnload func()
 }
 
 // stdout is for commands whose output is parsed (crontab -l): a warning on
@@ -291,13 +294,50 @@ func (m *Manager) installDarwin(binPath, configPath string, env ...EnvVar) error
 	}
 
 	uid := os.Getuid()
+	if m.beforeUnload != nil {
+		m.beforeUnload()
+	}
 	if err := m.bootoutAndWait(launchdLabel, plistPath); err != nil {
 		return err
 	}
-	if _, err := m.run("launchctl", "bootstrap", fmt.Sprintf("gui/%d", uid), plistPath); err != nil {
-		return fmt.Errorf("service: launchctl bootstrap: %w", err)
+	if err := m.bootstrapRetry(uid, plistPath); err != nil {
+		return err
 	}
 	return nil
+}
+
+// launchdBootstrapRetries/launchdBootstrapBackoff bound the retry of a
+// `launchctl bootstrap` that fails right after a bootout (#2885); tests shorten them.
+var (
+	launchdBootstrapRetries = 4
+	launchdBootstrapBackoff = 500 * time.Millisecond
+)
+
+// bootstrapRetry runs `launchctl bootstrap` and retries, with a growing pause,
+// the transient "5: Input/output error" macOS answers while the job it just
+// booted out is still being torn down. Any other error is returned at once.
+func (m *Manager) bootstrapRetry(uid int, plistPath string) error {
+	for i := 0; ; i++ {
+		_, err := m.run("launchctl", "bootstrap", fmt.Sprintf("gui/%d", uid), plistPath)
+		if err == nil {
+			return nil
+		}
+		transient := strings.Contains(err.Error(), "Input/output error") || exitCodeIs(err, 5)
+		if i >= launchdBootstrapRetries || !transient {
+			return fmt.Errorf("service: launchctl bootstrap: %w", err)
+		}
+		time.Sleep(launchdBootstrapBackoff * time.Duration(i+1))
+	}
+}
+
+// exitCodeIs reports whether err wraps a process exit with exactly this code;
+// a stub that only carries the text "exit status N" is matched as a whole token.
+func exitCodeIs(err error, code int) bool {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode() == code
+	}
+	return regexp.MustCompile(fmt.Sprintf(`exit status %d(\D|$)`, code)).MatchString(err.Error())
 }
 
 // launchdUnloadTimeout/launchdUnloadPoll bound how long bootoutAndWait waits for
@@ -371,6 +411,7 @@ func (m *Manager) installLinux(binPath, configPath string, env ...EnvVar) error 
 // with no local service it follows the client config's server, so a machine
 // with a connected agent still has a use for it (the caller decides).
 func (m *Manager) Uninstall(keepTray bool) error {
+	ClearRepairMarker()
 	// The tray goes first and never blocks the server removal: a running tray
 	// keeps cartographer.exe locked on Windows, and its failure is reported
 	// next to the server's own result.
@@ -485,12 +526,13 @@ func (m *Manager) Start() error {
 		target := fmt.Sprintf("gui/%d/%s", os.Getuid(), launchdLabel)
 		// Best-effort: fails harmlessly when the job was never disabled.
 		m.run("launchctl", "enable", target)
-		_, err = m.run("launchctl", "bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), plistPath)
-		if err != nil && m.launchdJobLoaded() {
-			// Already bootstrapped: enable + kickstart is the equivalent path.
+		if m.launchdJobLoaded() {
+			// Stop leaves the job registered: a bootstrap would answer
+			// "Input/output error" and cost the retries, so enable + kickstart.
 			_, err = m.run("launchctl", "kickstart", target)
+			return err
 		}
-		return err
+		return m.bootstrapRetry(os.Getuid(), plistPath)
 	case "linux":
 		if b := m.Backend(); b != BackendSystemd {
 			return m.startCron(b)
@@ -527,6 +569,7 @@ func (m *Manager) Start() error {
 // KeepAlive, so launchd would otherwise restart the process immediately;
 // Uninstall keeps using bootout, which is what removing the definition means.
 func (m *Manager) Stop() error {
+	ClearRepairMarker() // a deliberate stop supersedes a repair's marker (#2885)
 	switch goos {
 	case "darwin":
 		target := fmt.Sprintf("gui/%d/%s", os.Getuid(), launchdLabel)
@@ -861,7 +904,18 @@ func extractTaskBinary(data []byte) (string, error) {
 // running unit is restarted by Install itself, so the new program is the one
 // serving.
 func (m *Manager) SwitchBinary(configPath string) error {
-	_, err := m.Install(InstallOptions{ConfigPath: configPath, KeepEnv: true})
+	sw := *m
+	// Only a darwin switch unloads the job before it loads it again: the marker
+	// is set once the definition is written and the unload is next, so an error
+	// before that leaves none.
+	if goos == "darwin" {
+		sw.beforeUnload = func() {
+			if err := SetRepairMarker(); err != nil {
+				noticef("Warning: could not record that the service was unloaded by the repair: %v", err)
+			}
+		}
+	}
+	_, err := sw.Install(InstallOptions{ConfigPath: configPath, KeepEnv: true})
 	return err
 }
 
@@ -1272,8 +1326,8 @@ func (m *Manager) reregisterLaunchd() error {
 	uid := os.Getuid()
 	// Stop disables the job; a bootstrap of a disabled job is refused.
 	m.run("launchctl", "enable", fmt.Sprintf("gui/%d/%s", uid, launchdLabel))
-	if _, err := m.run("launchctl", "bootstrap", fmt.Sprintf("gui/%d", uid), plistPath); err != nil {
-		return fmt.Errorf("service: launchctl bootstrap: %w", err)
+	if err := m.bootstrapRetry(uid, plistPath); err != nil {
+		return err
 	}
 	return nil
 }

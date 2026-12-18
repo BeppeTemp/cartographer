@@ -38,6 +38,11 @@ func saveRepairFns(t *testing.T) {
 	repairTaskDACLFn = func() (bool, error) { return false, nil }
 	origCheck, origDef := repairCheckBinaryFn, repairDefinitionPathFn
 	origTray := repairEnsureTrayFn
+	origStart, origMarker := repairStartFn, service.RepairMarkerPath
+	// Never the real state dir: the marker would land in the user's.
+	markerPath := filepath.Join(t.TempDir(), "state", "upgrade-repair-stopped")
+	service.RepairMarkerPath = func() (string, error) { return markerPath, nil }
+	repairStartFn = func() error { t.Error("repairStartFn called unexpectedly"); return nil }
 	// Never the real tray: on a Mac it would register a LaunchAgent.
 	repairEnsureTrayFn = func() error { return nil }
 	origWait, origPoll := repairSwitchWait, repairSwitchPoll
@@ -47,6 +52,7 @@ func saveRepairFns(t *testing.T) {
 	repairSwitchWait, repairSwitchPoll = 50*time.Millisecond, time.Millisecond
 	t.Cleanup(func() {
 		repairEnsureTrayFn = origTray
+		repairStartFn, service.RepairMarkerPath = origStart, origMarker
 		repairCheckBinaryFn, repairDefinitionPathFn = origCheck, origDef
 		repairSwitchWait, repairSwitchPoll = origWait, origPoll
 		repairSameBinaryFn = origSame
@@ -1323,3 +1329,81 @@ func TestRepairStaleServiceBeforeSync_OtherBinaryAlreadyCurrentIsSilent(t *testi
 		t.Errorf("a current service must not be mentioned, got %q", out)
 	}
 }
+
+// #2885: a switch whose reload failed leaves the service stopped; the error
+// says so and a marker makes the next run start it.
+func TestCmdUpgradeRepair_SwitchFailure_NamesStart(t *testing.T) {
+	saveRepairFns(t)
+	repairEffectiveConfigFn = func(string) (string, error) { return "/c.yaml", nil }
+	repairServiceStatusFn = func(string) (service.Status, error) {
+		return service.Status{Installed: true, Running: true, ServiceBinPath: "/opt/bin/cartographer"}, nil
+	}
+	repairSameBinaryFn = func(string) bool { return false }
+	repairSwitchBinaryFn = func(string) error { return errors.New("bootstrap failed: 5: Input/output error") }
+	stderr := withStderr(t, func() {
+		if code := cmdUpgradeRepair(nil); code != exitRepairServiceFailure {
+			t.Fatalf("exit = %d, want %d", code, exitRepairServiceFailure)
+		}
+	})
+	for _, want := range []string{"stopped because of this switch", "cartographer service start", "upgrade-repair"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want %q", stderr, want)
+		}
+	}
+}
+
+func TestCmdUpgradeRepair_SwitchOK_ClearsMarker(t *testing.T) {
+	saveRepairFns(t)
+	repairEffectiveConfigFn = func(string) (string, error) { return "/c.yaml", nil }
+	repairServiceStatusFn = func(string) (service.Status, error) {
+		return service.Status{Installed: true, Running: true, ServiceBinPath: "/opt/bin/cartographer"}, nil
+	}
+	repairSameBinaryFn = func(string) bool { return false }
+	// The real switch records the marker as it unloads the job.
+	repairSwitchBinaryFn = func(string) error { return service.SetRepairMarker() }
+	repairProbeHealthFn = func(string, time.Duration) (service.HealthStatus, error) {
+		return service.HealthStatus{Status: "ok"}, nil
+	}
+	repairTargetDirFn = func() (string, error) { return t.TempDir(), nil }
+	withStdout(t, func() { cmdUpgradeRepair(nil) })
+	p, _ := service.RepairMarkerPath()
+	if _, err := os.Stat(p); err == nil {
+		t.Error("marker still present after a successful switch")
+	}
+}
+
+func TestCmdUpgradeRepair_StoppedWithMarker_StartsService(t *testing.T) {
+	saveRepairFns(t)
+	repairEffectiveConfigFn = func(string) (string, error) { return "/c.yaml", nil }
+	service.SetRepairMarker()
+	started := false
+	repairStartFn = func() error { started = true; return nil }
+	repairServiceStatusFn = func(string) (service.Status, error) {
+		return service.Status{Installed: true, Running: started}, nil
+	}
+	out := withStdout(t, func() { cmdUpgradeRepair(nil) })
+	if !started {
+		t.Fatalf("service not started; output = %q", out)
+	}
+	if p, _ := service.RepairMarkerPath(); fileExistsForTest(p) {
+		t.Error("marker kept after a successful start")
+	}
+}
+
+func TestCmdUpgradeRepair_StoppedWithoutMarker_StaysStopped(t *testing.T) {
+	saveRepairFns(t) // repairStartFn fails the test when called
+	repairEffectiveConfigFn = func(string) (string, error) { return "/c.yaml", nil }
+	repairServiceStatusFn = func(string) (service.Status, error) {
+		return service.Status{Installed: true, Running: false}, nil
+	}
+	out := withStdout(t, func() {
+		if code := cmdUpgradeRepair(nil); code != exitRepairOK {
+			t.Errorf("exit = %d, want %d", code, exitRepairOK)
+		}
+	})
+	if !strings.Contains(out, "leaving it stopped") {
+		t.Errorf("output = %q", out)
+	}
+}
+
+func fileExistsForTest(p string) bool { _, err := os.Stat(p); return err == nil }
