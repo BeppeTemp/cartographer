@@ -17,6 +17,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/procattr"
+	"github.com/BeppeTemp/cartographer/internal/repoindex"
 )
 
 // workspace.go (D193) — the workspace↔KB↔provider binding.
@@ -186,6 +187,18 @@ func dirReadErr(dir string) error {
 		return nil
 	}
 	return err
+}
+
+func init() {
+	// Search roots get the probe of the workspace directories (#2883): only a
+	// timeout is reported, the other errors keep repoindex's own wording.
+	repoindex.DirProbe = func(dir string) error {
+		var t *dirProbeTimeoutError
+		if err := dirReadErrFn(dir); errors.As(err, &t) {
+			return err
+		}
+		return nil
+	}
 }
 
 // dirProbeTimeoutError is a probe that got no answer. Its message already
