@@ -1355,7 +1355,7 @@ A configured search root that does not exist, is not a directory, or cannot be l
 **warning on stderr naming it and the OS error**, and the remaining roots are still scanned. It is a
 warning, not a failure: a machine-local config may legitimately name a root that only exists on
 another machine. The warning is separate from the depth message below, so a typo in a root is not
-mistaken for a depth problem ([D216](decisions/D216-the-client-half-reaches-parity-on-windows.md)). The same warnings
+mistaken for a depth problem. A root that gives no answer within the same probe as a workspace directory (10 s, then 500 ms once one has timed out; on macOS a privacy prompt may be waiting) is skipped with the `no answer after …` warning, so `sync` goes on and releases its lock (#2883) ([D216](decisions/D216-the-client-half-reaches-parity-on-windows.md)). The same warnings
 surface in `AppliedResult.Warnings` when a `{{repo:…}}` placeholder is resolved during `sync`.
 
 Exit code: `0` resolved (path on stdout), `1` not resolved (no `paths:` entry or existing declared default (for `repo:`, a git clone), no clone

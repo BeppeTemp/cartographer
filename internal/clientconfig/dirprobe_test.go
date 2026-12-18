@@ -1,11 +1,15 @@
 package clientconfig
 
 import (
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/BeppeTemp/cartographer/internal/repoindex"
 )
 
 // blockedDir is a fake directory whose open never answers until released.
@@ -105,5 +109,40 @@ func TestAccessWording_PerOS(t *testing.T) {
 				t.Errorf("%s: hint %q, timeout %q", tc.goos, tc.hint, tc.tmout)
 			}
 		}
+	}
+}
+
+// #2883: a search root whose open never answers is skipped with the probe's
+// warning, the next root is still scanned.
+func TestScan_BlockedSearchRootIsSkippedWithWarning(t *testing.T) {
+	blocked, ok := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ok, "r", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	prevOpen, prevTO, prevWait := openDirFn, dirProbeTimeout, dirProbeStalledWait
+	openDirFn = func(dir string) (interface {
+		Readdirnames(int) ([]string, error)
+		Close() error
+	}, error) {
+		if dir == blocked {
+			<-release
+		}
+		return blockedDir{&atomic.Int32{}}, nil
+	}
+	dirProbeTimeout, dirProbeStalledWait = 200*time.Millisecond, 20*time.Millisecond
+	dirProbeStalled.Store(false)
+	t.Cleanup(func() {
+		close(release)
+		openDirFn, dirProbeTimeout, dirProbeStalledWait = prevOpen, prevTO, prevWait
+		dirProbeStalled.Store(false)
+	})
+	start := time.Now()
+	_, warnings, err := repoindex.Scan([]string{blocked, ok}, 2)
+	if err != nil || time.Since(start) > 5*time.Second {
+		t.Fatalf("err=%v after %v", err, time.Since(start))
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], blocked) || !strings.Contains(warnings[0], "no answer after "+dirProbeTimeout.String()) {
+		t.Fatalf("warnings = %q", warnings)
 	}
 }

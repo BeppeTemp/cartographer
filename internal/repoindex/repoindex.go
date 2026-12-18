@@ -159,12 +159,28 @@ func Scan(roots []string, maxDepth int) (*Index, []string, error) {
 	return idx, warnings, nil
 }
 
+// DirProbe, when set, bounds the wait on a search root and returns an error
+// only for a root that does not answer in time. It is a hook because the probe
+// (with its timeout, its stalled-wait memory and its wording) lives in
+// clientconfig, which imports this package: clientconfig sets it at init, so a
+// binary that links the client half is covered by the same mechanism as a
+// workspace directory (#2873).
+var DirProbe func(dir string) error
+
 // checkSearchRoot reports why a configured search root cannot be walked: it does
 // not exist, is not a directory, or its entries cannot be listed. Only the root
 // is checked this way — walkDir keeps discarding the error of a directory it
 // meets *inside* the walk, where an unreadable subdirectory is ordinary and
 // naming every one of them would drown the one message that matters.
 func checkSearchRoot(dir string) error {
+	// First, before any stat or listing: those block with no timeout on a root
+	// the OS has not granted yet (a macOS privacy prompt), and sync holds the
+	// client lock meanwhile (#2883).
+	if DirProbe != nil {
+		if err := DirProbe(dir); err != nil {
+			return err
+		}
+	}
 	fi, err := os.Stat(dir)
 	if err != nil {
 		return err
