@@ -186,3 +186,21 @@ func TestDoctorNudgeGenericConnectionNeitherNudgedNorClaiming(t *testing.T) {
 		t.Fatal("the operator surface was not nudged")
 	}
 }
+
+// A plugin script's kb.call is neither nudged nor claims the session's window:
+// its result is JSON the script decodes, and the agent's next call is nudged.
+func TestDoctorNudgeSkipsAScriptsKBCall(t *testing.T) {
+	t.Parallel()
+	s, _ := nudgeKB(t)
+	text, err := pluginKB{s: s, name: kbName(s.kbRef)}.Call(provisionedLocal(), "map_list", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v any
+	if err := json.Unmarshal([]byte(text), &v); err != nil {
+		t.Fatalf("kb.call's result is not JSON: %v: %q", err, text)
+	}
+	if !nudged(s.callTool(provisionedLocal(), "search", json.RawMessage(`{"query":"N0"}`))) {
+		t.Fatal("the script's call claimed the session's window")
+	}
+}
