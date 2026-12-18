@@ -47,6 +47,17 @@ and so is a tool served by a plugin. Each inner call is audited as the caller's,
 pair. A plugin call runs one at a time per process and fails `busy` when the slot does not free within the pin's
 `call_timeout`.
 
+## Who called
+
+`kb.caller()` answers who made the plugin call, as a frozen dict of strings: `id` (the principal the server authorized,
+the id its audit records), `kind` (`human`, `client` or `surveyor`), `via` (the token behind a person a trusted proxy
+named, else empty) and `client` (the MCP client the session declared, empty over the Atlas page relay or a REST call; the caller declares
+it and nothing verifies it, unlike `id`).
+An export answers for the call that reached it, so a dependency sees the same caller. It needs no permission: it names
+whom the script already acts for. A script uses it to sign what it writes or to tell two callers apart, never to
+authorize: the server already decided what the caller may do, and every `kb.call` is held to it. On a client-side run
+(a command, an event, the bridge), or with no authorized caller, it returns `None` ([D2892](decisions/D2892-script-caller.md)).
+
 ## Exports
 
 A server script may `export` functions and `plugins.call` the exports of the plugins it depends on, on the same KB and

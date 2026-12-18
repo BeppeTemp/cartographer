@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/config"
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
@@ -102,6 +103,7 @@ func (r exportResolver) Call(ctx context.Context, c starcore.PluginCall) (json.R
 	// one (RunExport), and a nested call starts its own heap watch, taken at
 	// each Invoke, sequentially under the caller's.
 	req.ReadOnlyKB, req.KBReadOnly, req.Chain, req.Plugins, req.PluginCalls = c.ReadOnly, c.KBReadOnly, c.Chain, r, c.Calls
+	req.Caller = callerOf(ctx) // an export acts for the same caller
 	text, err := sp.prog.RunExport(ctx, req)
 	if err != nil {
 		return nil, err
@@ -175,6 +177,7 @@ func pluginRun(sp *serverPlugin, reg serverRegistry, tool string) func(context.C
 		kbName, _ := ctx.Value(callKBKey{}).(string)
 		req := sp.request(tool, kb, args)
 		req.Plugins = exportResolver{reg: reg, kbName: kbName, kb: kb}
+		req.Caller = callerOf(ctx)
 		text, err := sp.prog.RunTool(ctx, req)
 		var ce *starcore.CallError
 		if errors.As(err, &ce) && ce.Kind == starcore.Internal {
@@ -182,6 +185,21 @@ func pluginRun(sp *serverPlugin, reg serverRegistry, tool string) func(context.C
 		}
 		return text, err
 	}
+}
+
+// callerOf describes the principal of a plugin call for kb.caller(): the id
+// the audit records, its kind, the token behind a proxied person, and the MCP
+// client the session declared (empty over the Atlas relay).
+func callerOf(ctx context.Context) map[string]string {
+	p := auth.PrincipalFromContext(ctx)
+	if p.ID == "" {
+		return nil // no authorized caller: kb.caller() is None
+	}
+	kind := string(p.Kind)
+	if kind == "" {
+		kind = string(auth.KindHuman)
+	}
+	return map[string]string{"id": p.ID, "kind": kind, "via": p.Via, "client": mcpserver.CallerClient(ctx)}
 }
 
 // pluginLog sends what a script logs to the server log, one prefixed line each.

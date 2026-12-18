@@ -56,6 +56,10 @@ func callerSession(ctx context.Context) string {
 	return id
 }
 
+// CallerClient is the clientInfo name the MCP session declared, "" when none
+// did (the Atlas relay, a REST call). A plugin script reads it in kb.caller().
+func CallerClient(ctx context.Context) string { return callerClient(ctx) }
+
 func callerClient(ctx context.Context) string {
 	name, _ := ctx.Value(callerClientKey{}).(string)
 	return name
