@@ -418,7 +418,8 @@ Parameter details not repeated in the schema:
   with no session ID shares one window, D358); the text asks the agent to propose a session to the operator and not start it without their
   agreement (D704: an agent works on a KB only when the operator asks, except a configured Surveyor, D1258); never a caller
   without write access to the KB, never on `kb_status` or an error, and never the Cartographer CLI
-  (clientInfo name `cartographer`: `client.Call` would turn the answer into a JSON array). The block
+  (clientInfo name `cartographer`: `client.Call` would turn the answer into a JSON array), and never a plugin
+  script's `kb.call`, which decodes the result as JSON and claims no window. The block
   starts with `cartographer: KB <name>` and carries counts only — lint findings, fixable, review items, the
   last session date — never KB content. Meridian proposes; it never runs a session or writes.
 
