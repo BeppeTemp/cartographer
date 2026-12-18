@@ -8,6 +8,13 @@
 
 KB histories with commits authored as `cartographer <cartographer@localhost>` may need a manual author rewrite before a forge with author push rules accepts the first push.
 
+## [0.33.1](https://github.com/BeppeTemp/cartographer/compare/v0.33.0...v0.33.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **client:** upgrade-repair retries a transient launchd bootstrap and starts a service its failed switch left stopped ([3166510](https://github.com/BeppeTemp/cartographer/commit/31665108a754acb4e1a99d2931ed35d44d16f2fe)), closes [#2885](https://github.com/BeppeTemp/cartographer/issues/2885)
+
 ## [0.33.0](https://github.com/BeppeTemp/cartographer/compare/v0.32.0...v0.33.0) (2026-12-18)
 
 
