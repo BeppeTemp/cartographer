@@ -50,12 +50,33 @@ These are the routes marked `x-stability: stable` in [`openapi.json`](openapi.js
 | `/api/v1/kbs/{kb}/concept` | one concept: frontmatter, body, outline, links in and out, cross-KB links | `id` (required) |
 | `/api/v1/kbs/{kb}/search` | keyword search: `query`, `mode`, `count`, `results` (each hit carries `type` and `status`, omitted when empty; never `content_hash`, the route does not ask `with_hash`) | `q` (required), `scope`, `limit`, `include_archived` |
 | `/api/v1/kbs/{kb}/changes` | what changed since a time: `since`, `head`, `commit_count`, `concepts`, `other_changes`, `truncated` | `since`, `limit` |
-| `/api/v1/kbs/{kb}/events` | a resumable `text/event-stream` of the KB's commits: `hello`, `changes`, `reset`, `end` | `cursor` (or `Last-Event-ID`) |
+| `/api/v1/kbs/{kb}/events` | a resumable `text/event-stream` of the KB's commits: `hello`, `changes`, `reset`, `end`; `cartographer watch` follows it from a shell (§Following a KB from a shell) | `cursor` (or `Last-Event-ID`) |
 
 The schema of each body, with every field and which are required, is the document itself
 (`GET /api/v1/openapi.json`, or the committed copy `docs/openapi.json` of the release you run). Every
 other route of `/api/v1` is `preview`, among them the link graph (`/graph`, `/graph/clusters`,
 `/graph/external`), the map of KBs (`/kb-map`), the history, the lint findings and the dashboards.
+
+## Following a KB from a shell
+
+`cartographer watch --kb <kb> [--scope <prefix>] [--since <cursor>] [--once] [--output text|json]`
+
+It reads the KB's event stream (`GET /api/v1/kbs/<kb>/events`, the server needs
+`api.enabled: true`) and prints one line per concept that changes, for an agent's monitor (Claude Code's
+`Monitor`) or a script: `change <cursor> <kb> <id> <change> <author>`, and `reset <cursor> <kb> <reason>`
+when events were lost (the stream's `reset`, or a batch the server truncated): the reader then catches up
+with `changes_since`. `--scope` keeps the ids that start with the prefix; `--output json` prints one object
+per line (`event`, `cursor`, `kb`, `id`, `change`, `author`, `at`, `reason`). The command reconnects by
+itself, resuming from the last cursor with `Last-Event-ID` (at the server's `retry`, with a back-off up to a
+minute after a failure, and after a 429 at its `Retry-After`); `--since <cursor>` resumes a later run from a
+cursor printed earlier (the lines of one batch share its cursor: resume from it once its last line is handled), and
+`--once` exits at the end of the first batch it prints a line for, for a hook that waits for one change. A truncated
+batch prints what it carries, then a `reset` that `--scope` does not filter. The
+server and the token are those of `cartographer call` (the client config, or `--url` with `--token-env`,
+`--ca-file`, `--allow-insecure-http`); `--kb` names the one KB to follow. It writes nothing. Exit codes: `0`
+stopped (Ctrl-C, `--once`), `2` usage, configuration, or a refusal a retry cannot fix (401, 403, 404, which
+also means the API is off, another 4xx, a token that expired, access that changed). Why:
+[D2888](decisions/D2888-cartographer-watch.md).
 
 ## What each tier promises
 
