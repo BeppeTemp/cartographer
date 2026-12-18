@@ -1096,7 +1096,7 @@ func TestUnpushedScaffoldGuidanceRemovalCommand(t *testing.T) {
 	}
 	for _, c := range cases {
 		var b strings.Builder
-		writeUnpushedScaffoldGuidance(&b, c.goos, c.path, gitx.DefaultBranch, true, "data")
+		writeUnpushedScaffoldGuidance(&b, c.goos, c.path, gitx.DefaultBranch, true, false, "data")
 		if !strings.Contains(b.String(), c.want) {
 			t.Errorf("%s: guidance lacks %q:\n%s", c.goos, c.want, b.String())
 		}
@@ -1113,7 +1113,7 @@ func TestUnpushedScaffoldGuidanceWindowsRefusesUnsafeValues(t *testing.T) {
 	for _, bad := range []string{"it's", "a\u2019;calc;\u2018b", "a&calc", "a|b", "a`b", "a$b", "a;b", "a,b", "a\nb"} {
 		for _, c := range []struct{ path, branch string }{{`C:\kbs\` + bad, "main"}, {`C:\kbs\kb-a`, bad}} {
 			var b strings.Builder
-			writeUnpushedScaffoldGuidance(&b, "windows", c.path, c.branch, true, "data")
+			writeUnpushedScaffoldGuidance(&b, "windows", c.path, c.branch, true, false, "data")
 			out := b.String()
 			cmds := []string{"git -C", "rm -rf"}
 			if c.path != `C:\kbs\kb-a` {
@@ -1127,7 +1127,7 @@ func TestUnpushedScaffoldGuidanceWindowsRefusesUnsafeValues(t *testing.T) {
 		}
 	}
 	var b strings.Builder
-	writeUnpushedScaffoldGuidance(&b, "windows", `C:\kbs\kb-a`, "main", false, "data")
+	writeUnpushedScaffoldGuidance(&b, "windows", `C:\kbs\kb-a`, "main", false, false, "data")
 	if !strings.Contains(b.String(), "git -C 'C:\\kbs\\kb-a' push -u origin main") {
 		t.Errorf("a safe path lost its command:\n%s", b.String())
 	}
@@ -1417,8 +1417,8 @@ func TestCmdKBCreateWarnsWhenGitHasNoIdentity(t *testing.T) {
 // #1461: the amend line re-authors, and only when the fallback was used.
 func TestUnpushedScaffoldGuidanceAmendOnlyForFallbackIdentity(t *testing.T) {
 	var fb, own strings.Builder
-	writeUnpushedScaffoldGuidance(&fb, "linux", "/k/kb-a", "main", true, "/k")
-	writeUnpushedScaffoldGuidance(&own, "linux", "/k/kb-a", "main", false, "/k")
+	writeUnpushedScaffoldGuidance(&fb, "linux", "/k/kb-a", "main", true, false, "/k")
+	writeUnpushedScaffoldGuidance(&own, "linux", "/k/kb-a", "main", false, false, "/k")
 	for _, want := range []string{"git config --global user.email", "commit --amend --reset-author --no-edit", "push -u origin main"} {
 		if !strings.Contains(fb.String(), want) {
 			t.Errorf("fallback guidance lacks %q:\n%s", want, fb.String())
@@ -1429,6 +1429,36 @@ func TestUnpushedScaffoldGuidanceAmendOnlyForFallbackIdentity(t *testing.T) {
 	}
 	if strings.Contains(own.String(), "--amend") || !strings.Contains(own.String(), "push -u origin main") {
 		t.Errorf("own-identity guidance must drop the amend and keep the push:\n%s", own.String())
+	}
+}
+
+// #2880: a push refused by a named protected branch offers the push alone;
+// the other refusals keep the re-authoring lines.
+func TestUnpushedScaffoldGuidanceProtectedBranchOffersNoReauthor(t *testing.T) {
+	var prot, other strings.Builder
+	writeUnpushedScaffoldGuidance(&prot, "linux", "/k/kb-a", "main", true, true, "/k")
+	writeUnpushedScaffoldGuidance(&other, "linux", "/k/kb-a", "main", true, false, "/k")
+	if strings.Contains(prot.String(), "--reset-author") || strings.Contains(prot.String(), "user.email") || !strings.Contains(prot.String(), "push -u origin main") {
+		t.Errorf("protected-branch block must hold the push only:\n%s", prot.String())
+	}
+	if !strings.Contains(other.String(), "--reset-author") {
+		t.Errorf("rules-refusal block lost the re-author line:\n%s", other.String())
+	}
+}
+
+func TestRefusalNamesProtectedBranch(t *testing.T) {
+	named := "remote: error: protected branch main\n ! [remote rejected] main -> main (pre-receive hook declined)\n"
+	rule := "remote: rule violated\n ! [remote rejected] main -> main (pre-receive hook declined)\n"
+	ident := "remote: GH007: Your push would publish a private email address.\n ! [remote rejected] main -> main (push declined due to email privacy restrictions)\n"
+	bare := "remote: \n ! [remote rejected] main -> main (pre-receive hook declined)\n"
+	auth := "fatal: Authentication failed for 'https://example.com/kb.git/'\n"
+	for _, c := range []struct {
+		name, out string
+		fb, want  bool
+	}{{"named", named, true, true}, {"named own identity", named, false, true}, {"rules refusal", rule, true, false}, {"identity rejection", ident, true, false}, {"bare decline, fallback identity", bare, true, false}, {"authentication", auth, true, false}} {
+		if got := refusalNamesProtectedBranch(c.out, c.fb); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 

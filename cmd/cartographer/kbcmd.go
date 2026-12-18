@@ -280,7 +280,7 @@ func cmdKBCreate(args []string) int {
 			}
 			// The scaffold is complete and valid; only the push failed, so
 			// deleting it turns a recoverable state into no KB at all (D156).
-			printUnpushedScaffoldGuidance(path, res.branch, fallbackIdentity, dataDir)
+			printUnpushedScaffoldGuidance(path, res.branch, fallbackIdentity, res.protected, dataDir)
 			return res.code
 		}
 		originBranch, adopted, replacedReadme = res.branch, res.adopted, res.replacedReadme
@@ -288,7 +288,7 @@ func cmdKBCreate(args []string) int {
 		if !res.orphan && branch != "" && branch != originBranch {
 			if err := pushKBBranch(path, branch); err != nil {
 				fmt.Fprintln(os.Stderr, "Error:", err)
-				printUnpushedScaffoldGuidance(path, originBranch, fallbackIdentity, dataDir)
+				printUnpushedScaffoldGuidance(path, originBranch, fallbackIdentity, refusalNamesProtectedBranch(gitx.RemoteText(err), fallbackIdentity), dataDir)
 				if hintable(runtime.GOOS, path, branch) {
 					fmt.Fprintf(os.Stderr, "The default branch %s is on the remote with settings.yaml; then create and push the KB's branch:\n  git -C %s checkout -b %s && git -C %s push -u origin %s\n", originBranch, hintQuote(runtime.GOOS, path), hintQuote(runtime.GOOS, branch), hintQuote(runtime.GOOS, path), hintQuote(runtime.GOOS, branch))
 				} else {
@@ -361,8 +361,8 @@ func writeFallbackIdentityWarning(w io.Writer, name, email, dataDir string) {
 // printUnpushedScaffoldGuidance explains what to do with a KB whose scaffold is
 // valid but whose first push failed. The scaffold is deliberately kept (D156):
 // the local work is correct and re-doing it by hand was the reported cost.
-func printUnpushedScaffoldGuidance(path, branch string, fallbackIdentity bool, dataDir string) {
-	writeUnpushedScaffoldGuidance(os.Stderr, runtime.GOOS, path, branch, fallbackIdentity, dataDir)
+func printUnpushedScaffoldGuidance(path, branch string, fallbackIdentity, protected bool, dataDir string) {
+	writeUnpushedScaffoldGuidance(os.Stderr, runtime.GOOS, path, branch, fallbackIdentity, protected, dataDir)
 }
 
 // writeUnpushedScaffoldGuidance takes goos so the Windows wording is testable
@@ -371,11 +371,13 @@ func printUnpushedScaffoldGuidance(path, branch string, fallbackIdentity bool, d
 // fallbackIdentity is true when the initial commit carries the server identity
 // because git had none. Re-authoring is then the way out, once an identity the
 // forge knows is set; with the operator's own identity amending to the same
-// author never helps, so the line is left out (#1461).
-func writeUnpushedScaffoldGuidance(w io.Writer, goos, path, branch string, fallbackIdentity bool, dataDir string) {
+// author never helps, so the line is left out (#1461). protected is a refusal
+// that names a protected branch: the remote has ruled the author out, so the
+// block offers the push alone (#2880).
+func writeUnpushedScaffoldGuidance(w io.Writer, goos, path, branch string, fallbackIdentity, protected bool, dataDir string) {
 	fmt.Fprintf(w, "\nThe KB at %s is complete and valid; only the push failed. Finish it with:\n", path)
 	cmdOK := hintable(goos, path, branch)
-	if fallbackIdentity {
+	if fallbackIdentity && !protected {
 		fmt.Fprintln(w, "  git config --global user.email \"<an email of your forge account>\"   # or a per-folder identity")
 		if cmdOK {
 			fmt.Fprintf(w, "  git -C %s commit --amend --reset-author --no-edit   # if the forge rejected the author\n", hintQuote(goos, path))
@@ -494,6 +496,9 @@ type originResult struct {
 	// just-created local KB is deleted (a rerun of the same command would
 	// otherwise stop on "already exists"). A push failure keeps it (D156).
 	discard bool
+	// protected: the refused push named a protected branch, so no author
+	// re-authoring is offered (#2880).
+	protected bool
 	// branch is the branch the KB lives on (the remote's default when the
 	// forge's initial commit was adopted, D264).
 	branch string
@@ -572,7 +577,7 @@ func attachOrigin(path, remote, kbName, readme, authorName, authorEmail string, 
 			return originResult{code: 1, branch: branch}
 		}
 		writePushRefusalHintsFor(os.Stderr, err, remote, authorName, authorEmail, fallbackIdentity)
-		return originResult{code: 1, branch: branch}
+		return originResult{code: 1, branch: branch, protected: refusalNamesProtectedBranch(gitx.RemoteText(err), fallbackIdentity)}
 	}
 	// origin/HEAD is set now so a sibling's relations read is available on its
 	// first call (D1412, D2735), from the remote's advertised HEAD whatever the
@@ -587,6 +592,18 @@ func attachOrigin(path, remote, kbName, readme, authorName, authorEmail string, 
 		fmt.Fprintln(os.Stderr, "Warning: origin/HEAD not set:", err)
 	}
 	return originResult{branch: branch, adopted: adopted, replacedReadme: replaced, orphan: orphan, configPath: configPath}
+}
+
+// refusalNamesProtectedBranch is the classification of the "protected for this
+// account" hint of writePushRefusalHints, for the closing block (#2880).
+func refusalNamesProtectedBranch(gitOut string, fallbackIdentity bool) bool {
+	if gitx.IsIdentityRejection(gitOut) || !gitx.IsProtectedBranchRejection(gitOut) {
+		return false
+	}
+	if fallbackIdentity && gitx.IsBareHookDecline(gitOut) {
+		return false
+	}
+	return gitx.NamesProtectedBranch(gitOut)
 }
 
 // writePushRefusalHintsFor is writePushRefusalHints on err's whole redacted

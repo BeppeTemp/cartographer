@@ -148,7 +148,7 @@ decides every step **before** running any:
   Meridian's sync does: a refused author names that author and the identity to set (with Meridian
   identity, `commit --amend --reset-author --no-edit` re-authors the kept scaffold), a protected branch
   says so only when the remote's reason names one, any other decline by the remote's own rules quotes the reason and names `kb reauthor` and the branch protection (D100011) (a bare decline over commits with the fallback identity and none configured is worded as an inferred
-  identity refusal naming the protected branch as the other cause, as the sync does, #2158), and only otherwise the hint is about authentication.
+  identity refusal naming the protected branch as the other cause, as the sync does, #2158; there the block keeps the re-authoring lines), a protected branch the remote's reason names also drops the re-authoring lines from the closing `Finish it with:` block, which offers the push alone (#2880), and only otherwise the hint is about authentication.
 - **Workspace.** `--workspace <repo>` is passed through to `connect --workspace` (D193): the KBs are
   confined to that repository instead of every directory.
 - **Plugins.** `--plugin <source>` (repeatable; a git URL, optionally `@<ref>`, or a folder) installs a plugin
