@@ -1,5 +1,6 @@
 ---
 topic: client-configurator
+amends: D2159
 ---
 
 # D100009 — the "can the process list this directory" probe waits at most 10 seconds

@@ -1,10 +1,11 @@
 ---
 topic: client-configurator
+amended_by: D100009
 ---
 
 # D2159 — `sync` skips a bound workspace it cannot read and exits 3
 
-**Decision.** A bound workspace whose directory the process may not list is skipped with a warning that names it and carries the "grant the process access" hint (#2105). Every other workspace and provider is synced, the skipped workspace keeps its lock entries (and its worktrees'), and `sync` exits 3 with `sync skipped unreadable workspaces: <paths>`, the code D2118 gives a refused write. A partial sync (exit 2) still wins, and still names the skipped workspaces; a dry run exits 0.
+**Decision.** A bound workspace whose directory the process may not list is skipped with a warning that names it and carries the access hint (#2105; "grant the process access" on macOS only, elsewhere "check the directory's permissions", D100009). Every other workspace and provider is synced, the skipped workspace keeps its lock entries (and its worktrees'), and `sync` exits 3 with `sync skipped unreadable workspaces: <paths>`, the code D2118 gives a refused write. A partial sync (exit 2) still wins, and still names the skipped workspaces; a dry run exits 0.
 
 **Why.** One directory the process could not read (`chmod 000`, a macOS TCC-protected folder over SSH) made `git` fail with exit 128 and aborted every provider, so a single workspace kept the rest of the machine unsynced (#2135). The cause is the operator's to fix, so it is reported on every run, as a refused write is, but it does not cost the other projections.
 
