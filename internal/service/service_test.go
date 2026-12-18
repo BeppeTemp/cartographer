@@ -243,7 +243,10 @@ func withTestHome(t *testing.T, os_ string) string {
 	wslDetect = func() wsl.Info { return wsl.Info{} }
 	origUnload, origUnloadPoll := launchdUnloadTimeout, launchdUnloadPoll
 	launchdUnloadTimeout, launchdUnloadPoll = 50*time.Millisecond, time.Millisecond
+	origBackoff := launchdBootstrapBackoff
+	launchdBootstrapBackoff = time.Microsecond
 	t.Cleanup(func() {
+		launchdBootstrapBackoff = origBackoff
 		lookPath, accountHome, wslDetect = origLook, origAcct, origWSL
 		userHomeDir, goos, getenv = origHome, origGOOS, origGetenv
 		launchdUnloadTimeout, launchdUnloadPoll = origUnload, origUnloadPoll
@@ -2478,5 +2481,149 @@ func TestInstall_UnloadableConfigIsRefusedBeforeAnythingChanges(t *testing.T) {
 				t.Error("the data directory was created")
 			}
 		})
+	}
+}
+
+// A bootstrap right after bootout can answer "5: Input/output error" while the
+// old job is torn down: it is retried, any other error is not (#2885).
+func TestBootstrapRetry_TransientThenOK(t *testing.T) {
+	withTestHome(t, "darwin")
+	n := 0
+	m := &Manager{run: func(name string, args ...string) (string, error) {
+		n++
+		if n < 3 {
+			return "", errors.New("launchctl bootstrap: exit status 5 (output: Bootstrap failed: 5: Input/output error)")
+		}
+		return "", nil
+	}}
+	if err := m.bootstrapRetry(501, "x.plist"); err != nil {
+		t.Fatalf("bootstrapRetry = %v, want nil after retries", err)
+	}
+	if n != 3 {
+		t.Errorf("bootstrap ran %d times, want 3", n)
+	}
+}
+
+func TestBootstrapRetry_OtherErrorImmediateAndPersistentBounded(t *testing.T) {
+	withTestHome(t, "darwin")
+	n := 0
+	m := &Manager{run: func(string, ...string) (string, error) {
+		n++
+		return "", errors.New("exit status 113: Could not find service")
+	}}
+	if err := m.bootstrapRetry(501, "x.plist"); err == nil || n != 1 {
+		t.Fatalf("other error: err=%v calls=%d, want an error after 1 call", err, n)
+	}
+	// 50 is not 5.
+	n = 0
+	m.run = func(string, ...string) (string, error) { n++; return "", errors.New("exit status 50") }
+	if err := m.bootstrapRetry(501, "x.plist"); err == nil || n != 1 {
+		t.Fatalf("exit status 50: err=%v calls=%d, want no retry", err, n)
+	}
+	n = 0
+	m.run = func(string, ...string) (string, error) {
+		n++
+		return "", errors.New("Bootstrap failed: 5: Input/output error")
+	}
+	if err := m.bootstrapRetry(501, "x.plist"); err == nil || n != launchdBootstrapRetries+1 {
+		t.Fatalf("persistent: err=%v calls=%d, want %d calls and an error", err, n, launchdBootstrapRetries+1)
+	}
+}
+
+// Start's bootstrap shares the retry (#2885).
+func TestStart_Darwin_RetriesTransientBootstrap(t *testing.T) {
+	withTestHome(t, "darwin")
+	n := 0
+	m := &Manager{run: func(name string, args ...string) (string, error) {
+		if len(args) > 0 && args[0] == "print" {
+			return "", errors.New("Could not find service") // not loaded
+		}
+		if len(args) > 0 && args[0] == "bootstrap" {
+			n++
+			if n < 2 {
+				return "", errors.New("exit status 5 (output: Bootstrap failed: 5: Input/output error)")
+			}
+		}
+		return "", nil
+	}}
+	if err := m.Start(); err != nil || n != 2 {
+		t.Fatalf("Start = %v after %d bootstraps, want nil after 2", err, n)
+	}
+}
+
+// The repair marker is set only once the switch is about to unload the job,
+// and a deliberate stop or uninstall clears it (#2885).
+func TestSwitchBinary_Darwin_MarkerOnlyAtUnload(t *testing.T) {
+	withTestHome(t, "darwin")
+	p := filepath.Join(t.TempDir(), "marker")
+	orig := RepairMarkerPath
+	RepairMarkerPath = func() (string, error) { return p, nil }
+	t.Cleanup(func() { RepairMarkerPath = orig })
+	exists := func() bool { _, err := os.Stat(p); return err == nil }
+
+	// An error before the unload leaves none.
+	m := &Manager{run: func(string, ...string) (string, error) { return "", nil }}
+	plist, _ := LaunchdPlistPath()
+	if err := os.MkdirAll(filepath.Dir(filepath.Dir(plist)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Dir(plist), []byte("x"), 0o600); err != nil { // a file where the dir goes
+		t.Fatal(err)
+	}
+	if err := m.SwitchBinary(filepath.Join(t.TempDir(), "config.yaml")); err == nil {
+		t.Fatal("switch succeeded, want an error before the unload")
+	}
+	_ = os.Remove(filepath.Dir(plist))
+	if exists() {
+		t.Error("marker set although the switch failed before the unload")
+	}
+	// The hook is what installDarwin calls right before bootout.
+	var order []string
+	m2 := &Manager{run: func(name string, args ...string) (string, error) {
+		if len(args) > 0 {
+			order = append(order, args[0]+":"+fmt.Sprint(exists()))
+		}
+		return "", nil
+	}, beforeUnload: func() { _ = SetRepairMarker() }}
+	_ = m2.installDarwin("/usr/local/bin/cartographer", filepath.Join(t.TempDir(), "c.yaml"))
+	if len(order) == 0 || order[0] != "bootout:true" {
+		t.Errorf("calls = %v, want the marker present at the first bootout", order)
+	}
+	if !exists() {
+		t.Fatal("marker missing after the unload")
+	}
+	if err := m.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if exists() {
+		t.Error("Stop kept the marker")
+	}
+	_ = SetRepairMarker()
+	_ = m.Uninstall(true)
+	if exists() {
+		t.Error("Uninstall kept the marker")
+	}
+}
+
+// A job Stop left registered is kickstarted at once: no bootstrap, no retry sleep (#2885).
+func TestStart_Darwin_LoadedJobKickstartsWithoutBootstrap(t *testing.T) {
+	withTestHome(t, "darwin")
+	var calls []string
+	m := &Manager{run: func(name string, args ...string) (string, error) {
+		if len(args) > 0 {
+			calls = append(calls, args[0])
+		}
+		return "", nil // print succeeds: the job is loaded
+	}}
+	if err := m.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range calls {
+		if c == "bootstrap" {
+			t.Fatalf("calls = %v, want no bootstrap for a loaded job", calls)
+		}
+	}
+	if calls[len(calls)-1] != "kickstart" {
+		t.Errorf("calls = %v, want a final kickstart", calls)
 	}
 }
