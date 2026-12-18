@@ -80,7 +80,12 @@ func Remedy(errText string) string {
 	case gitx.IsIdentityRejection(errText):
 		return "the remote refused the push because of who authored or committed its commits"
 	case gitx.IsProtectedBranchRejection(errText):
-		return "the remote refused the push: the branch is protected or a server-side hook declined it"
+		// Protected only when the remote's own reason says so (D100011);
+		// any other decline is one of its own rules, with no command named.
+		if gitx.NamesProtectedBranch(errText) {
+			return "the remote refused the push: the branch is protected"
+		}
+		return "the remote refused the push by one of its own rules (a hook or a push rule)"
 	}
 	// A push refused for a reason a retry does not change (write access, a
 	// repository rule, a required signature, the size limit, a declining hook):

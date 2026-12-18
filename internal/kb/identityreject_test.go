@@ -128,12 +128,13 @@ func TestSyncOut_HookDeclineWithoutIdentityWordingIsNotIdentity(t *testing.T) {
 	if !haveGit() {
 		t.Skip("git not in PATH")
 	}
-	for _, reason := range []string{
-		"remote: rejected by policy: protected",
-		"remote: push rules declined by the pre-receive hook",
-		"remote: rejected by policy: hook declined",
-		"remote: error: GH006: Protected branch update failed for refs/heads/main.",
+	for _, c := range []struct{ reason, remedy string }{
+		{"remote: rejected by policy: protected", "the branch is protected"},
+		{"remote: push rules declined by the pre-receive hook", "one of its own rules"},
+		{"remote: rejected by policy: hook declined", "one of its own rules"},
+		{"remote: error: GH006: Protected branch update failed for refs/heads/main.", "the branch is protected"},
 	} {
+		reason := c.reason
 		k, bare := setupKBWithRemote(t)
 		if err := k.SyncOut(); err != nil {
 			t.Fatal(err)
@@ -151,7 +152,7 @@ func TestSyncOut_HookDeclineWithoutIdentityWordingIsNotIdentity(t *testing.T) {
 		if strings.Contains(err.Error(), "who authored") || strings.Contains(Remedy(err.Error()), "who authored") {
 			t.Errorf("%q: reported as an identity refusal: %v", reason, err)
 		}
-		if got := Remedy(err.Error()); !strings.Contains(got, "protected or a server-side hook") {
+		if got := Remedy(err.Error()); !strings.Contains(got, c.remedy) {
 			t.Errorf("%q: Remedy = %q", reason, got)
 		}
 	}

@@ -25,7 +25,7 @@ func TestStoredRemedySurvivesTheBound(t *testing.T) {
 	banner := strings.Repeat("remote: "+strings.Repeat("=", 80)+"\n", 30)
 	k := &KB{Root: t.TempDir()}
 	k.setGitStatus("failed", &ErrProtectedBranch{Branch: "main", Git: banner + "remote: error: GH006: Protected branch update failed\n"}, 1)
-	if k.gitStatus.LastRemedy != Remedy("GH006") {
+	if k.gitStatus.LastRemedy != Remedy("remote: error: GH006: Protected branch update failed") {
 		t.Fatalf("remedy %q", k.gitStatus.LastRemedy)
 	}
 	if len(k.gitStatus.LastError) > 2000 {
