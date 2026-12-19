@@ -832,6 +832,7 @@ a silent no-op:
 | Builtin | Needs | Described in |
 |---|---|---|
 | `kb.call(tool, **args)` | `permissions.kb` | KB tools for scripts |
+| `state.get`, `state.set`, `state.delete`, `state.keys` | nothing (server scripts only) | [plugins-server-scripts](plugins-server-scripts.md) §Ephemeral state |
 | `http.request(method, url, ...)` | `permissions.net` | Network and environment for scripts |
 | `env.get(name)` | `permissions.env` | Network and environment for scripts |
 | `files.read`, `files.write`, `files.remove`, `files.glob` | `permissions.files` | Files for scripts |

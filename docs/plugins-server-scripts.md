@@ -47,6 +47,22 @@ and so is a tool served by a plugin. Each inner call is audited as the caller's,
 pair. A plugin call runs one at a time per process and fails `busy` when the slot does not free within the pin's
 `call_timeout`.
 
+## Ephemeral state
+
+A server script has `state`, a key/value store of its plugin on the KB of the call, in the server's memory: never in
+git, emptied by a restart, and separate per KB, so a plugin pinned on two KBs never reads one's state from the other.
+`state.set(key, value, ttl_seconds=3600)` stores a JSON-able value (at most 64 KiB as JSON) for up to a day;
+`state.get(key, default=None)` returns a fresh copy, or `default` once the key is missing or expired;
+`state.delete(key)` answers whether a live value was removed; `state.keys(prefix="")` lists the live keys, sorted. A key
+is 1 to 256 bytes. One store holds at most 1024 keys and 4 MiB, and every store of the server together at most
+64 MiB; past that `set` fails with a limit error and the value it would have replaced stays. Expired values are freed
+at least once a minute. A store belongs to the plugin's name, not its version: a new version of the plugin reads what
+the old one left. It needs no
+permission and is not limited by a read-only session or a `writes=False` tool (it writes nothing in the KB): it holds
+only what the plugin's own calls put there, every caller of the plugin on that KB reads it, and
+an export reaches its own plugin's store, never its caller's. It is for what may be lost (presence, a cache, a
+counter); what must last goes in the KB with `kb.call` ([D2893](decisions/D2893-plugin-state.md)).
+
 ## Exports
 
 A server script may `export` functions and `plugins.call` the exports of the plugins it depends on, on the same KB and
