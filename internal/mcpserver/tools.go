@@ -209,6 +209,8 @@ func RegisterKBTools(s *Server, k *kb.KB, deps Deps) {
 	register(toolArtifactList(k))
 	register(toolTemplateList(k))
 	register(toolPresetList(deps.Presets))
+	// In memory, never git: no gitWrap (D2891).
+	register(toolLease(newLeaseTable()))
 	register(gitWrap(k, toolConceptNew(k, sim, facts)))
 	register(gitWrap(k, toolConceptMerge(k)))
 	register(gitWrap(k, toolConceptCollapse(k)))
