@@ -147,3 +147,68 @@ func TestStateStoreAccounting(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// Every store of the process together holds at most stateMaxTotal bytes; a set
+// past it frees what expired anywhere before refusing. A periodic sweep drops
+// the expired values of an idle store, and a store holds exactly stateMaxKeys.
+func TestStateProcessCapAndSweep(t *testing.T) {
+	now := moveStateClock(t)
+	stateLastSweep.Store(0)
+	old := stateMaxTotal
+	stateMaxTotal = stateTotal.Load() + 1000
+	t.Cleanup(func() { stateMaxTotal = old })
+	a, b := storeFor("cap-a", "kb-a"), storeFor("cap-b", "kb-a")
+	if err := a.Set("k", strings.Repeat("a", 600), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Set("k", strings.Repeat("b", 600), time.Hour); err == nil || !strings.Contains(err.Error(), "full") {
+		t.Fatalf("past the process cap: %v", err)
+	}
+	*now = now.Add(2 * time.Minute) // a's value expires, nobody touches a
+	if err := b.Set("k", strings.Repeat("b", 600), time.Hour); err != nil {
+		t.Fatalf("an expired value elsewhere did not make room: %v", err)
+	}
+	a.mu.Lock()
+	idle := a.bytes
+	a.mu.Unlock()
+	if idle != 0 {
+		t.Fatalf("the idle store still counts %d bytes", idle)
+	}
+	t.Cleanup(func() {
+		for _, s := range []*stateStore{a, b} {
+			s.mu.Lock()
+			for k := range s.m {
+				s.drop(k)
+			}
+			s.mu.Unlock()
+		}
+		stateLastSweep.Store(0)
+	})
+	stateMaxTotal = old
+	// An overwrite that shrinks or keeps the size moves the process total by
+	// exactly the change.
+	before := stateTotal.Load()
+	if err := b.Set("k", "small", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Set("k", "small", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := stateTotal.Load()-before, int64(len("small")-600); got != want {
+		t.Fatalf("total moved by %d, want %d", got, want)
+	}
+	c := &stateStore{m: map[string]stateEntry{}}
+	for i := 0; i < stateMaxKeys; i++ {
+		if err := c.Set(strconv.Itoa(i), "v", time.Hour); err != nil {
+			t.Fatalf("key %d: %v", i, err)
+		}
+	}
+	if err := c.Set("one-more", "v", time.Hour); err == nil {
+		t.Fatalf("store holds more than %d keys", stateMaxKeys)
+	}
+	c.mu.Lock()
+	for k := range c.m {
+		c.drop(k)
+	}
+	c.mu.Unlock()
+}

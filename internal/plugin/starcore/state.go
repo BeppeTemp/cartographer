@@ -53,7 +53,7 @@ func stateOf(thread *starlark.Thread, fn string) (StateStore, *CallCtx, error) {
 	}
 	h, ok := c.Ext.(StateHolder)
 	if !ok || h.State() == nil {
-		return nil, nil, errors.New(fn + ": no state store is reachable from here (it exists on a server only)")
+		return nil, nil, errors.New(fn + ": no state store is reachable from here (it exists only in a server call on a KB)")
 	}
 	return h.State(), c, nil
 }
