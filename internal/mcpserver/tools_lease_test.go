@@ -132,19 +132,20 @@ func TestLeaseCapPerKB(t *testing.T) {
 	leaseNow = func() time.Time { return now }
 	t.Cleanup(func() { leaseNow = time.Now })
 	for i := 0; i < leaseMaxPerKB; i++ {
-		tb.acquire(leaseArgs{Action: "acquire", Name: fmt.Sprintf("n%d", i), Holder: "h", TTLSeconds: 10})
+		tb.acquire(leaseArgs{Action: "acquire", Name: fmt.Sprintf("n%d", i), Holder: "h", TTLSeconds: 10}, fmt.Sprintf("p%d", i%8))
 	}
-	if got := tb.acquire(leaseArgs{Action: "acquire", Name: "one-more", Holder: "h"}); got["acquired"] != false {
+	if got := tb.acquire(leaseArgs{Action: "acquire", Name: "one-more", Holder: "h"}, "p-new"); got["acquired"] != false {
 		t.Fatalf("past the cap: %v", got)
 	}
 	now = now.Add(11 * time.Second)
-	if got := tb.acquire(leaseArgs{Action: "acquire", Name: "one-more", Holder: "h"}); got["acquired"] != true {
+	if got := tb.acquire(leaseArgs{Action: "acquire", Name: "one-more", Holder: "h"}, "p-new"); got["acquired"] != true {
 		t.Fatalf("expired leases did not make room: %v", got)
 	}
 }
 
-// Any write grant on the KB may take a lease, a map-scoped one included; a
-// drafts-only rule, a reader and a writer of another KB may not.
+// Only a whole-KB writer may take a lease: the table is shared by every scope,
+// so a map-scoped writer, a drafts-only rule, a reader and a writer of
+// another KB may not.
 func TestLeaseAuthorization(t *testing.T) {
 	t.Parallel()
 	k := setupTestKB(t)
@@ -155,7 +156,7 @@ func TestLeaseAuthorization(t *testing.T) {
 		p    auth.Policy
 		deny string
 	}{
-		{"map-scoped writer", auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true, Maps: []string{"forum"}}}}, ""},
+		{"map-scoped writer", auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true, Maps: []string{"forum"}}}}, denyNeedsWholeKB},
 		{"whole-KB writer", auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true}}}, ""},
 		{"reader", auth.Policy{Permissions: []auth.Permission{{KB: "docs"}}}, denyReadOnlyToken},
 		{"drafts only", draftsPolicy(auth.Permission{KB: "docs", Write: true, DraftsOnly: true}), denyDraftsOnly},
@@ -179,5 +180,46 @@ func TestLeaseRenewalKeepsItsTTL(t *testing.T) {
 	r := leaseCall(t, s, `{"action":"acquire","name":"j","token":"`+a["token"].(string)+`"}`)
 	if want := now.Add(30 * time.Minute).UTC().Format(time.RFC3339); !strings.HasPrefix(r["expires_at"].(string), want[:19]) {
 		t.Fatalf("renewed to %v, want %s", r["expires_at"], want)
+	}
+}
+
+// One principal holds at most leaseMaxPerOwner leases, whatever holder it
+// names; another principal still gets one.
+func TestLeaseQuotaPerPrincipal(t *testing.T) {
+	tb := newLeaseTable()
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	leaseNow = func() time.Time { return now }
+	t.Cleanup(func() { leaseNow = time.Now })
+	for i := 0; i < leaseMaxPerOwner; i++ {
+		if got := tb.acquire(leaseArgs{Action: "acquire", Name: fmt.Sprintf("n%d", i), Holder: fmt.Sprintf("h%d", i), TTLSeconds: 10}, "greedy"); got["acquired"] != true {
+			t.Fatalf("lease %d: %v", i, got)
+		}
+	}
+	if got := tb.acquire(leaseArgs{Action: "acquire", Name: "more", Holder: "other label"}, "greedy"); got["acquired"] != false || got["reason"] == nil {
+		t.Fatalf("past the quota: %v", got)
+	}
+	if got := tb.acquire(leaseArgs{Action: "acquire", Name: "more", Holder: "b"}, "someone-else"); got["acquired"] != true {
+		t.Fatalf("another principal: %v", got)
+	}
+	now = now.Add(11 * time.Second)
+	if got := tb.acquire(leaseArgs{Action: "acquire", Name: "again", Holder: "h"}, "greedy"); got["acquired"] != true {
+		t.Fatalf("expired leases did not free the quota: %v", got)
+	}
+}
+
+// A token or prefix past its cap is refused, and the audit records none of
+// the arguments (name, holder and token are free text or a secret).
+func TestLeaseBoundsAndAudit(t *testing.T) {
+	s, _ := leaseServer(t)
+	for _, args := range []string{
+		`{"action":"release","name":"x","token":"` + strings.Repeat("t", leaseMaxToken+1) + `"}`,
+		`{"action":"list","prefix":"` + strings.Repeat("p", leaseMaxName+1) + `"}`,
+	} {
+		if res := s.callTool(ptCtx(botPrincipal), "lease", json.RawMessage(args)); !res.IsError {
+			t.Errorf("accepted %.60s…: %s", args, resultText(res))
+		}
+	}
+	if got := extractResources("lease", json.RawMessage(`{"action":"acquire","name":"n","holder":"h","token":"t","prefix":"p"}`)); len(got) != 0 {
+		t.Fatalf("the audit records lease arguments: %v", got)
 	}
 }

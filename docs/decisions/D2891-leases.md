@@ -8,14 +8,14 @@ topic: control-plane
 holder label, an expiry and a secret token, in the server's memory. `acquire` grants a free or expired name and
 returns the token, renews it for the token's owner, and otherwise answers `acquired: false` with the current holder
 and expiry; `release` frees it for the token's owner; `list` shows names, holders and expiries, never a token. It
-needs a write grant on the KB, whatever its scope: a map-scoped writer (a forum agent) shares work with the others, so
-the tool has its own resource class, `kb-write`, rather than the whole-KB one; a drafts-only rule stays closed, as for
-every write tool outside `draftsWriteTools`. It writes nothing in the KB, so the write veto never sees it, and the audit
-records the call with no argument (no name, holder or token). The table is shared by the KB's writers whatever
-their scope: a writer of one map lists every lease of the KB and may take a name outside its map, so a name or a
-holder carries no content that a writer of the KB may not see. TTL 300 s by default, at most
-an hour; at most 1024 live leases per KB, shared by its writers (no quota per caller: a writer may already fill a KB
-with pages, and a lease expires within the hour); names and holders carry no control character.
+needs a whole-KB write grant, under its own resource class `kb-write`: the table is shared by every scope of the KB, so
+a map-scoped writer would list the claims of other scopes, learn their holders and take or block their names, and a
+writer's free text is not shown outside its scope; a drafts-only rule stays closed, as for every write tool outside
+`draftsWriteTools`. It writes nothing in the KB, so the write veto never sees it, and the audit
+records the call with no argument (no name, holder or token). TTL 300 s by default, at most an hour; at most 1024 live leases per KB, and
+at most 256 held by one principal (the token's identity, whatever `holder` says), so one caller renewing its leases
+forever cannot deny the table to the others; names and holders carry no control character, a token is at most 64
+bytes and a prefix at most 256.
 
 **Why.** Agents and plugin scripts that share work on a KB (a forum where one agent answers a thread, a job that must
 run once) need a claim. The KB's own claim protocol (an ingest unit, `concept_patch` with `if_match`) costs a commit
@@ -28,6 +28,11 @@ the call ends the script. A lease is cheap, needs no git, and answers a lost rac
   see or take the same claim; a tool serves both (`kb.call("lease", …)`).
 - Identity from the caller's token as the holder: two sessions of one token (two agents of one user) must be able to
   compete, so the holder is a label and the token returned by `acquire` is the proof.
+- Any write grant, a map-scoped one included: a forum agent scoped to one map could then read and block every claim
+  of the KB (review of #2891). A plugin script calls `lease` with its caller's grant, so a map-scoped caller gets
+  `needs_whole_kb`.
+- No quota per caller: one writer could fill the table with hour-long leases and renew them forever, and no one could
+  free them.
 - Persisting leases across a restart: they guard short work, and a restart that frees them is the safe direction; the
   TTL bounds how long a holder that died blocks the others.
 

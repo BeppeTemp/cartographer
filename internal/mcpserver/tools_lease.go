@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/BeppeTemp/cartographer/internal/auth"
 )
 
 // Leases (D2891): named, expiring claims a KB's writers take to share
@@ -24,6 +26,10 @@ const (
 	leaseMaxPerKB   = 1024
 	leaseMaxName    = 256
 	leaseMaxHolder  = 128
+	leaseMaxToken   = 64
+	// leaseMaxPerOwner bounds what one principal holds, so one caller cannot
+	// take the whole table and renew it forever.
+	leaseMaxPerOwner = leaseMaxPerKB / 4
 )
 
 // leaseNow is the clock of the lease table; a test moves it.
@@ -34,6 +40,7 @@ type lease struct {
 	Holder  string    `json:"holder"`
 	Expires time.Time `json:"expires_at"`
 	token   string
+	owner   string        // the principal that took it, for its quota
 	ttl     time.Duration // what a renewal without ttl_seconds extends by
 }
 
@@ -82,6 +89,9 @@ func (a leaseArgs) check() error {
 	if a.Action == "acquire" && a.Token == "" && (strings.TrimSpace(a.Holder) == "" || len(a.Holder) > leaseMaxHolder) {
 		return fmt.Errorf("holder is required to acquire, at most %d bytes", leaseMaxHolder)
 	}
+	if len(a.Token) > leaseMaxToken || len(a.Prefix) > leaseMaxName {
+		return fmt.Errorf("token is at most %d bytes, prefix at most %d", leaseMaxToken, leaseMaxName)
+	}
 	if a.Action == "release" && a.Token == "" {
 		return fmt.Errorf("token is required to release: the one acquire returned")
 	}
@@ -113,9 +123,9 @@ func newLeaseToken() string {
 	return hex.EncodeToString(b)
 }
 
-// acquire grants name to holder, renews it for the token's owner, or reports
-// who holds it.
-func (t *leaseTable) acquire(a leaseArgs) map[string]any {
+// acquire grants name to holder for the principal owner, renews it for the
+// token's owner, or reports who holds it.
+func (t *leaseTable) acquire(a leaseArgs, owner string) map[string]any {
 	ttl := leaseDefaultTTL
 	if a.TTLSeconds > 0 {
 		ttl = time.Duration(a.TTLSeconds) * time.Second
@@ -144,7 +154,16 @@ func (t *leaseTable) acquire(a leaseArgs) map[string]any {
 			return map[string]any{"acquired": false, "name": a.Name, "reason": fmt.Sprintf("the KB holds %d leases, the most it may", leaseMaxPerKB)}
 		}
 	}
-	l = &lease{Name: a.Name, Holder: a.Holder, Expires: now.Add(ttl), token: newLeaseToken(), ttl: ttl}
+	held := 0
+	for _, o := range t.m {
+		if o.owner == owner && now.Before(o.Expires) {
+			held++
+		}
+	}
+	if held >= leaseMaxPerOwner {
+		return map[string]any{"acquired": false, "name": a.Name, "reason": fmt.Sprintf("this caller holds %d leases on the KB, the most one caller may", leaseMaxPerOwner)}
+	}
+	l = &lease{Name: a.Name, Holder: a.Holder, Expires: now.Add(ttl), token: newLeaseToken(), owner: owner, ttl: ttl}
 	t.m[a.Name] = l
 	return map[string]any{"acquired": true, "renewed": false, "name": l.Name, "holder": l.Holder, "token": l.token, "expires_at": l.Expires}
 }
@@ -194,7 +213,7 @@ func toolLease(t *leaseTable) Tool {
 			`"token":{"type":"string","description":"The token acquire returned (renew, release)"},` +
 			`"prefix":{"type":"string","description":"list: only names starting with it"}},` +
 			`"required":["action"]}`),
-		Handler: func(_ requestContext, args json.RawMessage) (ToolResult, error) {
+		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
 			var a leaseArgs
 			if err := json.Unmarshal(args, &a); err != nil {
 				return errorResult("invalid arguments: " + err.Error()), nil
@@ -204,7 +223,7 @@ func toolLease(t *leaseTable) Tool {
 			}
 			switch a.Action {
 			case "acquire":
-				return jsonResult(t.acquire(a)), nil
+				return jsonResult(t.acquire(a, auth.PrincipalFromContext(ctx).ID)), nil
 			case "release":
 				return jsonResult(t.release(a)), nil
 			}

@@ -81,8 +81,8 @@ const (
 	resourceWhole        = "whole-kb"
 	resourceCuratedIndex = "curated-index"
 	resourceBatch        = "multi-concept-batch"
-	// resourceKBWrite addresses no page: any write grant on the KB allows it,
-	// a map-scoped one included (lease, D2891).
+	// resourceKBWrite addresses no page but shows and takes what every writer
+	// of the KB shares: it needs a whole-KB write grant (lease, D2891).
 	resourceKBWrite = "kb-write"
 )
 
@@ -245,11 +245,15 @@ func authorizeRules(policy auth.Policy, k *kb.KB, name, tool string, args json.R
 	if write && policy.HasKBAccess(name, false) && !policy.HasKBAccess(name, true) {
 		return deny(denyReadOnlyToken)
 	}
-	// A tool that addresses no page needs a write grant somewhere on the KB,
-	// whatever its scope; the read-only case is refused just above.
+	// A tool that addresses no page but shares state across the KB's scopes
+	// needs whole-KB write: a map-scoped writer would read and block the
+	// claims of other scopes. The read-only case is refused just above.
 	if class == resourceKBWrite {
 		if !policy.HasKBAccess(name, true) {
 			return deny(denyNoKBAccess, fmt.Sprintf("the token has no scope on KB %q", name))
+		}
+		if !policy.AllowsWholeKB(name, true) {
+			return deny(denyNeedsWholeKB)
 		}
 		return nil
 	}
