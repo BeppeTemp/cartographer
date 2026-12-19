@@ -138,7 +138,8 @@ func KBModule() *starlarkstruct.Module {
 
 // kbCallerInfo is kb.caller(): a dict naming who made the plugin call (the
 // principal the server authorized), or None where no caller is known. It needs
-// no permission: it says who the script already acts for.
+// permissions.kb, which the operator approves and plugin update flags: with
+// permissions.net alone a script could send its callers' identities out.
 func kbCallerInfo(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	c, err := CallPhase(thread, b.Name())
 	if err != nil {
@@ -146,6 +147,9 @@ func kbCallerInfo(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tu
 	}
 	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 0); err != nil {
 		return nil, err
+	}
+	if c.Perms == nil || (c.Perms.KB != "read" && c.Perms.KB != "write") {
+		return nil, DeniedErr("kb.caller needs permissions.kb in the manifest")
 	}
 	h, ok := c.Ext.(KBHolder)
 	if !ok || h.KB() == nil || h.KB().Who == nil {

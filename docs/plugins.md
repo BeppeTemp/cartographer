@@ -832,7 +832,7 @@ a silent no-op:
 | Builtin | Needs | Described in |
 |---|---|---|
 | `kb.call(tool, **args)` | `permissions.kb` | KB tools for scripts |
-| `kb.caller()` | nothing (always present; `None` outside a server call) | [plugins-server-scripts](plugins-server-scripts.md) §Who called |
+| `kb.caller()` | `permissions.kb` (`None` outside a server call) | [plugins-server-scripts](plugins-server-scripts.md) §Who called |
 | `http.request(method, url, ...)` | `permissions.net` | Network and environment for scripts |
 | `env.get(name)` | `permissions.env` | Network and environment for scripts |
 | `files.read`, `files.write`, `files.remove`, `files.glob` | `permissions.files` | Files for scripts |

@@ -188,8 +188,8 @@ func pluginRun(sp *serverPlugin, reg serverRegistry, tool string) func(context.C
 }
 
 // callerOf describes the principal of a plugin call for kb.caller(): the id
-// the audit records, its kind, the token behind a proxied person, and the MCP
-// client the session declared (empty over the Atlas relay).
+// the audit records, its kind, and the MCP client the session declared (empty
+// over the Atlas relay). The token behind a proxied person is not given.
 func callerOf(ctx context.Context) map[string]string {
 	p := auth.PrincipalFromContext(ctx)
 	if p.ID == "" {
@@ -199,7 +199,7 @@ func callerOf(ctx context.Context) map[string]string {
 	if kind == "" {
 		kind = string(auth.KindHuman)
 	}
-	return map[string]string{"id": p.ID, "kind": kind, "via": p.Via, "client": mcpserver.CallerClient(ctx)}
+	return map[string]string{"id": p.ID, "kind": kind, "client": mcpserver.CallerClient(ctx)}
 }
 
 // pluginLog sends what a script logs to the server log, one prefixed line each.

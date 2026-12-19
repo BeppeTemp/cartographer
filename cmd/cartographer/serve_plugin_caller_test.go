@@ -8,11 +8,11 @@ import (
 )
 
 // callerOf reads the call's principal: its id, its kind (human by default)
-// and the token behind a proxied person.
+// and never the token behind a proxied person.
 func TestCallerOfNamesThePrincipal(t *testing.T) {
 	ctx := auth.ContextWithPrincipal(context.Background(), auth.Principal{ID: "ana", Via: "proxy-tok"})
 	got := callerOf(ctx)
-	if got["id"] != "ana" || got["kind"] != "human" || got["via"] != "proxy-tok" || got["client"] != "" {
+	if got["id"] != "ana" || got["kind"] != "human" || got["client"] != "" || len(got) != 3 {
 		t.Fatalf("callerOf = %v", got)
 	}
 	ctx = auth.ContextWithPrincipal(context.Background(), auth.Principal{ID: "bot", Kind: auth.KindClient})

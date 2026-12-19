@@ -321,24 +321,30 @@ func TestServerStarLoadLimits(t *testing.T) {
 	}
 }
 
-// kb.caller() names who made the call, needs no permission and is read-only;
+// kb.caller() names who made the call, needs permissions.kb and is read-only;
 // without a known caller it is None.
 func TestKBCallerNamesThePrincipal(t *testing.T) {
-	who := map[string]string{"id": "agent-a", "kind": "client", "via": "", "client": "claude-code"}
-	out, err := serverCall(t, Request{Permissions: &core.Permissions{}, Caller: who}, nil, `c = kb.caller()
+	who := map[string]string{"id": "agent-a", "kind": "client", "client": "claude-code"}
+	kbRead := &core.Permissions{KB: "read"}
+	out, err := serverCall(t, Request{Permissions: kbRead, Caller: who}, nil, `c = kb.caller()
 return c["id"] + "|" + c["kind"] + "|" + c["client"]`)
 	if err != nil || out != "agent-a|client|claude-code" {
 		t.Fatalf("kb.caller(): %q %v", out, err)
 	}
-	if _, err := serverCall(t, Request{Permissions: &core.Permissions{}, Caller: who}, nil, `kb.caller()["id"] = "x"
+	if _, err := serverCall(t, Request{Permissions: kbRead, Caller: who}, nil, `kb.caller()["id"] = "x"
 return "changed"`); err == nil {
 		t.Error("the caller dict is writable")
 	}
-	out, err = serverCall(t, Request{Permissions: &core.Permissions{}}, nil, `return str(kb.caller())`)
+	out, err = serverCall(t, Request{Permissions: kbRead}, nil, `return str(kb.caller())`)
 	if err != nil || out != "None" {
 		t.Errorf("no caller: %q %v", out, err)
 	}
-	if _, err := serverCall(t, Request{Caller: who}, nil, `return kb.caller("x")`); err == nil {
+	// A script with network access but no KB permission could send its
+	// callers' identities out: it is refused.
+	if _, err := serverCall(t, Request{Permissions: &core.Permissions{Net: []string{"example.com"}}, Caller: who}, nil, `return kb.caller()["id"]`); err == nil || !strings.Contains(err.Error(), "permissions.kb") {
+		t.Errorf("kb.caller without permissions.kb: %v", err)
+	}
+	if _, err := serverCall(t, Request{Permissions: kbRead, Caller: who}, nil, `return kb.caller("x")`); err == nil {
 		t.Error("kb.caller accepted an argument")
 	}
 	if _, err := LoadScript(scriptFiles("kb.caller()\n")); err == nil {
