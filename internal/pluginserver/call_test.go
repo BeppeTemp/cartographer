@@ -320,3 +320,34 @@ func TestServerStarLoadLimits(t *testing.T) {
 		t.Error("a script over the size cap loaded")
 	}
 }
+
+// kb.caller() names who made the call, needs permissions.kb and is read-only;
+// without a known caller it is None.
+func TestKBCallerNamesThePrincipal(t *testing.T) {
+	who := map[string]string{"id": "agent-a", "kind": "client", "client": "claude-code"}
+	kbRead := &core.Permissions{KB: "read"}
+	out, err := serverCall(t, Request{Permissions: kbRead, Caller: who}, nil, `c = kb.caller()
+return c["id"] + "|" + c["kind"] + "|" + c["client"]`)
+	if err != nil || out != "agent-a|client|claude-code" {
+		t.Fatalf("kb.caller(): %q %v", out, err)
+	}
+	if _, err := serverCall(t, Request{Permissions: kbRead, Caller: who}, nil, `kb.caller()["id"] = "x"
+return "changed"`); err == nil {
+		t.Error("the caller dict is writable")
+	}
+	out, err = serverCall(t, Request{Permissions: kbRead}, nil, `return str(kb.caller())`)
+	if err != nil || out != "None" {
+		t.Errorf("no caller: %q %v", out, err)
+	}
+	// A script with network access but no KB permission could send its
+	// callers' identities out: it is refused.
+	if _, err := serverCall(t, Request{Permissions: &core.Permissions{Net: []string{"example.com"}}, Caller: who}, nil, `return kb.caller()["id"]`); err == nil || !strings.Contains(err.Error(), "permissions.kb") {
+		t.Errorf("kb.caller without permissions.kb: %v", err)
+	}
+	if _, err := serverCall(t, Request{Permissions: kbRead, Caller: who}, nil, `return kb.caller("x")`); err == nil {
+		t.Error("kb.caller accepted an argument")
+	}
+	if _, err := LoadScript(scriptFiles("kb.caller()\n")); err == nil {
+		t.Error("kb.caller ran while server.star loaded")
+	}
+}
