@@ -25,6 +25,10 @@ const (
 	hotspotMinBytes    = 16 * 1024
 	// repeatedFactEvidenceBytes caps the quoted line in the evidence.
 	repeatedFactEvidenceBytes = 120
+	// linkLabelMaxRunes caps the letters and digits of the label of a link
+	// line (#2895): the word cap alone would take a whole sentence of a script
+	// written without spaces for one word.
+	linkLabelMaxRunes = 30
 )
 
 var tableSeparatorCell = regexp.MustCompile(`^:?-+:?$`)
@@ -37,7 +41,8 @@ var tableSeparatorCell = regexp.MustCompile(`^:?-+:?$`)
 // (and the list marker of an item), has no letter or digit left: a list item
 // that is only a link, or the line a hard wrap leaves holding only
 // `([call](../journal/meeting.md)).` (#1864). A line that keeps words next to
-// a link is still a fact.
+// a link is still a fact, except a label of one or two words before a colon
+// ahead of wiki-links only (`Release: [[area/hub]]`, #2895).
 //
 // The result maps the comparison key to the line shown to a reader; both are
 // the normalised line with its code spans intact: two lines whose inline code
@@ -104,15 +109,62 @@ func factEntries(body string, boilerplate map[string]bool) []factEntry {
 
 // isLinkOnlyLine says whether an unmasked, non-table line is a link or a
 // citation and nothing else: once the list marker (if any), the wiki-links and
-// the inline links are removed, no Unicode letter or digit is left. It takes
+// the inline links are removed, no Unicode letter or digit is left. A line with
+// wiki-links may also open with a short label (cutLinkLabel): it is the link to
+// the owning concept, which the repeated_fact advice asks for (#2895). It takes
 // the line with its code spans intact: a code span is content, so a line
-// holding one next to a citation is a fact. The
-// threshold of repeatedFactMinBytes is deliberately not applied here: a URL
-// makes a citation long without making it a fact (#1864).
+// holding one next to a citation or a label is a fact. The threshold of
+// repeatedFactMinBytes is deliberately not applied here: a URL makes a
+// citation long without making it a fact (#1864).
 func isLinkOnlyLine(line string) bool {
 	rest := listItemRe.ReplaceAllString(line, "")
-	rest = mdLinkRe.ReplaceAllString(wikiLinkRe.ReplaceAllString(rest, ""), "")
-	return !strings.ContainsFunc(rest, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+	unwiki := wikiLinkRe.ReplaceAllString(rest, "")
+	if !hasLetterOrDigit(mdLinkRe.ReplaceAllString(unwiki, "")) {
+		return true
+	}
+	if unwiki == rest || strings.Contains(unwiki, "`") {
+		return false
+	}
+	// The label is looked for with the links still in place: a colon after a
+	// wiki-link closes words about that link, not a label. An alias may hold a
+	// colon of its own, so each link is blanked, not removed, for the search.
+	blank := wikiLinkRe.ReplaceAllStringFunc(rest, func(l string) string { return "[[" + strings.Repeat(" ", len(l)-2) })
+	if i := strings.IndexAny(blank, ":\uff1a"); i < 0 || strings.Contains(blank[:i], "[[") {
+		return false
+	}
+	return !hasLetterOrDigit(cutLinkLabel(unwiki))
+}
+
+// cutLinkLabel returns what follows a leading label: one or two words, at most
+// linkLabelMaxRunes letters and digits, before a colon (ASCII or full-width).
+// Without such a label it returns s unchanged.
+func cutLinkLabel(s string) string {
+	i := strings.IndexAny(s, ":：")
+	if i < 0 {
+		return s
+	}
+	words, runes := 0, 0
+	for _, f := range strings.Fields(s[:i]) {
+		n := 0
+		for _, r := range f {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				n++
+			}
+		}
+		if n > 0 {
+			words++
+			runes += n
+		}
+	}
+	if words == 0 || words > 2 || runes > linkLabelMaxRunes {
+		return s
+	}
+	_, size := utf8.DecodeRuneInString(s[i:])
+	return s[i+size:]
+}
+
+func hasLetterOrDigit(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
 }
 
 // tableCells splits a table row into trimmed cells and says whether it is a

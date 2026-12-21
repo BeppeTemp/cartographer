@@ -1597,3 +1597,58 @@ func TestRepeatedFact_DatedListItemExempt(t *testing.T) {
 		}
 	}
 }
+
+// TestRepeatedFact_LabelledWikiLinkExempt (#2895): a label of one or two words
+// ahead of wiki-links is the link the advice asks for; words beyond the label,
+// a long or spaceless sentence and a code span keep the line a fact.
+func TestRepeatedFact_LabelledWikiLinkExempt(t *testing.T) {
+	t.Parallel()
+	k := tempKB(t)
+	writeFile(t, k.DataRoot(), "m/_map.md", "---\ntype: Map\ntitle: M\n---\n")
+	const link = "[[area/hub-of-the-whole-release-process]]"
+	const alias = "[[area/hub|The page: how a release is cut and shipped]]"
+	lookup := func(string) []okf.ConceptID { return []okf.ConceptID{"m/t1", "m/t2"} }
+	check := func(line string, want int) {
+		t.Helper()
+		if len(line) < repeatedFactMinBytes {
+			t.Fatalf("%q is under repeatedFactMinBytes: the case proves nothing", line)
+		}
+		for i := 0; i < 20; i++ {
+			writeFile(t, k.DataRoot(), fmt.Sprintf("m/t%d.md", i), fmt.Sprintf("---\ntype: Note\ntitle: T%d\n---\n# T\n\n%s\n", i, line))
+		}
+		if got := itemsOf(review(t, k), ReviewRepeatedFact); len(got) != want {
+			t.Errorf("%q: review items %d, want %d", line, len(got), want)
+		}
+		if got, _ := AddedRepeatedFacts(k, "m/t0", "", line, 20, lookup); len(got) != want {
+			t.Errorf("%q: write-time findings %d, want %d", line, len(got), want)
+		}
+	}
+	for _, line := range []string{
+		"Release: " + link,
+		"- Release: " + alias,
+		"* Vedi anche: " + link + ", " + alias + ".",
+		"**Release:** " + link,
+		"**Release**: " + link,
+		"1. Unit\u00e0 responsabile: " + link,
+		"Unita\u0300 responsabile: " + link, // decomposed accent
+		"D\u00e9cision li\u00e9e\u00a0: " + link,
+		"\u0421\u043c. \u0442\u0430\u043a\u0436\u0435: " + link, // Cyrillic
+		"\u30ea\u30ea\u30fc\u30b9\u624b\u9806\uff1a" + link,     // Japanese, full-width colon
+		"Release: [[area/hub-of-the-release|`make release` guide]]",
+	} {
+		check(line, 0)
+	}
+	for _, line := range []string{
+		"Release: " + link + " is frozen for the audit",
+		"Release: 0.33 " + link,
+		"Release: `make release` " + link,
+		"[[services/payments-gateway]] depends on: [[infra/cluster-east]]",
+		"[[services/payments-gateway-production]] is deprecated:",
+		"The release process lives: " + link,
+		"Release " + link + " and nothing else",
+		"Configurazione dell'infrastruttura: " + link,
+		strings.Repeat("\u672c", linkLabelMaxRunes+1) + "\uff1a" + link,
+	} {
+		check(line, 1)
+	}
+}
