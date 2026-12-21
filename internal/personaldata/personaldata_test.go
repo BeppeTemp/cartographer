@@ -105,6 +105,7 @@ func TestFindByKind(t *testing.T) {
 		{"git is a suffix of a longer local part", "mail jane.git@corp.it", []string{"Email@1"}},
 		{"URL userinfo", "see https://user@host.corp.it/path and https://user:pw@host.corp.it/", nil},
 		{"version is not an address", "pin a@1.2.3", nil},
+		{"systemd unit instance is not an address", "systemctl --user status user@1000.service", nil},
 		{"email at end of sentence", "mail me at jane@corp.it.", []string{"Email@1"}},
 		{"colon followed by space", "jane@corp.it: hello", []string{"Email@1"}},
 		{"two lines, table order", "x@corp.it " + iban + "\n" + fiscal, []string{"Email@1", "IBAN@1", "Italian fiscal code@2"}},
