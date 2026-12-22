@@ -372,6 +372,10 @@ A git merge conflict is recorded in the conflict registry: a rebase conflict is 
   registered (`D2732`); a hand edit keeps the conflict,
   whose refusal then says `theirs` keeps the remote file.
 
+An entry is used only when it names a file of the KB, with the `concept_id` and
+`kind` of that path: a clean relative path with `/` separators, outside `.git`
+and `.cartographer`. On Linux and macOS a `\` is part of a name.
+
 No message hands the agent a git command. For conflicting concept files the
 server records local/remote SHAs in
 `.cartographer/conflicts.json` and marks the working copy's concept

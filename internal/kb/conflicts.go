@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -71,7 +72,8 @@ func (k *KB) ensureCartographerDir() error {
 	return ensureInfoExclude(k.Root, ".cartographer/")
 }
 
-// loadConflicts reads the current conflict registry. Returns nil, nil if not present.
+// loadConflicts reads the current conflict registry, keeping the entries that
+// name a file of the KB. Returns nil, nil if not present.
 func (k *KB) loadConflicts() ([]Conflict, error) {
 	if err := k.checkStatePath(k.conflictsFilePath()); err != nil {
 		return nil, fmt.Errorf("loadConflicts: %w", err)
@@ -83,9 +85,17 @@ func (k *KB) loadConflicts() ([]Conflict, error) {
 		}
 		return nil, fmt.Errorf("loadConflicts: %w", err)
 	}
-	var conflicts []Conflict
-	if err := json.Unmarshal(data, &conflicts); err != nil {
+	var all []Conflict
+	if err := json.Unmarshal(data, &all); err != nil {
 		return nil, fmt.Errorf("loadConflicts: unmarshal: %w", err)
+	}
+	var conflicts []Conflict
+	for _, c := range all {
+		if !c.namesKBFile() {
+			fmt.Fprintf(os.Stderr, "cartographer: conflict registry: entry %q (path %q) does not name a file of the KB, skipped\n", c.ConceptID, c.Path)
+			continue
+		}
+		conflicts = append(conflicts, c)
 	}
 	return conflicts, nil
 }
@@ -342,21 +352,30 @@ func (k *KB) resolvedContent(c Conflict) (content string, exists bool, err error
 	}
 }
 
-// stageResolved writes and stages the resolved version of path during the
+// stageResolved writes and stages the resolved version of file during the
 // merge, or stages its deletion. The merge may already have removed the file
-// and, with it, its folder.
-func (k *KB) stageResolved(path, content string, exists bool) error {
-	if !exists {
-		return gitx.RemovePath(k.Root, path)
+// and, with it, its folder. file is the path of a file of the KB, as an entry
+// names it: each folder of it is a folder of the KB itself.
+func (k *KB) stageResolved(file, content string, exists bool) error {
+	if !isKBFilePath(file) {
+		return fmt.Errorf("%w: %q does not name a file of the KB", okf.ErrInvalidPath, file)
 	}
-	abs := filepath.Join(k.Root, filepath.FromSlash(path))
+	if dir := path.Dir(file); dir != "." {
+		if err := rejectSymlinkPath(k.Root, dir); err != nil {
+			return err
+		}
+	}
+	if !exists {
+		return gitx.RemovePath(k.Root, file)
+	}
+	abs := filepath.Join(k.Root, filepath.FromSlash(file))
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return err
 	}
 	if err := writeFileAtomic(abs, []byte(content)); err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
+		return fmt.Errorf("write %s: %w", file, err)
 	}
-	return gitx.AddPath(k.Root, path)
+	return gitx.AddPath(k.Root, file)
 }
 
 // ErrResolutionDropped is FinalizeConflicts refusing to merge: a recorded
