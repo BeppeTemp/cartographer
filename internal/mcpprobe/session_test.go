@@ -34,7 +34,10 @@ func TestMain(m *testing.M) {
 		if err := gc.Start(); err != nil {
 			os.Exit(1)
 		}
-		_ = os.WriteFile(os.Getenv("PROBE_PIDFILE"), []byte(strconv.Itoa(gc.Process.Pid)), 0o600)
+		// The timeout may kill this process at any point: the file is there whole or not at all.
+		pidFile := os.Getenv("PROBE_PIDFILE")
+		_ = os.WriteFile(pidFile+".tmp", []byte(strconv.Itoa(gc.Process.Pid)), 0o600)
+		_ = os.Rename(pidFile+".tmp", pidFile)
 		time.Sleep(5 * time.Minute)
 		os.Exit(0)
 	case "sleep":
@@ -121,15 +124,21 @@ func TestTailBufferKeepsTheLastLines(t *testing.T) {
 func TestRunTimeoutKillsTheGrandchild(t *testing.T) {
 	exe, _ := os.Executable()
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	_, err := Run(context.Background(), Target{Command: exe, Env: append(os.Environ(), "PROBE_HELPER=spawn", "PROBE_PIDFILE="+pidFile)}, 1500*time.Millisecond, nil)
-	if err == nil {
-		t.Fatal("a server that never answers must time out")
+	// On a busy machine the first timeout can end before the helper has started its grandchild: it gets longer ones.
+	var b []byte
+	for _, timeout := range []time.Duration{1500 * time.Millisecond, 5 * time.Second, 20 * time.Second} {
+		if _, err := Run(context.Background(), Target{Command: exe, Env: append(os.Environ(), "PROBE_HELPER=spawn", "PROBE_PIDFILE="+pidFile)}, timeout, nil); err == nil {
+			t.Fatal("a server that never answers must time out")
+		}
+		var err error
+		if b, err = os.ReadFile(pidFile); err == nil {
+			break
+		}
 	}
-	b, rerr := os.ReadFile(pidFile)
-	if rerr != nil {
-		t.Fatalf("the helper did not start its grandchild: %v", rerr)
+	pid, err := strconv.Atoi(string(b))
+	if err != nil {
+		t.Fatalf("the helper did not start its grandchild: %v", err)
 	}
-	pid, _ := strconv.Atoi(string(b))
 	deadline := time.Now().Add(5 * time.Second)
 	for processAlive(pid) {
 		if time.Now().After(deadline) {
