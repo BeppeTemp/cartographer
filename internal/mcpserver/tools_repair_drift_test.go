@@ -208,6 +208,73 @@ func TestStagedAutoRepair_ScaffoldsFoldersAndFixesTheirPages(t *testing.T) {
 	}
 }
 
+// AC-child-under-flat-page-3
+func TestRepairExpandedAmbiguous_FinishesTheExpansionOverTheStub(t *testing.T) {
+	t.Parallel()
+	k, s := repairKB(t, 0)
+	driftWrite(t, k, "ops/other.md", "---\ntype: Note\ntitle: Other\n---\n# Other\n\nSee [page](page.md).\n")
+	driftWrite(t, k, "ops/page.md", "---\ntype: Note\ntitle: Page\n---\n# Page\n\nSee [other](other.md) and [b](page/b.md).\n")
+	driftWrite(t, k, "ops/page/index.md", "---\ntype: Index\ntitle: Page\n---\n# Page\n\n- [a](a.md)\n- [gone](gone.md)\n")
+	driftWrite(t, k, "ops/page/a.md", "---\ntype: Note\ntitle: A\n---\n# A\n\nPart of [page](../page.md).\n")
+	driftWrite(t, k, "ops/page/b.md", "---\ntype: Note\ntitle: B\n---\n# B\n\nPart of [page](../page.md).\n")
+	out := repairApply(t, s, "expanded_ambiguous")
+	if out["applied"].(float64) != 1 {
+		t.Fatalf("out = %v", out)
+	}
+	if _, err := os.Stat(filepath.Join(k.DataRoot(), "ops", "page.md")); err == nil {
+		t.Error("the flat file is still there")
+	}
+	raw, err := os.ReadFile(filepath.Join(k.DataRoot(), "ops", "page", "index.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "---\ntype: Note\ntitle: Page\n---\n# Page\n\nSee [other](../other.md) and [b](b.md).\n\n- [a](a.md)\n"
+	if string(raw) != want {
+		t.Errorf("index.md:\n%s\nwant:\n%s", raw, want)
+	}
+	fs, err := lint.Run(k, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fs {
+		if strings.HasPrefix(f.Path, "ops/page") || strings.HasPrefix(f.Path, "ops/other") {
+			t.Errorf("finding left: %+v", f)
+		}
+	}
+}
+
+// AC-child-under-flat-page-4
+func TestRepairExpandedAmbiguous_LeavesAWrittenIndexAlone(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{"A line somebody wrote.", "- [ask Ops before rotating](gone.md)", "- [My own note](a.md)"} {
+		written := "---\ntype: Index\ntitle: Page\n---\n# Page\n\n" + line + "\n"
+		k, s := repairKB(t, 0)
+		driftWrite(t, k, "ops/page.md", "---\ntype: Note\ntitle: Page\n---\n# Page\n")
+		driftWrite(t, k, "ops/page/index.md", written)
+		read := func() string {
+			flat, _ := os.ReadFile(filepath.Join(k.DataRoot(), "ops", "page.md"))
+			idx, _ := os.ReadFile(filepath.Join(k.DataRoot(), "ops", "page", "index.md"))
+			return string(flat) + "\x00" + string(idx)
+		}
+		before := read()
+		fs, err := lint.Run(k, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range fs {
+			if f.Check == "expanded_ambiguous" && f.Fix != nil {
+				t.Errorf("fix offered over a written index.md: %+v", f.Fix)
+			}
+		}
+		if out := repairApply(t, s, "expanded_ambiguous"); out["applied"].(float64) != 0 {
+			t.Fatalf("out = %v", out)
+		}
+		if after := read(); after != before {
+			t.Errorf("files changed: %q -> %q", before, after)
+		}
+	}
+}
+
 func TestRepairExpandedMissingIndex_WritesTheStubOnlyWhenExplicit(t *testing.T) {
 	t.Parallel()
 	k, s := repairKB(t, 0)

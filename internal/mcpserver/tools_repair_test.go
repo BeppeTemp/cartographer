@@ -255,7 +255,10 @@ func TestFixableChecksCoverEveryEmittedFix(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	seedDriftFixes(t, k)                                   // D357
+	seedDriftFixes(t, k) // D357
+	// expanded_ambiguous over the server's own stub (#2897).
+	driftWrite(t, k, "ops/twice.md", "---\ntype: Note\ntitle: Twice\n---\n# Twice\n")
+	driftWrite(t, k, "ops/twice/index.md", "---\ntype: Index\ntitle: Twice\n---\n# Twice\n")
 	driftWrite(t, k, "ops/escaped.md", escapedFixturePage) // escaped_newlines
 	driftWrite(t, k, "legacy/_map.md", legacyMap)          // D907: a pre-D907 descriptor
 	writeKBSkill(t, k, "kb-create", legacySkillText)       // D958: a pre-rename bundled skill

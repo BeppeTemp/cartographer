@@ -739,10 +739,14 @@ func runChecks(k *kb.KB, scope string, scopeNeighbors bool, opts Options) ([]Fin
 			// so this is the place that surfaces the conflict.
 			if indexErr == nil {
 				if _, directErr := k.ReadRaw(string(expandedID) + ".md"); directErr == nil {
-					findings = append(findings, newFinding("expanded_ambiguous", Finding{
+					f := Finding{
 						Path:    string(expandedID) + ".md",
 						Message: fmt.Sprintf("both %s.md and %s/index.md exist — writes to %s are blocked until one form is removed", expandedID, expandedID, expandedID),
-					}))
+					}
+					if k.GeneratedExpandedIndex(expandedID) {
+						f.Fix = &Fix{Kind: FixFinishExpansion, Field: string(expandedID)}
+					}
+					findings = append(findings, newFinding("expanded_ambiguous", f))
 				}
 			}
 

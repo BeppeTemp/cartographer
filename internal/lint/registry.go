@@ -196,7 +196,7 @@ var registry = []CheckSpec{
 	{Name: "index_lists_retired", Level: LevelMap, WholeGraph: true, FixKinds: []string{FixDropIndexEntry}, AutoRepairSafe: true, AvoidableAtWrite: true, Category: CategoryMaps},
 	{Name: "index_stale", Level: LevelMap, Category: CategoryMaps},
 	{Name: "expanded_missing_index", Level: LevelMap, FixKinds: []string{FixWriteIndexStub}, AvoidableAtWrite: true, Category: CategoryMaps},
-	{Name: "expanded_ambiguous", Level: LevelMap, AvoidableAtWrite: true, Category: CategoryMaps},
+	{Name: "expanded_ambiguous", Level: LevelMap, FixKinds: []string{FixFinishExpansion}, AvoidableAtWrite: true, Category: CategoryMaps},
 	{Name: "expanded_as_category", Level: LevelMap, AvoidableAtWrite: true, Category: CategoryMaps},
 	{Name: "unlistable_assets", Level: LevelMap, AvoidableAtWrite: true, Category: CategoryMaps},
 	{Name: "oversized_asset", Level: LevelMap, AvoidableAtWrite: true, Category: CategoryMaps},
@@ -335,7 +335,7 @@ func MapRepairCheck(check string) bool {
 		return false
 	}
 	for _, k := range s.FixKinds {
-		if k == FixScaffoldMap || k == FixDropIndexEntry || k == FixRewriteContract || k == FixMoveSkill || k == FixWriteIndexStub {
+		if k == FixScaffoldMap || k == FixDropIndexEntry || k == FixRewriteContract || k == FixMoveSkill || k == FixWriteIndexStub || k == FixFinishExpansion {
 			return true
 		}
 	}
