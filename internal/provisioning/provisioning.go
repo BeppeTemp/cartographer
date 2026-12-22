@@ -558,6 +558,9 @@ type AppliedResult struct {
 	// or could not run: Apply registered them again. Distinct from Healed:
 	// nothing local was discarded.
 	Reregistered []ManagedFile
+	// Deduplicated: installed hooks registered more than once, registered
+	// again so that one entry is left (#2919). One per hook.
+	Deduplicated []ManagedFile
 	// Relocated: artifacts rewritten at the provider's current destination
 	// because the lockfile recorded them elsewhere (D360); their old files
 	// are in Pruned. Distinct from Healed: nothing local was discarded.
@@ -1616,6 +1619,11 @@ func Apply(m contract.Manifest, opts ApplyOptions) (AppliedResult, error) {
 	if !opts.DryRun {
 		// A recorded root whose directory is gone (or was replaced) is the user's now.
 		_ = configurator.ReconcileCreatedDirs(opts.BaseDir)
+		if opts.Provider == configurator.ProviderClaudeCode {
+			if err := adoptCreatedSettings(opts.BaseDir, opts.Lock.Managed); err != nil {
+				return AppliedResult{}, err
+			}
+		}
 	}
 
 	var result AppliedResult
@@ -2346,6 +2354,7 @@ hookLoop:
 		return AppliedResult{}, err
 	}
 	result.Pruned = append(result.Pruned, pruned...)
+	repairHookRegistrations(m, opts, newManaged, claudeStrip, &result)
 
 	// Build the new Lock.
 	result.NewLock = Lock{
@@ -4295,6 +4304,11 @@ func PruneManagedReportWith(managed []ManagedFile, baseDir string, dryRun bool, 
 // registration is stripped when the hook itself is pruned (its name no longer
 // in the manifest, or a disconnect, which passes none).
 func pruneManaged(managed []ManagedFile, baseDir string, dryRun bool, keepHooks map[string]bool, claudeSettings []string, roots *[]string) ([]ManagedFile, error) {
+	if !dryRun {
+		if err := adoptCreatedSettings(baseDir, managed); err != nil {
+			return nil, err
+		}
+	}
 	pruned := make([]ManagedFile, 0, len(managed))
 	// What each shared target (an instructions file, an MCP server, a hook's
 	// registration) came to: present with a nil error once removed, with the

@@ -751,9 +751,13 @@ func checkInstructionsBlock(dir string, providers []string, lockFile provisionin
 // own rewrite — is the case this check exists for; `sync` already repairs it.
 func checkHookRegistrations(dir string, providers []string, lockFile provisioning.LockFile) []doctorFinding {
 	var out []doctorFinding
-	for _, p := range providers {
+	for _, proj := range lockFile.Projections() {
+		p := proj.Provider
+		if !slices.Contains(providers, p) {
+			continue
+		}
 		provider := configurator.Provider(p)
-		lock := lockFile.ForProvider(p)
+		lock := lockFile.ForProjection(proj)
 		scope := lock.ScopeOf()
 		baseDir := provisioning.LockBaseDir(lock, dir)
 		regFile := provisioning.HookRegistrationFileScoped(provider, scope)
@@ -779,10 +783,20 @@ func checkHookRegistrations(dir string, providers []string, lockFile provisionin
 				})
 			}
 			if managed > 1 {
+				file, fix := path, "cartographer sync"
+				if provider == configurator.ProviderClaudeCode && !proj.Global() {
+					// A derived binding registers in the untracked settings file,
+					// and never edits a tracked one.
+					if n, err := provisioning.ClaudeSettingsHookEntries(baseDir, []string{name}); err == nil && n == 0 {
+						file = filepath.Join(baseDir, filepath.FromSlash(provisioning.ClaudeLocalSettings))
+					} else if tracked, terr := provisioning.TrackedPaths(baseDir); terr == nil && tracked[".claude/settings.json"] {
+						fix = "cartographer sync; if the entries stay in the tracked .claude/settings.json, remove the extra ones by hand"
+					}
+				}
 				out = append(out, doctorFinding{
-					Check: "hooks", Severity: doctorError, Path: path,
+					Check: "hooks", Severity: doctorError, Path: file,
 					Message: fmt.Sprintf("[%s] hook %q is registered %d times", p, name, managed),
-					Fix:     "cartographer sync",
+					Fix:     fix,
 				})
 			}
 		}

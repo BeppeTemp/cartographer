@@ -1949,6 +1949,9 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 			healedArtifacts[key] = true
 			fmt.Fprintf(wr, "[%s] %s %s from the server (local changes discarded)\n", p, verb("restored", "would restore"), escapeControl(key))
 		}
+		for _, h := range r.Deduplicated {
+			fmt.Fprintf(wr, "[%s] %s hook/%s (it was registered more than once)\n", p, verb("re-registered", "would re-register"), escapeControl(h.Name))
+		}
 		reregisteredArtifacts := map[string]bool{}
 		for _, h := range r.Reregistered {
 			key := h.Kind + "/" + h.Name

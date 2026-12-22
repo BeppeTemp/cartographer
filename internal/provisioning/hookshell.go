@@ -80,8 +80,15 @@ func claudeHookCommandProblem(baseDir, hookName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Only this projection's entries: a user's hook of the same name elsewhere,
+	// or a command of theirs that names ours, is theirs to fix, and healing it
+	// would delete it.
+	owns := hookStrictOwner(baseDir, hookOwnershipMarker(hookName), "")
 	for _, settings := range files {
-		for _, command := range ownedHookCommands(settings, hookOwnershipMarker(hookName)) {
+		for _, command := range ownedHookCommands(settings, "") {
+			if !owns(command) {
+				continue
+			}
 			if problem := hookCommandProblem(command, hookHostWindows, fileExists); problem != "" {
 				return problem, nil
 			}
