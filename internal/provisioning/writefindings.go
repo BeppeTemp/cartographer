@@ -25,6 +25,7 @@ import (
 var WriteFindingsTools = []string{
 	"concept_write", "concept_new", "concept_patch", "concept_batch",
 	"concept_move", "concept_archive", "supersede", "index_patch", "cross_link_rewrite",
+	"git_conflict_resolve",
 }
 
 // writeFindingsMatcher is the Claude Code PostToolUse matcher (a regex): the

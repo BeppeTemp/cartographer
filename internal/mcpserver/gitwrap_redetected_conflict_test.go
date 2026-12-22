@@ -127,18 +127,3 @@ func TestGitWrap_RemoteChangeDropsTheRecordedResolution(t *testing.T) {
 	d.resolve(t, "notes/alpha", pageText("merged", "added paragraph"))
 	d.finalized(t, alphaFile)
 }
-
-// The same when the newer remote version no longer conflicts, so the page is not
-// detected again.
-func TestGitWrap_PageThatStopsConflictingLosesItsResolution(t *testing.T) {
-	t.Parallel()
-	d := newDivergedPages(t)
-	d.detect(t)
-	d.resolve(t, "notes/beta", pageText("merged"))
-	pushRemoteFile(t, d.bare, d.branch, betaFile, pageText("base", "added paragraph"), "remote reverts and adds to beta")
-	d.detect(t)
-
-	d.refusedMerge(t, "notes/alpha", "notes/beta")
-	d.resolve(t, "notes/beta", pageText("merged", "added paragraph"))
-	d.finalized(t, betaFile)
-}

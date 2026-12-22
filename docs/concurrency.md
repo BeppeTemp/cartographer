@@ -421,15 +421,25 @@ differs, the file is in only one of them, or either commit cannot be read, the
 resolution is dropped and the conflict is pending again: `conflicts_list` shows
 `resolution_dropped: true`, and the `git_conflict_resolve` answer that reports
 pending conflicts names the page.
-A page that stops conflicting is not detected again, so the same comparison is
-made once more before the merge, against the newest remote commit the registry
-records: if a resolved page differs there, its resolution is dropped, nothing is
-merged and the answer reports it as pending.
+Git stops a rebase at the first commit that conflicts, and a page may have
+stopped conflicting, so every sync that meets the still-open rebase also brings
+the entries the rebase did not name to its remote commit. An entry whose remote
+page changed and that a merge of the two sides (`git merge-tree`, git 2.38 or
+newer) no longer conflicts on leaves the registry: its degraded marker is
+removed, a recorded resolution is not applied and is named, and the final merge
+brings both sides. None leaves when that merge cannot be computed, or conflicts
+on a file no entry covers (a renamed page): the entry takes the new commit
+instead. When the entries left all have a resolution, nothing is merged until
+the next `git_conflict_resolve`, on any of them or on the page that left;
+`conflicts_list` says so. The same comparison of remote versions is made once
+more before the merge, against the newest remote commit the registry records.
 
 After every registered conflict has a resolution, one merge
 transaction materializes the selected contents, commits and attempts the push. Only the conflicted pages' degraded markers are stashed and dropped, and the merge commit holds only the resolution: any other uncommitted change in the tree (a hand edit, the residue of a failed write: `commitExternalChanges` is skipped while conflicts are open) stays where it is and `git_conflict_resolve` names it in its answer; if the merge would overwrite it, git refuses the merge and the markers are restored.
-On failure it aborts the merge and keeps the registry so resolution can be
-retried.
+The `log.md` entry of the resolution is part of the merge commit and is pushed
+with it (beside an uncommitted edit of `log.md`, only the entry is committed).
+On failure it aborts the merge, leaves no entry behind, and keeps the registry
+so resolution can be retried.
 
 A conflict exists only while the histories are apart: an entry ends when HEAD
 contains its remote commit, after a sync that rebases cleanly or a join made by

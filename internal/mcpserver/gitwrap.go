@@ -748,6 +748,9 @@ func handleConflictError(k *kb.KB, rce *gitx.RebaseConflictError) (int, []string
 		}
 		n++
 	}
+	if err := k.RefreshConflicts(rce); err != nil {
+		fmt.Fprintf(os.Stderr, "cartographer: refresh conflicts: %v\n", err)
+	}
 	return n, reserved, other
 }
 
