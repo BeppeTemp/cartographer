@@ -517,6 +517,38 @@ func (e *ErrUncoveredConflicts) Error() string {
 	return "the merge also conflicts on files not in the registry: " + strings.Join(e.Files, ", ")
 }
 
+// ErrEditedOutside is FinalizeConflicts refusing to merge: the merge would
+// overwrite uncommitted changes of Files, made outside the server (empty when
+// git's names cannot be read). Nothing was merged and the recorded resolutions
+// stand.
+type ErrEditedOutside struct{ Files []string }
+
+func (e *ErrEditedOutside) Error() string {
+	return "uncommitted edit(s) would be overwritten by the merge: " + strings.Join(e.Files, ", ")
+}
+
+// editsInTheWay reads from git's refusal to start a merge the paths it would
+// not overwrite; refused is false when mergeErr is another failure. The names
+// are git's own list, so renames and file/directory clashes are in it; they may
+// be none when git words the list otherwise. gitx runs git with LC_ALL=C.
+func editsInTheWay(mergeErr error) (files []string, refused bool) {
+	listing := false
+	for _, line := range strings.Split(mergeErr.Error(), "\n") {
+		name, tabbed := strings.CutPrefix(line, "\t")
+		switch {
+		case listing && tabbed:
+			files = append(files, strings.TrimSuffix(name, "\r"))
+		case strings.Contains(line, "would be overwritten by merge"),
+			strings.Contains(line, "would be removed by merge"),
+			strings.Contains(line, "would lose untracked files in"):
+			listing, refused = true, true
+		default:
+			listing = false
+		}
+	}
+	return files, refused
+}
+
 // BeforeMergeCommit edits the tree of a resolution before it is committed.
 // resolved are the conflicts being merged, kept the paths with uncommitted
 // changes of their own, which it must leave alone; write replaces a tracked file
@@ -1121,7 +1153,7 @@ func (k *KB) FinalizeConflicts() ([]string, error) {
 // failed write) that the resolution left in the tree: only the conflicted
 // pages' degraded markers are stashed and dropped, and the merge commit holds
 // only the resolution. When the merge would overwrite such a change, git
-// refuses it and the call fails with the markers restored.
+// refuses it and the call fails with ErrEditedOutside, the markers restored.
 func (k *KB) FinalizeConflictsKeeping(before ...BeforeMergeCommit) (ids, kept []string, err error) {
 	conflicts, err2 := k.loadConflicts()
 	err = err2
@@ -1214,6 +1246,9 @@ func (k *KB) FinalizeConflictsKeeping(before ...BeforeMergeCommit) (ids, kept []
 	defer k.clearMerging()
 	if _, err := gitx.MergeNoCommitNoFFEnv(k.Root, remoteSHA, ServerGitEnv()...); err != nil {
 		restore()
+		if files, refused := editsInTheWay(err); refused {
+			return nil, nil, &ErrEditedOutside{Files: files}
+		}
 		return nil, nil, fmt.Errorf("FinalizeConflicts: merge: %w", err)
 	}
 	k.saveMergeState(merging)

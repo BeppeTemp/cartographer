@@ -465,13 +465,15 @@ the next `git_conflict_resolve`, on any of them or on the page that left;
 more before the merge, against the newest remote commit the registry records.
 
 After every registered conflict has a resolution, one merge
-transaction materializes the selected contents, commits and attempts the push. Only the conflicted pages' degraded markers are stashed and dropped, and the merge commit holds only the resolution: any other uncommitted change in the tree (a hand edit, the residue of a failed write: `commitExternalChanges` is skipped while conflicts are open) stays where it is and `git_conflict_resolve` names it in its answer; if the merge would overwrite it, git refuses the merge and the markers are restored.
+transaction materializes the selected contents, commits and attempts the push. Only the conflicted pages' degraded markers are stashed and dropped, and the merge commit holds only the resolution: any other uncommitted change in the tree (a hand edit, the residue of a failed write: `commitExternalChanges` is skipped while conflicts are open) stays where it is and `git_conflict_resolve` names it in its answer; if the merge would overwrite it (git refuses the merge: the remote changed, renamed or added something there, `log.md` or an `index.md` included), nothing is merged: the answer names the files edited outside the server, the recorded resolutions stay, and once the operator has committed or removed the edit the same call finishes.
 A resolution that ends with a page gone takes its line off the curated index of
 its map in the merge commit, as `concept_delete` does, unless the page still
 exists (expanded) or that index is untracked or has an uncommitted edit; the answer's findings are computed after it.
 The `log.md` entry of the resolution is part of the merge commit and is pushed
 with it (not one git ignores and does not track): it is staged on top of the merged `log.md` without touching the file,
-so an uncommitted edit of it, tracked or not, stays out of the commit.
+so an uncommitted edit of it, tracked or not, stays out of the commit; this
+holds only while the edit is not in the way of the merge (the remote did not
+change `log.md`), else the merge is refused as above.
 On failure it aborts the merge, leaves no entry behind, and keeps the registry
 so resolution can be retried.
 

@@ -25,7 +25,8 @@ func pageText(first string, added ...string) string {
 	return "---\ntype: Note\ntitle: P\n---\n" + strings.Join(append([]string{first, "middle", "tail"}, added...), "\n\n") + "\n"
 }
 
-func newDivergedPages(t *testing.T) divergedPages {
+// shared are more pages of the common base, the same on both sides.
+func newDivergedPages(t *testing.T, shared ...string) divergedPages {
 	t.Helper()
 	k, bare := setupGitKBWithRemote(t)
 	k.SyncInWindow = 0
@@ -43,6 +44,9 @@ func newDivergedPages(t *testing.T) divergedPages {
 		if _, err := k.CommitOpAs(msg, "", ""); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for _, rel := range shared {
+		divergedPages{}.put(t, k.Root, rel, pageText("base"))
 	}
 	write("base pages", "base")
 	if err := k.SyncOut(); err != nil {
