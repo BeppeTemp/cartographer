@@ -120,6 +120,9 @@ func (s *Server) kbLabel(k *kb.KB) string {
 	return kbName(k)
 }
 
+// scriptCallKey marks the context of a call a plugin script makes (kb.call).
+type scriptCallKey struct{}
+
 // pluginKB is the adapter of kb.call: the target KB's own callTool.
 type pluginKB struct {
 	s    *Server
@@ -163,7 +166,10 @@ func (a pluginKB) Call(ctx context.Context, tool string, args map[string]any) (s
 	if err != nil {
 		return "", err
 	}
-	res := a.s.callTool(ctx, tool, raw)
+	// A script decodes the result as JSON: no notice meant for an agent (the
+	// doctor nudge) is appended to it, and the session's window is left for the
+	// agent that will read one.
+	res := a.s.callTool(context.WithValue(ctx, scriptCallKey{}, true), tool, raw)
 	var text strings.Builder
 	for _, b := range res.Content {
 		text.WriteString(b.Text)
