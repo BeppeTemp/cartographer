@@ -165,12 +165,13 @@ func TestRepeatedKeyIsRefusedOnEachEndpoint(t *testing.T) {
 func TestExactReadNeedsAnID(t *testing.T) {
 	t.Parallel()
 	f := newArgumentFixture(t)
-	for tool, args := range map[string]string{
-		"concept_read": `{"id":""}`, "concept_history": `{}`, "service_get": `{"service_id":null}`,
-		"asset_list": `{"concept_id":""}`, "asset_read": `{"path":"a.txt"}`,
+	for tool, c := range map[string]struct{ args, id string }{
+		"concept_read": {`{"id":""}`, "id"}, "concept_history": {`{}`, "id"}, "service_get": {`{"service_id":null}`, "service_id"},
+		"asset_list": {`{"concept_id":""}`, "concept_id"}, "asset_read": {`{"path":"a.txt"}`, "concept_id"},
 	} {
-		if out := f.call("/mcp?kb=kb-x", "limited", tool, args); !strings.Contains(out, "forbidden: missing_id") {
-			t.Errorf("%s %s: %.300s", tool, args, out)
+		out := f.call("/mcp?kb=kb-x", "limited", tool, c.args)
+		if !strings.Contains(out, "forbidden: bad_arguments: ") || !strings.Contains(out, " "+c.id+" ") || !strings.Contains(out, `"isError":true`) {
+			t.Errorf("%s %s: %.300s", tool, c.args, out)
 		}
 	}
 }
