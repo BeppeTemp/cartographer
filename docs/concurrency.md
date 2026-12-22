@@ -393,10 +393,25 @@ The async push worker's conflict handler (`OnPushConflict`: it writes `conflicts
 - `edit` — use the supplied complete reconciled file;
 - `union` — both sides' lines, for a reserved `log.md` or `index.md` entry only.
 
+When one side deleted the file and the other changed it, the side that deleted it
+is chosen like the other one, and choosing it deletes the file, page or artifact;
+`conflicts_list` says which side that is, and the answer of the resolution names
+what it deleted. An absence is a deletion only when the merge base of the two
+sides has the path. A page renamed on one side and edited on both is registered
+under the new path, which the other side never had: the strategy of that side is
+refused, nothing is recorded, and the other strategy, or `edit` for a page,
+resolves it. A file both sides lack and the merge base has is deleted; one that
+none of the three has was moved there by git (added in a folder the other side
+renamed), and either strategy keeps it. If the final merge no longer has it (a
+later local commit moved it on), nothing is left to choose and the merge's own
+result stands. A reserved file that conflicted beside a concept and that the
+remote deleted keeps its local version: nobody chose its deletion.
+
 A conflict detected again while others are still open keeps its recorded
 resolution only while the page has the same content in the new remote commit as
 in the one the resolution was made against; a remote commit on other files drops
-nothing. When the content differs, or either version cannot be read, the
+nothing, and a file absent from both commits counts as unchanged. When the content
+differs, the file is in only one of them, or either commit cannot be read, the
 resolution is dropped and the conflict is pending again: `conflicts_list` shows
 `resolution_dropped: true`, and the `git_conflict_resolve` answer that reports
 pending conflicts names the page.

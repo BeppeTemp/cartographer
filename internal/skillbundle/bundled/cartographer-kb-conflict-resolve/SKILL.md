@@ -1,7 +1,7 @@
 ---
 name: cartographer-kb-conflict-resolve
 description: Guide an agent through resolving open git rebase conflicts on degraded KB concepts.
-version: "1.3"
+version: "1.4"
 ---
 # KB Conflict Resolve — Skill
 
@@ -34,6 +34,8 @@ Call `conflicts_list` (no arguments). It returns a JSON array of conflict record
 - `detected_at` — ISO-8601 timestamp of detection
 - `resolution_dropped` — present and `true` when a resolution you recorded was discarded
   because the page's remote version changed since
+- `deleted_in` — present, `local` or `remote`, when that side deleted the file and the
+  other changed it
 
 ### 2. Read the current version
 
@@ -53,7 +55,12 @@ Compare the content with your original intent:
 
 Call `git_conflict_resolve` once per record, with the record's `concept_id` and a `strategy`:
 
-- `ours` keeps the local version, `theirs` the remote one — when one side wins whole;
+- `ours` keeps the local version, `theirs` the remote one — when one side wins whole. The
+  strategy of the side named by `deleted_in` (`local`: `ours`; `remote`: `theirs`) deletes
+  the page or file, and the answer that finalizes the merge says so. A call refused because a
+  side never had the file (it was renamed on the other side) records nothing: use the other
+  strategy, or `edit` for a page. A file added in a folder the other side renamed is kept by
+  either strategy;
 - `edit` takes the reconciled **complete file** (frontmatter included, without
   `status: degraded`) in `body` — when you merged the two.
 

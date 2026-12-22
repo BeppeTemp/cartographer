@@ -1326,6 +1326,7 @@ func toolConflictsList(k *kb.KB) Tool {
 				DetectedAt string   `json:"detected_at"`
 				Kind       string   `json:"kind,omitempty"`
 				Dropped    bool     `json:"resolution_dropped,omitempty"`
+				DeletedIn  string   `json:"deleted_in,omitempty"`
 				Guidance   string   `json:"guidance"`
 			}
 			results := make([]conflictJSON, len(conflicts))
@@ -1340,6 +1341,7 @@ func toolConflictsList(k *kb.KB) Tool {
 					DetectedAt: c.DetectedAt,
 					Kind:       c.Kind,
 					Dropped:    c.ResolutionDropped,
+					DeletedIn:  k.ConflictDeletedIn(c),
 					// concept_write does not clear the registry: only git_conflict_resolve does.
 					Guidance: "Read the concept with concept_read, decide the reconciled content, " +
 						"then record it with git_conflict_resolve (its concept_id, and strategy ours, theirs, or edit with the full file in body). " +
@@ -1347,6 +1349,9 @@ func toolConflictsList(k *kb.KB) Tool {
 				}
 				if c.IsPathConflict() {
 					results[i].Guidance = reservedConflictGuidance(c)
+				}
+				if side := results[i].DeletedIn; side != "" {
+					results[i].Guidance = deletedSideNote(side) + " " + results[i].Guidance
 				}
 				if c.ResolutionDropped {
 					results[i].Guidance = droppedResolutionNote(c.ConceptID) + " " + results[i].Guidance
@@ -1424,6 +1429,7 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 					result = pendingConflictsResult(k, p.ConceptID, p.Strategy)
 					return nil
 				}
+				conflicts, _ := k.ListConflicts()
 				ids, kept, ferr := k.FinalizeConflictsKeeping()
 				if errors.Is(ferr, kb.ErrResolutionDropped) {
 					result = pendingConflictsResult(k, p.ConceptID, p.Strategy)
@@ -1437,6 +1443,13 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 				msg := fmt.Sprintf(
 					"Resolved and merged %d concept(s): %s. Registry cleared, degraded markers removed.",
 					len(ids), strings.Join(ids, ", "))
+				for _, c := range conflicts {
+					// Only a file the merge base has can have been deleted.
+					had, _ := k.InMergeBase(c)
+					if _, err := os.Lstat(filepath.Join(k.Root, filepath.FromSlash(c.Path))); had && errors.Is(err, os.ErrNotExist) {
+						msg += fmt.Sprintf(" %q was deleted, as in the chosen version.", c.ConceptID)
+					}
+				}
 				if len(kept) > 0 {
 					// Paths the caller cannot see are counted, not named.
 					guard := newHistoryGuard(ctx, k)
@@ -1488,6 +1501,14 @@ func pendingConflictsResult(k *kb.KB, conceptID, strategy string) ToolResult {
 // pending again.
 func droppedResolutionNote(conceptID string) string {
 	return fmt.Sprintf("The resolution recorded for %q was dropped because its remote version changed: read it and resolve it again.", conceptID)
+}
+
+// deletedSideNote says what each strategy does when one side deleted the file.
+func deletedSideNote(side string) string {
+	if side == "local" {
+		return "Deleted in the local version, changed in the remote one: ours deletes it, theirs keeps the remote version."
+	}
+	return "Deleted in the remote version, changed in the local one: theirs deletes it, ours keeps the local version."
 }
 
 // reservedConflictGuidance is the conflicts_list guidance for a reserved file
