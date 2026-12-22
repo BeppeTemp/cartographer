@@ -51,8 +51,8 @@ test or a decision record: none of them is a preference.
   locks and both commits, through the shared `twoKBMove` (`twokbmove.go`); a tool that needs
   that has to say why in its decision. `git_conflict_resolve` is the third: it takes the KB
   lock itself and finalizes merge, commit and push of the conflicts it settles
-  (`kb.FinalizeConflicts`, and `kb.FinalizeConflictsKeeping` which also reports the uncommitted paths it left in the tree), because the sync that `gitWrap` runs first would hit the same
-  conflict again. A client of `twoKBMove` must supply
+  (`kb.FinalizeConflicts`, and `kb.FinalizeConflictsKeeping` which also reports the uncommitted paths it left in the tree), because `gitWrap` refuses a
+  write while conflicts are open; the tool syncs by itself, only before it merges the last resolution. A client of `twoKBMove` must supply
   `TargetFiles`: `git add -A` skips a file an ignore rule matches without an error, and the
   skeleton checks the target commit's listing against it before the source is touched (#845).
 - **`import_session` commits only through `gitWrap`, on its `commit` action** (`importCommitTool`); a `commit` with `dry_run` is a preview (`Tool.Previews`), never `WritesNothing`. The stage actions touch local state only (`importstore.go`) and take no KB lock; the session is removed from `AfterCommit` (a local removal, no KB call, no hook), never from the handler.

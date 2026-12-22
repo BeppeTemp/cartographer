@@ -210,6 +210,16 @@ func (k *KB) unionContent(p, localSHA, remoteSHA string) (string, error) {
 // concept, or one the auto-resolution could not settle, comes back as the
 // original *gitx.RebaseConflictError for the registry.
 func (k *KB) pullRebase(remote, branch string) error {
+	// HEAD already holds the remote's commit: nothing to pull. A rebase would
+	// flatten an unpushed merge commit and meet its conflicts again, on every
+	// sync (#2910). Not with unmerged paths: the rebase refuses such a clone,
+	// and concept_transfer relies on that refusal before it commits the tree.
+	// The full ref: a tag named like the tracking branch would shadow it.
+	unmerged, uerr := gitx.UnmergedFiles(k.Root)
+	if done, aerr := gitx.IsAncestor(k.Root, "refs/remotes/"+remote+"/"+branch, "HEAD"); aerr == nil && done && uerr == nil && len(unmerged) == 0 {
+		k.realignCommitters(remote, branch)
+		return nil
+	}
 	err := gitx.RebaseOntoAutostash(k.Root, remote, branch, k.GitCommandEnv()...)
 	var rce *gitx.RebaseConflictError
 	if err == nil {

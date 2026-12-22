@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,6 +45,21 @@ type Conflict struct {
 	// ResolutionDropped: a recorded resolution was discarded because the
 	// remote version of the page changed; RecordResolution clears it.
 	ResolutionDropped bool `json:"resolution_dropped,omitempty"`
+}
+
+// SettledConflict is a conflict DropSettledConflicts removed. NotApplied: it
+// had a recorded resolution (or had lost one), which nothing applied.
+type SettledConflict struct {
+	ConceptID  string
+	NotApplied bool
+}
+
+// SettledConflicts lists the settled conflicts whose page has not conflicted
+// again.
+func (k *KB) SettledConflicts() []SettledConflict {
+	k.settledMu.Lock()
+	defer k.settledMu.Unlock()
+	return slices.Clone(k.settled)
 }
 
 // cartographerDirPath returns the path to the .cartographer directory inside the KB root.
@@ -123,6 +139,9 @@ func (k *KB) RegisterConflict(c Conflict) error {
 	if c.DetectedAt == "" {
 		c.DetectedAt = time.Now().UTC().Format(time.RFC3339)
 	}
+	k.settledMu.Lock()
+	k.settled = slices.DeleteFunc(k.settled, func(s SettledConflict) bool { return s.ConceptID == c.ConceptID })
+	k.settledMu.Unlock()
 	conflicts, err := k.loadConflicts()
 	if err != nil {
 		return err
@@ -259,6 +278,135 @@ func (k *KB) ClearConflict(conceptID string) error {
 		}
 	}
 	return k.saveConflicts(filtered)
+}
+
+// DropSettledConflicts removes the entries that are over, with whatever
+// resolution they hold, and returns their ids: HEAD contains their remote
+// commit (a later sync rebased cleanly, or the histories were joined by hand),
+// or the current <remote>/<branch> (the commit was force-pushed away). Such a
+// resolution must not be applied: merging a commit HEAD holds answers "Already
+// up to date", and writing the resolved text over HEAD would discard what the
+// remote added since. What git cannot read settles nothing. With an empty
+// registry it runs no git process. Callers hold the git lock.
+func (k *KB) DropSettledConflicts() ([]string, error) {
+	conflicts, err := k.loadConflicts()
+	if err != nil || len(conflicts) == 0 {
+		return nil, err
+	}
+	contained := func(rev string) bool {
+		ok, err := gitx.IsAncestor(k.Root, rev, "HEAD")
+		return ok && err == nil
+	}
+	var open []Conflict
+	var settled []SettledConflict
+	var ids, localSHAs []string
+	stillOpen, settledPath := map[string]bool{}, map[string]bool{}
+	for _, c := range conflicts {
+		if c.RemoteSHA != "" && (contained(c.RemoteSHA) || c.Branch != "" && contained("refs/remotes/origin/"+c.Branch)) {
+			ids = append(ids, c.ConceptID)
+			localSHAs = append(localSHAs, c.LocalSHA)
+			settledPath[c.Path] = true
+			settled = append(settled, SettledConflict{c.ConceptID, c.ResolutionStrategy != "" || c.ResolutionDropped})
+		} else {
+			open = append(open, c)
+			stillOpen[c.Path] = true
+		}
+	}
+	if len(settled) == 0 {
+		return nil, nil
+	}
+	// Before the registry is saved. The markers go by what is on disk, not by
+	// the entries' ids: the sync may have moved a page (a rename, an
+	// expansion), its uncommitted marker included. A path that existed before
+	// the sync and is no settled entry's keeps its status: a person wrote it.
+	brought := func(path string) bool {
+		for _, sha := range localSHAs {
+			if _, had, err := gitx.ShowFileIfExists(k.Root, sha, path); err != nil || had {
+				return false
+			}
+		}
+		return true
+	}
+	dirty, err := gitx.DirtyTracked(k.Root)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range dirty {
+		id, ok := GitPathToConceptID(f)
+		if !ok {
+			id, ok = GitPathToExpandedConceptID(f)
+		}
+		if ok && !stillOpen[f] && (settledPath[f] || brought(f)) {
+			k.dropDegradedMarker(id, f)
+		}
+	}
+	if err := k.saveConflicts(open); err != nil {
+		return nil, err
+	}
+	k.settledMu.Lock()
+	k.settled = append(k.settled, settled...)
+	k.settledMu.Unlock()
+	fmt.Fprintf(os.Stderr, "cartographer: conflict(s) settled, HEAD holds the remote side: %s\n", strings.Join(ids, ", "))
+	return ids, nil
+}
+
+// dropDegradedMarker gives a page MarkDegraded marked the status it has in
+// HEAD, leaving any other uncommitted edit of it. Best-effort, like
+// MarkDegraded: a failure is logged.
+func (k *KB) dropDegradedMarker(id, path string) {
+	warn := func(err error) {
+		fmt.Fprintf(os.Stderr, "cartographer: unmark degraded %q: %v\n", id, err)
+	}
+	data, err := k.ReadConcept(okf.ConceptID(id))
+	if err != nil {
+		return // the page is gone: no marker left
+	}
+	fm, err := okf.ParseFrontmatter(data.FrontmatterRaw)
+	if err != nil {
+		warn(err)
+		return
+	}
+	if status, _ := fm.Get("status"); status != "degraded" {
+		return
+	}
+	committed, exists, err := gitx.ShowFileIfExists(k.Root, "HEAD", path)
+	if err != nil || !exists {
+		return
+	}
+	raw, body, _ := okf.SplitFrontmatter(committed)
+	head, err := okf.ParseFrontmatter(raw)
+	if err != nil {
+		warn(fmt.Errorf("HEAD: %w", err))
+		return
+	}
+	status, had := head.Get("status")
+	if status == "degraded" {
+		return
+	}
+	// When the marker (with MarkDegraded's rewrite of the frontmatter) is the
+	// only difference, HEAD's own bytes go back: writing the page would leave
+	// it dirty and push it reformatted. Compared without status, whose quoting
+	// the marker loses.
+	bare, err := okf.ParseFrontmatter(data.FrontmatterRaw)
+	if err != nil {
+		warn(err)
+		return
+	}
+	bare.Delete("status")
+	head.Delete("status")
+	if had {
+		fm.Set("status", status)
+	} else {
+		fm.Delete("status")
+	}
+	if bare.Serialize() == head.Serialize() && body == data.Body {
+		err = writeFileAtomic(filepath.Join(k.Root, filepath.FromSlash(path)), []byte(committed))
+	} else {
+		_, err = k.WriteConcept(okf.ConceptID(id), fm, data.Body, "")
+	}
+	if err != nil {
+		warn(err)
+	}
 }
 
 // MarkDegraded sets status: degraded on the given concept's frontmatter.

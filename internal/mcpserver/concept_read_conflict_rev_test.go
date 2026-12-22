@@ -122,10 +122,18 @@ func TestConceptReadAtRevOfOpenConflict(t *testing.T) {
 			if deletedIn == "local" || deletedIn == "renamed" {
 				keep = "theirs"
 			}
-			for _, c := range cs {
-				args, _ := json.Marshal(map[string]string{"concept_id": c.ConceptID, "strategy": keep})
-				if r, err := toolGitConflictResolve(k).Handler(authLocalContext(), args); err != nil || r.IsError {
-					t.Fatalf("resolve %s of %+v = %+v, %v", c.ConceptID, cs, r, err)
+			// The last resolution syncs, sees the later change and asks for the
+			// page again (#2910): a second round settles it.
+			open := cs
+			for round := 0; round < 2 && len(open) > 0; round++ {
+				for _, c := range open {
+					args, _ := json.Marshal(map[string]string{"concept_id": c.ConceptID, "strategy": keep})
+					if r, err := toolGitConflictResolve(k).Handler(authLocalContext(), args); err != nil || r.IsError {
+						t.Fatalf("resolve %s of %+v = %+v, %v", c.ConceptID, open, r, err)
+					}
+				}
+				if open, err = k.ListConflicts(); err != nil {
+					t.Fatal(err)
 				}
 			}
 			if left, err := k.ListConflicts(); err != nil || len(left) != 0 {

@@ -318,3 +318,26 @@ func TestSyncIn_RecordsLastSyncInAt(t *testing.T) {
 		t.Fatalf("setLastSyncIn with local time: got location %v, want UTC", got.Location())
 	}
 }
+
+// kb_status shows the last successful sync: a forced one that fails keeps it.
+func TestSyncInNow_FailureKeepsTheLastSyncTime(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, bare := setupKBWithRemote(t)
+	if err := k.SyncOut(); err != nil {
+		t.Fatalf("seed SyncOut: %v", err)
+	}
+	if _, err := k.SyncIn(); err != nil {
+		t.Fatalf("SyncIn: %v", err)
+	}
+	last := k.lastSyncInAt()
+	if err := os.Rename(bare, bare+".away"); err != nil {
+		t.Fatal(err)
+	}
+	ran, _ := k.SyncInNow()
+	if got := k.lastSyncInAt(); !ran || !got.Equal(last) {
+		t.Fatalf("ran = %v, last sync = %v, want %v", ran, got, last)
+	}
+}
