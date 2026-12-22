@@ -51,7 +51,7 @@ var denyHints = map[string]string{
 	denyNeedsWholeKB:     "the token is scoped to maps, journals or types and this call needs an unscoped grant",
 	denyOutsideScope:     "the target is outside the maps, journals or types the token grants",
 	denyTemplateUnusable: "template missing, unreadable or without a literal type",
-	denyMissingID:        "this write needs a non-empty id",
+	denyMissingID:        "this call needs a non-empty id",
 	denyNoKBAccess:       "the token has no access to this KB",
 	denyNoPrincipal:      "no principal resolved for this connection",
 	denyArtifactsRO:      "the token's rule for this KB carries artifacts: r, which withholds the tools that change skills, agents and hooks",
@@ -533,7 +533,7 @@ func authorizeRules(policy auth.Policy, k *kb.KB, name, tool string, args json.R
 			return errors.New(genericNotFound)
 		}
 	}
-	if id == "" && class == resourceExact && write {
+	if id == "" && class == resourceExact {
 		return deny(denyMissingID)
 	}
 	if id != "" {
@@ -566,13 +566,6 @@ func authorizeRules(policy auth.Policy, k *kb.KB, name, tool string, args json.R
 		}
 		return nil
 	}
-	if tool == "asset_read" || tool == "asset_list" || tool == "asset_write" || tool == "asset_delete" {
-		id = stringField(raw, "concept_id")
-		if !allowedID(policy, k, name, id, write, "") {
-			return errors.New(genericNotFound)
-		}
-		return nil
-	}
 	// A caller may only request an explicitly scoped collection inside an
 	// allowed map/journal. Unscoped collection reads are filtered by Visible.
 	// A collection has no type, so the type selector is not consulted (D228).
@@ -597,56 +590,6 @@ func kbName(k *kb.KB) string {
 	}
 	parts := strings.Split(strings.TrimRight(k.Root, "/"), "/")
 	return parts[len(parts)-1]
-}
-
-// exactArgumentKeys reports whether every top-level argument key, and every key
-// of an object that is an element of a top-level array, is spelled in lower
-// case and appears once under case folding. encoding/json matches struct fields
-// case-insensitively (the last duplicate wins) while the authorization gate
-// reads a case-sensitive map, so this check keeps the gate and the handler
-// reading the same key. Free-form objects (frontmatter, vars) are not entered:
-// their keys are user data.
-func exactArgumentKeys(args json.RawMessage) bool {
-	var top map[string]json.RawMessage
-	if json.Unmarshal(args, &top) != nil {
-		return true // not an object: the handler reports it
-	}
-	if !exactKeys(top) {
-		return false
-	}
-	for _, v := range top {
-		var elems []json.RawMessage
-		if json.Unmarshal(v, &elems) != nil {
-			continue
-		}
-		for _, e := range elems {
-			var obj map[string]json.RawMessage
-			if json.Unmarshal(e, &obj) == nil && !exactKeys(obj) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func exactKeys(m map[string]json.RawMessage) bool {
-	seen := make(map[string]bool, len(m))
-	for key := range m {
-		// ASCII only: encoding/json also folds non-ASCII letters onto ASCII
-		// ones (U+017F "ſ" matches "s", U+212A the Kelvin sign matches "k"), so
-		// "ſervice_id" is lower case and still reaches a service_id field.
-		for _, r := range key {
-			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_') {
-				return false
-			}
-		}
-		folded := strings.ToLower(key)
-		if seen[folded] {
-			return false
-		}
-		seen[folded] = true
-	}
-	return true
 }
 
 // exactIDField is the argument a tool's handler reads its concept id from.
