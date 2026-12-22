@@ -87,7 +87,9 @@ func (l *runLimits) failure() *CallError {
 }
 
 func memoryMsg() string {
-	return fmt.Sprintf("the script's memory use grew past %d MiB", MaxHeapGrowth>>20)
+	// The sample is the process's heap: other work of the process, another
+	// plugin's script on a server included, counts too.
+	return fmt.Sprintf("the script's memory use grew past %d MiB (measured on the process's heap, which other work running meanwhile adds to)", MaxHeapGrowth>>20)
 }
 
 func liveHeap() uint64 {

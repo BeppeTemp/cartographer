@@ -483,13 +483,17 @@ which can be a few milliseconds ahead of its commit; the next read corrects it.
 
 ## Plugin tool calls
 
-A plugin tool (a pinned plugin's `server.star`) runs one at a time per process: one process-wide slot, taken within the
-pin's `call_timeout` (which starts at the request), else the call fails `busy`. The heap watchdog samples the whole process,
-so a second script running beside the first would count against it. The slot serialises scripts only: the
+A plugin tool (a pinned plugin's `server.star`) takes its plugin's slot, then one of four process-wide slots, both
+within the pin's `call_timeout` (which starts at the request), else the call fails `busy` and gives back what it took:
+two top-level calls of one plugin never run together, calls of different plugins do, at most four at once
+([D2889](decisions/D2889-plugin-slots.md)). The heap watchdog samples the whole process, so a script running
+beside another counts the other's allocations against its cap. The slots serialise scripts only: the
 core tools of other callers run beside a script, and their allocations count against its heap cap too, so a script that
 allocates little can be cancelled by a busy server (the cap is approximate by design, `starcore/limits.go`). The tool takes no KB lock itself: it is not git-wrapped,
 and each `kb.call` it makes is an ordinary call that takes the lock, runs the write veto and writes its own audit pair
-inside the plugin call's pair. A call that holds the slot never waits on it again, and `kb.call` refuses a plugin tool.
+inside the plugin call's pair. A call that holds a slot never waits on one again: an export it calls, of its own plugin or of a dependency, runs
+inside the caller's slot, so a dependency's export can run beside a top-level call of that dependency. `kb.call`
+refuses a plugin tool.
 
 ## Operator recovery
 
