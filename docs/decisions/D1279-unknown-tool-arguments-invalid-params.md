@@ -1,5 +1,6 @@
 ---
 topic: control-plane
+amended_by: D100012
 ---
 
 # D1279 — A tool argument the schema does not declare is JSON-RPC -32602, checked after authorization
