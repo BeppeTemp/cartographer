@@ -86,11 +86,11 @@ func TestToolSchemasUseLowerCaseProperties(t *testing.T) {
 func TestExactKeysRefuseNonASCII(t *testing.T) {
 	t.Parallel()
 	for _, key := range []string{"ſatellite_id", "Kind", "idé"} {
-		if unambiguousArguments(json.RawMessage(`{"` + key + `":"x"}`)) {
+		if _, ok := unambiguousArguments(json.RawMessage(`{"` + key + `":"x"}`)); ok {
 			t.Errorf("%q accepted", key)
 		}
 	}
-	if !unambiguousArguments(json.RawMessage(`{"satellite_id":null,"if_match":null}`)) {
+	if _, ok := unambiguousArguments(json.RawMessage(`{"satellite_id":null,"if_match":null}`)); !ok {
 		t.Error("ordinary keys refused")
 	}
 }

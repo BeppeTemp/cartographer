@@ -66,6 +66,9 @@ func pluginTest(args []string) int {
 	if err != nil {
 		return pluginFail(2, "%v", err)
 	}
+	if len(probs) == 0 {
+		probs = uncallableParams(p)
+	}
 	if len(probs) > 0 {
 		for _, pr := range probs {
 			fmt.Fprintln(os.Stderr, escapeControl(pr))

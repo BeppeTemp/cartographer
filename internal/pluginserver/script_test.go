@@ -123,3 +123,19 @@ func TestAtlasToolRegistration(t *testing.T) {
 		}
 	}
 }
+
+// A list whose schema gives one schema per position, a boolean among them,
+// still has the names of its objects judged.
+func TestUncallableParamsOfPositionalItems(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"prefixItems", "items"} {
+		src := "def f(a):\n    return {}\ntool(\"t\", f, \"d\", params={\"type\": \"object\", \"properties\": {\"rows\": {\"type\": \"array\", \"" + key + "\": [True, {\"type\": \"object\", \"properties\": {\"rowId\": {}}}]}}})\n"
+		p, err := LoadScript([]core.TreeFile{{Path: core.ServerScript, Content: []byte(src)}})
+		if err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		if got := p.UncallableParams(); len(got) != 1 || !strings.Contains(got[0], `"rowId" of the items of "rows"`) {
+			t.Errorf("%s: %v", key, got)
+		}
+	}
+}

@@ -23,7 +23,8 @@ const genericNotFound = "not found"
 // agent branches on. Non-disclosure rule: the reason describes the caller's own
 // token and its own arguments, never hidden content, and the exact-concept
 // sites that answer genericNotFound must keep answering it (a reason there
-// would confirm that the id exists). A batch denial never names the operation.
+// would confirm that the id exists). A batch denial to a grant narrower than the
+// whole KB never names the operation (namedArgumentError words the others).
 const (
 	denyUnclassifiedTool = "unclassified_tool"
 	denyBadArguments     = "bad_arguments"
@@ -134,7 +135,17 @@ func installPolicy(s *Server, k *kb.KB) {
 			}
 			return deny(denyNoKBAccess)
 		}
-		return authorizeShaped(p.Policy, k, name, tool, args, s.toolShape(tool))
+		shape := s.toolShape(tool)
+		err := authorizeShaped(p.Policy, k, name, tool, args, shape)
+		// Only a grant of the whole KB for this kind of call hears which
+		// argument is wrong: a scoped one keeps the closed answer.
+		if err != nil && p.Policy.AllowsWholeKB(name, shape.write) {
+			s.mu.Lock()
+			t := s.tools[tool]
+			s.mu.Unlock()
+			return namedArgumentError(t, shape.class, args, err)
+		}
+		return err
 	})
 }
 

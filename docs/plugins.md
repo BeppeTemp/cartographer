@@ -823,7 +823,7 @@ Registration builtins, valid only while loading; a duplicate or invalid name is 
 | Builtin | Registers |
 |---|---|
 | `command(name, impl, help, usage="")` | `cartographer <plugin> <name>`; `impl(args)` gets the arguments as a list of strings |
-| `tool(name, impl, description, params={...}, writes=False)` | the MCP tool `<plugin>_<name>`; `params` is a JSON schema of type `object`, `impl(params)` gets the validated arguments as a dict; `writes=True` makes read-only sessions refuse it |
+| `tool(name, impl, description, params={...}, writes=False)` | the MCP tool `<plugin>_<name>`; `params` is a JSON schema of type `object`, `impl(params)` gets the validated arguments as a dict; a server tool's property names are lower case ASCII, digits and `_` ([plugins-server-scripts](plugins-server-scripts.md) §The family); `writes=True` makes read-only sessions refuse it |
 | `on(event, impl)` | a handler of `sync.after` or `connect.after`; `impl(ctx)` gets the summary |
 
 Capability builtins exist only if the manifest grants them, and a denied one is an error naming the permission, never

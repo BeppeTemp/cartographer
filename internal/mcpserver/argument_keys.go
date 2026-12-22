@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"unicode"
+
+	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 )
 
 // freeFormArguments are the arguments whose value is the caller's data: below
@@ -14,8 +16,8 @@ var freeFormArguments = map[string]bool{
 	"vars": true, "required_fields": true, "field_values": true, "value_synonyms": true,
 }
 
-func denyAmbiguous() error {
-	return deny(denyBadArguments, "a key given twice in an object is refused, and an argument name is written in lower case")
+func denyAmbiguous(key string) error {
+	return deny(denyBadArguments, "a key given twice in an object is refused, and an argument name is written in lower case: "+quoteName(key))
 }
 
 type argumentFrame struct {
@@ -33,19 +35,20 @@ type argumentFrame struct {
 // its top-level lists, a key is also written in lower case ASCII; in the other
 // objects outside free-form data two keys differing only in case count as the
 // same key. Arguments that are not valid JSON are the handler's to report.
-func unambiguousArguments(args json.RawMessage) bool {
+// When ok is false, refused is the key that may not stand there.
+func unambiguousArguments(args json.RawMessage) (refused string, ok bool) {
 	dec := json.NewDecoder(bytes.NewReader(args))
 	dec.UseNumber() // a number is skipped, never parsed
 	var stack []argumentFrame
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return true
+			return "", true
 		}
 		if n := len(stack); n > 0 && stack[n-1].wantKey {
 			if key, ok := tok.(string); ok {
 				if !stack[n-1].add(key) {
-					return false
+					return key, false
 				}
 				continue
 			}
@@ -70,7 +73,7 @@ func unambiguousArguments(args json.RawMessage) bool {
 		// A value ended.
 		n := len(stack)
 		if n == 0 {
-			return true
+			return "", true
 		}
 		stack[n-1].wantKey = stack[n-1].object
 	}
@@ -81,11 +84,8 @@ func (f *argumentFrame) add(key string) bool {
 	same := key
 	switch {
 	case f.exact:
-		// Lower case ASCII letters, digits and underscore.
-		for _, r := range key {
-			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_') {
-				return false
-			}
+		if !core.IsArgumentName(key) {
+			return false
 		}
 	case !f.free:
 		same = strings.Map(foldRune, key)
