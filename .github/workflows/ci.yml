@@ -619,12 +619,15 @@ jobs:
   # and the Cask GoReleaser renders, each on a real runner. It registers a real
   # job under the runner's own HOME (internal/service/homeguard.go refuses a
   # sandbox HOME). Push to main, a manual run and merge_group (D1592). Not a
-  # required check; main-status watches it.
+  # required check; main-status watches it. A named image, not macos-latest:
+  # on 2026-12-22 that label got no runner in five gates in a row, over an hour,
+  # while macos-15 got one in 20 seconds. macos-latest was macOS 26: that version
+  # is not tested here.
   test-macos:
     name: test-macos
     needs: same-tree
     if: "!cancelled() && github.event_name != 'pull_request' && needs.same-tree.outputs.green != 'true' && (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(format(' {0} ', inputs.only), ' test-macos '))"
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

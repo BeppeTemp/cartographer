@@ -422,7 +422,7 @@ the networking mode tested in the PR.
 
 ### Real macOS (D997)
 
-The `test-macos` CI job (`macos-latest`) runs the scripts under `test/macos/`
+The `test-macos` CI job (`macos-15`) runs the scripts under `test/macos/`
 (`service.sh`, `tray.sh`, `install.sh`, `cask.sh`; shared helpers in `lib.sh`, bash 3.2 as macOS ships it), against two real binaries
 built with `-X main.version=v9.9.8` and `v9.9.9`. `service.sh` installs the service
 under the real launchd (`service install --no-tray`, so no GUI app starts in the test; the tray
