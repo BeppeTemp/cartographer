@@ -48,6 +48,9 @@ type Request struct {
 	ReadOnlyKB bool
 	// Caller names who made the call, for kb.caller(): id, kind, via, client.
 	Caller map[string]string
+	// KBName names the KB of the call: the state module keeps one store per
+	// plugin and KB. Empty means no store.
+	KBName string
 	// KBReadOnly limits kb.call to read-only tools without the session being
 	// read-only: the narrowing an export inherits from a writes=False tool or
 	// export that called it.
@@ -148,9 +151,20 @@ func lookupEnv(name string) (string, bool) {
 }
 
 // kbExt is the state of the kb module in a call.
-type kbExt struct{ kb *starcore.KBState }
+type kbExt struct {
+	kb    *starcore.KBState
+	state *stateStore
+}
 
 func (x *kbExt) KB() *starcore.KBState { return x.kb }
+
+// State is the plugin's store on the KB of the call; none without a KB.
+func (x *kbExt) State() starcore.StateStore {
+	if x.state == nil {
+		return nil
+	}
+	return x.state
+}
 
 // RunTool runs a tool of the script and returns the text of its result. The error,
 // when there is one, is a *starcore.CallError. The wait for the slot counts in
@@ -217,7 +231,7 @@ func (p *ScriptProgram) run(ctx context.Context, kind string, req Request) (stri
 			if !req.ReadOnlyKB && kbRO {
 				st.Why = "this " + kind + " is registered writes=False or was called by one"
 			}
-			return &kbExt{kb: st}
+			return &kbExt{kb: st, state: storeFor(req.Plugin, req.KBName)}
 		},
 	}
 	if kind == KindExport {

@@ -104,6 +104,7 @@ func (r exportResolver) Call(ctx context.Context, c starcore.PluginCall) (json.R
 	// each Invoke, sequentially under the caller's.
 	req.ReadOnlyKB, req.KBReadOnly, req.Chain, req.Plugins, req.PluginCalls = c.ReadOnly, c.KBReadOnly, c.Chain, r, c.Calls
 	req.Caller = callerOf(ctx) // an export acts for the same caller
+	req.KBName = r.kbName      // the callee's own store on the same KB
 	text, err := sp.prog.RunExport(ctx, req)
 	if err != nil {
 		return nil, err
@@ -178,6 +179,7 @@ func pluginRun(sp *serverPlugin, reg serverRegistry, tool string) func(context.C
 		req := sp.request(tool, kb, args)
 		req.Plugins = exportResolver{reg: reg, kbName: kbName, kb: kb}
 		req.Caller = callerOf(ctx)
+		req.KBName = kbName
 		text, err := sp.prog.RunTool(ctx, req)
 		var ce *starcore.CallError
 		if errors.As(err, &ce) && ce.Kind == starcore.Internal {
