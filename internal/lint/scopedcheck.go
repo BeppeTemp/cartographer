@@ -336,6 +336,33 @@ func ScopedCheckVisible(k *kb.KB, ids []okf.ConceptID, visible func(okf.ConceptI
 	return out
 }
 
+// CheckMapIndex is what Run reports on the index.md of one Map (#2898): the
+// index is not a concept, so neither CheckConcept nor ScopedCheck judges it. It
+// reads the cached link graph, the Map's descriptor and its index, plus what a
+// generated index or a link missing from the graph needs, never the whole KB
+// (D312).
+func CheckMapIndex(k *kb.KB, mapName string) []Finding {
+	lg, err := k.LinkGraph(nil)
+	if err != nil {
+		return nil
+	}
+	direct := map[okf.ConceptID]string{}
+	for id := range lg.Links.Exists {
+		if rest, ok := strings.CutPrefix(string(id), mapName+"/"); ok && !strings.Contains(rest, "/") {
+			direct[id] = ""
+		}
+	}
+	exists := func(target okf.ConceptID) bool {
+		if _, ok := lg.Links.Exists[target]; ok {
+			return true
+		}
+		return conceptReadable(k, target)
+	}
+	contract, contractErr := k.ReadMapContract(mapName)
+	findings := mapIndexFindings(k, mapName, contract, contractErr == nil, slices.Collect(maps.Keys(direct)), exists, retiredOf(lg))
+	return append(findings, indexListsRetired(k, mapName, contract, direct, lg)...)
+}
+
 // goneIndexLink reports a broken_link on the curated index of the map that held id when one of its lines still links it. A
 // generated index, or one that is not there, reports nothing.
 func goneIndexLink(k *kb.KB, id okf.ConceptID, contractOf func(string) (kb.MapContract, bool)) (Finding, bool) {
