@@ -159,12 +159,12 @@ func countEmails(line string) int {
 	return n
 }
 
-// systemdUnitSuffixes are the unit types of systemd. A template instance such as
-// user@1000.service or getty@tty1.service names a unit, not a mailbox.
-var systemdUnitSuffixes = []string{".service", ".socket", ".timer", ".mount", ".automount", ".target", ".path", ".slice", ".scope", ".device", ".swap"}
+// systemdUnitSuffixes are the unit types of systemd, lower case as systemd writes
+// them. A template instance such as user@1000.service or getty@tty1.service names a
+// unit, not a mailbox. ".target" is left out: it is a real top-level domain.
+var systemdUnitSuffixes = []string{".service", ".socket", ".timer", ".mount", ".automount", ".path", ".slice", ".scope", ".device", ".swap"}
 
 func systemdUnit(domain string) bool {
-	domain = strings.ToLower(domain)
 	for _, s := range systemdUnitSuffixes {
 		if strings.HasSuffix(domain, s) {
 			return true
