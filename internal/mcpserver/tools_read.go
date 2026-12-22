@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	gopath "path"
 	"path/filepath"
 	"regexp"
@@ -208,15 +209,41 @@ func headingsToOutline(headings []okf.Heading) []map[string]interface{} {
 }
 
 // artifactReadHint answers a concept_read of a KB artifact, a file and not a
-// concept, with the tool that reads it; a concept of that path wins.
+// concept, with the tool that reads it; a concept of that path wins. A skill
+// named by its folder or without the extension is answered with its SKILL.md.
+// Only a file that is there is named (#2936).
 func artifactReadHint(k *kb.KB, id string) (string, bool) {
-	if _, err := classifyArtifactPath(id); err != nil {
+	file := id
+	if skill, ok := skillFileNamedBy(id); ok {
+		file = skill
+	}
+	if _, err := classifyArtifactPath(file); err != nil || rejectArtifactSymlinks(k.Root, file) != nil {
+		return "", false
+	}
+	abs, err := k.ResolveRootPath(file)
+	if err != nil {
+		return "", false
+	}
+	if fi, err := os.Lstat(abs); err != nil || !fi.Mode().IsRegular() {
 		return "", false
 	}
 	if _, err := k.ReadConcept(okf.ConceptID(strings.TrimSuffix(id, ".md"))); err == nil {
 		return "", false
 	}
-	return fmt.Sprintf("concept_read %q: a KB artifact is not a concept: read it with artifact_read path %q", id, id), true
+	return fmt.Sprintf("concept_read %q: a KB artifact is not a concept: read it with artifact_read path %q", id, file), true
+}
+
+// skillFileNamedBy is the SKILL.md an id "skills/<name>" or
+// "skills/<name>/SKILL" stands for.
+func skillFileNamedBy(id string) (string, bool) {
+	segs := strings.Split(id, "/")
+	if len(segs) == 3 && segs[2] == "SKILL" {
+		segs = segs[:2]
+	}
+	if len(segs) != 2 || segs[0] != "skills" || !artifactSlugPattern.MatchString(segs[1]) {
+		return "", false
+	}
+	return "skills/" + segs[1] + "/SKILL.md", true
 }
 
 func toolConceptRead(k *kb.KB, reads *readAccessLog) Tool {

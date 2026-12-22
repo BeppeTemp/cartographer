@@ -3658,11 +3658,19 @@ func (kb *KB) CheckScope(scope string) error {
 	if err != nil {
 		return unknown
 	}
+	// The path must also be written as listed: a file system that ignores case
+	// opens "Ops" and then matches no page (#2936).
+	listed := func() error {
+		if exact, _ := kb.Names().Listed(norm); exact {
+			return nil
+		}
+		return unknown
+	}
 	if _, err := os.Stat(abs); err == nil {
-		return nil // a folder, or the concept's own file
+		return listed() // a folder, or the concept's own file
 	}
 	if fi, err := os.Stat(abs + ".md"); err == nil && !fi.IsDir() {
-		return nil
+		return listed()
 	}
 	return unknown
 }

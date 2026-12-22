@@ -32,7 +32,8 @@ var faultCases = []struct{ tool, args, want string }{
 }
 
 // A grant of the whole KB hears which argument is wrong; a scoped one gets
-// the bytes it got before, and neither call runs.
+// the bytes it got before, but for an empty operation list, which names no page
+// (#2936), and neither call runs.
 func TestWrongArgumentIsNamedOnlyToAWholeKBGrant(t *testing.T) {
 	t.Parallel()
 	k := setupTestKB(t)
@@ -53,8 +54,12 @@ func TestWrongArgumentIsNamedOnlyToAWholeKBGrant(t *testing.T) {
 		if closed == nil {
 			continue
 		}
-		if res := s.callTool(scoped, c.tool, json.RawMessage(c.args)); res.Content[0].Text != closed.Error() {
-			t.Errorf("scoped, %s %s: got %q, want %q", c.tool, c.args, res.Content[0].Text, closed.Error())
+		want := closed.Error()
+		if emptyOperations(c.tool, json.RawMessage(c.args)) {
+			want = "forbidden: bad_arguments: " + c.want
+		}
+		if res := s.callTool(scoped, c.tool, json.RawMessage(c.args)); res.Content[0].Text != want {
+			t.Errorf("scoped, %s %s: got %q, want %q", c.tool, c.args, res.Content[0].Text, want)
 		}
 	}
 }

@@ -528,6 +528,10 @@ func toolGateCheck(k *kb.KB) Tool {
 			var valErrs []kb.ValidationError
 			if scopedToIDs {
 				for _, id := range ids {
+					if _, ok := changed.misnamed[id]; ok {
+						// A file system that ignores case would read it anyway.
+						continue
+					}
 					rel, _ := k.ConceptRelPath(id)
 					errs, err := k.Validate(rel)
 					if err != nil {
@@ -638,6 +642,7 @@ func toolGateCheck(k *kb.KB) Tool {
 			if scopedToIDs {
 				warns = append(warns, changed.warnings...)
 			}
+			warns = append(warns, misnamedChangedIDs(changed, scopedToIDs)...)
 			warns = append(warns, unknownChangedIDs(k, changed.concepts, scopedToIDs)...)
 			if len(warns) > 0 {
 				result["warnings"] = warns
@@ -653,6 +658,10 @@ type changedIDs struct {
 	concepts []string        // judged by the page rules, unknown ids included
 	maps     []string        // Maps whose index is named
 	warnings []string        // reserved files no lint check runs on
+	// misnamed holds the ids not written as listed that would still be taken
+	// for a page or folder, each with the name differing only in case, or "":
+	// nothing is checked for them (#2936).
+	misnamed map[okf.ConceptID]string
 }
 
 // splitChangedIDs keeps a reserved file from being judged as a page (#2898): a
@@ -662,7 +671,8 @@ type changedIDs struct {
 // A trailing ".md" is accepted on an existing reserved file only; every other
 // id, a reserved one with no file included, passes through as written.
 func splitChangedIDs(k *kb.KB, changed []string) changedIDs {
-	var out changedIDs
+	out := changedIDs{misnamed: map[okf.ConceptID]string{}}
+	names := k.Names()
 	archives, _ := k.ListArchives()
 	seen := map[string]bool{}
 	add := func(list *[]string, key, value string) {
@@ -673,6 +683,13 @@ func splitChangedIDs(k *kb.KB, changed []string) changedIDs {
 	}
 	for _, raw := range changed {
 		id := strings.TrimSuffix(raw, ".md")
+		if exact, real := names.Listed(id); !exact && (real != "" || opensUnlisted(k, id)) {
+			if cid := okf.ConceptID(id); !slices.Contains(out.ids, cid) {
+				out.ids = append(out.ids, cid)
+				out.misnamed[cid] = real
+			}
+			continue
+		}
 		file, reserved := okf.ReservedIDFile(id)
 		dir, _ := path.Split(id)
 		if reserved {
@@ -698,6 +715,46 @@ func splitChangedIDs(k *kb.KB, changed []string) changedIDs {
 		}
 		if !slices.Contains(out.ids, okf.ConceptID(id)) {
 			out.ids = append(out.ids, okf.ConceptID(id))
+		}
+	}
+	return out
+}
+
+// opensUnlisted reports a page the file system opens although its id is not
+// written as listed: another Unicode form, or a folding EqualFold does not know.
+// "agents" is left out, a legal id the disk may answer with AGENTS.md.
+func opensUnlisted(k *kb.KB, id string) bool {
+	return path.Base(id) != "agents" && opensAsPage(k, id)
+}
+
+// opensAsPage reports whether the file system opens a page for the id.
+func opensAsPage(k *kb.KB, id string) bool {
+	loc, err := k.LocateConcept(okf.ConceptID(id))
+	if err != nil {
+		return false
+	}
+	if _, err := os.Stat(loc.File); err == nil {
+		return true
+	}
+	_, err = os.Stat(filepath.Join(loc.Dir, "index.md"))
+	return err == nil
+}
+
+// misnamedChangedIDs warns about the changed ids not written as the name they
+// would open, as unknownChangedIDs does about an unknown one.
+func misnamedChangedIDs(changed changedIDs, onlyIDs bool) []string {
+	tail := ""
+	if onlyIDs {
+		tail = ": nothing was checked for it"
+	}
+	var out []string
+	for _, id := range changed.ids {
+		if real, ok := changed.misnamed[id]; ok && len(out) < gateUnknownIDCap {
+			why := "it is not written as the file's name is"
+			if real != "" {
+				why = fmt.Sprintf("%q differs only in case", real)
+			}
+			out = append(out, fmt.Sprintf("changed_ids %q is not a concept of this KB (a typo? %s)%s", id, why, tail))
 		}
 	}
 	return out
@@ -747,16 +804,12 @@ func unknownChangedIDs(k *kb.KB, ids []string, onlyIDs bool) []string {
 	}
 	var out []string
 	examined := 0
+	names := k.Names()
 	for _, id := range ids {
-		loc, err := k.LocateConcept(okf.ConceptID(id))
-		if err == nil {
-			if _, statErr := os.Stat(loc.File); statErr == nil {
-				continue
-			}
-			if _, statErr := os.Stat(filepath.Join(loc.Dir, "index.md")); statErr == nil {
-				continue
-			}
+		if exact, _ := names.Listed(id); exact && opensAsPage(k, id) {
+			continue
 		}
+		_, err := k.LocateConcept(okf.ConceptID(id))
 		if examined >= gateUnknownIDCap {
 			break
 		}

@@ -72,7 +72,9 @@ func neededArguments(tool, class string, given map[string]json.RawMessage) (top 
 // bad_arguments answer that names the argument. The caller of this function has
 // checked that the grant covers the whole KB for this kind of call: such a
 // caller has nothing outside its scope to learn about. A scoped caller keeps
-// the closed answer. It never lets a call through: it only words the refusal.
+// the closed answer, except a writer whose operation list is empty (installPolicy,
+// #2936): that call names no page, so its faults, sibling arguments included,
+// say nothing about one. It never lets a call through: it only words the refusal.
 func namedArgumentError(t *Tool, class string, args json.RawMessage, denial error) error {
 	if t == nil {
 		return denial
