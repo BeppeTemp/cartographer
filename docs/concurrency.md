@@ -355,6 +355,17 @@ A git merge conflict is recorded in the conflict registry: a rebase conflict is 
   the remote's version (D311 amendment). An expanded concept's `index.md` is its body, a
   concept: its conflict is registered, never auto-resolved.
   The write goes on as if the pull had succeeded.
+- The union of a curated index keeps one line per page, here, at finalization and
+  for the `union` strategy. An entry is a list item that opens with its only link,
+  to a page of this KB (and `#section`), outside code and HTML comments;
+  everything else is left as the union wrote it. So is every line of a page that
+  either side or the merge base lists more than once, and of a page with a wrapped
+  entry (a line right after it that is no heading or list item, or an indented one
+  after it, blank lines apart or not). The line that stays is chosen whichever side is local: one the
+  merge base has not, then the longer, then the first in byte order (line,
+  heading, trailing blanks). A line left out is logged, and both sides stay in the
+  merge commit's parents. An index that git merged without a conflict is not
+  touched.
 - A reserved file that conflicts **alongside** a concept stays out of the
   registry; the write's error names it, and it takes the same automatic
   resolution when the concept conflicts are finalized.
