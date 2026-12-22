@@ -1598,6 +1598,17 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 					result = pendingConflictsResult(k, p.ConceptID, p.Strategy)
 					return nil
 				}
+				var edited *kb.ErrEditedOutside
+				if errors.As(ferr, &edited) {
+					files := "files"
+					if len(edited.Files) > 0 {
+						files = visibleList(ctx, k, edited.Files)
+					}
+					result = errorResult(fmt.Sprintf("git_conflict_resolve: nothing was merged and the recorded resolutions are kept: "+
+						"%s: edited outside the server, not committed, and in the way of the merge. The operator commits or removes "+
+						"the edit in the server's clone, then call git_conflict_resolve again.", files))
+					return nil
+				}
 				if ferr != nil {
 					result = errorResult("git_conflict_resolve: finalize: " + ferr.Error())
 					return nil
