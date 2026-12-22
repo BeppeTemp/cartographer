@@ -2983,6 +2983,20 @@ func ResolveCommit(dir, ref string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+// HasCommit reports whether rev names a commit of the repository. Only git's
+// own "no such commit" (exit 1) is false; any other failure is an error.
+func HasCommit(dir, rev string) (bool, error) {
+	out, err := runGit(dir, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}")
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return false, nil
+	}
+	return false, fmt.Errorf("git rev-parse --verify %s: %w: %s", rev, err, out)
+}
+
 // CommitSummary is the part of a commit a revert guard reads.
 type CommitSummary struct {
 	Subject string

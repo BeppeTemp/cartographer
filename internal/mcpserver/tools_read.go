@@ -556,9 +556,24 @@ func readConceptAtRev(k *kb.KB, guard *historyGuard, id, rev string) (*kb.Concep
 	}
 	// The walk below would answer a rev that HEAD does not contain (the remote
 	// side of a conflict) with the common base (#2909).
+	// The whole-KB caller is told that such a rev is no page's absence: a side
+	// moves when a sync records the conflict again (#2916). A partial one keeps
+	// the one answer.
 	if side == "" {
-		if onHead, err := gitx.IsAncestor(k.Root, rev, "HEAD"); err != nil || !onHead {
+		onHead, err := gitx.IsAncestor(k.Root, rev, "HEAD")
+		switch {
+		case err == nil && onHead:
+		case guard != nil:
 			return nil, notFound
+		default:
+			// git fails on a sha it does not have: only that is absence.
+			if err != nil {
+				if has, herr := gitx.HasCommit(k.Root, rev); herr != nil || has {
+					return nil, fmt.Sprintf("concept_read %q: cannot read rev %s: %v", id, rev, relPathErr(cmp.Or(herr, err), k.Root))
+				}
+			}
+			return nil, fmt.Sprintf("concept_read %q: %s is not in this KB's history nor a side of an open conflict; "+
+				"if it was, the remote has moved: call conflicts_list again", id, rev)
 		}
 	}
 	// The commit's own tree first: the history of a path drops the side a
