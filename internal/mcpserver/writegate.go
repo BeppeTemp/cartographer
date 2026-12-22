@@ -133,7 +133,7 @@ func gateCount(f lint.Finding) int {
 // What it judges is the KB the caller can read: a page it cannot read is, for
 // every check, an absent one (lint.ScopedCheckVisible), so a link to it is
 // refused as a link to a missing page and a refusal never tells the two apart.
-func judgeWrite(k *kb.KB, toolName string, view *callerView) *ToolResult {
+func judgeWrite(k *kb.KB, toolName string, args json.RawMessage, view *callerView) *ToolResult {
 	// Everything the gate stages or stashes goes into a quarantine object
 	// directory that is deleted on return: a refused write leaves no object in
 	// the repository, not even the blob of the refused text (#2186). The quarantine
@@ -279,19 +279,27 @@ func judgeWrite(k *kb.KB, toolName string, view *callerView) *ToolResult {
 		}
 	}
 	discard(k, toolName)
-	introduced = mergeOrphanAndIndex(introduced)
+	fix := expandedLinkFix(toolName, args, renamedFrom)
+	introduced = mergeOrphanAndIndex(introduced, fix)
 	for i, f := range introduced {
 		introduced[i] = view.redact(f)
 	}
+	entryAdvice := nameExpandedLinks(introduced, fix)
 	body, _ := json.Marshal(findingsOut(introduced))
-	advice := "Fix each one as its message and fix say, then retry; concept_batch is atomic, so a page and the link, index entry or target it needs can land in one call. A new page in a map with a curated index needs index_entry: true on its concept_write, concept_new or creating concept_batch write."
+	advice := "Fix each one as its message and fix say, then retry; concept_batch is atomic, so a page and the link, index entry or target it needs can land in one call."
+	if entryAdvice {
+		advice += " A new page in a map with a curated index needs index_entry: true on its concept_write, concept_new or creating concept_batch write."
+	}
 	if toolName == "source_register" {
 		advice = sourceRegisterAdvice(introduced)
 	}
 	if toolName == "import_session" {
 		// The session is kept: the fix is to stage the corrected pages again (an
 		// add of a staged id replaces it, D100008), then commit again.
-		advice = "Fix each one as its message and fix say: add the corrected pages to the session (an add of an id already staged replaces its operations) and the page, link, index entry or target they need, then commit again; the session is kept. A new page in a map with a curated index needs index_entry: true on its creating write."
+		advice = "Fix each one as its message and fix say: add the corrected pages to the session (an add of an id already staged replaces its operations) and the page, link, index entry or target they need, then commit again; the session is kept."
+		if entryAdvice {
+			advice += " A new page in a map with a curated index needs index_entry: true on its creating write."
+		}
 	}
 	for _, f := range introduced {
 		if f.Check == "personal_data" {
@@ -436,12 +444,65 @@ func discard(k *kb.KB, toolName string) {
 // from its map's curated index (#1273).
 const orphanIndexFix = "link the page from another page and pass index_entry: true (or add its entry to the map's index) in the same call"
 
+// expandedLinkFix words how a page gets the link its expanded parent lacks. A
+// write lands with the link in one batch; a move cannot go in a batch, so the
+// link to the source goes first and the move rewrites it, unless the call
+// keeps the links as they are.
+func expandedLinkFix(toolName string, args json.RawMessage, renamedFrom map[string]string) func(child, parent string) string {
+	var params struct {
+		RewriteLinks *bool `json:"rewrite_links"`
+	}
+	_ = json.Unmarshal(args, &params) // the handler already accepted them
+	return func(child, parent string) string {
+		source, moved := renamedFrom[child]
+		switch {
+		case toolName != "concept_move" || !moved:
+			return fmt.Sprintf("add a link to %s in the page %s (concept_patch), in the same concept_batch", child, parent)
+		case params.RewriteLinks != nil && !*params.RewriteLinks:
+			return fmt.Sprintf("instead of the move, send one concept_batch that writes %s, links it from %s and deletes %s (this works when no other page links %s)", child, parent, source, source)
+		}
+		return fmt.Sprintf("add a link to %s in the page %s with concept_patch, then repeat the concept_move, which rewrites it", source, parent)
+	}
+}
+
+// expandedIndexParent is the expanded concept whose own curated index an
+// index_incomplete finding names: that index is the concept's page, which
+// index_entry (it adds to the map's index) never writes.
+func expandedIndexParent(f lint.Finding) (string, bool) {
+	dir, ok := strings.CutSuffix(f.Path, "/index.md")
+	return dir, ok && f.Check == "index_incomplete" && strings.Contains(dir, "/")
+}
+
+// nameExpandedLinks gives each such finding its fix, and reports whether the
+// index_entry advice still applies: not when the only missing entries are
+// links from expanded concepts.
+func nameExpandedLinks(findings []lint.Finding, fix func(child, parent string) string) bool {
+	const prefix = "missing curated index entry for "
+	expanded, mapEntry := false, false
+	for i, f := range findings {
+		if parent, ok := expandedIndexParent(f); ok {
+			if child, ok := strings.CutPrefix(f.Message, prefix); ok {
+				expanded = true
+				findings[i].Message += " — one fix: " + fix(child, parent) + "; index_entry adds only to the map's index"
+			}
+			continue
+		}
+		expanded = expanded || strings.Contains(f.Message, expandedOrphanMark)
+		mapEntry = mapEntry || f.Check == "index_incomplete" || strings.HasSuffix(f.Message, orphanIndexFix)
+	}
+	return mapEntry || !expanded
+}
+
+// expandedOrphanMark is in the merged finding of an orphan child of an
+// expanded concept.
+const expandedOrphanMark = ", and missing from the page "
+
 // mergeOrphanAndIndex folds, for a page the call introduced, the orphan finding
 // and the index_incomplete finding naming it into one: the two have one fix,
 // and reported apart they read as two problems. The merged finding keeps the
 // check "orphan" and the page's path, and names both checks so a caller
 // searching for either finds it. A finding without its partner is untouched.
-func mergeOrphanAndIndex(in []lint.Finding) []lint.Finding {
+func mergeOrphanAndIndex(in []lint.Finding, fix func(child, parent string) string) []lint.Finding {
 	const prefix = "missing curated index entry for "
 	missing := map[string]int{} // concept id -> index of its index_incomplete finding
 	for i, f := range in {
@@ -460,9 +521,15 @@ func mergeOrphanAndIndex(in []lint.Finding) []lint.Finding {
 			id = strings.TrimSuffix(id, "/index")
 			if j, ok := missing[id]; ok && !drop[j] {
 				drop[j] = true
-				f.Message = "orphan and index_incomplete: " + f.Message + ", and missing from the map's curated index"
 				f.Fix = nil
-				f.Message += " — one fix: " + orphanIndexFix
+				if parent, expanded := expandedIndexParent(in[j]); expanded {
+					// The parent's link clears both.
+					f.Message = "orphan and index_incomplete: " + f.Message + expandedOrphanMark + parent +
+						" — one fix: " + fix(id, parent)
+				} else {
+					f.Message = "orphan and index_incomplete: " + f.Message + ", and missing from the map's curated index"
+					f.Message += " — one fix: " + orphanIndexFix
+				}
 				in[i] = f
 			}
 		}

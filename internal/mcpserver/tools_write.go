@@ -130,7 +130,7 @@ func toolConceptWrite(k *kb.KB, sim *similarFinder, facts *factFinder) Tool {
 				if errors.Is(err, okf.ErrStaleWrite) {
 					return errorResult("stale_write: " + err.Error() + staleConceptSuffix(ctx, k, params.ID)), nil
 				}
-				return errorResult(fmt.Sprintf("concept_write %q: %v", params.ID, relPathErr(err, k.Root))), nil
+				return errorResult(flatParentRefusal(ctx, k, err, fmt.Sprintf("concept_write %q: %v", params.ID, relPathErr(err, k.Root)))), nil
 			}
 
 			result := map[string]interface{}{
@@ -332,7 +332,7 @@ func toolConceptNew(k *kb.KB, sim *similarFinder, facts *factFinder) Tool {
 			fm.Set(kb.ShapeField, params.Template)
 			newHash, err := writeConceptAndLog(k, "concept_new", params.ID, fm, body, "")
 			if err != nil {
-				return errorResult(fmt.Sprintf("concept_new %q: %v", params.ID, relPathErr(err, k.Root))), nil
+				return errorResult(flatParentRefusal(ctx, k, err, fmt.Sprintf("concept_new %q: %v", params.ID, relPathErr(err, k.Root)))), nil
 			}
 			result := map[string]interface{}{"id": params.ID, "template": params.Template, "content_hash": newHash}
 			if params.IndexEntry {
@@ -690,6 +690,9 @@ func toolConceptPatch(k *kb.KB, facts *factFinder) Tool {
 			_ = json.Unmarshal(args, &rawKeys)
 			_, hasEdits := rawKeys["edits"]
 			hasSingle := params.OldString != "" || params.NewString != "" || params.ReplaceAll
+			if err := checkEditFields(fmt.Sprintf("concept_patch %q", params.ID), rawKeys["edits"]); err != nil {
+				return errorResult(err.Error()), nil
+			}
 
 			if hasEdits && hasSingle {
 				return errorResult("'edits' is mutually exclusive with top-level 'old_string'/'new_string'/'replace_all'"), nil
@@ -875,6 +878,9 @@ func toolIndexPatch(k *kb.KB) Tool {
 			_ = json.Unmarshal(args, &rawKeys)
 			_, hasEdits := rawKeys["edits"]
 			hasSingle := params.OldString != "" || params.NewString != "" || params.ReplaceAll
+			if err := checkEditFields(fmt.Sprintf("index_patch %q", params.Path), rawKeys["edits"]); err != nil {
+				return errorResult(err.Error()), nil
+			}
 
 			if hasEdits && hasSingle {
 				return errorResult("'edits' is mutually exclusive with top-level 'old_string'/'new_string'/'replace_all'"), nil
@@ -1409,7 +1415,20 @@ func toolMapUpdate(k *kb.KB) Tool {
 				Title               *string                        `json:"title"`
 			}
 			if err := json.Unmarshal(args, &params); err != nil {
-				return errorResult("invalid params: " + err.Error()), nil
+				msg := err.Error()
+				var given map[string]any
+				_ = json.Unmarshal(args, &given)
+				// field_values nests one object deeper than the other two.
+				for _, f := range []struct {
+					name  string
+					depth int
+				}{{"required_fields", 1}, {"value_synonyms", 1}, {"field_values", 2}} {
+					if fault := listMapFault(f.name, given[f.name], f.depth); fault != "" {
+						msg = fault
+						break
+					}
+				}
+				return errorResult("invalid params: " + msg), nil
 			}
 			if params.Map == "" {
 				return errorResult("'map' is required"), nil
@@ -2193,7 +2212,7 @@ func applyConceptMoves(k *kb.KB, moves []conceptMoveEntry, rewriteLinks bool, op
 	// A target below a flat page is refused here, before anything is written
 	// (#2897): the page is flat on disk and no move takes it away, or an earlier
 	// move of the list puts it there.
-	arrived, made := map[string]bool{}, map[string]bool{}
+	arrived, made := map[string]string{}, map[string]bool{} // target -> source
 	for i := range valid {
 		vm := &valid[i]
 		if vm.expanded {
@@ -2201,11 +2220,18 @@ func applyConceptMoves(k *kb.KB, moves []conceptMoveEntry, rewriteLinks bool, op
 		}
 		parent := gopath.Dir(vm.targetID)
 		below := k.BelowFlatPage(okf.ConceptID(vm.targetID))
-		if (below && !seenSources[parent]) || (arrived[parent] && !made[parent]) {
-			return nil, errRes(errorResult("concept_move: " + kb.FlatParentError(okf.ConceptID(vm.targetID)).Error()))
+		from, arrives := arrived[parent]
+		if (below && !seenSources[parent]) || (arrives && !made[parent]) {
+			msg := "concept_move: "
+			if arrives && !made[parent] {
+				// The parent is not there yet: it has to land before it can be expanded.
+				msg += fmt.Sprintf("this list would write %s as a flat page: move %s to %s in a concept_move of its own first; then ", parent, from, parent)
+			}
+			msg += kb.FlatParentMoveError(okf.ConceptID(vm.sourceID), okf.ConceptID(vm.targetID), rewriteLinks).Error()
+			return nil, errRes(errorResult(unseenOccupant(opts.View, parent, msg)))
 		}
 		vm.parentLeaves = below
-		made[parent], arrived[vm.targetID] = true, true
+		made[parent], arrived[vm.targetID] = true, vm.sourceID
 	}
 
 	// A linker whose frontmatter does not parse cannot be rewritten, and the
@@ -2435,6 +2461,16 @@ func unseenOccupant(view *callerView, targetID, msg string) string {
 		return msg
 	}
 	return deny(denyOutsideScope).Error()
+}
+
+// flatParentRefusal words msg, the text of a failed write, for the caller of
+// ctx when err is the refusal below a flat page (unseenOccupant).
+func flatParentRefusal(ctx requestContext, k *kb.KB, err error, msg string) string {
+	var flat *kb.FlatParent
+	if !errors.As(err, &flat) {
+		return msg
+	}
+	return unseenOccupant(newCallerView(ctx, k), flat.Parent, msg)
 }
 
 // moveTypeViolation refuses a move that re-homes a concept into a strict map
@@ -3917,10 +3953,18 @@ func checkOperationFields(op string, rawFields map[string]json.RawMessage, label
 	if op != "patch" {
 		return nil
 	}
+	return checkEditFields(label, rawFields["edits"])
+}
+
+// checkEditFields refuses any other key in an item of the edits of a patch:
+// the one check of concept_batch, concept_patch and index_patch. label names
+// the operation or the call; raw is the edits value, its shape already judged by
+// the caller's decode.
+func checkEditFields(label string, raw json.RawMessage) *batchRefusal {
 	var edits []map[string]json.RawMessage
-	_ = json.Unmarshal(rawFields["edits"], &edits) // the shape was judged by the decode of the operation
+	_ = json.Unmarshal(raw, &edits)
 	for i, item := range edits {
-		bad = nil
+		var bad []string
 		for key := range item {
 			if !slices.Contains(batchEditFields, key) {
 				bad = append(bad, key)

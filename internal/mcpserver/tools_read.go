@@ -207,6 +207,18 @@ func headingsToOutline(headings []okf.Heading) []map[string]interface{} {
 	return outline
 }
 
+// artifactReadHint answers a concept_read of a KB artifact, a file and not a
+// concept, with the tool that reads it; a concept of that path wins.
+func artifactReadHint(k *kb.KB, id string) (string, bool) {
+	if _, err := classifyArtifactPath(id); err != nil {
+		return "", false
+	}
+	if _, err := k.ReadConcept(okf.ConceptID(strings.TrimSuffix(id, ".md"))); err == nil {
+		return "", false
+	}
+	return fmt.Sprintf("concept_read %q: a KB artifact is not a concept: read it with artifact_read path %q", id, id), true
+}
+
 func toolConceptRead(k *kb.KB, reads *readAccessLog) Tool {
 	return Tool{
 		Name:        "concept_read",
@@ -285,6 +297,9 @@ func toolConceptRead(k *kb.KB, reads *readAccessLog) Tool {
 				}
 			}
 
+			if hint, ok := artifactReadHint(k, params.ID); ok {
+				return errorResult(hint), nil
+			}
 			if strings.HasSuffix(params.ID, ".md") {
 				return errorResult(fmt.Sprintf("concept_read %q: an id has no .md extension: use %q", params.ID, strings.TrimSuffix(params.ID, ".md"))), nil
 			}

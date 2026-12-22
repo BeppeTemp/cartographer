@@ -3,7 +3,9 @@ package mcpserver
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/kb"
@@ -162,6 +164,56 @@ func friendlyTypeError(msg string) string {
 		g := goTypeError.FindStringSubmatch(m)
 		return fmt.Sprintf("argument %q must be %s (got %s)", g[2], jsonTypeName(g[3]), g[1])
 	})
+}
+
+// listMapFault words the first value below the argument at path that is not
+// what an object of string lists takes, depth objects deep; "" when all fit. It
+// reads the arguments themselves: what encoding/json's error says of the path
+// differs between Go versions. The path is cut at 80 characters.
+func listMapFault(path string, v any, depth int) string {
+	want := "an object"
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case map[string]any:
+		if depth > 0 {
+			for _, key := range slices.Sorted(maps.Keys(x)) {
+				if msg := listMapFault(path+"."+key, x[key], depth-1); msg != "" {
+					return msg
+				}
+			}
+			return ""
+		}
+		want = "an array of strings"
+	case []any:
+		if depth == 0 {
+			for i, e := range x {
+				if _, ok := e.(string); !ok && e != nil {
+					path, want, v = fmt.Sprintf("%s.%d", path, i), "a string", e
+					break
+				}
+			}
+			if want != "a string" {
+				return ""
+			}
+		}
+	default:
+		if depth == 0 {
+			want = "an array of strings"
+		}
+	}
+	got := "number"
+	switch v.(type) {
+	case bool:
+		got = "boolean"
+	case string:
+		got = "string"
+	case []any:
+		got = "array"
+	case map[string]any:
+		got = "object"
+	}
+	return fmt.Sprintf("argument %q must be %s (got %s)", fmt.Sprintf("%.80s", path), want, got)
 }
 
 // jsonTypeName names the JSON type a Go type decodes from.

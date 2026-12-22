@@ -137,7 +137,7 @@ func TestConceptBatchExpand_ChildBelowAFlatPageIsRefused(t *testing.T) {
 		return decodeToolResult(t, runMCPSequence(t, s, []string{initMsg, artifactCallMsg(t, id, tool, args)})[1])
 	}
 	check("concept_write", before, call(5, "concept_write", map[string]any{"id": "batch/parent/child", "frontmatter": child["frontmatter"], "body": child["body"]}), existing, `"op":"expand"`)
-	check("concept_move", before, call(6, "concept_move", map[string]any{"source_id": "batch/kid", "target_id": "batch/parent/kid"}), existing, `"op":"expand"`)
+	check("concept_move", before, call(6, "concept_move", map[string]any{"source_id": "batch/kid", "target_id": "batch/parent/kid"}), []string{"concept_expand", "link batch/kid from batch/parent"}, `"op":"expand"`)
 	check("batch below an existing page", before, batchFixtureCall(t, s, 7, []map[string]any{child}), existing, `"op":"expand"`)
 }
 

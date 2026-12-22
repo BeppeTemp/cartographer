@@ -37,7 +37,7 @@ func batchWriteError(ctx requestContext, k *kb.KB, ops []kb.BatchWriteOp, err er
 	if strings.Contains(msg, kb.RollbackFailedMarker) {
 		msg += "; " + recoveryHint
 	}
-	return msg
+	return flatParentRefusal(ctx, k, err, msg)
 }
 
 // batchOpLabel is the "operation N of M (<id>)" a kb-level refusal names, N

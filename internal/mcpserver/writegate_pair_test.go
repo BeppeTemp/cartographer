@@ -89,7 +89,7 @@ func TestWriteGate_UnrelatedSameNameCreateIsJudgedAsNew(t *testing.T) {
 	}
 	// The same page moved keeps the finding it had.
 	swap("Old")
-	if res := judgeWrite(k, "concept_batch", nil); res != nil {
+	if res := judgeWrite(k, "concept_batch", nil, nil); res != nil {
 		t.Fatalf("a moved page was refused: %+v", res.Content)
 	}
 	if _, err := k.CommitOpAs("test: moved", "", ""); err != nil {
@@ -108,7 +108,7 @@ func TestWriteGate_UnrelatedSameNameCreateIsJudgedAsNew(t *testing.T) {
 		t.Fatal(err)
 	}
 	swap("Unrelated")
-	res := judgeWrite(k, "concept_batch", nil)
+	res := judgeWrite(k, "concept_batch", nil, nil)
 	if res == nil || !strings.Contains(res.Content[0].Text, "broken_link") {
 		t.Fatalf("an unrelated same-name page was forgiven: %+v", res)
 	}
