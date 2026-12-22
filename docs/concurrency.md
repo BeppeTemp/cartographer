@@ -382,7 +382,9 @@ While the registry is not empty, `gitWrap` refuses every write after the sync st
 Unmerged paths in the clone (what `gitx.ErrUnmergedLeft` reports: an autostash re-apply that could not be undone) are no registered conflict, and a sync that failed to fetch never looks for them, so `gitWrap` also refuses a write while `gitx.UnmergedFiles` is non-empty, naming the paths (those the caller can see) and that the operator resolves them in the clone; `SyncOut` ends its retry loop at once on `ErrUnmergedLeft`, like on a conflict, and refuses before any push when the clone holds unmerged paths (the push worker would otherwise meet the same failure at every write).
 
 Reads and `git_conflict_resolve` stay available. `conflicts_list` exposes the
-registry and `sync_check` reports `open_conflicts`.
+registry and `sync_check` reports `open_conflicts`. `concept_read` with `rev` set to
+a conflict's `local_sha` or `remote_sha` reads that side of a page, for a caller who
+sees the whole KB; an artifact's remote side has no MCP read.
 
 The async push worker's conflict handler (`OnPushConflict`: it writes `conflicts.json` and the `status: degraded` markers) runs inside the same KB lock as the push that hit the conflict, like the inline push and the read refresh; run after the lock was released, it raced a concurrent write's patch, was swept into that write's commit or erased by its discard.
 

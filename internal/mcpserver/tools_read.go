@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -532,15 +533,47 @@ func conceptGitPath(k *kb.KB, id string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
-// readConceptAtRev returns the concept as of commit rev: the newest entry of
-// the file's history that is rev or one of its ancestors, unless that entry is
-// a deletion. On failure it returns nil and the error message.
+// readConceptAtRev returns the concept as of commit rev, which must be in
+// HEAD's history or a side of an open conflict. A caller of the whole KB gets
+// what the commit holds under id; when it holds nothing there, and for a
+// partial caller, the history names the page: the newest entry that is rev or
+// one of its ancestors, unless that entry is a deletion. On failure it returns
+// nil and the error message.
 func readConceptAtRev(k *kb.KB, guard *historyGuard, id, rev string) (*kb.ConceptData, string) {
 	notFound := fmt.Sprintf("concept_read %q: not found at rev %s", id, rev)
 	// A partial reader learns nothing of a commit outside its view: the
 	// same answer as for a sha that does not exist (#2591).
 	if !guard.commitReadable(rev) {
 		return nil, notFound
+	}
+	// The sides of a conflict are for the whole KB only, as conflicts_list is.
+	side := ""
+	if guard == nil {
+		var err error
+		if side, err = conflictSideSHA(k, rev); err != nil {
+			return nil, fmt.Sprintf("concept_read %q: %v", id, relPathErr(err, k.Root))
+		}
+	}
+	// The walk below would answer a rev that HEAD does not contain (the remote
+	// side of a conflict) with the common base (#2909).
+	if side == "" {
+		if onHead, err := gitx.IsAncestor(k.Root, rev, "HEAD"); err != nil || !onHead {
+			return nil, notFound
+		}
+	}
+	// The commit's own tree first: the history of a path drops the side a
+	// merge discarded, so after a resolution it too would answer with the base.
+	if guard == nil {
+		data, err := readConceptInCommit(k, id, cmp.Or(side, rev))
+		if err != nil {
+			return nil, fmt.Sprintf("concept_read %q: cannot read rev %s: %v", id, rev, relPathErr(err, k.Root))
+		}
+		if data != nil {
+			return data, ""
+		}
+		if side != "" {
+			return nil, notFound
+		}
 	}
 	path, err := conceptGitPath(k, id)
 	if err != nil {
@@ -575,14 +608,79 @@ func readConceptAtRev(k *kb.KB, guard *historyGuard, id, rev string) (*kb.Concep
 		if r.Status == "D" {
 			return nil, notFound
 		}
-		content, err := gitx.ShowFile(k.Root, r.SHA, r.Path)
+		// The walk gives the page's name then, and the log may pick an entry
+		// that is not what rev holds. The whole-KB caller takes the content
+		// from rev itself; a partial one, whose guard judged the entry and
+		// not rev, gets the entry only when rev holds the same file.
+		at := r.SHA
+		if guard == nil {
+			at = rev
+		} else if !sameFile(k.Root, rev, r.SHA, r.Path) {
+			return nil, notFound
+		}
+		content, err := gitx.ShowFile(k.Root, at, r.Path)
 		if err != nil {
 			return nil, notFound
 		}
-		fm, body, _ := okf.SplitFrontmatter(content)
-		return &kb.ConceptData{Content: content, FrontmatterRaw: fm, Body: body, ContentHash: okf.ContentHash(content)}, ""
+		return conceptDataOf(content), ""
 	}
 	return nil, notFound
+}
+
+// sameFile reports whether commits a and b both hold path, with one blob. An
+// error reads as false.
+func sameFile(root, a, b, path string) bool {
+	inA, errA := gitx.TreeBlobsUnder(root, a, []string{path})
+	inB, errB := gitx.TreeBlobsUnder(root, b, []string{path})
+	return errA == nil && errB == nil && len(inA) == 1 && len(inB) == 1 && inA[0].ID == inB[0].ID
+}
+
+func conceptDataOf(content string) *kb.ConceptData {
+	fm, body, _ := okf.SplitFrontmatter(content)
+	return &kb.ConceptData{Content: content, FrontmatterRaw: fm, Body: body, ContentHash: okf.ContentHash(content)}
+}
+
+// conflictSideSHA is the full sha of the local or remote side of an open
+// conflict that rev names, "" when it names none.
+func conflictSideSHA(k *kb.KB, rev string) (string, error) {
+	conflicts, err := k.ListConflicts()
+	if err != nil {
+		return "", err
+	}
+	rev = strings.ToLower(rev)
+	for _, c := range conflicts {
+		for _, sha := range []string{c.LocalSHA, c.RemoteSHA} {
+			if strings.HasPrefix(sha, rev) {
+				return sha, nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// readConceptInCommit reads the page in the tree of commit sha, in either of
+// its two forms: the commit may hold the one the working tree does not. nil
+// and no error when the commit has neither.
+func readConceptInCommit(k *kb.KB, id, sha string) (*kb.ConceptData, error) {
+	loc, err := k.LocateConcept(okf.ConceptID(id))
+	if err != nil {
+		return nil, err
+	}
+	dir, err := filepath.Rel(k.Root, loc.Dir)
+	if err != nil {
+		return nil, err
+	}
+	dir = filepath.ToSlash(dir)
+	for _, path := range []string{dir + ".md", dir + "/index.md"} {
+		content, ok, err := gitx.ShowFileIfExists(k.Root, sha, path)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			return conceptDataOf(content), nil
+		}
+	}
+	return nil, nil
 }
 
 // --- concept_history ---
