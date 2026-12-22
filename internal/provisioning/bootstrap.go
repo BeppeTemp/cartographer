@@ -104,6 +104,11 @@ func bootstrapHookFor(provider configurator.Provider) syntheticHook {
 
 func ensureSyntheticHook(baseDir string, provider configurator.Provider, lock Lock, h syntheticHook, dryRun bool) (Lock, error) {
 	destRel := contract.DestDir("hook", h.name, provider)
+	if !dryRun && provider == configurator.ProviderClaudeCode {
+		if err := adoptCreatedSettings(baseDir, lock.Managed); err != nil {
+			return Lock{}, err
+		}
+	}
 
 	var relPaths []string
 	if dryRun {
@@ -293,22 +298,34 @@ func claudeHookRegistrar(settingsRel string) func(baseDir, name, fullDestDir str
 }
 
 // claudeMovingRegistrar is the registrar of a derived Claude Code projection
-// (#1198): it strips the hook from the other settings files it may edit
-// (strip[1:], an untracked settings.json), then registers it in strip[0]. A
-// hook a tracked settings.json still registers is left there, with a warning,
-// and not registered twice.
+// (#1198): it registers the hook in strip[0], then strips it from the other
+// settings files it may edit (strip[1:], an untracked settings.json), in that
+// order, so a refused write or a process that dies between them leaves the hook
+// registered (#2919). A hook a tracked settings.json still registers is left
+// there, with a warning, and not registered twice.
 func claudeMovingRegistrar(strip []string) func(baseDir, name, fullDestDir string, scope contract.Scope) (string, string, bool, error) {
 	register := claudeHookRegistrar(strip[0])
 	return func(baseDir, name, fullDestDir string, scope contract.Scope) (string, string, bool, error) {
 		if len(strip) == 1 && claudeHookRegisteredIn(baseDir, claudeSettingsFiles[0], name) {
 			return "", fmt.Sprintf("hook %q: still registered in the tracked %s by an earlier version, so not registered in %s; remove that entry (`cartographer doctor`)", name, claudeSettingsFiles[0], strip[0]), true, nil
 		}
-		if len(strip) > 1 {
-			if err := removeHookEntries(baseDir, name, strip[1:]...); err != nil {
-				return "", "", false, err
+		// A file that will refuse the strip refuses the move as a whole, or
+		// the hook would fire from both.
+		for _, rel := range strip[1:] {
+			if claudeHookRegisteredIn(baseDir, rel, name) {
+				if err := safewrite.CheckPath(baseDir, filepath.Join(baseDir, filepath.FromSlash(rel))); err != nil {
+					return "", "", false, err
+				}
 			}
 		}
-		return register(baseDir, name, fullDestDir, scope)
+		rel, warning, registered, err := register(baseDir, name, fullDestDir, scope)
+		if err != nil || !registered || len(strip) == 1 {
+			return rel, warning, registered, err
+		}
+		if err := removeHookEntries(baseDir, name, strip[1:]...); err != nil {
+			return "", "", false, err
+		}
+		return rel, warning, registered, nil
 	}
 }
 

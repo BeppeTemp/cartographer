@@ -253,17 +253,14 @@ func HookRegistrationsScoped(baseDir string, provider configurator.Provider, sco
 		// One flat JSON array per event: there is no "outside", so a second
 		// entry is a duplicate, not a stray — also one in settings.local.json
 		// beside settings.json (#1198): Claude Code runs both.
-		for _, settings := range files {
-			managed += countClaudeHookEntries(settings, hookOwnershipMarker(hookName))
-		}
-		return managed, 0, nil
+		return countRegistrations(files, hookOwnershipMarker(hookName), baseDir), 0, nil
 	case configurator.ProviderCodex:
 		settings, err := loadJSONObject(codexHooksPath(baseDir))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return 0, 0, fmt.Errorf("parse %s: %w", HookRegistrationFile(provider), err)
 		}
 		if err == nil {
-			managed = countClaudeHookEntries(settings, codexHookOwnershipMarker(hookName))
+			managed = countRegistrations([]map[string]interface{}{settings}, codexHookOwnershipMarker(hookName), baseDir)
 		}
 		// A registration still in config.toml is a stray (D230): the block a
 		// pre-D230 client wrote, or a marker-less copy Codex's rewrite left
@@ -288,7 +285,7 @@ func HookRegistrationsScoped(baseDir string, provider configurator.Provider, sco
 			if len(key) < 2 || key[0] != "hooks" || key[1] == "state" {
 				return false
 			}
-			return codexTableOwnedBy(body, marker)
+			return codexTableOwnedBy(body, marker, baseDir)
 		})
 		if err != nil {
 			return managed, stray, err
@@ -304,6 +301,22 @@ func HookRegistrationsScoped(baseDir string, provider configurator.Provider, sco
 		return managed, 0, nil
 	}
 	return 0, 0, nil
+}
+
+// countRegistrations counts the entries of this projection's hook across files,
+// so a user's own hook of the same name in another directory is no duplicate.
+// With none of its own, a loose match still says the hook is registered (a
+// spelling of the base dir the ownership rule does not read).
+func countRegistrations(files []map[string]interface{}, marker, baseDir string) int {
+	own, loose := 0, 0
+	for _, settings := range files {
+		own += countOwnedIn(settings, marker, baseDir)
+		loose += countClaudeHookEntries(settings, marker)
+	}
+	if own == 0 {
+		return min(loose, 1)
+	}
+	return own
 }
 
 // countClaudeHookEntries counts the entries in settings["hooks"] whose command

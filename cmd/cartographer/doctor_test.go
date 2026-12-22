@@ -1493,3 +1493,25 @@ func TestRunDoctor_CorruptedPerNameMCPMarkerBlock(t *testing.T) {
 		t.Errorf("doubled block finding = %+v", f[1])
 	}
 }
+
+// #2919: duplicates in a project's settings are reported like those of the home.
+func TestCheckHookRegistrations_WorkspaceDuplicates(t *testing.T) {
+	home, ws := t.TempDir(), t.TempDir()
+	command := filepath.ToSlash(filepath.Join(ws, ".claude", "hooks", "guard", "run.sh"))
+	entry := `{"hooks":[{"type":"command","command":"` + command + `"}]}`
+	if err := os.MkdirAll(filepath.Join(ws, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(ws, ".claude", "settings.json")
+	if err := os.WriteFile(path, []byte(`{"hooks":{"PreToolUse":[`+entry+`,`+entry+`]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var lf provisioning.LockFile
+	lf.SetProjection(provisioning.Projection{Provider: "claude", Workspace: ws}, provisioning.Lock{
+		Managed: []provisioning.ManagedFile{{Kind: "hook", Name: "guard", Path: ".claude/hooks/guard/hook.json"}},
+	})
+	got := checkHookRegistrations(home, []string{"claude"}, lf)
+	if len(got) != 1 || got[0].Path != path || !strings.Contains(got[0].Message, "registered 2 times") {
+		t.Errorf("findings = %+v", got)
+	}
+}

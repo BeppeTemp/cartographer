@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -39,6 +40,12 @@ import (
 // (#1198), which never edits a tracked file. Either is rewritten keeping its
 // key order and final newline.
 func registerHookSettings(baseDir, settingsRel, hookName, fullDestDir string) (string, bool, error) {
+	return registerHookSettingsOwned(baseDir, settingsRel, hookName, fullDestDir, false)
+}
+
+// registerHookSettingsOwned is registerHookSettings; strict replaces only the
+// entries hookStrictOwner takes for ours (repairHookRegistrations).
+func registerHookSettingsOwned(baseDir, settingsRel, hookName, fullDestDir string, strict bool) (string, bool, error) {
 	spec, err := loadHookSpec(fullDestDir)
 	if err != nil {
 		return hookSpecWarning(hookName, configurator.ProviderClaudeCode, err), false, nil
@@ -48,16 +55,7 @@ func registerHookSettings(baseDir, settingsRel, hookName, fullDestDir string) (s
 		return warning, false, nil
 	}
 
-	// Claude Code on Windows runs hooks through Git Bash (D267).
-	command := posixShellHookCommand(resolveHookCommand(spec.Command, fullDestDir), hookHostWindows)
-	// The D57 ownership criterion is the marker's presence in the command. A
-	// command that doesn't reference the hook's dir (e.g. a "jq ..." one-liner,
-	// resolved via PATH) would never contain it: without the marker the entry
-	// would be neither idempotent nor prunable. Append it as an inert trailing
-	// shell comment.
-	if marker := hookOwnershipMarker(hookName); !commandOwnedBy(command, marker) {
-		command += " # cartographer-hook: " + marker
-	}
+	command := expectedHookCommand(configurator.ProviderClaudeCode, hookName, spec, fullDestDir)
 
 	settingsPath := claudeSettingsPath(baseDir)
 	if settingsRel != "" {
@@ -82,7 +80,12 @@ func registerHookSettings(baseDir, settingsRel, hookName, fullDestDir string) (s
 			return "", false, err
 		}
 	}
-	upsertHookEntry(settings, hookOwnershipMarker(hookName), baseDir, spec.Event, spec.Matcher, command)
+	marker := hookOwnershipMarker(hookName)
+	owns := func(c string) bool { return commandOwnedIn(c, marker, baseDir) }
+	if strict {
+		owns = hookStrictOwner(baseDir, marker, command)
+	}
+	upsertHookEntryOwned(settings, owns, spec.Event, spec.Matcher, command)
 	err = saveOrderedJSONObject(baseDir, settingsPath, settings, layout)
 	if err == nil && relErr == nil {
 		err = configurator.NoteOwner(baseDir, rel, hookName, createdFile)
@@ -98,6 +101,12 @@ func registerHookSettings(baseDir, settingsRel, hookName, fullDestDir string) (s
 // the raw bytes, before any parse): safe whether or not registration ever
 // succeeded for this hook.
 func removeHookEntries(baseDir, hookName string, rels ...string) error {
+	marker := hookOwnershipMarker(hookName)
+	return removeHookEntriesOwned(baseDir, hookName, func(c string) bool { return commandOwnedIn(c, marker, baseDir) }, rels...)
+}
+
+// removeHookEntriesOwned is removeHookEntries with the ownership rule to apply.
+func removeHookEntriesOwned(baseDir, hookName string, owns func(string) bool, rels ...string) error {
 	if len(rels) == 0 {
 		// settings.json always; settings.local.json only when git does not
 		// track it, the only one Cartographer ever writes (D1198).
@@ -134,7 +143,7 @@ func removeHookEntries(baseDir, hookName string, rels ...string) error {
 		if err != nil {
 			return err
 		}
-		if !stripHookEntriesIn(settings, hookOwnershipMarker(hookName), baseDir) {
+		if !stripHookEntriesFunc(settings, owns) {
 			if err := configurator.DropOwner(baseDir, rel, hookName); err != nil {
 				return err
 			}
@@ -160,6 +169,132 @@ func removeHookEntries(baseDir, hookName string, rels ...string) error {
 		}
 	}
 	return nil
+}
+
+// adoptCreatedSettings puts a Claude Code settings file back in the created
+// ledger when an earlier version lost it there (#2919): under a home with a
+// blank or a quote it did not recognise its own entries, so it dropped the file
+// as somebody else's and `disconnect` would leave `{}`. All of these must hold,
+// or the file stays the user's: Cartographer created the directory it is in, it
+// holds nothing but entries of hooks managed (the lockfile) records, and one of
+// them is there twice (the trace of that version). It runs before anything
+// removes the duplicates.
+func adoptCreatedSettings(baseDir string, managed []ManagedFile) error {
+	names := map[string]bool{}
+	for _, mf := range managed {
+		if mf.Kind == "hook" && strings.HasPrefix(filepath.ToSlash(mf.Path), claudeHooksPrefix) {
+			names[mf.Name] = true
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	for _, rel := range claudeSettingsFiles {
+		if configurator.WasCreated(baseDir, rel) || !configurator.WasDirCreated(baseDir, path.Dir(rel)) {
+			continue
+		}
+		settings, err := loadJSONObject(filepath.Join(baseDir, filepath.FromSlash(rel)))
+		if err != nil {
+			continue
+		}
+		if _, ok := settings["hooks"]; !ok || len(settings) != 1 {
+			continue
+		}
+		commands := ownedHookCommands(settings, "")
+		seen := map[string]int{}
+		ours, duplicated := 0, false
+		for name := range names {
+			owns := hookStrictOwner(baseDir, hookOwnershipMarker(name), "")
+			for _, command := range commands {
+				if owns(command) {
+					ours++
+					seen[name]++
+					duplicated = duplicated || seen[name] > 1
+				}
+			}
+		}
+		if !duplicated || ours != len(commands) {
+			continue
+		}
+		for name := range seen {
+			if err := configurator.NoteOwner(baseDir, rel, name, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// hookStrictOwner is the ownership rule of a pass that rewrites a registration
+// nothing else changed: a command is the hook's only when it is exactly expected
+// (when known), when it ends in Cartographer's own comment, or when the program
+// it runs is a file of the hook's directory in this projection. A wrapper, a
+// `cd` elsewhere or a variable we cannot expand makes it the user's.
+func hookStrictOwner(baseDir, marker, expected string) func(command string) bool {
+	base := strings.TrimRight(filepath.ToSlash(baseDir), "/")
+	return func(command string) bool {
+		if expected != "" && command == expected {
+			return true
+		}
+		if strings.HasSuffix(command, "# cartographer-hook: "+marker) {
+			return true
+		}
+		// v0.1-v0.12 wrote the path unquoted, also under a home with a blank.
+		slash, literal := command, base+"/"+marker
+		if hookHostWindows {
+			slash = strings.ReplaceAll(command, `\`, "/")
+			if len(slash) >= len(literal) && strings.EqualFold(slash[:len(literal)], literal) {
+				return true
+			}
+		}
+		if strings.HasPrefix(slash, literal) {
+			return true
+		}
+		bin, _, _ := contract.SplitHookCommand(strings.TrimSpace(command))
+		bin = contract.UnquoteHookToken(bin)
+		if hookHostWindows {
+			bin = strings.ReplaceAll(bin, `\`, "/")
+		}
+		prefix, _, ok := strings.Cut(bin, "/"+marker)
+		if !ok {
+			return false
+		}
+		dir := expandHomePrefix(prefix)
+		return dir == base || hookHostWindows && strings.EqualFold(dir, base)
+	}
+}
+
+// expectedHookCommand is the command the claude or codex registrar writes for
+// spec, the hook materialized in hookDir.
+func expectedHookCommand(provider configurator.Provider, hookName string, spec contract.HookSpec, hookDir string) string {
+	command := resolveHookCommand(spec.Command, hookDir)
+	marker := codexHookOwnershipMarker(hookName)
+	if provider == configurator.ProviderClaudeCode {
+		// Claude Code on Windows runs hooks through Git Bash (D267).
+		command = posixShellHookCommand(command, hookHostWindows)
+		marker = hookOwnershipMarker(hookName)
+	}
+	// The D57 ownership criterion is the marker's presence in the command. A
+	// command that doesn't reference the hook's dir (e.g. a "jq ..." one-liner,
+	// resolved via PATH) would never contain it: without the marker the entry
+	// would be neither idempotent nor prunable. Append it as an inert trailing
+	// shell comment.
+	if !commandOwnedBy(command, marker) {
+		command += " # cartographer-hook: " + marker
+	}
+	return command
+}
+
+// countOwnedIn counts the entries in settings["hooks"] that belong to the hook
+// marker names in the projection at baseDir: the ones a register replaces.
+func countOwnedIn(settings map[string]interface{}, marker, baseDir string) int {
+	n := 0
+	for _, command := range ownedHookCommands(settings, "") {
+		if commandOwnedIn(command, marker, baseDir) {
+			n++
+		}
+	}
+	return n
 }
 
 // ClaudeLocalSettings is the settings file Claude Code reads beside
@@ -221,7 +356,7 @@ func claudeHookToMove(baseDir, destRel, hookName string, strip []string) bool {
 // holding one: nothing is then written beside it.
 func claudeHookRegisteredIn(baseDir, rel, hookName string) bool {
 	settings, err := loadJSONObject(filepath.Join(baseDir, filepath.FromSlash(rel)))
-	return err != nil || countClaudeHookEntries(settings, hookOwnershipMarker(hookName)) > 0
+	return err != nil || countOwnedIn(settings, hookOwnershipMarker(hookName), baseDir) > 0
 }
 
 // ClaudeSettingsHookEntries counts the hook entries Cartographer wrote in
@@ -236,7 +371,7 @@ func ClaudeSettingsHookEntries(baseDir string, hookNames []string) (int, error) 
 	for _, command := range ownedHookCommands(settings, "") {
 		owned := strings.Contains(command, "# cartographer-hook:")
 		for _, name := range hookNames {
-			owned = owned || commandOwnedBy(command, hookOwnershipMarker(name))
+			owned = owned || commandOwnedIn(command, hookOwnershipMarker(name), baseDir)
 		}
 		if owned {
 			n++
@@ -324,13 +459,15 @@ func quoteHookBin(bin string, windows bool) string {
 	return bin
 }
 
+const claudeHooksPrefix = ".claude/hooks/"
+
 // hookOwnershipMarker is the substring that marks a settings.json hook entry's
 // command as owned by hookName: any command containing this path fragment was
 // written by Cartographer for this hook (D57) and can be safely replaced/removed on
 // re-apply/prune without touching hooks the user (or a differently-named
 // Cartographer-managed hook) added by hand.
 func hookOwnershipMarker(hookName string) string {
-	return ".claude/hooks/" + hookName + "/"
+	return claudeHooksPrefix + hookName + "/"
 }
 
 // commandOwnedBy reports whether a settings.json command belongs to the hook
@@ -420,7 +557,12 @@ func expandHomePrefix(prefix string) string {
 // entry. Shared by Claude Code's settings.json and Codex's hooks.json, which use
 // the same shape; each passes its own provider's ownership marker.
 func upsertHookEntry(settings map[string]interface{}, marker, baseDir, event, matcher, command string) {
-	stripHookEntriesIn(settings, marker, baseDir)
+	upsertHookEntryOwned(settings, func(c string) bool { return commandOwnedIn(c, marker, baseDir) }, event, matcher, command)
+}
+
+// upsertHookEntryOwned is upsertHookEntry with the ownership rule to apply.
+func upsertHookEntryOwned(settings map[string]interface{}, owns func(string) bool, event, matcher, command string) {
+	stripHookEntriesFunc(settings, owns)
 
 	hooksMap, _ := settings["hooks"].(map[string]interface{})
 	if hooksMap == nil {
@@ -456,6 +598,11 @@ func stripHookEntries(settings map[string]interface{}, marker string) bool {
 // stripHookEntriesIn is stripHookEntries limited to the entries commandOwnedIn
 // says belong to the projection at baseDir ("" for every one).
 func stripHookEntriesIn(settings map[string]interface{}, marker, baseDir string) bool {
+	return stripHookEntriesFunc(settings, func(c string) bool { return commandOwnedIn(c, marker, baseDir) })
+}
+
+// stripHookEntriesFunc removes every entry whose command owns takes.
+func stripHookEntriesFunc(settings map[string]interface{}, owns func(string) bool) bool {
 	hooksMap, ok := settings["hooks"].(map[string]interface{})
 	if !ok {
 		return false
@@ -489,7 +636,7 @@ func stripHookEntriesIn(settings map[string]interface{}, marker, baseDir string)
 					continue
 				}
 				cmd, _ := entry["command"].(string)
-				if commandOwnedIn(cmd, marker, baseDir) {
+				if owns(cmd) {
 					changed = true
 					continue
 				}
@@ -595,13 +742,13 @@ func codexHookOwnershipMarker(hookName string) string {
 // deliberately left alone: they are Codex's own bookkeeping (per-hook trusted
 // hashes), not a registration — a stale one is inert, since Codex gates it on
 // a hash we do not compute (D99).
-func codexHookTableOwner(hookName, command string) func(key []string, body string) bool {
+func codexHookTableOwner(baseDir, hookName, command string) func(key []string, body string) bool {
 	marker := codexHookOwnershipMarker(hookName)
 	return func(key []string, body string) bool {
 		if len(key) < 2 || key[0] != "hooks" || key[1] == "state" {
 			return false
 		}
-		if codexTableOwnedBy(body, marker) {
+		if codexTableOwnedBy(body, marker, baseDir) {
 			return true
 		}
 		got, ok := configurator.CodexTableStringValue(body, "command")
@@ -610,16 +757,17 @@ func codexHookTableOwner(hookName, command string) func(key []string, body strin
 }
 
 // codexTableOwnedBy reports whether a [[hooks.*]] table's command carries
-// marker. The command is decoded first: on Windows it is a backslash path,
-// which TOML stores with every separator escaped, so the raw table text never
-// contains the slash-form marker and a Windows registration would never be
-// recognized as ours. The raw substring check is kept for a table whose command
-// does not decode.
-func codexTableOwnedBy(body, marker string) bool {
-	if cmd, ok := configurator.CodexTableStringValue(body, "command"); ok && commandOwnedBy(cmd, marker) {
-		return true
+// marker in the projection at baseDir (commandOwnedIn): a user's table running a
+// hook of the same name in another directory is theirs. The command is decoded
+// first: on Windows it is a backslash path, which TOML stores with every
+// separator escaped, so the raw table text never contains the slash-form marker
+// and a Windows registration would never be recognized as ours. The raw text is
+// judged only for a table whose command does not decode.
+func codexTableOwnedBy(body, marker, baseDir string) bool {
+	if cmd, ok := configurator.CodexTableStringValue(body, "command"); ok {
+		return commandOwnedIn(cmd, marker, baseDir)
 	}
-	return strings.Contains(body, marker)
+	return commandOwnedIn(body, marker, baseDir)
 }
 
 // codexHooksPath returns the path to Codex's hooks.json under baseDir — the
@@ -640,6 +788,12 @@ func codexHooksPath(baseDir string) string {
 // hook would fire twice. Returns a warning describing that migration, if any.
 // Best-effort on a missing/malformed hook.json (via readHookSpec).
 func registerCodexHook(baseDir, hookName, fullDestDir string) (string, bool, error) {
+	return registerCodexHookOwned(baseDir, hookName, fullDestDir, false)
+}
+
+// registerCodexHookOwned is registerCodexHook; strict replaces only the entries
+// hookStrictOwner takes for ours (repairHookRegistrations).
+func registerCodexHookOwned(baseDir, hookName, fullDestDir string, strict bool) (string, bool, error) {
 	spec, specErr := loadHookSpec(fullDestDir)
 	if specErr != nil {
 		return hookSpecWarning(hookName, configurator.ProviderCodex, specErr), false, nil
@@ -649,14 +803,9 @@ func registerCodexHook(baseDir, hookName, fullDestDir string) (string, bool, err
 		return eventWarning, false, nil
 	}
 	resolved := resolveHookCommand(spec.Command, fullDestDir)
-	// Same reason as registerHookSettings: an inline command that does not
-	// reference the hook's directory would carry no ownership marker, so the
-	// entry would be neither idempotent nor prunable.
+	// Same reason as registerHookSettings for the trailing marker comment.
 	marker := codexHookOwnershipMarker(hookName)
-	command := resolved
-	if !commandOwnedBy(command, marker) {
-		command += " # cartographer-hook: " + marker
-	}
+	command := expectedHookCommand(configurator.ProviderCodex, hookName, spec, fullDestDir)
 
 	// The D58 registration carried the command without the trailing marker.
 	migrated, err := removeLegacyCodexHookTOML(baseDir, hookName, resolved)
@@ -669,7 +818,11 @@ func registerCodexHook(baseDir, hookName, fullDestDir string) (string, bool, err
 	if err != nil {
 		return "", false, err
 	}
-	upsertHookEntry(settings, marker, baseDir, codexHookEvent(spec.Event), spec.Matcher, command)
+	owns := func(c string) bool { return commandOwnedIn(c, marker, baseDir) }
+	if strict {
+		owns = hookStrictOwner(baseDir, marker, command)
+	}
+	upsertHookEntryOwned(settings, owns, codexHookEvent(spec.Event), spec.Matcher, command)
 	if err := saveOrderedJSONObject(baseDir, path, settings, layout); err != nil {
 		return "", false, err
 	}
@@ -753,7 +906,7 @@ func removeLegacyCodexHookTOML(baseDir, hookName, command string) (int, error) {
 	if err := blocktext.CheckFile(path, begin, end); err != nil {
 		return 0, fmt.Errorf("provisioning: migrate %s: %w", path, err)
 	}
-	adopted, err := configurator.AdoptCodexOrphanTablesUnder(baseDir, path, codexHookTableOwner(hookName, command))
+	adopted, err := configurator.AdoptCodexOrphanTablesUnder(baseDir, path, codexHookTableOwner(baseDir, hookName, command))
 	if err != nil {
 		return 0, fmt.Errorf("provisioning: migrate %s: %w", path, err)
 	}

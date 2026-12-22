@@ -182,3 +182,69 @@ func TestRemoveHookEntries_RetryDropsTheLedgerOfAGoneFile(t *testing.T) {
 		t.Errorf("ledger left behind: %v", err)
 	}
 }
+
+// #2919: an earlier version forgot it had created a settings file under a home
+// with a space, and appended a copy of its hooks per sync. The removal still
+// deletes such a file, and no file of the user's.
+func TestRemoveHookEntries_AdoptsAFileAnEarlierVersionForgot(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ourDir, userKey, duplicate, unrecorded, wantFile bool
+	}{
+		"created by us":           {ourDir: true, duplicate: true},
+		"directory not ours":      {duplicate: true, wantFile: true},
+		"the user added a key":    {ourDir: true, duplicate: true, userKey: true, wantFile: true},
+		"no trace of the version": {ourDir: true, wantFile: true},
+		"hooks of the user's own": {ourDir: true, duplicate: true, unrecorded: true, wantFile: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := filepath.Join(t.TempDir(), "First Last")
+			settings := filepath.Join(base, ".claude", "settings.json")
+			if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.ourDir {
+				if err := configurator.NoteCreatedDirs(base, []string{".claude"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var groups []any
+			names := []string{"notify", "other"}
+			if tc.duplicate {
+				names = append(names, "other")
+			}
+			for _, n := range names {
+				command := quoteHookBin(filepath.ToSlash(filepath.Join(base, ".claude", "hooks", n, "run.sh")), hookHostWindows)
+				groups = append(groups, map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command}}})
+			}
+			doc := map[string]any{"hooks": map[string]any{"PostToolUse": groups}}
+			if tc.userKey {
+				doc["model"] = "opus"
+			}
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(settings, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var managed []ManagedFile
+			for _, n := range []string{"notify", "other"} {
+				if !tc.unrecorded {
+					managed = append(managed, ManagedFile{Kind: "hook", Name: n, Path: ".claude/hooks/" + n + "/hook.json"})
+				}
+			}
+			if err := adoptCreatedSettings(base, managed); err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range []string{"notify", "other"} {
+				if err := removeHookEntries(base, n, ".claude/settings.json"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = os.Stat(settings)
+			if (err == nil) != tc.wantFile {
+				t.Errorf("settings.json exists=%v, want %v", err == nil, tc.wantFile)
+			}
+		})
+	}
+}
