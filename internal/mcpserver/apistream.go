@@ -17,7 +17,8 @@ import (
 
 // The per-KB event stream, GET /api/v1/kbs/{kb}/events (server-sent events).
 //
-// Protocol. `id` is a commit sha and the cursor: a client that reconnects with
+// Protocol. `id` is the cursor (a commit sha, or a blind cursor when the
+// connection may be shown none: see blindCursor): a client that reconnects with
 // Last-Event-ID (or ?cursor=) is sent what came after it. Events: hello (no
 // cursor given), changes (the changes_since payload of cursor..head, filtered
 // with this connection's principal), reset (the cursor is unknown or the gap
@@ -386,12 +387,21 @@ func (c *apiStream) run(wake <-chan struct{}) {
 			head = "" // an unborn KB: the first commit is announced as a reset
 		}
 		shown := c.shown(head)
-		if c.sse.frame(shown, "hello", apiStreamHello{Head: shown, KB: c.name}) != nil {
+		id := shown
+		if id == "" {
+			id = blindCursor(head) // never none: the client must be able to resume
+		}
+		if c.sse.frame(id, "hello", apiStreamHello{Head: shown, KB: c.name}) != nil {
 			return
 		}
-		c.lastSent, c.cursor = shown, head
+		c.lastSent, c.cursor = id, head
 	} else {
 		c.lastSent = c.cursor
+		// A blind cursor names the head it was made at, to the server only. One
+		// that names none is unknown to step, hence a reset.
+		if head, ok := resolveBlindCursor(c.k.Root, c.cursor); ok {
+			c.cursor = head
+		}
 		if !c.step() {
 			return
 		}
@@ -503,6 +513,9 @@ func (c *apiStream) reset(reason string) bool {
 	}
 	c.cursor = head
 	shown := c.shown(head)
+	if shown == "" {
+		shown = blindCursor(head) // head too: a reader continues from it
+	}
 	c.lastSent = shown
 	return c.sse.frame(shown, "reset", apiStreamReset{Head: shown, Reason: reason}) == nil
 }

@@ -23,4 +23,6 @@ the stream already does. One line per event is what an agent's monitor (Claude C
 
 **Consequences.** The server needs `api.enabled: true`. Back-off after a failure doubles from the server's `retry`
 (at least a second) up to a minute and starts again after a stream that delivered events; a 429 or 503 waits its
-`Retry-After`. A token that reads only part of the KB may be shown no cursor at first: the run keeps the one it had.
+`Retry-After`. A connection that can be shown no commit gets a blind cursor, an HMAC of the head under a key of the server
+process: it resumes on the same process and is a `reset` after a restart. A server that gives none makes a
+reconnection without a cursor print `reset`.
