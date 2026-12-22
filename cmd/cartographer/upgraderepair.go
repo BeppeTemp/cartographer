@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -53,6 +54,17 @@ var (
 	repairSwitchBinaryFn     = func(configPath string) error { return service.NewManager().SwitchBinary(configPath) }
 	repairStartFn            = func() error { return service.NewManager().Start() }
 )
+
+// switchFailedHint is what a failed switch of the service definition tells the
+// user to do. A rerun starts the service on macOS only: nowhere else does the
+// switch record the marker (service.Manager.SwitchBinary, #2885).
+func switchFailedHint(goos string) string {
+	hint := "the service may now be stopped because of this switch: start it with `cartographer service start`"
+	if goos == "darwin" {
+		hint += "; `cartographer upgrade-repair` can be rerun and starts it too"
+	}
+	return hint
+}
 
 // cmdUpgradeRepair implements `cartographer upgrade-repair` (D121): a
 // non-interactive, idempotent command run by installers (and available for
@@ -173,7 +185,7 @@ func cmdUpgradeRepair(args []string) int {
 		// when the load then fails the service stays stopped, and the next run starts it.
 		if err := repairSwitchBinaryFn(configPath); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
-			fmt.Fprintln(os.Stderr, "the service may now be stopped because of this switch: start it with `cartographer service start`; `cartographer upgrade-repair` can be rerun and starts it too")
+			fmt.Fprintln(os.Stderr, switchFailedHint(runtime.GOOS))
 			return exitRepairServiceFailure
 		}
 		service.ClearRepairMarker()

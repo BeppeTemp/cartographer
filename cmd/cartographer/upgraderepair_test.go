@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -1345,7 +1346,7 @@ func TestCmdUpgradeRepair_SwitchFailure_NamesStart(t *testing.T) {
 			t.Fatalf("exit = %d, want %d", code, exitRepairServiceFailure)
 		}
 	})
-	for _, want := range []string{"stopped because of this switch", "cartographer service start", "upgrade-repair"} {
+	for _, want := range []string{"stopped because of this switch", switchFailedHint(runtime.GOOS)} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr = %q, want %q", stderr, want)
 		}
@@ -1407,3 +1408,15 @@ func TestCmdUpgradeRepair_StoppedWithoutMarker_StaysStopped(t *testing.T) {
 }
 
 func fileExistsForTest(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func TestSwitchFailedHint(t *testing.T) {
+	for goos, rerun := range map[string]bool{"darwin": true, "linux": false, "windows": false} {
+		got := switchFailedHint(goos)
+		if !strings.Contains(got, "`cartographer service start`") {
+			t.Errorf("%s: no `service start` in %q", goos, got)
+		}
+		if strings.Contains(got, "upgrade-repair") != rerun {
+			t.Errorf("%s: rerun named = %v, want %v: %q", goos, !rerun, rerun, got)
+		}
+	}
+}

@@ -196,8 +196,10 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 			switch {
 			case expanding[parent]:
 				plan.newExpandedDir = "" // the batch writes the parent's index.md itself
-			case flat[parent] || (kb.parentIsFlat(plan) && !deleting[okf.ConceptID(parent)]):
+			case kb.parentIsFlat(plan) && !deleting[okf.ConceptID(parent)]:
 				return nil, fmt.Errorf("operation %d of %d (%s): %w", i+1, len(ops), op.ID, FlatParentError(op.ID))
+			case flat[parent]:
+				return nil, fmt.Errorf("operation %d of %d (%s): %w", i+1, len(ops), op.ID, newFlatParentError(op.ID))
 			}
 		}
 		plans[i] = plan

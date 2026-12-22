@@ -1817,8 +1817,17 @@ func (kb *KB) WriteBelowLeavingParent(id okf.ConceptID, fm *okf.Frontmatter, bod
 	return kb.commitWriteConceptPlan(plan)
 }
 
-// FlatParentError refuses the write of id, a page below a flat concept, and
-// names the way out.
+// newFlatParentError is FlatParentError for a parent that does not exist yet
+// and that the batch writing id creates: concept_expand cannot run first, the
+// batch expands it.
+func newFlatParentError(id okf.ConceptID) error {
+	parent := gopath.Dir(string(id))
+	return fmt.Errorf("%w: this batch writes %s as a flat page, so %s cannot be written below it (expanded_ambiguous): add {\"op\":\"expand\",\"id\":%q} to the same concept_batch, after the write of %s",
+		okf.ErrInvalidConcept, parent, id, parent, parent)
+}
+
+// FlatParentError refuses the write of id, a page below a flat concept that
+// exists, and names the way out.
 func FlatParentError(id okf.ConceptID) error {
 	parent := gopath.Dir(string(id))
 	return fmt.Errorf("%w: %s is a flat page, so %s cannot be written below it (expanded_ambiguous): expand %s first with concept_expand, then write %s and link it from %s",

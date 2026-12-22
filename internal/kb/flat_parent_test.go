@@ -55,7 +55,12 @@ func TestWriteBelowAFlatConceptIsRefused(t *testing.T) {
 		if (err == nil) != c.ok {
 			t.Errorf("%s: err = %v", name, err)
 		}
-		if err != nil && (!strings.Contains(err.Error(), "expand entities/foo first") || idx != nil) {
+		// A parent the batch creates is expanded by the batch itself.
+		way := "expand entities/foo first"
+		if !c.seed {
+			way = "after the write of entities/foo"
+		}
+		if err != nil && (!strings.Contains(err.Error(), way) || idx != nil) {
 			t.Errorf("%s: err = %v, index %v", name, err, idx)
 		}
 	}
