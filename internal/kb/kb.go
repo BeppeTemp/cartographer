@@ -1815,8 +1815,8 @@ func (kb *KB) WriteBelowLeavingParent(id okf.ConceptID, fm *okf.Frontmatter, bod
 // names the way out.
 func FlatParentError(id okf.ConceptID) error {
 	parent := gopath.Dir(string(id))
-	return fmt.Errorf("%w: %s is a flat page, so %s cannot be written below it (expanded_ambiguous): expand %s first with concept_expand, or add {\"op\":\"expand\",\"id\":%q} to the same concept_batch",
-		okf.ErrInvalidConcept, parent, id, parent, parent)
+	return fmt.Errorf("%w: %s is a flat page, so %s cannot be written below it (expanded_ambiguous): expand %s first with concept_expand, then write %s and link it from %s",
+		okf.ErrInvalidConcept, parent, id, parent, id, parent)
 }
 
 // storedTypeMissing reports whether the file at relPath has no usable type
