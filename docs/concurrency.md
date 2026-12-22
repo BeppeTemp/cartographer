@@ -376,7 +376,12 @@ An entry is used only when it names a file of the KB, with the `concept_id` and
 `kind` of that path: a clean relative path with `/` separators, outside `.git`
 and `.cartographer`. On Linux and macOS a `\` is part of a name.
 
-No message hands the agent a git command. For conflicting concept files the
+While a merge the server did not start is open in the clone (`MERGE_HEAD`),
+nothing is rebased: the sync fails and its status says so, until the merge is
+committed or aborted.
+
+No message hands the agent a git command, except the operator steps of a
+conflict no entry can express, which `git_conflict_resolve` prints. For conflicting concept files the
 server records local/remote SHAs in
 `.cartographer/conflicts.json` and marks the working copy's concept
 `status: degraded`.
@@ -426,11 +431,20 @@ pending conflicts names the page.
 body; the same `concept_id` and `strategy` with no `body` keeps what was
 recorded, `edit` included. An uncommitted change of a conflicted file other than
 the server's `degraded` marker refuses the merge before anything changes.
-Git stops a rebase at the first commit that conflicts, and a page may have
-stopped conflicting, so every sync that meets the still-open rebase also brings
+
+Git stops a rebase at the first commit that conflicts, so a sync registers every
+file a merge of the two sides would leave conflicted (`git merge-tree`, git 2.38
+or newer), each with the same sides, to be resolved in any order. A file that
+merge or the final one conflicts on and the registry lacks (an older git) is
+registered by `git_conflict_resolve`, which then merges nothing, keeps the
+recorded resolutions and says what is open. Where no entry can express it (a
+rename or a file/directory conflict) the answer takes the server's markers off
+and asks the operator to merge the remote commit in the clone; the next write
+drops the entries.
+
+A page may also have stopped conflicting, so every sync that meets the still-open rebase also brings
 the entries the rebase did not name to its remote commit. An entry whose remote
-page changed, that both sides have and that a merge of the two sides (`git
-merge-tree`, git 2.38 or newer) no longer conflicts on leaves the registry: its degraded marker is
+page changed, that both sides have and that a merge of the two sides no longer conflicts on leaves the registry: its degraded marker is
 removed, a recorded resolution is not applied and is named, and the final merge
 brings both sides. None leaves when that merge cannot be computed, or conflicts
 on a file no entry covers (a renamed page): the entry takes the new commit
@@ -441,6 +455,9 @@ more before the merge, against the newest remote commit the registry records.
 
 After every registered conflict has a resolution, one merge
 transaction materializes the selected contents, commits and attempts the push. Only the conflicted pages' degraded markers are stashed and dropped, and the merge commit holds only the resolution: any other uncommitted change in the tree (a hand edit, the residue of a failed write: `commitExternalChanges` is skipped while conflicts are open) stays where it is and `git_conflict_resolve` names it in its answer; if the merge would overwrite it, git refuses the merge and the markers are restored.
+A resolution that ends with a page gone takes its line off the curated index of
+its map in the merge commit, as `concept_delete` does, unless the page still
+exists (expanded) or that index is untracked or has an uncommitted edit; the answer's findings are computed after it.
 The `log.md` entry of the resolution is part of the merge commit and is pushed
 with it (not one git ignores and does not track): it is staged on top of the merged `log.md` without touching the file,
 so an uncommitted edit of it, tracked or not, stays out of the commit.

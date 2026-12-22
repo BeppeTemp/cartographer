@@ -220,6 +220,12 @@ func (k *KB) pullRebase(remote, branch string) error {
 		k.realignCommitters(remote, branch)
 		return nil
 	}
+	if _, merr := gitx.ResolveCommit(k.Root, "MERGE_HEAD"); merr == nil {
+		// No path: the text reaches the agent whose write is refused.
+		err := fmt.Errorf("%w: nothing syncs until the operator commits it (`git commit`) or drops it (`git merge --abort`)", ErrMergeInProgress)
+		k.setGitStatus("degraded", err, 0)
+		return err
+	}
 	err := gitx.RebaseOntoAutostash(k.Root, remote, branch, k.GitCommandEnv()...)
 	var rce *gitx.RebaseConflictError
 	if err == nil {
@@ -341,9 +347,17 @@ func (k *KB) autoResolveReserved(rce *gitx.RebaseConflictError) error {
 		}
 		contents[f] = c
 	}
+	// Recorded like FinalizeConflicts' merge: a server killed here leaves a
+	// merge the next sync knows as its own and aborts.
+	merging := &openMerge{Remote: rce.RemoteSHA}
+	if err := k.saveMerging(*merging); err != nil {
+		return err
+	}
+	defer k.clearMerging()
 	if _, err := gitx.MergeNoCommitNoFFEnv(k.Root, rce.RemoteSHA, ServerGitEnv()...); err != nil {
 		return err
 	}
+	k.saveMergeState(merging)
 	fail := func(err error) error {
 		_ = gitx.MergeAbort(k.Root)
 		return err
@@ -360,8 +374,9 @@ func (k *KB) autoResolveReserved(rce *gitx.RebaseConflictError) error {
 	if len(unmerged) > 0 {
 		return fail(fmt.Errorf("merge left unexpected conflicting file(s): %s", strings.Join(unmerged, ", ")))
 	}
+	k.saveMergeState(merging)
 	msg := "auto-resolve reserved file conflict: " + strings.Join(rce.Files, ", ")
-	if err := gitx.Commit(k.Root, msg, "", "", k.GitCommandEnv()...); err != nil && !errors.Is(err, gitx.ErrNothingToCommit) {
+	if err := gitx.CommitStaged(k.Root, msg, "", "", k.GitCommandEnv()...); err != nil && !errors.Is(err, gitx.ErrNothingToCommit) {
 		return fail(err)
 	}
 	return nil

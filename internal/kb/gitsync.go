@@ -48,6 +48,10 @@ func (e *ErrRebaseStatePresent) Error() string {
 		e.Root, e.Root, e.Root)
 }
 
+// ErrMergeInProgress refuses a rebase while a merge is open in the clone, an
+// operator's: it would drop MERGE_HEAD, and the merge's commit with it.
+var ErrMergeInProgress = errors.New("a merge is in progress in the KB clone")
+
 // ErrBranchDiverged is the sentinel for a KB whose checked-out branch is not its
 // canonical branch: the server's `kbs[].branch` override (D1093), else the
 // `branch` of the settings.yaml committed on the remote's default branch (D335,
@@ -319,7 +323,8 @@ func (k *KB) divergedError(err *BranchDivergedError, attempts int) error {
 func (k *KB) clearDivergedStatus() {
 	k.gitStatusMu.RLock()
 	diverged := k.gitStatus.State == "degraded" &&
-		(strings.HasPrefix(k.gitStatus.LastError, ErrBranchDiverged.Error()) || strings.HasPrefix(k.gitStatus.LastError, FetchFailedLocalBase))
+		(strings.HasPrefix(k.gitStatus.LastError, ErrBranchDiverged.Error()) || strings.HasPrefix(k.gitStatus.LastError, FetchFailedLocalBase) ||
+			strings.HasPrefix(k.gitStatus.LastError, ErrMergeInProgress.Error()))
 	k.gitStatusMu.RUnlock()
 	if diverged {
 		k.setGitStatus("clean", nil, 0)
@@ -749,7 +754,7 @@ func (k *KB) SyncOut() error {
 // at once: a conflict, or a clone left with unmerged paths
 // (gitx.ErrUnmergedLeft), which no retry settles and a retry could worsen.
 func syncOutRebaseFatal(err error) bool {
-	return errors.Is(err, gitx.ErrRebaseConflict) || errors.Is(err, gitx.ErrUnmergedLeft)
+	return errors.Is(err, gitx.ErrRebaseConflict) || errors.Is(err, gitx.ErrUnmergedLeft) || errors.Is(err, ErrMergeInProgress)
 }
 
 // pushLocal is one push attempt that never creates a branch on the remote

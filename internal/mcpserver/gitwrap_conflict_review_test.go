@@ -336,7 +336,7 @@ func TestConflictReview_AChangedMergeIsNotAborted(t *testing.T) {
 	r.put(t, r.k.Root, alphaFile, pageText("by the operator"))
 
 	answer := r.call(t, map[string]string{"concept_id": "notes/beta", "strategy": "edit"})
-	if !answer.IsError || !strings.Contains(answer.Content[0].Text, alphaFile) || !strings.Contains(answer.Content[0].Text, "git merge --abort") {
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, alphaFile) || !strings.Contains(answer.Content[0].Text, "git commit") || strings.Contains(answer.Content[0].Text, "--abort") {
 		t.Fatalf("answer = %+v", answer)
 	}
 	if res := writeWrappedTool(t, r.k, "test_write", nil); !res.IsError {

@@ -1566,7 +1566,15 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 					result = pendingConflictsResult(k, p.ConceptID, p.Strategy)
 					return nil
 				}
-				ids, kept, ferr := k.FinalizeConflictsKeeping()
+				var indexNotes []string
+				ids, kept, ferr := k.FinalizeConflictsKeeping(func(resolved []kb.Conflict, kept []string, write func(rel, content string) error) {
+					indexNotes = unlistDeleted(ctx, k, resolved, kept, write)
+				})
+				var uncovered *kb.ErrUncoveredConflicts
+				if errors.As(ferr, &uncovered) {
+					result = uncoveredConflictsResult(ctx, k, p.ConceptID, p.Strategy, uncovered)
+					return nil
+				}
 				if errors.Is(ferr, kb.ErrResolutionDropped) {
 					result = pendingConflictsResult(k, p.ConceptID, p.Strategy)
 					return nil
@@ -1584,6 +1592,9 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 					if _, err := os.Lstat(filepath.Join(k.Root, filepath.FromSlash(c.Path))); had && errors.Is(err, os.ErrNotExist) {
 						msg += fmt.Sprintf(" %q was deleted, as in the chosen version.", c.ConceptID)
 					}
+				}
+				for _, note := range indexNotes {
+					msg += " " + note + "."
 				}
 				if len(kept) > 0 {
 					// Paths the caller cannot see are counted, not named.
@@ -1613,6 +1624,104 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 			return result, nil
 		},
 	}
+}
+
+// unlistDeleted takes the line of each page the resolution deletes off its
+// curated index, as concept_delete does, and returns what it did. An index with an uncommitted edit of its own is left alone.
+func unlistDeleted(ctx requestContext, k *kb.KB, resolved []kb.Conflict, kept []string, write func(rel, content string) error) (notes []string) {
+	for _, c := range resolved {
+		// The page, not the entry's path: an expanded one lives elsewhere.
+		if _, err := k.ReadConcept(okf.ConceptID(c.ConceptID)); c.Kind != "" || err == nil {
+			continue
+		}
+		mapName, ok := conceptMapName(c.ConceptID)
+		if !ok {
+			continue
+		}
+		rel, err := filepath.Rel(k.Root, filepath.Join(k.DataRoot(), filepath.FromSlash(mapName), "index.md"))
+		if err != nil {
+			continue
+		}
+		rel = filepath.ToSlash(rel)
+		tracked, err := gitx.TrackedPaths(k.Root, rel)
+		if _, serr := os.Lstat(filepath.Join(k.Root, filepath.FromSlash(rel))); serr == nil && (err != nil || !tracked[rel]) {
+			notes = append(notes, fmt.Sprintf("curated index %s/index.md is not tracked by git and was not touched", mapName))
+			continue
+		}
+		if slices.Contains(kept, rel) {
+			notes = append(notes, fmt.Sprintf("curated index %s/index.md has an uncommitted edit and was not touched", mapName))
+			continue
+		}
+		if note := dropDeletedEntry(ctx, k, c.ConceptID, func(content string) error { return write(rel, content) }); note != "" {
+			notes = append(notes, note)
+		}
+	}
+	return notes
+}
+
+// uncoveredConflictsResult registers what the merge conflicted on beyond the
+// registry (a git too old to tell at sync time) and says what is still open.
+// What no entry can express is the operator's to merge.
+func uncoveredConflictsResult(ctx requestContext, k *kb.KB, conceptID, strategy string, u *kb.ErrUncoveredConflicts) ToolResult {
+	before, err := k.ListConflicts()
+	if err != nil {
+		return errorResult("git_conflict_resolve: " + err.Error())
+	}
+	known := map[string]bool{}
+	for _, c := range before {
+		known[c.ConceptID] = true
+	}
+	var files []string
+	for _, f := range u.Files {
+		id, ok := kb.GitPathToConceptID(f)
+		if !ok {
+			id = expandedID(f)
+		}
+		// A second path of a registered page would replace its entry.
+		if !known[id] && k.CanRegisterConflict(f, u.LocalSHA, u.RemoteSHA) {
+			files = append(files, f)
+		}
+	}
+	registerConflicts(k, &gitx.RebaseConflictError{LocalSHA: u.LocalSHA, RemoteSHA: u.RemoteSHA, Branch: u.Branch}, files)
+	after, err := k.ListConflicts()
+	if err != nil {
+		return errorResult("git_conflict_resolve: " + err.Error())
+	}
+	if len(after) == len(before) {
+		// The operator's merge must not be refused over the server's marker.
+		if err := k.DropDegradedMarkers(); err != nil {
+			return errorResult("git_conflict_resolve: " + err.Error())
+		}
+		return errorResult(fmt.Sprintf("git_conflict_resolve: nothing was merged: the merge also conflicts on %s, "+
+			"which no conflict entry can express (a rename or a file/directory conflict). The operator, in the server's clone: "+
+			"`git merge %s` (should git refuse over local changes to a conflicted page, they are the server's degraded marker: "+
+			"`git checkout -- <file>` first), resolve, `git commit`; the next write then drops these conflicts.",
+			visibleList(ctx, k, u.Files), u.RemoteSHA))
+	}
+	var added []string
+	for _, c := range after[len(before):] {
+		added = append(added, c.Path)
+	}
+	res := pendingConflictsResult(k, conceptID, strategy)
+	res.Content[0].Text = fmt.Sprintf("Nothing is merged yet: the merge also conflicts on %d more file(s), now registered: %s. ",
+		len(added), visibleList(ctx, k, added)) + res.Content[0].Text
+	return res
+}
+
+// visibleList names the paths the caller can see and counts the others.
+func visibleList(ctx requestContext, k *kb.KB, paths []string) string {
+	guard := newHistoryGuard(ctx, k)
+	var shown []string
+	for _, f := range paths {
+		if guard == nil || guard.pathVisible("HEAD", f, "M") {
+			shown = append(shown, f)
+		}
+	}
+	hidden := len(paths) - len(shown)
+	if hidden == 0 {
+		return strings.Join(shown, ", ")
+	}
+	return strings.TrimSpace(fmt.Sprintf("%s (%d file(s) outside what this caller can see)", strings.Join(shown, ", "), hidden))
 }
 
 // resolvedFindings is the findings block of a finished resolution, on the pages
@@ -1745,7 +1854,7 @@ func reservedConflictGuidance(c kb.Conflict) string {
 }
 
 // reservedStrategyError rejects a strategy that does not fit the registered
-// conflict: union is only for a reserved log.md, and a reserved file takes no
+// conflict: union is only for a reserved log.md or index.md, and a reserved file takes no
 // edit (it is generated or append-only). Empty when the strategy fits, or when
 // no conflict is registered (RecordResolution reports that).
 func reservedStrategyError(k *kb.KB, conceptID, strategy string) string {
