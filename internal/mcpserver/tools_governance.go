@@ -1403,7 +1403,7 @@ func toolConflictsList(k *kb.KB) Tool {
 					Dropped:    c.ResolutionDropped,
 					DeletedIn:  k.ConflictDeletedIn(c),
 					// concept_write does not clear the registry: only git_conflict_resolve does.
-					Guidance: "Read the concept with concept_read, decide the reconciled content, " +
+					Guidance: "Read both sides with concept_read (rev: local_sha, then remote_sha), decide the reconciled content, " +
 						"then record it with git_conflict_resolve (its concept_id, and strategy ours, theirs, or edit with the full file in body). " +
 						"See kb_guide, procedure conflict-resolve, for the full procedure.",
 				}
