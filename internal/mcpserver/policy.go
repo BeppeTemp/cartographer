@@ -590,6 +590,11 @@ func authorizeRules(policy auth.Policy, k *kb.KB, name, tool string, args json.R
 			return errors.New(genericNotFound)
 		}
 		if !write && !conceptExists(k, id) {
+			// The path of an artifact is told where it is read, to a grant of
+			// the whole KB only.
+			if hint, ok := artifactReadHint(k, id); ok && tool == "concept_read" && policy.AllowsWholeKB(name, false) {
+				return errors.New(hint)
+			}
 			return errors.New(genericNotFound)
 		}
 		return nil

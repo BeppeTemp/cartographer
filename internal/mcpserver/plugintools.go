@@ -170,14 +170,20 @@ func (a pluginKB) Call(ctx context.Context, tool string, args map[string]any) (s
 	// doctor nudge) is appended to it, and the session's window is left for the
 	// agent that will read one.
 	res := a.s.callTool(context.WithValue(ctx, scriptCallKey{}, true), tool, raw)
-	var text strings.Builder
-	for _, b := range res.Content {
-		text.WriteString(b.Text)
-	}
 	if res.IsError {
+		var text strings.Builder
+		for _, b := range res.Content {
+			text.WriteString(b.Text)
+		}
 		return "", errors.New(text.String())
 	}
-	return text.String(), nil
+	// The first block is the tool's result; the blocks after it are notes to an
+	// agent (the sync state, an ignored author header) that would make the whole
+	// no longer JSON.
+	if len(res.Content) == 0 {
+		return "", nil
+	}
+	return res.Content[0].Text, nil
 }
 
 func (a pluginKB) ReadOnly(_ context.Context, tool string) (bool, error) {

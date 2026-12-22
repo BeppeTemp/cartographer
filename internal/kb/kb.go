@@ -1831,12 +1831,35 @@ func newFlatParentError(id okf.ConceptID) error {
 		okf.ErrInvalidConcept, parent, id, parent, parent)
 }
 
+// FlatParent is the refusal of a page below the flat concept Parent. A caller
+// that words refusals for a scoped principal finds it with errors.As.
+type FlatParent struct {
+	Parent string
+	err    error
+}
+
+func (e *FlatParent) Error() string { return e.err.Error() }
+func (e *FlatParent) Unwrap() error { return e.err }
+
 // FlatParentError refuses the write of id, a page below a flat concept that
 // exists, and names the way out.
 func FlatParentError(id okf.ConceptID) error {
 	parent := gopath.Dir(string(id))
-	return fmt.Errorf("%w: %s is a flat page, so %s cannot be written below it (expanded_ambiguous): expand %s first with concept_expand, then write %s and link it from %s",
-		okf.ErrInvalidConcept, parent, id, parent, id, parent)
+	return &FlatParent{parent, fmt.Errorf("%w: %s is a flat page, so %s cannot be written below it (expanded_ambiguous): expand %s first with concept_expand, then write %s and link it from %s in one concept_batch (written alone it is refused again, as an orphan)",
+		okf.ErrInvalidConcept, parent, id, parent, id, parent)}
+}
+
+// FlatParentMoveError is FlatParentError for a move of source to id.
+// concept_batch does not move: with rewriteLinks the link goes in first and the
+// move rewrites it, without it the move is replaced by a batch.
+func FlatParentMoveError(source, id okf.ConceptID, rewriteLinks bool) error {
+	parent := gopath.Dir(string(id))
+	then := fmt.Sprintf("link %s from %s with concept_patch, then repeat the concept_move, which rewrites the link to %s", source, parent, id)
+	if !rewriteLinks {
+		then = fmt.Sprintf("send one concept_batch that writes %s, links it from %s and deletes %s, instead of the move (this works when no other page links %s)", id, parent, source, source)
+	}
+	return &FlatParent{parent, fmt.Errorf("%w: %s is a flat page, so %s cannot be moved below it (expanded_ambiguous): expand %s first with concept_expand, then %s",
+		okf.ErrInvalidConcept, parent, source, parent, then)}
 }
 
 // storedTypeMissing reports whether the file at relPath has no usable type

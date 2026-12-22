@@ -45,7 +45,7 @@ func gateVerdict(t *testing.T, k *kb.KB, who string, body string) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Remove(p) })
-	res := judgeWrite(k, "concept_write", newCallerView(crossCallers()[who], k))
+	res := judgeWrite(k, "concept_write", nil, newCallerView(crossCallers()[who], k))
 	if res == nil {
 		return ""
 	}

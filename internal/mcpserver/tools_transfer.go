@@ -415,6 +415,10 @@ func transferTypeViolation(dst *kb.KB, m conceptMoveEntry, fm *okf.Frontmatter) 
 func planTransfer(view *callerView, src, dst *kb.KB, p transferParams) (*transferPlan, *ToolResult) {
 	plan := &transferPlan{moveMap: map[string]string{}, outMap: map[string]string{}, oldBase: map[string]string{}}
 	seenFrom, seenTo := map[string]bool{}, map[string]bool{}
+	landing := map[string]string{} // target -> source
+	for _, m := range p.Moves {
+		landing[m.TargetID] = m.SourceID
+	}
 	for _, m := range p.Moves {
 		if m.SourceID == "" || m.TargetID == "" {
 			return nil, errRes(errorResult("'source_id' and 'target_id' are required for every move"))
@@ -456,6 +460,25 @@ func planTransfer(view *callerView, src, dst *kb.KB, p transferParams) (*transfe
 		}
 		if msg := targetOccupied(dst, m.TargetID, dstLoc); msg != "" {
 			return nil, errRes(errorResult(unseenOccupant(view, m.TargetID, msg)))
+		}
+		// Below a flat page of the target, or below a page this list writes
+		// flat there: the write would leave the page and its folder side by side.
+		if !srcLoc.Expanded {
+			parent := gopath.Dir(m.TargetID)
+			from, arrives := landing[parent]
+			if arrives {
+				loc, err := src.LocateConcept(okf.ConceptID(from))
+				arrives = err == nil && !loc.Expanded && len(strings.Split(m.TargetID, "/")) == 3
+			}
+			if arrives || dst.BelowFlatPage(okf.ConceptID(m.TargetID)) {
+				first := ""
+				if arrives {
+					first = fmt.Sprintf("transfer %s to %s in a call of its own first; then ", from, parent)
+				}
+				msg := fmt.Sprintf("concept_transfer: %s is a flat page in %s, so %s cannot be created below it (expanded_ambiguous): %sexpand %s there with concept_expand, then transfer %s. Nothing was moved",
+					parent, p.TargetKB, m.TargetID, first, parent, m.SourceID)
+				return nil, errRes(errorResult(unseenOccupant(view, parent, msg)))
+			}
 		}
 		fm, err := okf.ParseFrontmatter(data.FrontmatterRaw)
 		if err != nil {
