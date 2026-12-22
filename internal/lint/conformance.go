@@ -90,6 +90,11 @@ const (
 	// writes a stub index listing its pages; it never overwrites, so it is
 	// applied only by an explicit kb_repair.
 	FixWriteIndexStub = "write_index_stub"
+	// FixFinishExpansion: Field = a concept ("map/concept") held by both
+	// "<id>.md" and the stub "<id>/index.md" the server generated
+	// (expanded_ambiguous). The repair moves the page into the folder; it removes
+	// a file, so it is applied only by an explicit kb_repair.
+	FixFinishExpansion = "finish_expansion"
 	// FixRenameHeading and FixReorderSections (D352) are declared with the
 	// template checks, in template.go.
 )

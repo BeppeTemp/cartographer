@@ -2080,6 +2080,8 @@ func applyConceptMoves(k *kb.KB, moves []conceptMoveEntry, rewriteLinks bool, op
 		source   kb.ConceptLocation
 		target   kb.ConceptLocation
 		mappings map[string]string
+		// parentLeaves: the target is below a flat page another move takes away.
+		parentLeaves bool
 	}
 	seenSources := map[string]bool{}
 	seenTargets := map[string]bool{}
@@ -2188,6 +2190,24 @@ func applyConceptMoves(k *kb.KB, moves []conceptMoveEntry, rewriteLinks bool, op
 		}
 	}
 
+	// A target below a flat page is refused here, before anything is written
+	// (#2897): the page is flat on disk and no move takes it away, or an earlier
+	// move of the list puts it there.
+	arrived, made := map[string]bool{}, map[string]bool{}
+	for i := range valid {
+		vm := &valid[i]
+		if vm.expanded {
+			continue
+		}
+		parent := gopath.Dir(vm.targetID)
+		below := k.BelowFlatPage(okf.ConceptID(vm.targetID))
+		if (below && !seenSources[parent]) || (arrived[parent] && !made[parent]) {
+			return nil, errRes(errorResult("concept_move: " + kb.FlatParentError(okf.ConceptID(vm.targetID)).Error()))
+		}
+		vm.parentLeaves = below
+		made[parent], arrived[vm.targetID] = true, true
+	}
+
 	// A linker whose frontmatter does not parse cannot be rewritten, and the
 	// rewrite runs after the moves: finding it there left the batch half done.
 	// Refuse before any file moves, naming every such linker.
@@ -2252,6 +2272,11 @@ func applyConceptMoves(k *kb.KB, moves []conceptMoveEntry, rewriteLinks bool, op
 			write := k.WriteConcept
 			if gopath.Base(mv.targetID) == gopath.Base(mv.sourceID) {
 				write = k.WriteConceptKeepingName // a legacy stem the move does not change
+			}
+			if mv.parentLeaves {
+				write = func(id okf.ConceptID, fm *okf.Frontmatter, body, _ string) (string, error) {
+					return k.WriteBelowLeavingParent(id, fm, body, gopath.Base(mv.targetID) == gopath.Base(mv.sourceID))
+				}
 			}
 			if _, err := write(okf.ConceptID(mv.targetID), mv.fm, mv.body, ""); err != nil {
 				return nil, errRes(errorResult(fmt.Sprintf("concept_move: write target %q: %v%s", mv.targetID, relPathErr(err, k.Root), appliedNote(false))))

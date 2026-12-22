@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -156,9 +157,14 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 		}
 	}
 	expanding := make(map[string]bool)
+	flat := make(map[string]bool) // ids the batch writes and leaves flat, unless they are expanded on disk
 	for _, op := range ops {
-		if op.Expand && !op.Delete {
+		switch {
+		case op.Delete:
+		case op.Expand:
 			expanding[string(op.ID)] = true
+		default:
+			flat[string(op.ID)] = true
 		}
 	}
 	for i, op := range ops {
@@ -186,8 +192,12 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 			return nil, fmt.Errorf("operation %d of %d (%s): %w", i+1, len(ops), op.ID, err)
 		}
 		if plan.newExpandedDir != "" {
-			if segs := strings.Split(string(op.ID), "/"); len(segs) > 2 && expanding[strings.Join(segs[:2], "/")] {
+			parent := path.Dir(string(op.ID))
+			switch {
+			case expanding[parent]:
 				plan.newExpandedDir = "" // the batch writes the parent's index.md itself
+			case flat[parent] || (kb.parentIsFlat(plan) && !deleting[okf.ConceptID(parent)]):
+				return nil, fmt.Errorf("operation %d of %d (%s): %w", i+1, len(ops), op.ID, FlatParentError(op.ID))
 			}
 		}
 		plans[i] = plan

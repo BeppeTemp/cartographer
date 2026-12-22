@@ -1436,16 +1436,21 @@ func expandedIndexStub(dirName string, children []string) string {
 		head = fm.Serialize()
 	}
 	content := "---\n" + head + "\n---\n# " + title + "\n"
+	if entries := stubEntries(children); entries != "" {
+		content += "\n" + entries
+	}
+	return content
+}
+
+// stubEntries is one list item per page of an expanded concept's folder.
+func stubEntries(children []string) string {
 	var entries string
 	for _, child := range children {
 		if child != "" && child != "index.md" {
 			entries += "- [" + strings.TrimSuffix(child, ".md") + "](" + url.PathEscape(child) + ")\n"
 		}
 	}
-	if entries != "" {
-		content += "\n" + entries
-	}
-	return content
+	return entries
 }
 
 // yamlNonString reports a plain scalar a YAML reader would not take for a string.
@@ -1510,18 +1515,10 @@ func (kb *KB) ScaffoldExpandedIndex(folder string) error {
 	if _, err := os.Lstat(dirAbs + ".md"); err == nil {
 		return fmt.Errorf("ScaffoldExpandedIndex: %q.md exists beside the folder; an index.md would make it ambiguous", folder)
 	}
-	kids, err := os.ReadDir(dirAbs)
+	children, err := folderPages(dirAbs)
 	if err != nil {
 		return fmt.Errorf("ScaffoldExpandedIndex: %w", err)
 	}
-	var children []string
-	for _, e := range kids {
-		n := e.Name()
-		if e.Type().IsRegular() && strings.HasSuffix(n, ".md") && !okf.IsReserved(n) && !strings.HasPrefix(n, ".") {
-			children = append(children, n)
-		}
-	}
-	sort.Strings(children)
 	return stubExpandedIndex(dirAbs, children...)
 }
 
@@ -1583,6 +1580,9 @@ func (kb *KB) WriteConceptKeepingName(id okf.ConceptID, fm *okf.Frontmatter, bod
 	if err != nil {
 		return "", err
 	}
+	if kb.parentIsFlat(plan) {
+		return "", FlatParentError(id)
+	}
 	return kb.commitWriteConceptPlan(plan)
 }
 
@@ -1590,6 +1590,9 @@ func (kb *KB) writeConcept(id okf.ConceptID, fm *okf.Frontmatter, body string, i
 	plan, err := kb.prepareWriteConcept(id, fm, body, ifMatch, forceExpanded)
 	if err != nil {
 		return "", err
+	}
+	if kb.parentIsFlat(plan) {
+		return "", FlatParentError(id)
 	}
 	return kb.commitWriteConceptPlan(plan)
 }
@@ -1769,6 +1772,51 @@ func (kb *KB) prepareWriteConceptMode(id okf.ConceptID, fm *okf.Frontmatter, bod
 	}
 
 	return &writeConceptPlan{absPath: absPath, content: []byte(content), newExpandedDir: newExpandedDir}, nil
+}
+
+// parentIsFlat reports whether the plan would create the folder of a concept
+// that is still a flat file: the stub index.md beside "<parent>.md" is the
+// expanded_ambiguous state, which no write tool can leave (#2897).
+func (kb *KB) parentIsFlat(plan *writeConceptPlan) bool {
+	if plan.newExpandedDir == "" {
+		return false
+	}
+	_, err := os.Lstat(plan.newExpandedDir + ".md")
+	return err == nil
+}
+
+// BelowFlatPage reports whether writing id would create the folder of a
+// concept that is a flat page on disk, so the write is refused
+// (FlatParentError). For a caller that validates before it writes anything.
+func (kb *KB) BelowFlatPage(id okf.ConceptID) bool {
+	if isServicesID(id) || len(strings.Split(string(id), "/")) != maxConceptDepth {
+		return false
+	}
+	dir := filepath.Join(kb.DataRoot(), filepath.FromSlash(gopath.Dir(string(id))))
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		return false
+	}
+	return kb.parentIsFlat(&writeConceptPlan{newExpandedDir: dir})
+}
+
+// WriteBelowLeavingParent creates id below a flat page that the same operation
+// takes away (a move of the parent): the one write parentIsFlat does not refuse.
+// The caller has checked that the flat page is gone when it ends, else the KB is
+// left expanded_ambiguous. keepName is WriteConceptKeepingName's.
+func (kb *KB) WriteBelowLeavingParent(id okf.ConceptID, fm *okf.Frontmatter, body string, keepName bool) (string, error) {
+	plan, err := kb.prepareWriteConceptMode(id, fm, body, "", false, false, keepName)
+	if err != nil {
+		return "", err
+	}
+	return kb.commitWriteConceptPlan(plan)
+}
+
+// FlatParentError refuses the write of id, a page below a flat concept, and
+// names the way out.
+func FlatParentError(id okf.ConceptID) error {
+	parent := gopath.Dir(string(id))
+	return fmt.Errorf("%w: %s is a flat page, so %s cannot be written below it (expanded_ambiguous): expand %s first with concept_expand, or add {\"op\":\"expand\",\"id\":%q} to the same concept_batch",
+		okf.ErrInvalidConcept, parent, id, parent, parent)
 }
 
 // storedTypeMissing reports whether the file at relPath has no usable type
@@ -1981,6 +2029,118 @@ func (kb *KB) expandedContent(id okf.ConceptID, content string) string {
 		}
 	}
 	return out
+}
+
+// generatedEntry reports whether line is exactly what stubEntries writes for the
+// page it links: any other label or target is text somebody wrote.
+func generatedEntry(line string) bool {
+	_, target, ok := strings.Cut(line, "](")
+	name, err := url.PathUnescape(strings.TrimSuffix(target, ")"))
+	return ok && err == nil && strings.HasSuffix(name, ".md") && !strings.Contains(name, "/") &&
+		stubEntries([]string{name}) == line+"\n"
+}
+
+// GeneratedExpandedIndex reports whether "<id>/index.md" is still the stub the
+// server writes for a new folder (stubExpandedIndex): no field but its type and
+// title, no line but its heading and the entries.
+func (kb *KB) GeneratedExpandedIndex(id okf.ConceptID) bool {
+	content, err := kb.ReadIndex(string(id))
+	if err != nil {
+		return false
+	}
+	fmRaw, body, ok := okf.SplitFrontmatter(content)
+	if !ok {
+		return false
+	}
+	bare, _, _ := okf.SplitFrontmatter(expandedIndexStub(gopath.Base(string(id)), nil))
+	if fmRaw != bare {
+		return false
+	}
+	heading := "# " + titleFromKebab(gopath.Base(string(id)))
+	for _, line := range strings.Split(body, "\n") {
+		if line = strings.TrimRight(line, " \t\r"); line != "" && line != heading && !generatedEntry(line) {
+			return false
+		}
+	}
+	return true
+}
+
+// FinishExpansion resolves expanded_ambiguous (#2897) when "<id>/index.md" is
+// still the server's stub: the content of "<id>.md" becomes index.md, rebased as
+// ExpandConcept does, with an entry for each page of the folder it does not link,
+// and the flat file goes. Any other index.md holds text somebody wrote, and is
+// refused. A failure leaves both files as they were. The caller holds the KB lock.
+func (kb *KB) FinishExpansion(id okf.ConceptID) error {
+	if err := okf.ValidateID(string(id)); err != nil {
+		return err
+	}
+	direct, indexRel := okf.IDToPath(id), gopath.Join(string(id), "index.md")
+	for _, rel := range []string{direct, indexRel} {
+		if err := kb.RejectSymlinkedConceptPath(rel); err != nil {
+			return err
+		}
+	}
+	if !kb.GeneratedExpandedIndex(id) {
+		return fmt.Errorf("%w: %s is not the index the server generates: merge it with %s by hand", okf.ErrInvalidConcept, indexRel, direct)
+	}
+	root := kb.DataRoot()
+	directAbs, indexAbs := filepath.Join(root, filepath.FromSlash(direct)), filepath.Join(root, filepath.FromSlash(indexRel))
+	flat, err := snapshotFile(directAbs, root)
+	if err != nil || !flat.existed {
+		return fmt.Errorf("%w: concept %s", okf.ErrNotFound, direct)
+	}
+	stub, err := snapshotFile(indexAbs, root)
+	if err != nil {
+		return err
+	}
+	out := kb.expandedContent(id, string(flat.data))
+	linked := map[okf.ConceptID]bool{}
+	_, body, _ := okf.SplitFrontmatter(out)
+	for _, t := range ExtractLinks(body, indexRel, kb.AssetExists) {
+		linked[t] = true
+	}
+	children, err := folderPages(filepath.Dir(indexAbs))
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, c := range children {
+		if !linked[okf.ConceptID(gopath.Join(string(id), strings.TrimSuffix(c, ".md")))] {
+			missing = append(missing, c)
+		}
+	}
+	if entries := stubEntries(missing); entries != "" {
+		out = strings.TrimRight(out, "\n") + "\n\n" + entries
+	}
+	err = expandWriteFile(indexAbs, []byte(out))
+	if err == nil {
+		err = os.Chmod(indexAbs, flat.mode.Perm())
+	}
+	if err == nil {
+		err = expandRemoveFile(directAbs)
+	}
+	if err != nil {
+		return errors.Join(fmt.Errorf("FinishExpansion %s: %w", id, err), stub.restore())
+	}
+	return nil
+}
+
+// folderPages lists the pages directly in dir, sorted: regular, visible,
+// not reserved.
+func folderPages(dir string) ([]string, error) {
+	kids, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range kids {
+		n := e.Name()
+		if e.Type().IsRegular() && strings.HasSuffix(n, ".md") && !okf.IsReserved(n) && !strings.HasPrefix(n, ".") {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // expandWriteFile and expandRemoveFile are the two disk steps of
