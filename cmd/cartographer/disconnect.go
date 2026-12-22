@@ -259,6 +259,8 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 	}
 
 	claudeDirs, _ := claudeConfigDirs(opts.Dir, cfg)
+	// Read before any projection is pruned: its record is evidence (#2938).
+	hookRecords := provisioning.HookRecords(lockFile, opts.Dir)
 	var disconnected []string // the providers whose entry was not refused
 	predictors := map[string]*provisioning.RootPredictor{}
 	for _, p := range opts.Providers {
@@ -305,6 +307,10 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 			}
 			predict = &provisioning.PredictOptions{Predictor: predictors[base], Provider: p, Whole: true, ConfigFiles: base == opts.Dir}
 		}
+		// Entries an earlier version left where the hook is no longer installed
+		// go first, while every projection's record is there. One that cannot
+		// be removed keeps nothing connected: its script is gone already.
+		sweepLeftHooks(syncStreams{}, hookRecords, lockFile, opts.Dir, p, opts.DryRun)
 		rep, err := provisioning.PruneManagedReportWith(lock.Managed, base, opts.DryRun, predict)
 		pr.UnknownRoots = rep.UnknownRoots
 		pruned := rep.Pruned

@@ -35,7 +35,14 @@ var testSkillDir = map[string]string{
 func setupDisconnectFixture(t *testing.T, providers ...string) string {
 	t.Helper()
 	dir := t.TempDir()
+	setupDisconnectFixtureIn(t, dir, providers...)
+	return dir
+}
 
+// setupDisconnectFixtureIn is setupDisconnectFixture in a client dir the caller
+// names.
+func setupDisconnectFixtureIn(t *testing.T, dir string, providers ...string) {
+	t.Helper()
 	cfg := &clientconfig.Config{
 		ServerURL:  "http://localhost:8080/mcp",
 		ServerName: "wiki",
@@ -79,7 +86,6 @@ func setupDisconnectFixture(t *testing.T, providers ...string) string {
 		t.Fatalf("WriteLockFile: %v", err)
 	}
 
-	return dir
 }
 
 func mcpServersOf(t *testing.T, path, key string) map[string]any {
