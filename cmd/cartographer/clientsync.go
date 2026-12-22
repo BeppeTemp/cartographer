@@ -1423,6 +1423,24 @@ func (p portabilityOptions) collecting(prune *[]string, write *[]writeDenial) po
 	return p
 }
 
+// sweepLeftHooks removes the hook entries left in a directory that no longer
+// installs the hook (#2938), and says so. A failure is a warning: the entry
+// stays and `doctor` reports it.
+func sweepLeftHooks(streams syncStreams, records []provisioning.HookRecord, lockFile provisioning.LockFile, dir, provider string, dryRun bool) {
+	left, verb := []provisioning.LeftHookEntry(nil), "removed"
+	if dryRun {
+		left, verb = provisioning.LeftHookEntries(records, lockFile, dir, provider), "would remove"
+	} else {
+		var err error
+		if left, err = provisioning.RemoveLeftHookEntries(records, lockFile, dir, provider); err != nil {
+			fmt.Fprintf(streams.err(), "warning: a left hook entry could not be removed: %s\n", escapeControl(err.Error()))
+		}
+	}
+	for _, e := range left {
+		fmt.Fprintf(streams.err(), "[%s] %s the entry of hook %q left in %s: its script is gone\n", e.Provider, verb, e.Name, escapeControl(e.File))
+	}
+}
+
 // kbOrder, keyed by provider, is the KB names in that provider's explicit
 // binding order (D182 WP2) — omitted or nil for a provider entry means no
 // explicit binding, so its instructions block keeps the alphabetical
@@ -1436,6 +1454,8 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 	for _, d := range lockFile.Dropped {
 		fmt.Fprintf(portability.Streams.err(), "warning: %s\n", droppedEntryMessage(d))
 	}
+	// Read before an orphaned projection is pruned: its record is evidence.
+	hookRecords := provisioning.HookRecords(lockFile, targetDir)
 
 	// The launcher a client starts for a descriptor with a secret reference or a
 	// header it cannot carry. Without one such a descriptor is skipped, never
@@ -1707,6 +1727,7 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 			appliedSoFar = append(appliedSoFar, p.Label())
 		}
 	}
+	sweepLeftHooks(portability.Streams, hookRecords, lockFile, targetDir, "", dryRun)
 	// The block written before Apply came from the previous lock; rewrite it
 	// once per workspace from the new one, so a pruned artifact leaves it and a
 	// fresh binding's file-level lines are there after the first sync (#2372).

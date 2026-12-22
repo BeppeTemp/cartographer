@@ -751,6 +751,24 @@ func checkInstructionsBlock(dir string, providers []string, lockFile provisionin
 // own rewrite — is the case this check exists for; `sync` already repairs it.
 func checkHookRegistrations(dir string, providers []string, lockFile provisioning.LockFile) []doctorFinding {
 	var out []doctorFinding
+	for _, e := range provisioning.LeftHookEntries(provisioning.HookRecords(lockFile, dir), lockFile, dir, "") {
+		if slices.Contains(providers, string(e.Provider)) {
+			out = append(out, doctorFinding{
+				Check: "hooks", Severity: doctorError, Path: e.File,
+				Message: fmt.Sprintf("[%s] the entry of hook %q runs a script that is not there: %s", e.Provider, e.Name, escapeControl(e.Command)),
+				Fix:     "cartographer sync",
+			})
+		}
+	}
+	for _, e := range provisioning.MissingHookScripts(lockFile, dir) {
+		if slices.Contains(providers, string(e.Provider)) {
+			out = append(out, doctorFinding{
+				Check: "hooks", Severity: doctorWarning, Path: e.File,
+				Message: fmt.Sprintf("[%s] an entry runs a script that is not there: %s", e.Provider, escapeControl(e.Command)),
+				Fix:     "remove it by hand",
+			})
+		}
+	}
 	for _, proj := range lockFile.Projections() {
 		p := proj.Provider
 		if !slices.Contains(providers, p) {
