@@ -33,7 +33,7 @@ type KBCaller interface {
 type KBState struct {
 	Caller KBCaller
 	// Who describes the caller of the plugin call for kb.caller(): id, kind,
-	// via, client. Nil when the host knows no caller (a client-side run).
+	// client. Nil when the host knows no caller (a client-side run).
 	Who      map[string]string
 	ReadOnly bool
 	// Why names what made the call read-only when it is not the session.
