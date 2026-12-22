@@ -2,11 +2,14 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
+	"github.com/BeppeTemp/cartographer/internal/kb"
 )
 
 // Six answers that named the wrong way out, or none (#2926).
@@ -115,6 +118,7 @@ func TestConceptReadOfAnArtifactPointsToArtifactRead(t *testing.T) {
 	k := gateKB(t)
 	s := gateSeed(t, k, map[string]string{"arch/a": "---\ntype: Note\ntitle: A\n---\n# A\n"})
 	for _, path := range []string{"skills/x/SKILL.md", "agents/x.md", "hooks/x/run.sh", "mcp/x.json", "templates/x.md", "instructions.md"} {
+		putArtifact(t, k, path)
 		res := callTool(t, s, "concept_read", `{"id":"`+path+`"}`)
 		if got := resultText(res); !res.IsError || !strings.Contains(got, `artifact_read path "`+path+`"`) {
 			t.Errorf("%s: %q", path, got)
@@ -123,6 +127,18 @@ func TestConceptReadOfAnArtifactPointsToArtifactRead(t *testing.T) {
 	res := callTool(t, s, "concept_read", `{"id":"arch/a.md"}`)
 	if got := resultText(res); !strings.Contains(got, `use "arch/a"`) {
 		t.Errorf("a concept with .md: %q", got)
+	}
+}
+
+// putArtifact writes a file at an artifact path of the KB.
+func putArtifact(t *testing.T, k *kb.KB, path string) {
+	t.Helper()
+	file := filepath.Join(k.Root, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -213,6 +229,7 @@ func TestArtifactPathIsNamedToAWholeKBReader(t *testing.T) {
 	s := New("test")
 	s.SetKBName("kb-a")
 	RegisterKBTools(s, k, Deps{})
+	putArtifact(t, k, "skills/x/SKILL.md")
 	read := func(p auth.Principal) string {
 		return resultText(s.callTool(ptCtx(p), "concept_read", json.RawMessage(`{"id":"skills/x/SKILL.md"}`)))
 	}

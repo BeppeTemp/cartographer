@@ -138,8 +138,10 @@ func installPolicy(s *Server, k *kb.KB) {
 		shape := s.toolShape(tool)
 		err := authorizeShaped(p.Policy, k, name, tool, args, shape)
 		// Only a grant of the whole KB for this kind of call hears which
-		// argument is wrong: a scoped one keeps the closed answer.
-		if err != nil && p.Policy.AllowsWholeKB(name, shape.write) {
+		// argument is wrong: a scoped one keeps the closed answer. An empty
+		// operation list names no page, so a writer of any scope hears it (#2936).
+		if err != nil && (p.Policy.AllowsWholeKB(name, shape.write) ||
+			p.Policy.HasKBAccess(name, true) && emptyOperations(tool, args)) {
 			s.mu.Lock()
 			t := s.tools[tool]
 			s.mu.Unlock()
@@ -147,6 +149,19 @@ func installPolicy(s *Server, k *kb.KB) {
 		}
 		return err
 	})
+}
+
+// emptyOperations reports a call whose list of concept operations is there and
+// empty.
+func emptyOperations(tool string, args json.RawMessage) bool {
+	var a struct {
+		Action     string            `json:"action"`
+		Operations []json.RawMessage `json:"operations"`
+	}
+	if json.Unmarshal(args, &a) != nil || a.Operations == nil || len(a.Operations) > 0 {
+		return false
+	}
+	return tool == "concept_batch" || tool == "import_session" && a.Action == "add"
 }
 
 // reauthorizeUnderLock repeats the same decision immediately before a
