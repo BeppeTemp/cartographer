@@ -43,6 +43,7 @@ var subcommands = []subcommand{
 	{"Compass", "client", "Manage which KBs each agent client receives"},
 	{"Compass", "workspace", "Bind a repository to the KBs a client receives there"},
 	{"Compass", "call", "Call one MCP tool from the command line"},
+	{"Compass", "watch", "Follow a KB live: one line per changed concept"},
 	{"Compass", "run", "Run an approved skill script, its secrets masked"},
 	{"Compass", "feedback", "Draft a bug or idea report with every real name removed"},
 	{"Compass", "mcp", "Stdio bridge; exec starts an MCP descriptor, probe checks one"},
@@ -92,6 +93,7 @@ var (
 	mcpFn           = cmdMCP
 	runFn           = cmdRun
 	callFn          = cmdCall
+	watchFn         = cmdWatch
 	docsFn          = cmdDocs
 	feedbackFn      = cmdFeedback
 	setupFn         = cmdSetup
@@ -194,6 +196,8 @@ func run(args []string) int {
 		return runFn(rest)
 	case "call":
 		return callFn(rest)
+	case "watch":
+		return watchFn(rest)
 	case "docs":
 		return docsFn(rest)
 	case "feedback":

@@ -492,6 +492,9 @@ With `--output json` a line's `result` is the raw MCP result: the tool's answer 
 `content`, JSON for the tools that answer JSON. A failing line does not stop the others: check `ok` on
 each and the exit code at the end.
 
+**`cartographer watch --kb <kb>` (follow a KB live).** One line per changed concept, from the KB's event
+stream, with the server and token of `cartographer call`: [api](api.md) §Following a KB from a shell.
+
 Existing configurations are untouched: the scope is per provider, absent means the historical global
 catalogue, and no upgrade changes it. Full rules, the project-local destination matrix, the
 repository-hygiene guarantees and the providers that cannot be scoped at all → `sync.md`
