@@ -3059,6 +3059,26 @@ func IndexEntries(dir string) (map[string]string, error) {
 	return entries, nil
 }
 
+// UnstagedPaths returns the tracked paths whose file differs from the index.
+func UnstagedPaths(dir string) ([]string, error) {
+	out, errOut, err := runGitStdin(dir, "", "diff", "--name-only", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("git diff --name-only: %w: %s", err, errOut)
+	}
+	return splitNUL(out), nil
+}
+
+// CheckoutIndex writes the files of paths as the index holds them.
+func CheckoutIndex(dir string, paths ...string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	if out, err := runGit(dir, append([]string{"checkout-index", "-f", "-u", "--"}, paths...)...); err != nil {
+		return fmt.Errorf("git checkout-index: %w: %s%s", err, out, indexLockHint(dir, out))
+	}
+	return nil
+}
+
 // ResolveCommit returns the full SHA of the commit that ref names, or an error
 // when ref is not a commit of this repository.
 func ResolveCommit(dir, ref string) (string, error) {

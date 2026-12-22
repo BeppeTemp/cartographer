@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -348,7 +349,7 @@ func syncInForWrite(ctx requestContext, k *kb.KB) (ToolResult, bool) {
 	var rce *gitx.RebaseConflictError
 	if errors.As(syncErr, &rce) {
 		n, reserved, other := handleConflictError(k, rce)
-		return errorResult(callerConflictMessage(ctx, k, n, reserved, other)), true
+		return errorResult(callerConflictMessage(ctx, k, n, reserved, other) + openConflictCount(k)), true
 	}
 	return errorResult(syncFailureMessage(k, syncErr)), true
 }
@@ -698,11 +699,38 @@ func formatTiming(op string, syncIn, handler, commit, push time.Duration, pushAs
 // reconciles it automatically, and an unregistered conflict blocked every
 // write with no tool-level way out (D1563).
 func handleConflictError(k *kb.KB, rce *gitx.RebaseConflictError) (int, []string, []string) {
+	// git stops at the first local commit that conflicts: every file a merge of
+	// the two sides would leave conflicted is registered now, so each can be
+	// resolved. Without that merge (git before 2.38) the finalize step
+	// registers the rest.
+	files := rce.Files
+	if rce.LocalSHA != "" && rce.RemoteSHA != "" {
+		merged, err := gitx.MergeConflicts(k.Root, rce.LocalSHA, rce.RemoteSHA)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "cartographer: conflict registry: %v\n", err)
+		}
+		files = slices.Clone(files)
+		for _, f := range merged {
+			if !slices.Contains(files, f) && k.CanRegisterConflict(f, rce.LocalSHA, rce.RemoteSHA) {
+				files = append(files, f)
+			}
+		}
+	}
+	n, reserved, other := registerConflicts(k, rce, files)
+	if err := k.RefreshConflicts(rce); err != nil {
+		fmt.Fprintf(os.Stderr, "cartographer: refresh conflicts: %v\n", err)
+	}
+	return n, reserved, other
+}
+
+// registerConflicts is handleConflictError's registration of files, with the
+// sides rce names.
+func registerConflicts(k *kb.KB, rce *gitx.RebaseConflictError, files []string) (int, []string, []string) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	n := 0
 	var reserved, concepts, other []string
 	conceptIDs := map[string]string{}
-	for _, file := range rce.Files {
+	for _, file := range files {
 		if conceptID, ok := kb.GitPathToConceptID(file); ok || expandedID(file) != "" {
 			if !ok {
 				conceptID = expandedID(file)
@@ -738,7 +766,7 @@ func handleConflictError(k *kb.KB, rce *gitx.RebaseConflictError) (int, []string
 			LocalSHA:   rce.LocalSHA,
 			RemoteSHA:  rce.RemoteSHA,
 			Branch:     rce.Branch,
-			Files:      rce.Files,
+			Files:      files,
 			DetectedAt: now,
 			Kind:       kind,
 		}
@@ -752,9 +780,6 @@ func handleConflictError(k *kb.KB, rce *gitx.RebaseConflictError) (int, []string
 			fmt.Fprintf(os.Stderr, "cartographer: mark degraded %q: %v\n", conceptID, err)
 		}
 		n++
-	}
-	if err := k.RefreshConflicts(rce); err != nil {
-		fmt.Fprintf(os.Stderr, "cartographer: refresh conflicts: %v\n", err)
 	}
 	return n, reserved, other
 }
@@ -815,7 +840,16 @@ func openConflictsRefusal(ctx requestContext, k *kb.KB) string {
 			n++
 		}
 	}
-	return callerConflictMessage(ctx, k, n, reserved, other)
+	return callerConflictMessage(ctx, k, n, reserved, other) + openConflictCount(k)
+}
+
+// openConflictCount ends a refused write's message with the registry's size.
+func openConflictCount(k *kb.KB) string {
+	cs, err := k.ListConflicts()
+	if err != nil || len(cs) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (%d open conflict(s) in this KB)", len(cs))
 }
 
 // conflictMessage is the error a write returns when its SyncIn hit a rebase
@@ -837,7 +871,7 @@ func conflictMessage(n int, reserved, other []string) string {
 			"retry the write, and report it to the operator if it persists"
 	case n == 0 && len(reserved) > 0:
 		msg := fmt.Sprintf("git conflict on reserved file(s) only (%s); auto-resolution failed — "+
-			"resolve with git_conflict_resolve (concept_id: the file path, strategy: union|ours|theirs; union only for log.md)", strings.Join(reserved, ", "))
+			"resolve with git_conflict_resolve (concept_id: the file path, strategy: union|ours|theirs; union only for log.md and index.md)", strings.Join(reserved, ", "))
 		if len(other) > 0 {
 			msg += fmt.Sprintf("; non-concept file(s) also in conflict (%s) — %s", strings.Join(other, ", "), pathHint)
 		}

@@ -2776,7 +2776,8 @@ func removeCuratedEntry(k *kb.KB, mapName string, id okf.ConceptID) (removed boo
 // removeCuratedEntryAt is removeCuratedEntry that also says the line of the
 // index file (1-based) the kept entry sits on, for a caller that must not
 // quote the line itself.
-func removeCuratedEntryAt(k *kb.KB, mapName string, id okf.ConceptID) (removed bool, kept string, keptLine int, err error) {
+// write, when given, stores the new index instead of PatchIndex.
+func removeCuratedEntryAt(k *kb.KB, mapName string, id okf.ConceptID, write ...func(content string) error) (removed bool, kept string, keptLine int, err error) {
 	content, hash, err := k.IndexHash(mapName)
 	if err != nil {
 		return false, "", 0, errors.New("unreadable: " + relPathErr(err, k.Root, k.DataRoot()))
@@ -2792,7 +2793,11 @@ func removeCuratedEntryAt(k *kb.KB, mapName string, id okf.ConceptID) (removed b
 	// A write failure is an *fs.PathError with the data directory in it, and the
 	// callers print the error into a note: scrubErr keeps the chain (a stale
 	// write stays okf.ErrStaleWrite) and hides the path.
-	_, err = k.PatchIndex(mapName, hash, joinIndex(fmRaw, hasFM, newBody))
+	if content = joinIndex(fmRaw, hasFM, newBody); len(write) > 0 {
+		err = write[0](content)
+	} else {
+		_, err = k.PatchIndex(mapName, hash, content)
+	}
 	return err == nil, kept, keptLine, scrubErr(err, k.Root, k.DataRoot())
 }
 
@@ -2857,7 +2862,7 @@ func mayRewriteIndex(ctx requestContext, k *kb.KB, mapName string) bool {
 // Returns one note, or "" when there was nothing to do; a failed edit is a note,
 // not an error: the write stands and, after a delete, the write gate's
 // broken_link names the line.
-func dropDeletedEntry(ctx requestContext, k *kb.KB, id string) string {
+func dropDeletedEntry(ctx requestContext, k *kb.KB, id string, write ...func(content string) error) string {
 	mapName, ok := conceptMapName(id)
 	if !ok || strings.Count(id, "/") != 1 {
 		return ""
@@ -2873,7 +2878,7 @@ func dropDeletedEntry(ctx requestContext, k *kb.KB, id string) string {
 		}
 		return ""
 	}
-	removed, kept, keptLine, err := removeCuratedEntryAt(k, mapName, okf.ConceptID(id))
+	removed, kept, keptLine, err := removeCuratedEntryAt(k, mapName, okf.ConceptID(id), write...)
 	switch {
 	case err != nil:
 		return fmt.Sprintf("curated index %s: %v", indexPath, err)

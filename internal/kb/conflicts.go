@@ -393,7 +393,7 @@ func (k *KB) DropSettledConflicts() ([]string, error) {
 			id, ok = GitPathToExpandedConceptID(f)
 		}
 		if ok && !stillOpen[f] && (settledPath[f] || brought(f)) {
-			k.dropDegradedMarker(id, f)
+			k.dropDegradedMarker(id)
 		}
 	}
 	if err := k.saveConflicts(open); err != nil {
@@ -457,7 +457,7 @@ func (k *KB) RefreshConflicts(rce *gitx.RebaseConflictError) error {
 			settled = append(settled, SettledConflict{ConceptID: c.ConceptID, NotApplied: c.ResolutionStrategy != "" || c.ResolutionDropped, Unmerged: true})
 			if c.Kind == "" {
 				// An uncommitted marker would make git refuse the merge.
-				k.dropDegradedMarker(c.ConceptID, c.Path)
+				k.dropDegradedMarker(c.ConceptID)
 			}
 			continue
 		}
@@ -483,6 +483,81 @@ func (k *KB) RefreshConflicts(rce *gitx.RebaseConflictError) error {
 	return nil
 }
 
+// CanRegisterConflict reports whether a registry entry can express the conflict
+// on file: a path of the KB that one side or their merge base holds. A path git
+// made up for the merge (a file/directory conflict) is in none of them.
+func (k *KB) CanRegisterConflict(file, localSHA, remoteSHA string) bool {
+	if !isKBFilePath(file) {
+		return false
+	}
+	base, _ := gitx.MergeBase(k.Root, localSHA, remoteSHA)
+	for _, sha := range []string{localSHA, remoteSHA, base} {
+		if sha == "" {
+			continue
+		}
+		if _, exists, err := gitx.ShowFileIfExists(k.Root, sha, file); err == nil && exists {
+			return true
+		}
+	}
+	return false
+}
+
+// ErrUncoveredConflicts is FinalizeConflicts refusing to merge: the merge also
+// conflicts on files no registry entry covers. Nothing was merged and the
+// recorded resolutions stand.
+type ErrUncoveredConflicts struct {
+	Files                       []string
+	LocalSHA, RemoteSHA, Branch string
+}
+
+func (e *ErrUncoveredConflicts) Error() string {
+	return "the merge also conflicts on files not in the registry: " + strings.Join(e.Files, ", ")
+}
+
+// BeforeMergeCommit edits the tree of a resolution before it is committed.
+// resolved are the conflicts being merged, kept the paths with uncommitted
+// changes of their own, which it must leave alone; write replaces a tracked file
+// and stages it.
+type BeforeMergeCommit func(resolved []Conflict, kept []string, write func(rel, content string) error)
+
+// conceptFile is the git path of the file that holds the page now, flat or
+// expanded; "" when there is none. MarkDegraded writes there, whatever path the
+// conflict entry names.
+func (k *KB) conceptFile(id string) string {
+	for _, name := range []string{id + ".md", id + "/index.md"} {
+		abs := filepath.Join(k.DataRoot(), filepath.FromSlash(name))
+		if _, err := os.Lstat(abs); err != nil {
+			continue
+		}
+		if rel, err := filepath.Rel(k.Root, abs); err == nil {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return ""
+}
+
+// markedFiles are the files a conflict's degraded marker or an edit of the
+// conflicted file can be on: the entry's path and its page's file.
+func (k *KB) markedFiles(c Conflict) []string {
+	files := []string{c.Path}
+	if f := k.conceptFile(c.ConceptID); c.Kind == "" && f != "" && f != c.Path {
+		files = append(files, f)
+	}
+	return files
+}
+
+// DropDegradedMarkers takes the server's marker off every conflicted page, so
+// that nothing uncommitted of its own stands in the way of a merge by hand.
+func (k *KB) DropDegradedMarkers() error {
+	conflicts, err := k.loadConflicts()
+	for _, c := range conflicts {
+		if c.Kind == "" {
+			k.dropDegradedMarker(c.ConceptID)
+		}
+	}
+	return err
+}
+
 // editedConflicts lists the conflicted files with an uncommitted change that
 // is not the degraded marker alone.
 func (k *KB) editedConflicts(conflicts []Conflict) []string {
@@ -492,8 +567,10 @@ func (k *KB) editedConflicts(conflicts []Conflict) []string {
 	}
 	var edited []string
 	for _, c := range conflicts {
-		if slices.Contains(dirty, c.Path) && (c.Kind != "" || !k.onlyMarked(c.Path)) {
-			edited = append(edited, c.Path)
+		for _, f := range k.markedFiles(c) {
+			if slices.Contains(dirty, f) && (c.Kind != "" || !k.onlyMarked(f)) {
+				edited = append(edited, f)
+			}
 		}
 	}
 	return edited
@@ -632,9 +709,19 @@ func (k *KB) AbortInterruptedResolution() error {
 		if err != nil {
 			return fmt.Errorf("the merge of an interrupted conflict resolution cannot be read: %w", err)
 		}
+		unstaged, err := gitx.UnstagedPaths(k.Root)
+		if err != nil {
+			return fmt.Errorf("the merge of an interrupted conflict resolution cannot be read: %w", err)
+		}
+		// A file equal to its recorded index entry holds what the server staged
+		// and was killed before recording.
+		stagedOnly := func(p, v string) bool {
+			index := func(s string) string { return s[:max(strings.LastIndexByte(s, ' '), 0)] }
+			return m.State[p] != "" && index(m.State[p]) == index(v) && !slices.Contains(unstaged, p)
+		}
 		var changed []string
 		for p, v := range now {
-			if m.State[p] != v {
+			if m.State[p] != v && !stagedOnly(p, v) {
 				changed = append(changed, p)
 			}
 		}
@@ -646,12 +733,15 @@ func (k *KB) AbortInterruptedResolution() error {
 		if len(changed) > 0 {
 			sort.Strings(changed)
 			return fmt.Errorf("a conflict resolution was interrupted and its merge has changed since (%s): "+
-				"the operator finishes it (`git commit`) or drops it (`git merge --abort`) in the server's clone", strings.Join(changed, ", "))
+				"the operator finishes it in the server's clone (`git commit`)", strings.Join(changed, ", "))
 		}
 		if m.Log != nil {
 			k.unstageLogEntry(m)
 			// The staged entry carried no file times.
 			gitx.RefreshIndex(k.Root)
+		}
+		if err := k.restoreStaged(); err != nil {
+			return fmt.Errorf("abort the interrupted resolution: %w", err)
 		}
 		if err := gitx.MergeAbort(k.Root); err != nil {
 			return fmt.Errorf("abort the interrupted resolution: %w", err)
@@ -662,6 +752,31 @@ func (k *KB) AbortInterruptedResolution() error {
 	}
 	k.clearMerging()
 	return nil
+}
+
+// restoreStaged writes from the index each file the merge staged and a kill
+// left unwritten, which the abort refuses as "not uptodate". Only staged ones:
+// an uncommitted edit outside the merge is never staged.
+func (k *KB) restoreStaged() error {
+	staged, err := gitx.StagedPaths(k.Root)
+	if err != nil {
+		return err
+	}
+	unstaged, err := gitx.UnstagedPaths(k.Root)
+	if err != nil {
+		return err
+	}
+	unmerged, err := gitx.UnmergedFiles(k.Root)
+	if err != nil {
+		return err
+	}
+	var stale []string
+	for _, p := range unstaged {
+		if slices.Contains(staged, p) && !slices.Contains(unmerged, p) {
+			stale = append(stale, p)
+		}
+	}
+	return gitx.CheckoutIndex(k.Root, stale...)
 }
 
 // replayLogEntry adds to log.md the entry a commit holds and the file lacks:
@@ -760,7 +875,8 @@ func (k *KB) stageLogEntry(entry string, m *openMerge) func(committed bool) {
 // dropDegradedMarker gives a page MarkDegraded marked the status it has in
 // HEAD, leaving any other uncommitted edit of it. Best-effort, like
 // MarkDegraded: a failure is logged.
-func (k *KB) dropDegradedMarker(id, path string) {
+func (k *KB) dropDegradedMarker(id string) {
+	path := k.conceptFile(id)
 	warn := func(err error) {
 		fmt.Fprintf(os.Stderr, "cartographer: unmark degraded %q: %v\n", id, err)
 	}
@@ -1003,7 +1119,7 @@ func (k *KB) FinalizeConflicts() ([]string, error) {
 // pages' degraded markers are stashed and dropped, and the merge commit holds
 // only the resolution. When the merge would overwrite such a change, git
 // refuses it and the call fails with the markers restored.
-func (k *KB) FinalizeConflictsKeeping() (ids, kept []string, err error) {
+func (k *KB) FinalizeConflictsKeeping(before ...BeforeMergeCommit) (ids, kept []string, err error) {
 	conflicts, err2 := k.loadConflicts()
 	err = err2
 	if err != nil {
@@ -1037,7 +1153,9 @@ func (k *KB) FinalizeConflictsKeeping() (ids, kept []string, err error) {
 	// discard: it stays where it is and is named to the caller.
 	isMarker := make(map[string]bool, len(conflicts))
 	for _, c := range conflicts {
-		isMarker[c.Path] = true
+		for _, f := range k.markedFiles(c) {
+			isMarker[f] = true
+		}
 	}
 	// markerPaths are the conflicted paths git tracks with a change: a degraded
 	// marker is a tracked edit. A pathspec git does not know (an untracked or
@@ -1097,6 +1215,25 @@ func (k *KB) FinalizeConflictsKeeping() (ids, kept []string, err error) {
 	}
 	k.saveMergeState(merging)
 
+	uncovered := func(files []string) error {
+		_ = gitx.MergeAbort(k.Root)
+		restore()
+		return &ErrUncoveredConflicts{Files: files, LocalSHA: conflicts[0].LocalSHA, RemoteSHA: remoteSHA, Branch: conflicts[0].Branch}
+	}
+	// Before anything is staged: a file/directory conflict would fail the
+	// staging with an error that names no way out.
+	if unmerged, uerr := gitx.UnmergedFiles(k.Root); uerr == nil {
+		var missing []string
+		for _, f := range unmerged {
+			if !IsReservedPath(f) && !slices.ContainsFunc(conflicts, func(c Conflict) bool { return c.Path == f }) {
+				missing = append(missing, f)
+			}
+		}
+		if len(missing) > 0 {
+			return nil, nil, uncovered(missing)
+		}
+	}
+
 	// Overwrite each conflicting file with its resolved content and stage it.
 	resolvedPaths := make(map[string]bool, len(conflicts))
 	for _, c := range conflicts {
@@ -1152,10 +1289,7 @@ func (k *KB) FinalizeConflictsKeeping() (ids, kept []string, err error) {
 			foreign = append(foreign, f)
 		}
 		if len(foreign) > 0 {
-			_ = gitx.MergeAbort(k.Root)
-			restore()
-			return nil, nil, fmt.Errorf("FinalizeConflicts: %d unexpected conflicting file(s) not in registry: %s",
-				len(foreign), strings.Join(foreign, ", "))
+			return nil, nil, uncovered(foreign)
 		}
 	}
 
@@ -1163,6 +1297,24 @@ func (k *KB) FinalizeConflictsKeeping() (ids, kept []string, err error) {
 	for _, c := range conflicts {
 		ids = append(ids, c.ConceptID)
 	}
+	// The index first: a kill in between leaves a merge that can still be
+	// aborted, a written and unstaged file does not.
+	write := func(rel, content string) error {
+		abs := filepath.Join(k.Root, filepath.FromSlash(rel))
+		if fi, err := os.Lstat(abs); err != nil || !fi.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", rel)
+		}
+		if err := gitx.StageContent(k.Root, rel, content); err != nil {
+			return err
+		}
+		k.saveMergeState(merging)
+		return writeFileAtomic(abs, []byte(content))
+	}
+	k.saveMergeState(merging)
+	for _, edit := range before {
+		edit(conflicts, kept, write)
+	}
+
 	msg := "resolve git conflict: " + strings.Join(ids, ", ")
 	logDone := k.stageLogEntry("git_conflict_resolve: "+strings.Join(ids, ", "), merging)
 	k.saveMergeState(merging)
