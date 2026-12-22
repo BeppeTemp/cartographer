@@ -31,7 +31,10 @@ type KBCaller interface {
 // implements KBHolder; the client's is in internal/plugin/star, the server's
 // answers for the KB of the call.
 type KBState struct {
-	Caller   KBCaller
+	Caller KBCaller
+	// Who describes the caller of the plugin call for kb.caller(): id, kind,
+	// via, client. Nil when the host knows no caller (a client-side run).
+	Who      map[string]string
 	ReadOnly bool
 	// Why names what made the call read-only when it is not the session.
 	Why string
@@ -128,8 +131,36 @@ type KBHolder interface {
 // Options.Extra, with an Ext that is a KBHolder.
 func KBModule() *starlarkstruct.Module {
 	return &starlarkstruct.Module{Name: "kb", Members: starlark.StringDict{
-		"call": starlark.NewBuiltin("kb.call", kbCall),
+		"call":   starlark.NewBuiltin("kb.call", kbCall),
+		"caller": starlark.NewBuiltin("kb.caller", kbCallerInfo),
 	}}
+}
+
+// kbCallerInfo is kb.caller(): a dict naming who made the plugin call (the
+// principal the server authorized), or None where no caller is known. It needs
+// permissions.kb, which the operator approves and plugin update flags: with
+// permissions.net alone a script could send its callers' identities out.
+func kbCallerInfo(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	c, err := CallPhase(thread, b.Name())
+	if err != nil {
+		return nil, err
+	}
+	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 0); err != nil {
+		return nil, err
+	}
+	if c.Perms == nil || (c.Perms.KB != "read" && c.Perms.KB != "write") {
+		return nil, DeniedErr("kb.caller needs permissions.kb in the manifest")
+	}
+	h, ok := c.Ext.(KBHolder)
+	if !ok || h.KB() == nil || h.KB().Who == nil {
+		return starlark.None, nil
+	}
+	d := starlark.NewDict(len(h.KB().Who))
+	for k, v := range h.KB().Who {
+		_ = d.SetKey(starlark.String(k), starlark.String(v))
+	}
+	d.Freeze()
+	return d, nil
 }
 
 // kbCall is kb.call(tool, **args), or kb.call(tool, {args}). The gate is the

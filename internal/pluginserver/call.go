@@ -46,6 +46,8 @@ type Request struct {
 	// that limit whatever this says.
 	KB         starcore.KBCaller
 	ReadOnlyKB bool
+	// Caller names who made the call, for kb.caller(): id, kind, via, client.
+	Caller map[string]string
 	// KBReadOnly limits kb.call to read-only tools without the session being
 	// read-only: the narrowing an export inherits from a writes=False tool or
 	// export that called it.
@@ -211,7 +213,7 @@ func (p *ScriptProgram) run(ctx context.Context, kind string, req Request) (stri
 		Ext: func(*starcore.CallCtx) any {
 			// A server script reaches core tools only (the adapter refuses a plugin's), so
 			// every name is a core tool for the server_depends check.
-			st := &starcore.KBState{Caller: req.KB, ReadOnly: req.ReadOnlyKB || kbRO, CoreTool: func(string) bool { return true }}
+			st := &starcore.KBState{Caller: req.KB, Who: req.Caller, ReadOnly: req.ReadOnlyKB || kbRO, CoreTool: func(string) bool { return true }}
 			if !req.ReadOnlyKB && kbRO {
 				st.Why = "this " + kind + " is registered writes=False or was called by one"
 			}

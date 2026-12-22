@@ -52,6 +52,17 @@ export called from another plugin's script can run beside a top-level call of th
 is measured on the process's heap, so a script running beside another counts the other's allocations too
 ([D2889](decisions/D2889-plugin-slots.md)).
 
+## Who called
+
+`kb.caller()` answers who made the plugin call, as a frozen dict of strings: `id` (the principal the server authorized,
+the id its audit records), `kind` (`human`, `client` or `surveyor`) and `client` (the MCP client the session declared, empty over the Atlas page relay or a REST call; the caller declares
+it and nothing verifies it, unlike `id`).
+An export answers for the call that reached it, so a dependency sees the same caller. It needs `permissions.kb`
+(read or write), which the operator approves and `plugin update` flags: a plugin with only `permissions.net` could
+otherwise send its callers' identities out. The token behind a person a trusted proxy named is never given. A script uses it to sign what it writes or to tell two callers apart, never to
+authorize: the server already decided what the caller may do, and every `kb.call` is held to it. On a client-side run
+(a command, an event, the bridge), or with no authorized caller, it returns `None` ([D2892](decisions/D2892-script-caller.md)).
+
 ## Exports
 
 A server script may `export` functions and `plugins.call` the exports of the plugins it depends on, on the same KB and
