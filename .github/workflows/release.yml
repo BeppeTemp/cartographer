@@ -365,7 +365,7 @@ jobs:
           set -euo pipefail
           export PATH="$BIN:$PATH"
           printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USER" --password-stdin
-          out=$(helm push "$RUNNER_TEMP/chart/cartographer-${TAG#v}.tgz" oci://ghcr.io/beppetemp/charts 2>&1) || { printf '%s\n' "$out" >&2; exit 1; }
+          out=$(scripts/helm-push.sh "$RUNNER_TEMP/chart/cartographer-${TAG#v}.tgz" oci://ghcr.io/beppetemp/charts)
           printf '%s\n' "$out"
           digest=$(printf '%s\n' "$out" | sed -n 's/^Digest: //p')
           pushed=$(printf '%s\n' "$out" | sed -n 's/^Pushed: //p')
