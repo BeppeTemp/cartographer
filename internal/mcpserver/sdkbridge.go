@@ -572,6 +572,11 @@ func (s *Server) guideMiddleware() sdk.Middleware {
 	}
 }
 
+// MetaAllTools is the _meta key of a tools/list request that asks for the
+// advanced tools too, which the agent profile hides. It widens only that: the
+// read-only and read-min filters and the authorization of a call are unchanged.
+const MetaAllTools = "cartographer/allTools"
+
 // agentProfileMiddleware hides advanced tools from tools/list while leaving
 // them callable through tools/call (D65). The SDK lists every tool added to
 // it, so the filter is applied to the result rather than at registration —
@@ -591,6 +596,9 @@ func (s *Server) agentProfileMiddleware() sdk.Middleware {
 			readOnly := s.readOnlySession || s.tokenReadOnly || s.kbsReadOnly
 			readMin := s.readMinSession
 			s.mu.Unlock()
+			if p, ok := req.GetParams().(*sdk.ListToolsParams); ok && p != nil && p.Meta[MetaAllTools] == true {
+				hide = false // `cartographer call --describe` (#2923)
+			}
 			if !hide && !readOnly && !readMin {
 				return res, nil
 			}

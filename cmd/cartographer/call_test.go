@@ -17,6 +17,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/configurator"
+	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/testtree"
@@ -241,6 +242,79 @@ func TestCallListAndDescribe(t *testing.T) {
 	code, _, e = runCall(t, "", "--provider", "claude", "--dir", ws, "--describe", "nope")
 	if code != 2 || !strings.Contains(e, `unknown tool "nope"; run "cartographer call --provider claude --list"`) {
 		t.Errorf("describe unknown: %d %q", code, e)
+	}
+}
+
+// --describe asks the server for the advanced tools a call can run; --list
+// keeps the advertised set (#2923).
+func TestCallDescribeAsksForHiddenTools(t *testing.T) {
+	_, _, ws := newCallEnv(t, func(method string, p map[string]any) any {
+		tools := []any{map[string]any{"name": "search"}}
+		if meta, _ := p["_meta"].(map[string]any); meta[mcpserver.MetaAllTools] == true {
+			tools = append(tools, map[string]any{"name": "lease"})
+		}
+		return map[string]any{"tools": tools}
+	})
+	code, out, e := runCall(t, "", "--provider", "claude", "--dir", ws, "--describe", "lease")
+	if code != 0 || !strings.Contains(out, `"lease"`) {
+		t.Errorf("describe hidden: %d %q %q", code, out, e)
+	}
+	code, out, e = runCall(t, "", "--provider", "claude", "--dir", ws, "--list")
+	if code != 0 || strings.Contains(out, "lease") {
+		t.Errorf("list: %d %q %q", code, out, e)
+	}
+}
+
+// A key=value word of a hidden tool is typed by its schema too (#2923).
+func TestCallCoercesForAHiddenTool(t *testing.T) {
+	var got map[string]any
+	_, _, ws := newCallEnv(t, func(method string, p map[string]any) any {
+		if method == "tools/call" {
+			got, _ = p["arguments"].(map[string]any)
+			return textResult("ok", false)
+		}
+		tools := []any{map[string]any{"name": "search"}}
+		if meta, _ := p["_meta"].(map[string]any); meta[mcpserver.MetaAllTools] == true {
+			tools = append(tools, map[string]any{"name": "lease", "inputSchema": map[string]any{"type": "object",
+				"properties": map[string]any{"holder": map[string]any{"type": "string"}, "ttl_seconds": map[string]any{"type": "integer"}}}})
+		}
+		return map[string]any{"tools": tools}
+	})
+	code, _, e := runCall(t, "", "--provider", "claude", "--dir", ws, "lease", "holder=5", "ttl_seconds=60")
+	if code != 0 || got["holder"] != "5" || got["ttl_seconds"] != float64(60) {
+		t.Errorf("typed by the hidden schema: %d %v %q", code, got, e)
+	}
+}
+
+// A plugin tool named like an advanced server tool is the one every form of a
+// call runs: the wider listing is not asked for a name already served.
+func TestCallKeepsAPluginToolNamedLikeAHiddenOne(t *testing.T) {
+	var serverCalls int
+	_, _, ws := newCallEnv(t, func(method string, p map[string]any) any {
+		if method == "tools/call" {
+			serverCalls++
+			return textResult("the server's", false)
+		}
+		tools := []any{map[string]any{"name": "search"}}
+		if meta, _ := p["_meta"].(map[string]any); meta[mcpserver.MetaAllTools] == true {
+			tools = append(tools, map[string]any{"name": "graph_path"}, map[string]any{"name": "lease"})
+		}
+		return map[string]any{"tools": tools}
+	})
+	installCallPlugin(t, "graph", `def path(args):
+    return "plugin " + args.get("who", "")
+
+tool("path", path, "walks", params={"type": "object", "properties": {"who": {"type": "string"}}})
+`)
+	for _, args := range [][]string{{"graph_path", "who=ann"}, {"graph_path", "--json", `{"who":"ann"}`}} {
+		code, out, e := runCall(t, "", append([]string{"--provider", "claude", "--dir", ws}, args...)...)
+		if code != 0 || !strings.Contains(out, "plugin ann") || serverCalls != 0 {
+			t.Errorf("%v: %d %q %q, server calls %d", args, code, out, e, serverCalls)
+		}
+	}
+	code, out, e := runCall(t, "", "--provider", "claude", "--dir", ws, "--describe", "graph_path,lease")
+	if code != 0 || !strings.Contains(out, "[plugin graph] walks") || !strings.Contains(out, `"lease"`) {
+		t.Errorf("describe: %d %q %q", code, out, e)
 	}
 }
 

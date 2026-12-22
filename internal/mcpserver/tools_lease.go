@@ -71,7 +71,7 @@ type leaseArgs struct {
 	Action     string `json:"action"`
 	Name       string `json:"name"`
 	Holder     string `json:"holder"`
-	TTLSeconds int    `json:"ttl_seconds"`
+	TTLSeconds *int   `json:"ttl_seconds"` // nil: not given
 	Token      string `json:"token"`
 	Prefix     string `json:"prefix"`
 }
@@ -98,7 +98,7 @@ func (a leaseArgs) check() error {
 	if hasControl(a.Name) || hasControl(a.Holder) {
 		return fmt.Errorf("name and holder may not hold control characters")
 	}
-	if a.TTLSeconds < 0 || a.TTLSeconds > int(leaseMaxTTL/time.Second) {
+	if a.TTLSeconds != nil && (*a.TTLSeconds < 1 || *a.TTLSeconds > int(leaseMaxTTL/time.Second)) {
 		return fmt.Errorf("ttl_seconds must be 1 to %d", int(leaseMaxTTL/time.Second))
 	}
 	return nil
@@ -127,8 +127,8 @@ func newLeaseToken() string {
 // token's owner, or reports who holds it.
 func (t *leaseTable) acquire(a leaseArgs, owner string) map[string]any {
 	ttl := leaseDefaultTTL
-	if a.TTLSeconds > 0 {
-		ttl = time.Duration(a.TTLSeconds) * time.Second
+	if a.TTLSeconds != nil {
+		ttl = time.Duration(*a.TTLSeconds) * time.Second
 	}
 	now := leaseNow().UTC()
 	t.mu.Lock()
@@ -136,13 +136,17 @@ func (t *leaseTable) acquire(a leaseArgs, owner string) map[string]any {
 	l := t.live(a.Name, now)
 	switch {
 	case l != nil && a.Token != "" && sameToken(a.Token, l.token): // renewal
-		if a.TTLSeconds > 0 {
+		if a.TTLSeconds != nil {
 			l.ttl = ttl
 		}
 		l.Expires = now.Add(l.ttl)
 		return map[string]any{"acquired": true, "renewed": true, "name": l.Name, "holder": l.Holder, "token": l.token, "expires_at": l.Expires}
 	case l != nil:
-		return map[string]any{"acquired": false, "name": l.Name, "holder": l.Holder, "expires_at": l.Expires}
+		out := map[string]any{"acquired": false, "name": l.Name, "holder": l.Holder, "expires_at": l.Expires}
+		if a.Token != "" { // a renewal that lost the claim
+			out["reason"] = "token_not_current"
+		}
+		return out
 	case a.Token != "":
 		// The token's lease expired or was never this one: renewing it would
 		// hand a lost claim back without the caller knowing it lapsed.

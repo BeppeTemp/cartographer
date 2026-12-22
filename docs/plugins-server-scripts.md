@@ -55,7 +55,7 @@ is measured on the process's heap, so a script running beside another counts the
 ## Who called
 
 `kb.caller()` answers who made the plugin call, as a frozen dict of strings: `id` (the principal the server authorized,
-the id its audit records), `kind` (`human`, `client` or `surveyor`) and `client` (the MCP client the session declared, empty over the Atlas page relay or a REST call; the caller declares
+the id its audit records), `kind` (`human`, `client` or `surveyor`) and `client` (the MCP client the session declared, empty over the Atlas page relay or a REST call, and for an HTTP client that gave its name only in the 2025 handshake; the caller declares
 it and nothing verifies it, unlike `id`).
 An export answers for the call that reached it, so a dependency sees the same caller. It needs `permissions.kb`
 (read or write), which the operator approves and `plugin update` flags: a plugin with only `permissions.net` could
@@ -72,7 +72,7 @@ git, emptied by a restart, and separate per KB, so a plugin pinned on two KBs ne
 `state.delete(key)` answers whether a live value was removed; `state.keys(prefix="")` lists the live keys, sorted. A key
 is 1 to 256 bytes. One store holds at most 1024 keys and 4 MiB, and every store of the server together at most
 64 MiB; past that `set` fails with a limit error and the value it would have replaced stays. Expired values are freed
-at least once a minute. A store belongs to the plugin's name, not its version: a new version of the plugin reads what
+by a `set`, at most once a minute. A store belongs to the plugin's name, not its version: a new version of the plugin reads what
 the old one left. It needs no
 permission and is not limited by a read-only session or a `writes=False` tool (it writes nothing in the KB): it holds
 only what the plugin's own calls put there, every caller of the plugin on that KB reads it, and

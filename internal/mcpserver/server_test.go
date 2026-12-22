@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -3697,6 +3698,51 @@ func listToolNames(t *testing.T, s *Server) map[string]bool {
 	return names
 }
 
+// The _meta key lifts the agent profile only: a read-only session still lists
+// no write tool, and a read-min one only its own set (#2923).
+func TestServer_AllToolsKeyKeepsTheSessionFilters(t *testing.T) {
+	t.Parallel()
+	s := New("test")
+	RegisterKBTools(s, setupTestKB(t), Deps{})
+	s.SetToolsProfile("agent")
+	list := func() []string {
+		resps := runMCPSequence(t, s, []string{
+			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`,
+			`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"` + MetaAllTools + `":true}}}`,
+		})
+		b, _ := json.Marshal(resps[1].Result)
+		var r struct {
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+		}
+		if err := json.Unmarshal(b, &r); err != nil || len(r.Tools) == 0 {
+			t.Fatalf("tools/list: %v %s", err, b)
+		}
+		var names []string
+		for _, tool := range r.Tools {
+			names = append(names, tool.Name)
+		}
+		return names
+	}
+	s.readOnlySession = true
+	ro := list()
+	if !slices.Contains(ro, "graph_path") {
+		t.Errorf("read-only: the key lists no advanced read tool: %v", ro)
+	}
+	for _, n := range ro {
+		if s.toolWrites(n) {
+			t.Errorf("read-only: write tool %q listed", n)
+		}
+	}
+	s.readOnlySession, s.readMinSession = false, true
+	for _, n := range list() {
+		if !inReadMinProfile(n) {
+			t.Errorf("read-min: %q listed", n)
+		}
+	}
+}
+
 // TestServer_ToolsProfile is the golden test for the tools profile (D65):
 // under "agent" tools/list advertises exactly the core set below; everything
 // else must be classified in advancedToolNames (visibility.go). Adding a tool
@@ -3746,6 +3792,15 @@ func TestServer_ToolsProfile(t *testing.T) {
 			t.Errorf("agent profile: advanced tool %q must not be advertised", name)
 		}
 		t.Errorf("agent profile: expected %d tools, got %d", len(agentVisible), len(got))
+	}
+
+	// The _meta key lists the advanced tools too (#2923).
+	all2 := runMCPSequence(t, s, []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"` + MetaAllTools + `":true}}}`,
+	})
+	if b, _ := json.Marshal(all2[1].Result); !strings.Contains(string(b), `"name":"lease"`) {
+		t.Errorf("tools/list with %s does not list lease: %s", MetaAllTools, b)
 	}
 
 	// Classification completeness: every registered tool is either core or advanced.

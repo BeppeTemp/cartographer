@@ -377,11 +377,14 @@ The entry names the binary that wrote it. Without a `cartographer` command on `P
 `cartographer call --provider <p> <tool> [key=value…] [--json '<object>'|-]` sends one stateless
 `tools/call` and exits; `--list` prints `name<TAB>first sentence` per tool, `--describe <tool>` the
 description and input schema (`--describe a,b` several tools at once: one JSON array in the order asked,
-one `tools/list`; an empty, repeated or unknown name is exit 2 with nothing on stdout). It drives the same bridge as `cartographer mcp`, so the scope is
+one `tools/list`; an empty, repeated or unknown name is exit 2 with nothing on stdout). `--describe` also finds the
+advanced tools `--list` does not show ([control-plane](control-plane.md), marked **[A]**), against a server of this
+version or later. It drives the same bridge as `cartographer mcp`, so the scope is
 identical: the provider plus the working directory (`--dir` overrides it), with the unbound read-only
 default and `knowledge_bases` access. A value that parses as JSON (`limit=5`, `ids=["a"]`, `title="2026"`)
 is passed typed, anything else as a string, then retyped by the tool's input schema (one `tools/list`,
-fetched when the call has `key=value` words): a `string` property keeps the raw text (`query=2026`,
+fetched when the call has `key=value` words, again with the advanced tools when the
+name is not in it): a `string` property keeps the raw text (`query=2026`,
 `query=null`), an `array` property wraps a value that is not an array (`where=status=open`); a key the
 schema does not declare, or a bridge that cannot list tools, keeps the parsed value. `--json` takes an
 object (`-` reads stdin, 16 MiB) and stays verbatim; a key given twice, in pairs or with `--json`, is a
