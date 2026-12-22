@@ -399,7 +399,7 @@ func TestCallWrites_FollowsWhatCommits(t *testing.T) {
 	k := setupTestKB(t)
 	s := New("test")
 	RegisterKBTools(s, k, Deps{BundleFS: fstest.MapFS{}})
-	notJudged := map[string]bool{"commit_gate": true, "reindex": true, "secret_resolve": true, "contradiction_report": true}
+	notJudged := map[string]bool{"commit_gate": true, "reindex": true, "secret_resolve": true, "contradiction_report": true, "lease": true}
 	for name, tool := range s.Tools() {
 		if !ToolRequiresWrite(name) {
 			continue

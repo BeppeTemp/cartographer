@@ -372,6 +372,10 @@ A git merge conflict is recorded in the conflict registry: a rebase conflict is 
   registered (`D2732`); a hand edit keeps the conflict,
   whose refusal then says `theirs` keeps the remote file.
 
+An entry is used only when it names a file of the KB, with the `concept_id` and
+`kind` of that path: a clean relative path with `/` separators, outside `.git`
+and `.cartographer`. On Linux and macOS a `\` is part of a name.
+
 No message hands the agent a git command. For conflicting concept files the
 server records local/remote SHAs in
 `.cartographer/conflicts.json` and marks the working copy's concept
@@ -382,7 +386,9 @@ While the registry is not empty, `gitWrap` refuses every write after the sync st
 Unmerged paths in the clone (what `gitx.ErrUnmergedLeft` reports: an autostash re-apply that could not be undone) are no registered conflict, and a sync that failed to fetch never looks for them, so `gitWrap` also refuses a write while `gitx.UnmergedFiles` is non-empty, naming the paths (those the caller can see) and that the operator resolves them in the clone; `SyncOut` ends its retry loop at once on `ErrUnmergedLeft`, like on a conflict, and refuses before any push when the clone holds unmerged paths (the push worker would otherwise meet the same failure at every write).
 
 Reads and `git_conflict_resolve` stay available. `conflicts_list` exposes the
-registry and `sync_check` reports `open_conflicts`.
+registry and `sync_check` reports `open_conflicts`. `concept_read` with `rev` set to
+a conflict's `local_sha` or `remote_sha` reads that side of a page, for a caller who
+sees the whole KB; an artifact's remote side has no MCP read.
 
 The async push worker's conflict handler (`OnPushConflict`: it writes `conflicts.json` and the `status: degraded` markers) runs inside the same KB lock as the push that hit the conflict, like the inline push and the read refresh; run after the lock was released, it raced a concurrent write's patch, was swept into that write's commit or erased by its discard.
 
@@ -392,6 +398,33 @@ The async push worker's conflict handler (`OnPushConflict`: it writes `conflicts
 - `theirs` — retain the remote version;
 - `edit` — use the supplied complete reconciled file;
 - `union` — both sides' lines, for a reserved `log.md` or `index.md` entry only.
+
+When one side deleted the file and the other changed it, the side that deleted it
+is chosen like the other one, and choosing it deletes the file, page or artifact;
+`conflicts_list` says which side that is, and the answer of the resolution names
+what it deleted. An absence is a deletion only when the merge base of the two
+sides has the path. A page renamed on one side and edited on both is registered
+under the new path, which the other side never had: the strategy of that side is
+refused, nothing is recorded, and the other strategy, or `edit` for a page,
+resolves it. A file both sides lack and the merge base has is deleted; one that
+none of the three has was moved there by git (added in a folder the other side
+renamed), and either strategy keeps it. If the final merge no longer has it (a
+later local commit moved it on), nothing is left to choose and the merge's own
+result stands. A reserved file that conflicted beside a concept and that the
+remote deleted keeps its local version: nobody chose its deletion.
+
+A conflict detected again while others are still open keeps its recorded
+resolution only while the page has the same content in the new remote commit as
+in the one the resolution was made against; a remote commit on other files drops
+nothing, and a file absent from both commits counts as unchanged. When the content
+differs, the file is in only one of them, or either commit cannot be read, the
+resolution is dropped and the conflict is pending again: `conflicts_list` shows
+`resolution_dropped: true`, and the `git_conflict_resolve` answer that reports
+pending conflicts names the page.
+A page that stops conflicting is not detected again, so the same comparison is
+made once more before the merge, against the newest remote commit the registry
+records: if a resolved page differs there, its resolution is dropped, nothing is
+merged and the answer reports it as pending.
 
 After every registered conflict has a resolution, one merge
 transaction materializes the selected contents, commits and attempts the push. Only the conflicted pages' degraded markers are stashed and dropped, and the merge commit holds only the resolution: any other uncommitted change in the tree (a hand edit, the residue of a failed write: `commitExternalChanges` is skipped while conflicts are open) stays where it is and `git_conflict_resolve` names it in its answer; if the merge would overwrite it, git refuses the merge and the markers are restored.
@@ -450,13 +483,17 @@ which can be a few milliseconds ahead of its commit; the next read corrects it.
 
 ## Plugin tool calls
 
-A plugin tool (a pinned plugin's `server.star`) runs one at a time per process: one process-wide slot, taken within the
-pin's `call_timeout` (which starts at the request), else the call fails `busy`. The heap watchdog samples the whole process,
-so a second script running beside the first would count against it. The slot serialises scripts only: the
+A plugin tool (a pinned plugin's `server.star`) takes its plugin's slot, then one of four process-wide slots, both
+within the pin's `call_timeout` (which starts at the request), else the call fails `busy` and gives back what it took:
+two top-level calls of one plugin never run together, calls of different plugins do, at most four at once
+([D2889](decisions/D2889-plugin-slots.md)). The heap watchdog samples the whole process, so a script running
+beside another counts the other's allocations against its cap. The slots serialise scripts only: the
 core tools of other callers run beside a script, and their allocations count against its heap cap too, so a script that
 allocates little can be cancelled by a busy server (the cap is approximate by design, `starcore/limits.go`). The tool takes no KB lock itself: it is not git-wrapped,
 and each `kb.call` it makes is an ordinary call that takes the lock, runs the write veto and writes its own audit pair
-inside the plugin call's pair. A call that holds the slot never waits on it again, and `kb.call` refuses a plugin tool.
+inside the plugin call's pair. A call that holds a slot never waits on one again: an export it calls, of its own plugin or of a dependency, runs
+inside the caller's slot, so a dependency's export can run beside a top-level call of that dependency. `kb.call`
+refuses a plugin tool.
 
 ## Operator recovery
 

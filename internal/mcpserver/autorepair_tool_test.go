@@ -118,7 +118,7 @@ func TestKBRepairAutoRefusesAnOpenConflict(t *testing.T) {
 	if err := os.MkdirAll(k.Root+"/.cartographer", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	conflicts := `[{"concept_id":"ops/n0","path":"ops/n0.md","detected_at":"2026-01-01T00:00:00Z"}]`
+	conflicts := `[{"concept_id":"ops/n0","path":"data/ops/n0.md","detected_at":"2026-01-01T00:00:00Z"}]`
 	if err := os.WriteFile(k.Root+"/.cartographer/conflicts.json", []byte(conflicts), 0o644); err != nil {
 		t.Fatal(err)
 	}

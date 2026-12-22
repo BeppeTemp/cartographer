@@ -10,6 +10,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/gitx"
+	"github.com/BeppeTemp/cartographer/internal/kbtest"
 	"github.com/BeppeTemp/cartographer/internal/okf"
 )
 
@@ -84,6 +85,119 @@ func TestConceptBatch_CreateAndExpandIsOneCommit(t *testing.T) {
 	log, _ := k.ReadRaw("log.md")
 	if !strings.Contains(log, "- batch/parent (expanded)") {
 		t.Errorf("the log line does not say the page was expanded:\n%s", log)
+	}
+}
+
+// AC-child-under-flat-page-1: a child below a flat page is refused by the batch
+// (dry_run too), by concept_write and by concept_move, and nothing is committed.
+func TestConceptBatchExpand_ChildBelowAFlatPageIsRefused(t *testing.T) {
+	t.Parallel()
+	k, _ := setupGitKB(t)
+	s := New("test")
+	RegisterKBTools(s, k, Deps{})
+	page := func(id, body string) map[string]any {
+		return map[string]any{"op": "write", "id": id, "frontmatter": map[string]any{"type": "Note", "title": "P"}, "body": body}
+	}
+	parent := page("batch/parent", "# P\n\n[[batch/parent/child]]\n")
+	child := page("batch/parent/child", "# P\n\n[[batch/parent]]\n")
+	check := func(what, before string, res ToolResult) {
+		t.Helper()
+		text := res.Content[0].Text
+		for _, want := range []string{"expanded_ambiguous", "concept_expand", "link it from batch/parent"} {
+			if !res.IsError || !strings.Contains(strings.ReplaceAll(text, `\"`, `"`), want) {
+				t.Errorf("%s: want %s in the refusal, got %s", what, want, text)
+			}
+		}
+		if strings.Contains(strings.ReplaceAll(text, `\"`, `"`), `"op":"expand"`) {
+			t.Errorf("%s: the refusal names the expand op: %s", what, text)
+		}
+		if after := gitCommitCount(t, k.Root); after != before {
+			t.Errorf("%s: committed", what)
+		}
+		if _, err := os.Stat(filepath.Join(k.DataRoot(), "batch", "parent")); !os.IsNotExist(err) {
+			t.Errorf("%s: a folder was left behind: %v", what, err)
+		}
+	}
+	before := gitCommitCount(t, k.Root)
+	for _, ops := range [][]map[string]any{{parent, child}, {child, parent}} {
+		check("batch", before, batchFixtureCall(t, s, 2, ops))
+		dry := artifactCallMsg(t, 3, "concept_batch", map[string]any{"operations": ops, "dry_run": true})
+		check("dry run", before, decodeToolResult(t, runMCPSequence(t, s, []string{initMsg, dry})[1]))
+	}
+
+	batchExpandEntries(t, batchFixtureCall(t, s, 4, []map[string]any{
+		page("batch/parent", "# P\n"), page("batch/kid", "# P\n\n[[batch/parent]]\n"),
+	}))
+	before = gitCommitCount(t, k.Root)
+	call := func(id int, tool string, args map[string]any) ToolResult {
+		return decodeToolResult(t, runMCPSequence(t, s, []string{initMsg, artifactCallMsg(t, id, tool, args)})[1])
+	}
+	check("concept_write", before, call(5, "concept_write", map[string]any{"id": "batch/parent/child", "frontmatter": child["frontmatter"], "body": child["body"]}))
+	check("concept_move", before, call(6, "concept_move", map[string]any{"source_id": "batch/kid", "target_id": "batch/parent/kid"}))
+}
+
+// The way out the refusal names commits in a map with a curated index, where the
+// batch's expand of an existing page is refused (#2913).
+func TestChildBelowAFlatPage_NamedWayOutInCuratedMap(t *testing.T) {
+	t.Parallel()
+	k, _ := setupGitKB(t)
+	seedIndexMaps(t, k, mapFiles("pages", ""))
+	if _, err := k.CommitOpAs("test: seed", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	s := New("test")
+	RegisterKBTools(s, k, Deps{})
+	call := func(tool, args string) string {
+		t.Helper()
+		text, isErr := callJSON(t, s, adminCtx, tool, args)
+		if isErr {
+			t.Fatalf("%s: %s", tool, text)
+		}
+		return text
+	}
+	call("concept_write", cwArgs("pages/flat", "Flat", "# Flat\n", map[string]any{"index_entry": true}))
+	child := cwArgs("pages/flat/child", "Child", "# Child\n\n[[pages/flat]]\n", nil)
+	text, isErr := callJSON(t, s, adminCtx, "concept_write", child)
+	if !isErr || !strings.Contains(text, "expand pages/flat first with concept_expand") || strings.Contains(strings.ReplaceAll(text, `\"`, `"`), `"op"`) {
+		t.Fatalf("refusal: err=%v %s", isErr, text)
+	}
+	call("concept_expand", `{"id":"pages/flat"}`)
+	res := batchFixtureCall(t, s, 2, []map[string]any{
+		{"op": "write", "id": "pages/flat/child", "frontmatter": map[string]any{"type": "Note", "title": "Child"}, "body": "# Child\n\n[[pages/flat]]\n"},
+		{"op": "patch", "id": "pages/flat", "if_match": readHash(t, k, "pages/flat"), "old_string": "# Flat", "new_string": "# Flat\n\n[[pages/flat/child]]"},
+	})
+	if res.IsError {
+		t.Fatal(res.Content[0].Text)
+	}
+}
+
+// AC-child-under-flat-page-2: a batch that expands the parent commits, wherever the
+// child is; an expand of a new parent follows the write that creates it.
+func TestConceptBatchExpand_DocumentedBatchCommits(t *testing.T) {
+	t.Parallel()
+	k, _ := setupGitKB(t)
+	s := New("test")
+	RegisterKBTools(s, k, Deps{})
+	page := func(id, link string) map[string]any {
+		return map[string]any{"op": "write", "id": id, "frontmatter": map[string]any{"type": "Note", "title": id}, "body": "[[" + link + "]]\n"}
+	}
+	for i, order := range []string{"cwe", "wce", "wec"} {
+		id := "batch/new-" + order
+		byKind := map[rune]map[string]any{
+			'w': page(id, id+"/child"), 'e': {"op": "expand", "id": id}, 'c': page(id+"/child", id),
+		}
+		var ops []map[string]any
+		for _, r := range order {
+			ops = append(ops, byKind[r])
+		}
+		batchExpandEntries(t, batchFixtureCall(t, s, 10+i, ops))
+	}
+	for i, order := range []string{"ce", "ec"} {
+		id := "batch/old-" + order
+		batchExpandEntries(t, batchFixtureCall(t, s, 20+i, []map[string]any{page(id, "batch/new-cwe")}))
+		byKind := map[rune]map[string]any{'e': {"op": "expand", "id": id}, 'c': page(id+"/child", id)}
+		ops := []map[string]any{byKind[rune(order[0])], byKind[rune(order[1])], page(id+"-linker", id+"/child")}
+		batchExpandEntries(t, batchFixtureCall(t, s, 30+i, ops))
 	}
 }
 
@@ -311,5 +425,81 @@ func TestRelabelBatchError_UsesTheStagedImportLabel(t *testing.T) {
 	}
 	if msg := "operation 9 of 9 (z): x"; relabelBatchError(msg, labels) != msg {
 		t.Error("an index out of range must stay as it is")
+	}
+}
+
+// AC-child-under-flat-page-1: a move list with one target below a flat page
+// moves nothing, also in a KB without git, where nothing restores the tree.
+func TestConceptMoveBelowFlatPage_RefusedBeforeAnyMove(t *testing.T) {
+	t.Parallel()
+	k := kbtest.New(t)
+	if err := os.RemoveAll(filepath.Join(k.Root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	s := New("test")
+	RegisterKBTools(s, k, Deps{})
+	for _, id := range []string{"a", "b", "page"} {
+		driftWrite(t, k, "ops/"+id+".md", "---\ntype: Note\ntitle: P\n---\n# P\n")
+	}
+	for name, moves := range map[string][]map[string]any{
+		"parent on disk": {{"source_id": "ops/a", "target_id": "ops/x"}, {"source_id": "ops/b", "target_id": "ops/page/kid"}},
+		"parent arrives": {{"source_id": "ops/a", "target_id": "ops/new"}, {"source_id": "ops/b", "target_id": "ops/new/kid"}},
+	} {
+		res := decodeToolResult(t, runMCPSequence(t, s, []string{initMsg, artifactCallMsg(t, 2, "concept_move", map[string]any{"moves": moves})})[1])
+		if !res.IsError || !strings.Contains(res.Content[0].Text, "expanded_ambiguous") {
+			t.Errorf("%s: %s", name, res.Content[0].Text)
+		}
+		for rel, want := range map[string]bool{"a.md": true, "b.md": true, "x.md": false, "new.md": false, "page": false, "new": false} {
+			if _, err := os.Stat(filepath.Join(k.DataRoot(), "ops", rel)); (err == nil) != want {
+				t.Errorf("%s: ops/%s exists = %v, want %v", name, rel, err == nil, want)
+			}
+		}
+	}
+}
+
+// A move that takes the flat page away is not refused, in either order of the
+// list: the page ends under the generated stub and the flat file is gone.
+func TestConceptMoveBelowFlatPage_ParentMovedAway(t *testing.T) {
+	t.Parallel()
+	self := map[string]any{"source_id": "batch/page", "target_id": "batch/page/kid"}
+	kid := map[string]any{"source_id": "batch/kid", "target_id": "batch/page/kid"}
+	away := map[string]any{"source_id": "batch/page", "target_id": "batch/other"}
+	for name, c := range map[string]struct {
+		moves []map[string]any
+		links []string // what the linker links afterwards
+	}{
+		"below itself": {[]map[string]any{self}, []string{"page/kid.md", "kid.md"}},
+		"child first":  {[]map[string]any{kid, away}, []string{"other.md", "page/kid.md"}},
+		"parent first": {[]map[string]any{away, kid}, []string{"other.md", "page/kid.md"}},
+	} {
+		k, _ := setupGitKB(t)
+		s := New("test")
+		RegisterKBTools(s, k, Deps{})
+		page := func(id, body string) map[string]any {
+			return map[string]any{"op": "write", "id": id, "frontmatter": map[string]any{"type": "Note", "title": id}, "body": body}
+		}
+		batchExpandEntries(t, batchFixtureCall(t, s, 2, []map[string]any{
+			page("batch/page", "[l](linker.md)\n"), page("batch/kid", "[l](linker.md)\n"),
+			page("batch/linker", "[p](page.md) and [k](kid.md)\n"),
+		}))
+		res := decodeToolResult(t, runMCPSequence(t, s, []string{initMsg, artifactCallMsg(t, 3, "concept_move", map[string]any{"moves": c.moves})})[1])
+		if res.IsError {
+			t.Errorf("%s: %s", name, res.Content[0].Text)
+			continue
+		}
+		for rel, want := range map[string]bool{"page.md": false, "page/index.md": true, "page/kid.md": true} {
+			if _, err := os.Stat(filepath.Join(k.DataRoot(), "batch", rel)); (err == nil) != want {
+				t.Errorf("%s: batch/%s exists = %v, want %v", name, rel, err == nil, want)
+			}
+		}
+		if !k.GeneratedExpandedIndex("batch/page") {
+			t.Errorf("%s: page/index.md is not the stub", name)
+		}
+		linker, _ := k.ReadRaw("batch/linker.md")
+		for _, l := range c.links {
+			if !strings.Contains(linker, "("+l+")") {
+				t.Errorf("%s: linker does not link %s:\n%s", name, l, linker)
+			}
+		}
 	}
 }

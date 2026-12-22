@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -499,10 +501,8 @@ func toolGateCheck(k *kb.KB) Tool {
 			if err := json.Unmarshal(args, &params); err != nil {
 				return errorResult("invalid params: " + err.Error()), nil
 			}
-			ids := make([]okf.ConceptID, len(params.ChangedIDs))
-			for i, s := range params.ChangedIDs {
-				ids[i] = okf.ConceptID(s)
-			}
+			changed := splitChangedIDs(k, params.ChangedIDs)
+			ids := changed.ids
 
 			pass := true
 
@@ -551,7 +551,13 @@ func toolGateCheck(k *kb.KB) Tool {
 			// 2. Lint
 			var lintFindings []lint.Finding
 			if scopedToIDs {
-				lintFindings = writeLintFindings(k, params.ChangedIDs, nil, nil)
+				lintFindings = writeLintFindings(k, changed.concepts, nil, nil)
+				for _, m := range changed.maps {
+					// CheckMapIndex is all lint has on the index: what the page
+					// checks say of the same file would come twice.
+					lintFindings = slices.DeleteFunc(lintFindings, func(f lint.Finding) bool { return f.Path == m+"/index.md" })
+					lintFindings = append(lintFindings, lint.CheckMapIndex(k, m)...)
+				}
 			} else {
 				var err error
 				lintFindings, err = lintRunFn(k, params.Scope, params.ScopeNeighbors)
@@ -629,13 +635,67 @@ func toolGateCheck(k *kb.KB) Tool {
 				result["blocked_by"] = gateBlockedBy(valErrs, lintFindings, gate.Blockers)
 			}
 			warns := gateWarningMessages(gate)
-			warns = append(warns, unknownChangedIDs(k, params.ChangedIDs, scopedToIDs)...)
+			if scopedToIDs {
+				warns = append(warns, changed.warnings...)
+			}
+			warns = append(warns, unknownChangedIDs(k, changed.concepts, scopedToIDs)...)
 			if len(warns) > 0 {
 				result["warnings"] = warns
 			}
 			return jsonResult(result), nil
 		},
 	}
+}
+
+// changedIDs is gate_check's changed_ids sorted by what each one names.
+type changedIDs struct {
+	ids      []okf.ConceptID // all of them, for validate and the commit gate
+	concepts []string        // judged by the page rules, unknown ids included
+	maps     []string        // Maps whose index is named
+	warnings []string        // reserved files no lint check runs on
+}
+
+// splitChangedIDs keeps a reserved file from being judged as a page (#2898): a
+// Map's index is judged by the index rules, "<map>/<concept>/index" is the
+// expanded concept (D310), any other reserved file that exists gets a warning.
+// A trailing ".md" is accepted on an existing reserved file only; every other
+// id, a reserved one with no file included, passes through as written.
+func splitChangedIDs(k *kb.KB, changed []string) changedIDs {
+	var out changedIDs
+	archives, _ := k.ListArchives()
+	seen := map[string]bool{}
+	add := func(list *[]string, key, value string) {
+		if !seen[key+"\x00"+value] {
+			seen[key+"\x00"+value] = true
+			*list = append(*list, value)
+		}
+	}
+	for _, raw := range changed {
+		id := strings.TrimSuffix(raw, ".md")
+		file, reserved := okf.ReservedIDFile(id)
+		dir, _ := path.Split(id)
+		if reserved {
+			_, err := k.ReadRaw(dir + file)
+			reserved = !errors.Is(err, okf.ErrNotFound) && !errors.Is(err, okf.ErrInvalidPath)
+		}
+		dir = strings.TrimSuffix(dir, "/")
+		switch {
+		case !reserved:
+			id = raw
+			out.concepts = append(out.concepts, id)
+		case file == "index.md" && strings.Contains(dir, "/"):
+			id = dir
+			out.concepts = append(out.concepts, id)
+		case file == "index.md" && slices.Contains(archives, dir):
+			add(&out.maps, "map", dir)
+		default:
+			add(&out.warnings, "warning", fmt.Sprintf("changed_ids %q names %s, which is not a concept: no lint check ran on it", raw, path.Join(dir, file)))
+		}
+		if !slices.Contains(out.ids, okf.ConceptID(id)) {
+			out.ids = append(out.ids, okf.ConceptID(id))
+		}
+	}
+	return out
 }
 
 // gateWarningMessages lists the messages of the contradictions the gate counts as open
@@ -1325,6 +1385,8 @@ func toolConflictsList(k *kb.KB) Tool {
 				Files      []string `json:"files"`
 				DetectedAt string   `json:"detected_at"`
 				Kind       string   `json:"kind,omitempty"`
+				Dropped    bool     `json:"resolution_dropped,omitempty"`
+				DeletedIn  string   `json:"deleted_in,omitempty"`
 				Guidance   string   `json:"guidance"`
 			}
 			results := make([]conflictJSON, len(conflicts))
@@ -1338,13 +1400,21 @@ func toolConflictsList(k *kb.KB) Tool {
 					Files:      c.Files,
 					DetectedAt: c.DetectedAt,
 					Kind:       c.Kind,
+					Dropped:    c.ResolutionDropped,
+					DeletedIn:  k.ConflictDeletedIn(c),
 					// concept_write does not clear the registry: only git_conflict_resolve does.
-					Guidance: "Read the concept with concept_read, decide the reconciled content, " +
+					Guidance: "Read both sides with concept_read (rev: local_sha, then remote_sha), decide the reconciled content, " +
 						"then record it with git_conflict_resolve (its concept_id, and strategy ours, theirs, or edit with the full file in body). " +
 						"See kb_guide, procedure conflict-resolve, for the full procedure.",
 				}
 				if c.IsPathConflict() {
 					results[i].Guidance = reservedConflictGuidance(c)
+				}
+				if side := results[i].DeletedIn; side != "" {
+					results[i].Guidance = deletedSideNote(side) + " " + results[i].Guidance
+				}
+				if c.ResolutionDropped {
+					results[i].Guidance = droppedResolutionNote(c.ConceptID) + " " + results[i].Guidance
 				}
 			}
 			return jsonResult(results), nil
@@ -1416,12 +1486,15 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 					return nil
 				}
 				if pending > 0 {
-					result = textResult(fmt.Sprintf(
-						"Resolution recorded for %q (strategy=%s). %d conflict(s) still pending; "+
-							"resolve them to finalize.", p.ConceptID, p.Strategy, pending))
+					result = pendingConflictsResult(k, p.ConceptID, p.Strategy)
 					return nil
 				}
+				conflicts, _ := k.ListConflicts()
 				ids, kept, ferr := k.FinalizeConflictsKeeping()
+				if errors.Is(ferr, kb.ErrResolutionDropped) {
+					result = pendingConflictsResult(k, p.ConceptID, p.Strategy)
+					return nil
+				}
 				if ferr != nil {
 					result = errorResult("git_conflict_resolve: finalize: " + ferr.Error())
 					return nil
@@ -1430,6 +1503,13 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 				msg := fmt.Sprintf(
 					"Resolved and merged %d concept(s): %s. Registry cleared, degraded markers removed.",
 					len(ids), strings.Join(ids, ", "))
+				for _, c := range conflicts {
+					// Only a file the merge base has can have been deleted.
+					had, _ := k.InMergeBase(c)
+					if _, err := os.Lstat(filepath.Join(k.Root, filepath.FromSlash(c.Path))); had && errors.Is(err, os.ErrNotExist) {
+						msg += fmt.Sprintf(" %q was deleted, as in the chosen version.", c.ConceptID)
+					}
+				}
 				if len(kept) > 0 {
 					// Paths the caller cannot see are counted, not named.
 					guard := newHistoryGuard(ctx, k)
@@ -1454,6 +1534,41 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 			return result, nil
 		},
 	}
+}
+
+// pendingConflictsResult is the git_conflict_resolve answer that merged
+// nothing: how many conflicts are pending, and which lost their resolution.
+func pendingConflictsResult(k *kb.KB, conceptID, strategy string) ToolResult {
+	conflicts, err := k.ListConflicts()
+	if err != nil {
+		return errorResult("git_conflict_resolve: " + err.Error())
+	}
+	pending, notes := 0, ""
+	for _, c := range conflicts {
+		if c.ResolutionStrategy == "" {
+			pending++
+		}
+		if c.ResolutionDropped {
+			notes += " " + droppedResolutionNote(c.ConceptID)
+		}
+	}
+	return textResult(fmt.Sprintf(
+		"Resolution recorded for %q (strategy=%s). %d conflict(s) still pending; resolve them to finalize.%s",
+		conceptID, strategy, pending, notes))
+}
+
+// droppedResolutionNote tells the caller why an already resolved page is
+// pending again.
+func droppedResolutionNote(conceptID string) string {
+	return fmt.Sprintf("The resolution recorded for %q was dropped because its remote version changed: read it and resolve it again.", conceptID)
+}
+
+// deletedSideNote says what each strategy does when one side deleted the file.
+func deletedSideNote(side string) string {
+	if side == "local" {
+		return "Deleted in the local version, changed in the remote one: ours deletes it, theirs keeps the remote version."
+	}
+	return "Deleted in the remote version, changed in the local one: theirs deletes it, ours keeps the local version."
 }
 
 // reservedConflictGuidance is the conflicts_list guidance for a reserved file

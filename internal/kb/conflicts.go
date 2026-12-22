@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -40,6 +41,9 @@ type Conflict struct {
 	// Step 4 — recorded resolution (empty until the agent calls git_conflict_resolve).
 	ResolutionStrategy string `json:"resolution_strategy,omitempty"` // "ours" | "theirs" | "edit" | "union" (reserved log.md or index.md only)
 	ResolutionBody     string `json:"resolution_body,omitempty"`     // full reconciled file content, used when strategy="edit"
+	// ResolutionDropped: a recorded resolution was discarded because the
+	// remote version of the page changed; RecordResolution clears it.
+	ResolutionDropped bool `json:"resolution_dropped,omitempty"`
 }
 
 // cartographerDirPath returns the path to the .cartographer directory inside the KB root.
@@ -68,7 +72,8 @@ func (k *KB) ensureCartographerDir() error {
 	return ensureInfoExclude(k.Root, ".cartographer/")
 }
 
-// loadConflicts reads the current conflict registry. Returns nil, nil if not present.
+// loadConflicts reads the current conflict registry, keeping the entries that
+// name a file of the KB. Returns nil, nil if not present.
 func (k *KB) loadConflicts() ([]Conflict, error) {
 	if err := k.checkStatePath(k.conflictsFilePath()); err != nil {
 		return nil, fmt.Errorf("loadConflicts: %w", err)
@@ -80,9 +85,17 @@ func (k *KB) loadConflicts() ([]Conflict, error) {
 		}
 		return nil, fmt.Errorf("loadConflicts: %w", err)
 	}
-	var conflicts []Conflict
-	if err := json.Unmarshal(data, &conflicts); err != nil {
+	var all []Conflict
+	if err := json.Unmarshal(data, &all); err != nil {
 		return nil, fmt.Errorf("loadConflicts: unmarshal: %w", err)
+	}
+	var conflicts []Conflict
+	for _, c := range all {
+		if !c.namesKBFile() {
+			fmt.Fprintf(os.Stderr, "cartographer: conflict registry: entry %q (path %q) does not name a file of the KB, skipped\n", c.ConceptID, c.Path)
+			continue
+		}
+		conflicts = append(conflicts, c)
 	}
 	return conflicts, nil
 }
@@ -104,6 +117,8 @@ func (k *KB) saveConflicts(conflicts []Conflict) error {
 
 // RegisterConflict adds or updates the conflict entry for c.ConceptID.
 // Idempotent: if an entry for the same ConceptID already exists it is replaced.
+// A resolution recorded on it is carried over only while the page's remote
+// version is the one it was made against; otherwise it is dropped and flagged.
 func (k *KB) RegisterConflict(c Conflict) error {
 	if c.DetectedAt == "" {
 		c.DetectedAt = time.Now().UTC().Format(time.RFC3339)
@@ -114,11 +129,18 @@ func (k *KB) RegisterConflict(c Conflict) error {
 	}
 	for i, existing := range conflicts {
 		if existing.ConceptID == c.ConceptID {
-			// Preserve a previously recorded resolution if the incoming conflict
-			// (e.g. a re-detection during a later SyncIn) carries none.
-			if c.ResolutionStrategy == "" && existing.ResolutionStrategy != "" {
-				c.ResolutionStrategy = existing.ResolutionStrategy
-				c.ResolutionBody = existing.ResolutionBody
+			// The incoming conflict (e.g. a re-detection during a later
+			// SyncIn) carries no resolution of its own.
+			if c.ResolutionStrategy == "" {
+				switch {
+				case existing.ResolutionStrategy == "":
+					c.ResolutionDropped = existing.ResolutionDropped
+				case k.sameRemoteVersion(c.Path, existing.RemoteSHA, c.RemoteSHA):
+					c.ResolutionStrategy = existing.ResolutionStrategy
+					c.ResolutionBody = existing.ResolutionBody
+				default:
+					c.ResolutionDropped = true
+				}
 			}
 			conflicts[i] = c
 			return k.saveConflicts(conflicts)
@@ -126,6 +148,93 @@ func (k *KB) RegisterConflict(c Conflict) error {
 	}
 	conflicts = append(conflicts, c)
 	return k.saveConflicts(conflicts)
+}
+
+// sameRemoteVersion reports whether path has the same content in two remote
+// commits; a file neither of them has is the same. One commit needs no read;
+// across two, a version that cannot be read is not the same.
+func (k *KB) sameRemoteVersion(path, oldSHA, newSHA string) bool {
+	if oldSHA == newSHA {
+		return true
+	}
+	before, had, err := gitx.ShowFileIfExists(k.Root, oldSHA, path)
+	if err != nil {
+		return false
+	}
+	after, has, err := gitx.ShowFileIfExists(k.Root, newSHA, path)
+	return err == nil && had == has && before == after
+}
+
+// ConflictDeletedIn is "local" or "remote" when that side alone has deleted the
+// file, so its strategy (ours, theirs) deletes it and the other keeps it; ""
+// otherwise: neither side, both (no version is left to keep), a side that never
+// had the file (InMergeBase), or a commit that cannot be read.
+func (k *KB) ConflictDeletedIn(c Conflict) string {
+	_, local, lerr := gitx.ShowFileIfExists(k.Root, c.LocalSHA, c.Path)
+	_, remote, rerr := gitx.ShowFileIfExists(k.Root, c.RemoteSHA, c.Path)
+	if lerr != nil || rerr != nil || local == remote {
+		return ""
+	}
+	if had, err := k.InMergeBase(c); err != nil || !had {
+		return ""
+	}
+	if remote {
+		return "local"
+	}
+	return "remote"
+}
+
+// InMergeBase reports whether the merge base of the two sides of c has its path.
+// Only then is its absence from one side a deletion: a file renamed on one side
+// and edited on both is registered under the new path, which the other side
+// never had.
+func (k *KB) InMergeBase(c Conflict) (bool, error) {
+	base, err := gitx.MergeBase(k.Root, c.LocalSHA, c.RemoteSHA)
+	if err != nil {
+		return false, err
+	}
+	_, had, err := gitx.ShowFileIfExists(k.Root, base, c.Path)
+	return had, err
+}
+
+// errSideNeverHadFile is the refusal of the strategy of a side that lacks a file
+// it did not delete.
+var errSideNeverHadFile = errors.New("that side never had the file")
+
+// errOnlyInMerge: neither side nor the merge base has the path, git moved the
+// file there during the merge (into a folder the other side renamed). There is
+// one version, in the index of the merge, and nothing was deleted.
+var errOnlyInMerge = errors.New("the file is only in the merge")
+
+// sideContent is resolvedContent for "ours" and "theirs": the version of c.Path
+// at sha, the commit of the chosen side. When it has none the resolution is the
+// deletion of the file, provided the merge base has it (that side deleted it);
+// otherwise it fails, rather than lose a file nobody deleted.
+func (k *KB) sideContent(c Conflict, sha string) (string, bool, error) {
+	content, exists, err := gitx.ShowFileIfExists(k.Root, sha, c.Path)
+	if err != nil || exists {
+		return content, exists, err
+	}
+	had, err := k.InMergeBase(c)
+	if err != nil || had {
+		return "", false, err
+	}
+	other, side, way := c.RemoteSHA, "local", "theirs"
+	if c.ResolutionStrategy == "theirs" {
+		other, side, way = c.LocalSHA, "remote", "ours"
+	}
+	_, kept, err := gitx.ShowFileIfExists(k.Root, other, c.Path)
+	if err != nil {
+		return "", false, err
+	}
+	if !kept {
+		return "", false, errOnlyInMerge
+	}
+	if c.Kind == "" {
+		way += ", or edit with the full file in body"
+	}
+	return "", false, fmt.Errorf("%w: the %s version has no %s and did not delete it (it was renamed on the other side), "+
+		"so %q cannot take it: resolve it with strategy %s", errSideNeverHadFile, side, c.Path, c.ResolutionStrategy, way)
 }
 
 // ListConflicts returns all open conflicts (never nil on success — may be empty slice).
@@ -187,8 +296,18 @@ func (k *KB) RecordResolution(conceptID, strategy, body string) error {
 	}
 	for i := range conflicts {
 		if conflicts[i].ConceptID == conceptID {
+			// A side that never had the file is refused here, before it is
+			// recorded; every other failure is the finalization's to report.
+			if strategy == "ours" || strategy == "theirs" {
+				c := conflicts[i]
+				c.ResolutionStrategy = strategy
+				if _, _, err := k.resolvedContent(c); errors.Is(err, errSideNeverHadFile) {
+					return err
+				}
+			}
 			conflicts[i].ResolutionStrategy = strategy
 			conflicts[i].ResolutionBody = body
+			conflicts[i].ResolutionDropped = false
 			return k.saveConflicts(conflicts)
 		}
 	}
@@ -213,22 +332,96 @@ func (k *KB) PendingConflictCount() (int, error) {
 // resolvedContent computes the final file content for a conflict from its recorded
 // resolution. "ours"/"theirs" are materialised by content from the local/remote SHA
 // (git show), which sidesteps the inverted --ours/--theirs semantics of a live rebase.
-func (k *KB) resolvedContent(c Conflict) (string, error) {
+// exists is false when the resolution is the deletion of the file (sideContent).
+func (k *KB) resolvedContent(c Conflict) (content string, exists bool, err error) {
 	switch c.ResolutionStrategy {
 	case "ours":
-		return gitx.ShowFile(k.Root, c.LocalSHA, c.Path)
+		return k.sideContent(c, c.LocalSHA)
 	case "theirs":
-		return gitx.ShowFile(k.Root, c.RemoteSHA, c.Path)
+		return k.sideContent(c, c.RemoteSHA)
 	case "union":
-		return k.unionContent(c.Path, c.LocalSHA, c.RemoteSHA)
+		content, err = k.unionContent(c.Path, c.LocalSHA, c.RemoteSHA)
+		return content, true, err
 	case "edit":
 		if c.ResolutionBody == "" {
-			return "", fmt.Errorf("resolvedContent: empty body for edit resolution of %q", c.ConceptID)
+			return "", false, fmt.Errorf("resolvedContent: empty body for edit resolution of %q", c.ConceptID)
 		}
-		return c.ResolutionBody, nil
+		return c.ResolutionBody, true, nil
 	default:
-		return "", fmt.Errorf("resolvedContent: unknown strategy %q for %q", c.ResolutionStrategy, c.ConceptID)
+		return "", false, fmt.Errorf("resolvedContent: unknown strategy %q for %q", c.ResolutionStrategy, c.ConceptID)
 	}
+}
+
+// stageResolved writes and stages the resolved version of file during the
+// merge, or stages its deletion. The merge may already have removed the file
+// and, with it, its folder. file is the path of a file of the KB, as an entry
+// names it: each folder of it is a folder of the KB itself.
+func (k *KB) stageResolved(file, content string, exists bool) error {
+	if !isKBFilePath(file) {
+		return fmt.Errorf("%w: %q does not name a file of the KB", okf.ErrInvalidPath, file)
+	}
+	if dir := path.Dir(file); dir != "." {
+		if err := rejectSymlinkPath(k.Root, dir); err != nil {
+			return err
+		}
+	}
+	if !exists {
+		return gitx.RemovePath(k.Root, file)
+	}
+	abs := filepath.Join(k.Root, filepath.FromSlash(file))
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(abs, []byte(content)); err != nil {
+		return fmt.Errorf("write %s: %w", file, err)
+	}
+	return gitx.AddPath(k.Root, file)
+}
+
+// ErrResolutionDropped is FinalizeConflicts refusing to merge: a recorded
+// resolution was made against another version of its page than the one the
+// merge would bring in. It is dropped, so that conflict is pending again.
+var ErrResolutionDropped = errors.New("recorded resolution dropped: the remote version of the page changed")
+
+// dropStaleResolutions returns the newest remote commit of the registry, the one
+// to merge. An entry that was not detected again (its page stopped conflicting)
+// still names an older one: when its page differs between the two, its
+// resolution is dropped, the registry is saved on the newer commit and the error
+// is ErrResolutionDropped.
+func (k *KB) dropStaleResolutions(conflicts []Conflict) (string, error) {
+	newest := conflicts[0].RemoteSHA
+	for _, c := range conflicts {
+		if c.RemoteSHA == "" {
+			return "", fmt.Errorf("missing remote SHA")
+		}
+		if c.RemoteSHA == newest {
+			continue
+		}
+		newer, err := gitx.IsAncestor(k.Root, newest, c.RemoteSHA)
+		if err != nil {
+			return "", err
+		}
+		if newer {
+			newest = c.RemoteSHA
+		}
+	}
+	dropped := false
+	for i, c := range conflicts {
+		if !k.sameRemoteVersion(c.Path, c.RemoteSHA, newest) {
+			conflicts[i].ResolutionStrategy = ""
+			conflicts[i].ResolutionBody = ""
+			conflicts[i].ResolutionDropped = true
+			dropped = true
+		}
+		conflicts[i].RemoteSHA = newest
+	}
+	if !dropped {
+		return newest, nil
+	}
+	if err := k.saveConflicts(conflicts); err != nil {
+		return "", err
+	}
+	return "", ErrResolutionDropped
 }
 
 // FinalizeConflicts converges the diverged history in a single git merge: it merges the
@@ -237,7 +430,8 @@ func (k *KB) resolvedContent(c Conflict) (string, error) {
 // when the KB has a remote), and clears the registry and degraded markers.
 //
 // It must only be called when every open conflict has a recorded resolution (see
-// PendingConflictCount). Returns the resolved concept IDs. On any git failure the merge is
+// PendingConflictCount). Returns the resolved concept IDs, or
+// ErrResolutionDropped, having merged nothing. On any git failure the merge is
 // aborted and the pre-merge working tree (including the degraded markers) is restored.
 func (k *KB) FinalizeConflicts() ([]string, error) {
 	ids, _, err := k.FinalizeConflictsKeeping()
@@ -264,9 +458,9 @@ func (k *KB) FinalizeConflictsKeeping() (ids, kept []string, err error) {
 			return nil, nil, fmt.Errorf("FinalizeConflicts: conflict on %q has no recorded resolution", c.ConceptID)
 		}
 	}
-	remoteSHA := conflicts[0].RemoteSHA
-	if remoteSHA == "" {
-		return nil, nil, fmt.Errorf("FinalizeConflicts: missing remote SHA")
+	remoteSHA, err := k.dropStaleResolutions(conflicts)
+	if err != nil {
+		return nil, nil, fmt.Errorf("FinalizeConflicts: %w", err)
 	}
 	if err := k.guardLeftovers(); err != nil {
 		return nil, nil, fmt.Errorf("FinalizeConflicts: %w", err)
@@ -333,22 +527,23 @@ func (k *KB) FinalizeConflictsKeeping() (ids, kept []string, err error) {
 	// Overwrite each conflicting file with its resolved content and stage it.
 	resolvedPaths := make(map[string]bool, len(conflicts))
 	for _, c := range conflicts {
-		content, cerr := k.resolvedContent(c)
-		if cerr != nil {
-			_ = gitx.MergeAbort(k.Root)
-			restore()
-			return nil, nil, cerr
+		content, exists, err := k.resolvedContent(c)
+		if errors.Is(err, errOnlyInMerge) {
+			content, exists, err = gitx.ShowUnmerged(k.Root, c.Path)
+			if err == nil && !exists {
+				// git has no such path left to decide (the other side of
+				// the merge moved it on): the merge's own result stands.
+				resolvedPaths[c.Path] = true
+				continue
+			}
 		}
-		abs := filepath.Join(k.Root, filepath.FromSlash(c.Path))
-		if werr := writeFileAtomic(abs, []byte(content)); werr != nil {
-			_ = gitx.MergeAbort(k.Root)
-			restore()
-			return nil, nil, fmt.Errorf("FinalizeConflicts: write %s: %w", c.Path, werr)
+		if err == nil {
+			err = k.stageResolved(c.Path, content, exists)
 		}
-		if aerr := gitx.AddPath(k.Root, c.Path); aerr != nil {
+		if err != nil {
 			_ = gitx.MergeAbort(k.Root)
 			restore()
-			return nil, nil, fmt.Errorf("FinalizeConflicts: add %s: %w", c.Path, aerr)
+			return nil, nil, fmt.Errorf("FinalizeConflicts: %w", err)
 		}
 		resolvedPaths[c.Path] = true
 	}
@@ -365,11 +560,17 @@ func (k *KB) FinalizeConflictsKeeping() (ids, kept []string, err error) {
 			// here, with the concepts the agent resolved.
 			if IsReservedPath(f) {
 				content, rerr := k.reservedResolution(f, conflicts[0].LocalSHA, remoteSHA)
-				if rerr == nil {
-					rerr = writeFileAtomic(filepath.Join(k.Root, filepath.FromSlash(f)), []byte(content))
+				if rerr != nil {
+					// The remote has no such file: the server deletes no
+					// reserved file that nobody chose to delete, the local one
+					// stays. Any other failure (a file git cannot merge) stands,
+					// or the remote change would be overwritten in silence.
+					if _, exists, err := gitx.ShowFileIfExists(k.Root, remoteSHA, f); err == nil && !exists {
+						content, rerr = gitx.ShowFile(k.Root, conflicts[0].LocalSHA, f)
+					}
 				}
 				if rerr == nil {
-					rerr = gitx.AddPath(k.Root, f)
+					rerr = k.stageResolved(f, content, true)
 				}
 				if rerr == nil {
 					continue

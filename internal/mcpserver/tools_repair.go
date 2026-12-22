@@ -672,11 +672,16 @@ type mapRepairTarget struct {
 	// IndexFolder, when set, makes the target a folder ("map/dir") that gets a
 	// stub index.md (expanded_missing_index).
 	IndexFolder string
+	// Finish, when set, makes the target a concept whose expansion is completed
+	// over the server's stub index.md (expanded_ambiguous).
+	Finish string
 }
 
 // key is what the target's finding path is, for the limit filter.
 func (t mapRepairTarget) key() string {
 	switch {
+	case t.Finish != "":
+		return t.Finish + ".md"
 	case t.IndexFolder != "":
 		return t.IndexFolder + "/index.md"
 	case t.MoveFrom != "":
@@ -721,6 +726,8 @@ func planMapRepair(k *kb.KB, check, scope string, fc *repairFindings) ([]mapRepa
 			targets = append(targets, mapRepairTarget{MoveFrom: f.Fix.Field, MoveTo: f.Fix.To})
 		case lint.FixWriteIndexStub:
 			targets = append(targets, mapRepairTarget{IndexFolder: f.Fix.Field})
+		case lint.FixFinishExpansion:
+			targets = append(targets, mapRepairTarget{Finish: f.Fix.Field})
 		default:
 			continue
 		}
@@ -743,6 +750,14 @@ func planMapRepair(k *kb.KB, check, scope string, fc *repairFindings) ([]mapRepa
 // target the plan no longer applies to. The caller holds the KB lock (gitWrap).
 func applyMapRepair(k *kb.KB, targets []mapRepairTarget) (applied []mapRepairTarget, skipped []repairSkip) {
 	for _, t := range targets {
+		if t.Finish != "" {
+			if err := k.FinishExpansion(okf.ConceptID(t.Finish)); err != nil {
+				skipped = append(skipped, repairSkip{t.key(), relPathErr(err, k.Root)})
+				continue
+			}
+			applied = append(applied, t)
+			continue
+		}
 		if t.IndexFolder != "" {
 			if err := k.ScaffoldExpandedIndex(t.IndexFolder); err != nil {
 				skipped = append(skipped, repairSkip{t.key(), err.Error()})

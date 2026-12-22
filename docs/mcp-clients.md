@@ -172,11 +172,15 @@ reads them with the same read-only token: `artifact_list` gives every file with 
 `other_changes`, so a non-zero count means listing again and re-reading only the files whose digest
 moved. Both artifact tools need a token that reads the whole KB.
 
-## Plugin tools are not served here
+## Which plugin tools a direct URL sees
 
-A plugin's MCP tools are served by the local stdio bridge a connected client starts, never by Meridian. A host that
-connects with a direct URL (this page) sees only Meridian's tools, with or without plugins on some machine. See
-[plugins](plugins.md#tools-in-the-bridge).
+A host that connects with a direct URL (this page) sees a plugin's tools according to the side that provides them:
+
+- **Client side**: these tools come only through the local stdio bridge a connected client starts, never from Meridian,
+  with or without plugins on some machine. See [plugins](plugins.md#tools-in-the-bridge).
+- **Server side**: the tools of a plugin's `server.star`, pinned with `kbs`, are served by Meridian as `<plugin>_<tool>`
+  on the pinned KBs, so this host sees them there. See [plugins-server-scripts](plugins-server-scripts.md#tools-in-the-bridge)
+  and [D2697](decisions/D2697-plugin-server-serving.md).
 
 ## Do not copy a provisioned entry
 

@@ -47,6 +47,16 @@ var (
 	// scp-style remotes (git@host:path), e-mail addresses and bare host names.
 	scpRE   = regexp.MustCompile(`\b[A-Za-z0-9._-]+@([A-Za-z0-9][A-Za-z0-9.-]*):[A-Za-z0-9._~/-]+`)
 	emailRE = regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+`)
+	// The domain of a systemd template unit instance (user@1000.service): a
+	// numeric instance and a unit type, read right after the "@". Narrower than
+	// the rule of the personal_data lint check, which this must not share: a
+	// report is public, so whatever could be a host is replaced.
+	unitDomainRE = regexp.MustCompile(`^[0-9]+\.(?:service|socket|timer|target|mount|automount|swap|path|slice|scope|device)`)
+	// What, after a unit, makes it the start of a longer name.
+	unitMoreRE = regexp.MustCompile(`^\.*[\pL\pN_@%-]`)
+	// The unit's name, ending at the "@": no ".", "+" or "%", which a mailbox
+	// (first.last) has.
+	unitNameRE = regexp.MustCompile(`(?:^|[^\pL\pM\pN_.%+@-])[A-Za-z0-9_-]+$`)
 	// Fail closed: a dotted name of two or more labels is a host unless its last
 	// label is not alphabetic or is a file extension (see fileExts).
 	fqdnRE = regexp.MustCompile(`\b[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+\b`)
@@ -220,8 +230,8 @@ func (r *redactor) scpAndEmail(s string) string {
 		}
 		return m
 	})
-	return emailRE.ReplaceAllStringFunc(s, func(m string) string {
-		if m == "user@example.com" {
+	return replaceAt(emailRE, s, func(at int, m string) string {
+		if m == "user@example.com" || systemdUnit(s, at+strings.IndexByte(m, '@')) {
 			return m
 		}
 		r.sum.Hosts++
@@ -229,13 +239,34 @@ func (r *redactor) scpAndEmail(s string) string {
 	})
 }
 
+// systemdUnit reports whether the "@" at s[at] belongs to a systemd template
+// unit instance, which names no host and stays as written. A private name
+// before the "@" is left to the user and KB name rules.
+func systemdUnit(s string, at int) bool {
+	rest := s[at+1:]
+	d := unitDomainRE.FindString(rest)
+	return d != "" && !unitMoreRE.MatchString(rest[len(d):]) && unitNameRE.MatchString(s[:at])
+}
+
+// replaceAt is ReplaceAllStringFunc whose callback also gets the match's offset.
+func replaceAt(re *regexp.Regexp, s string, repl func(at int, m string) string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range re.FindAllStringIndex(s, -1) {
+		b.WriteString(s[last:loc[0]] + repl(loc[0], s[loc[0]:loc[1]]))
+		last = loc[1]
+	}
+	return b.String() + s[last:]
+}
+
 // fqdns replaces every remaining dotted name that looks like a host and is not
 // a placeholder or an allow-listed public host.
 func (r *redactor) fqdns(s string) string {
-	return fqdnRE.ReplaceAllStringFunc(s, func(m string) string {
+	return replaceAt(fqdnRE, s, func(at int, m string) string {
 		h := strings.ToLower(m)
 		last := h[strings.LastIndex(h, ".")+1:]
-		if allowedHosts[h] || placeholderHostRE.MatchString(h) || !tldRE.MatchString(last) || fileExts[last] {
+		if allowedHosts[h] || placeholderHostRE.MatchString(h) || !tldRE.MatchString(last) || fileExts[last] ||
+			at > 0 && s[at-1] == '@' && systemdUnit(s, at-1) {
 			return m
 		}
 		r.sum.Hosts++

@@ -44,8 +44,24 @@ On a server `kb.call(tool, **args)` reaches the KB the tool was called on and no
 with the request's context: authorization, the write veto, the audit and the git lock are the caller's, so a script
 never does more than its caller may. An argument naming another KB is refused (a script may name its own KB in `kb`),
 and so is a tool served by a plugin. Each inner call is audited as the caller's, bracketed by the plugin call's own
-pair. A plugin call runs one at a time per process and fails `busy` when the slot does not free within the pin's
-`call_timeout`.
+pair. Each plugin has one slot: two calls of the same plugin never run together, while calls of different plugins do,
+at most four at once in the process, so a long call of one plugin (a model generation, a slow HTTP answer) does not hold
+the others. A call fails `busy` when its plugin's slot, or one of the four, does not free within the pin's
+`call_timeout`; an export a script calls runs inside its caller's slot and never waits on one, so a dependency's
+export called from another plugin's script can run beside a top-level call of that dependency. The memory cap of a call
+is measured on the process's heap, so a script running beside another counts the other's allocations too
+([D2889](decisions/D2889-plugin-slots.md)).
+
+## Who called
+
+`kb.caller()` answers who made the plugin call, as a frozen dict of strings: `id` (the principal the server authorized,
+the id its audit records), `kind` (`human`, `client` or `surveyor`) and `client` (the MCP client the session declared, empty over the Atlas page relay or a REST call; the caller declares
+it and nothing verifies it, unlike `id`).
+An export answers for the call that reached it, so a dependency sees the same caller. It needs `permissions.kb`
+(read or write), which the operator approves and `plugin update` flags: a plugin with only `permissions.net` could
+otherwise send its callers' identities out. The token behind a person a trusted proxy named is never given. A script uses it to sign what it writes or to tell two callers apart, never to
+authorize: the server already decided what the caller may do, and every `kb.call` is held to it. On a client-side run
+(a command, an event, the bridge), or with no authorized caller, it returns `None` ([D2892](decisions/D2892-script-caller.md)).
 
 ## Ephemeral state
 

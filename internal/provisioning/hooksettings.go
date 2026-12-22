@@ -352,15 +352,21 @@ func commandOwnedBy(command, marker string) bool {
 
 // commandOwnedIn is commandOwnedBy that also asks where the marker's path is:
 // a command whose path to the marker is absolute names the hook directory of
-// some projection, and it is this one's only when it starts at baseDir; a
-// leading `$HOME`, `${HOME}` or `~` counts for the home directory it expands to
-// and any other variable for nothing. A command with no path before the marker
-// (the trailing `# cartographer-hook:` comment) is this projection's by
-// construction, and baseDir "" asks for no check. A user's own hook that happens to share the
+// some projection, and it is this one's only when the text before the marker is
+// baseDir and begins a path token (start of the command, a blank or a quote). A
+// base directory may hold blanks and quotes itself, so every such boundary is
+// tried, not only the nearest one (#2905). A leading `$HOME`, `${HOME}` or `~`
+// counts for the home directory it expands to and any other variable for
+// nothing. A command with no path before the marker (the trailing
+// `# cartographer-hook:` comment) is this projection's by construction, and
+// baseDir "" asks for no check. A user's own hook that happens to share the
 // hook's name in another directory is therefore never touched.
 func commandOwnedIn(command, marker, baseDir string) bool {
 	if hookHostWindows {
 		command = strings.ReplaceAll(command, `\`, "/")
+	} else {
+		// quoteHookBin's spelling of an apostrophe inside single quotes.
+		command = strings.ReplaceAll(command, `'\''`, `'`)
 	}
 	if baseDir == "" {
 		return strings.Contains(command, marker)
@@ -372,16 +378,21 @@ func commandOwnedIn(command, marker, baseDir string) bool {
 			return false
 		}
 		i += from
-		start := i
-		for start > 0 && !strings.ContainsRune(" \t\r\n'\"`", rune(command[start-1])) {
-			start--
-		}
-		prefix := strings.TrimRight(command[start:i], "/")
-		switch {
-		case prefix == "":
-			return true
-		case hookHostWindows && strings.EqualFold(expandHomePrefix(prefix), base), expandHomePrefix(prefix) == base:
-			return true
+		// No spelling of the base is longer than its expansion plus "${HOME}": going
+		// further back would make a long command cost its square.
+		end := len(strings.TrimRight(command[:i], "/"))
+		for start := i; start >= 0 && end-start <= len(base)+len("${HOME}"); start-- {
+			if start > 0 && !strings.ContainsRune(" \t\r\n'\"`", rune(command[start-1])) {
+				continue
+			}
+			prefix := strings.TrimRight(command[start:i], "/")
+			if prefix == "" {
+				return true
+			}
+			dir := expandHomePrefix(prefix)
+			if dir == base || hookHostWindows && strings.EqualFold(dir, base) {
+				return true
+			}
 		}
 		from = i + len(marker)
 	}

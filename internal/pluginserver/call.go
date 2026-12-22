@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
@@ -45,6 +46,8 @@ type Request struct {
 	// that limit whatever this says.
 	KB         starcore.KBCaller
 	ReadOnlyKB bool
+	// Caller names who made the call, for kb.caller(): id, kind, via, client.
+	Caller map[string]string
 	// KBName names the KB of the call: the state module keeps one store per
 	// plugin and KB. Empty means no store.
 	KBName string
@@ -66,13 +69,53 @@ type Request struct {
 	Log io.Writer
 }
 
-// slot is the process-wide slot: a plugin call runs alone, because the heap
-// watchdog samples the whole process (a second script's allocations would
-// count against the first) and so a script never meets another's state. It
-// serialises scripts only: the core tools of other callers run beside a script,
-// and their allocations count against its heap cap too (an approximation the
-// cap documents, starcore/limits.go).
-var slot = make(chan struct{}, 1)
+// Slots: one per plugin, at most maxConcurrentScripts across plugins. Two
+// calls of one plugin never run together, so a script never meets another call
+// of its own program; calls of different plugins do, so a long call of one (a
+// model generation, an HTTP wait) does not hold every other plugin's script.
+//
+// The heap watchdog samples the whole process (starcore/limits.go): a script
+// running beside another sees the other's allocations in its growth. That only
+// tightens the cap (the process still grows at most MaxHeapGrowth above the
+// baseline of any running call); its cost is a script cancelled for its
+// neighbour's memory, which the watchdog's message says. The global cap keeps
+// that rare.
+const maxConcurrentScripts = 4
+
+var slots = struct {
+	mu        sync.Mutex
+	perPlugin map[string]chan struct{}
+	global    chan struct{}
+}{perPlugin: map[string]chan struct{}{}, global: make(chan struct{}, maxConcurrentScripts)}
+
+func pluginSlot(plugin string) chan struct{} {
+	slots.mu.Lock()
+	defer slots.mu.Unlock()
+	c := slots.perPlugin[plugin]
+	if c == nil {
+		c = make(chan struct{}, 1)
+		slots.perPlugin[plugin] = c
+	}
+	return c
+}
+
+// acquireSlot takes the plugin's slot, then one of the global ones, always in
+// that order; release gives them back. It fails busy when ctx ends first.
+func acquireSlot(ctx context.Context, plugin string) (release func(), err error) {
+	own := pluginSlot(plugin)
+	select {
+	case own <- struct{}{}:
+	case <-ctx.Done():
+		return nil, &starcore.CallError{Kind: starcore.LimitExceeded, Msg: "busy: another call of this plugin is running and its slot did not free in time"}
+	}
+	select {
+	case slots.global <- struct{}{}:
+	case <-ctx.Done():
+		<-own
+		return nil, &starcore.CallError{Kind: starcore.LimitExceeded, Msg: fmt.Sprintf("busy: %d plugin calls are running and none ended in time", maxConcurrentScripts)}
+	}
+	return func() { <-slots.global; <-own }, nil
+}
 
 type slotHeld struct{}
 
@@ -147,16 +190,16 @@ func (p *ScriptProgram) run(ctx context.Context, kind string, req Request) (stri
 	// the caller's deadline, and the earlier of the two wins.
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	// A call that holds the slot and calls another script (an export) does not
-	// wait on it again.
+	// A call that holds a slot and calls another script (an export, of its own
+	// plugin or of a dependency) runs inside it: it waits on no slot again, so a
+	// chain never deadlocks on slots its own frames hold.
 	if ctx.Value(slotHeld{}) == nil {
-		select {
-		case slot <- struct{}{}:
-			defer func() { <-slot }()
-			ctx = context.WithValue(ctx, slotHeld{}, true)
-		case <-ctx.Done():
-			return "", &starcore.CallError{Kind: starcore.LimitExceeded, Msg: "busy: another plugin call is running and the slot did not free in time"}
+		release, err := acquireSlot(ctx, req.Plugin)
+		if err != nil {
+			return "", err
 		}
+		defer release()
+		ctx = context.WithValue(ctx, slotHeld{}, true)
 	}
 	var writes bool
 	regs := p.Tools()
@@ -184,7 +227,7 @@ func (p *ScriptProgram) run(ctx context.Context, kind string, req Request) (stri
 		Ext: func(*starcore.CallCtx) any {
 			// A server script reaches core tools only (the adapter refuses a plugin's), so
 			// every name is a core tool for the server_depends check.
-			st := &starcore.KBState{Caller: req.KB, ReadOnly: req.ReadOnlyKB || kbRO, CoreTool: func(string) bool { return true }}
+			st := &starcore.KBState{Caller: req.KB, Who: req.Caller, ReadOnly: req.ReadOnlyKB || kbRO, CoreTool: func(string) bool { return true }}
 			if !req.ReadOnlyKB && kbRO {
 				st.Why = "this " + kind + " is registered writes=False or was called by one"
 			}

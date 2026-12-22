@@ -128,7 +128,7 @@ func countEmails(line string) int {
 	for _, loc := range emailRE.FindAllStringIndex(line, -1) {
 		tok := line[loc[0]:loc[1]]
 		domain := tok[strings.LastIndexByte(tok, '@')+1:]
-		if reservedEmailDomain(domain) || !alphaTLD(domain) {
+		if reservedEmailDomain(domain) || !alphaTLD(domain) || systemdUnit(domain) {
 			continue
 		}
 		// An SSH login (ssh -T git@host, a Host block, `git@host:` closing a
@@ -157,6 +157,20 @@ func countEmails(line string) int {
 		n++
 	}
 	return n
+}
+
+// systemdUnitSuffixes are the unit types of systemd, lower case as systemd writes
+// them. A template instance such as user@1000.service or getty@tty1.service names a
+// unit, not a mailbox. ".target" is left out: it is a real top-level domain.
+var systemdUnitSuffixes = []string{".service", ".socket", ".timer", ".mount", ".automount", ".path", ".slice", ".scope", ".device", ".swap"}
+
+func systemdUnit(domain string) bool {
+	for _, s := range systemdUnitSuffixes {
+		if strings.HasSuffix(domain, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // alphaTLD: the last label is two or more letters (a version like a@1.2.3 is not an address).

@@ -170,6 +170,9 @@ var advancedToolNames = map[string]bool{
 	// preset_list: the presets of the plugins pinned in the server config,
 	// reached by name from the plugin's own instructions; server data, not a KB's.
 	"preset_list": true,
+	// lease (D2891): a coordination primitive for plugins and agents
+	// that share work, reached by name from their instructions.
+	"lease": true,
 	// dashboard_*: a KB's dashboards of widgets over its own data; reached by
 	// name from their descriptions, not a step of the normal agent loop.
 	"dashboard_list":   true,

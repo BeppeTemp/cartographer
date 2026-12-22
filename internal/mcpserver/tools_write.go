@@ -2080,6 +2080,8 @@ func applyConceptMoves(k *kb.KB, moves []conceptMoveEntry, rewriteLinks bool, op
 		source   kb.ConceptLocation
 		target   kb.ConceptLocation
 		mappings map[string]string
+		// parentLeaves: the target is below a flat page another move takes away.
+		parentLeaves bool
 	}
 	seenSources := map[string]bool{}
 	seenTargets := map[string]bool{}
@@ -2188,6 +2190,24 @@ func applyConceptMoves(k *kb.KB, moves []conceptMoveEntry, rewriteLinks bool, op
 		}
 	}
 
+	// A target below a flat page is refused here, before anything is written
+	// (#2897): the page is flat on disk and no move takes it away, or an earlier
+	// move of the list puts it there.
+	arrived, made := map[string]bool{}, map[string]bool{}
+	for i := range valid {
+		vm := &valid[i]
+		if vm.expanded {
+			continue
+		}
+		parent := gopath.Dir(vm.targetID)
+		below := k.BelowFlatPage(okf.ConceptID(vm.targetID))
+		if (below && !seenSources[parent]) || (arrived[parent] && !made[parent]) {
+			return nil, errRes(errorResult("concept_move: " + kb.FlatParentError(okf.ConceptID(vm.targetID)).Error()))
+		}
+		vm.parentLeaves = below
+		made[parent], arrived[vm.targetID] = true, true
+	}
+
 	// A linker whose frontmatter does not parse cannot be rewritten, and the
 	// rewrite runs after the moves: finding it there left the batch half done.
 	// Refuse before any file moves, naming every such linker.
@@ -2252,6 +2272,11 @@ func applyConceptMoves(k *kb.KB, moves []conceptMoveEntry, rewriteLinks bool, op
 			write := k.WriteConcept
 			if gopath.Base(mv.targetID) == gopath.Base(mv.sourceID) {
 				write = k.WriteConceptKeepingName // a legacy stem the move does not change
+			}
+			if mv.parentLeaves {
+				write = func(id okf.ConceptID, fm *okf.Frontmatter, body, _ string) (string, error) {
+					return k.WriteBelowLeavingParent(id, fm, body, gopath.Base(mv.targetID) == gopath.Base(mv.sourceID))
+				}
 			}
 			if _, err := write(okf.ConceptID(mv.targetID), mv.fm, mv.body, ""); err != nil {
 				return nil, errRes(errorResult(fmt.Sprintf("concept_move: write target %q: %v%s", mv.targetID, relPathErr(err, k.Root), appliedNote(false))))
@@ -3603,6 +3628,9 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 		if op.Force && op.Op != "delete" && op.Op != "write" {
 			return nil, refusal(fmt.Sprintf("%s: force applies to delete and write operations only", label))
 		}
+		if err := checkOperationFields(op.Op, rawFields, label); err != nil {
+			return nil, err
+		}
 		_, hasEdits := rawFields["edits"]
 		hasSingle := op.OldString != "" || op.NewString != "" || op.ReplaceAll
 
@@ -3620,9 +3648,6 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 
 		switch op.Op {
 		case "write":
-			if hasEdits || hasSingle {
-				return nil, refusal(fmt.Sprintf("%s: 'old_string'/'new_string'/'replace_all'/'edits' are patch-only fields", label))
-			}
 			if op.Frontmatter == nil {
 				return nil, refusal(fmt.Sprintf("%s: 'frontmatter' is required for a write operation", label))
 			}
@@ -3715,9 +3740,6 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 			}
 
 		case "delete":
-			if hasEdits || hasSingle || op.Frontmatter != nil || op.FMAppend != nil || op.FMRemove != nil || len(op.Unset) > 0 || op.Body != "" || op.IndexEntry {
-				return nil, refusal(fmt.Sprintf("%s: a delete operation takes only 'id', 'if_match' and 'force'", label))
-			}
 			if !existed {
 				return nil, refusal(fmt.Sprintf("%s: not found", label))
 			}
@@ -3849,6 +3871,96 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 
 	return &preparedBatch{ops: ops, labels: labels, indexPending: indexPending, droppedByID: droppedByID, prevByID: prevByID,
 		deleting: deleting, forced: forced, dangling: dangling, expanded: expanded, folded: folded}, nil
+}
+
+// batchOpFields is what each operation of a batch takes, expand apart
+// (checkExpandOperation). batchDeclaredFields, their union, is what the schema
+// of concept_batch declares, so a client may fill any of it.
+var (
+	batchOpFields = map[string][]string{
+		"write":  {"op", "id", "frontmatter", "body", "if_match", "force", "index_entry"},
+		"patch":  {"op", "id", "if_match", "old_string", "new_string", "replace_all", "edits", "frontmatter", "frontmatter_append", "frontmatter_remove", "unset"},
+		"delete": {"op", "id", "if_match", "force"},
+	}
+	batchEditFields     = []string{"old_string", "new_string", "replace_all"}
+	batchDeclaredFields = slices.Concat(batchOpFields["write"], batchOpFields["patch"], batchOpFields["delete"])
+)
+
+// checkOperationFields refuses, before anything is written, a field the
+// operation would ignore (D100012): an undeclared key
+// always, a declared one the operation does not take only when it carries a
+// value, and any other key in an item of a patch's edits.
+func checkOperationFields(op string, rawFields map[string]json.RawMessage, label string) *batchRefusal {
+	allowed, ok := batchOpFields[op]
+	if !ok {
+		return nil // expand has its own check; an unknown op its own refusal
+	}
+	var bad, unknown []string
+	for key, value := range rawFields {
+		switch {
+		case slices.Contains(allowed, key):
+		case key == "index_entry" && op == "patch": // refused below: it applies only to a creation
+		case !slices.Contains(batchDeclaredFields, key):
+			bad, unknown = append(bad, key), append(unknown, key)
+		case carriesValue(value):
+			bad = append(bad, key)
+		}
+	}
+	if len(bad) > 0 {
+		return fieldRefusal(label, "a "+op+" operation", bad, unknown, allowed)
+	}
+	if op != "patch" {
+		return nil
+	}
+	var edits []map[string]json.RawMessage
+	_ = json.Unmarshal(rawFields["edits"], &edits) // the shape was judged by the decode of the operation
+	for i, item := range edits {
+		bad = nil
+		for key := range item {
+			if !slices.Contains(batchEditFields, key) {
+				bad = append(bad, key)
+			}
+		}
+		if len(bad) > 0 {
+			return fieldRefusal(fmt.Sprintf("%s, edit %d of %d", label, i+1, len(edits)), "an edits item", bad, bad, batchEditFields)
+		}
+	}
+	return nil
+}
+
+// carriesValue is false for what a client fills an unused field with: null, "",
+// false, an empty list or object.
+func carriesValue(raw json.RawMessage) bool {
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return true
+	}
+	switch x := v.(type) {
+	case nil:
+		return false
+	case string:
+		return x != ""
+	case bool:
+		return x
+	case []any:
+		return len(x) > 0
+	case map[string]any:
+		return len(x) > 0
+	}
+	return true
+}
+
+// fieldRefusal words the refusal of checkOperationFields; the hint looks only
+// among the fields this operation takes.
+func fieldRefusal(label, what string, bad, unknown, allowed []string) *batchRefusal {
+	sort.Strings(bad)
+	sort.Strings(unknown)
+	props := make(map[string]json.RawMessage, len(allowed))
+	for _, f := range allowed {
+		props[f] = nil
+	}
+	return refusal(fmt.Sprintf("%s: %s does not take the field(s) %s; it takes %s%s",
+		label, what, strings.Join(bad, ", "), strings.Join(allowed, ", "), didYouMean(unknown, props)))
 }
 
 // checkExpandOperation judges the shape of an expand operation: an id of two

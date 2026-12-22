@@ -211,48 +211,90 @@ func TestAReadingToolCannotWriteThroughKBCall(t *testing.T) {
 	}
 }
 
-// AC-PSS-17: two calls never run together; one that waits past its timeout
-// fails busy, and the slot is free afterwards.
-func TestConcurrentCallsRunOneAtATime(t *testing.T) {
+// AC-PSS-17: two calls of one plugin never run together; one that waits past
+// its timeout fails busy, and the slot is free afterwards. Calls of different
+// plugins run together, at most maxConcurrentScripts at once.
+func TestConcurrentCallsRunOnePerPlugin(t *testing.T) {
 	var mu sync.Mutex
-	running, most := 0, 0
+	running, most := map[string]int{}, map[string]int{}
+	total, mostTotal := 0, 0
 	prog, err := LoadScript(scriptFiles("def go(a):\n    return \"x\"\ntool(\"go\", go, \"go\")\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	specHook = func(s *starcore.CallSpec) {
+		p := s.Plugin
 		mu.Lock()
-		running++
-		most = max(most, running)
+		running[p]++
+		total++
+		most[p] = max(most[p], running[p])
+		mostTotal = max(mostTotal, total)
 		mu.Unlock()
 		time.Sleep(30 * time.Millisecond)
-		s.Result = after(s.Result, func() { mu.Lock(); running--; mu.Unlock() })
+		s.Result = after(s.Result, func() { mu.Lock(); running[p]--; total--; mu.Unlock() })
 	}
 	t.Cleanup(func() { specHook = nil })
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	plugins := []string{"acme", "acme", "acme", "beta", "beta", "gamma", "delta", "eps", "zeta"}
+	for _, p := range plugins {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := prog.RunTool(context.Background(), Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`)}); err != nil {
+			if _, err := prog.RunTool(context.Background(), Request{Tool: "go", Plugin: p, Params: []byte(`{}`)}); err != nil {
 				t.Error(err)
 			}
 		}()
 	}
 	wg.Wait()
-	if most != 1 {
-		t.Errorf("%d calls ran together", most)
+	for p, n := range most {
+		if n != 1 {
+			t.Errorf("%d calls of %s ran together", n, p)
+		}
+	}
+	if mostTotal < 2 || mostTotal > maxConcurrentScripts {
+		t.Errorf("%d calls ran together across plugins, want 2..%d", mostTotal, maxConcurrentScripts)
 	}
 	specHook = nil
 
-	slot <- struct{}{} // another call holds it
+	own := pluginSlot("acme")
+	own <- struct{}{} // another call of acme holds it
 	_, err = prog.RunTool(context.Background(), Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`), CallTimeout: 50 * time.Millisecond})
 	if ce := callKind(t, err, starcore.LimitExceeded); !strings.Contains(ce.Msg, "busy") {
 		t.Errorf("%q", ce.Msg)
 	}
-	<-slot
+	// Meanwhile another plugin is not held up by acme.
+	if _, err := prog.RunTool(context.Background(), Request{Tool: "go", Plugin: "beta", Params: []byte(`{}`), CallTimeout: time.Second}); err != nil {
+		t.Errorf("beta waited on acme's slot: %v", err)
+	}
+	<-own
 	if _, err := prog.RunTool(context.Background(), Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`)}); err != nil {
 		t.Errorf("the slot is not free: %v", err)
+	}
+	if len(slots.global) != 0 {
+		t.Errorf("%d global slots still held", len(slots.global))
+	}
+}
+
+// With every global slot taken, a call of a free plugin fails busy and gives
+// its own slot back.
+func TestTheGlobalCapBoundsThePlugins(t *testing.T) {
+	prog, err := LoadScript(scriptFiles("def go(a):\n    return \"x\"\ntool(\"go\", go, \"go\")\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pluginSlot("any")
+	for range cap(slots.global) {
+		slots.global <- struct{}{}
+	}
+	_, err = prog.RunTool(context.Background(), Request{Tool: "go", Plugin: "omega", Params: []byte(`{}`), CallTimeout: 50 * time.Millisecond})
+	if ce := callKind(t, err, starcore.LimitExceeded); !strings.Contains(ce.Msg, "plugin calls are running") {
+		t.Errorf("%q", ce.Msg)
+	}
+	for range cap(slots.global) {
+		<-slots.global
+	}
+	if len(pluginSlot("omega")) != 0 {
+		t.Error("a call that failed busy kept its plugin's slot")
 	}
 }
 
@@ -280,11 +322,12 @@ func TestTheSlotIsReleasedOnEveryPath(t *testing.T) {
 	_, err = prog.RunTool(context.Background(), Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`)})
 	callKind(t, err, starcore.Internal)
 	specHook = nil
-	if len(slot) != 0 {
-		t.Fatal("the slot is still held after a panic")
+	if len(pluginSlot("acme")) != 0 || len(slots.global) != 0 {
+		t.Fatal("a slot is still held after a panic")
 	}
-	slot <- struct{}{}
-	defer func() { <-slot }()
+	own := pluginSlot("acme")
+	own <- struct{}{}
+	defer func() { <-own }()
 	held := context.WithValue(context.Background(), slotHeld{}, true)
 	if _, err := prog.RunTool(held, Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`), CallTimeout: 50 * time.Millisecond}); err != nil {
 		t.Errorf("a nested call waited on the slot it holds: %v", err)
@@ -318,5 +361,36 @@ func TestServerStarLoadLimits(t *testing.T) {
 	_, err = LoadScript(scriptFiles("# " + strings.Repeat("x", core.MaxScriptBytes) + "\n"))
 	if err == nil {
 		t.Error("a script over the size cap loaded")
+	}
+}
+
+// kb.caller() names who made the call, needs permissions.kb and is read-only;
+// without a known caller it is None.
+func TestKBCallerNamesThePrincipal(t *testing.T) {
+	who := map[string]string{"id": "agent-a", "kind": "client", "client": "claude-code"}
+	kbRead := &core.Permissions{KB: "read"}
+	out, err := serverCall(t, Request{Permissions: kbRead, Caller: who}, nil, `c = kb.caller()
+return c["id"] + "|" + c["kind"] + "|" + c["client"]`)
+	if err != nil || out != "agent-a|client|claude-code" {
+		t.Fatalf("kb.caller(): %q %v", out, err)
+	}
+	if _, err := serverCall(t, Request{Permissions: kbRead, Caller: who}, nil, `kb.caller()["id"] = "x"
+return "changed"`); err == nil {
+		t.Error("the caller dict is writable")
+	}
+	out, err = serverCall(t, Request{Permissions: kbRead}, nil, `return str(kb.caller())`)
+	if err != nil || out != "None" {
+		t.Errorf("no caller: %q %v", out, err)
+	}
+	// A script with network access but no KB permission could send its
+	// callers' identities out: it is refused.
+	if _, err := serverCall(t, Request{Permissions: &core.Permissions{Net: []string{"example.com"}}, Caller: who}, nil, `return kb.caller()["id"]`); err == nil || !strings.Contains(err.Error(), "permissions.kb") {
+		t.Errorf("kb.caller without permissions.kb: %v", err)
+	}
+	if _, err := serverCall(t, Request{Permissions: kbRead, Caller: who}, nil, `return kb.caller("x")`); err == nil {
+		t.Error("kb.caller accepted an argument")
+	}
+	if _, err := LoadScript(scriptFiles("kb.caller()\n")); err == nil {
+		t.Error("kb.caller ran while server.star loaded")
 	}
 }

@@ -2024,6 +2024,30 @@ func TrackedPathsFold(dir string, paths ...string) (map[string]bool, error) {
 	return out, nil
 }
 
+// ShowUnmerged returns the content of path in the index of a conflicted merge,
+// from the single side (stage 2 or 3) that holds it; ok is false when the merge
+// left no unmerged entry for path, and several stages are an error. It reads the
+// index, so no conflict marker can be in it.
+func ShowUnmerged(dir, path string) (content string, ok bool, err error) {
+	out, errOut, err := runGitStdin(dir, "", "--literal-pathspecs", "ls-files", "-u", "-z", "--", path)
+	if err != nil {
+		return "", false, fmt.Errorf("git ls-files -u: %w: %s", err, errOut)
+	}
+	// "<mode> <sha> <stage>\t<path>"
+	recs := splitNUL(out)
+	if len(recs) == 0 {
+		return "", false, nil
+	}
+	if len(recs) == 1 {
+		meta, _, _ := strings.Cut(recs[0], "\t")
+		if f := strings.Fields(meta); len(f) == 3 && f[2] != "1" {
+			content, err = ShowFile(dir, ":"+f[2], path)
+			return content, err == nil, err
+		}
+	}
+	return "", false, fmt.Errorf("%s: %d unmerged version(s) in the index, want one of one side", path, len(recs))
+}
+
 // TrackedModes returns the index mode ("100644", "100755", ...) of every file
 // git tracks at or below pathspecs (taken literally, slash-separated, relative
 // to dir). It is the source of truth for the execute bit of a tracked file:
@@ -2086,6 +2110,18 @@ func AddPath(dir, path string) error {
 	out, err := runGit(dir, "--literal-pathspecs", "add", "--", path)
 	if err != nil {
 		return fmt.Errorf("git add %s: %w: %s%s", path, err, out, indexLockHint(dir, out))
+	}
+	return nil
+}
+
+// RemovePath stages the deletion of a single path and removes the file, whether
+// the index holds unmerged stages for it or a change of its own (-f). A path the
+// index does not hold is not an error, unlike in AddPath (--ignore-unmatch): a
+// merge in which both sides deleted the file has already removed it.
+func RemovePath(dir, path string) error {
+	out, err := runGit(dir, "--literal-pathspecs", "rm", "-q", "-f", "--ignore-unmatch", "--", path)
+	if err != nil {
+		return fmt.Errorf("git rm %s: %w: %s%s", path, err, out, indexLockHint(dir, out))
 	}
 	return nil
 }

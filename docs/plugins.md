@@ -832,6 +832,7 @@ a silent no-op:
 | Builtin | Needs | Described in |
 |---|---|---|
 | `kb.call(tool, **args)` | `permissions.kb` | KB tools for scripts |
+| `kb.caller()` | `permissions.kb` (`None` outside a server call) | [plugins-server-scripts](plugins-server-scripts.md) §Who called |
 | `state.get`, `state.set`, `state.delete`, `state.keys` | nothing (server scripts only) | [plugins-server-scripts](plugins-server-scripts.md) §Ephemeral state |
 | `http.request(method, url, ...)` | `permissions.net` | Network and environment for scripts |
 | `env.get(name)` | `permissions.env` | Network and environment for scripts |
@@ -945,8 +946,9 @@ connect, with the providers that connected (not those the write guard skipped).
 
 ## Tools in the bridge
 
-A plugin's tools are served by the local stdio bridge (`cartographer mcp`) that a connected client starts, never by
-Meridian; how a session lists and runs them is in Tools in a session below.
+A plugin's client-side tools are served by the local stdio bridge (`cartographer mcp`) that a connected client starts
+(how a session lists and runs them is in Tools in a session below), while a server script's tools are Meridian's own
+([plugins-server-scripts](plugins-server-scripts.md)).
 
 A provider with no workspace binding keeps the same access it had through its HTTP entry: when an enabled, approved
 plugin lists tools, the provider's global MCP entry becomes the bridge at the next `sync` (it needs `cartographer` on

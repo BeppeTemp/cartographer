@@ -366,10 +366,10 @@ func (s *Server) callToolChecked(ctx context.Context, name string, args json.Raw
 		return result, nil
 	}
 
-	if !exactArgumentKeys(args) {
-		// Refused before authorization: see exactArgumentKeys.
-		s.auditDenied(who, name, args)
-		return errorResult(deny(denyBadArguments).Error()), nil
+	if !unambiguousArguments(args) {
+		// Refused before any other check reads them; the record names no resource.
+		s.auditDenied(who, name, nil)
+		return errorResult(denyAmbiguous().Error()), nil
 	}
 
 	if err := s.authorize(ctx, name, args); err != nil {

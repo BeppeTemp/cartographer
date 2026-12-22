@@ -339,10 +339,7 @@ func (k *KB) autoResolveReserved(rce *gitx.RebaseConflictError) error {
 		return err
 	}
 	for f, c := range contents {
-		if err := writeFileAtomic(filepath.Join(k.Root, filepath.FromSlash(f)), []byte(c)); err != nil {
-			return fail(err)
-		}
-		if err := gitx.AddPath(k.Root, f); err != nil {
+		if err := k.stageResolved(f, c, true); err != nil {
 			return fail(err)
 		}
 	}
