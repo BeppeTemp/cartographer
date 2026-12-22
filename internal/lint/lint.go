@@ -644,51 +644,22 @@ func runChecks(k *kb.KB, scope string, scopeNeighbors bool, opts Options) ([]Fin
 		// Only candidates in toCheck participate, which keeps a scoped lint
 		// actionable instead of reporting unrelated map siblings.
 		contract, hasContract := contracts[archiveName]
-		if hasContract && contract.Index == kb.IndexGenerated {
-			// --- index_stale (D301) ---
-			// The server owns the concept list of a generated index, so
-			// completeness is not the agent's to check: only whether the
-			// block still matches what the next write would put there.
-			if scopeNorm == "" || scopeNorm == archiveName {
-				if content, err := k.ReadIndex(archiveName); err == nil {
-					want, werr := k.ExpectedIndexBlock(archiveName, contract)
-					if got, _ := kb.IndexBlock(content); werr == nil && got != want {
-						findings = append(findings, newFinding("index_stale", Finding{
-							Path:    archiveName + "/index.md",
-							Message: "generated index block differs from the map's concepts (edited out of band or written by an older server) — the next write regenerates it",
-						}))
-					}
-					_, body, _ := okf.SplitFrontmatter(content)
-					checkIndexLinks(k, archiveName+"/index.md", body, &findings, exists)
-				}
+		var direct []okf.ConceptID
+		for id := range toCheck {
+			parts := strings.Split(string(id), "/")
+			if len(parts) == 2 && parts[0] == archiveName {
+				direct = append(direct, id)
 			}
-		} else if hasContract {
-			var direct []okf.ConceptID
-			for id := range toCheck {
-				parts := strings.Split(string(id), "/")
-				if len(parts) == 2 && parts[0] == archiveName {
-					direct = append(direct, id)
-				}
-			}
-			// A full lint or an explicit map scope also validates the map index
-			// when it has no direct concepts. A scope inside an expanded concept
-			// must not surface unrelated map-index content, and a concept scope
-			// gets only its own entries: the index's dead links are the map's.
-			wholeMap := scopeNorm == "" || scopeNorm == archiveName
-			if len(direct) > 0 || wholeMap {
-				checkCuratedIndex(k, archiveName, archiveName+"/index.md", direct, wholeMap, &findings, exists, isRetired)
-			}
-		} else if scopeNorm == "" || scopeNorm == archiveName {
-			// A folder with no readable descriptor has no contract to say
-			// what its index is, so only the links are checked: a dead link
-			// is dead either way, and a concept_move's stale [[id]] would
-			// otherwise go unreported (#320). Completeness is checked on
-			// every map (the branch above); the folder itself is
-			// unmapped_folder's.
-			if content, err := k.ReadIndex(archiveName); err == nil {
-				_, body, _ := okf.SplitFrontmatter(content)
-				checkIndexLinks(k, archiveName+"/index.md", body, &findings, exists)
-			}
+		}
+		// A full lint or an explicit map scope judges the whole map index, when
+		// the map has no direct concepts too. A scope inside an expanded concept
+		// must not surface unrelated map-index content, and a concept scope
+		// gets only its own entries of a curated index: the index's dead links
+		// are the map's.
+		if scopeNorm == "" || scopeNorm == archiveName {
+			findings = append(findings, mapIndexFindings(k, archiveName, contract, hasContract, direct, exists, isRetired)...)
+		} else if hasContract && contract.Index != kb.IndexGenerated && len(direct) > 0 {
+			checkCuratedIndex(k, archiveName, archiveName+"/index.md", direct, false, &findings, exists, isRetired)
 		}
 
 		if scopeNorm == "" || scopeNorm == archiveName {
@@ -1493,6 +1464,48 @@ func retiredOf(lg *kb.LinkGraph) func(okf.ConceptID) bool {
 		i, ok := lg.Index[id]
 		return ok && retired(lg.Facets[i].Status)
 	}
+}
+
+// mapIndexFindings judges the index of one Map with the whole Map in scope:
+// its generated block and links, or its completeness and links, or, for a
+// folder with no descriptor, its links alone. direct are the Map's top-level
+// concepts. Run and CheckMapIndex share it, so lint and gate_check cannot
+// answer differently about the same index (#2898).
+func mapIndexFindings(k *kb.KB, mapName string, contract kb.MapContract, hasContract bool, direct []okf.ConceptID, exists, isRetired func(okf.ConceptID) bool) []Finding {
+	var findings []Finding
+	indexPath := mapName + "/index.md"
+	switch {
+	case hasContract && contract.Index == kb.IndexGenerated:
+		// --- index_stale (D301) ---
+		// The server owns the concept list of a generated index, so
+		// completeness is not the agent's to check: only whether the
+		// block still matches what the next write would put there.
+		if content, err := k.ReadIndex(mapName); err == nil {
+			want, werr := k.ExpectedIndexBlock(mapName, contract)
+			if got, _ := kb.IndexBlock(content); werr == nil && got != want {
+				findings = append(findings, newFinding("index_stale", Finding{
+					Path:    indexPath,
+					Message: "generated index block differs from the map's concepts (edited out of band or written by an older server) — the next write regenerates it",
+				}))
+			}
+			_, body, _ := okf.SplitFrontmatter(content)
+			checkIndexLinks(k, indexPath, body, &findings, exists)
+		}
+	case hasContract:
+		checkCuratedIndex(k, mapName, indexPath, direct, true, &findings, exists, isRetired)
+	default:
+		// A folder with no readable descriptor has no contract to say
+		// what its index is, so only the links are checked: a dead link
+		// is dead either way, and a concept_move's stale [[id]] would
+		// otherwise go unreported (#320). Completeness is checked on
+		// every map (the case above); the folder itself is
+		// unmapped_folder's.
+		if content, err := k.ReadIndex(mapName); err == nil {
+			_, body, _ := okf.SplitFrontmatter(content)
+			checkIndexLinks(k, indexPath, body, &findings, exists)
+		}
+	}
+	return findings
 }
 
 // checkCuratedIndex verifies both directions of a curated index (D907).
