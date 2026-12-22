@@ -246,7 +246,7 @@ func TestPreviewRehearsalPublishesNothing(t *testing.T) {
 	// through the API (the method as -X DELETE, -XDELETE, --method DELETE or --method=DELETE; -f and
 	// --input make gh api a POST), and a write to the build cache. Broad on purpose: a step that is not one
 	// of these and publishes is the case the test cannot see.
-	publishes := regexp.MustCompile(`helm registry login|helm push|docker (buildx )?(push|build\b.*--push)|git push|gh release (create|delete|upload|edit)|gh api\b.*(-X ?|--method[ =])(DELETE|POST|PUT|PATCH)|gh api\b.* (-f|-F|--field|--raw-field|--input)\b`)
+	publishes := regexp.MustCompile(`helm registry login|helm push|helm-push\.sh|docker (buildx )?(push|build\b.*--push)|git push|gh release (create|delete|upload|edit)|gh api\b.*(-X ?|--method[ =])(DELETE|POST|PUT|PATCH)|gh api\b.* (-f|-F|--field|--raw-field|--input)\b`)
 	n := 0
 	for name, job := range wf.Jobs {
 		for i, s := range job.Steps {
@@ -789,7 +789,7 @@ func TestChartJobsPublishTheStampedChart(t *testing.T) {
 		}
 		check := index(file, chart.Steps, runs("make helm-check"))
 		pkg := index(file, chart.Steps, runs("helm package"))
-		push := index(file, chart.Steps, runs("helm push"))
+		push := index(file, chart.Steps, runs("scripts/helm-push.sh "))
 		if !(check < pkg && pkg < push) {
 			t.Errorf("%s: chart steps must run helm-check, then package, then push (got %d, %d, %d)", file, check, pkg, push)
 		}
