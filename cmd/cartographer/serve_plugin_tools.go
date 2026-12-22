@@ -133,6 +133,10 @@ func pluginTools(cfg *config.Config, plugins []*core.Plugin) ([]servedPluginTool
 			continue
 		}
 		reg[p.Manifest.Name] = &serverPlugin{p: p, prog: prog, pin: pin}
+		// Served all the same: a tree vendored before the rule still loads.
+		for _, problem := range prog.UncallableParams() {
+			log.Printf("plugin %s: warning: %s", p.Manifest.Name, escapeControl(problem))
+		}
 		for _, r := range prog.Tools() {
 			name := core.ToolName(p.Manifest.Name, r.Name)
 			refuse := func(why string) error {

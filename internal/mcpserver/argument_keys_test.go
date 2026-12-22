@@ -70,7 +70,7 @@ func TestUnambiguousArguments(t *testing.T) {
 		`{"a":{"s":1,"ſ":1}}`:                        false,
 		`{"a":{"b":{"c":[{"d":{"e":1,"e":1}}]}}}`:    false,
 	} {
-		if got := unambiguousArguments(json.RawMessage(args)); got != want {
+		if _, got := unambiguousArguments(json.RawMessage(args)); got != want {
 			t.Errorf("%.80s: got %v, want %v", args, got, want)
 		}
 	}

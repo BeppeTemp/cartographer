@@ -241,6 +241,7 @@ func pluginValidate(args []string) int {
 		if sp, err = serverProgram(p); err != nil {
 			return pluginFail(1, "%s", escapeControl(err.Error()))
 		}
+		probs = uncallableParams(p)
 	}
 	if output == "json" {
 		doc := map[string]any{"schema": pluginSchema, "valid": len(probs) == 0, "name": p.Manifest.Name, "digest": p.Digest, "problems": append([]string{}, probs...)}

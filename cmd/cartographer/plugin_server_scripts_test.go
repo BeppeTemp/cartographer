@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 )
 
 const serverScriptManifest = "schema: 2\nname: acme-svc\nversion: 0.1.0\ndisplay_name: Svc\ndescription: A service.\ncartographer: \">=0.29.0\"\ncomponents:\n  server:\n    sdk: {scripts: 1}\n    permissions: {kb: read}\n"
@@ -141,5 +145,50 @@ func TestPluginVendorHintsTheAtlasPageOnce(t *testing.T) {
 		if name == "server+atlas" && !strings.Contains(out, "tool acme_svc_lookup (atlas)") {
 			t.Errorf("%s: the preview lacks the atlas tool\n%s", name, out)
 		}
+	}
+}
+
+// A params property no call can pass is refused by the authoring commands, at
+// the top level and in the objects of a top-level list; a plugin already
+// vendored is still served, with a warning.
+func TestPluginParamsNoCallCanPass(t *testing.T) {
+	pluginFixture(t)
+	const script = "def f(args):\n    return {}\n\ntool(\"t\", f, \"d\", params={\"type\": \"object\", \"properties\": {\"pageId\": {\"type\": \"string\"}, \"page-id\": True, \"ok_1\": {\"type\": \"object\", \"properties\": {\"Deep\": {}}}, \"rows\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"properties\": {\"rowId\": {}}}}}})\n"
+	dir := writeTree(t, map[string]string{"cartographer-plugin.yaml": serverScriptManifest, "server.star": script})
+	store := filepath.Join(t.TempDir(), "store")
+	for _, args := range [][]string{{"validate", dir}, {"validate", dir, "--output", "json"}, {"vendor", dir, "--to", store}, {"test", dir}} {
+		var code int
+		var out string
+		errs := withStderr(t, func() { code, out = runPlugin(t, args...) })
+		out += errs
+		if code == 0 {
+			t.Errorf("%s: exit 0\n%s", args[0], out)
+		}
+		for _, want := range []string{"pageId", "page-id", "rowId", "lower case"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s lacks %q:\n%s", args[0], want, out)
+			}
+		}
+		if strings.Contains(out, "Deep") || strings.Contains(out, "ok_1") {
+			t.Errorf("%s refuses a name a call can pass:\n%s", args[0], out)
+		}
+	}
+	if _, err := os.Stat(store); !os.IsNotExist(err) {
+		t.Errorf("vendor stored something: %v", err)
+	}
+
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	p := scriptPlugin("acme", `tool("t", f, "d", params={"type": "object", "properties": {"pageId": {"type": "string"}}})`)
+	tools, err := pluginTools(pinsFor(map[string][]string{"acme": {"docs"}}), []*core.Plugin{p})
+	if err != nil || len(tools) != 1 {
+		t.Fatalf("a vendored plugin is not served: %v %v", tools, err)
+	}
+	if !strings.Contains(buf.String(), "warning") || !strings.Contains(buf.String(), "pageId") {
+		t.Errorf("log = %q", buf.String())
+	}
+	if probs := checkScripts(core.SideServer, p.Files); len(probs) != 0 {
+		t.Errorf("the check the server runs on a pinned tree refuses: %v", probs)
 	}
 }

@@ -6,6 +6,11 @@ package pluginserver
 // only names the one registration a server script has.
 
 import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"github.com/BeppeTemp/cartographer/internal/plugin/starcore"
 )
@@ -49,6 +54,65 @@ func CheckScript(side core.Side, files []core.TreeFile) []string {
 		return []string{err.Error()}
 	}
 	return nil
+}
+
+// UncallableParams says, for each params property of a tool that no call can
+// pass, which tool and property it is and the rule. Only the authoring commands
+// (`plugin vendor`, `validate`, `test`) refuse on it: it is not part of
+// CheckScript, which the server runs on a pinned tree, so a plugin already
+// vendored still loads.
+func (p *ScriptProgram) UncallableParams() []string {
+	var out []string
+	for _, r := range p.Tools() {
+		for _, prop := range uncallable(r.Params) {
+			out = append(out, fmt.Sprintf("%s: tool %q: no call can pass its params property %s: %s", r.Pos, r.Name, prop, core.ArgumentNameRule))
+		}
+	}
+	return out
+}
+
+// uncallable are the property names of a params schema, at the top level and in
+// the objects of its top-level lists, that a call cannot write, quoted and sorted.
+func uncallable(params []byte) []string {
+	type object struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	var top object
+	if json.Unmarshal(params, &top) != nil {
+		return nil
+	}
+	var out []string
+	for name, schema := range top.Properties {
+		if !core.IsArgumentName(name) {
+			out = append(out, strconv.QuoteToASCII(name))
+		}
+		var list struct {
+			Items       json.RawMessage   `json:"items"`
+			PrefixItems []json.RawMessage `json:"prefixItems"`
+		}
+		if json.Unmarshal(schema, &list) != nil {
+			continue // a boolean schema
+		}
+		// `items` is one schema or, in the older form, one per position.
+		var positional []json.RawMessage
+		if json.Unmarshal(list.Items, &positional) != nil {
+			positional = []json.RawMessage{list.Items}
+		}
+		// One by one: a boolean schema among them must not hide the others.
+		for _, element := range append(list.PrefixItems, positional...) {
+			var o object
+			if json.Unmarshal(element, &o) != nil {
+				continue
+			}
+			for field := range o.Properties {
+				if !core.IsArgumentName(field) {
+					out = append(out, strconv.QuoteToASCII(field)+" of the items of "+strconv.QuoteToASCII(name))
+				}
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // Tools are the tool registrations, in the order Sorted lists them.

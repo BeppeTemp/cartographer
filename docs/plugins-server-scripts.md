@@ -15,6 +15,11 @@ time (size cap `core.MaxScriptBytes`, the load step and heap limits of any scrip
 `server_scripts` and `server_registers` (the served tool names and the exports), and `plugin vendor` prints `server.star` in full:
 the pinned digest is the operator's only consent, so the operator reads what it covers.
 
+**Names in `params`.** A property of a tool's `params`, at the top level or in the objects of a top-level list
+(`items`), is written in lower case ASCII letters, digits and `_`: the server refuses any other argument name
+(`pageId`, `page-id`), so no call could pass it. `plugin validate`, `test` and `vendor` refuse such a tool and name the
+property; a tree vendored before the rule still loads and serves its tools, and the server logs a warning at start.
+
 ## Permissions of the server side
 
 A server side with the family may ask for `kb`, `net`, `env`, `net_private` and `operator_hosts`, and never for `files`

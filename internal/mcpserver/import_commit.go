@@ -127,8 +127,8 @@ func reauthorizeStaged(ctx requestContext, k *kb.KB, ops []importLiveOp) error {
 		return err
 	}
 	// Staged operations are judged by the same rule as the arguments of a call.
-	if !unambiguousArguments(args) {
-		return denyAmbiguous()
+	if key, ok := unambiguousArguments(args); !ok {
+		return denyAmbiguous(key)
 	}
 	return authorizeTool(p.Policy, k, kbName(k), "import_session", args)
 }

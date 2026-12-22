@@ -215,6 +215,19 @@ func (s *Server) unknownArgumentsError(tool *Tool, args json.RawMessage) error {
 			Message: fmt.Sprintf("invalid params: arguments of tool %s must be an object", name),
 		}
 	}
+	unknown, props := unknownArguments(tool, args)
+	if len(unknown) == 0 {
+		return nil
+	}
+	return &jsonrpc.Error{
+		Code:    jsonrpc.CodeInvalidParams,
+		Message: fmt.Sprintf("invalid params: unknown argument(s) %s for tool %s", strings.Join(unknown, ", "), name) + didYouMean(unknown, props),
+	}
+}
+
+// unknownArguments are the top-level arguments of an object the tool's schema
+// does not declare, sorted, and the declared properties.
+func unknownArguments(tool *Tool, args json.RawMessage) ([]string, map[string]json.RawMessage) {
 	schema := tool.InputSchema
 	if schema == nil {
 		schema = json.RawMessage(`{"type":"object","properties":{}}`)
@@ -224,11 +237,11 @@ func (s *Server) unknownArgumentsError(tool *Tool, args json.RawMessage) error {
 		Additional json.RawMessage            `json:"additionalProperties"`
 	}
 	if json.Unmarshal(schema, &decl) != nil || decl.Properties == nil || string(decl.Additional) == "true" {
-		return nil
+		return nil, nil
 	}
 	var given map[string]json.RawMessage
 	if json.Unmarshal(args, &given) != nil {
-		return nil // not an object: the handler reports it
+		return nil, nil // not an object: the handler reports it
 	}
 	var unknown []string
 	for k := range given {
@@ -236,14 +249,8 @@ func (s *Server) unknownArgumentsError(tool *Tool, args json.RawMessage) error {
 			unknown = append(unknown, k)
 		}
 	}
-	if len(unknown) == 0 {
-		return nil
-	}
 	sort.Strings(unknown)
-	return &jsonrpc.Error{
-		Code:    jsonrpc.CodeInvalidParams,
-		Message: fmt.Sprintf("invalid params: unknown argument(s) %s for tool %s", strings.Join(unknown, ", "), name) + didYouMean(unknown, decl.Properties),
-	}
+	return unknown, decl.Properties
 }
 
 // didYouMean names the declared property an unknown key abbreviates (#2850):
@@ -366,10 +373,10 @@ func (s *Server) callToolChecked(ctx context.Context, name string, args json.Raw
 		return result, nil
 	}
 
-	if !unambiguousArguments(args) {
+	if key, ok := unambiguousArguments(args); !ok {
 		// Refused before any other check reads them; the record names no resource.
 		s.auditDenied(who, name, nil)
-		return errorResult(denyAmbiguous().Error()), nil
+		return errorResult(denyAmbiguous(key).Error()), nil
 	}
 
 	if err := s.authorize(ctx, name, args); err != nil {

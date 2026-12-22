@@ -96,6 +96,18 @@ func serverProgram(p core.Plugin) (*pluginserver.ScriptProgram, error) {
 	return pluginserver.LoadScript(p.Files)
 }
 
+// uncallableParams are the problems of a validated tree that loads but holds a
+// server tool with a params property no call can pass: what `plugin vendor`,
+// `validate` and `test` refuse and the server only warns of. A script that does
+// not load is already a problem of the tree.
+func uncallableParams(p core.Plugin) []string {
+	prog, err := serverProgram(p)
+	if err != nil || prog == nil {
+		return nil
+	}
+	return prog.UncallableParams()
+}
+
 // serverRegistrationLines are the tool and export lines of a server script with their
 // positions, under the names Meridian serves them by.
 func serverRegistrationLines(name string, prog *pluginserver.ScriptProgram) []string {
