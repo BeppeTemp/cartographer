@@ -547,20 +547,67 @@ func normalizeReason(raw string) string {
 // be pushed (D311 refuses a write on a base it cannot verify), say plainly that
 // nothing was written and why.
 func syncFailureMessage(k *kb.KB, syncErr error) string {
+	reason := hideKBRoot(k, hideRemote(k, syncErr.Error()))
 	if n := k.GitStatusSnapshot().UnpushedCommits; n != nil && *n > 0 {
-		return fmt.Sprintf("nothing was written: %d local commit(s) are not yet pushed and syncing with the remote failed: %s; fix the cause, then retry", *n, syncErr.Error())
+		return fmt.Sprintf("nothing was written: %d local commit(s) are not yet pushed and syncing with the remote failed: %s; fix the cause, then retry", *n, reason)
 	}
-	return "git sync (fetch/pull) failed: " + syncErr.Error()
+	return "git sync (fetch/pull) failed: " + reason
 }
 
 // statusError is the git status error a connection may be shown: the full text
 // for one that addresses the operator, the neutral rendering (no cartographer
-// command, D1101) for any other when the error offers one.
-func statusError(ctx context.Context, s kb.GitStatus) string {
+// command, D1101) for any other when the error offers one. Neither names a
+// path of the server's disk (#2930).
+func statusError(ctx context.Context, k *kb.KB, s kb.GitStatus) string {
+	text := s.LastError
 	if s.LastErrorNeutral != "" && !addressesOperator(ctx) {
-		return s.LastErrorNeutral
+		text = s.LastErrorNeutral
 	}
-	return s.LastError
+	if text == "" {
+		return ""
+	}
+	return hideKBRoot(k, hideRemote(k, text))
+}
+
+// hideRemote redacts the credentials of origin's fetch and push URLs in text
+// and, for one that is a directory of the server, replaces its path with
+// "<remote>".
+func hideRemote(k *kb.KB, text string) string {
+	var forms []string
+	for _, remoteURL := range []func(string, string) (string, error){gitx.RemoteURL, gitx.RemotePushURL} {
+		raw, err := remoteURL(k.Root, "origin")
+		if raw = strings.TrimSpace(raw); err != nil || raw == "" {
+			continue
+		}
+		text = gitx.RedactRemoteText(text, raw)
+		forms = append(forms, localRemoteForms(raw)...)
+	}
+	// Longest first: one directory's path can begin the other's.
+	sort.Slice(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
+	for _, f := range forms {
+		if len(f) > 2 { // never "." or "..": they are in any text
+			text = strings.ReplaceAll(text, f, "<remote>")
+		}
+	}
+	return text
+}
+
+// localRemoteForms is the ways git can print the remote raw when it is a
+// directory of the server; none for an address.
+func localRemoteForms(raw string) []string {
+	dir, isFile := strings.CutPrefix(raw, "file://")
+	if !isFile && !filepath.IsAbs(raw) && !strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, ".") {
+		return nil
+	}
+	// "file:///C:/x" is the directory "C:/x".
+	if len(dir) > 2 && dir[0] == '/' && dir[2] == ':' {
+		dir = dir[1:]
+	}
+	forms := []string{raw, dir, filepath.ToSlash(dir), filepath.FromSlash(dir)}
+	if r, err := filepath.EvalSymlinks(dir); err == nil && filepath.IsAbs(r) {
+		forms = append(forms, r, filepath.ToSlash(r))
+	}
+	return forms
 }
 
 func appendSyncWarning(ctx context.Context, res *ToolResult, k *kb.KB) {
@@ -568,7 +615,7 @@ func appendSyncWarning(ctx context.Context, res *ToolResult, k *kb.KB) {
 	if s.State != "failed" && s.State != "pending" && s.State != "degraded" {
 		return
 	}
-	info := map[string]any{"sync_state": s.State, "last_error": statusError(ctx, s)}
+	info := map[string]any{"sync_state": s.State, "last_error": statusError(ctx, k, s)}
 	// The commit hint only when the push failed for a non-conflict reason:
 	// pending is the normal debounced push, and a conflict-degraded KB refuses
 	// the next write, so "retried on the next write" would be false.

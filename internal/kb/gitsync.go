@@ -331,6 +331,18 @@ func (k *KB) clearDivergedStatus() {
 	}
 }
 
+// clearConflictStatus drops the sync error of a rebase conflict once no
+// conflict is left (#2930): what remains is commits to push, which the status
+// snapshot reports by itself. Any other error stays.
+func (k *KB) clearConflictStatus() {
+	k.gitStatusMu.RLock()
+	stale := strings.Contains(k.gitStatus.LastError, gitx.ErrRebaseConflict.Error())
+	k.gitStatusMu.RUnlock()
+	if stale {
+		k.setGitStatus("clean", nil, 0)
+	}
+}
+
 // checkRebaseState refuses to touch git while a rebase state directory exists.
 // Deliberately detection plus instruction, never automatic deletion: the
 // directory may hold a real operator rebase, or an autostash holding the only

@@ -109,7 +109,8 @@ func TestGateCheckJudgesAMapIndexLikeLint(t *testing.T) {
 			if !slices.Equal(checks, tc.want) {
 				t.Fatalf("lint on the index = %q, want checks %v", want, tc.want)
 			}
-			for _, id := range []string{"ops/index", "ops/index.md"} {
+			// #2929: the bare name of the Map is its index.
+			for _, id := range []string{"ops/index", "ops/index.md", "ops"} {
 				out, got := gateResult(t, s, id)
 				if !slices.Equal(got, want) {
 					t.Errorf("%s: findings = %q, lint has %q", id, got, want)
@@ -170,6 +171,35 @@ func TestGateCheckJudgesAnExpandedConceptAsAConcept(t *testing.T) {
 		out, got := gateResult(t, s, id)
 		if out["pass"] != false || !slices.Equal(got, want) {
 			t.Errorf("%s: pass %v, findings %q, want %q", id, out["pass"], got, want)
+		}
+	}
+}
+
+// #2929: a concept with the id of a Map is still checked as that concept.
+func TestGateCheckBareMapNameThatIsAConcept(t *testing.T) {
+	t.Parallel()
+	s, _ := gateIndexKB(t, map[string]string{
+		"ops.md":       "---\ntype: Note\ntitle: Ops\n---\nx\n",
+		"ops/page.md":  gateIndexPage,
+		"ops/index.md": "# Ops\n", // index_incomplete, not to be reported
+	})
+	_, got := gateResult(t, s, "ops")
+	if slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, " ops/index.md ") }) {
+		t.Fatalf("findings = %q, want those of the concept ops.md only", got)
+	}
+}
+
+// #2929: a folder that is no Map or Journal has no index to stand for.
+func TestGateCheckBareFolderNameIsNotAMap(t *testing.T) {
+	t.Parallel()
+	s, _ := gateIndexKB(t, map[string]string{
+		"nomap/page.md": gateIndexPage,
+		"assets/a.txt":  "x\n",
+	})
+	for _, id := range []string{"nomap", "assets"} {
+		w := gateWarnings(t, s, `{"changed_ids":["`+id+`"]}`)
+		if len(w) != 1 || !strings.Contains(w[0], "nothing was checked for it") {
+			t.Errorf("%s: warnings %q", id, w)
 		}
 	}
 }

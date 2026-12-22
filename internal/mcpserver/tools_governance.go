@@ -656,7 +656,8 @@ type changedIDs struct {
 }
 
 // splitChangedIDs keeps a reserved file from being judged as a page (#2898): a
-// Map's index is judged by the index rules, "<map>/<concept>/index" is the
+// Map's index is judged by the index rules, named as "<map>/index" or by the
+// bare name of the Map or Journal (#2929), "<map>/<concept>/index" is the
 // expanded concept (D310), any other reserved file that exists gets a warning.
 // A trailing ".md" is accepted on an existing reserved file only; every other
 // id, a reserved one with no file included, passes through as written.
@@ -680,6 +681,10 @@ func splitChangedIDs(k *kb.KB, changed []string) changedIDs {
 		}
 		dir = strings.TrimSuffix(dir, "/")
 		switch {
+		// A bare Map name stands for its index, unless a concept has that id.
+		case !reserved && slices.Contains(archives, raw) && hasDescriptor(k, raw) && !hasConceptFile(k, raw):
+			id = raw + "/index"
+			add(&out.maps, "map", raw)
 		case !reserved:
 			id = raw
 			out.concepts = append(out.concepts, id)
@@ -696,6 +701,20 @@ func splitChangedIDs(k *kb.KB, changed []string) changedIDs {
 		}
 	}
 	return out
+}
+
+// hasDescriptor reports whether the folder is a Map or a Journal: it has a
+// descriptor, readable or not.
+func hasDescriptor(k *kb.KB, folder string) bool {
+	meta, err := k.ReadArchiveMetaStrict(folder)
+	return meta != nil || err != nil
+}
+
+// hasConceptFile reports whether the Map's name is also a flat concept file.
+// Not conceptExists: ReadConcept takes the Map's index for an expanded concept.
+func hasConceptFile(k *kb.KB, mapName string) bool {
+	_, err := os.Lstat(filepath.Join(k.DataRoot(), mapName+".md"))
+	return err == nil
 }
 
 // gateWarningMessages lists the messages of the contradictions the gate counts as open
@@ -1029,7 +1048,7 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 				"has_remote":       hasRemote,
 				"remote_url":       remoteURL,
 				"push_state":       git.State,
-				"push_last_error":  statusError(ctx, git),
+				"push_last_error":  statusError(ctx, k, git),
 				"unpushed_commits": git.UnpushedCommits,
 				"behind_commits":   git.BehindCommits,
 				"last_push_at":     git.LastPushAt,
@@ -1792,7 +1811,7 @@ func notPushedNote(ctx requestContext, k *kb.KB) string {
 	}
 	note := " It is committed here but not pushed yet."
 	if s := k.GitStatusSnapshot(); (s.State == "failed" || s.State == "degraded") && s.LastError != "" {
-		note += " Last sync error: " + statusError(ctx, s)
+		note += " Last sync error: " + statusError(ctx, k, s)
 	}
 	return note
 }

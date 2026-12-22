@@ -145,7 +145,7 @@ func TestGenericConnectionIsNeverToldToRunACLICommand(t *testing.T) {
 	if !strings.Contains(stOp.Content[0].Text, "cartographer kb reauthor") {
 		t.Errorf("a provisioned sync_status lost the command: %s", stOp.Content[0].Text)
 	}
-	if !strings.Contains(statusError(withOperator(authLocalContext()), k.GitStatusSnapshot()), "cartographer kb reauthor") {
+	if !strings.Contains(statusError(withOperator(authLocalContext()), k, k.GitStatusSnapshot()), "cartographer kb reauthor") {
 		t.Error("the operator surface lost the full identity text")
 	}
 

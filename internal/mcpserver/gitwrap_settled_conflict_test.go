@@ -1,6 +1,8 @@
 package mcpserver
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/gitx"
+	"github.com/BeppeTemp/cartographer/internal/kb"
 )
 
 // read returns a page of the clone's working tree.
@@ -177,6 +180,52 @@ func TestGitConflictResolve_OfflineSaysNotPushed(t *testing.T) {
 	answer := d.resolve(t, "notes/beta", pageText("merged"))
 	if !strings.Contains(answer, "Resolved and merged 2 concept(s)") || !strings.Contains(answer, "committed here but not pushed yet") {
 		t.Fatalf("answer = %q", answer)
+	}
+	// #2930: the push error names no directory of the server.
+	if !strings.Contains(answer, "Last sync error: ") || !strings.Contains(answer, "<remote>") ||
+		strings.Contains(answer, filepath.Base(filepath.Dir(d.bare))) {
+		t.Fatalf("answer = %q", answer)
+	}
+}
+
+// #2930: with no conflict left, its error is gone and only the push is owed.
+func TestGitConflictResolve_ASettledConflictLeavesNoSyncError(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err  error
+		kept bool
+	}{
+		"rebase conflict": {&gitx.RebaseConflictError{Remote: "origin", Branch: "main"}, false},
+		"another error":   {errors.New("SyncOut: push failed after 5 attempts"), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := newDivergedPages(t)
+			d.detect(t)
+			d.resolve(t, "notes/beta", pageText("merged"))
+			d.settle(t)
+			d.joinByHand(t)
+			d.k.SetGitStatus("failed", tc.err)
+
+			answer := d.resolve(t, "notes/alpha", pageText("merged"))
+			if !strings.Contains(answer, "not pushed yet") || strings.Contains(answer, "Last sync error") != tc.kept {
+				t.Fatalf("answer = %q", answer)
+			}
+			if s := d.k.GitStatusSnapshot(); (s.LastError != "") != tc.kept {
+				t.Fatalf("status = %+v", s)
+			}
+		})
+	}
+}
+
+// #2930: a remote's credentials never reach a caller.
+func TestStatusError_RedactsTheRemote(t *testing.T) {
+	t.Parallel()
+	d := newDivergedPages(t)
+	d.git(t, d.k.Root, "remote", "set-url", "origin", "https://user:s3cretpw@example.invalid/kb.git")
+	got := statusError(t.Context(), d.k, kb.GitStatus{LastError: "fatal: unable to access 'https://user:s3cretpw@example.invalid/kb.git' from " + d.k.Root})
+	if strings.Contains(got, "s3cretpw") || strings.Contains(got, d.k.Root) {
+		t.Fatalf("statusError = %q", got)
 	}
 }
 
@@ -484,5 +533,27 @@ func TestGitConflictResolve_ANewConflictKeepsTheOtherNotes(t *testing.T) {
 	answer := d.resolve(t, "notes/alpha", pageText("merged two"))
 	if !strings.Contains(answer, `recorded for "notes/beta" was not applied`) {
 		t.Fatalf("answer = %q", answer)
+	}
+}
+
+// #2930: the refusal of a write names no directory of the server.
+func TestSyncFailureMessage_HidesTheRemote(t *testing.T) {
+	t.Parallel()
+	d := newDivergedPages(t)
+	got := syncFailureMessage(d.k, fmt.Errorf("SyncIn fetch: fatal: '%s' does not appear to be a git repository", d.bare))
+	if !strings.Contains(got, "'<remote>'") || strings.Contains(got, d.bare) {
+		t.Fatalf("syncFailureMessage = %q", got)
+	}
+}
+
+// #2930: a push URL other than the fetch URL is hidden too.
+func TestStatusError_HidesThePushURL(t *testing.T) {
+	t.Parallel()
+	d := newDivergedPages(t)
+	push := filepath.Join(t.TempDir(), "push.git")
+	d.git(t, d.k.Root, "remote", "set-url", "--push", "origin", push)
+	got := statusError(t.Context(), d.k, kb.GitStatus{LastError: "fatal: '" + push + "' does not appear to be a git repository"})
+	if !strings.Contains(got, "'<remote>'") || strings.Contains(got, push) {
+		t.Fatalf("statusError = %q", got)
 	}
 }
