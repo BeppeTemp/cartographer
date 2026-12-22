@@ -81,6 +81,9 @@ const (
 	resourceWhole        = "whole-kb"
 	resourceCuratedIndex = "curated-index"
 	resourceBatch        = "multi-concept-batch"
+	// resourceKBWrite addresses no page but shows and takes what every writer
+	// of the KB shares: it needs a whole-KB write grant (lease, D2891).
+	resourceKBWrite = "kb-write"
 )
 
 // resourceClassForTool is an exhaustive registry inventory. Keeping it next
@@ -106,6 +109,8 @@ func resourceClassForTool(name string) string {
 		return resourceCuratedIndex
 	case "index_get", "log_tail", "conflicts_list", "skill_list", "artifact_list", "template_list", "preset_list", "map_create", "map_update", "map_delete", "log_append", "source_register", "ingest_setup", "snapshot", "commit_gate", "conflict_resolve", "git_conflict_resolve", "sync_status", "sync_check", "sync_pull", "reindex", "kb_status", "secret_list", "secret_resolve", "secret_set", "secrets_init", "skill_install", "artifact_read", "artifact_write", "artifact_delete", "artifact_move", "cross_link_rewrite", "dashboard_patch", "dashboard_delete", "validate", "lint", "gate_check", "kb_repair", "repair_revert", "kb_review":
 		return resourceWhole
+	case "lease":
+		return resourceKBWrite
 	default:
 		return ""
 	}
@@ -239,6 +244,18 @@ func authorizeRules(policy auth.Policy, k *kb.KB, name, tool string, args json.R
 	// genericNotFound to it (TestMultiKBIsolation_...).
 	if write && policy.HasKBAccess(name, false) && !policy.HasKBAccess(name, true) {
 		return deny(denyReadOnlyToken)
+	}
+	// A tool that addresses no page but shares state across the KB's scopes
+	// needs whole-KB write: a map-scoped writer would read and block the
+	// claims of other scopes. The read-only case is refused just above.
+	if class == resourceKBWrite {
+		if !policy.HasKBAccess(name, true) {
+			return deny(denyNoKBAccess, fmt.Sprintf("the token has no scope on KB %q", name))
+		}
+		if !policy.AllowsWholeKB(name, true) {
+			return deny(denyNeedsWholeKB)
+		}
+		return nil
 	}
 	// Whole-KB tools have no safe partial semantics. The list is deliberately
 	// conservative; adding an unclassified tool can only deny a restricted caller.
