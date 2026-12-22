@@ -984,7 +984,8 @@ func isCartographerPath(path string) bool {
 // buildChangesSince aggregates commits (newest first) into the changes_since
 // answer for the caller: every visibility, redaction and perimeter rule lives
 // here, so a second reader of the same commits (the event stream) cannot
-// bypass them. since is echoed in the result; head is the commit the window ends
+// bypass them. since is echoed in the result, except to a caller of a partial
+// scope asking from a revision (see below); head is the commit the window ends
 // at; limit is already clamped; from is the revision the window starts after ("" for a window by time), and words the empty-window note; links adds the link changes (D250).
 func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChanges, since time.Time, head string, limit int, links bool, from string) (changesSinceResult, error) {
 	fromRev := from != ""
@@ -1013,6 +1014,7 @@ func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 	// For a caller of a partial scope they alone decide the head and the empty
 	// note, so a commit that touched only what it cannot read leaves no trace.
 	observable, observableHead, lastObservable := 0, "", ""
+	var oldestObservable time.Time
 	for _, commit := range commits {
 		for _, file := range commit.Files {
 			if isCartographerPath(file.Path) {
@@ -1051,6 +1053,9 @@ func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 				observable++
 				if observableHead == "" {
 					observableHead = commit.SHA
+				}
+				if oldestObservable.IsZero() || commit.At.Before(oldestObservable) {
+					oldestObservable = commit.At
 				}
 			}
 			opText, reasonText, redacted := guard.redact(commit.SHA, commit.Subject, commit.Reason)
@@ -1165,6 +1170,15 @@ func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 	seenCommits := len(commits)
 	if !WholeVisible(ctx, k, false) {
 		seenCommits, result.Head = observable, observableHead
+		// A window after a revision: its range starts at the first listed
+		// commit, or at the time of the answer when none is listed.
+		if fromRev {
+			start := oldestObservable
+			if start.IsZero() {
+				start = time.Now()
+			}
+			result.Since = start.UTC().Format(time.RFC3339)
+		}
 		if result.Head == "" {
 			// Nothing the caller reads changed: the head it continues from is
 			// its own cursor, never empty (an empty one fed back as from is a
@@ -1245,7 +1259,8 @@ func toolChangesSince(k *kb.KB) Tool {
 					return errorResult("changes_since: cannot read the history after that revision"), nil
 				}
 				// since stays in the answer (a stable API field): the instant of
-				// the commit the window starts after.
+				// the commit the window starts after, for a caller that reads the
+				// whole KB; otherwise the first listed commit (buildChangesSince).
 				if since, err = gitx.CommitTime(k.Root, params.From); err != nil {
 					return errorResult("changes_since: cannot read the history after that revision"), nil
 				}

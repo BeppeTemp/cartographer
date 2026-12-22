@@ -14,10 +14,12 @@ import (
 const (
 	// maxChangesLinksEdges caps the edges changes_since(links) reports (D250).
 	maxChangesLinksEdges = 500
-	// maxChangesLinksFiles bounds the git show calls: past it the structural
-	// delta is omitted with a note rather than computed unbounded.
-	maxChangesLinksFiles = 1000
 )
+
+// maxChangesLinksFiles bounds the git show calls: past it the structural
+// delta is omitted with a note rather than computed unbounded. A variable so a
+// test can shorten it.
+var maxChangesLinksFiles = 1000
 
 type changesLinkEdge struct {
 	Source        string `json:"source"`
@@ -95,11 +97,15 @@ func changesSinceLinks(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 			}
 		}
 	}
+	// Only the concept files the caller reads are compared, and counted.
+	visibleID := visiblePredicate(ctx, k)
 	for cur, old := range basePath {
-		if _, _, ok := linkSourceFromGitPath(cur); !ok {
-			if _, _, ok := linkSourceFromGitPath(old); !ok {
-				delete(basePath, cur)
-			}
+		source, _, ok := linkSourceFromGitPath(cur)
+		if !ok {
+			source, _, ok = linkSourceFromGitPath(old)
+		}
+		if !ok || !visibleID(source) {
+			delete(basePath, cur)
 		}
 	}
 	if len(basePath) > maxChangesLinksFiles {
@@ -115,7 +121,6 @@ func changesSinceLinks(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 	if err != nil {
 		return nil, "", err
 	}
-	visibleID := visiblePredicate(ctx, k)
 	guard := newHistoryGuard(ctx, k)
 	visible := func(id okf.ConceptID) bool { return visibleID(string(id)) }
 
@@ -124,15 +129,9 @@ func changesSinceLinks(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 	for cur, old := range basePath {
 		curID, _, curOK := linkSourceFromGitPath(cur)
 		oldID, oldRel, oldOK := linkSourceFromGitPath(old)
-		if !curOK && !oldOK {
-			continue
-		}
 		source := okf.ConceptID(curID)
 		if !curOK {
 			source = okf.ConceptID(oldID)
-		}
-		if !visible(source) {
-			continue
 		}
 		then := map[okf.ConceptID]struct{}{}
 		// The source's links at the base are the caller's to know only if the

@@ -707,3 +707,62 @@ func TestResolveBlindCursorWantsTheExactShape(t *testing.T) {
 		t.Error("the exact shape is refused")
 	}
 }
+
+// The range of an event starts at its first listed commit, live, on a resume and
+// in changes_since from the same cursor; a whole-KB reader keeps the cursor's
+// time.
+func TestAPIEvents_RangeStartsAtTheFirstListedCommit(t *testing.T) {
+	fastStreams(t)
+	f := newStreamFixture(t, APIConfig{MaxStreamsPerToken: 4, MaxStreams: 8}, wideToken, narrowToken)
+	write := func(day, id string) {
+		t.Helper()
+		t.Setenv("GIT_AUTHOR_DATE", "2026-01-"+day+"T10:00:00Z")
+		t.Setenv("GIT_COMMITTER_DATE", "2026-01-"+day+"T10:00:00Z")
+		f.write(id)
+	}
+	since := func(raw string) string {
+		t.Helper()
+		var v struct {
+			Since   string `json:"since"`
+			Changes struct {
+				Since string `json:"since"`
+			} `json:"changes"`
+		}
+		if err := json.Unmarshal([]byte(raw), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v.Since + v.Changes.Since
+	}
+	write("01", "ops/first")
+	first := f.head()
+	s := f.open(t, "narrow", "", "")
+	cursor := s.next(t, "hello").id
+	wide := f.open(t, "wide", "", "")
+	wide.next(t, "hello")
+
+	write("02", "other/between")
+	wide.next(t, "changes")
+	write("03", "ops/second")
+	const want = "2026-01-03T10:00:00Z"
+	if got := since(s.next(t, "changes").data); got != want {
+		t.Errorf("live: since %s, want %s", got, want)
+	}
+	if got := since(wide.next(t, "changes").data); got != "2026-01-02T10:00:00Z" {
+		t.Errorf("whole KB: since %s, want the cursor's time", got)
+	}
+	if got := since(f.open(t, "narrow", cursor, "").next(t, "changes").data); got != want {
+		t.Errorf("resume: since %s, want %s", got, want)
+	}
+
+	narrow := restrictedContext(narrowToken.Policy)
+	text, isErr := callJSON(t, f.c.s, narrow, "changes_since", `{"from":"`+first+`"}`)
+	if isErr || since(text) != want {
+		t.Errorf("changes_since: %s, want since %s", text, want)
+	}
+	// Nothing listed: the range starts when it is answered.
+	before := time.Now().Add(-time.Minute)
+	text, _ = callJSON(t, f.c.s, narrow, "changes_since", `{"from":"`+f.head()+`"}`)
+	if at, err := time.Parse(time.RFC3339, since(text)); err != nil || at.Before(before) {
+		t.Errorf("empty window: %s", text)
+	}
+}
