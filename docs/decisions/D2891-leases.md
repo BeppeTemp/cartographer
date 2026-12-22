@@ -25,7 +25,9 @@ the call ends the script. A lease is cheap, needs no git, and answers a lost rac
 **Alternatives rejected.**
 - Leases as KB pages: a commit per heartbeat, history full of claims, and the lost race still an error.
 - A Starlark builtin of the plugin runtime: only scripts could claim, and an agent working beside a plugin could not
-  see or take the same claim; a tool serves both (`kb.call("lease", …)`).
+  see or take the same claim; a tool serves both the script (`kb.call("lease", …)`) and an agent that reaches it with
+  `cartographer call` or a client that calls a tool by name. Being advanced, it is out of reach of an agent which only
+  calls listed tools.
 - Identity from the caller's token as the holder: two sessions of one token (two agents of one user) must be able to
   compete, so the holder is a label and the token returned by `acquire` is the proof.
 - Any write grant, a map-scoped one included: a forum agent scoped to one map could then read and block every claim

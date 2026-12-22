@@ -145,7 +145,7 @@ func cmdDocs(args []string) int {
 			return c
 		}
 		if len(pos) == 0 {
-			tools, _, err := listTools(send)
+			tools, _, err := listTools(send, nil)
 			if err != nil {
 				return fail("%v", err)
 			}
@@ -158,7 +158,7 @@ func cmdDocs(args []string) int {
 			return describeTools(tools, *describe, "cartographer docs --list", fail)
 		}
 		if len(rawPairs) > 0 {
-			if tools, _, lerr := listTools(send); lerr == nil {
+			if tools, _, lerr := listTools(send, nil); lerr == nil {
 				for _, t := range tools {
 					if t.Name == pos[0] {
 						coerceCallArgs(callArgs, rawPairs, t.InputSchema)

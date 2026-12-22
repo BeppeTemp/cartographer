@@ -451,8 +451,10 @@ and is pushed later.
 `concept_read` returns normalized content hashes. Write tools that accept `if_match` reject an update with `stale_write` when the
 stored content no longer matches.
 
-There are no advisory per-concept leases or session locks. Concurrency safety
-comes from the KB mutex, content hashes and git conflict handling.
+There are no session locks, and no write takes or checks a lease. The `lease` tool
+([D2891](decisions/D2891-leases.md), [control-plane](control-plane.md)) is advisory: named, expiring claims that
+writers who agree to use it respect, which no write tool enforces. Concurrency safety comes from the KB mutex,
+content hashes and git conflict handling.
 
 ## Search index concurrency
 

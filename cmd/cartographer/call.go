@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/mcpbridge"
+	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 )
 
 const callUsage = `usage: cartographer call --provider <name> <tool> [key=value ...] [--json '<object>'|-]
@@ -42,6 +44,10 @@ initialize. --batch - reads one JSON request per line from stdin
 ({"tool": "<name>", "arguments": {...}, "id": <any>}) and writes one JSON result
 per line to stdout, in input order, through one connection; a failing line does
 not stop the batch.
+
+--list prints the tools the server advertises. The advanced ones it hides
+(marked [A] in docs/control-plane.md) are not in it: call them by name, and
+--describe <tool> prints their schema too.
 
 flags: --dir <path>  --output text|json  --timeout <duration>  --verbose
 exit:  0 ok, 1 the tool returned an error, 2 usage, configuration or transport
@@ -182,8 +188,14 @@ func cmdCall(args []string) int {
 			return printInstructions(ctx, session(), *output)
 		}
 		if len(pos) == 0 {
-			tools, log, err := listTools(send)
-			blog = log
+			var tools []toolInfo
+			var err error
+			if *describe != "" {
+				// A call reaches an advanced tool by name, so describe does too.
+				tools, blog, err = toolsNamed(send, strings.Split(*describe, ","))
+			} else {
+				tools, blog, err = listTools(send, nil)
+			}
 			if err != nil {
 				return fail("%v", err)
 			}
@@ -206,7 +218,7 @@ func cmdCall(args []string) int {
 			// The schema types the key=value words (#1802). A bridge that
 			// cannot list tools, or a tool it does not know, leaves the
 			// JSON-typed values as parsed: the call's own error is the answer.
-			if tools, log, lerr := listTools(send); lerr == nil {
+			if tools, log, lerr := toolsNamed(send, pos[:1]); lerr == nil {
 				blog += log
 				for _, t := range tools {
 					if t.Name == pos[0] {
@@ -249,13 +261,47 @@ type toolInfo struct {
 	InputSchema json.RawMessage `json:"inputSchema"`
 }
 
-// listTools follows nextCursor and returns the tools sorted by name.
-func listTools(send func(string, map[string]any) (json.RawMessage, string, error)) ([]toolInfo, string, error) {
+// toolsNamed is the advertised list, plus those of names it does not hold that
+// the server has among its advanced tools. The wider list is asked only then,
+// and adds only those: it also settles the plugins' name collisions, so a
+// plugin tool named like an advanced one would be dropped from it, while a call
+// by name runs the plugin's (#2923).
+func toolsNamed(send func(string, map[string]any) (json.RawMessage, string, error), names []string) ([]toolInfo, string, error) {
+	tools, log, err := listTools(send, nil)
+	// An empty list is a folder with no KB: there is nothing to widen.
+	if err != nil || len(tools) == 0 {
+		return tools, log, err
+	}
+	missing := map[string]bool{}
+	for _, n := range names {
+		missing[n] = true
+	}
+	for _, t := range tools {
+		delete(missing, t.Name)
+	}
+	if len(missing) == 0 {
+		return tools, log, nil
+	}
+	all, more, err := listTools(send, map[string]any{mcpserver.MetaAllTools: true})
+	for _, t := range all {
+		if missing[t.Name] {
+			tools = append(tools, t)
+		}
+	}
+	return tools, log + more, err
+}
+
+// listTools follows nextCursor and returns the tools sorted by name. meta, if
+// any, goes in the _meta of every page's request.
+func listTools(send func(string, map[string]any) (json.RawMessage, string, error), meta map[string]any) ([]toolInfo, string, error) {
 	var all []toolInfo
 	var logs strings.Builder
 	cursor := ""
 	for {
 		params := map[string]any{}
+		if meta != nil {
+			params["_meta"] = maps.Clone(meta)
+		}
 		if cursor != "" {
 			params["cursor"] = cursor
 		}
@@ -583,7 +629,10 @@ func (s *callSession) Do(ctx context.Context, method string, params map[string]a
 	// initialize is the legacy handshake: the bridge sends no protocol header on
 	// it, and a server refuses the _meta key without that header (-32020).
 	if method != "initialize" {
-		params["_meta"] = client.RequestMeta(version)
+		meta := client.RequestMeta(version)
+		extra, _ := params["_meta"].(map[string]any)
+		maps.Copy(meta, extra)
+		params["_meta"] = meta
 	}
 	line, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 	ch := s.out.expect(id)
