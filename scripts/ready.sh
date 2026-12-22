@@ -94,8 +94,10 @@ git remote get-url upstream >/dev/null 2>&1 && die "the lander works on the upst
 
 git fetch -q --no-tags origin main "+refs/heads/ready/*:refs/remotes/origin/ready/*" || die "cannot fetch origin"
 # The bundle of a change that touches web/ is the one its sources build (a tree without the Atlas sources has none to check).
-if [ -f internal/webui/gen/main.go ] && [ -d web ]; then
-  go run ./internal/webui/gen --check web internal/webui/dist || die "internal/webui/dist does not match the web/ sources: run make web, commit internal/webui/dist, then make ready again"
+# The checker is the one beside this script, as commit-lint's: run from another checkout (DRYDOCK_BASE_DIR, a copy of
+# the base), the script builds nothing of the branch it queues.
+if [ -f "$here/../internal/webui/gen/main.go" ] && [ -d web ]; then
+  (top=$PWD && cd "$here/.." && go run ./internal/webui/gen --check "$top/web" "$top/internal/webui/dist") || die "internal/webui/dist does not match the web/ sources: run make web, commit internal/webui/dist, then make ready again"
 fi
 # A slug the lander has in an open train: its commits carry `Lander-Slug`. Only the train this
 # machine's lander is gating (the `branch` of its status.json) refuses: another train's slug is a

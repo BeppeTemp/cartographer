@@ -1,6 +1,7 @@
 package landertest
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ func (e *landEnv) fakeGoStaleBundle() {
 	}
 	e.write(filepath.Join(e.bin, "go"), `#!/bin/sh
 case "$*" in "run ./internal/webui/gen --check"*)
+  [ -z "${FAKE_WEB_PWD:-}" ] || pwd -P >"$FAKE_WEB_PWD"
   [ -z "${FAKE_WEB_STALE:-}" ] || { echo "webui: the bundle is stale" >&2; exit 1; }
   exit 0 ;; esac
 exec "`+real+`" "$@"
@@ -49,6 +51,36 @@ func TestReadyRefusesAStaleBundle(t *testing.T) {
 	}
 	if out, ok := e.readyIn(e.work, "MSG="+msg); !ok || e.refs("ready/") != "webby" {
 		t.Fatalf("a current bundle queues (ok=%v)\n%s", ok, out)
+	}
+}
+
+// Run from another checkout, ready checks the bundle with that checkout's tool: nothing of the queued branch is built.
+func TestReadyBuildsNothingOfTheBranch(t *testing.T) {
+	e := newLandEnv(t)
+	e.fakeGoStaleBundle()
+	e.commitFiles("tool", map[string]string{"web/a.txt": "a\n", "internal/webui/gen/main.go": "package main\n"})
+	e.git("push", "-q", "origin", "HEAD:refs/heads/main")
+	wt := filepath.Join(e.tmp, "wt")
+	e.git("worktree", "add", "-q", "-b", "feat/own", wt, "main")
+	e.write(filepath.Join(wt, "x.txt"), "x\n")
+	for _, args := range [][]string{{"add", "x.txt"}, {"commit", "-q", "-m", "wip"}} {
+		e.git(append([]string{"-C", wt}, args...)...)
+	}
+	msg, ran := filepath.Join(e.tmp, "msg"), filepath.Join(e.tmp, "ran")
+	e.write(msg, "feat(client): own\n\nWhy.\n")
+	if out, ok := e.readyIn(wt, "MSG="+msg, "FAKE_WEB_PWD="+ran); !ok || e.refs("ready/") != "own" {
+		t.Fatalf("queued from another checkout (ok=%v)\n%s", ok, out)
+	}
+	got, err := os.ReadFile(ran)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(e.work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(got)) != want {
+		t.Errorf("the bundle was checked with the tool of %s, want %s", got, want)
 	}
 }
 
