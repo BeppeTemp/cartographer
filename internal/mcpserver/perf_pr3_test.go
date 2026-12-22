@@ -189,8 +189,8 @@ func TestConceptReadAtRev_ConstantGitProcesses(t *testing.T) {
 	if n := gitx.RunCount() - before; n > 6 {
 		t.Fatalf("concept_read(rev) started %d git processes for 50 newer revisions", n)
 	}
-	// An unknown rev is still "not found at rev".
-	if _, res := c.read(`{"id":"ops/page","rev":"deadbeefdeadbeef"}`); !res.IsError {
+	// An unknown rev is an error that does not read as the page's absence.
+	if _, res := c.read(`{"id":"ops/page","rev":"deadbeefdeadbeef"}`); !res.IsError || !strings.Contains(res.Content[0].Text, "nor a side of an open conflict") {
 		t.Error("an unknown rev must be an error")
 	}
 }

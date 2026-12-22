@@ -14,6 +14,9 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 )
 
+// moved marks a rev that is in neither HEAD's history nor an open conflict.
+const moved = "\x00moved"
+
 // #2909: during a conflict, concept_read with rev set to a side of it reads the
 // page in that commit (the remote one is not in HEAD's history, and answered
 // with the common base); any other rev outside HEAD's history is not found, and
@@ -82,6 +85,12 @@ func TestConceptReadAtRevOfOpenConflict(t *testing.T) {
 				t.Helper()
 				r := read(authLocalContext(), rev)
 				got := r.Content[0].Text
+				if want == moved {
+					if !r.IsError || !strings.Contains(got, "nor a side of an open conflict") {
+						t.Errorf("rev %s = %s, want no side", rev, got)
+					}
+					return
+				}
 				if want == "" {
 					if !r.IsError || !strings.Contains(got, "not found at rev") {
 						t.Errorf("rev %s = %s, want not found", rev, got)
@@ -113,7 +122,8 @@ func TestConceptReadAtRevOfOpenConflict(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			check(strings.TrimSpace(string(later)), "")
+			check(strings.TrimSpace(string(later)), moved)
+			check(strings.Repeat("0", 40), moved)
 
 			// Resolved with the side that has the page: both sides are now in
 			// HEAD's history, which drops the one the merge discarded from the
@@ -258,5 +268,49 @@ func TestConceptReadAtRevMapLimitedReader(t *testing.T) {
 		if res.IsError || !strings.Contains(res.Content[0].Text, tc.want) {
 			t.Errorf("%s at %s = %+v, want %q", tc.id, tc.at, res, tc.want)
 		}
+	}
+}
+
+// #2916: a side that moved before it was read was answered as a page that side
+// had deleted, and the conflict resolved without its text.
+func TestConceptReadAtRevOfMovedSide(t *testing.T) {
+	t.Parallel()
+	d := newDivergedPages(t)
+	d.detect(t)
+	old, err := d.k.ListConflicts()
+	if err != nil || len(old) == 0 {
+		t.Fatalf("conflicts = %+v, %v", old, err)
+	}
+	pushRemoteFile(t, d.bare, d.branch, alphaFile, pageText("remote two"), "remote moves")
+	d.detect(t)
+	read := func(ctx context.Context) string {
+		t.Helper()
+		args, _ := json.Marshal(map[string]any{"id": "notes/alpha", "rev": old[0].RemoteSHA})
+		r, err := toolConceptRead(d.k, nil).Handler(ctx, args)
+		if err != nil || !r.IsError {
+			t.Fatalf("read = %+v, %v, want an error", r, err)
+		}
+		return r.Content[0].Text
+	}
+	if got := read(authLocalContext()); !strings.Contains(got, "nor a side of an open conflict") ||
+		!strings.Contains(got, "call conflicts_list again") || strings.Contains(got, "not found") {
+		t.Errorf("whole-KB reader = %q", got)
+	}
+	partial := restrictedContext(auth.Policy{Permissions: []auth.Permission{{KB: kbName(d.k), Maps: []string{"notes"}}}})
+	if got, want := read(partial), `concept_read "notes/alpha": not found at rev `+old[0].RemoteSHA; got != want {
+		t.Errorf("partial reader = %q, want %q", got, want)
+	}
+
+	// A damaged commit is git's failure, not an absence. The fetched objects
+	// of so small a history are loose.
+	object := filepath.Join(d.k.Root, ".git", "objects", old[0].RemoteSHA[:2], old[0].RemoteSHA[2:])
+	if err := os.Chmod(object, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(object, []byte("junk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(authLocalContext()); !strings.Contains(got, "cannot read rev") || strings.Contains(got, d.k.Root) {
+		t.Errorf("damaged commit = %q", got)
 	}
 }
