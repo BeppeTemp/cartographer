@@ -100,9 +100,9 @@ new conflict arrived), repeat from step 2.
 `log.md`, `index.md`, `_map.md` and `_archive.md` are not concepts: Cartographer
 reconciles their conflicts itself. If one appears in `conflicts_list` with
 `kind: reserved` (its `concept_id` is the file path), resolve it with
-`git_conflict_resolve`: `strategy: union` for a `log.md` (keeps both sides'
-entries), otherwise `theirs` (remote) or `ours` (local). Never run git in the
-KB clone.
+`git_conflict_resolve`: `strategy: union` for a `log.md` or an `index.md` (keeps
+both sides' entries), otherwise `theirs` (remote) or `ours` (local). Never run
+git in the KB clone.
 
 ## Other files (skills, templates, assets, settings)
 
@@ -110,11 +110,11 @@ A conflict on any file that is neither a concept nor reserved (a skill's `SKILL.
 template, an image of an expanded concept, `instructions.md`, `settings.yaml`,
 `paths.yaml`) appears in `conflicts_list` with `kind: artifact`, its `concept_id` being the
 file path. Resolve it with `git_conflict_resolve`: `strategy: theirs` (remote) or `ours`
-(local), nothing else (no `edit`, no `union`): read both versions first if you need to
-choose. Once every conflict is resolved the last call finalizes the merge.
+(local), nothing else (no `edit`, no `union`). The remote side has no MCP read: ask the
+operator which to keep. Once every conflict is resolved the last call finalizes the merge.
 
 ## Reference
 
 - Tool: `conflicts_list` — list open conflicts (read-only)
 - Tool: `concept_read(id, [rev])` — read the current content and content-hash, or one side of the conflict
-- Tool: `git_conflict_resolve(concept_id, strategy, [body])` — record `ours`, `theirs`, `edit` (or `union`, reserved `log.md` only); the call that resolves the last conflict finalizes
+- Tool: `git_conflict_resolve(concept_id, strategy, [body])` — record `ours`, `theirs`, `edit` (or `union`, reserved `log.md` or `index.md` only); the call that resolves the last conflict finalizes
