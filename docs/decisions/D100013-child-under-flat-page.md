@@ -4,7 +4,7 @@ topic: data-plane
 
 # D100013 — A page below a flat page is refused, not expanded
 
-**Decision.** A write that would create `<parent>/index.md` beside `<parent>.md` is refused, and the message names `concept_expand` of the parent, then the write of the page and its link from the parent. The `expand` operation of `concept_batch` is accepted and not named: in a map with a curated index it is refused for an existing page (#2913). `kb_repair` (`expanded_ambiguous` → `finish_expansion`) leaves the state only while `index.md` is still the stub the server generates.
+**Decision.** A write that would create `<parent>/index.md` beside `<parent>.md` is refused. For a parent that exists the message names `concept_expand` of the parent, then the write of the page and its link from the parent: the `expand` operation of `concept_batch` is accepted and not named, since in a map with a curated index it is refused for an existing page (#2913). For a parent the same batch creates, where `concept_expand` cannot run first, the message names that operation after the parent's write. `kb_repair` (`expanded_ambiguous` → `finish_expansion`) leaves the state only while `index.md` is still the stub the server generates.
 
 **Why.** Two files for one concept block every write of it, and no tool could leave the state. Expansion is an explicit operation (D77) that rewrites the links of the parent's body. The cost: a write that used to report success now needs one more operation.
 
