@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -499,10 +501,8 @@ func toolGateCheck(k *kb.KB) Tool {
 			if err := json.Unmarshal(args, &params); err != nil {
 				return errorResult("invalid params: " + err.Error()), nil
 			}
-			ids := make([]okf.ConceptID, len(params.ChangedIDs))
-			for i, s := range params.ChangedIDs {
-				ids[i] = okf.ConceptID(s)
-			}
+			changed := splitChangedIDs(k, params.ChangedIDs)
+			ids := changed.ids
 
 			pass := true
 
@@ -551,7 +551,13 @@ func toolGateCheck(k *kb.KB) Tool {
 			// 2. Lint
 			var lintFindings []lint.Finding
 			if scopedToIDs {
-				lintFindings = writeLintFindings(k, params.ChangedIDs, nil, nil)
+				lintFindings = writeLintFindings(k, changed.concepts, nil, nil)
+				for _, m := range changed.maps {
+					// CheckMapIndex is all lint has on the index: what the page
+					// checks say of the same file would come twice.
+					lintFindings = slices.DeleteFunc(lintFindings, func(f lint.Finding) bool { return f.Path == m+"/index.md" })
+					lintFindings = append(lintFindings, lint.CheckMapIndex(k, m)...)
+				}
 			} else {
 				var err error
 				lintFindings, err = lintRunFn(k, params.Scope, params.ScopeNeighbors)
@@ -629,13 +635,67 @@ func toolGateCheck(k *kb.KB) Tool {
 				result["blocked_by"] = gateBlockedBy(valErrs, lintFindings, gate.Blockers)
 			}
 			warns := gateWarningMessages(gate)
-			warns = append(warns, unknownChangedIDs(k, params.ChangedIDs, scopedToIDs)...)
+			if scopedToIDs {
+				warns = append(warns, changed.warnings...)
+			}
+			warns = append(warns, unknownChangedIDs(k, changed.concepts, scopedToIDs)...)
 			if len(warns) > 0 {
 				result["warnings"] = warns
 			}
 			return jsonResult(result), nil
 		},
 	}
+}
+
+// changedIDs is gate_check's changed_ids sorted by what each one names.
+type changedIDs struct {
+	ids      []okf.ConceptID // all of them, for validate and the commit gate
+	concepts []string        // judged by the page rules, unknown ids included
+	maps     []string        // Maps whose index is named
+	warnings []string        // reserved files no lint check runs on
+}
+
+// splitChangedIDs keeps a reserved file from being judged as a page (#2898): a
+// Map's index is judged by the index rules, "<map>/<concept>/index" is the
+// expanded concept (D310), any other reserved file that exists gets a warning.
+// A trailing ".md" is accepted on an existing reserved file only; every other
+// id, a reserved one with no file included, passes through as written.
+func splitChangedIDs(k *kb.KB, changed []string) changedIDs {
+	var out changedIDs
+	archives, _ := k.ListArchives()
+	seen := map[string]bool{}
+	add := func(list *[]string, key, value string) {
+		if !seen[key+"\x00"+value] {
+			seen[key+"\x00"+value] = true
+			*list = append(*list, value)
+		}
+	}
+	for _, raw := range changed {
+		id := strings.TrimSuffix(raw, ".md")
+		file, reserved := okf.ReservedIDFile(id)
+		dir, _ := path.Split(id)
+		if reserved {
+			_, err := k.ReadRaw(dir + file)
+			reserved = !errors.Is(err, okf.ErrNotFound) && !errors.Is(err, okf.ErrInvalidPath)
+		}
+		dir = strings.TrimSuffix(dir, "/")
+		switch {
+		case !reserved:
+			id = raw
+			out.concepts = append(out.concepts, id)
+		case file == "index.md" && strings.Contains(dir, "/"):
+			id = dir
+			out.concepts = append(out.concepts, id)
+		case file == "index.md" && slices.Contains(archives, dir):
+			add(&out.maps, "map", dir)
+		default:
+			add(&out.warnings, "warning", fmt.Sprintf("changed_ids %q names %s, which is not a concept: no lint check ran on it", raw, path.Join(dir, file)))
+		}
+		if !slices.Contains(out.ids, okf.ConceptID(id)) {
+			out.ids = append(out.ids, okf.ConceptID(id))
+		}
+	}
+	return out
 }
 
 // gateWarningMessages lists the messages of the contradictions the gate counts as open
