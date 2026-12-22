@@ -2236,6 +2236,24 @@ func LogNameStatusRange(dir, fromSHA string) ([]CommitChanges, string, error) {
 	return commits, head, nil
 }
 
+// RecentCommits is the ids of at most max commits reachable from HEAD, newest
+// first. A directory that is not a repository, or one with no commit yet, has
+// none.
+func RecentCommits(dir string, max int) ([]string, error) {
+	if !IsRepo(dir) {
+		return nil, nil
+	}
+	head, unborn, err := readHead(dir)
+	if err != nil || unborn {
+		return nil, err
+	}
+	out, err := runGit(dir, "rev-list", "--max-count="+strconv.Itoa(max), "--end-of-options", head)
+	if err != nil {
+		return nil, fmt.Errorf("git rev-list: %w: %s", err, out)
+	}
+	return strings.Fields(out), nil
+}
+
 // LogNameStatusAt is LogNameStatus that also returns the head it read and
 // starts the walk there, not at whatever HEAD is by the time git runs: the
 // answer's commits and its head are one snapshot. A directory that is not a

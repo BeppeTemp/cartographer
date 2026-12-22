@@ -3,10 +3,13 @@ package mcpserver
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"sort"
 	"strings"
 	"sync"
@@ -610,5 +613,97 @@ func TestAPIEvents_NarrowedHelloAndResetNameNoHiddenCommit(t *testing.T) {
 	reset := r.next(t, "reset")
 	if reset.id == hiddenHead || strings.Contains(reset.data, hiddenHead) || reset.id != hello.id {
 		t.Fatalf("reset = %+v, hello = %+v", reset, hello)
+	}
+}
+
+// A reader that can be shown no commit is still given a cursor: what is written
+// while it is away is replayed, and the cursor names nothing it cannot read.
+func TestAPIEvents_ResumeWithNoReadableCommit(t *testing.T) {
+	fastStreams(t)
+	f := newStreamFixture(t, APIConfig{MaxStreamsPerToken: 4, MaxStreams: 8}, narrowToken)
+	f.write("hidden/secret")
+	hidden := f.head()
+	s := f.open(t, "narrow", "", "")
+	hello := s.next(t, "hello")
+	s.cancel()
+	if hello.id == "" || !strings.Contains(hello.data, `"head":""`) || strings.Contains(hello.id+hello.data, hidden[:12]) {
+		t.Fatalf("hello = %+v (hidden head %s)", hello, hidden)
+	}
+	// The same head twice gives two different cursors.
+	again := f.open(t, "narrow", "", "").next(t, "hello")
+	if again.id == hello.id {
+		t.Fatalf("the cursor is stable across hellos: %s", again.id)
+	}
+
+	f.write("ops/missed")
+	d := decodeChanges(t, f.open(t, "narrow", hello.id, "").next(t, "changes"))
+	if d.ids() != "ops/missed" || d.From != hello.id {
+		t.Fatalf("replay = %+v", d)
+	}
+}
+
+func TestAPIEvents_ResumeFromAnUnbornKB(t *testing.T) {
+	fastStreams(t)
+	f := newStreamFixture(t, APIConfig{MaxStreamsPerToken: 4, MaxStreams: 8}, wideToken)
+	// Make the branch unborn: the fixture's KB has commits.
+	if out, err := exec.Command("git", "-C", f.c.k.Root, "update-ref", "-d", "HEAD").CombinedOutput(); err != nil {
+		t.Fatalf("update-ref: %v: %s", err, out)
+	}
+	s := f.open(t, "wide", "", "")
+	hello := s.next(t, "hello")
+	s.cancel()
+	if hello.id == "" {
+		t.Fatalf("hello = %+v", hello)
+	}
+	f.write("ops/first")
+	if ev := f.open(t, "wide", hello.id, "").next(t, "reset"); ev.id != f.head() {
+		t.Fatalf("reset = %+v", ev)
+	}
+}
+
+// The tag is keyed: who knows a sha cannot test it, and a restarted server (a
+// new key) answers the old cursor with a reset.
+func TestAPIEvents_BlindCursorIsKeyedPerProcess(t *testing.T) {
+	fastStreams(t)
+	old := blindKey
+	t.Cleanup(func() { blindKey = old })
+	f := newStreamFixture(t, APIConfig{MaxStreamsPerToken: 4, MaxStreams: 8}, narrowToken)
+	f.write("hidden/secret")
+	s := f.open(t, "narrow", "", "")
+	cursor := s.next(t, "hello").id
+	s.cancel()
+
+	parts := strings.Split(cursor, ".")
+	if len(parts) != 3 {
+		t.Fatalf("cursor %q", cursor)
+	}
+	sum := sha256.Sum256([]byte(parts[1] + "\x00" + f.head()))
+	if parts[2] == hex.EncodeToString(sum[:]) {
+		t.Fatal("the tag can be computed from the sha alone")
+	}
+
+	blindKey = newBlindKey() // the restart
+	f.write("ops/missed")
+	if ev := f.open(t, "narrow", cursor, "").next(t, "reset"); !strings.Contains(ev.data, "unknown_cursor") {
+		t.Fatalf("reset = %+v", ev)
+	}
+}
+
+// A cursor of another shape, even with a right tag, is refused before git runs.
+func TestResolveBlindCursorWantsTheExactShape(t *testing.T) {
+	root := newChangesLinksKB(t).k.Root
+	nonce := strings.Repeat("a", 32)
+	for _, bad := range []string{
+		"b.ab." + blindTag("ab", ""),
+		"b." + strings.ToUpper(nonce) + "." + blindTag(strings.ToUpper(nonce), ""),
+		"b." + nonce + ".zz",
+	} {
+		before := gitx.RunCount()
+		if _, ok := resolveBlindCursor(root, bad); ok || gitx.RunCount() != before {
+			t.Errorf("%q: ok %v, %d git runs", bad, ok, gitx.RunCount()-before)
+		}
+	}
+	if _, ok := resolveBlindCursor(root, "b."+nonce+"."+blindTag(nonce, "")); !ok {
+		t.Error("the exact shape is refused")
 	}
 }

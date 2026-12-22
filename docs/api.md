@@ -65,11 +65,15 @@ It reads the KB's event stream (`GET /api/v1/kbs/<kb>/events`, the server needs
 `api.enabled: true`) and prints one line per concept that changes, for an agent's monitor (Claude Code's
 `Monitor`) or a script: `change <cursor> <kb> <id> <change> <author>`, and `reset <cursor> <kb> <reason>`
 when events were lost (the stream's `reset`, or a batch the server truncated): the reader then catches up
-with `changes_since`. `--scope` keeps the ids that start with the prefix; `--output json` prints one object
+with `changes_since`. Against a server of a version that gives some readers no cursor, a reconnection made
+with none prints `reset - <kb> reconnected` (`-` stands for no cursor in any `reset` line, and `--since -` takes it).
+A reader that is shown no commit yet resumes with a cursor only the running server resolves: after a restart it
+gets a `reset`. `--scope` keeps the ids that start with the prefix; `--output json` prints one object
 per line (`event`, `cursor`, `kb`, `id`, `change`, `author`, `at`, `reason`). The command reconnects by
 itself, resuming from the last cursor with `Last-Event-ID` (at the server's `retry`, with a back-off up to a
 minute after a failure, and after a 429 at its `Retry-After`); `--since <cursor>` resumes a later run from a
-cursor printed earlier (the lines of one batch share its cursor: resume from it once its last line is handled), and
+cursor printed earlier (the lines of one batch share its cursor: resume from it once its last line is handled;
+a value with characters no cursor has exits 2), and
 `--once` exits at the end of the first batch it prints a line for, for a hook that waits for one change. A truncated
 batch prints what it carries, then a `reset` that `--scope` does not filter. The
 server and the token are those of `cartographer call` (the client config, or `--url` with `--token-env`,

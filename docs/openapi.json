@@ -1748,7 +1748,7 @@
             }
           },
           {
-            "description": "A commit sha to continue from (the Last-Event-ID header wins)",
+            "description": "The id of an event to continue from, a commit sha or a blind cursor (the Last-Event-ID header wins)",
             "in": "query",
             "name": "cursor",
             "required": false,

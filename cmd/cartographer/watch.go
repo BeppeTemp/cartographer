@@ -30,6 +30,8 @@ a later run. Nothing is written to disk.
 text lines:  change <cursor> <kb> <id> <added|modified|deleted|...> <author>
              reset <cursor> <kb> <reason>   (events were lost: read changes_since)
 json lines:  {"event":"change"|"reset", "cursor", "kb", "id", "change", "author", "at", "reason"}
+A server that gives no cursor (an older one) makes a reconnection print
+"reset - <kb> reconnected".
 
 --scope keeps the concepts whose id starts with the prefix (forum/ or forum/general).
 Lines of one batch share its cursor: resume from a cursor only once its last
@@ -70,6 +72,13 @@ func cmdWatch(args []string) int {
 	if *output != "text" && *output != "json" {
 		return fail("--output must be text or json")
 	}
+	cursor := strings.TrimSpace(*since)
+	if cursor == "-" {
+		cursor = "" // what a reset line with no cursor prints
+	}
+	if strings.Trim(cursor, "0123456789abcdef.") != "" {
+		return fail("--since takes a cursor printed by an earlier run, not %q", cursor)
+	}
 	kb := strings.TrimSpace(kbs[0])
 	// --kb names the KB to follow here, not a narrowing of a provider's scope:
 	// the target is resolved without it.
@@ -94,7 +103,7 @@ func cmdWatch(args []string) int {
 	ctx, stop := notifyInterrupt(os.Interrupt)
 	defer stop()
 	w := &watcher{
-		url: base.String(), token: tgt.Token, kb: kb, scope: *scope, cursor: strings.TrimSpace(*since),
+		url: base.String(), token: tgt.Token, kb: kb, scope: *scope, cursor: cursor,
 		once: *once, json: *output == "json", out: os.Stdout, log: os.Stderr,
 		hc: client.HTTPClient(&http.Client{}, tgt.Cfg.AllowInsecureHTTP),
 	}
@@ -111,6 +120,10 @@ type watcher struct {
 	retry                 time.Duration // the server's retry: field
 	announced             bool
 	frames                int // the changes and reset events of the current connection
+	// followed: a hello or a reset was read. lost: the current connection
+	// follows one of those and had no cursor to resume from, so what changed in
+	// between is not sent.
+	followed, lost bool
 }
 
 // errWatchDone ends the run with exit 0 (--once printed its line); errWatchEnd
@@ -182,6 +195,7 @@ func (w *watcher) connect(ctx context.Context) error {
 	if w.cursor != "" {
 		req.Header.Set("Last-Event-ID", w.cursor)
 	}
+	w.lost = w.followed && w.cursor == ""
 	resp, err := w.hc.Do(req)
 	if err != nil {
 		return err
@@ -281,14 +295,26 @@ func (w *watcher) dispatch(id, event, data string) error {
 	}
 	switch event {
 	case "hello":
-		// A token that reads part of the KB may be shown no cursor yet: keep the
-		// one it already had, so a reconnection still resumes from it.
+		// An older server shows no cursor to a token that can read no commit yet:
+		// keep the one the run had, so a reconnection still resumes from it.
 		if id != "" {
 			w.cursor = id
 		}
 		if !w.announced {
-			fmt.Fprintf(w.log, "watch: following %s from %s (Ctrl-C to stop)\n", w.kb, shortCursor(id))
+			from := "from " + ev.Head[:min(len(ev.Head), 12)]
+			if ev.Head == "" {
+				from = "from now: there is no recent change the token can read yet"
+			}
+			fmt.Fprintf(w.log, "watch: following %s %s (Ctrl-C to stop)\n", w.kb, from)
 			w.announced = true
+		}
+		w.followed = true
+		if w.lost {
+			w.lost = false
+			w.emit(map[string]string{"event": "reset", "cursor": w.cursor, "kb": w.kb, "reason": "reconnected"})
+			if w.once {
+				return errWatchDone
+			}
 		}
 	case "changes":
 		w.cursor = id
@@ -313,8 +339,11 @@ func (w *watcher) dispatch(id, event, data string) error {
 			return errWatchDone
 		}
 	case "reset":
-		w.cursor = ev.Head
-		w.emit(map[string]string{"event": "reset", "cursor": ev.Head, "kb": w.kb, "reason": ev.Reason})
+		w.cursor, w.followed = id, true
+		if id == "" {
+			w.cursor = ev.Head
+		}
+		w.emit(map[string]string{"event": "reset", "cursor": w.cursor, "kb": w.kb, "reason": ev.Reason})
 		if w.once {
 			return errWatchDone
 		}
@@ -336,6 +365,9 @@ func (w *watcher) dispatch(id, event, data string) error {
 
 // emit prints one line.
 func (w *watcher) emit(f map[string]string) {
+	if f["event"] == "reset" && f["cursor"] == "" {
+		f["cursor"] = "-" // the line keeps its fields; --since takes it
+	}
 	if w.json {
 		raw, _ := json.Marshal(f)
 		fmt.Fprintln(w.out, string(raw))
@@ -345,11 +377,4 @@ func (w *watcher) emit(f map[string]string) {
 		fmt.Fprintf(w.out, "change %s %s %s %s %s\n", f["cursor"], f["kb"], escapeControl(f["id"]),
 			escapeControl(f["change"]), escapeControl(f["author"]))
 	}
-}
-
-func shortCursor(c string) string {
-	if c == "" {
-		return "an empty KB"
-	}
-	return c[:min(len(c), 12)]
 }

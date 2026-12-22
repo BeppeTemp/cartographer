@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -188,7 +190,8 @@ func TestWatchRetriesADroppedConnection(t *testing.T) {
 }
 
 func TestWatchUsage(t *testing.T) {
-	for _, args := range [][]string{nil, {"--kb", "a,b"}, {"--kb", "a", "extra"}, {"--kb", "a", "--output", "xml"}} {
+	for _, args := range [][]string{nil, {"--kb", "a,b"}, {"--kb", "a", "extra"}, {"--kb", "a", "--output", "xml"},
+		{"--kb", "a", "--url", "http://127.0.0.1:1", "--once", "--since", "a b\nc"}} {
 		if code := cmdWatch(args); code != 2 {
 			t.Errorf("%q: exit %d, want 2", args, code)
 		}
@@ -225,5 +228,66 @@ func TestWatchTruncationRetryAfterAndAnEmptyHello(t *testing.T) {
 	}
 	if srv.seen[1] != "c4" {
 		t.Errorf("the retry lost the cursor: %q", srv.seen)
+	}
+}
+
+// An older server shows some readers no cursor: a reconnection without one
+// says that changes may be missing.
+func TestWatchResetsAfterAReconnectionWithNoCursor(t *testing.T) {
+	prev := watchBackoffMax
+	watchBackoffMax = 10 * time.Millisecond
+	defer func() { watchBackoffMax = prev }()
+	hello := sseFrame("", "hello", `{"head":"","kb":"kb-a"}`)
+	srv := &streamServer{scripts: []func(http.ResponseWriter){
+		streamOf(hello, sseFrame("", "end", `{"reason":"max_age"}`)),
+		streamOf(hello),
+	}}
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	w, out, log := newTestWatcher(t, ts.URL)
+	w.once = true
+	if code := runWatcher(t, w, 5*time.Second); code != 0 {
+		t.Fatalf("exit %d; stderr %s", code, log.String())
+	}
+	if out.String() != "reset - kb-a reconnected\n" {
+		t.Errorf("stdout %q", out.String())
+	}
+	if !strings.Contains(log.String(), "the token can read yet") || strings.Contains(log.String(), "empty KB") {
+		t.Errorf("stderr %q", log.String())
+	}
+}
+
+// A reset with no cursor prints "-", and --since takes it as none.
+func TestWatchDashIsNoCursor(t *testing.T) {
+	srv := &streamServer{scripts: []func(http.ResponseWriter){streamOf(
+		sseFrame("", "reset", `{"head":"","reason":"unknown_cursor"}`),
+	)}}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			_, _ = w.Write([]byte(`{"status":"ok","mount_mode":"routed","routed_path":"/mcp/routed"}`))
+			return
+		}
+		srv.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = pw
+	defer func() { os.Stdout = stdout }()
+	code := cmdWatch([]string{"--url", ts.URL + "/mcp", "--kb", "kb-a", "--since", "-", "--once"})
+	_ = pw.Close()
+	raw, _ := io.ReadAll(pr)
+	if out := string(raw); code != 0 || out != "reset - kb-a unknown_cursor\n" {
+		t.Errorf("exit %d, stdout %q", code, out)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if len(srv.seen) != 1 || srv.seen[0] != "" {
+		t.Errorf("Last-Event-ID: %q", srv.seen)
 	}
 }

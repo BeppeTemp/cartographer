@@ -187,7 +187,7 @@ var apiRoutes = buildAPIRoutes([]apiRoute{
 		Handler: kbRoute(uiChanges)},
 	{Pattern: "/kbs/{kb}/events", Tier: tierStable, Summary: "A resumable stream of the KB's changes (server-sent events)",
 		Response: apiStreamChanges{}, Errors: []int{http.StatusTooManyRequests, http.StatusMethodNotAllowed, http.StatusInternalServerError, http.StatusServiceUnavailable},
-		Query: []apiParam{{Name: "cursor", Description: "A commit sha to continue from (the Last-Event-ID header wins)"}},
+		Query: []apiParam{{Name: "cursor", Description: "The id of an event to continue from, a commit sha or a blind cursor (the Last-Event-ID header wins)"}},
 		Events: []apiEvent{{"hello", apiStreamHello{}}, {"changes", apiStreamChanges{}},
 			{"reset", apiStreamReset{}}, {"end", apiStreamEnd{}}},
 		Handler: func(m *MultiKBServer, w http.ResponseWriter, r *http.Request, name string, srv *Server) {
