@@ -18,6 +18,7 @@ package provisioning
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -282,4 +283,100 @@ func TestCommandOwnedIn_HomeVariableMustExpandToTheBase(t *testing.T) {
 	if commandOwnedIn("$OTHER/"+m+"x.sh", m, home) {
 		t.Error("an unknown variable counted as this projection's directory")
 	}
+}
+
+// A base directory holding a blank or an apostrophe is still this projection's
+// (#2905): the registrars must replace their own entry, not add one per sync.
+func TestOwnHookUnderABaseWithBlanksOrQuotes(t *testing.T) {
+	for _, c := range []struct {
+		name, dir string
+		windows   bool
+	}{
+		{name: "a space", dir: "First Last"},
+		{name: "an apostrophe", dir: "O'Brien"},
+		{name: "a space and an apostrophe", dir: "First O'Brien"},
+		{name: "the Windows form with a space", dir: "First Last", windows: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			pretendWindows(t, c.windows)
+			base := filepath.Join(t.TempDir(), c.dir)
+			for _, marker := range []string{hookOwnershipMarker("lint"), codexHookOwnershipMarker("lint")} {
+				script := filepath.ToSlash(base) + "/" + marker + "run.sh"
+				if c.windows {
+					script = strings.ReplaceAll(script, "/", `\`)
+				}
+				ours := quoteHookBin(script, c.windows)
+				// The same last folders under another directory.
+				theirs := quoteHookBin("/other"+filepath.ToSlash(base)+"/"+marker+"run.sh", c.windows)
+				elsewhere := quoteHookBin("/work/my repo/"+marker+"run.sh", c.windows)
+
+				// Windows paths compare without case.
+				if upper := strings.ToUpper(filepath.ToSlash(base)) + "/" + marker + "run.sh"; c.windows &&
+					!commandOwnedIn(quoteHookBin(upper, true), marker, base) {
+					t.Fatalf("%s: %q was not recognised", marker, upper)
+				}
+
+				settings := map[string]interface{}{}
+				for range 3 {
+					upsertHookEntry(settings, marker, base, "PreToolUse", "", ours)
+				}
+				if got := hookCommandsForTest(settings); len(got) != 1 || got[0] != ours {
+					t.Fatalf("%s: three upserts left %q, want one %q", marker, got, ours)
+				}
+
+				var groups []interface{}
+				for _, cmd := range []string{ours, ours, theirs, ours, ours, elsewhere, ours} {
+					groups = append(groups, map[string]interface{}{"hooks": []interface{}{
+						map[string]interface{}{"type": "command", "command": cmd},
+					}})
+				}
+				settings = map[string]interface{}{"hooks": map[string]interface{}{"PreToolUse": groups}}
+				upsertHookEntry(settings, marker, base, "PreToolUse", "", ours)
+				if got := hookCommandsForTest(settings); !slices.Equal(got, []string{theirs, elsewhere, ours}) {
+					t.Fatalf("%s: upsert over five copies left %q", marker, got)
+				}
+
+				stripHookEntriesIn(settings, marker, base)
+				if got := hookCommandsForTest(settings); !slices.Equal(got, []string{theirs, elsewhere}) {
+					t.Fatalf("%s: removal left %q", marker, got)
+				}
+			}
+		})
+	}
+}
+
+// Every spelling of a home holding a space is the home's own.
+func TestCommandOwnedIn_HomeWithASpace(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "First Last")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	m := hookOwnershipMarker("lint")
+	slash := filepath.ToSlash(home)
+	for _, c := range []string{
+		slash + "/" + m + "x.sh",
+		"bash \"" + slash + "/" + m + "x.sh\" --flag",
+		"'$HOME/" + m + "x.sh'",
+		"\"${HOME}/" + m + "x.sh\"",
+		"~/" + m + "x.sh",
+	} {
+		if !commandOwnedIn(c, m, home) {
+			t.Errorf("%q was not recognised as the home projection's", c)
+		}
+	}
+	// Ends with the base, but the base does not begin a path token.
+	if c := "'/other" + slash + "/" + m + "x.sh'"; commandOwnedIn(c, m, home) {
+		t.Errorf("%q is another directory's hook", c)
+	}
+}
+
+func hookCommandsForTest(settings map[string]interface{}) []string {
+	var out []string
+	hooks, _ := settings["hooks"].(map[string]interface{})
+	groups, _ := hooks["PreToolUse"].([]interface{})
+	for _, g := range groups {
+		for _, e := range g.(map[string]interface{})["hooks"].([]interface{}) {
+			out = append(out, e.(map[string]interface{})["command"].(string))
+		}
+	}
+	return out
 }
