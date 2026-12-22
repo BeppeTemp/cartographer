@@ -31,10 +31,10 @@ var faultCases = []struct{ tool, args, want string }{
 	{"concept_archive", `{}`, "missing argument(s) id, if_match for tool concept_archive"},
 }
 
-// A grant of the whole KB hears which argument is wrong; a scoped one gets
-// the bytes it got before, but for an empty operation list, which names no page
-// (#2936), and neither call runs.
-func TestWrongArgumentIsNamedOnlyToAWholeKBGrant(t *testing.T) {
+// A grant of the whole KB and a Map-scoped one hear the same about a wrong
+// argument (#2943), and neither call runs. A tool that needs the whole KB keeps
+// telling the scoped one so.
+func TestWrongArgumentIsNamedWhateverTheMaps(t *testing.T) {
 	t.Parallel()
 	k := setupTestKB(t)
 	k.AuthName = "docs"
@@ -45,21 +45,16 @@ func TestWrongArgumentIsNamedOnlyToAWholeKBGrant(t *testing.T) {
 		return auth.ContextWithPrincipal(context.Background(), auth.Principal{ID: "w", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true, Maps: maps}}}})
 	}
 	for _, c := range faultCases {
-		res := s.callTool(as(), c.tool, json.RawMessage(c.args))
-		if want := "forbidden: bad_arguments: " + c.want; !res.IsError || !strings.HasPrefix(res.Content[0].Text, want) {
-			t.Errorf("whole KB, %s %s: got %q, want %q", c.tool, c.args, res.Content[0].Text, want)
-		}
-		scoped := as("manutenzione")
-		closed := authorizeTool(auth.PrincipalFromContext(scoped).Policy, k, "docs", c.tool, json.RawMessage(c.args))
-		if closed == nil {
-			continue
-		}
-		want := closed.Error()
-		if emptyOperations(c.tool, json.RawMessage(c.args)) {
-			want = "forbidden: bad_arguments: " + c.want
-		}
-		if res := s.callTool(scoped, c.tool, json.RawMessage(c.args)); res.Content[0].Text != want {
-			t.Errorf("scoped, %s %s: got %q, want %q", c.tool, c.args, res.Content[0].Text, want)
+		for _, maps := range [][]string{nil, {"manutenzione"}} {
+			res := s.callTool(as(maps...), c.tool, json.RawMessage(c.args))
+			got := res.Content[0].Text
+			want := "forbidden: bad_arguments: " + c.want
+			if maps != nil && strings.HasPrefix(got, "forbidden: "+denyNeedsWholeKB) {
+				continue
+			}
+			if !res.IsError || !strings.HasPrefix(got, want) {
+				t.Errorf("maps %v, %s %s: got %q, want %q", maps, c.tool, c.args, got, want)
+			}
 		}
 	}
 }

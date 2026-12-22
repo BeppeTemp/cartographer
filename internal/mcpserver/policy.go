@@ -23,8 +23,8 @@ const genericNotFound = "not found"
 // agent branches on. Non-disclosure rule: the reason describes the caller's own
 // token and its own arguments, never hidden content, and the exact-concept
 // sites that answer genericNotFound must keep answering it (a reason there
-// would confirm that the id exists). A batch denial to a grant narrower than the
-// whole KB never names the operation (namedArgumentError words the others).
+// would confirm that the id exists). A batch denial never names an operation
+// for being out of scope; a malformed one is named (namedArgumentError).
 const (
 	denyUnclassifiedTool = "unclassified_tool"
 	denyBadArguments     = "bad_arguments"
@@ -137,11 +137,10 @@ func installPolicy(s *Server, k *kb.KB) {
 		}
 		shape := s.toolShape(tool)
 		err := authorizeShaped(p.Policy, k, name, tool, args, shape)
-		// Only a grant of the whole KB for this kind of call hears which
-		// argument is wrong: a scoped one keeps the closed answer. An empty
-		// operation list names no page, so a writer of any scope hears it (#2936).
-		if err != nil && (p.Policy.AllowsWholeKB(name, shape.write) ||
-			p.Policy.HasKBAccess(name, true) && emptyOperations(tool, args)) {
+		// Every grant on the KB of this kind of call hears which argument is
+		// wrong: the fault is read from the tool's schema and the caller's
+		// own arguments, never from the KB (#2943).
+		if err != nil && p.Policy.HasKBAccess(name, shape.write) {
 			s.mu.Lock()
 			t := s.tools[tool]
 			s.mu.Unlock()
@@ -149,19 +148,6 @@ func installPolicy(s *Server, k *kb.KB) {
 		}
 		return err
 	})
-}
-
-// emptyOperations reports a call whose list of concept operations is there and
-// empty.
-func emptyOperations(tool string, args json.RawMessage) bool {
-	var a struct {
-		Action     string            `json:"action"`
-		Operations []json.RawMessage `json:"operations"`
-	}
-	if json.Unmarshal(args, &a) != nil || a.Operations == nil || len(a.Operations) > 0 {
-		return false
-	}
-	return tool == "concept_batch" || tool == "import_session" && a.Action == "add"
 }
 
 // reauthorizeUnderLock repeats the same decision immediately before a

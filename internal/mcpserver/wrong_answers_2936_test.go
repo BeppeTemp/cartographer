@@ -68,8 +68,8 @@ func TestGateCheckWarnsOnCaseOnlyDifference(t *testing.T) {
 	}
 }
 
-// #2936: an empty operation list gets one answer whatever the scope of the
-// writer; every other refusal of a scoped token stays closed.
+// #2936, #2943: a wrong operation list gets one answer whatever the scope of
+// the writer.
 func TestEmptyOperationsAnswerIsTheSameUnderAMapScope(t *testing.T) {
 	t.Parallel()
 	s := graphToolKB(t, map[string]string{"ops/alpha.md": "x\n"})
@@ -86,8 +86,9 @@ func TestEmptyOperationsAnswerIsTheSameUnderAMapScope(t *testing.T) {
 		}
 	}
 	for _, args := range []string{`{}`, `{"operations":null}`, `{"operations":[{}]}`} {
-		if got, _ := callJSON(t, s, narrow, "concept_batch", args); strings.Contains(got, "argument") && !strings.Contains(got, "the arguments are not valid") {
-			t.Errorf("%s: scoped token told %q", args, got)
+		want, _ := callJSON(t, s, full, "concept_batch", args)
+		if got, _ := callJSON(t, s, narrow, "concept_batch", args); got != want {
+			t.Errorf("%s: scoped %q, full %q", args, got, want)
 		}
 	}
 }
