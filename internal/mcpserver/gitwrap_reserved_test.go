@@ -206,7 +206,7 @@ func TestGitWrap_ConflictDegradedHasNoCommitHint(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := writeWrappedTool(t, k, "test_write", func() {
-		if err := k.RegisterConflict(kb.Conflict{ConceptID: "ops/runbook"}); err != nil {
+		if err := k.RegisterConflict(kb.Conflict{ConceptID: "ops/runbook", Path: "data/ops/runbook.md"}); err != nil {
 			t.Fatal(err)
 		}
 	})
