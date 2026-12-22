@@ -29,7 +29,7 @@ func toolSyncStatus(k *kb.KB) Tool {
 			if k.SyncOutDebounce > 0 {
 				mode = "debounced"
 			}
-			return jsonResult(map[string]any{"state": s.State, "last_error": statusError(ctx, s), "last_attempt_at": s.LastAttemptAt, "head_sha": s.HeadSHA, "unpushed_commits": s.UnpushedCommits, "behind_commits": s.BehindCommits, "last_push_at": s.LastPushAt, "last_sync_in_at": s.LastSyncInAt, "attempts": s.Attempts, "branch": s.Branch, "remote_default_branch": s.RemoteDefaultBranch, "branch_source": s.BranchSource, "push_mode": mode}), nil
+			return jsonResult(map[string]any{"state": s.State, "last_error": statusError(ctx, k, s), "last_attempt_at": s.LastAttemptAt, "head_sha": s.HeadSHA, "unpushed_commits": s.UnpushedCommits, "behind_commits": s.BehindCommits, "last_push_at": s.LastPushAt, "last_sync_in_at": s.LastSyncInAt, "attempts": s.Attempts, "branch": s.Branch, "remote_default_branch": s.RemoteDefaultBranch, "branch_source": s.BranchSource, "push_mode": mode}), nil
 		},
 	}
 }

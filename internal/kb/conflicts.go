@@ -399,6 +399,9 @@ func (k *KB) DropSettledConflicts() ([]string, error) {
 	if err := k.saveConflicts(open); err != nil {
 		return nil, err
 	}
+	if len(open) == 0 {
+		k.clearConflictStatus()
+	}
 	k.settledMu.Lock()
 	k.settled = append(k.settled, settled...)
 	k.settledMu.Unlock()
