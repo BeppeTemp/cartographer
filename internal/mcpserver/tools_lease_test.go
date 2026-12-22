@@ -240,3 +240,18 @@ func TestLeaseStaleTokenBesideAnotherHolder(t *testing.T) {
 		t.Errorf("lost first acquire has a reason: %v", y)
 	}
 }
+
+// The handler counts the quota on the caller's principal, not on the holder.
+func TestLeaseQuotaReadsTheCaller(t *testing.T) {
+	s, _ := leaseServer(t)
+	for i := 0; i < leaseMaxPerOwner; i++ {
+		leaseCall(t, s, fmt.Sprintf(`{"action":"acquire","name":"n%d","holder":"h%d"}`, i, i))
+	}
+	if x := leaseCall(t, s, `{"action":"acquire","name":"more","holder":"new"}`); x["acquired"] != false {
+		t.Fatalf("past the quota: %v", x)
+	}
+	other := auth.Principal{ID: "another-bot", Policy: auth.Policy{Admin: true}}
+	if res := s.callTool(ptCtx(other), "lease", json.RawMessage(`{"action":"acquire","name":"more","holder":"new"}`)); !strings.Contains(resultText(res), `"token"`) {
+		t.Fatalf("another caller: %s", resultText(res))
+	}
+}

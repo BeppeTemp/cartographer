@@ -71,7 +71,7 @@ A reader that is shown no commit yet resumes with a cursor only the running serv
 gets a `reset`. `--scope` keeps the ids that start with the prefix; `--output json` prints one object
 per line (`event`, `cursor`, `kb`, `id`, `change`, `author`, `at`, `reason`). The command reconnects by
 itself, resuming from the last cursor with `Last-Event-ID` (at the server's `retry`, with a back-off up to a
-minute after a failure, and after a 429 at its `Retry-After`); `--since <cursor>` resumes a later run from a
+minute after a failure, and after a 429 or 503 at its `Retry-After`, five minutes at most; three events in a row that do not decode end the run with exit 2); `--since <cursor>` resumes a later run from a
 cursor printed earlier (the lines of one batch share its cursor: resume from it once its last line is handled;
 a value with characters no cursor has exits 2), and
 `--once` exits at the end of the first batch it prints a line for, for a hook that waits for one change. A truncated

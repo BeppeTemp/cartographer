@@ -160,19 +160,14 @@ func (s *stateStore) set(key, value string, ttl time.Duration, now time.Time) er
 	if old, ok := s.m[key]; ok {
 		add -= int64(len(key) + len(old.value))
 	}
-	if add > 0 {
-		// Reserve the growth to check the cap atomically, then hand it back:
-		// drop and the store below account for the change themselves.
-		over := stateTotal.Add(add) > stateMaxTotal
+	// The growth is taken from the process cap in one step and kept: two sets
+	// of different stores cannot both take the last room.
+	if stateTotal.Add(add) > stateMaxTotal && add > 0 {
 		stateTotal.Add(-add)
-		if over {
-			return errStateTotal
-		}
+		return errStateTotal
 	}
-	s.drop(key)
 	s.m[key] = stateEntry{value: value, expires: now.Add(ttl)}
-	s.bytes += len(key) + len(value)
-	stateTotal.Add(int64(len(key) + len(value)))
+	s.bytes += int(add)
 	return nil
 }
 

@@ -9,7 +9,7 @@ amends: D1746
 always in that order (`internal/pluginserver/call.go`). Two top-level calls of one plugin never run together; calls
 of different plugins do. A call that holds a slot and calls an export (its own plugin's or a dependency's) runs inside
 it and waits on no slot, as before: a dependency's export may then run beside a top-level call of the dependency, as it
-could not before, which is harmless (each call has its own thread and state) and keeps a chain free of deadlock. Waiting counts in the call's timeout, and a call that cannot get both slots in
+could not before, which is harmless to the script (each call has its own thread; only the `state` store of D2893 is shared, one operation at a time, so a `get` then a `set` can lose an update) and keeps a chain free of deadlock. Waiting counts in the call's timeout, and a call that cannot get both slots in
 time fails `busy` and gives back what it took.
 
 **Why.** With one slot per process, a call that waits on the network for minutes (a model generation of an LLM

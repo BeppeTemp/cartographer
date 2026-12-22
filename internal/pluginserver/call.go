@@ -46,7 +46,7 @@ type Request struct {
 	// that limit whatever this says.
 	KB         starcore.KBCaller
 	ReadOnlyKB bool
-	// Caller names who made the call, for kb.caller(): id, kind, via, client.
+	// Caller names who made the call, for kb.caller(): id, kind, client.
 	Caller map[string]string
 	// KBName names the KB of the call: the state module keeps one store per
 	// plugin and KB. Empty means no store.

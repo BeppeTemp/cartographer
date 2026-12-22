@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
 )
@@ -39,6 +40,13 @@ line is handled. --once exits 0 after the first batch it prints a line for.
 flags: --url --token-env --ca-file --allow-insecure-http as for call
 exit:  0 stopped (Ctrl-C, or --once), 2 usage, configuration, or a refusal of the
        server that a retry cannot fix (token, KB, API off)`
+
+// watchUndecodedMax is how many events in a row may fail to decode: the
+// reconnection resumes from the same cursor and gets the same event again.
+const watchUndecodedMax = 3
+
+// watchRetryAfterMax bounds a Retry-After, whatever the server or a proxy says.
+const watchRetryAfterMax = 5 * time.Minute
 
 // watchBackoffMax bounds the wait between reconnections after a failure.
 var watchBackoffMax = 60 * time.Second
@@ -80,6 +88,9 @@ func cmdWatch(args []string) int {
 		return fail("--since takes a cursor printed by an earlier run, not %q", cursor)
 	}
 	kb := strings.TrimSpace(kbs[0])
+	if kb == kbSelectionAll || strings.ContainsFunc(kb, unicode.IsSpace) {
+		return fail("--kb %q is not the name of one KB: watch follows one KB per run", kb)
+	}
 	// --kb names the KB to follow here, not a narrowing of a provider's scope:
 	// the target is resolved without it.
 	f := *direct
@@ -120,6 +131,7 @@ type watcher struct {
 	retry                 time.Duration // the server's retry: field
 	announced             bool
 	frames                int // the changes and reset events of the current connection
+	undecoded             int // events in a row that did not decode
 	// followed: a hello or a reset was read. lost: the current connection
 	// follows one of those and had no cursor to resume from, so what changed in
 	// between is not sent.
@@ -211,8 +223,11 @@ func (w *watcher) connect(ctx context.Context) error {
 		return &watchFatal{"no event stream for KB " + w.kb + " (404): the KB is unknown to this token, or the server's REST API is off (api.enabled: true)"}
 	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
 		after := 5 * time.Second
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
-			after = time.Duration(s) * time.Second
+		ra := resp.Header.Get("Retry-After")
+		if s, err := strconv.Atoi(ra); err == nil && s > 0 {
+			after = time.Duration(min(s, int(watchRetryAfterMax/time.Second))) * time.Second // capped before it can overflow
+		} else if at, err := http.ParseTime(ra); err == nil { // a proxy's HTTP date
+			after = min(max(time.Until(at), time.Second), watchRetryAfterMax)
 		}
 		fmt.Fprintf(w.log, "watch: the server is busy (%d); retrying in %s\n", resp.StatusCode, after)
 		return &watchRetryAfter{after}
@@ -238,9 +253,6 @@ func (w *watcher) read(body io.Reader) error {
 		line := sc.Text()
 		if line == "" {
 			if event != "" {
-				if event == "changes" || event == "reset" {
-					w.frames++ // a hello alone does not prove the stream works
-				}
 				if err := w.dispatch(id, event, data.String()); err != nil {
 					return err
 				}
@@ -291,7 +303,14 @@ type watchChanges struct {
 func (w *watcher) dispatch(id, event, data string) error {
 	var ev watchChanges
 	if event != "end" && json.Unmarshal([]byte(data), &ev) != nil {
+		if w.undecoded++; w.undecoded >= watchUndecodedMax {
+			return &watchFatal{fmt.Sprintf("a %s event that does not decode, %d times in a row: is the server another version?", event, w.undecoded)}
+		}
 		return fmt.Errorf("a %s event that does not decode", event)
+	}
+	if event == "changes" || event == "reset" {
+		w.frames++ // a hello alone does not prove the stream works
+		w.undecoded = 0
 	}
 	switch event {
 	case "hello":

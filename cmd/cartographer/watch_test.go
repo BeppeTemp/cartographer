@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -191,7 +192,8 @@ func TestWatchRetriesADroppedConnection(t *testing.T) {
 
 func TestWatchUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"--kb", "a,b"}, {"--kb", "a", "extra"}, {"--kb", "a", "--output", "xml"},
-		{"--kb", "a", "--url", "http://127.0.0.1:1", "--once", "--since", "a b\nc"}} {
+		{"--kb", "a", "--url", "http://127.0.0.1:1", "--once", "--since", "a b\nc"},
+		{"--kb", "all"}, {"--kb", "a b"}} {
 		if code := cmdWatch(args); code != 2 {
 			t.Errorf("%q: exit %d, want 2", args, code)
 		}
@@ -289,5 +291,44 @@ func TestWatchDashIsNoCursor(t *testing.T) {
 	defer srv.mu.Unlock()
 	if len(srv.seen) != 1 || srv.seen[0] != "" {
 		t.Errorf("Last-Event-ID: %q", srv.seen)
+	}
+}
+
+// An event that never decodes ends the run, --once passes over a batch with
+// nothing in scope, and a Retry-After date is honoured.
+func TestWatchUndecodableOnceOutOfScopeAndRetryDate(t *testing.T) {
+	prev := watchBackoffMax
+	watchBackoffMax = 10 * time.Millisecond
+	t.Cleanup(func() { watchBackoffMax = prev })
+	bad := streamOf(sseFrame("c2", "changes", `not json`))
+	ts := httptest.NewServer(&streamServer{scripts: []func(http.ResponseWriter){bad, bad, bad}})
+	defer ts.Close()
+	w, _, log := newTestWatcher(t, ts.URL)
+	if code := runWatcher(t, w, 5*time.Second); code != 2 || !strings.Contains(log.String(), "3 times in a row") {
+		t.Errorf("exit %d, stderr %q", code, log.String())
+	}
+
+	ts2 := httptest.NewServer(&streamServer{scripts: []func(http.ResponseWriter){streamOf(
+		sseFrame("c2", "changes", changesData("c2", false, "other/x")),
+		sseFrame("c3", "changes", changesData("c3", false, "forum/y")),
+	)}})
+	defer ts2.Close()
+	w, out, _ := newTestWatcher(t, ts2.URL)
+	w.scope, w.once, w.cursor = "forum/", true, "c1"
+	if code := runWatcher(t, w, 5*time.Second); code != 0 || out.String() != "change c3 kb-a forum/y modified agent a\n" {
+		t.Errorf("exit %d, stdout %q", code, out.String())
+	}
+
+	for _, v := range []string{time.Now().Add(time.Hour).UTC().Format(http.TimeFormat), "86400", "9300000000"} {
+		ts3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", v)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		w, _, _ = newTestWatcher(t, ts3.URL)
+		var ra *watchRetryAfter
+		if err := w.connect(context.Background()); !errors.As(err, &ra) || ra.after != watchRetryAfterMax {
+			t.Errorf("Retry-After %q: %v, %+v", v, err, ra)
+		}
+		ts3.Close()
 	}
 }

@@ -212,3 +212,56 @@ func TestStateProcessCapAndSweep(t *testing.T) {
 	}
 	c.mu.Unlock()
 }
+
+// Well below every cap, a set of one store frees the expired values of
+// another at most once per stateSweepEvery; sets of several stores together
+// never pass the process cap.
+func TestStatePeriodicSweepAndConcurrentCap(t *testing.T) {
+	now := moveStateClock(t)
+	stateLastSweep.Store(0)
+	old := stateMaxTotal
+	idle, busy := storeFor("sweep-idle", "kb-a"), storeFor("sweep-busy", "kb-a")
+	stores := []*stateStore{idle, busy}
+	t.Cleanup(func() {
+		stateMaxTotal = old
+		for _, s := range stores {
+			s.mu.Lock()
+			for k := range s.m {
+				s.drop(k)
+			}
+			s.mu.Unlock()
+		}
+		stateLastSweep.Store(0)
+	})
+	held := func(s *stateStore) int { s.mu.Lock(); defer s.mu.Unlock(); return s.bytes }
+	if err := idle.Set("k", "v", 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(20 * time.Second) // expired, but the last sweep is recent
+	_ = busy.Set("k", "v", time.Hour)
+	if held(idle) == 0 {
+		t.Error("swept again within stateSweepEvery")
+	}
+	*now = now.Add(stateSweepEvery)
+	_ = busy.Set("k", "v", time.Hour)
+	if held(idle) != 0 {
+		t.Error("the periodic sweep left an expired value")
+	}
+
+	base := stateTotal.Load()
+	stateMaxTotal = base + 1000
+	var wg sync.WaitGroup
+	for i := range 32 {
+		s := storeFor("cap-race-"+strconv.Itoa(i), "kb-a")
+		stores = append(stores, s)
+		wg.Go(func() { _ = s.Set("k", strings.Repeat("x", 299), time.Hour) })
+	}
+	wg.Wait()
+	sum := 0
+	for _, s := range stores[2:] {
+		sum += held(s)
+	}
+	if got := stateTotal.Load() - base; got > 1000 || int64(sum) != got || sum == 0 {
+		t.Errorf("the stores hold %d bytes, the total says %d, the cap is 1000", sum, got)
+	}
+}
