@@ -200,3 +200,26 @@ func TestChangesSinceLinksCap(t *testing.T) {
 		t.Fatalf("cap: %d edges, truncated %v", len(got.Added), got.Truncated)
 	}
 }
+
+// The limit on the files compared for links, and its note, count the files the
+// caller reads. Not parallel: it shortens the limit.
+func TestChangesSinceLinksLimitCountsReadableFiles(t *testing.T) {
+	limit := maxChangesLinksFiles
+	maxChangesLinksFiles = 1
+	t.Cleanup(func() { maxChangesLinksFiles = limit })
+	c := newChangesLinksKB(t)
+	c.commit(false)
+	c.write("ops/a", "A.\n")
+	c.write("other/b", "B.\n")
+	c.write("other/c", "C.\n")
+	c.commit(true)
+	args := fmt.Sprintf(`{"since":%q,"links":true}`, c.base.Format(time.RFC3339))
+
+	narrow := restrictedContext(auth.Policy{Permissions: []auth.Permission{{KB: "docs", Maps: []string{"ops"}}}})
+	if got := c.call(narrow, args); got.Links == nil || got.LinksNote != "" {
+		t.Errorf("one readable file: links %v, note %q", got.Links, got.LinksNote)
+	}
+	if got := c.call(authLocalContext(), args); got.Links != nil || !strings.Contains(got.LinksNote, "3 concept files") {
+		t.Errorf("whole KB: links %v, note %q", got.Links, got.LinksNote)
+	}
+}
