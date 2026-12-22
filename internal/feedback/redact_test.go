@@ -217,3 +217,57 @@ func TestRedactEncodedPathForms(t *testing.T) {
 		}
 	}
 }
+
+// A systemd template unit instance is not an address (#2908): it stays as
+// written and is not counted.
+func TestRedactKeepsSystemdUnits(t *testing.T) {
+	t.Parallel()
+	for _, in := range []string{
+		"systemctl --user status user@1000.service",
+		"user@1000.service: Failed with result 'exit-code'.",
+		"cgroup /app/user@1000.service/x",
+		"a@1.service a@1.socket a@1.timer a@1.target a@1.mount a@1.automount",
+		"a@1.swap a@1.path a@1.slice a@1.scope (a@1.device)",
+		"see user@1000.service.",
+	} {
+		got, sum := Redact(in, known())
+		if got != in || sum.Total() != 0 {
+			t.Errorf("%q:\n got %q (%+v)", in, got, sum)
+		}
+	}
+}
+
+// Anything that could be a host or an address is still replaced.
+func TestRedactNearSystemdUnits(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, in, want string }{
+		{"longer domain", "a@1000.service.example.com", "user@example.com"},
+		{"longer domain after _", "a@1000.service_x.corp.com", "user@example.com"},
+		{"longer domain after ..", "a@1000.service..corp.com", "user@example.com..example.com"},
+		{"non-ASCII label after", "a@1000.service.é", "user@example.com.é"},
+		{"drop-in directory", "user@1000.service.d", "user@example.com"},
+		{"letter in the instance", "a@10a0.service", "user@example.com"},
+		{"named instance", "getty@tty1.service", "user@example.com"},
+		{"IP address", "a@10.0.0.7", "user@example.com"},
+		{"dotted instance", "a@10.0.service", "user@example.com"},
+		{"unknown unit type", "a@1000.services", "user@example.com"},
+		{"upper-case suffix", "a@1000.Service", "user@example.com"},
+		{"dotted name", "jane.doe@1.service", "user@example.com"},
+		{"tagged name", "jane+x@1.service", "user@example.com"},
+		{"non-ASCII name", "jöhn@1.service", "jöuser@example.com"},
+		{"two @", "jane@corp@1.service", "jane@user@example.com"},
+		{"no name", "see @1000.service", "see @example.com"},
+		{"scp remote", "user@1000.service:team/repo", "user@example.com:path"},
+		{"URL authority", "https://a@1000.service/x", "https://example.com"},
+		{"userinfo with password", "a:hunter2@1.service", "[removed]@example.com"},
+		{"host without @", "ping 1000.service", "ping example.com"},
+		{"host beside a unit", "a@1.service on db.corp.org", "a@1.service on example.com"},
+		{"address beside a unit", "a@1.service jane@corp.org", "a@1.service user@example.com"},
+		{"the user as unit name", "alice@1.service", "user@1.service"},
+		{"a KB as unit name", "team-kb@1.service", "kb-a@1.service"},
+	} {
+		if got, _ := Redact(c.in, known()); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
+	}
+}
