@@ -186,7 +186,9 @@ func (k *KB) reservedResolution(p, localSHA, remoteSHA string) (string, error) {
 }
 
 // unionContent is the union merge of p between localSHA and remoteSHA against
-// their merge base. A side where the file is missing counts as empty.
+// their merge base. A side where the file is missing counts as empty. In a
+// curated index a page both sides list keeps one line (oneLinePerPage), and a
+// line left out is logged.
 func (k *KB) unionContent(p, localSHA, remoteSHA string) (string, error) {
 	show := func(ref string) string {
 		if ref == "" {
@@ -198,8 +200,17 @@ func (k *KB) unionContent(p, localSHA, remoteSHA string) (string, error) {
 		}
 		return s
 	}
-	base, _ := gitx.MergeBase(k.Root, localSHA, remoteSHA)
-	return gitx.MergeFileUnion(show(base), show(localSHA), show(remoteSHA))
+	baseSHA, _ := gitx.MergeBase(k.Root, localSHA, remoteSHA)
+	base, ours, theirs := show(baseSHA), show(localSHA), show(remoteSHA)
+	union, err := gitx.MergeFileUnion(base, ours, theirs)
+	if err != nil || !k.isCuratedIndexPath(p) {
+		return union, err
+	}
+	out, left := k.oneLinePerPage(union, base, ours, theirs, strings.TrimPrefix(filepath.ToSlash(p), "data/"))
+	for _, line := range left {
+		fmt.Fprintf(os.Stderr, "cartographer: %s: both sides list the same page, one line is kept; left out: %q\n", p, line)
+	}
+	return out, nil
 }
 
 // pullRebase is the local-profile rebase onto the remote branch the caller has

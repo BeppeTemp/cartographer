@@ -67,5 +67,7 @@ like a `failed` one, so a debounced write on a local base reports `degraded`.
 `index: generated`; `RegenerateIndexes` rewrites no other. A curated index (D301) is edited by hand and
 by `index_patch`/`index_entry` (D714), so two clones adding a concept to the same map lost the local
 line silently. Now only a generated index takes the remote side; the root and curated map indexes are
-merged by union (both lines survive); `<map>/<concept>/index.md` is the body of an expanded concept,
+merged by union (both lines survive; two lines for one page become one,
+unless a side or the merge base already listed it more than once,
+`docs/concurrency.md` §Conflict registry); `<map>/<concept>/index.md` is the body of an expanded concept,
 no longer a reserved file, and its conflict is registered as that concept.
