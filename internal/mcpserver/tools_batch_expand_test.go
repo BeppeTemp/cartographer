@@ -103,10 +103,13 @@ func TestConceptBatchExpand_ChildBelowAFlatPageIsRefused(t *testing.T) {
 	check := func(what, before string, res ToolResult) {
 		t.Helper()
 		text := res.Content[0].Text
-		for _, want := range []string{"expanded_ambiguous", "concept_expand", `"op":"expand"`} {
+		for _, want := range []string{"expanded_ambiguous", "concept_expand", "link it from batch/parent"} {
 			if !res.IsError || !strings.Contains(strings.ReplaceAll(text, `\"`, `"`), want) {
 				t.Errorf("%s: want %s in the refusal, got %s", what, want, text)
 			}
+		}
+		if strings.Contains(strings.ReplaceAll(text, `\"`, `"`), `"op":"expand"`) {
+			t.Errorf("%s: the refusal names the expand op: %s", what, text)
 		}
 		if after := gitCommitCount(t, k.Root); after != before {
 			t.Errorf("%s: committed", what)
@@ -133,7 +136,42 @@ func TestConceptBatchExpand_ChildBelowAFlatPageIsRefused(t *testing.T) {
 	check("concept_move", before, call(6, "concept_move", map[string]any{"source_id": "batch/kid", "target_id": "batch/parent/kid"}))
 }
 
-// AC-child-under-flat-page-2: the batch the refusal names commits, wherever the
+// The way out the refusal names commits in a map with a curated index, where the
+// batch's expand of an existing page is refused (#2913).
+func TestChildBelowAFlatPage_NamedWayOutInCuratedMap(t *testing.T) {
+	t.Parallel()
+	k, _ := setupGitKB(t)
+	seedIndexMaps(t, k, mapFiles("pages", ""))
+	if _, err := k.CommitOpAs("test: seed", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	s := New("test")
+	RegisterKBTools(s, k, Deps{})
+	call := func(tool, args string) string {
+		t.Helper()
+		text, isErr := callJSON(t, s, adminCtx, tool, args)
+		if isErr {
+			t.Fatalf("%s: %s", tool, text)
+		}
+		return text
+	}
+	call("concept_write", cwArgs("pages/flat", "Flat", "# Flat\n", map[string]any{"index_entry": true}))
+	child := cwArgs("pages/flat/child", "Child", "# Child\n\n[[pages/flat]]\n", nil)
+	text, isErr := callJSON(t, s, adminCtx, "concept_write", child)
+	if !isErr || !strings.Contains(text, "expand pages/flat first with concept_expand") || strings.Contains(strings.ReplaceAll(text, `\"`, `"`), `"op"`) {
+		t.Fatalf("refusal: err=%v %s", isErr, text)
+	}
+	call("concept_expand", `{"id":"pages/flat"}`)
+	res := batchFixtureCall(t, s, 2, []map[string]any{
+		{"op": "write", "id": "pages/flat/child", "frontmatter": map[string]any{"type": "Note", "title": "Child"}, "body": "# Child\n\n[[pages/flat]]\n"},
+		{"op": "patch", "id": "pages/flat", "if_match": readHash(t, k, "pages/flat"), "old_string": "# Flat", "new_string": "# Flat\n\n[[pages/flat/child]]"},
+	})
+	if res.IsError {
+		t.Fatal(res.Content[0].Text)
+	}
+}
+
+// AC-child-under-flat-page-2: a batch that expands the parent commits, wherever the
 // child is; an expand of a new parent follows the write that creates it.
 func TestConceptBatchExpand_DocumentedBatchCommits(t *testing.T) {
 	t.Parallel()
