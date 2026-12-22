@@ -2991,6 +2991,24 @@ func MergeFileUnion(base, ours, theirs string) (string, error) {
 	return string(out), nil
 }
 
+// MergeConflicts returns the paths a merge of the two commits would leave
+// conflicted, without touching the index or the working tree ("git merge-tree
+// --write-tree", git 2.38 or newer: an older git returns an error).
+func MergeConflicts(dir, ours, theirs string) ([]string, error) {
+	cmd := procattr.Hide(exec.Command("git", "-C", dir, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs))
+	cmd.Env = gitEnv(nil)
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		return nil, fmt.Errorf("git merge-tree %s %s: %w", ours, theirs, err)
+	}
+	// The first field is the id of the merged tree.
+	if fields := splitNUL(string(out)); len(fields) > 0 {
+		return fields[1:], nil
+	}
+	return nil, nil
+}
+
 // ResolveCommit returns the full SHA of the commit that ref names, or an error
 // when ref is not a commit of this repository.
 func ResolveCommit(dir, ref string) (string, error) {

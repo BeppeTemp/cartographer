@@ -52,6 +52,9 @@ type Conflict struct {
 type SettledConflict struct {
 	ConceptID  string
 	NotApplied bool
+	// Unmerged: the page stopped conflicting while the rebase is still open,
+	// so HEAD does not hold its remote side yet: the merge brings it.
+	Unmerged bool
 }
 
 // SettledConflicts lists the settled conflicts whose page has not conflicted
@@ -306,7 +309,7 @@ func (k *KB) DropSettledConflicts() ([]string, error) {
 			ids = append(ids, c.ConceptID)
 			localSHAs = append(localSHAs, c.LocalSHA)
 			settledPath[c.Path] = true
-			settled = append(settled, SettledConflict{c.ConceptID, c.ResolutionStrategy != "" || c.ResolutionDropped})
+			settled = append(settled, SettledConflict{ConceptID: c.ConceptID, NotApplied: c.ResolutionStrategy != "" || c.ResolutionDropped})
 		} else {
 			open = append(open, c)
 			stillOpen[c.Path] = true
@@ -348,6 +351,139 @@ func (k *KB) DropSettledConflicts() ([]string, error) {
 	k.settledMu.Unlock()
 	fmt.Fprintf(os.Stderr, "cartographer: conflict(s) settled, HEAD holds the remote side: %s\n", strings.Join(ids, ", "))
 	return ids, nil
+}
+
+// RefreshConflicts brings the entries a rebase that conflicted again did not
+// name (git stops at the first commit that conflicts, and a page may have
+// stopped conflicting) to its remote commit. An entry whose remote page changed
+// and that a merge of the two sides no longer conflicts on leaves the registry:
+// the final merge brings both sides. None leaves when that merge cannot be
+// computed or conflicts on a file no entry covers (a renamed page). Callers
+// hold the git lock.
+func (k *KB) RefreshConflicts(rce *gitx.RebaseConflictError) error {
+	if rce.LocalSHA == "" || rce.RemoteSHA == "" {
+		return nil
+	}
+	conflicts, err := k.loadConflicts()
+	if err != nil {
+		return err
+	}
+	var stale []Conflict
+	covered := map[string]bool{}
+	for _, f := range rce.Files {
+		covered[f] = true
+	}
+	for _, c := range conflicts {
+		if !covered[c.Path] && c.RemoteSHA != rce.RemoteSHA {
+			stale = append(stale, c)
+		}
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	for _, c := range conflicts {
+		covered[c.Path] = true
+	}
+	files, merr := gitx.MergeConflicts(k.Root, rce.LocalSHA, rce.RemoteSHA)
+	droppable := merr == nil
+	if merr != nil {
+		fmt.Fprintf(os.Stderr, "cartographer: conflict registry: %v\n", merr)
+	}
+	conflicted := map[string]bool{}
+	for _, f := range files {
+		conflicted[f] = true
+		droppable = droppable && (covered[f] || IsReservedPath(f))
+	}
+	left := map[string]bool{}
+	var settled []SettledConflict
+	for _, c := range stale {
+		if droppable && !conflicted[c.Path] && !k.sameRemoteVersion(c.Path, c.RemoteSHA, rce.RemoteSHA) {
+			left[c.ConceptID] = true
+			settled = append(settled, SettledConflict{ConceptID: c.ConceptID, NotApplied: c.ResolutionStrategy != "" || c.ResolutionDropped, Unmerged: true})
+			if c.Kind == "" {
+				// An uncommitted marker would make git refuse the merge.
+				k.dropDegradedMarker(c.ConceptID, c.Path)
+			}
+			continue
+		}
+		c.LocalSHA, c.RemoteSHA, c.Branch = rce.LocalSHA, rce.RemoteSHA, rce.Branch
+		// RegisterConflict keeps or drops the recorded resolution itself.
+		c.ResolutionStrategy, c.ResolutionBody = "", ""
+		if err := k.RegisterConflict(c); err != nil {
+			return err
+		}
+	}
+	if len(settled) == 0 {
+		return nil
+	}
+	if conflicts, err = k.loadConflicts(); err != nil {
+		return err
+	}
+	if err := k.saveConflicts(slices.DeleteFunc(conflicts, func(c Conflict) bool { return left[c.ConceptID] })); err != nil {
+		return err
+	}
+	k.settledMu.Lock()
+	k.settled = append(k.settled, settled...)
+	k.settledMu.Unlock()
+	return nil
+}
+
+// stageLogEntry adds entry to log.md and stages it, so it is part of the merge
+// commit. ownEdit: log.md has an uncommitted edit, which the merge did not
+// touch; the staged file is HEAD's plus the entry. The returned function is
+// called once, after the commit or the abort, and leaves no entry behind a
+// commit that was not made. Best-effort: a log that cannot be written or staged
+// is left as it was.
+func (k *KB) stageLogEntry(entry string, ownEdit bool) func(committed bool) {
+	nothing := func(bool) {}
+	abs := filepath.Join(k.DataRoot(), "log.md")
+	rel, err := filepath.Rel(k.Root, abs)
+	if err != nil {
+		return nothing
+	}
+	rel = filepath.ToSlash(rel)
+	before, err := os.ReadFile(abs)
+	existed := err == nil
+	put := func() {
+		if existed {
+			err = writeFileAtomic(abs, before)
+		} else {
+			err = os.Remove(abs)
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(os.Stderr, "cartographer: FinalizeConflicts: restore log.md: %v\n", err)
+		}
+	}
+	now := time.Now()
+	err = nil
+	if ownEdit {
+		var head string
+		if head, _, err = gitx.ShowFileIfExists(k.Root, "HEAD", rel); err == nil {
+			err = writeFileAtomic(abs, []byte(head))
+		}
+	}
+	if err == nil {
+		err = k.AppendLog(entry, now)
+	}
+	if err == nil {
+		err = gitx.AddPath(k.Root, rel)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cartographer: FinalizeConflicts: log entry: %v\n", err)
+		put()
+		return nothing
+	}
+	return func(committed bool) {
+		if !ownEdit {
+			return // the index and the tree agree: commit or abort settles both
+		}
+		put()
+		if committed {
+			if err := k.AppendLog(entry, now); err != nil {
+				fmt.Fprintf(os.Stderr, "cartographer: FinalizeConflicts: log entry: %v\n", err)
+			}
+		}
+	}
 }
 
 // dropDegradedMarker gives a page MarkDegraded marked the status it has in
@@ -739,11 +875,15 @@ func (k *KB) FinalizeConflictsKeeping() (ids, kept []string, err error) {
 		ids = append(ids, c.ConceptID)
 	}
 	msg := "resolve git conflict: " + strings.Join(ids, ", ")
+	logRel, _ := filepath.Rel(k.Root, filepath.Join(k.DataRoot(), "log.md"))
+	logDone := k.stageLogEntry("git_conflict_resolve: "+strings.Join(ids, ", "), slices.Contains(kept, filepath.ToSlash(logRel)))
 	if err := gitx.CommitStaged(k.Root, msg, "", "", k.GitCommandEnv()...); err != nil && !errors.Is(err, gitx.ErrNothingToCommit) {
 		_ = gitx.MergeAbort(k.Root)
+		logDone(false)
 		restore()
 		return nil, nil, fmt.Errorf("FinalizeConflicts: commit: %w", err)
 	}
+	logDone(true)
 
 	if len(kept) > 0 {
 		fmt.Fprintf(os.Stderr, "cartographer: FinalizeConflicts: left uncommitted in the tree: %s\n", strings.Join(kept, ", "))
