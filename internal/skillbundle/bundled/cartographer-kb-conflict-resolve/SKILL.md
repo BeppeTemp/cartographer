@@ -33,7 +33,7 @@ Call `conflicts_list` (no arguments). It returns a JSON array of conflict record
 - `files` — all git paths involved in the same rebase conflict
 - `detected_at` — ISO-8601 timestamp of detection
 - `resolution_dropped` — present and `true` when a resolution you recorded was discarded
-  because the page's remote version changed since
+  because a version of the page changed since
 - `deleted_in` — present, `local` or `remote`, when that side deleted the file and the
   other changed it
 
@@ -69,10 +69,12 @@ Call `git_conflict_resolve` once per record, with the record's `concept_id` and 
   `status: degraded`) in `body` — when you merged the two.
 
 A call records the decision and answers how many conflicts are still pending. If the answer
-says the resolution recorded for a page was dropped because its remote version changed, read
+says the resolution recorded for a page was dropped because one of its versions changed, read
 that page and the new remote version again and resolve it again: do not resubmit the old
 `body`. When the last
-one is resolved, Cartographer merges the recorded remote commit, commits, clears the registry
+one is resolved (if every conflict already shows a `resolution_strategy` and nothing is
+merged, repeat one call with that strategy and no `body`: it keeps what was recorded),
+Cartographer merges the recorded remote commit, commits, clears the registry
 and removes the `degraded` markers. A git failure on the way (merge, write, commit) aborts the
 merge and keeps the registry, so the same calls can be retried. The push that follows is
 best-effort: if it fails, the resolution stays committed locally and the answer says so.

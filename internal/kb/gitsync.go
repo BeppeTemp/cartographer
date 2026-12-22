@@ -529,6 +529,9 @@ func (k *KB) SyncIn() (bool, error) {
 		k.setLastSyncIn(time.Now().UTC())
 		return true, nil
 	}
+	if err := k.AbortInterruptedResolution(); err != nil {
+		return true, err
+	}
 	if err := k.pullRebase(remote, branch); err != nil {
 		return true, err
 	}

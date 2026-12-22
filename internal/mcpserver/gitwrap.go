@@ -439,6 +439,11 @@ func commitExternalChanges(k *kb.KB, tool string) {
 	// What an earlier write answered "not saved" could not take back (a foreign
 	// index.lock, #2241) goes first: it is no external change.
 	k.DiscardLeftovers()
+	// A log entry an interrupted resolution committed and did not write.
+	if err := k.AbortInterruptedResolution(); err != nil {
+		fmt.Fprintf(os.Stderr, "cartographer: %v\n", err)
+		return
+	}
 	if k.LeftoversPending() {
 		return // still held: no commit may sweep them in (#2254)
 	}

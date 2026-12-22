@@ -77,13 +77,6 @@ func mustRegisterFoo(t *testing.T, k *KB, localSHA, remoteSHA, branch string) {
 	}); err != nil {
 		t.Fatalf("RegisterConflict: %v", err)
 	}
-	if err := k.MarkDegraded("foo"); err != nil {
-		// MarkDegraded parses frontmatter; our test file has none, so it may error.
-		// Simulate the uncommitted degraded marker directly instead.
-		if werr := os.WriteFile(filepath.Join(k.Root, "data", "foo.md"), []byte("local version\nstatus: degraded\n"), 0o644); werr != nil {
-			t.Fatalf("simulate degraded: %v", werr)
-		}
-	}
 }
 
 func TestFinalizeConflictsTheirs(t *testing.T) {

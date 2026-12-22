@@ -1213,6 +1213,11 @@ func (kb *KB) AppendLog(entry string, ts time.Time) error {
 		existing = string(data)
 	}
 
+	return writeFileAtomic(logPath, []byte(prependLogEntry(existing, entry, ts)))
+}
+
+// prependLogEntry is existing, a log.md, with the entry on top.
+func prependLogEntry(existing, entry string, ts time.Time) string {
 	tsStr := ts.UTC().Format(time.RFC3339)
 	entryBlock := fmt.Sprintf("## %s\n\n%s\n\n", tsStr, neutralizeHeadings(entry))
 
@@ -1232,7 +1237,7 @@ func (kb *KB) AppendLog(entry string, ts time.Time) error {
 		newContent = entryBlock + existing
 	}
 
-	return writeFileAtomic(logPath, []byte(newContent))
+	return newContent
 }
 
 // neutralizeHeadings keeps an entry text inside its own entry: a line that

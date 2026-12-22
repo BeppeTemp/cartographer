@@ -5,6 +5,7 @@
 package kb
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -43,7 +45,7 @@ type Conflict struct {
 	ResolutionStrategy string `json:"resolution_strategy,omitempty"` // "ours" | "theirs" | "edit" | "union" (reserved log.md or index.md only)
 	ResolutionBody     string `json:"resolution_body,omitempty"`     // full reconciled file content, used when strategy="edit"
 	// ResolutionDropped: a recorded resolution was discarded because the
-	// remote version of the page changed; RecordResolution clears it.
+	// a version of the page changed; RecordResolution clears it.
 	ResolutionDropped bool `json:"resolution_dropped,omitempty"`
 }
 
@@ -136,8 +138,8 @@ func (k *KB) saveConflicts(conflicts []Conflict) error {
 
 // RegisterConflict adds or updates the conflict entry for c.ConceptID.
 // Idempotent: if an entry for the same ConceptID already exists it is replaced.
-// A resolution recorded on it is carried over only while the page's remote
-// version is the one it was made against; otherwise it is dropped and flagged.
+// A resolution recorded on it is carried over only while both versions of the
+// page are those it was made against; otherwise it is dropped and flagged.
 func (k *KB) RegisterConflict(c Conflict) error {
 	if c.DetectedAt == "" {
 		c.DetectedAt = time.Now().UTC().Format(time.RFC3339)
@@ -157,7 +159,7 @@ func (k *KB) RegisterConflict(c Conflict) error {
 				switch {
 				case existing.ResolutionStrategy == "":
 					c.ResolutionDropped = existing.ResolutionDropped
-				case k.sameRemoteVersion(c.Path, existing.RemoteSHA, c.RemoteSHA):
+				case k.sameSides(c.Path, existing, c.LocalSHA, c.RemoteSHA):
 					c.ResolutionStrategy = existing.ResolutionStrategy
 					c.ResolutionBody = existing.ResolutionBody
 				default:
@@ -172,19 +174,70 @@ func (k *KB) RegisterConflict(c Conflict) error {
 	return k.saveConflicts(conflicts)
 }
 
-// sameRemoteVersion reports whether path has the same content in two remote
-// commits; a file neither of them has is the same. One commit needs no read;
-// across two, a version that cannot be read is not the same.
-func (k *KB) sameRemoteVersion(path, oldSHA, newSHA string) bool {
-	if oldSHA == newSHA {
+// sameSides reports whether both versions of path are, at localSHA and
+// remoteSHA, those the entry c holds: a version that cannot be read is not.
+func (k *KB) sameSides(path string, c Conflict, localSHA, remoteSHA string) bool {
+	if c.LocalSHA != localSHA && c.LocalSHA != "" {
+		// remoteVersion with the sides swapped is the local file of path,
+		// followed through the same renames.
+		before, had, err := k.remoteVersion(path, c.RemoteSHA, c.LocalSHA)
+		if err != nil {
+			return false
+		}
+		after, has, err := k.remoteVersion(path, c.RemoteSHA, localSHA)
+		if err != nil || had != has || before != after {
+			return false
+		}
+	}
+	if c.RemoteSHA == remoteSHA {
 		return true
 	}
-	before, had, err := gitx.ShowFileIfExists(k.Root, oldSHA, path)
+	before, had, err := k.remoteVersion(path, localSHA, c.RemoteSHA)
 	if err != nil {
 		return false
 	}
-	after, has, err := gitx.ShowFileIfExists(k.Root, newSHA, path)
+	after, has, err := k.remoteVersion(path, localSHA, remoteSHA)
 	return err == nil && had == has && before == after
+}
+
+// remoteVersion is the file of path as the remote commit holds it. Where it
+// holds none under that name, the file is followed through the rename either
+// side made since their merge base: a page renamed here is still under its old
+// name there.
+func (k *KB) remoteVersion(path, localSHA, remoteSHA string) (string, bool, error) {
+	content, exists, err := gitx.ShowFileIfExists(k.Root, remoteSHA, path)
+	if err != nil || exists || localSHA == "" {
+		return content, exists, err
+	}
+	base, err := gitx.MergeBase(k.Root, localSHA, remoteSHA)
+	if err != nil {
+		return "", false, err
+	}
+	renamed, err := gitx.Renames(k.Root, base, localSHA)
+	if err != nil {
+		return "", false, err
+	}
+	name := path
+	for from, to := range renamed {
+		if to == path {
+			name = from
+		}
+	}
+	content, exists, err = gitx.ShowFileIfExists(k.Root, remoteSHA, name)
+	if err != nil || exists {
+		return content, exists, err
+	}
+	if renamed, err = gitx.Renames(k.Root, base, remoteSHA); err != nil || renamed[name] == "" {
+		return "", false, err
+	}
+	return gitx.ShowFileIfExists(k.Root, remoteSHA, renamed[name])
+}
+
+// bothSidesHave reports whether the path is a file at both commits.
+func (k *KB) bothSidesHave(path, localSHA, remoteSHA string) bool {
+	_, local, lerr := gitx.ShowFileIfExists(k.Root, localSHA, path)
+	_, remote, rerr := gitx.ShowFileIfExists(k.Root, remoteSHA, path)
+	return lerr == nil && rerr == nil && local && remote
 }
 
 // ConflictDeletedIn is "local" or "remote" when that side alone has deleted the
@@ -355,9 +408,10 @@ func (k *KB) DropSettledConflicts() ([]string, error) {
 
 // RefreshConflicts brings the entries a rebase that conflicted again did not
 // name (git stops at the first commit that conflicts, and a page may have
-// stopped conflicting) to its remote commit. An entry whose remote page changed
-// and that a merge of the two sides no longer conflicts on leaves the registry:
-// the final merge brings both sides. None leaves when that merge cannot be
+// stopped conflicting) to its remote commit. An entry whose remote page changed,
+// that both sides have and that a merge of the two no longer conflicts on leaves
+// the registry: the final merge brings both sides. One a side lacks never
+// leaves, or that merge could delete a page somebody chose to keep. None leaves when that merge cannot be
 // computed or conflicts on a file no entry covers (a renamed page). Callers
 // hold the git lock.
 func (k *KB) RefreshConflicts(rce *gitx.RebaseConflictError) error {
@@ -397,7 +451,8 @@ func (k *KB) RefreshConflicts(rce *gitx.RebaseConflictError) error {
 	left := map[string]bool{}
 	var settled []SettledConflict
 	for _, c := range stale {
-		if droppable && !conflicted[c.Path] && !k.sameRemoteVersion(c.Path, c.RemoteSHA, rce.RemoteSHA) {
+		if droppable && !conflicted[c.Path] && k.bothSidesHave(c.Path, rce.LocalSHA, rce.RemoteSHA) &&
+			!k.sameSides(c.Path, c, rce.LocalSHA, rce.RemoteSHA) {
 			left[c.ConceptID] = true
 			settled = append(settled, SettledConflict{ConceptID: c.ConceptID, NotApplied: c.ResolutionStrategy != "" || c.ResolutionDropped, Unmerged: true})
 			if c.Kind == "" {
@@ -428,61 +483,277 @@ func (k *KB) RefreshConflicts(rce *gitx.RebaseConflictError) error {
 	return nil
 }
 
-// stageLogEntry adds entry to log.md and stages it, so it is part of the merge
-// commit. ownEdit: log.md has an uncommitted edit, which the merge did not
-// touch; the staged file is HEAD's plus the entry. The returned function is
-// called once, after the commit or the abort, and leaves no entry behind a
-// commit that was not made. Best-effort: a log that cannot be written or staged
-// is left as it was.
-func (k *KB) stageLogEntry(entry string, ownEdit bool) func(committed bool) {
-	nothing := func(bool) {}
-	abs := filepath.Join(k.DataRoot(), "log.md")
-	rel, err := filepath.Rel(k.Root, abs)
+// editedConflicts lists the conflicted files with an uncommitted change that
+// is not the degraded marker alone.
+func (k *KB) editedConflicts(conflicts []Conflict) []string {
+	dirty, err := gitx.DirtyTracked(k.Root)
 	if err != nil {
+		return nil // the same read fails the finalization below
+	}
+	var edited []string
+	for _, c := range conflicts {
+		if slices.Contains(dirty, c.Path) && (c.Kind != "" || !k.onlyMarked(c.Path)) {
+			edited = append(edited, c.Path)
+		}
+	}
+	return edited
+}
+
+// onlyMarked reports whether the page file differs from HEAD by the degraded
+// status MarkDegraded set (with its rewrite of the frontmatter) and no more.
+func (k *KB) onlyMarked(path string) bool {
+	parse := func(text string) (*okf.Frontmatter, string, string) {
+		raw, body, _ := okf.SplitFrontmatter(strings.ReplaceAll(text, "\r\n", "\n"))
+		fm, err := okf.ParseFrontmatter(raw)
+		if err != nil {
+			return nil, "", ""
+		}
+		status, _ := fm.Get("status")
+		fm.Delete("status")
+		s, _ := status.(string)
+		return fm, strings.TrimSpace(body), s
+	}
+	abs := filepath.Join(k.Root, filepath.FromSlash(path))
+	if fi, err := os.Lstat(abs); err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	tree, err := os.ReadFile(abs)
+	if err != nil {
+		return false
+	}
+	committed, exists, err := gitx.ShowFileIfExists(k.Root, "HEAD", path)
+	if err != nil || !exists {
+		return false
+	}
+	now, nowBody, status := parse(string(tree))
+	head, headBody, _ := parse(committed)
+	return now != nil && head != nil && status == "degraded" && nowBody == headBody && now.Serialize() == head.Serialize()
+}
+
+// mergingFile records, while FinalizeConflicts has a merge open, what undoing
+// it needs: the merge is the server's, not an operator's.
+const mergingFile = "merging.json"
+
+type openMerge struct {
+	Remote string `json:"remote"`
+	// Log is log.md's version in the index before the entry was staged on it,
+	// nil while it was not; Tracked is whether the index had the file.
+	Log     *string `json:"log,omitempty"`
+	Tracked bool    `json:"log_tracked,omitempty"`
+	// State is the merge as the server last left it (mergeState).
+	State map[string]string `json:"state,omitempty"`
+	// Entry is the staged log.md entry, written to the file after the commit.
+	Entry string    `json:"entry,omitempty"`
+	Time  time.Time `json:"time,omitzero"`
+}
+
+func (k *KB) saveMerging(m openMerge) error {
+	if err := k.ensureCartographerDir(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(k.cartographerDirPath(), mergingFile), data)
+}
+
+func (k *KB) clearMerging() {
+	_ = os.Remove(filepath.Join(k.cartographerDirPath(), mergingFile))
+}
+
+// mergeState is what the merge in progress holds: per path that differs from
+// HEAD, its index entries and the hash of its file.
+func (k *KB) mergeState() (map[string]string, error) {
+	// A restored or copied clone has stale file times.
+	gitx.RefreshIndex(k.Root)
+	var paths []string
+	for _, list := range []func(string) ([]string, error){gitx.DirtyTracked, gitx.StagedPaths, gitx.UnmergedFiles} {
+		p, err := list(k.Root)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, p...)
+	}
+	index, err := gitx.IndexEntries(k.Root)
+	if err != nil {
+		return nil, err
+	}
+	state := map[string]string{}
+	for _, p := range paths {
+		abs := filepath.Join(k.Root, filepath.FromSlash(p))
+		var file []byte
+		if fi, err := os.Lstat(abs); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			target, _ := os.Readlink(abs)
+			file = []byte("link " + target)
+		} else if err == nil {
+			if file, err = os.ReadFile(abs); err != nil {
+				return nil, err
+			}
+		}
+		state[p] = fmt.Sprintf("%s %x", index[p], sha256.Sum256(file))
+	}
+	return state, nil
+}
+
+// saveMergeState records the merge as it is now. Best-effort: without a record
+// an interrupted merge is left to the operator.
+func (k *KB) saveMergeState(m *openMerge) {
+	state, err := k.mergeState()
+	if err == nil {
+		m.State = state
+		err = k.saveMerging(*m)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cartographer: record the merge: %v\n", err)
+	}
+}
+
+// AbortInterruptedResolution settles what a resolution stopped by a killed
+// server left. Before the commit, the merge is aborted, only while it is as the
+// server left it: the registry and its resolutions stay, so it can be
+// finished. A merge changed since is refused, naming the files. After the
+// commit, the log entry it may not have written is added to log.md. Any other
+// merge is left alone. Callers hold the git lock.
+func (k *KB) AbortInterruptedResolution() error {
+	data, err := os.ReadFile(filepath.Join(k.cartographerDirPath(), mergingFile))
+	if err != nil {
+		return nil
+	}
+	var m openMerge
+	if err := json.Unmarshal(data, &m); err != nil {
+		k.clearMerging()
+		return nil
+	}
+	head, herr := gitx.ResolveCommit(k.Root, "MERGE_HEAD")
+	switch {
+	case herr == nil && head == m.Remote:
+		now, err := k.mergeState()
+		if err != nil {
+			return fmt.Errorf("the merge of an interrupted conflict resolution cannot be read: %w", err)
+		}
+		var changed []string
+		for p, v := range now {
+			if m.State[p] != v {
+				changed = append(changed, p)
+			}
+		}
+		for p := range m.State {
+			if _, ok := now[p]; !ok {
+				changed = append(changed, p)
+			}
+		}
+		if len(changed) > 0 {
+			sort.Strings(changed)
+			return fmt.Errorf("a conflict resolution was interrupted and its merge has changed since (%s): "+
+				"the operator finishes it (`git commit`) or drops it (`git merge --abort`) in the server's clone", strings.Join(changed, ", "))
+		}
+		if m.Log != nil {
+			k.unstageLogEntry(m)
+			// The staged entry carried no file times.
+			gitx.RefreshIndex(k.Root)
+		}
+		if err := gitx.MergeAbort(k.Root); err != nil {
+			return fmt.Errorf("abort the interrupted resolution: %w", err)
+		}
+		fmt.Fprintln(os.Stderr, "cartographer: aborted the merge of an interrupted conflict resolution")
+	case herr != nil && m.Entry != "":
+		k.replayLogEntry(m)
+	}
+	k.clearMerging()
+	return nil
+}
+
+// replayLogEntry adds to log.md the entry a commit holds and the file lacks:
+// left out, the next commit of the tree would take it off again.
+func (k *KB) replayLogEntry(m openMerge) {
+	block := prependLogEntry("", m.Entry, m.Time)
+	has := func(s string) bool { return strings.Contains(strings.ReplaceAll(s, "\r\n", "\n"), block) }
+	committed, exists, err := gitx.ShowFileIfExists(k.Root, "HEAD", k.logRel())
+	if err != nil || !exists || !has(committed) {
+		return
+	}
+	file, err := os.ReadFile(filepath.Join(k.Root, filepath.FromSlash(k.logRel())))
+	if err == nil && !has(string(file)) {
+		err = k.AppendLog(m.Entry, m.Time)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cartographer: replay the log entry: %v\n", err)
+	}
+}
+
+func (k *KB) logRel() string {
+	rel, err := filepath.Rel(k.Root, filepath.Join(k.DataRoot(), "log.md"))
+	if err != nil {
+		return "data/log.md"
+	}
+	return filepath.ToSlash(rel)
+}
+
+// unstageLogEntry gives log.md in the index its version from before the entry.
+func (k *KB) unstageLogEntry(m openMerge) {
+	var err error
+	if m.Tracked {
+		err = gitx.StageContent(k.Root, k.logRel(), *m.Log)
+	} else {
+		err = gitx.Untrack(k.Root, k.logRel())
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cartographer: unstage the log entry: %v\n", err)
+	}
+}
+
+// stageLogEntry adds the log.md entry to the index, so it is part of the merge
+// commit of remote, on top of the version the index holds: the file is not
+// touched until the commit is made, so an edit of it (tracked or not) stays the
+// operator's and stays on disk. The returned function is called once: after the
+// commit, to add the entry to the file, or before the abort, to take it off the
+// index. Best-effort: a log that cannot be staged, or is a symlink, is left as
+// it was.
+func (k *KB) stageLogEntry(entry string, m *openMerge) func(committed bool) {
+	nothing := func(bool) {}
+	rel := k.logRel()
+	warn := func(err error) {
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "cartographer: FinalizeConflicts: log entry: %v\n", err)
+		}
+	}
+	if fi, err := os.Lstat(filepath.Join(k.Root, filepath.FromSlash(rel))); err == nil && !fi.Mode().IsRegular() {
+		warn(fmt.Errorf("%s is not a regular file", rel))
 		return nothing
 	}
-	rel = filepath.ToSlash(rel)
-	before, err := os.ReadFile(abs)
-	existed := err == nil
-	put := func() {
-		if existed {
-			err = writeFileAtomic(abs, before)
-		} else {
-			err = os.Remove(abs)
+	// The merge's version of the file is the index's (ref ""), none when the
+	// file is not tracked.
+	log := new(string)
+	tracked, err := gitx.TrackedPaths(k.Root, rel)
+	if err == nil && !tracked[rel] {
+		// An ignored log stays out of git.
+		var ignored []string
+		if ignored, err = gitx.IgnoredPaths(k.Root, []string{rel}); err == nil && len(ignored) > 0 {
+			return nothing
 		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintf(os.Stderr, "cartographer: FinalizeConflicts: restore log.md: %v\n", err)
-		}
+	}
+	if m.Tracked = tracked[rel]; err == nil && m.Tracked {
+		*log, err = gitx.ShowFile(k.Root, "", rel)
 	}
 	now := time.Now()
-	err = nil
-	if ownEdit {
-		var head string
-		if head, _, err = gitx.ShowFileIfExists(k.Root, "HEAD", rel); err == nil {
-			err = writeFileAtomic(abs, []byte(head))
-		}
+	if err == nil {
+		m.Log, m.Entry, m.Time = log, entry, now
+		err = k.saveMerging(*m)
 	}
 	if err == nil {
-		err = k.AppendLog(entry, now)
-	}
-	if err == nil {
-		err = gitx.AddPath(k.Root, rel)
+		err = gitx.StageContent(k.Root, rel, prependLogEntry(*log, entry, now))
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cartographer: FinalizeConflicts: log entry: %v\n", err)
-		put()
+		warn(err)
 		return nothing
 	}
 	return func(committed bool) {
-		if !ownEdit {
-			return // the index and the tree agree: commit or abort settles both
-		}
-		put()
 		if committed {
-			if err := k.AppendLog(entry, now); err != nil {
-				fmt.Fprintf(os.Stderr, "cartographer: FinalizeConflicts: log entry: %v\n", err)
-			}
+			warn(k.AppendLog(entry, now))
+			return
 		}
+		k.unstageLogEntry(*m)
 	}
 }
 
@@ -665,13 +936,12 @@ func (k *KB) stageResolved(file, content string, exists bool) error {
 // ErrResolutionDropped is FinalizeConflicts refusing to merge: a recorded
 // resolution was made against another version of its page than the one the
 // merge would bring in. It is dropped, so that conflict is pending again.
-var ErrResolutionDropped = errors.New("recorded resolution dropped: the remote version of the page changed")
+var ErrResolutionDropped = errors.New("recorded resolution dropped: a version of the page changed")
 
 // dropStaleResolutions returns the newest remote commit of the registry, the one
-// to merge. An entry that was not detected again (its page stopped conflicting)
-// still names an older one: when its page differs between the two, its
-// resolution is dropped, the registry is saved on the newer commit and the error
-// is ErrResolutionDropped.
+// to merge. A resolution holds only while the page, at HEAD and at that commit,
+// is what it was made against: otherwise it is dropped, the registry is saved on
+// those commits and the error is ErrResolutionDropped.
 func (k *KB) dropStaleResolutions(conflicts []Conflict) (string, error) {
 	newest := conflicts[0].RemoteSHA
 	for _, c := range conflicts {
@@ -689,14 +959,19 @@ func (k *KB) dropStaleResolutions(conflicts []Conflict) (string, error) {
 			newest = c.RemoteSHA
 		}
 	}
+	head, err := gitx.HeadSHA(k.Root)
+	if err != nil {
+		return "", err
+	}
 	dropped := false
 	for i, c := range conflicts {
-		if !k.sameRemoteVersion(c.Path, c.RemoteSHA, newest) {
+		if !k.sameSides(c.Path, c, head, newest) {
 			conflicts[i].ResolutionStrategy = ""
 			conflicts[i].ResolutionBody = ""
 			conflicts[i].ResolutionDropped = true
 			dropped = true
 		}
+		conflicts[i].LocalSHA = head
 		conflicts[i].RemoteSHA = newest
 	}
 	if !dropped {
@@ -741,6 +1016,12 @@ func (k *KB) FinalizeConflictsKeeping() (ids, kept []string, err error) {
 		if c.ResolutionStrategy == "" {
 			return nil, nil, fmt.Errorf("FinalizeConflicts: conflict on %q has no recorded resolution", c.ConceptID)
 		}
+	}
+	// Only the server's own marker is set aside below: any other uncommitted
+	// change of a conflicted file would be lost with it.
+	if edited := k.editedConflicts(conflicts); len(edited) > 0 {
+		return nil, nil, fmt.Errorf("FinalizeConflicts: uncommitted edit(s) on conflicted file(s) would be lost: %s; "+
+			"nothing was resolved, the operator commits or discards them in the clone, then call git_conflict_resolve again", strings.Join(edited, ", "))
 	}
 	remoteSHA, err := k.dropStaleResolutions(conflicts)
 	if err != nil {
@@ -803,10 +1084,18 @@ func (k *KB) FinalizeConflictsKeeping() (ids, kept []string, err error) {
 		}
 	}
 
+	merging := &openMerge{Remote: remoteSHA}
+	if err := k.saveMerging(*merging); err != nil {
+		restore()
+		return nil, nil, fmt.Errorf("FinalizeConflicts: %w", err)
+	}
+	// Whatever ends this call, the merge is then committed or aborted.
+	defer k.clearMerging()
 	if _, err := gitx.MergeNoCommitNoFFEnv(k.Root, remoteSHA, ServerGitEnv()...); err != nil {
 		restore()
 		return nil, nil, fmt.Errorf("FinalizeConflicts: merge: %w", err)
 	}
+	k.saveMergeState(merging)
 
 	// Overwrite each conflicting file with its resolved content and stage it.
 	resolvedPaths := make(map[string]bool, len(conflicts))
@@ -875,11 +1164,11 @@ func (k *KB) FinalizeConflictsKeeping() (ids, kept []string, err error) {
 		ids = append(ids, c.ConceptID)
 	}
 	msg := "resolve git conflict: " + strings.Join(ids, ", ")
-	logRel, _ := filepath.Rel(k.Root, filepath.Join(k.DataRoot(), "log.md"))
-	logDone := k.stageLogEntry("git_conflict_resolve: "+strings.Join(ids, ", "), slices.Contains(kept, filepath.ToSlash(logRel)))
+	logDone := k.stageLogEntry("git_conflict_resolve: "+strings.Join(ids, ", "), merging)
+	k.saveMergeState(merging)
 	if err := gitx.CommitStaged(k.Root, msg, "", "", k.GitCommandEnv()...); err != nil && !errors.Is(err, gitx.ErrNothingToCommit) {
-		_ = gitx.MergeAbort(k.Root)
 		logDone(false)
+		_ = gitx.MergeAbort(k.Root)
 		restore()
 		return nil, nil, fmt.Errorf("FinalizeConflicts: commit: %w", err)
 	}

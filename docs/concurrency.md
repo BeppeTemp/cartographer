@@ -414,30 +414,36 @@ result stands. A reserved file that conflicted beside a concept and that the
 remote deleted keeps its local version: nobody chose its deletion.
 
 A conflict detected again while others are still open keeps its recorded
-resolution only while the page has the same content in the new remote commit as
-in the one the resolution was made against; a remote commit on other files drops
-nothing, and a file absent from both commits counts as unchanged. When the content
-differs, the file is in only one of them, or either commit cannot be read, the
+resolution only while both versions of the page, the local and the remote one,
+are those the resolution was made against; a commit on other files drops nothing,
+and a file absent from both commits counts as unchanged. A page renamed on one
+side is followed under the name the other holds. When a version differs, the file
+is in only one of the commits, or a commit cannot be read, the
 resolution is dropped and the conflict is pending again: `conflicts_list` shows
 `resolution_dropped: true`, and the `git_conflict_resolve` answer that reports
 pending conflicts names the page.
+`conflicts_list` shows the recorded strategy as `resolution_strategy`, never the
+body; the same `concept_id` and `strategy` with no `body` keeps what was
+recorded, `edit` included. An uncommitted change of a conflicted file other than
+the server's `degraded` marker refuses the merge before anything changes.
 Git stops a rebase at the first commit that conflicts, and a page may have
 stopped conflicting, so every sync that meets the still-open rebase also brings
 the entries the rebase did not name to its remote commit. An entry whose remote
-page changed and that a merge of the two sides (`git merge-tree`, git 2.38 or
-newer) no longer conflicts on leaves the registry: its degraded marker is
+page changed, that both sides have and that a merge of the two sides (`git
+merge-tree`, git 2.38 or newer) no longer conflicts on leaves the registry: its degraded marker is
 removed, a recorded resolution is not applied and is named, and the final merge
 brings both sides. None leaves when that merge cannot be computed, or conflicts
 on a file no entry covers (a renamed page): the entry takes the new commit
 instead. When the entries left all have a resolution, nothing is merged until
 the next `git_conflict_resolve`, on any of them or on the page that left;
-`conflicts_list` says so. The same comparison of remote versions is made once
+`conflicts_list` says so. The same comparison of versions is made once
 more before the merge, against the newest remote commit the registry records.
 
 After every registered conflict has a resolution, one merge
 transaction materializes the selected contents, commits and attempts the push. Only the conflicted pages' degraded markers are stashed and dropped, and the merge commit holds only the resolution: any other uncommitted change in the tree (a hand edit, the residue of a failed write: `commitExternalChanges` is skipped while conflicts are open) stays where it is and `git_conflict_resolve` names it in its answer; if the merge would overwrite it, git refuses the merge and the markers are restored.
 The `log.md` entry of the resolution is part of the merge commit and is pushed
-with it (beside an uncommitted edit of `log.md`, only the entry is committed).
+with it (not one git ignores and does not track): it is staged on top of the merged `log.md` without touching the file,
+so an uncommitted edit of it, tracked or not, stays out of the commit.
 On failure it aborts the merge, leaves no entry behind, and keeps the registry
 so resolution can be retried.
 
