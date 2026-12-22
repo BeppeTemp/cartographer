@@ -534,6 +534,9 @@ func (k *KB) SyncIn() (bool, error) {
 	}
 	k.clearDivergedStatus()
 	k.setLastSyncIn(time.Now().UTC())
+	if _, err := k.DropSettledConflicts(); err != nil {
+		fmt.Fprintf(os.Stderr, "cartographer: SyncIn: %v\n", err)
+	}
 	k.ensureGitAttributes()
 	if headAfter, err := gitx.HeadSHA(k.Root); err == nil && headAfter != headBefore {
 		k.RefreshSettings() // D746: a pull may have changed settings.yaml
@@ -542,6 +545,31 @@ func (k *KB) SyncIn() (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// SyncInNow is SyncIn whatever the freshness window says. A sync that did not
+// succeed leaves the last sync time, which kb_status shows, as it was.
+// Callers must hold the git lock.
+func (k *KB) SyncInNow() (bool, error) {
+	last := k.lastSyncInAt()
+	k.setLastSyncIn(time.Time{})
+	ran, err := k.SyncIn()
+	if k.lastSyncInAt().IsZero() {
+		k.setLastSyncIn(last)
+	}
+	return ran, err
+}
+
+// NotPushed reports that HEAD is known to hold commits the remote lacks, as of
+// the last fetch or push; false without a remote.
+func (k *KB) NotPushed() bool {
+	remote, ok := k.hasRemote()
+	if !ok {
+		return false
+	}
+	branch, _ := gitx.Branch(k.Root)
+	ahead, known, err := gitx.AheadCount(k.Root, remote, branch)
+	return err == nil && known && ahead > 0
 }
 
 // SyncOut pushes the current branch to "origin" AFTER a successful commit.

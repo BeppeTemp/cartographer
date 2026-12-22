@@ -431,6 +431,21 @@ transaction materializes the selected contents, commits and attempts the push. O
 On failure it aborts the merge and keeps the registry so resolution can be
 retried.
 
+A conflict exists only while the histories are apart: an entry ends when HEAD
+contains its remote commit, after a sync that rebases cleanly or a join made by
+hand in the clone, or contains the current `origin/<branch>` (the commit was
+force-pushed away). The sync, and `git_conflict_resolve` before it records
+anything, remove it with whatever resolution it holds; that resolution is not
+applied, and only the `status: degraded` marker leaves the page, also when the
+sync moved the page. What git cannot read ends nothing. Until that page conflicts
+again the server remembers, in memory only, what ended this way:
+`conflicts_list` and `git_conflict_resolve` name it. A sync pulls nothing when
+HEAD already contains `origin/<branch>`: a rebase would flatten an unpushed merge
+and meet its conflicts again. Before the last resolution is merged the server syncs,
+whatever the freshness window says, so the merge is judged against the current
+remote; if the sync cannot run, the merge goes through on the last commit seen
+and is pushed later.
+
 ## Optimistic content concurrency
 
 `concept_read` returns normalized content hashes. Write tools that accept `if_match` reject an update with `stale_write` when the

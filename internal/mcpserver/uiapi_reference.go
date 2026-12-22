@@ -811,7 +811,7 @@ func uiConflicts(w http.ResponseWriter, r *http.Request, srv *Server) {
 		return
 	}
 	res, err := tool.Handler(r.Context(), json.RawMessage(`{}`))
-	if err == nil && !res.IsError && len(res.Content) > 0 && strings.TrimSpace(res.Content[0].Text) == "No open conflicts." {
+	if err == nil && !res.IsError && len(res.Content) > 0 && strings.HasPrefix(res.Content[0].Text, "No open conflicts.") {
 		writeUIJSON(w, http.StatusOK, []interface{}{})
 		return
 	}

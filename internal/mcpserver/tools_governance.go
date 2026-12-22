@@ -1373,7 +1373,15 @@ func toolConflictsList(k *kb.KB) Tool {
 				return errorResult(fmt.Sprintf("conflicts_list: %v", err)), nil
 			}
 			if len(conflicts) == 0 {
-				return textResult("No open conflicts."), nil
+				msg := "No open conflicts."
+				var ids []string
+				for _, c := range k.SettledConflicts() {
+					ids = append(ids, c.ConceptID)
+				}
+				if len(ids) > 0 {
+					msg += " Settled by a later sync: " + strings.Join(ids, ", ") + "." + droppedNotes(k, "")
+				}
+				return textResult(msg), nil
 			}
 
 			type conflictJSON struct {
@@ -1428,8 +1436,9 @@ func toolConflictsList(k *kb.KB) Tool {
 // strategy per concept ("ours" = local, "theirs" = remote, "edit" = supplied body).
 // The decision is recorded in the registry; once every open conflict has a recorded
 // resolution, FinalizeConflicts performs a single git merge, commits, pushes, and
-// clears the degraded markers. NOT wrapped with gitWrap: it manages its own git lock
-// and must not trigger the SyncIn/SyncOut wrapper (which would re-hit the conflict).
+// clears the degraded markers. NOT wrapped with gitWrap, which refuses a write while
+// conflicts are open: it takes the git lock itself, and syncs only before the last
+// resolution is merged.
 func toolGitConflictResolve(k *kb.KB) Tool {
 	return Tool{
 		OwnsCommit:  true, // commits through kb.FinalizeConflicts: the write veto judges it
@@ -1476,6 +1485,17 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 
 			var result ToolResult
 			_ = k.WithGitLock(func() error {
+				// Histories joined by hand, or inside the freshness window:
+				// no sync has dropped a conflict that is already over.
+				if _, err := k.DropSettledConflicts(); err != nil {
+					result = errorResult("git_conflict_resolve: " + err.Error())
+					return nil
+				}
+				if slices.ContainsFunc(k.SettledConflicts(), func(c kb.SettledConflict) bool { return c.ConceptID == p.ConceptID }) {
+					result = settledConflictResult(k, p.ConceptID)
+					result.Content[0].Text += notPushedNote(ctx, k)
+					return nil
+				}
 				if err := k.RecordResolution(p.ConceptID, p.Strategy, p.Body); err != nil {
 					result = errorResult("git_conflict_resolve: " + err.Error())
 					return nil
@@ -1489,7 +1509,37 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 					result = pendingConflictsResult(k, p.ConceptID, p.Strategy)
 					return nil
 				}
-				conflicts, _ := k.ListConflicts()
+				// The last resolution is judged against the remote as it is
+				// now. A new conflict is registered again; any other failure
+				// (no network) leaves the merge on the last commit seen.
+				var rce *gitx.RebaseConflictError
+				if _, serr := k.SyncInNow(); errors.As(serr, &rce) {
+					handleConflictError(k, rce)
+				} else if serr != nil {
+					fmt.Fprintf(os.Stderr, "cartographer: git_conflict_resolve: sync: %v\n", serr)
+				}
+				conflicts, err := k.ListConflicts()
+				if err != nil {
+					result = errorResult("git_conflict_resolve: " + err.Error())
+					return nil
+				}
+				if len(conflicts) == 0 {
+					// The rebase left the local commits to push.
+					if perr := k.SyncOut(); perr != nil {
+						fmt.Fprintf(os.Stderr, "cartographer: git_conflict_resolve: push: %v\n", perr)
+					}
+					result = settledConflictResult(k, p.ConceptID)
+					result.Content[0].Text += notPushedNote(ctx, k)
+					return nil
+				}
+				if pending, err = k.PendingConflictCount(); err != nil {
+					result = errorResult("git_conflict_resolve: " + err.Error())
+					return nil
+				}
+				if pending > 0 {
+					result = pendingConflictsResult(k, p.ConceptID, p.Strategy)
+					return nil
+				}
 				ids, kept, ferr := k.FinalizeConflictsKeeping()
 				if errors.Is(ferr, kb.ErrResolutionDropped) {
 					result = pendingConflictsResult(k, p.ConceptID, p.Strategy)
@@ -1528,12 +1578,52 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 					}
 					msg += "."
 				}
-				result = textResult(msg)
+				result = textResult(msg + notPushedNote(ctx, k) + droppedNotes(k, ""))
 				return nil
 			})
 			return result, nil
 		},
 	}
+}
+
+// settledConflictResult is the git_conflict_resolve answer for a conflict that
+// a later sync ended: nothing is written.
+func settledConflictResult(k *kb.KB, conceptID string) ToolResult {
+	return textResult(fmt.Sprintf("The conflict on %q is over: a later sync joined the two versions, "+
+		"so nothing was merged and your resolution was not applied. Read it as it is now; change it with a normal write.", conceptID) +
+		droppedNotes(k, conceptID))
+}
+
+// droppedNotes names every recorded resolution that was not applied, except the
+// one of the page the answer already speaks of: those still in the registry and
+// those whose conflict a sync settled. Never the resolution's text.
+func droppedNotes(k *kb.KB, except string) string {
+	notes := ""
+	conflicts, _ := k.ListConflicts()
+	for _, c := range conflicts {
+		if c.ResolutionDropped && c.ConceptID != except {
+			notes += " " + droppedResolutionNote(c.ConceptID)
+		}
+	}
+	for _, c := range k.SettledConflicts() {
+		if c.NotApplied && c.ConceptID != except {
+			notes += fmt.Sprintf(" The resolution recorded for %q was not applied: a later sync settled its conflict.", c.ConceptID)
+		}
+	}
+	return notes
+}
+
+// notPushedNote says that commits are waiting for a push, with the sync
+// status's reason when it has one (a protected branch is not cured by retrying).
+func notPushedNote(ctx requestContext, k *kb.KB) string {
+	if !k.NotPushed() {
+		return ""
+	}
+	note := " It is committed here but not pushed yet."
+	if s := k.GitStatusSnapshot(); (s.State == "failed" || s.State == "degraded") && s.LastError != "" {
+		note += " Last sync error: " + statusError(ctx, s)
+	}
+	return note
 }
 
 // pendingConflictsResult is the git_conflict_resolve answer that merged
@@ -1543,18 +1633,15 @@ func pendingConflictsResult(k *kb.KB, conceptID, strategy string) ToolResult {
 	if err != nil {
 		return errorResult("git_conflict_resolve: " + err.Error())
 	}
-	pending, notes := 0, ""
+	pending := 0
 	for _, c := range conflicts {
 		if c.ResolutionStrategy == "" {
 			pending++
 		}
-		if c.ResolutionDropped {
-			notes += " " + droppedResolutionNote(c.ConceptID)
-		}
 	}
 	return textResult(fmt.Sprintf(
 		"Resolution recorded for %q (strategy=%s). %d conflict(s) still pending; resolve them to finalize.%s",
-		conceptID, strategy, pending, notes))
+		conceptID, strategy, pending, droppedNotes(k, "")))
 }
 
 // droppedResolutionNote tells the caller why an already resolved page is

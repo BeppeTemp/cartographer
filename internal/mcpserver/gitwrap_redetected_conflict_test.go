@@ -48,6 +48,10 @@ func newDivergedPages(t *testing.T) divergedPages {
 	if err := k.SyncOut(); err != nil {
 		t.Fatalf("seed SyncOut: %v", err)
 	}
+	// A successful sync, so that a freshness window set later is in effect.
+	if _, err := k.SyncIn(); err != nil {
+		t.Fatalf("seed SyncIn: %v", err)
+	}
 	branch, _ := gitx.Branch(k.Root)
 	pushRemoteFile(t, bare, branch, alphaFile, pageText("remote"), "remote alpha")
 	pushRemoteFile(t, bare, branch, betaFile, pageText("remote"), "remote beta")

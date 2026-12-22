@@ -202,6 +202,12 @@ type KB struct {
 	// commits through WithGitLock, which otherwise waited out the full timeout.
 	procLockHeld atomic.Bool
 
+	// settled is what DropSettledConflicts removed and has not conflicted
+	// again, so an answer can still name it. Memory only; settledMu because
+	// conflicts_list reads it without the git lock.
+	settledMu sync.Mutex
+	settled   []SettledConflict
+
 	// lastSyncIn is the timestamp of the last successful SyncIn (fetch+pull).
 	// Read-side sync checks it before taking mu, so lastSyncInMu protects this
 	// small freshness cache independently of the git-operation lock. Zero value
