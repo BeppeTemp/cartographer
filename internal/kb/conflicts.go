@@ -40,6 +40,9 @@ type Conflict struct {
 	// Step 4 — recorded resolution (empty until the agent calls git_conflict_resolve).
 	ResolutionStrategy string `json:"resolution_strategy,omitempty"` // "ours" | "theirs" | "edit" | "union" (reserved log.md or index.md only)
 	ResolutionBody     string `json:"resolution_body,omitempty"`     // full reconciled file content, used when strategy="edit"
+	// ResolutionDropped: a recorded resolution was discarded because the
+	// remote version of the page changed; RecordResolution clears it.
+	ResolutionDropped bool `json:"resolution_dropped,omitempty"`
 }
 
 // cartographerDirPath returns the path to the .cartographer directory inside the KB root.
@@ -104,6 +107,8 @@ func (k *KB) saveConflicts(conflicts []Conflict) error {
 
 // RegisterConflict adds or updates the conflict entry for c.ConceptID.
 // Idempotent: if an entry for the same ConceptID already exists it is replaced.
+// A resolution recorded on it is carried over only while the page's remote
+// version is the one it was made against; otherwise it is dropped and flagged.
 func (k *KB) RegisterConflict(c Conflict) error {
 	if c.DetectedAt == "" {
 		c.DetectedAt = time.Now().UTC().Format(time.RFC3339)
@@ -114,11 +119,18 @@ func (k *KB) RegisterConflict(c Conflict) error {
 	}
 	for i, existing := range conflicts {
 		if existing.ConceptID == c.ConceptID {
-			// Preserve a previously recorded resolution if the incoming conflict
-			// (e.g. a re-detection during a later SyncIn) carries none.
-			if c.ResolutionStrategy == "" && existing.ResolutionStrategy != "" {
-				c.ResolutionStrategy = existing.ResolutionStrategy
-				c.ResolutionBody = existing.ResolutionBody
+			// The incoming conflict (e.g. a re-detection during a later
+			// SyncIn) carries no resolution of its own.
+			if c.ResolutionStrategy == "" {
+				switch {
+				case existing.ResolutionStrategy == "":
+					c.ResolutionDropped = existing.ResolutionDropped
+				case k.sameRemoteVersion(c.Path, existing.RemoteSHA, c.RemoteSHA):
+					c.ResolutionStrategy = existing.ResolutionStrategy
+					c.ResolutionBody = existing.ResolutionBody
+				default:
+					c.ResolutionDropped = true
+				}
 			}
 			conflicts[i] = c
 			return k.saveConflicts(conflicts)
@@ -126,6 +138,21 @@ func (k *KB) RegisterConflict(c Conflict) error {
 	}
 	conflicts = append(conflicts, c)
 	return k.saveConflicts(conflicts)
+}
+
+// sameRemoteVersion reports whether path has the same content in two remote
+// commits. One commit needs no read; across two, a version that cannot be read
+// is not the same.
+func (k *KB) sameRemoteVersion(path, oldSHA, newSHA string) bool {
+	if oldSHA == newSHA {
+		return true
+	}
+	before, err := gitx.ShowFile(k.Root, oldSHA, path)
+	if err != nil {
+		return false
+	}
+	after, err := gitx.ShowFile(k.Root, newSHA, path)
+	return err == nil && before == after
 }
 
 // ListConflicts returns all open conflicts (never nil on success — may be empty slice).
@@ -189,6 +216,7 @@ func (k *KB) RecordResolution(conceptID, strategy, body string) error {
 		if conflicts[i].ConceptID == conceptID {
 			conflicts[i].ResolutionStrategy = strategy
 			conflicts[i].ResolutionBody = body
+			conflicts[i].ResolutionDropped = false
 			return k.saveConflicts(conflicts)
 		}
 	}
@@ -231,13 +259,60 @@ func (k *KB) resolvedContent(c Conflict) (string, error) {
 	}
 }
 
+// ErrResolutionDropped is FinalizeConflicts refusing to merge: a recorded
+// resolution was made against another version of its page than the one the
+// merge would bring in. It is dropped, so that conflict is pending again.
+var ErrResolutionDropped = errors.New("recorded resolution dropped: the remote version of the page changed")
+
+// dropStaleResolutions returns the newest remote commit of the registry, the one
+// to merge. An entry that was not detected again (its page stopped conflicting)
+// still names an older one: when its page differs between the two, its
+// resolution is dropped, the registry is saved on the newer commit and the error
+// is ErrResolutionDropped.
+func (k *KB) dropStaleResolutions(conflicts []Conflict) (string, error) {
+	newest := conflicts[0].RemoteSHA
+	for _, c := range conflicts {
+		if c.RemoteSHA == "" {
+			return "", fmt.Errorf("missing remote SHA")
+		}
+		if c.RemoteSHA == newest {
+			continue
+		}
+		newer, err := gitx.IsAncestor(k.Root, newest, c.RemoteSHA)
+		if err != nil {
+			return "", err
+		}
+		if newer {
+			newest = c.RemoteSHA
+		}
+	}
+	dropped := false
+	for i, c := range conflicts {
+		if !k.sameRemoteVersion(c.Path, c.RemoteSHA, newest) {
+			conflicts[i].ResolutionStrategy = ""
+			conflicts[i].ResolutionBody = ""
+			conflicts[i].ResolutionDropped = true
+			dropped = true
+		}
+		conflicts[i].RemoteSHA = newest
+	}
+	if !dropped {
+		return newest, nil
+	}
+	if err := k.saveConflicts(conflicts); err != nil {
+		return "", err
+	}
+	return "", ErrResolutionDropped
+}
+
 // FinalizeConflicts converges the diverged history in a single git merge: it merges the
 // remote conflict SHA into the current branch, overwrites every conflicting file with the
 // content chosen by its recorded resolution, commits the merge, pushes (best-effort,
 // when the KB has a remote), and clears the registry and degraded markers.
 //
 // It must only be called when every open conflict has a recorded resolution (see
-// PendingConflictCount). Returns the resolved concept IDs. On any git failure the merge is
+// PendingConflictCount). Returns the resolved concept IDs, or
+// ErrResolutionDropped, having merged nothing. On any git failure the merge is
 // aborted and the pre-merge working tree (including the degraded markers) is restored.
 func (k *KB) FinalizeConflicts() ([]string, error) {
 	ids, _, err := k.FinalizeConflictsKeeping()
@@ -264,9 +339,9 @@ func (k *KB) FinalizeConflictsKeeping() (ids, kept []string, err error) {
 			return nil, nil, fmt.Errorf("FinalizeConflicts: conflict on %q has no recorded resolution", c.ConceptID)
 		}
 	}
-	remoteSHA := conflicts[0].RemoteSHA
-	if remoteSHA == "" {
-		return nil, nil, fmt.Errorf("FinalizeConflicts: missing remote SHA")
+	remoteSHA, err := k.dropStaleResolutions(conflicts)
+	if err != nil {
+		return nil, nil, fmt.Errorf("FinalizeConflicts: %w", err)
 	}
 	if err := k.guardLeftovers(); err != nil {
 		return nil, nil, fmt.Errorf("FinalizeConflicts: %w", err)

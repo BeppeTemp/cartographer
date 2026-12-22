@@ -1325,6 +1325,7 @@ func toolConflictsList(k *kb.KB) Tool {
 				Files      []string `json:"files"`
 				DetectedAt string   `json:"detected_at"`
 				Kind       string   `json:"kind,omitempty"`
+				Dropped    bool     `json:"resolution_dropped,omitempty"`
 				Guidance   string   `json:"guidance"`
 			}
 			results := make([]conflictJSON, len(conflicts))
@@ -1338,6 +1339,7 @@ func toolConflictsList(k *kb.KB) Tool {
 					Files:      c.Files,
 					DetectedAt: c.DetectedAt,
 					Kind:       c.Kind,
+					Dropped:    c.ResolutionDropped,
 					// concept_write does not clear the registry: only git_conflict_resolve does.
 					Guidance: "Read the concept with concept_read, decide the reconciled content, " +
 						"then record it with git_conflict_resolve (its concept_id, and strategy ours, theirs, or edit with the full file in body). " +
@@ -1345,6 +1347,9 @@ func toolConflictsList(k *kb.KB) Tool {
 				}
 				if c.IsPathConflict() {
 					results[i].Guidance = reservedConflictGuidance(c)
+				}
+				if c.ResolutionDropped {
+					results[i].Guidance = droppedResolutionNote(c.ConceptID) + " " + results[i].Guidance
 				}
 			}
 			return jsonResult(results), nil
@@ -1416,12 +1421,14 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 					return nil
 				}
 				if pending > 0 {
-					result = textResult(fmt.Sprintf(
-						"Resolution recorded for %q (strategy=%s). %d conflict(s) still pending; "+
-							"resolve them to finalize.", p.ConceptID, p.Strategy, pending))
+					result = pendingConflictsResult(k, p.ConceptID, p.Strategy)
 					return nil
 				}
 				ids, kept, ferr := k.FinalizeConflictsKeeping()
+				if errors.Is(ferr, kb.ErrResolutionDropped) {
+					result = pendingConflictsResult(k, p.ConceptID, p.Strategy)
+					return nil
+				}
 				if ferr != nil {
 					result = errorResult("git_conflict_resolve: finalize: " + ferr.Error())
 					return nil
@@ -1454,6 +1461,33 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 			return result, nil
 		},
 	}
+}
+
+// pendingConflictsResult is the git_conflict_resolve answer that merged
+// nothing: how many conflicts are pending, and which lost their resolution.
+func pendingConflictsResult(k *kb.KB, conceptID, strategy string) ToolResult {
+	conflicts, err := k.ListConflicts()
+	if err != nil {
+		return errorResult("git_conflict_resolve: " + err.Error())
+	}
+	pending, notes := 0, ""
+	for _, c := range conflicts {
+		if c.ResolutionStrategy == "" {
+			pending++
+		}
+		if c.ResolutionDropped {
+			notes += " " + droppedResolutionNote(c.ConceptID)
+		}
+	}
+	return textResult(fmt.Sprintf(
+		"Resolution recorded for %q (strategy=%s). %d conflict(s) still pending; resolve them to finalize.%s",
+		conceptID, strategy, pending, notes))
+}
+
+// droppedResolutionNote tells the caller why an already resolved page is
+// pending again.
+func droppedResolutionNote(conceptID string) string {
+	return fmt.Sprintf("The resolution recorded for %q was dropped because its remote version changed: read it and resolve it again.", conceptID)
 }
 
 // reservedConflictGuidance is the conflicts_list guidance for a reserved file

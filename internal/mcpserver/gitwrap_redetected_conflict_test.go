@@ -1,0 +1,140 @@
+package mcpserver
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/BeppeTemp/cartographer/internal/gitx"
+	"github.com/BeppeTemp/cartographer/internal/kb"
+)
+
+// divergedPages is a KB whose alpha and beta pages conflict with the remote.
+type divergedPages struct {
+	k            *kb.KB
+	bare, branch string
+}
+
+const alphaFile, betaFile = "data/notes/alpha.md", "data/notes/beta.md"
+
+// pageText has a first line the two sides disagree on, and lines below it where
+// a later remote change does not touch it.
+func pageText(first string, added ...string) string {
+	return "---\ntype: Note\ntitle: P\n---\n" + strings.Join(append([]string{first, "middle", "tail"}, added...), "\n\n") + "\n"
+}
+
+func newDivergedPages(t *testing.T) divergedPages {
+	t.Helper()
+	k, bare := setupGitKBWithRemote(t)
+	k.SyncInWindow = 0
+	write := func(msg, first string) {
+		t.Helper()
+		for _, rel := range []string{alphaFile, betaFile} {
+			abs := filepath.Join(k.Root, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(abs, []byte(pageText(first)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := k.CommitOpAs(msg, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("base pages", "base")
+	if err := k.SyncOut(); err != nil {
+		t.Fatalf("seed SyncOut: %v", err)
+	}
+	branch, _ := gitx.Branch(k.Root)
+	pushRemoteFile(t, bare, branch, alphaFile, pageText("remote"), "remote alpha")
+	pushRemoteFile(t, bare, branch, betaFile, pageText("remote"), "remote beta")
+	write("local pages", "local")
+	return divergedPages{k: k, bare: bare, branch: branch}
+}
+
+// detect runs a write, which finds (or finds again) the conflict.
+func (d divergedPages) detect(t *testing.T) {
+	t.Helper()
+	if res := writeWrappedTool(t, d.k, "test_write", nil); !res.IsError {
+		t.Fatalf("write = %+v, want a conflict refusal", res)
+	}
+}
+
+// resolve records an edit resolution and returns the answer.
+func (d divergedPages) resolve(t *testing.T, id, content string) string {
+	t.Helper()
+	args, err := json.Marshal(map[string]string{"concept_id": id, "strategy": "edit", "body": content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := toolGitConflictResolve(d.k).Handler(authLocalContext(), args)
+	if err != nil || r.IsError {
+		t.Fatalf("resolve %s: %+v, %v", id, r, err)
+	}
+	return r.Content[0].Text
+}
+
+// refusedMerge resolves id and requires that nothing was merged, one conflict is
+// pending and its resolution is reported dropped.
+func (d divergedPages) refusedMerge(t *testing.T, id, dropped string) {
+	t.Helper()
+	head, _ := gitx.HeadSHA(d.k.Root)
+	answer := d.resolve(t, id, pageText("merged"))
+	for _, want := range []string{"1 conflict(s) still pending", `recorded for "` + dropped + `" was dropped because its remote version changed`} {
+		if !strings.Contains(answer, want) {
+			t.Fatalf("answer = %q, want %q", answer, want)
+		}
+	}
+	if after, _ := gitx.HeadSHA(d.k.Root); after != head {
+		t.Fatalf("HEAD moved from %s to %s: something was merged", head, after)
+	}
+}
+
+// finalized requires an empty registry and the paragraph in the pushed file.
+func (d divergedPages) finalized(t *testing.T, file string) {
+	t.Helper()
+	if cs, _ := d.k.ListConflicts(); len(cs) != 0 {
+		t.Fatalf("registry = %+v", cs)
+	}
+	got, err := gitx.ShowFile(d.bare, d.branch, file)
+	if err != nil || !strings.Contains(got, "added paragraph") {
+		t.Fatalf("pushed %s = %q, %v", file, got, err)
+	}
+}
+
+// #2907: a resolution recorded while another conflict was open was applied to a
+// newer remote version of the page, dropping the text that version added.
+func TestGitWrap_RemoteChangeDropsTheRecordedResolution(t *testing.T) {
+	t.Parallel()
+	d := newDivergedPages(t)
+	d.detect(t)
+	d.resolve(t, "notes/alpha", pageText("merged"))
+	pushRemoteFile(t, d.bare, d.branch, alphaFile, pageText("remote", "added paragraph"), "remote adds to alpha")
+	d.detect(t)
+
+	list, _ := toolConflictsList(d.k).Handler(authLocalContext(), nil)
+	if !strings.Contains(list.Content[0].Text, `"resolution_dropped":true`) || !strings.Contains(list.Content[0].Text, "was dropped because its remote version changed") {
+		t.Fatalf("conflicts_list = %s", list.Content[0].Text)
+	}
+	d.refusedMerge(t, "notes/beta", "notes/alpha")
+	d.resolve(t, "notes/alpha", pageText("merged", "added paragraph"))
+	d.finalized(t, alphaFile)
+}
+
+// The same when the newer remote version no longer conflicts, so the page is not
+// detected again.
+func TestGitWrap_PageThatStopsConflictingLosesItsResolution(t *testing.T) {
+	t.Parallel()
+	d := newDivergedPages(t)
+	d.detect(t)
+	d.resolve(t, "notes/beta", pageText("merged"))
+	pushRemoteFile(t, d.bare, d.branch, betaFile, pageText("base", "added paragraph"), "remote reverts and adds to beta")
+	d.detect(t)
+
+	d.refusedMerge(t, "notes/alpha", "notes/beta")
+	d.resolve(t, "notes/beta", pageText("merged", "added paragraph"))
+	d.finalized(t, betaFile)
+}

@@ -393,6 +393,18 @@ The async push worker's conflict handler (`OnPushConflict`: it writes `conflicts
 - `edit` — use the supplied complete reconciled file;
 - `union` — both sides' lines, for a reserved `log.md` or `index.md` entry only.
 
+A conflict detected again while others are still open keeps its recorded
+resolution only while the page has the same content in the new remote commit as
+in the one the resolution was made against; a remote commit on other files drops
+nothing. When the content differs, or either version cannot be read, the
+resolution is dropped and the conflict is pending again: `conflicts_list` shows
+`resolution_dropped: true`, and the `git_conflict_resolve` answer that reports
+pending conflicts names the page.
+A page that stops conflicting is not detected again, so the same comparison is
+made once more before the merge, against the newest remote commit the registry
+records: if a resolved page differs there, its resolution is dropped, nothing is
+merged and the answer reports it as pending.
+
 After every registered conflict has a resolution, one merge
 transaction materializes the selected contents, commits and attempts the push. Only the conflicted pages' degraded markers are stashed and dropped, and the merge commit holds only the resolution: any other uncommitted change in the tree (a hand edit, the residue of a failed write: `commitExternalChanges` is skipped while conflicts are open) stays where it is and `git_conflict_resolve` names it in its answer; if the merge would overwrite it, git refuses the merge and the markers are restored.
 On failure it aborts the merge and keeps the registry so resolution can be

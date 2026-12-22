@@ -1,7 +1,7 @@
 ---
 name: cartographer-kb-conflict-resolve
 description: Guide an agent through resolving open git rebase conflicts on degraded KB concepts.
-version: "1.2"
+version: "1.3"
 ---
 # KB Conflict Resolve — Skill
 
@@ -32,6 +32,8 @@ Call `conflicts_list` (no arguments). It returns a JSON array of conflict record
 - `branch` — the branch name (e.g. `main`)
 - `files` — all git paths involved in the same rebase conflict
 - `detected_at` — ISO-8601 timestamp of detection
+- `resolution_dropped` — present and `true` when a resolution you recorded was discarded
+  because the page's remote version changed since
 
 ### 2. Read the current version
 
@@ -55,7 +57,10 @@ Call `git_conflict_resolve` once per record, with the record's `concept_id` and 
 - `edit` takes the reconciled **complete file** (frontmatter included, without
   `status: degraded`) in `body` — when you merged the two.
 
-A call records the decision and answers how many conflicts are still pending. When the last
+A call records the decision and answers how many conflicts are still pending. If the answer
+says the resolution recorded for a page was dropped because its remote version changed, read
+that page and the new remote version again and resolve it again: do not resubmit the old
+`body`. When the last
 one is resolved, Cartographer merges the recorded remote commit, commits, clears the registry
 and removes the `degraded` markers. A git failure on the way (merge, write, commit) aborts the
 merge and keeps the registry, so the same calls can be retried. The push that follows is
