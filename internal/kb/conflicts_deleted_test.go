@@ -171,10 +171,10 @@ func TestSameRemoteVersion_AbsentInBothIsTheSame(t *testing.T) {
 	}
 	tgit(t, k.Root, "add", "-A")
 	tgit(t, k.Root, "commit", "-m", "another file")
-	if newer := tgit(t, k.Root, "rev-parse", "HEAD"); !k.sameRemoteVersion("data/notes/foo.md", cs[0].RemoteSHA, newer) {
+	if newer := tgit(t, k.Root, "rev-parse", "HEAD"); !k.sameSides("data/notes/foo.md", cs[0], cs[0].LocalSHA, newer) {
 		t.Error("a file absent from both commits counts as changed")
 	}
-	if k.sameRemoteVersion("data/notes/foo.md", cs[0].RemoteSHA, "0000000000000000000000000000000000000000") {
+	if k.sameSides("data/notes/foo.md", cs[0], cs[0].LocalSHA, "0000000000000000000000000000000000000000") {
 		t.Error("a commit that cannot be read counts as the same")
 	}
 	bad := cs[0]

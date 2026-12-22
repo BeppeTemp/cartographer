@@ -1394,6 +1394,7 @@ func toolConflictsList(k *kb.KB) Tool {
 				DetectedAt string   `json:"detected_at"`
 				Kind       string   `json:"kind,omitempty"`
 				Dropped    bool     `json:"resolution_dropped,omitempty"`
+				Recorded   string   `json:"resolution_strategy,omitempty"`
 				DeletedIn  string   `json:"deleted_in,omitempty"`
 				Guidance   string   `json:"guidance"`
 			}
@@ -1410,6 +1411,7 @@ func toolConflictsList(k *kb.KB) Tool {
 					DetectedAt: c.DetectedAt,
 					Kind:       c.Kind,
 					Dropped:    c.ResolutionDropped,
+					Recorded:   c.ResolutionStrategy,
 					DeletedIn:  k.ConflictDeletedIn(c),
 					// concept_write does not clear the registry: only git_conflict_resolve does.
 					Guidance: "Read both sides with concept_read (rev: local_sha, then remote_sha), decide the reconciled content, " +
@@ -1426,7 +1428,8 @@ func toolConflictsList(k *kb.KB) Tool {
 					results[i].Guidance = droppedResolutionNote(c.ConceptID) + " " + results[i].Guidance
 				}
 				if allRecorded {
-					results[i].Guidance = "Every open conflict has a recorded resolution and nothing is merged yet: call git_conflict_resolve again to merge. " + results[i].Guidance
+					results[i].Guidance = fmt.Sprintf("Every open conflict has a recorded resolution and nothing is merged yet: "+
+						"to merge them as recorded call git_conflict_resolve with concept_id %q, strategy %q and no body. ", c.ConceptID, c.ResolutionStrategy) + results[i].Guidance
 				}
 			}
 			return jsonResult(results), nil
@@ -1447,7 +1450,7 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 	return Tool{
 		OwnsCommit:  true, // commits through kb.FinalizeConflicts: the write veto judges it
 		Name:        "git_conflict_resolve",
-		Description: "Resolves a git conflict. strategy: ours (local), theirs (remote), edit (reconciled body), union (log.md, index.md). Once every open conflict (conflicts_list) is resolved, Cartographer merges, commits, pushes and clears the degraded markers.",
+		Description: "Resolves a git conflict. strategy: ours (local), theirs (remote), edit (reconciled body), union (log.md, index.md). When every open conflict (conflicts_list) is resolved, merges and pushes. Repeat the recorded strategy without body to keep it.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["concept_id", "strategy"],
@@ -1474,10 +1477,18 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 			if p.ConceptID == "" || p.Strategy == "" {
 				return errorResult("'concept_id' and 'strategy' are required"), nil
 			}
+			// The recorded strategy with no body keeps what was recorded.
+			asRecorded := false
+			if p.Body == "" {
+				open, _ := k.ListConflicts()
+				asRecorded = slices.ContainsFunc(open, func(c kb.Conflict) bool {
+					return c.ConceptID == p.ConceptID && c.ResolutionStrategy == p.Strategy
+				})
+			}
 			switch p.Strategy {
 			case "ours", "theirs", "union":
 			case "edit":
-				if strings.TrimSpace(p.Body) == "" {
+				if !asRecorded && strings.TrimSpace(p.Body) == "" {
 					return errorResult("strategy 'edit' requires a non-empty 'body'"), nil
 				}
 			default:
@@ -1491,6 +1502,10 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 			_ = k.WithGitLock(func() error {
 				// Histories joined by hand, or inside the freshness window:
 				// no sync has dropped a conflict that is already over.
+				if err := k.AbortInterruptedResolution(); err != nil {
+					result = errorResult("git_conflict_resolve: " + err.Error())
+					return nil
+				}
 				if _, err := k.DropSettledConflicts(); err != nil {
 					result = errorResult("git_conflict_resolve: " + err.Error())
 					return nil
@@ -1505,9 +1520,11 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 						result.Content[0].Text += notPushedNote(ctx, k)
 						return nil
 					}
-				} else if err := k.RecordResolution(p.ConceptID, p.Strategy, p.Body); err != nil {
-					result = errorResult("git_conflict_resolve: " + err.Error())
-					return nil
+				} else if !asRecorded {
+					if err := k.RecordResolution(p.ConceptID, p.Strategy, p.Body); err != nil {
+						result = errorResult("git_conflict_resolve: " + err.Error())
+						return nil
+					}
 				}
 				pending, err := k.PendingConflictCount()
 				if err != nil {
@@ -1702,7 +1719,7 @@ func pendingConflictsResult(k *kb.KB, conceptID, strategy string) ToolResult {
 // droppedResolutionNote tells the caller why an already resolved page is
 // pending again.
 func droppedResolutionNote(conceptID string) string {
-	return fmt.Sprintf("The resolution recorded for %q was dropped because its remote version changed: read it and resolve it again.", conceptID)
+	return fmt.Sprintf("The resolution recorded for %q was dropped because one of its versions changed: read it and resolve it again.", conceptID)
 }
 
 // deletedSideNote says what each strategy does when one side deleted the file.

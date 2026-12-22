@@ -98,7 +98,7 @@ func TestGitConflictResolve_TheOthersAreMergedWhenThePageLeft(t *testing.T) {
 	d.detect(t)
 
 	list, _ := toolConflictsList(d.k).Handler(authLocalContext(), nil)
-	if !strings.Contains(list.Content[0].Text, "call git_conflict_resolve again") {
+	if !strings.Contains(list.Content[0].Text, "call git_conflict_resolve with concept_id") {
 		t.Fatalf("conflicts_list = %s", list.Content[0].Text)
 	}
 	answer := d.resolve(t, "notes/beta", pageText("merged"))

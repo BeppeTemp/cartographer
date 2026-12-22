@@ -87,7 +87,7 @@ func (d divergedPages) refusedMerge(t *testing.T, id, dropped string) {
 	t.Helper()
 	head, _ := gitx.HeadSHA(d.k.Root)
 	answer := d.resolve(t, id, pageText("merged"))
-	for _, want := range []string{"1 conflict(s) still pending", `recorded for "` + dropped + `" was dropped because its remote version changed`} {
+	for _, want := range []string{"1 conflict(s) still pending", `recorded for "` + dropped + `" was dropped because one of its versions changed`} {
 		if !strings.Contains(answer, want) {
 			t.Fatalf("answer = %q, want %q", answer, want)
 		}
@@ -120,7 +120,7 @@ func TestGitWrap_RemoteChangeDropsTheRecordedResolution(t *testing.T) {
 	d.detect(t)
 
 	list, _ := toolConflictsList(d.k).Handler(authLocalContext(), nil)
-	if !strings.Contains(list.Content[0].Text, `"resolution_dropped":true`) || !strings.Contains(list.Content[0].Text, "was dropped because its remote version changed") {
+	if !strings.Contains(list.Content[0].Text, `"resolution_dropped":true`) || !strings.Contains(list.Content[0].Text, "was dropped because one of its versions changed") {
 		t.Fatalf("conflicts_list = %s", list.Content[0].Text)
 	}
 	d.refusedMerge(t, "notes/beta", "notes/alpha")

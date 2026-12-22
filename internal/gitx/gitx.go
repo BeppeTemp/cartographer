@@ -3009,6 +3009,56 @@ func MergeConflicts(dir, ours, theirs string) ([]string, error) {
 	return nil, nil
 }
 
+// Renames maps the old path to the new one of each file git reads as renamed
+// between two commits.
+func Renames(dir, from, to string) (map[string]string, error) {
+	cmd := procattr.Hide(exec.Command("git", "-C", dir, "diff", "--name-status", "-z", "-M", "--diff-filter=R", "--no-ext-diff", "--end-of-options", from, to))
+	cmd.Env = gitEnv(nil)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git diff %s %s: %w", from, to, err)
+	}
+	// Each entry is three fields: status, old path, new path.
+	fields := splitNUL(string(out))
+	renames := map[string]string{}
+	for i := 0; i+2 < len(fields); i += 3 {
+		renames[fields[i+1]] = fields[i+2]
+	}
+	return renames, nil
+}
+
+// StageContent puts content in the index at path, as "git add" of a file
+// holding it would, without touching the working tree.
+func StageContent(dir, path, content string) error {
+	sha, stderr, err := runGitStdin(dir, content, "hash-object", "-w", "--stdin", "--path="+path)
+	if err != nil {
+		return fmt.Errorf("git hash-object %s: %w: %s", path, err, stderr)
+	}
+	if out, err := runGit(dir, "update-index", "--add", "--cacheinfo", "100644,"+strings.TrimSpace(sha)+","+path); err != nil {
+		return fmt.Errorf("git update-index %s: %w: %s", path, err, out)
+	}
+	return nil
+}
+
+// RefreshIndex rereads the stat information of the tracked files. It fails
+// harmlessly while some are modified or unmerged.
+func RefreshIndex(dir string) { _, _ = runGit(dir, "update-index", "-q", "--refresh") }
+
+// IndexEntries maps every path of the index to its "mode sha stage" entries.
+func IndexEntries(dir string) (map[string]string, error) {
+	out, errOut, err := runGitStdin(dir, "", "ls-files", "-s", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files -s: %w: %s", err, errOut)
+	}
+	entries := map[string]string{}
+	for _, e := range splitNUL(out) {
+		if info, path, ok := strings.Cut(e, "\t"); ok {
+			entries[path] += info + ";"
+		}
+	}
+	return entries, nil
+}
+
 // ResolveCommit returns the full SHA of the commit that ref names, or an error
 // when ref is not a commit of this repository.
 func ResolveCommit(dir, ref string) (string, error) {
