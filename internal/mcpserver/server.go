@@ -254,6 +254,10 @@ type Server struct {
 
 	sdkHTTPOnce sync.Once
 	sdkHTTP     http.Handler
+
+	// targetRefusal, set on a routed view only, is the target KB's refusal of a
+	// call, or nil (see MultiKBServer.targetRefusal).
+	targetRefusal func(ctx context.Context, tool string, args json.RawMessage) error
 }
 
 // authLocalContext returns a context carrying an explicit local-admin
@@ -399,6 +403,14 @@ func (s *Server) FlushReadAccess() {
 	if err := s.reads.save(); err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: read-access log: shutdown flush failed: %v\n", err)
 	}
+}
+
+// hasTool reports whether this server registered the tool.
+func (s *Server) hasTool(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.tools[name]
+	return ok
 }
 
 // RegisterTool registers an MCP tool. Overwrites if the same name is already
