@@ -2,6 +2,7 @@ package feedback
 
 import (
 	"fmt"
+	"net/netip"
 	"regexp"
 	"sort"
 	"strings"
@@ -66,6 +67,10 @@ var (
 	queryRE = regexp.MustCompile(`(?i)\b([A-Za-z0-9_]*(?:token|key|secret|password|sig|signature|auth|code))=([^&\s#"')>\[\]]+)`)
 	urlRE   = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*)://((?:\[[0-9A-Za-z:.%]*\]|[^\s/?#"'<>()\[\]])*)[^\s"'<>()\[\]]*`)
 	ipv4RE  = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
+	// A candidate: a compressed form (with "::", an optional zone) or eight groups.
+	// Validated by netip, and bounded by the names around it (see ipv6).
+	ipv6RE  = regexp.MustCompile(`[0-9A-Fa-f:.]*::[0-9A-Fa-f:.]*(?:%[0-9A-Za-z_-]+)?|[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){7}`)
+	ipv6Doc = netip.MustParsePrefix("2001:db8::/32") // RFC 3849 documentation range
 	// The placeholder hosts; a host that is one is kept, so a second pass is a no-op.
 	placeholderIDRE   = regexp.MustCompile(`^area/page-\d+$`)
 	placeholderHostRE = regexp.MustCompile(`^example(?:-\d+)?\.(?:com|org|net)$`)
@@ -288,7 +293,57 @@ func (r *redactor) bareHosts(s string) string {
 	for _, n := range longestFirst(needles) {
 		s = r.token(s, n, true, "", func(string) string { r.sum.Hosts++; return r.host(hostOnly(n)) })
 	}
-	return ipv4RE.ReplaceAllStringFunc(s, func(m string) string { r.sum.Hosts++; return r.host(m) })
+	// IPv6 first: "::ffff:1.2.3.4" is one address, not an IPv4 address behind a prefix.
+	s = r.ipv6(s)
+	s = ipv4RE.ReplaceAllStringFunc(s, func(m string) string { r.sum.Hosts++; return r.host(m) })
+	return s
+}
+
+// ipv6 replaces a bare IPv6 address, with or without brackets, port or zone, as
+// an IPv4 one is. Loopback, the unspecified address and the documentation range
+// stay; so does a compressed form that reads as a word of code: no digit at all
+// ("a::b", "face::bad") or whose groups are all one digit ("a::1").
+func (r *redactor) ipv6(s string) string {
+	return replaceAt(ipv6RE, s, func(at int, m string) string {
+		lo, hi := 0, len(m)
+		for hi > lo && (m[hi-1] == '.' || m[hi-1] == ':') && !strings.HasSuffix(m[lo:hi], "::") {
+			hi--
+		}
+		for lo < hi && (m[lo] == '.' || m[lo] == ':') && !strings.HasPrefix(m[lo:hi], "::") {
+			lo++
+		}
+		core := m[lo:hi]
+		start, end := at+lo, at+hi
+		// A name continues the candidate on either side: "std::string", "cafe::Foo".
+		if start > 0 && (isAlnum(s[start-1]) || s[start-1] == '_') || end < len(s) && (isAlnum(s[end]) || s[end] == '_') {
+			return m
+		}
+		addr, err := netip.ParseAddr(core)
+		if err != nil || !addr.Is6() {
+			return m
+		}
+		if strings.Contains(core, "::") && (!strings.ContainsAny(core, "0123456789") || oneDigitGroups(core)) {
+			return m
+		}
+		plain := addr.WithZone("")
+		if plain.IsLoopback() || plain.IsUnspecified() || ipv6Doc.Contains(plain) {
+			return m
+		}
+		r.sum.Hosts++
+		return m[:lo] + r.host(core) + m[hi:]
+	})
+}
+
+// oneDigitGroups reports whether every group of the address (zone aside) is a
+// single character long.
+func oneDigitGroups(addr string) bool {
+	addr, _, _ = strings.Cut(addr, "%")
+	for _, g := range strings.Split(addr, ":") {
+		if len(g) > 1 {
+			return false
+		}
+	}
+	return true
 }
 
 // paths turns each workspace into $HOME/project[-N], then the home into $HOME.

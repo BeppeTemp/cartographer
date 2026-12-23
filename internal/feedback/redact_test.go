@@ -79,6 +79,26 @@ func TestRedactClasses(t *testing.T) {
 	}
 }
 
+// A bare IPv6 address is replaced as an IPv4 one is; loopback, the documentation
+// range and the times, MACs and "a::b" of code stay.
+func TestRedactBareIPv6(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, in, want string }{
+		{"dial error", "dial tcp [fd00::5]:8080: connect: connection refused", "dial tcp [example.com]:8080: connect: connection refused"},
+		{"lookup", "lookup kb.example.com on fd00::53: no such host", "lookup example.org on example.com: no such host"},
+		{"zone", "peer fe80::1%eth0 seen", "peer example.com seen"},
+		{"kept", "loopback ::1 and 2001:db8::7 stay", "loopback ::1 and 2001:db8::7 stay"},
+		{"not addresses", "at 12:34:56 mac 00:1a:2b:3c:4d:5e, a::b and std::string", "at 12:34:56 mac 00:1a:2b:3c:4d:5e, a::b and std::string"},
+		{"hex words", "face::bad and dead::beef in code", "face::bad and dead::beef in code"},
+		{"mapped", "peer ::ffff:1.2.3.4 seen", "peer example.com seen"},
+	} {
+		got, _ := Redact(c.in, known())
+		if got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
+	}
+}
+
 // A KB named like its own placeholder (kb-x shape) is skipped in any case: the
 // guard folds like the match, so a second pass still replaces nothing.
 func TestRedactPlaceholderShapedKBName(t *testing.T) {
