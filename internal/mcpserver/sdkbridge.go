@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -190,13 +191,34 @@ func (s *Server) sdkToolHandler(name string) sdk.ToolHandler {
 		// The unknown-argument check runs inside the shared path, after the
 		// unknown-tool answer and the authorization decision (#1279): a caller
 		// that may not use the tool gets the denial, not a schema probe.
-		result, err := s.callToolChecked(ctx, name, json.RawMessage(req.Params.Arguments), s.unknownArgumentsError)
+		// On a routed view the authorization is the target KB's and happens
+		// only in the dispatch, so a faulted call asks it first (#2945).
+		check := func(tool *Tool, args json.RawMessage) error {
+			err := s.unknownArgumentsError(tool, args)
+			if err != nil && s.targetRefusal != nil {
+				if refused := s.targetRefusal(ctx, name, args); refused != nil {
+					return refused
+				}
+			}
+			return err
+		}
+		result, err := s.callToolChecked(ctx, name, json.RawMessage(req.Params.Arguments), check)
 		if err != nil {
 			return nil, err
 		}
 		return sdkResult(result), nil
 	}
 }
+
+// kbRefusal is the refusal a KB's own authorization gives a routed call that the
+// routed check faulted: a denial result, audited by that KB, not a -32602.
+type kbRefusal struct {
+	srv  *Server
+	args json.RawMessage
+	err  error
+}
+
+func (r *kbRefusal) Error() string { return r.err.Error() }
 
 // unknownArgumentsError refuses, as JSON-RPC -32602 invalid params, a call that
 // carries a top-level argument its tool's input schema does not declare (#1279):
@@ -318,7 +340,8 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 // the tool is known and the call is authorized, before the audit pair opens.
 // A check error is audited as a denial (D119/D132) and returned as the Go
 // error, which the SDK handler turns into a JSON-RPC protocol error; it is the
-// only Go error this path produces.
+// only Go error this path produces. A *kbRefusal is instead answered and
+// audited as the target KB's own denial.
 //
 // A panic anywhere below (authorization, the handler, the doctor nudge, the
 // audit close) is turned into an "internal error" result (D1516): the go-sdk
@@ -388,6 +411,11 @@ func (s *Server) callToolChecked(ctx context.Context, name string, args json.Raw
 
 	if check != nil {
 		if err := check(tool, args); err != nil {
+			var refused *kbRefusal
+			if errors.As(err, &refused) {
+				refused.srv.auditDenied(who, name, refused.args)
+				return errorResult(refused.Error()), nil
+			}
 			s.auditDenied(who, name, args)
 			return ToolResult{}, err
 		}

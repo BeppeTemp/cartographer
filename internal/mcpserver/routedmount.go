@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -167,6 +168,7 @@ func (m *MultiKBServer) buildRouted(set []string, mode routedMode) *Server {
 	routed.SetDisplayName("cartographer")
 	routed.SetFeedback(m.feedback)
 	routed.connKBs = append([]string(nil), set...)
+	routed.targetRefusal = m.targetRefusal(set)
 	routed.connKB = func(name string) *kb.KB {
 		if srv := m.servers[name]; srv != nil {
 			return srv.kbRef
@@ -736,23 +738,11 @@ func (m *MultiKBServer) routedHandler(toolName string, set []string, sink *Serve
 		if err != nil {
 			return refuse("", errorResult(err.Error()))
 		}
+		kbName = routedTarget(ctx, set, kbName)
 		if kbName == "" {
-			if len(set) == 1 {
-				// The URL named this KB explicitly (D288), exactly like
-				// /mcp/<name>: there is nothing to infer.
-				kbName = set[0]
-			} else {
-				return refuse("", errorResult(fmt.Sprintf(
-					"%q is required on this endpoint: it serves %d Knowledge Bases (%s) and the KB is never inferred",
-					routedKBArgument, len(set), strings.Join(set, ", "))))
-			}
-		}
-		// A session that outlived the rename still names the old KB in its
-		// tool schemas and instructions: dispatch to the KB it became. The
-		// call runs through that KB's own callTool, so policy, audit and the
-		// git wrapper are the target's (D772).
-		if to, ok := routedRenamed(ctx)[kbName]; ok {
-			kbName = to
+			return refuse("", errorResult(fmt.Sprintf(
+				"%q is required on this endpoint: it serves %d Knowledge Bases (%s) and the KB is never inferred",
+				routedKBArgument, len(set), strings.Join(set, ", "))))
 		}
 		if !containsString(set, kbName) {
 			allowed := strings.Join(m.describeRoutedKBs(set), ", ")
@@ -787,10 +777,7 @@ func (m *MultiKBServer) routedHandler(toolName string, set []string, sink *Serve
 				"then cartographer sync and a new agent session. "+routedScopeHint, kbName, allowed)))
 		}
 		srv := m.servers[kbName]
-		srv.mu.Lock()
-		_, registered := srv.tools[toolName]
-		srv.mu.Unlock()
-		if !registered {
+		if !srv.hasTool(toolName) {
 			// The union exposed it because a sibling KB has it. Attribute the
 			// refusal: the caller must learn which KB refused and why, not that
 			// a tool it can see does not exist.
@@ -801,6 +788,47 @@ func (m *MultiKBServer) routedHandler(toolName string, set []string, sink *Serve
 			res = m.withConnectionNotice(ctx, res, set, routedUnknown(ctx), routedRenamed(ctx))
 		}
 		return res, nil
+	}
+}
+
+// routedTarget is the KB a routed call is for, "" when it names none.
+func routedTarget(ctx context.Context, set []string, kbName string) string {
+	if kbName == "" && len(set) == 1 {
+		// The URL named this KB explicitly (D288), exactly like /mcp/<name>:
+		// there is nothing to infer.
+		return set[0]
+	}
+	// A session that outlived the rename still names the old KB in its tool
+	// schemas and instructions: dispatch to the KB it became. The call runs
+	// through that KB's own callTool, so policy, audit and the git wrapper are
+	// the target's (D772).
+	if to, ok := routedRenamed(ctx)[kbName]; ok {
+		return to
+	}
+	return kbName
+}
+
+// targetRefusal asks the KB a routed call is for whether it would refuse the
+// call (#2945). Nil when it would not, and when the call reaches no KB of the
+// set or no tool of that KB: those keep the routed view's own answers.
+func (m *MultiKBServer) targetRefusal(set []string) func(context.Context, string, json.RawMessage) error {
+	return func(ctx context.Context, tool string, args json.RawMessage) error {
+		kbName, rest, err := splitKBArgument(args)
+		if err != nil {
+			if bytes.HasPrefix(bytes.TrimSpace(args), []byte("{")) {
+				return nil // `kb` is not a string
+			}
+			rest = args // not an object: only a one-KB set still has a target
+		}
+		kbName = routedTarget(ctx, set, kbName)
+		if !containsString(set, kbName) || !m.servers[kbName].hasTool(tool) {
+			return nil
+		}
+		srv := m.servers[kbName]
+		if err := srv.authorize(withRoutedSet(ctx, set), tool, rest); err != nil {
+			return &kbRefusal{srv: srv, args: rest, err: err}
+		}
+		return nil
 	}
 }
 
