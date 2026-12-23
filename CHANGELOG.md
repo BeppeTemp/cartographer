@@ -8,6 +8,89 @@
 
 KB histories with commits authored as `cartographer <cartographer@localhost>` may need a manual author rewrite before a forge with author push rules accepts the first push.
 
+## [0.33.1](https://github.com/BeppeTemp/cartographer/compare/v0.33.0...v0.33.1) (2026-12-23)
+
+
+### MCP tools
+
+#### Features
+
+* a server script keeps ephemeral state in the state module, per plugin and KB ([#2893](https://github.com/BeppeTemp/cartographer/issues/2893)) ([3857ffb](https://github.com/BeppeTemp/cartographer/commit/3857ffb56acfda2240fb2ebbe9766b0f0e4267d4))
+* a server script reads who called it with kb.caller() ([#2892](https://github.com/BeppeTemp/cartographer/issues/2892)) ([03bb831](https://github.com/BeppeTemp/cartographer/commit/03bb831aef6a19e9c6aa8a07c0e1147782446b00))
+* lease, named expiring claims for writers sharing work, a lost race being a result ([#2891](https://github.com/BeppeTemp/cartographer/issues/2891)) ([6b2719b](https://github.com/BeppeTemp/cartographer/commit/6b2719b0d8ed1796ac2fd089fe96d4b3098c4a36))
+* one script slot per plugin, at most four at once, instead of one per process ([#2889](https://github.com/BeppeTemp/cartographer/issues/2889)) ([6cff4c6](https://github.com/BeppeTemp/cartographer/commit/6cff4c6721afcd1f8bbdbad9aeaeda8cdd25b219))
+
+#### Bug Fixes
+
+* a conflict side that moved is not a deleted page ([5811636](https://github.com/BeppeTemp/cartographer/commit/5811636a7c77c7570afb54027b9cdd33d4e4d450))
+* a script's kb.call no longer gets the doctor nudge appended to its JSON ([#2890](https://github.com/BeppeTemp/cartographer/issues/2890)) ([c65f50c](https://github.com/BeppeTemp/cartographer/commit/c65f50c2103bd7a614b48e9b00c0b275065f58ab))
+* concurrent state sets cannot pass the process cap ([#2933](https://github.com/BeppeTemp/cartographer/issues/2933)) ([11777f1](https://github.com/BeppeTemp/cartographer/commit/11777f1564efda81c14b4705645d6b7fe8f7ff45))
+* correct three answers that sent the caller the wrong way ([e5ebb9a](https://github.com/BeppeTemp/cartographer/commit/e5ebb9a0dcc13d8c08455554552f7244d1443788)), refs [#2936](https://github.com/BeppeTemp/cartographer/issues/2936)
+* deny a routed call before naming its unknown argument ([ad99119](https://github.com/BeppeTemp/cartographer/commit/ad99119ec56b77f9c8d6829f767aec93ae70e0a3)), refs [#2945](https://github.com/BeppeTemp/cartographer/issues/2945)
+* gate_check judges a map index by the index rules ([88b8d59](https://github.com/BeppeTemp/cartographer/commit/88b8d5987f983243a60b3b4ddd63e228a5d4f190)), refs [#2898](https://github.com/BeppeTemp/cartographer/issues/2898)
+* git_conflict_resolve merges the remote's current commit and says when the push failed ([17ade0e](https://github.com/BeppeTemp/cartographer/commit/17ade0e1c6fa6b3e61d57773632eaf95a99a6b14)), refs [#2910](https://github.com/BeppeTemp/cartographer/issues/2910)
+* give every event stream reader a cursor to resume from ([0d1dfde](https://github.com/BeppeTemp/cartographer/commit/0d1dfdeb6d3529e6fdbaf48d86010fc208bd05b2)), refs [#2922](https://github.com/BeppeTemp/cartographer/issues/2922) [#2888](https://github.com/BeppeTemp/cartographer/issues/2888)
+* name a wrong argument to a map-scoped token too ([4393c1f](https://github.com/BeppeTemp/cartographer/commit/4393c1f3a03814ff46973b64c994a551ca28a3a8)), refs [#2943](https://github.com/BeppeTemp/cartographer/issues/2943)
+* name the hand edit that stops a conflict resolution ([e06369a](https://github.com/BeppeTemp/cartographer/commit/e06369a596080e675894fd85b5e9885101ff34d4)), refs [#2935](https://github.com/BeppeTemp/cartographer/issues/2935)
+* name the wrong argument instead of refusing it as out of scope ([11364b6](https://github.com/BeppeTemp/cartographer/commit/11364b60b122fcace03b1e0a813177762fde8613)), refs [#2921](https://github.com/BeppeTemp/cartographer/issues/2921)
+* read the sides of an open conflict with concept_read rev ([e4a505f](https://github.com/BeppeTemp/cartographer/commit/e4a505f28d453ca3c6d470d3820bb0e2a59fa550)), refs [#2909](https://github.com/BeppeTemp/cartographer/issues/2909)
+* refuse a misspelled edit key and name the way out of six refusals ([c84f351](https://github.com/BeppeTemp/cartographer/commit/c84f351f8d05a6d84301e9858dccd6b413d10188)), refs [#2926](https://github.com/BeppeTemp/cartographer/issues/2926) [#1105](https://github.com/BeppeTemp/cartographer/issues/1105)
+* refuse a tool call whose arguments repeat a key ([b1d79bd](https://github.com/BeppeTemp/cartographer/commit/b1d79bdf72f5cab800af2906083847b258c0aa1d))
+* refuse fields a batch operation does not take ([e6ebc19](https://github.com/BeppeTemp/cartographer/commit/e6ebc19f06aa550e233e42c11c425afb871b18f1)), refs [#2906](https://github.com/BeppeTemp/cartographer/issues/2906) [#114](https://github.com/BeppeTemp/cartographer/issues/114)
+* say why a lease renewal lost and describe hidden tools ([d350a34](https://github.com/BeppeTemp/cartographer/commit/d350a34d8c5ba731470ab2e0073549b97dee2c55)), refs [#2923](https://github.com/BeppeTemp/cartographer/issues/2923) [#2891](https://github.com/BeppeTemp/cartographer/issues/2891) [#2892](https://github.com/BeppeTemp/cartographer/issues/2892) [#2893](https://github.com/BeppeTemp/cartographer/issues/2893)
+* the conflict skill reads both sides of a page ([5811636](https://github.com/BeppeTemp/cartographer/commit/5811636a7c77c7570afb54027b9cdd33d4e4d450)), refs [#2916](https://github.com/BeppeTemp/cartographer/issues/2916)
+* the range of an event starts at its first listed commit ([80aa7a2](https://github.com/BeppeTemp/cartographer/commit/80aa7a2acd8720f1503d3b977d47600a9e1b3b9b))
+
+
+### Lint & repair
+
+#### Bug Fixes
+
+* do not report a labelled wiki-link line as a repeated_fact ([0270d2b](https://github.com/BeppeTemp/cartographer/commit/0270d2b9ba1835f506491a50c3059e0507d59062)), refs [#2895](https://github.com/BeppeTemp/cartographer/issues/2895)
+* personal_data no longer reports a systemd unit name as an email address ([#2901](https://github.com/BeppeTemp/cartographer/issues/2901)) ([726e365](https://github.com/BeppeTemp/cartographer/commit/726e36504bfae79efad2a8d18caf510e756a3757))
+
+
+### Client & CLI
+
+#### Features
+
+* cartographer watch follows a KB live, one line per changed concept ([#2888](https://github.com/BeppeTemp/cartographer/issues/2888)) ([c2f88f5](https://github.com/BeppeTemp/cartographer/commit/c2f88f5f2ec3806c551f4798091630b1b7026cfe))
+
+#### Bug Fixes
+
+* feedback keeps a systemd unit name instead of redacting it as an address ([b3b46fe](https://github.com/BeppeTemp/cartographer/commit/b3b46fe63f581685a36aacb9ead43207c9ad8bf4)), refs [#2908](https://github.com/BeppeTemp/cartographer/issues/2908)
+* leave one entry per hook after a sync, for the KB's hooks too ([bb209e0](https://github.com/BeppeTemp/cartographer/commit/bb209e03a69b6cc95991ad9a3a7ccf4e7455a6af)), refs [#2919](https://github.com/BeppeTemp/cartographer/issues/2919)
+* remove the hook entries an earlier version left behind ([0fa2bf7](https://github.com/BeppeTemp/cartographer/commit/0fa2bf7f558701a10d1365052facee16b10a234b)), refs [#2938](https://github.com/BeppeTemp/cartographer/issues/2938)
+* replace our own hook when the home holds a space or a quote ([b6562a3](https://github.com/BeppeTemp/cartographer/commit/b6562a3276727be53539e3bb310701364fe4390e)), refs [#2905](https://github.com/BeppeTemp/cartographer/issues/2905)
+* upgrade-repair retries a transient launchd bootstrap and starts a service its failed switch left stopped ([3166510](https://github.com/BeppeTemp/cartographer/commit/31665108a754acb4e1a99d2931ed35d44d16f2fe)), refs [#2885](https://github.com/BeppeTemp/cartographer/issues/2885)
+
+
+### Server & KB
+
+#### Bug Fixes
+
+* a conflict registry entry names a file of the KB ([c1d856d](https://github.com/BeppeTemp/cartographer/commit/c1d856dda7c483752b25e1fde7054295f84c51f2))
+* check a Map named to gate_check and drop a resolved conflict's error ([3791d3f](https://github.com/BeppeTemp/cartographer/commit/3791d3fd32abbbdb2043bfc3e2446cd963c78959)), refs [#2929](https://github.com/BeppeTemp/cartographer/issues/2929) [#2930](https://github.com/BeppeTemp/cartographer/issues/2930)
+* drop a conflict once a later sync has settled it ([17ade0e](https://github.com/BeppeTemp/cartographer/commit/17ade0e1c6fa6b3e61d57773632eaf95a99a6b14))
+* drop a recorded conflict resolution when the remote page changed ([15b3695](https://github.com/BeppeTemp/cartographer/commit/15b3695a833d0de11c2259af3ae6ea402844c68e)), refs [#2907](https://github.com/BeppeTemp/cartographer/issues/2907)
+* keep one line per page when a curated index is reconciled ([7b82423](https://github.com/BeppeTemp/cartographer/commit/7b82423c70568ba2158f190b89377660e03b48a8)), refs [#2939](https://github.com/BeppeTemp/cartographer/issues/2939)
+* keep open conflicts on the current remote side and commit the log line ([4de7f49](https://github.com/BeppeTemp/cartographer/commit/4de7f4988378e1c6301e52995c70b2831ac16595)), refs [#2920](https://github.com/BeppeTemp/cartographer/issues/2920)
+* keep what either side and the operator wrote across a resolution ([e0dcada](https://github.com/BeppeTemp/cartographer/commit/e0dcada6019688913c302437e83a15e84ae4bad6)), refs [#2920](https://github.com/BeppeTemp/cartographer/issues/2920)
+* name one way out in the flat-parent refusal ([645c194](https://github.com/BeppeTemp/cartographer/commit/645c19494ef6a71b058588398b4ecbd194ff017c)), refs [#2913](https://github.com/BeppeTemp/cartographer/issues/2913)
+* refuse a page below a flat one and let kb_repair finish the expansion ([0cfb7b1](https://github.com/BeppeTemp/cartographer/commit/0cfb7b1909b7cdcc968104324f4797a6f4859b25)), refs [#2897](https://github.com/BeppeTemp/cartographer/issues/2897)
+* register every conflicting file at once and unlist a deleted page ([c5658b6](https://github.com/BeppeTemp/cartographer/commit/c5658b69629c9e0934bfa6e1f71b2f52b0131ec9)), refs [#2924](https://github.com/BeppeTemp/cartographer/issues/2924) [#2925](https://github.com/BeppeTemp/cartographer/issues/2925)
+* resolve a conflict with the side that deleted the file ([ea8992f](https://github.com/BeppeTemp/cartographer/commit/ea8992f820cc8765659def6d621cf57a4be7f2cc)), refs [#2900](https://github.com/BeppeTemp/cartographer/issues/2900)
+* the flat-parent refusal names the batch's expand for a parent the batch creates ([5a7f79f](https://github.com/BeppeTemp/cartographer/commit/5a7f79fc30c97be5c27db8dcd8c7c844d511434c))
+
+
+### General
+
+#### Bug Fixes
+
+* **docs:** a direct URL sees a plugin's server-side tools ([4ac65fe](https://github.com/BeppeTemp/cartographer/commit/4ac65fe59806bdf0f0c6cdeaefaefadc60d48a43)), refs [#2894](https://github.com/BeppeTemp/cartographer/issues/2894)
+* **docs:** name the ways out that work for a flat page and a stopped service ([5a7f79f](https://github.com/BeppeTemp/cartographer/commit/5a7f79fc30c97be5c27db8dcd8c7c844d511434c))
+* **docs:** tell the conflict skill what can be read and merged ([118ef7c](https://github.com/BeppeTemp/cartographer/commit/118ef7c96a3f12baaf5bfaa3004fb013a1d32c3a))
+
 ## [0.33.0](https://github.com/BeppeTemp/cartographer/compare/v0.32.0...v0.33.0) (2026-12-18)
 
 
