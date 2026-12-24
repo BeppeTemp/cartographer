@@ -539,7 +539,8 @@ validate a nested per-type grammar.
   template, or a map that already declares templates, is never touched, and the
   response says so in `notes`. A registration goes through the write gate and, when the journal's index is curated, adds the entry in the same commit (#1297); lint does not ask a `Source` for outgoing links (`orphan`). Frontmatter: `title`, `source_kind` (free
   string), optional `locator` (a URL or a `{{path:<key>}}` placeholder, never a
-  machine path), optional `sha256` (lowercase hex of the original bytes, computed
+  machine path; one in a person's mailbox or personal drive is lost when they leave,
+  so use a shared place: the doctor notes it, `lint.md` §Observations), optional `sha256` (lowercase hex of the original bytes, computed
   by the agent), `timestamp` (the source's own date), `ingest_status`
   (`pending` \| `ingested` \| `skipped`) and `ingested_at`. The body is the
   agent's distillation (key facts, decisions, open questions); keeping the

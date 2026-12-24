@@ -111,6 +111,11 @@ var obsFixtures = map[string]func(t *testing.T) (*kb.KB, string){
 		writeFile(t, k.DataRoot(), "m/big.md", "---\ntype: Note\ntitle: Big\n---\n"+strings.Repeat("a", conceptOversizeThreshold+1)+"\n")
 		return k, "m/big"
 	},
+	"locator_personal": func(t *testing.T) (*kb.KB, string) {
+		k := tempKB(t)
+		writePersonalSource(t, k, "https://example-my.sharepoint.com/personal/user_example_com/Documents/a.docx", "")
+		return k, "sources/s"
+	},
 	"map_oversize": func(t *testing.T) (*kb.KB, string) {
 		k := tempKB(t)
 		oversizeMap(t, k, "kind: map\n", mapOversizeThreshold+1, 0)
@@ -184,6 +189,10 @@ var obsClosers = map[string]func(t *testing.T, k *kb.KB){
 	// Split the page: the body is under the threshold.
 	"concept_oversize": func(t *testing.T, k *kb.KB) {
 		writeFile(t, k.DataRoot(), "m/big.md", "---\ntype: Note\ntitle: Big\n---\nA short summary.\n")
+	},
+	// The document moved to a shared place.
+	"locator_personal": func(t *testing.T, k *kb.KB) {
+		writePersonalSource(t, k, "https://example.com/docs/a", "")
 	},
 	// Archive one page: archived pages do not count.
 	"map_oversize": func(t *testing.T, k *kb.KB) {
