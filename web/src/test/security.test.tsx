@@ -22,8 +22,9 @@ describe("markdown is rendered as untrusted content", () => {
 
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelector("img")).toBeNull();
-    expect(container.innerHTML).not.toContain("onerror");
-    expect(container.innerHTML).not.toContain("onclick");
+    // The handlers are shown as text: no element carries one.
+    expect(container.querySelector("[onerror], [onclick]")).toBeNull();
+    expect(container.textContent).toContain("<script>window.__pwned = true;</script>");
     expect((window as unknown as { __pwned?: boolean }).__pwned).toBeUndefined();
     // The heading still renders: disabling HTML must not disable Markdown.
     expect(screen.getByRole("heading", { name: "Heading" })).toBeInTheDocument();
@@ -198,7 +199,8 @@ describe("a release's changelog is rendered as untrusted content (D862)", () => 
     await within(sheet).findByRole("heading", { name: "Features" });
 
     expect(sheet.querySelector("script, img")).toBeNull();
-    expect(sheet.innerHTML).not.toContain("onerror");
+    expect(sheet.querySelector("[onerror], [onclick]")).toBeNull();
+    expect(sheet.textContent).toContain("<script>window.__pwned = true;</script>");
     // Shown, if at all, as text; and no link anywhere carries a javascript: target.
     for (const a of sheet.querySelectorAll("a")) expect(a.getAttribute("href") ?? "").not.toMatch(/^javascript:/i);
     // The server-supplied release URL is not followed unless it is https: the

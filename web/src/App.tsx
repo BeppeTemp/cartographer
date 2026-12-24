@@ -473,6 +473,8 @@ export function App() {
   // cannot let a stale response overwrite a newer one. ---
 
   const activeKB = view.kb;
+  // The address of a page of the KB on screen, for a wiki-link in a skill or a note.
+  const conceptHref = (id: string) => viewStateToSearch({ ...view, panel: "atlas", concept: id, artifact: null });
   const lintAll = lintHeld && lintHeld.kb === activeKB ? lintHeld.report : null;
   // Bumps when the KB changes under the open page (D337): every data effect
   // below lists it, so the views refetch in place without a reload.
@@ -1364,6 +1366,7 @@ export function App() {
               filters={view.filters}
               onFilters={setFilters}
               onOpen={openFromPage("work")}
+              hrefOf={conceptHref}
             />
           ) : view.panel === "health" ? (
             <Health
@@ -1453,6 +1456,7 @@ export function App() {
               onSelect={(artifact) => navigate({ artifact })}
               titleOf={(id) => nodeTitles.get(id)}
               typeCount={(slug) => countForSlug(overview?.concepts.by_type ?? {}, slug)}
+              hrefOf={conceptHref}
               onOpenConcept={(id) => navigate({ panel: "atlas", concept: id, artifact: null })}
               onOpenHealth={() => navigate({ panel: "health", artifact: null, hmap: null })}
               onFilterType={(type) => {

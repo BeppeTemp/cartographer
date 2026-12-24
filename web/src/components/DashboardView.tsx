@@ -18,9 +18,12 @@ import { DashboardTable } from "./DashboardTable";
 export function DashboardView({
   data,
   onOpen,
+  hrefOf,
 }: {
   data: DashboardResolved;
   onOpen?(conceptId: string): void;
+  /** The Atlas address of a page of this KB, for the wiki-links of a note. */
+  hrefOf?(id: string): string;
 }) {
   return (
     <div className="dashboard">
@@ -28,14 +31,22 @@ export function DashboardView({
       <div className="dashboard__grid">
         {data.widgets.map((w, i) => (
           // The server keeps a widget that repeats an id (flagged, drawn as an error tile): the id alone is not a unique key.
-          <WidgetCard key={`${w.id}-${i}`} widget={w} onOpen={onOpen} />
+          <WidgetCard key={`${w.id}-${i}`} widget={w} onOpen={onOpen} hrefOf={hrefOf} />
         ))}
       </div>
     </div>
   );
 }
 
-function WidgetCard({ widget, onOpen }: { widget: DashboardWidget; onOpen?(conceptId: string): void }) {
+function WidgetCard({
+  widget,
+  onOpen,
+  hrefOf,
+}: {
+  widget: DashboardWidget;
+  onOpen?(conceptId: string): void;
+  hrefOf?(id: string): string;
+}) {
   // A widget whose resolved content changed flashes once; the first draw does not.
   const sig = JSON.stringify(widget);
   const seen = useRef(sig);
@@ -62,12 +73,20 @@ function WidgetCard({ widget, onOpen }: { widget: DashboardWidget; onOpen?(conce
         <h2 className="dashboard__title">{widget.title || widget.id}</h2>
         {!failed && widget.type !== "note" ? <span className="dashboard__total">{widget.total}</span> : null}
       </header>
-      <WidgetBody widget={widget} onOpen={onOpen} />
+      <WidgetBody widget={widget} onOpen={onOpen} hrefOf={hrefOf} />
     </section>
   );
 }
 
-function WidgetBody({ widget, onOpen }: { widget: DashboardWidget; onOpen?(conceptId: string): void }) {
+function WidgetBody({
+  widget,
+  onOpen,
+  hrefOf,
+}: {
+  widget: DashboardWidget;
+  onOpen?(conceptId: string): void;
+  hrefOf?(id: string): string;
+}) {
   if (widget.error) {
     return (
       <p className="dashboard__error" role="alert">
@@ -92,7 +111,7 @@ function WidgetBody({ widget, onOpen }: { widget: DashboardWidget; onOpen?(conce
     case "note":
       return widget.text ? (
         <div className="dashboard__note">
-          <Markdown onNavigate={onOpen}>{widget.text}</Markdown>
+          <Markdown onNavigate={onOpen} hrefOf={hrefOf}>{widget.text}</Markdown>
         </div>
       ) : null;
     case "kanban":
