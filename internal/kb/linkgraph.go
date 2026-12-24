@@ -19,6 +19,9 @@ type NodeFacets struct {
 	// Placeholders are the concept's cited placeholder keys
 	// (ConceptFacets.Placeholders, D262). Shared with the cache: read-only.
 	Placeholders []string
+	// Provenance are the concept's `provenance` entries
+	// (ConceptFacets.Provenance). Shared with the cache: read-only.
+	Provenance []string
 	// Bytes is the concept file's size (D301), from its stat signature.
 	Bytes int64
 }
@@ -146,7 +149,7 @@ func projectLinkGraph(view *graphView, include func(id string) bool) *LinkGraph 
 	for i, id := range ids {
 		lg.Index[id] = i
 		f := view.facets[id]
-		lg.Facets[i] = NodeFacets{Title: f.Title, Type: f.Type, Status: f.Status, SupersededBy: f.SupersededBy, Collection: conceptCollection(id), Placeholders: f.Placeholders, Bytes: view.bytes[id]}
+		lg.Facets[i] = NodeFacets{Title: f.Title, Type: f.Type, Status: f.Status, SupersededBy: f.SupersededBy, Collection: conceptCollection(id), Placeholders: f.Placeholders, Provenance: f.Provenance, Bytes: view.bytes[id]}
 	}
 	g := &graphalgo.Graph{N: len(ids), Out: make([][]int, len(ids)), In: make([][]int, len(ids))}
 	for i, id := range ids {

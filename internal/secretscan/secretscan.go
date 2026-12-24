@@ -14,9 +14,29 @@ import (
 )
 
 type secretPattern struct {
-	kind  string
-	re    *regexp.Regexp
-	extra func(token string) bool // optional extra condition on the whole token
+	kind     string
+	re       *regexp.Regexp
+	prefixes []string                // a token starts with one of these
+	extra    func(token string) bool // optional extra condition on the whole token
+}
+
+// pattern builds the expression and the prefix filter of Find from one list, so
+// a format cannot name a prefix its expression does not have: a wrong prefix is
+// a secret nobody reports. Find skips a line holding none of the prefixes,
+// because the expression cannot (it starts with a group, so Go has no literal to
+// search for). A prefix is used unquoted: no regexp special characters.
+func pattern(kind, charset, body string, prefixes ...string) secretPattern {
+	re := secretRE(charset, "(?:"+strings.Join(prefixes, "|")+")"+body)
+	return secretPattern{kind: kind, re: re, prefixes: prefixes}
+}
+
+func (p secretPattern) mayMatch(line string) bool {
+	for _, prefix := range p.prefixes {
+		if strings.Contains(line, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // secretRE anchors a token so a longer unrelated string does not match on a
@@ -36,17 +56,24 @@ func hasDigit(s string) bool { return strings.ContainsAny(s, "0123456789") }
 // digits), Google API key (AIza + 35), Stripe (sk_live_/rk_live_ + 24+), age
 // (AGE-SECRET-KEY-1 + 58 bech32).
 var secretPatterns = []secretPattern{
-	{kind: "GitHub token", re: secretRE(`A-Za-z0-9`, `gh[pous]_[A-Za-z0-9]{36}`)},
-	{kind: "GitHub token", re: secretRE(`A-Za-z0-9_`, `github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}`)},
-	{kind: "GitLab token", re: secretRE(`A-Za-z0-9_-`, `glpat-[A-Za-z0-9_-]{20,64}`)},
-	{kind: "Anthropic API key", re: secretRE(`A-Za-z0-9_-`, `sk-ant-[a-z]+[0-9]+-[A-Za-z0-9_-]{80,}`)},
-	{kind: "OpenAI API key", re: secretRE(`A-Za-z0-9_-`, `sk-proj-[A-Za-z0-9_-]{40,}`)},
-	{kind: "OpenAI API key", re: secretRE(`A-Za-z0-9`, `sk-[A-Za-z0-9]{48}`)},
-	{kind: "AWS access key id", re: secretRE(`A-Za-z0-9`, `(?:AKIA|ASIA)[A-Z2-7]{16}`)},
-	{kind: "Slack token", re: secretRE(`A-Za-z0-9-`, `xox[abpr]-[A-Za-z0-9-]{10,}`), extra: func(t string) bool { return hasDigit(t[5:]) }},
-	{kind: "Google API key", re: secretRE(`A-Za-z0-9_-`, `AIza[A-Za-z0-9_-]{35}`)},
-	{kind: "Stripe key", re: secretRE(`A-Za-z0-9`, `[sr]k_live_[A-Za-z0-9]{24,}`)},
-	{kind: "age secret key", re: secretRE(`A-Za-z0-9`, `AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}`)},
+	pattern("GitHub token", `A-Za-z0-9`, `[A-Za-z0-9]{36}`, "ghp_", "gho_", "ghu_", "ghs_"),
+	pattern("GitHub token", `A-Za-z0-9_`, `[A-Za-z0-9]{22}_[A-Za-z0-9]{59}`, "github_pat_"),
+	pattern("GitLab token", `A-Za-z0-9_-`, `[A-Za-z0-9_-]{20,64}`, "glpat-"),
+	pattern("Anthropic API key", `A-Za-z0-9_-`, `[a-z]+[0-9]+-[A-Za-z0-9_-]{80,}`, "sk-ant-"),
+	pattern("OpenAI API key", `A-Za-z0-9_-`, `[A-Za-z0-9_-]{40,}`, "sk-proj-"),
+	pattern("OpenAI API key", `A-Za-z0-9`, `[A-Za-z0-9]{48}`, "sk-"),
+	pattern("AWS access key id", `A-Za-z0-9`, `[A-Z2-7]{16}`, "AKIA", "ASIA"),
+	slackPattern(),
+	pattern("Google API key", `A-Za-z0-9_-`, `[A-Za-z0-9_-]{35}`, "AIza"),
+	pattern("Stripe key", `A-Za-z0-9`, `[A-Za-z0-9]{24,}`, "sk_live_", "rk_live_"),
+	pattern("age secret key", `A-Za-z0-9`, `[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}`, "AGE-SECRET-KEY-1"),
+}
+
+// slackPattern also wants a digit after the prefix.
+func slackPattern() secretPattern {
+	p := pattern("Slack token", `A-Za-z0-9-`, `[A-Za-z0-9-]{10,}`, "xoxa-", "xoxb-", "xoxp-", "xoxr-")
+	p.extra = func(t string) bool { return hasDigit(t[5:]) }
+	return p
 }
 
 var (
@@ -89,6 +116,9 @@ func Find(text string) []Match {
 	for i, raw := range lines {
 		line := strings.TrimSuffix(raw, "\n")
 		for _, p := range secretPatterns {
+			if !p.mayMatch(line) {
+				continue
+			}
 			for _, loc := range p.re.FindAllStringSubmatchIndex(line, -1) {
 				tok := line[loc[2]:loc[3]]
 				if p.extra != nil && !p.extra(tok) {
@@ -100,7 +130,11 @@ func Find(text string) []Match {
 				out = append(out, Match{p.kind, i + 1, offs[i] + loc[2], offs[i] + loc[3]})
 			}
 		}
-		if loc := pemHeaderRE.FindStringIndex(line); loc != nil {
+		var loc []int
+		if strings.Contains(line, "PRIVATE KEY-----") {
+			loc = pemHeaderRE.FindStringIndex(line)
+		}
+		if loc != nil {
 			if end, ok := pemSpan(lines, offs, i); ok {
 				out = append(out, Match{"PEM private key", i + 1, offs[i] + loc[0], end})
 			}
