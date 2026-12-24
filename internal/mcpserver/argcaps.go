@@ -41,6 +41,9 @@ const (
 	// refused.
 	minGraphDepth = 1
 	maxGraphDepth = 12
+
+	// maxGraphEdgesIDs bounds ids of graph_edges.
+	maxGraphEdgesIDs = 500
 )
 
 // queryTermCount counts the terms of a keyword query both ways the two search
@@ -110,6 +113,15 @@ func boundedQuery(query string) string {
 func checkWhereClauses(tool string, where []string) error {
 	if len(where) > maxWhereClauses {
 		return fmt.Errorf("%s: where: %d clauses: at most %d", tool, len(where), maxWhereClauses)
+	}
+	return nil
+}
+
+// checkGraphEdgesIDs refuses an ids list of graph_edges above maxGraphEdgesIDs
+// entries, duplicates counted, before anything is read.
+func checkGraphEdgesIDs(n int) error {
+	if n > maxGraphEdgesIDs {
+		return fmt.Errorf("graph_edges: ids: %d entries: at most %d", n, maxGraphEdgesIDs)
 	}
 	return nil
 }

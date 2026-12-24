@@ -59,6 +59,7 @@ var auditResourceFields = map[string][]string{
 	"graph_context":        {"ids"},
 	"link_suggest":         {"id"},
 	"graph_path":           {"source", "target"},
+	"graph_edges":          {"ids"},
 	"concept_list":         {"scope"},
 	"source_register":      {"map"},
 	"source_list":          {"scope"},

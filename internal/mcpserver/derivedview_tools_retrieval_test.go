@@ -27,6 +27,10 @@ var derivedToolRows = []derivedViewRow{
 	{name: "graph_neighbors", request: `{"id":"visible/alpha","depth":3,"direction":"both"}`},
 	{name: "graph_path", request: `{"source":"visible/alpha","target":"visible/beta"}`},
 	{name: "graph_path", request: `{"source":"visible/alpha","target":"{hidden}"}`},
+	// AC-graph-edges-4, AC-graph-edges-8
+	{name: "graph_edges", request: `{"ids":["visible/alpha","visible/beta","visible/probe","{hidden}"]}`},
+	{name: "graph_edges", request: `{"ids":["{hidden}"]}`},
+	{name: "graph_edges", request: `{"ids":["visible/alpha","visible/nope"]}`},
 	{name: "concept_read", request: `{"id":"visible/alpha"}`},
 	{name: "concept_read", request: `{"id":"visible/alpha","outline":true}`},
 	{name: "concept_read", request: `{"id":"{hidden}"}`},

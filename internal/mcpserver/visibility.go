@@ -167,6 +167,8 @@ var advancedToolNames = map[string]bool{
 	// graph_path (D242): "how is X connected to Y" is an investigation, not
 	// a step of the normal loop; graph_context and link_suggest are.
 	"graph_path": true,
+	// graph_edges: for plugin scripts and investigations, reached by name.
+	"graph_edges": true,
 	// preset_list: the presets of the plugins pinned in the server config,
 	// reached by name from the plugin's own instructions; server data, not a KB's.
 	"preset_list": true,

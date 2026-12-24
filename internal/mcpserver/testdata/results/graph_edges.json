@@ -1,0 +1,30 @@
+{
+  "edges": [
+    {
+      "from": "ops/alpha",
+      "to": "ops/beta"
+    },
+    {
+      "from": "ops/beta",
+      "to": "ops/gamma"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "ops/alpha",
+      "in": 0,
+      "out": 2
+    },
+    {
+      "id": "ops/beta",
+      "in": 1,
+      "out": 1
+    },
+    {
+      "id": "ops/gamma",
+      "in": 1,
+      "out": 0
+    }
+  ],
+  "not_found": []
+}
