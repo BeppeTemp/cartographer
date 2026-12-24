@@ -109,25 +109,22 @@ func ScopedCheckVisible(k *kb.KB, ids []okf.ConceptID, visible func(okf.ConceptI
 		return conceptReadable(k, target)
 	}
 
-	// Provenance citations need every concept's frontmatter: read once, and
-	// only when an orphan candidate asks.
-	var citedSet map[string][]string
-	var citedErr bool
+	// Provenance citations come from the graph, restricted to what the caller
+	// may see: never walk the KB here, a write would read every page of it
+	// (D312). Built once, and only when an orphan candidate asks.
+	var cited map[string]bool
 	provCited := func(t okf.ConceptID) bool {
-		if citedSet == nil {
-			all := map[okf.ConceptID]string{}
-			if err := k.WalkConcepts(func(cid okf.ConceptID, content string) error {
-				if visible == nil || visible(cid) {
-					all[cid] = content
+		if cited == nil {
+			cited = map[string]bool{}
+			for i, id := range lg.IDs {
+				for _, e := range lg.Facets[i].Provenance {
+					if e != string(id) {
+						cited[e] = true
+					}
 				}
-				return nil
-			}); err != nil {
-				// Unknown citations: never call a page orphan on partial data.
-				citedErr = true
 			}
-			citedSet = kb.SourceCitations(all)
 		}
-		return citedErr || len(citedSet[string(t)]) > 0
+		return cited[string(t)]
 	}
 
 	// The live census (D1099) counts the whole graph, but only an orphan
