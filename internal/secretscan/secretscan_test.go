@@ -49,3 +49,39 @@ func TestFind_PEMSpan(t *testing.T) {
 		t.Errorf("placeholder key matched: %+v", ms)
 	}
 }
+
+// AC-write-cost-graph-cache-3: one token per prefix of the table, so the
+// prefix filter of Find cannot drop a format.
+func TestFind_EveryPrefixIsFound(t *testing.T) {
+	t.Parallel()
+	type tc struct{ kind, tok string }
+	var cases []tc
+	for _, c := range []string{"p", "o", "u", "s"} {
+		cases = append(cases, tc{"GitHub token", "gh" + c + "_" + rep("a1B2", 9)})
+	}
+	for _, p := range []string{"AK" + "IA", "AS" + "IA"} {
+		cases = append(cases, tc{"AWS access key id", p + rep("AB23", 4)})
+	}
+	for _, c := range []string{"a", "b", "p", "r"} {
+		cases = append(cases, tc{"Slack token", "xo" + "x" + c + "-" + rep("12aB", 4)})
+	}
+	for _, c := range []string{"s", "r"} {
+		cases = append(cases, tc{"Stripe key", c + "k_" + "live_" + rep("aB3d", 6)})
+	}
+	cases = append(cases,
+		tc{"GitHub token", "github" + "_pat_" + rep("a1", 11) + "_" + rep("b", 1) + rep("2c", 29)},
+		tc{"GitLab token", "glp" + "at-" + rep("aB3d", 5)},
+		tc{"Anthropic API key", "sk-" + "ant-api03-" + rep("aB3d", 20)},
+		tc{"OpenAI API key", "sk-" + "proj-" + rep("aB3d", 10)},
+		tc{"OpenAI API key", "sk" + "-" + rep("aB3d", 12)},
+		tc{"Google API key", "AI" + "za" + rep("aB3de", 7)},
+		tc{"age secret key", "AGE-SECRET" + "-KEY-1" + rep("QPZRY9X8GF", 5) + "QPZRY9X8"},
+	)
+	for _, c := range cases {
+		text := "key: " + c.tok + " end\n"
+		ms := Find(text)
+		if len(ms) != 1 || ms[0].Kind != c.kind || text[ms[0].Start:ms[0].End] != c.tok {
+			t.Errorf("%s token of prefix %.4s: %d matches", c.kind, c.tok, len(ms))
+		}
+	}
+}
