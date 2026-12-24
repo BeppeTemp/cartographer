@@ -40,6 +40,10 @@ type tlsServer struct {
 // serveHTTP binds, so another process can take one in between: a bind error
 // that serveHTTP returns before the first answer retries the whole start with
 // new ports (3 attempts), instead of showing as seconds of connection refused.
+//
+// AC-tests-stay-local-2: without a KB the bootstrap never ends, so the stop gets
+// a short budget for it. That is a package variable: a test that passes withKB
+// false must not call t.Parallel.
 func startTLSServer(t *testing.T, authCfg config.AuthConfig, tlsCfg config.TLSConfig, withKB bool) *tlsServer {
 	t.Helper()
 	credDir := t.TempDir()
@@ -50,6 +54,14 @@ func startTLSServer(t *testing.T, authCfg config.AuthConfig, tlsCfg config.TLSCo
 		t.Fatal(err)
 	}
 	pool.AppendCertsFromPEM(crt)
+
+	if !withKB {
+		// Set before the server starts: its stop is a later Cleanup, so it runs
+		// first and no server goroutine reads the variable during the restore.
+		old := shutdownBackgroundTimeout
+		shutdownBackgroundTimeout = 300 * time.Millisecond
+		t.Cleanup(func() { shutdownBackgroundTimeout = old })
+	}
 
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {

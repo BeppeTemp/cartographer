@@ -1,6 +1,10 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +30,21 @@ func dirEntries(t *testing.T, dir string) []string {
 	return out
 }
 
+// refuseDials makes every dial through http.DefaultTransport fail at once, for
+// a test that lets a client go on to remoteHTTPURL: the address is private, not
+// loopback (the plain-HTTP rule needs that), so it may be somebody's machine.
+// It swaps a process variable: its callers must not call t.Parallel.
+func refuseDials(t *testing.T) {
+	t.Helper()
+	old := http.DefaultTransport
+	http.DefaultTransport = &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("this test dials nothing")
+		},
+	}
+	t.Cleanup(func() { http.DefaultTransport = old })
+}
+
 func TestDoConnect_RefusesRemotePlainHTTP_WritesNothing(t *testing.T) {
 	t.Setenv("CARTOGRAPHER_ALLOW_INSECURE_HTTP", "")
 	dir := t.TempDir()
@@ -39,8 +58,10 @@ func TestDoConnect_RefusesRemotePlainHTTP_WritesNothing(t *testing.T) {
 	}
 }
 
+// AC-tests-stay-local-1: the opt-in lets connect go on, and nothing is dialled.
 func TestDoConnect_OptIn_PersistsKey(t *testing.T) {
 	t.Setenv("CARTOGRAPHER_ALLOW_INSECURE_HTTP", "")
+	refuseDials(t)
 	dir := t.TempDir()
 	setHome(t, dir)
 	if _, err := doConnect(connectOptions{Providers: []string{"claude"}, Dir: dir, ServerURL: remoteHTTPURL, Name: "cartographer", AllowInsecureHTTP: true}); err != nil {
