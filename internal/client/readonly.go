@@ -21,6 +21,7 @@ var ReadOnlyToolNames = map[string]bool{
 	"graph_context":   true,
 	"link_suggest":    true,
 	"graph_path":      true,
+	"graph_edges":     true,
 	"search":          true,
 	"lint":            true,
 	"gate_check":      true,

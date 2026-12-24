@@ -77,6 +77,7 @@ func goldenCases() []goldenCase {
 		{"graph_neighbors", "graph_neighbors", `{"id":"ops/alpha","direction":"both"}`},
 		{"graph_context", "graph_context", `{"ids":["ops/beta"]}`},
 		{"graph_path", "graph_path", `{"source":"ops/alpha","target":"ops/gamma"}`},
+		{"graph_edges", "graph_edges", `{"ids":["ops/alpha","ops/beta","ops/gamma"]}`}, // AC-graph-edges-8
 		{"link_suggest", "link_suggest", `{"id":"ops/gamma"}`},
 		{"work_list", "work_list", `{}`},
 		{"dashboard_list", "dashboard_list", `{}`},

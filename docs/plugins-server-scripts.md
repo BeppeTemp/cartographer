@@ -48,7 +48,8 @@ metadata and multicast addresses stay refused. The pin's keys and their start-ti
 On a server `kb.call(tool, **args)` reaches the KB the tool was called on and no other. It is that KB's own tool call
 with the request's context: authorization, the write veto, the audit and the git lock are the caller's, so a script
 never does more than its caller may. An argument naming another KB is refused (a script may name its own KB in `kb`),
-and so is a tool served by a plugin. The script gets the tool's own result,
+and so is a tool served by a plugin. An advanced tool is reached by name like any other: a script that draws a graph calls
+`graph_edges` once for its pages instead of `graph_neighbors` per page. The script gets the tool's own result,
 parsed when it is JSON, for a tool that writes as for one that reads: the notes the server adds after it for an agent
 (the git sync state, an ignored author header) do not reach the script. Each inner call is audited as the caller's, bracketed by the plugin call's own
 pair. Each plugin has one slot: two calls of the same plugin never run together, while calls of different plugins do,

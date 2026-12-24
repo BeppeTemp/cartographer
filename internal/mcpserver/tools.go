@@ -158,6 +158,7 @@ func RegisterKBTools(s *Server, k *kb.KB, deps Deps) {
 	register(toolGraphContext(k, rec, deps))
 	register(toolLinkSuggest(k, rec, deps))
 	register(toolGraphPath(k))
+	register(toolGraphEdges(k))
 	register(toolSearch(k, rec, misses, reads, deps))
 	register(toolReindex(k, rec, deps))
 	register(toolLint(k))
