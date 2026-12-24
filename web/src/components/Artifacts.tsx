@@ -129,6 +129,7 @@ export function Artifacts({
   titleOf = () => undefined,
   typeCount = () => 0,
   onOpenConcept,
+  hrefOf,
   onFilterType,
   onOpenHealth,
   tabs,
@@ -141,6 +142,8 @@ export function Artifacts({
   /** How many concepts carry a type: a template's reach. */
   typeCount?(type: string): number;
   onOpenConcept?(id: string): void;
+  /** The Atlas address of a page of this KB, for the wiki-links of a file. */
+  hrefOf?(id: string): string;
   /** Opens the atlas filtered to one concept type. */
   onFilterType?(type: string): void;
   /** Opens Health, where an unused skill or agent is listed as a problem (D1043). */
@@ -429,6 +432,7 @@ export function Artifacts({
       titleOf={titleOf}
       typeCount={typeCount}
       onOpenConcept={onOpenConcept}
+      hrefOf={hrefOf}
       onFilterType={onFilterType}
       onOpenHealth={onOpenHealth}
     />
@@ -488,6 +492,7 @@ function ArtifactDetail({
   titleOf,
   typeCount,
   onOpenConcept,
+  hrefOf,
   onFilterType,
   onOpenHealth,
 }: {
@@ -499,6 +504,7 @@ function ArtifactDetail({
   titleOf(id: string): string | undefined;
   typeCount(type: string): number;
   onOpenConcept?(id: string): void;
+  hrefOf?(id: string): string;
   onFilterType?(type: string): void;
   onOpenHealth?(): void;
 }) {
@@ -664,7 +670,7 @@ function ArtifactDetail({
             <code>{current.path}</code> · {formatBytes(current.size)}
             {current.executable && " · executable"}
           </p>
-          <FileContent file={current} known={{ name: artifact.name, description: artifact.description ?? "" }} />
+          <FileContent file={current} known={{ name: artifact.name, description: artifact.description ?? "" }} hrefOf={hrefOf} onOpenConcept={onOpenConcept} />
         </div>
       )}
       {!!artifact.findings?.length && (
@@ -776,7 +782,17 @@ function BlockValue({ text }: { text: string }) {
  * description) are left out of the table rather than said twice; list values
  * become chips.
  */
-function FileContent({ file, known = {} }: { file: ArtifactFile; known?: Record<string, string> }) {
+function FileContent({
+  file,
+  known = {},
+  hrefOf,
+  onOpenConcept,
+}: {
+  file: ArtifactFile;
+  known?: Record<string, string>;
+  hrefOf?(id: string): string;
+  onOpenConcept?(id: string): void;
+}) {
   if (file.binary) return <p className="artifacts__notice">Binary file — not shown.</p>;
   if (file.truncated) return <p className="artifacts__notice">Larger than 256 KiB — not shown.</p>;
   const text = file.content ?? "";
@@ -811,7 +827,9 @@ function FileContent({ file, known = {} }: { file: ArtifactFile; known?: Record<
         </table>
       )}
       <ContentBoundary resetKey={file.path}>
-        <Markdown>{split ? split.body : text}</Markdown>
+        <Markdown hrefOf={hrefOf} onNavigate={onOpenConcept}>
+          {split ? split.body : text}
+        </Markdown>
       </ContentBoundary>
     </>
   );

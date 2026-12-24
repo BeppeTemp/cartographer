@@ -120,6 +120,7 @@ export function Work({
   filters,
   onFilters,
   onOpen,
+  hrefOf,
 }: PageFilterProps & {
   kb: string;
   /** The dashboard chosen from the selector (`?dashboard=`); null is the Work board. */
@@ -130,6 +131,8 @@ export function Work({
   /** The components that concern the KB (D1901), read once by the App. */
   components?: ComponentRow[];
   onOpen(conceptId: string): void;
+  /** The Atlas address of a page of this KB, for the wiki-links of a dashboard's note. */
+  hrefOf?(id: string): string;
 }) {
   const [data, setData] = useState<WorkResponse | null>(null);
   const [review, setReview] = useState<ReviewItem[]>([]);
@@ -278,7 +281,7 @@ export function Work({
       />
 
       {dashboard ? (
-        <DashboardPane key={`${kb}/${dashboard}`} kb={kb} name={dashboard} live={live} onOpen={onOpen} />
+        <DashboardPane key={`${kb}/${dashboard}`} kb={kb} name={dashboard} live={live} onOpen={onOpen} hrefOf={hrefOf} />
       ) : (
         <>
           <ReportCandidatesBadge kb={kb} live={live ?? 0} />
@@ -424,7 +427,19 @@ function DashboardSelect({
  * state for a dashboard with no widget, the grid otherwise. A caller without whole-KB read gets resolved data and structural
  * keys only, so nothing here needs the title, the hash or the source.
  */
-function DashboardPane({ kb, name, live, onOpen }: { kb: string; name: string; live: number; onOpen(conceptId: string): void }) {
+function DashboardPane({
+  kb,
+  name,
+  live,
+  onOpen,
+  hrefOf,
+}: {
+  kb: string;
+  name: string;
+  live: number;
+  onOpen(conceptId: string): void;
+  hrefOf?(id: string): string;
+}) {
   const [data, setData] = useState<DashboardResolved | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
@@ -451,7 +466,7 @@ function DashboardPane({ kb, name, live, onOpen }: { kb: string; name: string; l
         This dashboard has no widget yet. Ask an agent to build it: it writes the widgets with dashboard_patch.
       </Quiet>
     );
-  return <DashboardView data={data} onOpen={onOpen} />;
+  return <DashboardView data={data} onOpen={onOpen} hrefOf={hrefOf} />;
 }
 
 function LoadingTile({ label, busy = true }: { label: string; busy?: boolean }) {

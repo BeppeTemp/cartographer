@@ -1,16 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import type { CrossEdge } from "../api/types";
-import { isResolvedCross, parseCrossRef } from "../lib/crosslink";
+import { CONCEPT_HREF, CROSS_HREF, remarkSource } from "../lib/markdownsource";
 
 /**
  * Concept bodies are KB content, and a KB is written by agents and by people.
  * It is rendered as untrusted input:
  *
- *  - raw HTML is never parsed (no rehype-raw), so a <script> or an onerror
- *    attribute in a body is text, not markup;
+ *  - raw HTML is never parsed (no rehype-raw): it is shown as the text the
+ *    author wrote (`remarkSource`), so a <script> or an onerror attribute in a
+ *    body is text, not markup;
+ *  - a relative link never navigates: it opens a page of this KB, or it is
+ *    the name of a file;
  *  - rehype-sanitize runs anyway, as defence in depth against a future plugin
  *    that reintroduces HTML;
  *  - external links open with noopener noreferrer and are marked, so a click
@@ -58,10 +61,10 @@ export function Markdown({
   return (
     <div className="markdown">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, [remarkSource, { cross: cross ?? [] }]]}
         rehypePlugins={[rehypeSanitize]}
         components={{
-          a({ node: _node, href, children: text, ...props }) {
+          a({ node, href, children: text, ...props }) {
             if (href?.startsWith(CROSS_HREF)) {
               const [kb, id] = href.slice(CROSS_HREF.length).split("/").map(decodeConceptTarget);
               if (!kb || !id) return <span>{text}</span>;
@@ -85,9 +88,11 @@ export function Markdown({
               : conceptId !== undefined && href
                 ? resolveConceptHref(href, conceptId, outbound)
                 : null;
-            // An undecodable wiki-link target is plain text: the rewritten href is
-            // not a URL anyone can follow.
-            if (target === null && href?.startsWith(CONCEPT_HREF)) return <span>{text}</span>;
+            // No address, or an undecodable wiki-link target, is plain text: an
+            // empty href is the current address, and a click would reload the Atlas.
+            if (!href || (target === null && href.startsWith(CONCEPT_HREF))) return <span>{text}</span>;
+            // Without a KB to open it in, a page is not a link either.
+            if (target !== null && !onNavigate && !hrefOf) return <span>{text}</span>;
             if (target !== null) {
               return (
                 <a
@@ -105,7 +110,9 @@ export function Markdown({
               );
             }
             // A protocol-relative "//host" leaves the origin as surely as a scheme does.
-            const external = !!href && /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(href);
+            const external = /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(href);
+            // The browser would resolve a relative link against /ui/, on the first KB.
+            if (!external && !href.startsWith("#")) return <FileName href={href} label={textOf(node)}>{text}</FileName>;
             return (
               <a {...props} href={href} {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}>
                 {text}
@@ -124,10 +131,33 @@ export function Markdown({
           },
         }}
       >
-        {linkWikiLinks(children, cross ?? [])}
+        {children}
       </ReactMarkdown>
     </div>
   );
+}
+
+/** A relative link that is no page of the KB: its text and the path it names. */
+function FileName({ href, label, children }: { href: string; label: string; children: ReactNode }) {
+  let path = href;
+  try {
+    path = decodeURIComponent(href);
+  } catch {
+    // a malformed % stays as written
+  }
+  return (
+    <span className="markdown__file">
+      {/* by the children, not the label: an image is content with no text */}
+      {children && label !== path && <>{children} </>}
+      <code>{path}</code>
+    </span>
+  );
+}
+
+/** The text of an element of the rendered tree. */
+function textOf(node: unknown): string {
+  const { value, children } = (node ?? {}) as { value?: string; children?: unknown[] };
+  return value ?? (children ?? []).map(textOf).join("");
 }
 
 function ImagePlaceholder({ alt, src }: { alt?: string; src?: string }) {
@@ -197,56 +227,10 @@ function decodeConceptTarget(encoded: string): string | null {
   }
 }
 
-/** The href a [[wiki-link]] is rewritten to before rendering, and recognised
- *  by in the link renderer. A relative path with the id percent-encoded: a
- *  fragment would be rewritten to #user-content-… by rehype-sanitize, and any
- *  ':' makes it read as a URL scheme, which sanitisation drops -- either way
- *  the link lost its href and was no longer a link. It is never followed as a
- *  URL: the renderer turns it into in-atlas navigation. */
-const CONCEPT_HREF = "concept-link/";
-/** The href of a resolved cross-KB link: `cross-link/<kb>/<id>`, both percent-encoded. */
-const CROSS_HREF = "cross-link/";
-
-/**
- * linkWikiLinks turns the KB's [[id]], [[id#section]] and [[id|label]] links
- * into Markdown links the renderer can make clickable. Code is left alone --
- * fenced blocks and inline spans show a wiki-link as the text it is -- and the
- * label defaults to the id, which is what the KB author wrote.
- */
-export function linkWikiLinks(body: string, cross: readonly CrossEdge[] = []): string {
-  return body.replace(CODE_OR_WIKILINK, (m, _fence, _fenceChar, _ticks, id: string | undefined, _section, label: string | undefined) => {
-    if (id === undefined) return m;
-    const text = (label ?? id).trim().replace(/[[\]]/g, "");
-    // A `kb:` target is never an in-KB concept. It is a link only when the
-    // server said `resolved` for it; for any other state, or none, it is the
-    // text the author wrote, with no href and nothing from the other KB.
-    if (id.trim().startsWith("kb:")) {
-      const ref = parseCrossRef(id);
-      if (!ref || !isResolvedCross(cross, ref.kb, ref.id)) return text;
-      return `[${text}](${CROSS_HREF}${encodeURIComponent(ref.kb)}/${encodeURIComponent(ref.id)})`;
-    }
-    return `[${text}](${CONCEPT_HREF}${encodeURIComponent(id.trim())})`;
-  });
-}
-
-/** A fenced block (``` or ~~~, closed by the same fence or the end), an inline
- *  span (a backtick run closed by a run of the same length), or a wiki-link:
- *  the first two are matched only to be left alone, as the server's graph sees
- *  no link inside code (D150). */
-const CODE_OR_WIKILINK = new RegExp(
-  // The closing fence repeats the opener's character at least as long (CommonMark): \\2 is the
-    // character, \\1 the whole opener, and `\\2*` lets the closer run longer.
-  "^ {0,3}((`|~)\\2{2,})[^\\n]*\\n(?:[\\s\\S]*?\\n {0,3}\\1\\2*[ \\t]*(?=\\n|$)|[\\s\\S]*)" +
-    // An inline span never crosses a blank line: a paragraph break ends it unclosed.
-    "|(`+)(?!`)(?:(?!\\n[ \\t]*\\n)[\\s\\S])*?(?<!`)\\3(?!`)" +
-    "|\\[\\[([^\\]|#\\n]+)(#[^\\]|\\n]*)?(?:\\|([^\\]\\n]+))?\\]\\]",
-  "gm",
-);
-
 /**
  * The concept a relative Markdown link points at, or null when it is not one:
- * a scheme, a `//host`, a `#fragment` or anything that does not end in `.md`
- * stays a plain link. `/x.md` is root-relative; the others resolve against
+ * a scheme, a `//host`, a `#fragment`, or a path without `.md` that the server
+ * did not resolve (`outbound`, the rule the graph uses for such a path). `/x.md` is root-relative; the others resolve against
  * the directory of the file holding the link. An expanded concept `m/c` lives
  * in `m/c/index.md`, so its links have two possible bases; the one the server
  * resolved (`outbound`) wins, else the id's directory.
@@ -259,7 +243,8 @@ export function resolveConceptHref(href: string, id: string, outbound: readonly 
   } catch {
     // a malformed % stays as written
   }
-  if (!path.endsWith(".md")) return null;
+  if (!path) return null;
+  const page = path.endsWith(".md");
   const join = (base: string[]) => {
     const parts = path.startsWith("/") ? [] : base;
     const out = [...parts];
@@ -268,12 +253,13 @@ export function resolveConceptHref(href: string, id: string, outbound: readonly 
       if (seg === "..") out.pop();
       else out.push(seg);
     }
-    const last = out.at(-1)!;
-    out[out.length - 1] = last.slice(0, -3);
-    if (out.at(-1) === "index" && out.length > 1) out.pop();
+    if (page) {
+      out[out.length - 1] = out.at(-1)!.slice(0, -3);
+      if (out.at(-1) === "index" && out.length > 1) out.pop();
+    }
     return out.join("/");
   };
   const dir = id.split("/").slice(0, -1);
   const candidates = [join(dir), join(id.split("/"))];
-  return candidates.find((c) => outbound.includes(c)) ?? candidates[0]!;
+  return candidates.find((c) => outbound.includes(c)) ?? (page ? candidates[0]! : null);
 }

@@ -1,7 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { assetPathOf, linkWikiLinks, Markdown, resolveConceptHref } from "../components/Markdown";
+import { assetPathOf, Markdown, resolveConceptHref } from "../components/Markdown";
+import { linkWikiLinks } from "../lib/markdownsource";
 
 describe("resolveConceptHref", () => {
   it.each([
@@ -46,22 +47,33 @@ describe("links in a concept body", () => {
     expect(screen.getByText(/^e/).getAttribute("href")).toBe("https://example.com");
   });
 
-  it("leaves a wiki-link literal inside a ~~~ fence and a double-backtick span", () => {
-    expect(linkWikiLinks("~~~\n[[a/b]]\n~~~\nx")).toBe("~~~\n[[a/b]]\n~~~\nx");
-    expect(linkWikiLinks("see ``[[a/b]] ` x`` and [[c/d]]")).toBe(
-      "see ``[[a/b]] ` x`` and [c/d](concept-link/c%2Fd)",
-    );
+  // AC-atlas-shows-source-2
+  it.each([
+    ["a ~~~ fence", "~~~\n[[a/b]]\n~~~"],
+    ["a double-backtick span", "see ``[[a/b]] ` x``"],
+    ["a fence longer than the one inside it", "````\n```\n[[a/b]]\n```\n[[a/b]]\n````"],
+    ["a ~~~ fence that holds backticks", "~~~\n```\n[[a/b]]\n~~~"],
+    ["an indented block", "text\n\n    [[a/b]]"],
+    ["a fence in a nested list with a blank line", "- one\n  - two\n\n    ```\n    x\n\n    [[a/b]]\n    ```"],
+    ["a fence in a quote", "> ```\n> [[a/b]]\n> ```"],
+    ["a span that opens a link it does not close", "`[[` then"],
+  ])("leaves a wiki-link literal in %s", (_name, code) => {
+    const { container } = render(<Markdown onNavigate={() => {}}>{`${code}\n\n[[c]]`}</Markdown>);
+    expect([...container.querySelectorAll("a")].map((a) => a.textContent)).toEqual(["c"]);
+    expect(container.querySelector("code")!.textContent).toContain("[[");
   });
 
-  it("a fence closes on the opener's character and length, not on any run", () => {
-    expect(linkWikiLinks("````\n```\n[[a]]\n```\n[[b]]\n````\n[[c]]")).toBe(
-      "````\n```\n[[a]]\n```\n[[b]]\n````\n[c](concept-link/c)",
-    );
-    expect(linkWikiLinks("~~~\n```\n[[a]]\n~~~\n[[b]]")).toBe("~~~\n```\n[[a]]\n~~~\n[b](concept-link/b)");
+  // AC-atlas-shows-source-2
+  it("leaves a shell test as written, and links a labelled wiki-link in a table", () => {
+    const body = "    if [[ -f /etc/hosts ]]; then\n\n| a |\n|---|\n| [[ops/dns|the DNS]] |";
+    const { container } = render(<Markdown onNavigate={() => {}}>{body}</Markdown>);
+    expect(container.querySelector("pre")!.textContent).toContain("if [[ -f /etc/hosts ]]; then");
+    expect(container.querySelector("td a")!.textContent).toBe("the DNS");
   });
 
   it("an inline span does not cross a paragraph break", () => {
-    expect(linkWikiLinks("a `x\n\n[[a/b]] and `y`")).toBe("a `x\n\n[a/b](concept-link/a%2Fb) and `y`");
+    const { container } = render(<Markdown onNavigate={() => {}}>{"a `x\n\n[[a/b]] and `y`"}</Markdown>);
+    expect(container.querySelector("a")!.textContent).toBe("a/b");
   });
 
   it("no node attribute reaches the DOM", () => {
@@ -99,7 +111,11 @@ describe("linkWikiLinks cross", () => {
   it("a link with no list, a server qualifier or in code is never a link", () => {
     expect(linkWikiLinks("[[kb:kb-b/infra/dns]]")).toBe("kb:kb-b/infra/dns");
     expect(linkWikiLinks("[[kb:kb-b@srv/infra/dns]]", cross)).toBe("kb:kb-b@srv/infra/dns");
-    expect(linkWikiLinks("`[[kb:kb-b/infra/dns]]`", cross)).toBe("`[[kb:kb-b/infra/dns]]`");
+    const { container } = render(
+      <Markdown cross={cross} onOpenCross={() => {}}>{"`[[kb:kb-b/infra/dns]]`"}</Markdown>,
+    );
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.querySelector("code")!.textContent).toBe("[[kb:kb-b/infra/dns]]");
   });
   it("an in-KB link keeps its form", () => {
     expect(linkWikiLinks("[[a/b]]", cross)).toBe("[a/b](concept-link/a%2Fb)");
@@ -163,5 +179,98 @@ describe("images in a concept body", () => {
     await Promise.resolve();
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getAllByRole("img")).toHaveLength(3);
+  });
+});
+
+describe("the text of a page is its source", () => {
+  // AC-atlas-shows-source-1
+  it("shows a word in angle brackets", () => {
+    const { container } = render(<Markdown>{"Run rename <old> <new> now"}</Markdown>);
+    expect(container.textContent).toBe("Run rename <old> <new> now");
+    expect(container.querySelector("old, new")).toBeNull();
+  });
+
+  // AC-atlas-shows-source-1
+  it("shows a block of HTML line under line, and renders the Markdown after it", () => {
+    const body = "<details>\n<summary>Rollback</summary>\nstop it\n</details>\n\n## After";
+    const { container } = render(<Markdown>{body}</Markdown>);
+    expect(container.querySelector("details, summary")).toBeNull();
+    const shown = container.querySelector("p")!;
+    expect(shown.textContent).toBe("<details>\n<summary>Rollback</summary>\nstop it\n</details>");
+    expect(shown.querySelectorAll("br")).toHaveLength(3);
+    expect(screen.getByRole("heading", { name: "After" })).toBeInTheDocument();
+  });
+
+  // AC-atlas-shows-source-1
+  it.each(["<br>", "<br/>", "<br />"])("%s in a table cell is a line break", (br) => {
+    const { container } = render(<Markdown>{`| a |\n|---|\n| first${br}second |`}</Markdown>);
+    expect(container.querySelector("td br")).not.toBeNull();
+    expect(container.querySelector("td")!.textContent!.replace("\n", "")).toBe("firstsecond");
+  });
+
+  // AC-atlas-shows-source-1
+  it("leaves a closed comment out and shows one that never closes", () => {
+    const { container } = render(<Markdown>{"a <!-- hidden --> b\n\n<!-- gone -->\n\n<!-- open\n\nrest"}</Markdown>);
+    expect(container.textContent).not.toContain("hidden");
+    expect(container.textContent).not.toContain("gone");
+    expect(container.textContent).toContain("<!-- open");
+    expect(container.textContent).toContain("rest");
+  });
+
+  // AC-atlas-shows-source-1
+  it("shows HTML in a quote and a list item, and leaves HTML in code untouched", () => {
+    const { container } = render(<Markdown>{"> <b>\n\n- <i>\n\n`<br>`\n\n```\n<!-- kept -->\n```"}</Markdown>);
+    expect(container.querySelector("blockquote")!.textContent).toContain("<b>");
+    expect(container.querySelector("li")!.textContent).toContain("<i>");
+    expect(container.querySelector("p code")!.textContent).toBe("<br>");
+    expect(container.querySelector("pre")!.textContent).toContain("<!-- kept -->");
+  });
+});
+
+// AC-atlas-shows-source-3
+describe("a relative link stays in the page", () => {
+  const show = (body: string, outbound: string[] = [], onNavigate = vi.fn()) =>
+    render(
+      <Markdown conceptId="area/a" outbound={outbound} onNavigate={onNavigate}>
+        {body}
+      </Markdown>,
+    );
+
+  it.each(["scripts/run.sh", "../ops/", "/abs/data.csv", "?kb=kb-b", "page"])("%s is the name of a file", (path) => {
+    const { container } = show(`[the label](${path})`);
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.querySelector(".markdown__file")!.textContent).toBe(`the label ${path}`);
+    expect(container.querySelector(".markdown__file code")!.textContent).toBe(path);
+  });
+
+  it("a path without .md the server resolved opens that page", async () => {
+    const onNavigate = vi.fn();
+    show("[dns](../ops/dns)", ["ops/dns"], onNavigate);
+    await userEvent.click(screen.getByRole("link", { name: "dns" }));
+    expect(onNavigate).toHaveBeenCalledWith("ops/dns");
+  });
+
+  it("shows a decoded name that is its own label once", () => {
+    const { container } = show("[my file.sh](my%20file.sh)");
+    expect(container.querySelector(".markdown__file")!.textContent).toBe("my file.sh");
+  });
+
+  it("keeps an image inside a link to a file", () => {
+    const { container } = show("[![the diagram](diagram.svg)](diagram.svg)");
+    expect(container.querySelector("a")).toBeNull();
+    expect(screen.getByRole("img", { name: "the diagram" })).toBeTruthy();
+    expect(container.querySelector(".markdown__file > code")!.textContent).toBe("diagram.svg");
+  });
+
+  it.each(["[x](javascript:alert(1))", "[y]()"])("%s is text", (body) => {
+    const { container } = show(body);
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.textContent).toBe(body[1]);
+  });
+
+  it("a wiki-link with no KB to open it in is text", () => {
+    const { container } = render(<Markdown>{"[[ops/dns]]"}</Markdown>);
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.textContent).toBe("ops/dns");
   });
 });
