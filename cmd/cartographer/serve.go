@@ -189,6 +189,7 @@ func cmdServe(args []string) int {
 	}
 	logServerHooks(serverHooks)
 	serverIdentityHook = identityHookFrom(serverHooks)
+	serverGrantsHook = grantsHookFrom(serverHooks)
 
 	configPath := envFallback(*configFlag, "CARTOGRAPHER_CONFIG")
 	runServe(cfg, &authReload{
@@ -1379,6 +1380,7 @@ func proxyConfigFrom(spec *config.ProxyIdentitySpec, roles []config.RoleSpec) *a
 		GroupsSeparator: spec.GroupsSeparator,
 		GroupPolicies:   make(map[string]auth.Policy, len(spec.GroupRoles)),
 		Hook:            serverIdentityHook,
+		Grants:          serverGrantsHook,
 		RequireUser:     spec.RequiresUser(),
 	}
 	for g, names := range spec.GroupRoles {

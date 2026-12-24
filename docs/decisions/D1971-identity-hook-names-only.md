@@ -1,5 +1,6 @@
 ---
 topic: control-plane
+amended_by: D-new-grants-hook
 ---
 
 # D1971 — An identity hook supplies names, never permissions
