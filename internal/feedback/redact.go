@@ -67,9 +67,9 @@ var (
 	queryRE = regexp.MustCompile(`(?i)\b([A-Za-z0-9_]*(?:token|key|secret|password|sig|signature|auth|code))=([^&\s#"')>\[\]]+)`)
 	urlRE   = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*)://((?:\[[0-9A-Za-z:.%]*\]|[^\s/?#"'<>()\[\]])*)[^\s"'<>()\[\]]*`)
 	ipv4RE  = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
-	// A candidate: a compressed form (with "::", an optional zone) or eight groups.
+	// A candidate: a compressed form (with "::", an optional zone) or eight or more groups.
 	// Validated by netip, and bounded by the names around it (see ipv6).
-	ipv6RE = regexp.MustCompile(`[0-9A-Fa-f:.]*::[0-9A-Fa-f:.]*(?:%[0-9A-Za-z_.-]+)?|[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){7}`)
+	ipv6RE = regexp.MustCompile(`[0-9A-Fa-f:.]*::[0-9A-Fa-f:.]*(?:%[0-9A-Za-z_.-]+)?|[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){7,}`)
 	// The only compressed form that reads as code and stays: a letter, "::", a
 	// hex group ("a::b", "a::1"). Every other compressed address is replaced.
 	ipv6CodeRE = regexp.MustCompile(`^[A-Fa-f]::[0-9A-Fa-f]{1,4}$`)
@@ -315,10 +315,13 @@ func (r *redactor) ipv6(s string) string {
 			lo++
 		}
 		// A label before the address is not part of it: in "ipv6:fd00::5" the
-		// candidate is "6:fd00::5", so the group before a single colon goes.
+		// candidate is "6:fd00::5", so the group before a single colon goes, but
+		// only when what is left is an address ("ip_1:2:3:4:5:6:7:8" keeps its 1).
 		if at+lo > 0 && isNameByte(s[at+lo-1]) {
 			if i := strings.IndexByte(m[lo:hi], ':'); i > 0 && !strings.HasPrefix(m[lo+i:hi], "::") {
-				lo += i + 1
+				if _, err := netip.ParseAddr(m[lo+i+1 : hi]); err == nil {
+					lo += i + 1
+				}
 			}
 		}
 		core := m[lo:hi]
