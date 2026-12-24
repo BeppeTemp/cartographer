@@ -61,6 +61,30 @@ func TestRecheck_FollowsTheCurrentGeneration(t *testing.T) {
 	}
 }
 
+// A grant the source takes back is gone at the next recheck.
+func TestRecheck_RunsTheGrantsAgain(t *testing.T) {
+	t.Parallel()
+	granted := []Permission{grant(t, "kb-a", "rw")}
+	ts := grantStore(t, "", func(*http.Request, Principal, Identity) ([]Permission, error) { return granted, nil })
+	var re Recheck
+	h := ts.Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { re = RecheckFromContext(r.Context()) }))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "192.0.2.7:1"
+	req.Header.Set("Authorization", "Bearer proxy-tok")
+	req.Header.Set("X-User", "alice")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if re == nil {
+		t.Fatal("no Recheck")
+	}
+	if p, ok := re(); !ok || !p.Policy.AllowsWholeKB("kb-a", true) {
+		t.Fatalf("recheck = %+v, %v", p, ok)
+	}
+	granted = nil
+	if _, ok := re(); ok {
+		t.Fatal("a person with no grant left still passes the recheck")
+	}
+}
+
 func TestRecheck_ExpiryEndsIt(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
