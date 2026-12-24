@@ -80,21 +80,35 @@ func TestRedactClasses(t *testing.T) {
 }
 
 // A bare IPv6 address is replaced as an IPv4 one is; loopback, the documentation
-// range and the times, MACs and "a::b" of code stay.
+// range, the times, MACs and the "a::b" shape of code stay.
 func TestRedactBareIPv6(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ name, in, want string }{
 		{"dial error", "dial tcp [fd00::5]:8080: connect: connection refused", "dial tcp [example.com]:8080: connect: connection refused"},
 		{"lookup", "lookup kb.example.com on fd00::53: no such host", "lookup example.org on example.com: no such host"},
 		{"zone", "peer fe80::1%eth0 seen", "peer example.com seen"},
+		{"zone with a dot", "peer fe80::1%en0.1 seen", "peer example.com seen"},
+		{"label ipv6:", "ipv6:fd00::5", "ipv6:example.com"},
+		{"label inet6:", "inet6:fd00::5", "inet6:example.com"},
+		{"label ip_", "ip_fd00::5", "example.org"},
+		{"label addr:", "addr:fd00::5", "addr:example.com"},
+		{"all eight groups", "peer fd00:1:2:3:4:5:6:7 seen", "peer example.com seen"},
+		{"two groups", "peer cafe::babe seen", "peer example.com seen"},
+		{"leading ::", "peer ::dead:beef seen", "peer example.com seen"},
+		{"digit groups", "peer 1::1 seen", "peer example.com seen"},
 		{"kept", "loopback ::1 and 2001:db8::7 stay", "loopback ::1 and 2001:db8::7 stay"},
 		{"not addresses", "at 12:34:56 mac 00:1a:2b:3c:4d:5e, a::b and std::string", "at 12:34:56 mac 00:1a:2b:3c:4d:5e, a::b and std::string"},
-		{"hex words", "face::bad and dead::beef in code", "face::bad and dead::beef in code"},
+		{"code word", "cafe::Foo in code", "cafe::Foo in code"},
 		{"mapped", "peer ::ffff:1.2.3.4 seen", "peer example.com seen"},
 	} {
 		got, _ := Redact(c.in, known())
 		if got != c.want {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
+		// A second pass changes nothing.
+		again, _ := Redact(got, known())
+		if again != got {
+			t.Errorf("%s: second pass changed %q to %q", c.name, got, again)
 		}
 	}
 }

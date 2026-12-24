@@ -69,8 +69,11 @@ var (
 	ipv4RE  = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
 	// A candidate: a compressed form (with "::", an optional zone) or eight groups.
 	// Validated by netip, and bounded by the names around it (see ipv6).
-	ipv6RE  = regexp.MustCompile(`[0-9A-Fa-f:.]*::[0-9A-Fa-f:.]*(?:%[0-9A-Za-z_-]+)?|[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){7}`)
-	ipv6Doc = netip.MustParsePrefix("2001:db8::/32") // RFC 3849 documentation range
+	ipv6RE = regexp.MustCompile(`[0-9A-Fa-f:.]*::[0-9A-Fa-f:.]*(?:%[0-9A-Za-z_.-]+)?|[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){7}`)
+	// The only compressed form that reads as code and stays: a letter, "::", a
+	// hex group ("a::b", "a::1"). Every other compressed address is replaced.
+	ipv6CodeRE = regexp.MustCompile(`^[A-Fa-f]::[0-9A-Fa-f]{1,4}$`)
+	ipv6Doc    = netip.MustParsePrefix("2001:db8::/32") // RFC 3849 documentation range
 	// The placeholder hosts; a host that is one is kept, so a second pass is a no-op.
 	placeholderIDRE   = regexp.MustCompile(`^area/page-\d+$`)
 	placeholderHostRE = regexp.MustCompile(`^example(?:-\d+)?\.(?:com|org|net)$`)
@@ -301,8 +304,7 @@ func (r *redactor) bareHosts(s string) string {
 
 // ipv6 replaces a bare IPv6 address, with or without brackets, port or zone, as
 // an IPv4 one is. Loopback, the unspecified address and the documentation range
-// stay; so does a compressed form that reads as a word of code: no digit at all
-// ("a::b", "face::bad") or whose groups are all one digit ("a::1").
+// stay; so does the one compressed shape that reads as code, "a::b" or "a::1".
 func (r *redactor) ipv6(s string) string {
 	return replaceAt(ipv6RE, s, func(at int, m string) string {
 		lo, hi := 0, len(m)
@@ -312,17 +314,24 @@ func (r *redactor) ipv6(s string) string {
 		for lo < hi && (m[lo] == '.' || m[lo] == ':') && !strings.HasPrefix(m[lo:hi], "::") {
 			lo++
 		}
+		// A label before the address is not part of it: in "ipv6:fd00::5" the
+		// candidate is "6:fd00::5", so the group before a single colon goes.
+		if at+lo > 0 && isNameByte(s[at+lo-1]) {
+			if i := strings.IndexByte(m[lo:hi], ':'); i > 0 && !strings.HasPrefix(m[lo+i:hi], "::") {
+				lo += i + 1
+			}
+		}
 		core := m[lo:hi]
-		start, end := at+lo, at+hi
-		// A name continues the candidate on either side: "std::string", "cafe::Foo".
-		if start > 0 && (isAlnum(s[start-1]) || s[start-1] == '_') || end < len(s) && (isAlnum(s[end]) || s[end] == '_') {
+		end := at + hi
+		// A name continues the candidate on the right: "cafe::Foo", "std::string".
+		if end < len(s) && isNameByte(s[end]) {
 			return m
 		}
 		addr, err := netip.ParseAddr(core)
 		if err != nil || !addr.Is6() {
 			return m
 		}
-		if strings.Contains(core, "::") && (!strings.ContainsAny(core, "0123456789") || oneDigitGroups(core)) {
+		if ipv6CodeRE.MatchString(core) {
 			return m
 		}
 		plain := addr.WithZone("")
@@ -334,16 +343,10 @@ func (r *redactor) ipv6(s string) string {
 	})
 }
 
-// oneDigitGroups reports whether every group of the address (zone aside) is a
-// single character long.
-func oneDigitGroups(addr string) bool {
-	addr, _, _ = strings.Cut(addr, "%")
-	for _, g := range strings.Split(addr, ":") {
-		if len(g) > 1 {
-			return false
-		}
-	}
-	return true
+// isNameByte reports whether c can be part of a name, so an address after it
+// is a label's tail ("ip_fd00::5") rather than the start of an address.
+func isNameByte(c byte) bool {
+	return isAlnum(c) || c == '_'
 }
 
 // paths turns each workspace into $HOME/project[-N], then the home into $HOME.
