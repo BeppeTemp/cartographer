@@ -2,7 +2,8 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
-import { linkWikiLinks } from "../components/Markdown";
+import { Markdown } from "../components/Markdown";
+import { linkWikiLinks } from "../lib/markdownsource";
 import { stubApi } from "./fixtures";
 import { hasWebGL } from "../lib/webgl";
 import { sceneStub } from "./sceneStub";
@@ -88,9 +89,10 @@ describe("wiki-links in a concept body", () => {
 
   it("leave code alone", () => {
     const body = "Use `[[not/a-link]]` or\n```\n[[also/not]]\n```\nbut [[yes/this]]";
-    expect(linkWikiLinks(body)).toBe(
-      "Use `[[not/a-link]]` or\n```\n[[also/not]]\n```\nbut [yes/this](concept-link/yes%2Fthis)",
-    );
+    const { container } = render(<Markdown onNavigate={() => {}}>{body}</Markdown>);
+    expect([...container.querySelectorAll("a")].map((a) => a.textContent)).toEqual(["yes/this"]);
+    expect(container.querySelector("p code")!.textContent).toBe("[[not/a-link]]");
+    expect(container.querySelector("pre")!.textContent).toBe("[[also/not]]\n");
   });
 
   it("navigate inside the atlas when followed", async () => {
