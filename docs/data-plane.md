@@ -589,7 +589,8 @@ validate a nested per-type grammar.
   it and creates one `IngestUnit` per changed group with four optional fields:
   `observed_group` (the key), `observed_revision` (16 hex, for a removal the group's
   last revision), `observed_change` (`added` \| `modified` \| `removed`) and
-  `observed_at` (RFC 3339); its body holds the brief, `## Change` (a line diff), `## Observed`
+  `observed_at` (RFC 3339; a feed's units carry all but `observed_change` too, and there
+  `observed_revision` is the recipe's revision); its body holds the brief, `## Change` (a line diff), `## Observed`
   (the snapshot) and for a removal `## Last observed`. A newer unit marks the group's
   still-`open` ones `skipped` with `superseded_by`. A vanished group is information: its
   owner page is marked "observed absent since <date>" and a gap is recorded, never a delete.
@@ -606,10 +607,11 @@ validate a nested per-type grammar.
   (one-line strings), `executor` (`any` \| `large` \| `human`) and `status`
   (`draft` \| `open` \| `in-progress` \| `done` \| `skipped` \| `blocked`), and optional
   `plan`, `claimed_by`, `claimed_at` (RFC3339), `review_after` (`YYYY-MM-DD`, the
-  lease), `waiting_on`, `timestamp`, `content_asset` (the name of an asset of the
+  lease), `waiting_on`, `timestamp`, `observed_group`, `observed_revision` and `observed_at`
+  (written on the units of a feed and of a system; on a feed `observed_group` is the entry's key and
+  `observed_revision` the recipe's revision), `content_asset` (the name of an asset of the
   unit holding the Source's text, which the Surveyor's poll stages for an entry a
-  recipe returned inline, #1262) and, for a system Source, `observed_group`,
-  `observed_revision`, `observed_change`, `observed_at`; the bundled ingest-plan reviewer also writes `review_verdict` (`pass` \| `fail`), `reviewed_by` and `reviewed_at` (RFC3339), which no lint check rejects; its body is the self-contained brief and, for a unit the Surveyor's poll writes, carries a `Plan: [[<plan id>]]` link (`plan` in the frontmatter is not a graph edge, so without the link the write gate refuses the unit as an `orphan` once its map has other pages; and its creating write asks for `index_entry`, or a map with a curated index refuses it as `index_incomplete`; a refused unit's log line names the gate's checks, `unit_refused (write_gate: orphan)`). Both
+  recipe returned inline, #1262) and, for a system Source, `observed_change`; the bundled ingest-plan reviewer also writes `review_verdict` (`pass` \| `fail`), `reviewed_by` and `reviewed_at` (RFC3339), which no lint check rejects; its body is the self-contained brief and, for a unit the Surveyor's poll writes, carries a `Plan: [[<plan id>]]` link (`plan` in the frontmatter is not a graph edge, so without the link the write gate refuses the unit as an `orphan` once its map has other pages; and its creating write asks for `index_entry`, or a map with a curated index refuses it as `index_incomplete`; a refused unit's log line names the gate's checks, `unit_refused (write_gate: orphan)`). Both
   are keyed types (D853), so lint never calls them unknown. `ingest_setup` writes
   `templates/ingest-plan.md` and `templates/ingest-unit.md` when absent and
   declares nothing on any map. **Claim protocol**, which uses no tool of its own:

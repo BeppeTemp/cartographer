@@ -1,5 +1,6 @@
 ---
 topic: control-plane
+amended_by: D-new-feed-units-follow-the-system-rules
 ---
 
 # D2182 — An ingest unit whose third consecutive run wrote nothing is blocked

@@ -1,5 +1,6 @@
 ---
 topic: architecture
+amended_by: D-new-feed-units-follow-the-system-rules
 ---
 
 # D1262 — Feed sources: connectors with an allowlist, the cursor in the Source

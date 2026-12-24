@@ -197,7 +197,10 @@ type ingestTools struct {
 	// inline: the unit carries its content (WP7); source_fetch is not offered.
 	inline bool
 
-	mu   sync.Mutex
+	mu sync.Mutex
+	// read: the unit's Source was read (or the prompt carries it). Until then
+	// the write tools are refused, so no page exists with no source behind it.
+	read bool
 	ids  []string
 	seen map[string]bool
 }
@@ -231,21 +234,44 @@ func (t *ingestTools) CallTool(name string, args any) (client.ToolOutput, error)
 		if t.inline {
 			return client.ToolOutput{IsError: true, Text: "refused: this unit carries its content; source_fetch is not available"}, nil
 		}
-		return t.fetch.fetch(t.ctx), nil
+		out := t.fetch.fetch(t.ctx)
+		t.markRead(out)
+		return out, nil
 	}
 	// Routing by the separator is safe because no KB tool name contains it
 	// (pinned in internal/mcpserver), so a connector cannot shadow a KB tool.
 	if strings.Contains(name, connector.Separator) {
-		return t.callConnector(name, args), nil
+		out := t.callConnector(name, args)
+		t.markRead(out)
+		return out, nil
 	}
 	if why := t.refuse(name, args); why != "" {
 		return client.ToolOutput{IsError: true, Text: "refused: " + why}, nil
+	}
+	if writesIDs[name] && !t.sourceRead() {
+		return client.ToolOutput{IsError: true, Text: "refused: this unit's Source has not been read yet, so nothing may be written from it. Read it first; if it cannot be read, write nothing and say why"}, nil
 	}
 	out, err := t.inner.CallTool(name, args)
 	if err == nil && !out.IsError {
 		t.record(name, args)
 	}
 	return out, err
+}
+
+// markRead records a source or connector answer that is not an error.
+func (t *ingestTools) markRead(out client.ToolOutput) {
+	if out.IsError {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.read = true
+}
+
+func (t *ingestTools) sourceRead() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.read
 }
 
 // connectorNames are the qualified names offered for this unit.
