@@ -48,11 +48,12 @@ func TestRequiresObservationItemsNameTheArtifact(t *testing.T) {
 // malformed entries (requires_invalid's), code fences and inline code, and a
 // longer name that merely contains the agent's.
 // AC-secrets-run-22: env: and os: entries are no observation.
+// AC-requires-bin-6: nor is a bin: entry.
 func TestRequiresObservationsStayQuiet(t *testing.T) {
 	t.Parallel()
 	k := tempKB(t)
 	writeFile(t, k.Root, "agents/audit.md", "---\nname: audit\ndescription: A\n---\nx\n")
-	writeFile(t, k.Root, "skills/a/SKILL.md", "---\nname: a\ndescription: A\nrequires: [skill:cartographer-ops, skill:b, agent:audit, \"mcp:x\", hook.PreToolUse, env:SOME_TOKEN, os:linux]\n---\n# A\nSee audit-log and `audit` and:\n```\naudit now\n```\n")
+	writeFile(t, k.Root, "skills/a/SKILL.md", "---\nname: a\ndescription: A\nrequires: [skill:cartographer-ops, skill:b, agent:audit, \"mcp:x\", hook.PreToolUse, env:SOME_TOKEN, os:linux, bin:audit]\n---\n# A\nSee audit-log and `audit` and:\n```\naudit now\n```\n")
 	writeFile(t, k.Root, "skills/b/SKILL.md", skillMD("b", "B", "# B\n"))
 	if got := requiresItems(t, review(t, k)); len(got) != 0 {
 		t.Fatalf("unexpected items: %+v", got)

@@ -254,7 +254,7 @@ the built-ins, its PROVIDER cell labelled `<id> (plugin <name>, base <base>)`. I
 is looked up under the base's name) and one whose plugin is not active is never reported installed.
 A connected provider of a plugin that is out of range, not fetched or modified is not registered: `status` lists it as `[<provider>] skipped: <reason>` (JSON: `state: "skipped"` and `skipped`, additive) rather than leaving it out ([plugins.md](plugins.md)).
 
-An artifact the client leaves out for a requirement it does not meet (an unset `env:NAME`, another `os:`) is shown by `status` as the same `[<provider>] skipped: <artifact> requires ...` line `sync` prints; it is not drift and the exit code does not change, and the JSON snapshot does not carry it ([sync.md](sync.md) `requires`).
+An artifact the client leaves out for a requirement it does not meet (an unset `env:NAME`, another `os:`, a program not on `PATH` (`bin:NAME`)) is shown by `status` as the same `[<provider>] skipped: <artifact> requires ...` line `sync` prints; it is not drift and the exit code does not change, and the JSON snapshot does not carry it ([sync.md](sync.md) `requires`).
 
 A cell the resolver left out (a symlink not listed under `providers.<provider>.allow_symlinks`, a path outside its root) is not silent: `sync` and `connect` print `[<provider>] warning: cell left out: <reason>` once per run, `status` prints it under the provider's row, and `doctor` reports a `plugin-provider` warning ([plugins.md §Resolving](plugins.md#resolving)).
 

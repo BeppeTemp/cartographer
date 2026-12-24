@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -17,9 +18,10 @@ import (
 // on a client (D1656): `<kind>:<name>` for another artifact (skill, agent or
 // hook), or a capability id of the capability table. Carriers: the `requires`
 // frontmatter key of SKILL.md and of agents/<name>.md (a list), the `requires`
-// array of hook.json. Two more forms describe the client's machine, not another
-// artifact: `env:NAME` (the variable is set and non-empty where sync runs) and
-// `os:<darwin|linux|windows>` (at most one per list: entries are ANDed). A hook has no frontmatter and ParseHookSpec is lenient,
+// array of hook.json. Three more forms describe the client's machine, not another
+// artifact: `env:NAME` (the variable is set and non-empty where sync runs),
+// `os:<darwin|linux|windows>` (at most one per list: entries are ANDed) and
+// `bin:<name>` (the program is on PATH; nothing is run). A hook has no frontmatter and ParseHookSpec is lenient,
 // so a typo there is ignored on the client: ValidateRequires, run by the write
 // gate and by lint, is the only guard.
 
@@ -37,15 +39,25 @@ const RequiresKey = "requires"
 const (
 	requiresEnvPrefix = "env:"
 	requiresOSPrefix  = "os:"
+	requiresBinPrefix = "bin:"
 )
+
+// binNamePattern is what `bin:` takes: a bare program name, no path and no
+// drive. Not envNamePattern, which would refuse python3.12, g++ and 7z.
+var binNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+
+// ValidBinName reports whether name may follow `bin:`.
+func ValidBinName(name string) bool {
+	return binNamePattern.MatchString(name) && !strings.Contains(name, "..")
+}
 
 // RequiredOSes are the values `os:` takes, the names of runtime.GOOS.
 var RequiredOSes = []string{"darwin", "linux", "windows"}
 
-// IsMachineRequirement reports whether a requires entry is an `env:` or `os:`
-// one, evaluated against the client's Machine.
+// IsMachineRequirement reports whether a requires entry is an `env:`, `os:` or
+// `bin:` one, evaluated against the client's Machine.
 func IsMachineRequirement(e string) bool {
-	return strings.HasPrefix(e, requiresEnvPrefix) || strings.HasPrefix(e, requiresOSPrefix)
+	return strings.HasPrefix(e, requiresEnvPrefix) || strings.HasPrefix(e, requiresOSPrefix) || strings.HasPrefix(e, requiresBinPrefix)
 }
 
 // requirableKinds are the artifact kinds a `requires` entry may name.
@@ -53,7 +65,7 @@ var requirableKinds = map[string]bool{"skill": true, "agent": true, "hook": true
 
 // ValidateRequires checks one `requires` list of the artifact kind/name (name
 // "" skips the self-reference check). It rejects, naming the entry: an empty
-// or duplicate entry, a bad `env:` name, an unknown or second `os:`, a negated (`!`) form, an unknown kind, an `mcp:` or
+// or duplicate entry, a bad `env:` or `bin:` name, an unknown or second `os:`, a negated (`!`) form, an unknown kind, an `mcp:` or
 // `instructions:` reference, an invalid artifact name, a self-reference, an
 // unknown capability id, and a list over MaxRequires. A capability id is
 // checked against the id set, never its status: the status depends on the
@@ -91,6 +103,11 @@ func ValidateRequires(kind, name string, entries []string) error {
 			}
 			osEntry = e
 			continue
+		case strings.HasPrefix(e, requiresBinPrefix):
+			if n := strings.TrimPrefix(e, requiresBinPrefix); !ValidBinName(n) {
+				return fmt.Errorf("requires entry %q: %q is not a plain program name (letters, digits and . _ + -, up to 64, no path)", e, n)
+			}
+			continue
 		}
 		k, n, isRef := strings.Cut(e, ":")
 		if !isRef {
@@ -103,7 +120,7 @@ func ValidateRequires(kind, name string, entries []string) error {
 		case k == "mcp" || k == "instructions":
 			return fmt.Errorf("requires entry %q: %s cannot be required, only skill, agent or hook", e, k)
 		case !requirableKinds[k]:
-			return fmt.Errorf("requires entry %q: unknown kind %q (skill, agent, hook, env or os)", e, k)
+			return fmt.Errorf("requires entry %q: unknown kind %q (skill, agent, hook, env, os or bin)", e, k)
 		case !ValidArtifactName(n):
 			return fmt.Errorf("requires entry %q: %q is not a valid artifact name", e, n)
 		case name != "" && k == kind && n == name:

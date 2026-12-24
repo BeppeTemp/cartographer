@@ -1,6 +1,10 @@
 package provisioning
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -78,6 +82,88 @@ func TestClientModesMachineRequirementIsUnverified(t *testing.T) {
 		m := modeOf(modes, id, configurator.ProviderClaudeCode)
 		if m.Mode != contract.ModeUnverified || m.Reason != "depends on the client's machine" {
 			t.Errorf("%s = %+v", id, m)
+		}
+	}
+}
+
+func machineWithBins(bins ...string) *contract.Machine {
+	m := machine("linux", nil)
+	m.HasBin = func(n string) bool { return slices.Contains(bins, n) }
+	return m
+}
+
+// AC-requires-bin-2: an unmet bin: skips the artifact and its dependents.
+func TestResolveBinRequirements(t *testing.T) {
+	arts := []contract.Artifact{reqSkill("needs", "bin:python3"), reqSkill("dep", "skill:needs")}
+	r := resolveWith(machineWithBins(), arts...)
+	if len(r.Manifest.Artifacts) != 0 {
+		t.Fatalf("projected %v", projectedNames(r.Manifest))
+	}
+	const note = "requires bin:python3 (it is not on this machine's PATH)"
+	if got := noteFor(r, "skill/needs"); got != note {
+		t.Errorf("note %q, want %q", got, note)
+	}
+	if got, want := noteFor(r, "skill/dep"), "requires skill/needs (skipped: "+note+")"; got != want {
+		t.Errorf("chain %q, want %q", got, want)
+	}
+	r = resolveWith(machineWithBins("python3"), arts...)
+	if got := strings.Join(projectedNames(r.Manifest), ","); got != "skill/needs,skill/dep" {
+		t.Errorf("met: projected %q", got)
+	}
+}
+
+// AC-requires-bin-3: without a Machine, or without HasBin, bin: is never met.
+func TestResolveBinWithoutHasBinIsUnverified(t *testing.T) {
+	art := reqSkill("b", "bin:sh")
+	for _, m := range []*contract.Machine{nil, machine("linux", nil)} {
+		r := resolveWith(m, art)
+		if got, want := noteFor(r, "skill/b"), "requires bin:sh ("+contract.MachineUnknownCause+")"; got != want {
+			t.Errorf("note %q, want %q", got, want)
+		}
+	}
+	modes := contract.ClientModes([]contract.Artifact{art}, contract.ProjectOptions{})
+	got := modeOf(modes, "skill/b", configurator.ProviderClaudeCode)
+	if got.Mode != contract.ModeUnverified || got.Reason != "depends on the client's machine" {
+		t.Errorf("mode = %+v", got)
+	}
+}
+
+// AC-requires-bin-4: the lookup on this process's PATH. Nothing is executed.
+func TestLocalMachineHasBin(t *testing.T) {
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+		t.Setenv("PATHEXT", ".EXE")
+	}
+	write := func(path string, mode os.FileMode) {
+		if err := os.WriteFile(path, []byte("x"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	write(filepath.Join(dir, "tool"+ext), 0o755)
+	write(filepath.Join(dir, "plain"), 0o644)
+	if err := os.Mkdir(filepath.Join(dir, "folder"+ext), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	has := LocalMachine().HasBin
+	if !has("tool") {
+		t.Error("tool on PATH not found")
+	}
+	for _, n := range []string{"plain", "folder", "absent", filepath.Join(dir, "tool"+ext)} {
+		if has(n) {
+			t.Errorf("%q found", n)
+		}
+	}
+
+	cwd := t.TempDir()
+	write(filepath.Join(cwd, "here"+ext), 0o755)
+	t.Chdir(cwd)
+	for _, path := range []string{".", string(os.PathListSeparator) + dir} {
+		t.Setenv("PATH", path)
+		if has("here") {
+			t.Errorf("PATH %q: a program of the working directory was found", path)
 		}
 	}
 }
