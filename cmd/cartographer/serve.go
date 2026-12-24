@@ -1384,6 +1384,9 @@ func proxyConfigFrom(spec *config.ProxyIdentitySpec, roles []config.RoleSpec) *a
 	for g, names := range spec.GroupRoles {
 		pc.GroupPolicies[g] = auth.Policy{Permissions: rolePermissions(byName, names)}
 	}
+	if spec.GroupGrants != nil {
+		pc.GroupGrantPrefix = spec.GroupGrants.Prefix
+	}
 	return pc
 }
 

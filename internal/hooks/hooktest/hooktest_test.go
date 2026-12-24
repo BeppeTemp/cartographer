@@ -16,7 +16,7 @@ import (
 
 var schemaDir = filepath.Join("..", "..", "..", "docs", "schemas", "hooks")
 
-var points = []string{hooks.PointWriteVeto, hooks.PointAuditSink, hooks.PointSecretResolver, hooks.PointIdentity}
+var points = []string{hooks.PointWriteVeto, hooks.PointAuditSink, hooks.PointSecretResolver, hooks.PointIdentity, hooks.PointGrants}
 
 func TestSchemasResolve(t *testing.T) {
 	t.Parallel()
@@ -109,7 +109,16 @@ func TestRecordedRequestsValidate(t *testing.T) {
 		[]hooks.SecretRef{{Name: "API", Hook: "acme/vault", Key: "prod/api"}}); err != nil {
 		t.Fatal(err)
 	}
-	for point, s := range map[string]*Server{hooks.PointAuditSink: sink, hooks.PointSecretResolver: vault} {
+	// AC-grants-hook-8
+	forge := New(t, Answer(`{"version":1,"grants":[{"kb":"kb-a","access":"rw","maps":["runbooks"]}]}`))
+	out := registry(t, hooks.Hook{Name: "acme/forge", Point: hooks.PointGrants, URL: forge.URL}).Decide(context.Background(), "acme/forge", hooks.Request{Fields: map[string]any{
+		"peer": "192.0.2.7", "token_id": "sso",
+		"principal": map[string]any{"id": "user:user", "user": "user", "groups": []string{"staff"}},
+	}})
+	if out.Err != nil {
+		t.Fatal(out.Err)
+	}
+	for point, s := range map[string]*Server{hooks.PointAuditSink: sink, hooks.PointSecretResolver: vault, hooks.PointGrants: forge} {
 		reqs, resps := s.Requests(), s.Responses()
 		if len(reqs) == 0 {
 			t.Fatalf("%s: no request recorded", point)

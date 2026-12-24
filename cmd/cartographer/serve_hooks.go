@@ -58,6 +58,18 @@ func buildServerHooks(cfg *config.Config, plugins []*core.Plugin) (*hooks.Regist
 	if n == 1 && cfg.Auth.ProxyIdentity == nil {
 		return nil, fmt.Errorf("config: hooks: an identity hook needs auth.proxy_identity (it names the user behind a trusted proxy)")
 	}
+	grants := 0
+	for _, h := range cfg.Hooks {
+		if h.Point == hooks.PointGrants {
+			grants++
+		}
+	}
+	if grants > 1 {
+		return nil, fmt.Errorf("config: hooks: %d grants hooks: at most one serves the point", grants)
+	}
+	if grants == 1 && cfg.Auth.ProxyIdentity == nil {
+		return nil, fmt.Errorf("config: hooks: a grants hook needs auth.proxy_identity (it grants to the person behind a trusted proxy)")
+	}
 	return hooks.NewRegistry(cfg.Hooks, hooks.Options{
 		CredentialsDir: dir,
 		Approved:       func(plugin, _ string) bool { return loaded[plugin] },

@@ -310,6 +310,35 @@ func TestLoadAcceptsProxyIdentityKeysAndRefusesTypos(t *testing.T) {
 	}
 }
 
+// AC-grants-hook-9, AC-grants-hook-10: the prefix is judged, and group_roles may
+// be empty only with another source of grants, at start and on a rotation.
+func TestProxyIdentityGrantSources(t *testing.T) {
+	head := "auth:\n  tokens:\n    - {token: abc, proxy: true, scopes: [\"kb:docs:rw\"]}\n  proxy_identity:\n    trusted_addresses: [192.0.2.1]\n    user_header: X-User\n"
+	hook := hookPlugins(t.TempDir()) + "hooks:\n  - {name: acme/forge, point: grants, plugin: acme, url: \"https://hooks.example.com/g\", credential: acme.token, failure_policy: fail_closed}\n"
+	for name, c := range map[string]struct{ body, want string }{
+		"convention":  {head + "    group_grants: {prefix: \"kb:\"}\n", ""},
+		"hook":        {hook + head, ""},
+		"no source":   {head, "group_roles maps no group to a role, group_grants is not set and no grants hook"},
+		"empty":       {head + "    group_grants: {prefix: \"\"}\n", "group_grants.prefix"},
+		"no prefix":   {head + "    group_grants: {}\n", "group_grants.prefix"},
+		"whitespace":  {head + "    group_grants: {prefix: \"kb \"}\n", "group_grants.prefix"},
+		"angle":       {head + "    group_grants: {prefix: \"<kb\"}\n", "group_grants.prefix"},
+		"too long":    {head + "    group_grants: {prefix: " + strings.Repeat("k", 65) + "}\n", "group_grants.prefix"},
+		"unknown key": {head + "    group_grants: {prefix: \"kb:\", sufix: x}\n", `"sufix"`},
+	} {
+		cfg, err := loadAuthYAML(t, c.body)
+		if err == nil {
+			err = ValidateAuth(cfg.Auth)
+		}
+		if c.want == "" && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: want %q, got %v", name, c.want, err)
+		}
+	}
+}
+
 // A token bound to a plugin: pinned and enabled plugin, kind client, expiring,
 // never proxy; the plugin: id prefix is reserved.
 func TestLoadPluginTokens(t *testing.T) {

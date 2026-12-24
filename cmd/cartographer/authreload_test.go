@@ -334,6 +334,67 @@ func TestAuthReloadAppliesProxyIdentity(t *testing.T) {
 	}
 }
 
+// AC-grants-hook-11: a changed group_grants.prefix applies at the next request.
+func TestAuthReloadAppliesTheGrantPrefix(t *testing.T) {
+	body := strings.Replace(reloadProxy, "group_roles: {GROUPS}", "group_grants: {prefix: \"PREFIX\"}", 1)
+	r, store, path := reloadFixture(t, strings.Replace(body, "PREFIX", "st", 1))
+	buf := reloadLog(t)
+	// proxyReq's group is "staff": it is no grant under "st".
+	if code, _ := proxyReq(store, "alice"); code != 403 {
+		t.Fatalf("before reload: %d", code)
+	}
+	os.WriteFile(path, []byte(strings.Replace(body, "PREFIX", "kb:", 1)), 0o600)
+	r.poll()
+	req := httptest.NewRequest("POST", "/mcp", nil)
+	req.RemoteAddr = "192.0.2.10:5555"
+	req.Header.Set("Authorization", "Bearer tok-sso-0123456789")
+	req.Header.Set("X-User", "alice")
+	req.Header.Set("X-Groups", "kb:kb-a:rw")
+	var got auth.Principal
+	rec := httptest.NewRecorder()
+	store.Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got = auth.PrincipalFromContext(r.Context())
+	})).ServeHTTP(rec, req)
+	if rec.Code != 200 || !got.Policy.HasKBAccess("kb-a", true) {
+		t.Fatalf("the new prefix was not applied: %d %+v\n%s", rec.Code, got, buf)
+	}
+}
+
+// AC-grants-hook-10: a rotated token file is judged with the declared grants
+// hook, so an empty group_roles does not refuse the rotation.
+func TestRotateOnlyKeepsTheGrantsHook(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sso.token")
+	if err := os.WriteFile(file, []byte("tok-sso-0123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Replace(reloadProxy, "    group_roles: {GROUPS}\n", "", 1)
+	body = strings.Replace(body, "token: tok-sso-0123456789", "token_file: '"+file+"'", 1)
+	body = "plugins_dir: '" + t.TempDir() + "'\nplugins:\n  acme:\n    digest: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n" +
+		"hooks:\n  - {name: acme/forge, point: grants, plugin: acme, url: \"https://hooks.example.com/g\", credential: acme.token, failure_policy: fail_closed}\n" + body
+	r, _, _ := reloadFixture(t, body)
+	buf := reloadLog(t)
+	if _, ok := r.rotateOnly(); !ok {
+		t.Fatalf("the rotation was refused:\n%s", buf)
+	}
+}
+
+// A grants hook added to the file is not running until a restart, so it does
+// not excuse an empty group_roles on reload.
+func TestAuthReloadIgnoresAGrantsHookThatIsNotRunning(t *testing.T) {
+	r, store, path := reloadFixture(t, strings.Replace(reloadProxy, "{GROUPS}", "{staff: [reader]}", 1))
+	buf := reloadLog(t)
+	body := "plugins_dir: '" + t.TempDir() + "'\nplugins:\n  acme:\n    digest: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n" +
+		"hooks:\n  - {name: acme/forge, point: grants, plugin: acme, url: \"https://hooks.example.com/g\", credential: acme.token, failure_policy: fail_closed}\n" +
+		strings.Replace(reloadProxy, "    group_roles: {GROUPS}\n", "", 1)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.poll()
+	if code, _ := proxyReq(store, "alice"); code != 200 {
+		t.Fatalf("the reload dropped the policy in force: %d\n%s", code, buf)
+	}
+}
+
 // Unpinning a plugin while its token stays in the file revokes that token on
 // reload and still applies the rest of the file (another token's removal);
 // the reload is not refused as a whole.

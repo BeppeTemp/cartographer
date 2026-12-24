@@ -101,8 +101,8 @@ auth:
 - The application's token is the **ceiling**: a person gets the roles their groups map to, cut down to
   what the token holds, so the token names only the KBs the application serves, with whole-KB rules
   (a proxy token whose rules select maps or types is refused at start), and is never admin.
-- The person's own permissions come from `group_roles`, and may be as narrow as a Map; a person whose
-  groups map to no role is refused `403`.
+- The person's own permissions come from `group_roles` and, when set, from the grants sources
+  (`group_grants`, a `grants` hook; [external-identity.md](external-identity.md) §Grants), and may be as narrow as a Map; a person to whom none of them gives anything is refused `403`.
 - `trusted_addresses` is the address Meridian sees as the TCP peer of the application's requests. A
   platform that gives the application a new address on each start (a pod) needs a stable egress (a
   fixed node pool, an egress gateway, a sidecar proxy) and a network policy that lets only it reach
