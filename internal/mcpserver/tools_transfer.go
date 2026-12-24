@@ -74,7 +74,7 @@ func toolConceptTransfer(src *kb.KB, deps Deps) Tool {
 		Name: "concept_transfer",
 		Description: "Moves concepts with their assets to another KB on this server, in one commit per KB. " +
 			"moves: [{source_id, target_id}], validated first; target slots must be free. A page is rewritten through the write path (its links rebased, safe repairs applied); assets are copied verbatim. " +
-			"Links to moved pages in this KB become plain text. Reports undeclared placeholders and sops warnings.",
+			"Links to moved pages in this KB become [[kb:<target>/<id>]] links. Reports undeclared placeholders and sops warnings.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["target_kb", "moves"],
@@ -251,7 +251,7 @@ func runTransfer(ctx context.Context, args json.RawMessage, src *kb.KB, srcName 
 		},
 		ApplySource: func() error {
 			var err error
-			srcOut, err = applyTransferSource(src, plan)
+			srcOut, err = applyTransferSource(src, dst, plan, newCallerView(ctx, src))
 			if err == nil {
 				err = src.AppendLog(fmt.Sprintf("concept_transfer (%d concept(s) to %s):\n%s", len(plan.items), dstName, strings.Join(plan.logLines(srcName, dstName, true), "\n")), time.Now())
 			}
@@ -974,12 +974,29 @@ type transferSourceOut struct {
 	findings       []findingOut
 }
 
+// transferCrossName is the name src writes in a cross link to a page of dst, ""
+// when such a link would resolve nowhere: no mounts, a mount with no name, or a
+// name the link syntax cannot hold.
+func transferCrossName(src, dst *kb.KB) string {
+	m := src.Mounts()
+	name := dst.MountName()
+	if m == nil || src.MountName() == "" || !kb.ValidCrossName(name) {
+		return ""
+	}
+	if got, ok := m.Lookup(name); !ok || got != dst {
+		return ""
+	}
+	return name
+}
+
 // applyTransferSource removes the moved concepts from src and turns every link
-// that pointed at them into plain text, so the label survives and the
-// hyperlink does not. A cross-KB link [[kb:<name>/<id>]] is not an internal
-// link and is left as written here: the links other KBs hold to the moved
-// pages are retargeted afterwards, by withCrossRewrite (cross_link_rewrite).
-func applyTransferSource(src *kb.KB, pl *transferPlan) (transferSourceOut, error) {
+// a concept of src had to them into a cross-KB link to dst, label and section
+// kept; in the root and map index.md files, and everywhere when src has no name
+// for dst, the link becomes plain text. A cross-KB link [[kb:<name>/<id>]] is
+// not an internal link and is left as written here: the links other KBs hold to
+// the moved pages are retargeted afterwards, by withCrossRewrite
+// (cross_link_rewrite). Only src is written.
+func applyTransferSource(src, dst *kb.KB, pl *transferPlan, view *callerView) (transferSourceOut, error) {
 	var out transferSourceOut
 	// Links from pages that stay to a moved asset cannot become plain text
 	// (UnlinkTargets resolves concepts only): report each, before the files go.
@@ -1035,12 +1052,21 @@ func applyTransferSource(src *kb.KB, pl *transferPlan) (transferSourceOut, error
 	}
 	sort.Slice(oldIDs, func(i, j int) bool { return oldIDs[i] < oldIDs[j] })
 	var touched []string
+	crossName := transferCrossName(src, dst)
+	plainText := false
 	err := src.WalkConceptsLinkingTo(oldIDs, nil, func(id okf.ConceptID, basePath, content string) error {
 		if gone[string(id)] {
 			return nil // removed below
 		}
 		fmRaw, body, _ := okf.SplitFrontmatter(content)
-		newBody, count := kb.UnlinkTargets(body, basePath, gone, src.AssetExists)
+		var newBody string
+		var count int
+		if crossName != "" {
+			newBody, count = kb.RetargetLinksToKB(body, basePath, crossName, pl.moveMap, src.AssetExists)
+		} else {
+			newBody, count = kb.UnlinkTargets(body, basePath, gone, src.AssetExists)
+			plainText = plainText || count > 0
+		}
 		if strings.Contains(fmRaw, "provenance") {
 			if parsed, perr := okf.ParseFrontmatter(fmRaw); perr == nil {
 				for _, e := range kb.ProvenanceEntries(parsed) {
@@ -1087,6 +1113,9 @@ func applyTransferSource(src *kb.KB, pl *transferPlan) (transferSourceOut, error
 	if err != nil {
 		return out, fmt.Errorf("unlink the inbound links: %w", err)
 	}
+	if plainText {
+		out.notes = append(out.notes, "this KB has no mount name for the target: links to the moved pages became plain text")
+	}
 
 	// Root and map index.md files are not concepts, so the walk never read them.
 	maps, err := src.ListArchives()
@@ -1103,6 +1132,8 @@ func applyTransferSource(src *kb.KB, pl *transferPlan) (transferSourceOut, error
 		if name != "" {
 			basePath = name + "/index.md"
 		}
+		// Plain text, never a cross link: an index.md is no concept, so a cross
+		// link there is never checked, is no edge and no later move retargets it.
 		newBody, n := kb.UnlinkTargets(body, basePath, gone, src.AssetExists)
 		if n == 0 {
 			continue
@@ -1133,7 +1164,7 @@ func applyTransferSource(src *kb.KB, pl *transferPlan) (transferSourceOut, error
 	}
 	sort.Strings(goneList)
 	sort.Strings(touched)
-	out.findings, _, _ = repairWritten(src, touched, goneList, nil)
+	out.findings, _, _ = repairWritten(src, touched, goneList, view)
 	return out, nil
 }
 

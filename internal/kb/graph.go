@@ -468,6 +468,80 @@ func UnlinkTargets(body string, basePath string, targets map[string]bool, assetR
 	return applySpanEdits(body, edits)
 }
 
+// RetargetLinksToKB is UnlinkTargets' sibling for a page that now lives in the
+// KB mounted as toKB (concept_transfer): a link whose resolved target is a key
+// of moves (old id -> new id there) becomes a cross-KB wiki-link. A wiki-link
+// changes its target only, so "#section" and "|label" stay as written; a
+// markdown link becomes "[[kb:<toKB>/<new>#frag|label]]", its title dropped.
+// A link no wiki-link can carry (a label or fragment holding "[", "]", "|" or a
+// newline, or a target that does not parse) and an image become text, as in
+// UnlinkTargets. Returns the new body and the number of links changed.
+//
+// Trap: it must resolve exactly as UnlinkTargets does, for the same reason.
+func RetargetLinksToKB(body, basePath, toKB string, moves map[string]string, assetResolver ...func(relPath string) bool) (string, int) {
+	if len(moves) == 0 {
+		return body, 0
+	}
+	isAsset := firstResolver(assetResolver)
+	baseDir := path.Dir(basePath)
+	masked := MaskCodeSpans(body)
+	var edits []spanEdit
+	cross := func(id string) (string, bool) {
+		target := kbScheme + toKB + "/" + id
+		l, ok := ParseCrossLink(target)
+		return target, ok && !l.Malformed && l.Server == ""
+	}
+	const unfit = "[]|\n" // what the wiki-link regex cannot carry
+
+	for _, m := range mdLinkRe.FindAllStringSubmatchIndex(masked, -1) {
+		ds, de := linkDest(masked[m[4]:m[5]])
+		targetID, ok := mdLinkTarget(baseDir, masked[m[4]+ds:m[4]+de], isAsset)
+		newID, moved := moves[targetID]
+		if !ok || !moved {
+			continue
+		}
+		start, label := m[0], body[m[2]:m[3]]
+		if start > 0 && masked[start-1] == '!' {
+			edits = append(edits, spanEdit{start - 1, m[1], label}) // an image is no page link
+			continue
+		}
+		_, frag, _ := strings.Cut(body[m[4]+ds:m[4]+de], "#")
+		target, fits := cross(newID)
+		text := label
+		if fits && !strings.ContainsAny(label+frag, unfit) {
+			if frag != "" {
+				target += "#" + frag
+			}
+			if label != "" {
+				target += "|" + label
+			}
+			text = "[[" + target + "]]"
+		}
+		edits = append(edits, spanEdit{start, m[1], text})
+	}
+
+	for _, m := range wikiLinkRe.FindAllStringSubmatchIndex(masked, -1) {
+		targetID, ok := wikiLinkTarget(masked[m[2]:m[3]])
+		newID, moved := moves[targetID]
+		if !ok || !moved {
+			continue
+		}
+		if target, fits := cross(newID); fits {
+			edits = append(edits, spanEdit{m[2], m[3], target})
+			continue
+		}
+		text := body[m[2]:m[3]]
+		if m[6] >= 0 {
+			if label := strings.TrimSpace(body[m[6]+1 : m[7]]); label != "" {
+				text = label
+			}
+		}
+		edits = append(edits, spanEdit{m[0], m[1], text})
+	}
+
+	return applySpanEdits(body, edits)
+}
+
 // spanEdit replaces body[start:end] with text.
 type spanEdit struct {
 	start, end int
