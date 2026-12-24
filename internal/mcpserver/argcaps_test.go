@@ -83,6 +83,11 @@ func TestReadToolArgumentCaps(t *testing.T) {
 			fmt.Sprintf(`{"query":%q}`, words(maxSearchQueryTerms)),
 			fmt.Sprintf(`{"query":%q}`, words(maxSearchQueryTerms+1)),
 			"graph_context: query has 65 terms"},
+		// AC-graph-edges-5, AC-graph-edges-10
+		{"graph_edges ids", "graph_edges",
+			`{"ids":` + jsonStrings(t, repeated(maxGraphEdgesIDs, "ops/a")) + `}`,
+			`{"ids":` + jsonStrings(t, repeated(maxGraphEdgesIDs+1, "ops/a")) + `}`,
+			"graph_edges: ids: 501 entries: at most 500"},
 		{"concept_list where", "concept_list",
 			`{"where":` + where(maxWhereClauses) + `}`,
 			`{"where":` + where(maxWhereClauses+1) + `}`,
