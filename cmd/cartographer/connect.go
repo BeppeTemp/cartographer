@@ -1400,7 +1400,12 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 				return connectResult{}, fmt.Errorf("%s cannot be scoped to a workspace: %s; drop %s from --agents to connect the others to the workspace, and connect %s on its own without --workspace",
 					provider, provisioning.ProjectScopeUnsupportedReason(p), provider, provider)
 			}
-			if err := existing.BindWorkspaceWith(provider, opts.Workspace, selected, clientconfig.BindOptions{NoLineage: opts.NoLineage, Exclude: opts.Exclude}); err != nil {
+			// An existing binding keeps its mode (absent too); a new one is local.
+			instructions := clientconfig.InstructionsLocal
+			if old, ok := existing.StoredWorkspace(provider, opts.Workspace); ok {
+				instructions = old.Instructions
+			}
+			if err := existing.BindWorkspaceWith(provider, opts.Workspace, selected, clientconfig.BindOptions{NoLineage: opts.NoLineage, Exclude: opts.Exclude, Instructions: instructions}); err != nil {
 				return connectResult{}, err
 			}
 			switched := existing.WorkspaceScope(provider) != clientconfig.ScopeWorkspace

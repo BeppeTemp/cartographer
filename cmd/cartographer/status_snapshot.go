@@ -334,6 +334,8 @@ type workspaceStatus struct {
 	// local clone: its Path is "repo:<key>".
 	Derived bool   `json:"derived,omitempty"`
 	Source  string `json:"source,omitempty"`
+	// Instructions is the mode of a hand-made binding that is not tracked.
+	Instructions string `json:"instructions,omitempty"`
 	// Lineage names each KB bound by lineage with the KBs it came from;
 	// LineageUnresolved the relations of the own KBs the server could not
 	// resolve (the same sentence for an absent and an unreadable KB).

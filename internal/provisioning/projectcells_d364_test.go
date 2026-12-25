@@ -180,3 +180,15 @@ func TestApply_CoOwnedSkillSurvivesTheOtherProvidersPrune(t *testing.T) {
 		t.Error("the global projection shares nothing")
 	}
 }
+
+// An override-only block has no managed entry: its file is co-owned too.
+func TestCoOwnedPaths_OverrideOnlyBlock(t *testing.T) {
+	ws := t.TempDir()
+	var lf provisioning.LockFile
+	lf.SetProjection(provisioning.Projection{Provider: "codex", Workspace: ws}, provisioning.Lock{PathsSectionHash: "h"})
+	lf.SetProjection(provisioning.Projection{Provider: "claude", Workspace: ws}, provisioning.Lock{PathsSectionHash: "h", InstructionsPath: provisioning.ClaudeLocalInstructions})
+	co := lf.CoOwnedPaths(provisioning.Projection{Provider: "antigravity", Workspace: ws})
+	if !co["AGENTS.md"] || !co[provisioning.ClaudeLocalInstructions] {
+		t.Errorf("co-owned = %v", co)
+	}
+}

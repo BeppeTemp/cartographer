@@ -65,13 +65,28 @@ func heldSectionBody(section string) string {
 	return section[i+1 : j]
 }
 
-// heldInstructions reads the held regions for opts, and the names asked for that
+// heldInstructions reads the held regions for opts, from destRel or else from
+// the file the lock recorded them in (the block is moving), and the names asked for that
 // have none on disk (their lock entry is dropped by the client, not held).
 func heldInstructions(opts ApplyOptions, destRel string) (sections map[string]string, missing []string) {
 	if len(opts.HeldKBs) == 0 {
 		return nil, nil
 	}
 	sections = heldKBSections(filepath.Join(opts.BaseDir, destRel), opts.HeldKBs)
+	for _, rel := range opts.HeldBlockPaths {
+		// A region rendered for an untracked file holds this machine's paths
+		// (#1897): it is not copied into a tracked one.
+		from := opts
+		from.InstructionsRel = rel
+		if !lockPathLocal(rel) || opts.WithholdLocalPaths && !InstructionsDestTracked(from) {
+			continue
+		}
+		for name, text := range heldKBSections(filepath.Join(opts.BaseDir, rel), opts.HeldKBs) {
+			if _, ok := sections[name]; !ok {
+				sections[name] = text
+			}
+		}
+	}
 	for _, name := range opts.HeldKBs {
 		if _, ok := sections[name]; !ok {
 			missing = append(missing, name)

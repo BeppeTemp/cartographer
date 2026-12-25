@@ -295,6 +295,56 @@ func TestNormalizeRemote(t *testing.T) {
 
 // TestWorkspacesRoundTrip: the bindings survive a Save/Load cycle, which is
 // what makes them usable by a later `sync` in a different process.
+func TestWorkspaceInstructions(t *testing.T) {
+	dir := t.TempDir()
+	ws := t.TempDir()
+	withFakeRemote(t, nil)
+	cfg := Default()
+	if err := cfg.BindWorkspaceWith("claude", ws, nil, BindOptions{Instructions: "bogus"}); err == nil || !strings.Contains(err.Error(), "local, tracked or none") {
+		t.Errorf("invalid value: %v", err)
+	}
+	if err := cfg.BindWorkspace("claude", ws, []string{"kb-a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := reloaded.StoredWorkspace("claude", ws); w.InstructionsMode() != InstructionsTracked {
+		t.Errorf("absent key reads %q", w.InstructionsMode())
+	}
+	if err := Save(dir, reloaded); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) || strings.Contains(string(after), " instructions:") {
+		t.Errorf("a rewrite changed the file:\n%s", after)
+	}
+	if err := reloaded.BindWorkspaceWith("claude", ws, []string{"kb-a"}, BindOptions{Instructions: InstructionsNone}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(dir, reloaded); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := again.StoredWorkspace("claude", ws); w.InstructionsMode() != InstructionsNone {
+		t.Errorf("round trip reads %q", w.InstructionsMode())
+	}
+}
+
 func TestWorkspacesRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	ws := filepath.Join(dir, "repo")

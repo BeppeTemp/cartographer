@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
@@ -244,7 +246,7 @@ func TestDerivedWorkspace_InvalidNameSkipsOnlyDerived(t *testing.T) {
 
 func claudeDerivedProjection(ws string) syncProjection {
 	p := syncProjection{Provider: "claude", Workspace: ws, BaseDir: ws, Scope: contract.ScopeProject, Derived: true}
-	p.InstructionsRel, p.InstructionsSkipped = derivedInstructions(p.Provider, ws)
+	p.InstructionsRel, p.InstructionsSkipped = localInstructions(p.Provider, ws, clientconfig.InstructionsLocal, true)
 	p.SharedSkipped, p.SkipKinds = derivedSharedSkips(p.Provider, ws)
 	p.HookSettingsRel = derivedHookSettings(p.Provider, p.SkipKinds)
 	return p
