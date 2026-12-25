@@ -23,6 +23,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/configurator"
+	"github.com/BeppeTemp/cartographer/internal/okf"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/safewrite"
@@ -2007,7 +2008,7 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 			for i, k := range sk.Keys {
 				keys[i] = safeField(k)
 			}
-			fmt.Fprintf(wr, "[%s] %s: %s/%s [%s] — unresolved placeholder(s) %s; the entry is skipped until they resolve (cartographer paths list)\n", p, verb("skipped", "would skip"), escapeControl(sk.Artifact.Kind), escapeControl(sk.Artifact.Name), escapeControl(sk.Artifact.Source), strings.Join(keys, ", "))
+			fmt.Fprintf(wr, "[%s] %s: %s/%s [%s] — unresolved placeholder(s) %s; the entry is skipped until they resolve (cartographer paths list)%s\n", p, verb("skipped", "would skip"), escapeControl(sk.Artifact.Kind), escapeControl(sk.Artifact.Name), escapeControl(sk.Artifact.Source), strings.Join(keys, ", "), skippedKeysAdvice(sk.Keys))
 		}
 		for _, ua := range r.Unsupported {
 			fmt.Fprintf(wr, "[%s] unsupported: %s/%s [%s] (not installed for this provider: its kind has no destination there, or a warning says why it was skipped)\n", p, escapeControl(ua.Kind), escapeControl(ua.Name), escapeControl(ua.Source))
@@ -2050,8 +2051,8 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 	if cfg, err := clientconfig.Load(dir); err == nil {
 		ignored = cfg.IgnoredPaths
 	}
-	unresolved, fresh := unresolvedAcross(results, ignored)
-	if w := provisioning.UnresolvedPlaceholdersWarningMCP(unresolved, fresh, mcpOnlyAcross(results, unresolved)); w != "" {
+	unresolved, fresh, decls := unresolvedAcross(results, ignored)
+	if w := provisioning.UnresolvedPlaceholdersWarningMCP(unresolved, fresh, mcpOnlyAcross(results, unresolved), decls); w != "" {
 		fmt.Fprintf(wr, "warning: %s\n", escapeText(w))
 	}
 	// Two KBs declaring one key differently (D263): the same conflict for
@@ -2096,9 +2097,10 @@ func refusedForSymlink(rf contract.Artifact, warnings []string) bool {
 // (D282). The reasons agree for one key across providers (same `paths:`, same
 // search roots), so which one is kept does not matter. fresh holds the keys
 // that projection had not already recorded as unresolved at its previous sync:
-// only those are worth a line of detail.
-func unresolvedAcross(results map[string]provisioning.AppliedResult, ignored []string) (unresolved map[string]string, fresh map[string]bool) {
-	unresolved, fresh = map[string]string{}, map[string]bool{}
+// only those are worth a line of detail. decls holds the paths.yaml
+// declarations the new locks record for those keys.
+func unresolvedAcross(results map[string]provisioning.AppliedResult, ignored []string) (unresolved map[string]string, fresh map[string]bool, decls map[string]contract.PathDecl) {
+	unresolved, fresh, decls = map[string]string{}, map[string]bool{}, map[string]contract.PathDecl{}
 	for _, r := range results {
 		prior := map[string]bool{}
 		for _, id := range r.PriorUnresolved {
@@ -2109,12 +2111,40 @@ func unresolvedAcross(results map[string]provisioning.AppliedResult, ignored []s
 				continue
 			}
 			unresolved[id] = reason
+			if d, ok := r.NewLock.PlaceholderDecls[id]; ok && d.Description != "" {
+				decls[id] = d
+			}
 			if !prior[id] {
 				fresh[id] = true
 			}
 		}
 	}
-	return unresolved, fresh
+	return unresolved, fresh, decls
+}
+
+// skippedKeysAdvice ends the line of a skipped MCP descriptor with the command
+// of each key it waits for; past three keys `paths list`, already named on the
+// line, has them.
+func skippedKeysAdvice(ids []string) string {
+	if len(ids) == 0 || len(ids) > 3 {
+		return ""
+	}
+	var cmds []string
+	rename := ""
+	for _, id := range ids {
+		if cmd, ok := okf.PathsSetCommand(id); ok {
+			cmds = append(cmds, cmd)
+		} else if _, key, _ := okf.SplitPlaceholderID(id); !okf.ValidPlaceholderKey(key) {
+			// `paths set` refuses it: only the KB can fix it.
+			rename += "; rename the key " + okf.ShownPlaceholderID(id) + " in the KB that cites it"
+		} else {
+			cmds = append(cmds, "cartographer paths set with the key "+okf.ShownPlaceholderID(id))
+		}
+	}
+	if len(cmds) == 0 {
+		return rename + ", then cartographer sync"
+	}
+	return "; run " + strings.Join(cmds, " and ") + ", then cartographer sync" + rename
 }
 
 // mcpOnlyAcross is the set of unresolved keys that, for every projection that

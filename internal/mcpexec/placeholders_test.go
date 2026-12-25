@@ -71,6 +71,40 @@ func TestResolveRefusesAnUnresolvedPlaceholder(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "repo:tool-x") || !strings.Contains(err.Error(), "paths list") {
 		t.Fatalf("err = %v, want the unresolved key named", err)
 	}
+	// AC-missing-local-path-5
+	for _, want := range []string{"`cartographer paths set repo:tool-x \"<folder>\"`", "`cartographer sync`"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	}
+}
+
+// Past three keys the refusal names them all and prints the first three commands.
+func TestResolvePrintsTheCommandsOfTheFirstThreeKeys(t *testing.T) {
+	desc := `{"type":"stdio","command":"srv","args":["{{path:a}}","{{path:b}}","{{path:c}}","{{path:d}}"]}`
+	_, err := Resolve(context.Background(), approvedPlaceholderDeps(desc, map[string]string{}), "kb-a/svc")
+	if err == nil {
+		t.Fatal("a launch with four unresolved keys started")
+	}
+	// AC-missing-local-path-5
+	for _, want := range []string{"path:d", "paths list", "paths set path:a \"<folder>\"", "paths set path:b \"<folder>\"", "paths set path:c \"<folder>\""} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "paths set path:d") {
+		t.Errorf("err = %v, want no command for the fourth key", err)
+	}
+}
+
+// A key outside the grammar gets no `paths set`, which would refuse it.
+func TestResolveAsksToRenameAnInvalidKey(t *testing.T) {
+	desc := strings.ReplaceAll(placeholderDesc, "path:data", "path:a|b")
+	d := approvedPlaceholderDeps(desc, map[string]string{"repo:tool-x": t.TempDir()})
+	_, err := Resolve(context.Background(), d, "kb-a/svc")
+	if err == nil || !strings.Contains(err.Error(), `rename the key "path:a|b" in the KB`) || strings.Contains(err.Error(), "paths set") {
+		t.Fatalf("err = %v, want the advice to rename the key", err)
+	}
 }
 
 func TestResolveRefusesAResolutionThatMovedSinceTheApproval(t *testing.T) {
