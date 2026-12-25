@@ -5,7 +5,7 @@ as a native service, one KB, your agents (Claude Code in this walkthrough —
 OpenCode, Codex CLI, Kiro, Antigravity, Crush, GitHub Copilot (CLI, VS Code), Pi and Cline work the same way).
 Two commands: install the binary, then `cartographer setup`.
 
-You need **git** (the installers print a warning, without failing, when it is missing: `winget install --id Git.Git -e` on Windows, `xcode-select --install` on macOS), and an empty git repository you own to be the first KB's
+You need **git** 2.43 or later (the installers print a warning, without failing, when it is missing: `winget install --id Git.Git -e` on Windows, `xcode-select --install` on macOS), and an empty git repository you own to be the first KB's
 remote — a KB is a git repository, and that remote is what makes it durable and
 syncable (D134). `sops` is needed only if the KB will hold encrypted values, and
 Go 1.26+ only for the from-source install. What each installation method puts on
@@ -71,7 +71,30 @@ Windows PowerShell 5.1 and PowerShell 7 alike.
 - `CARTOGRAPHER_INSTALL_DIR` picks another directory; `GITHUB_TOKEN` avoids the
   API rate limit.
 
+## Join your team's server
+
+A server that already exists needs no local service, no KB and no `setup`. You
+need its URL and, unless it is a private-network one, a token from its operator.
+
+1. Install the binary (§1); git 2.43 or later is needed here too.
+2. Put the token in an environment variable that your agent's own process also
+   sees (here `KB_TOKEN`): the MCP entry refers to the variable, not the value.
+3. Connect the agent, then restart it:
+
+```bash
+cartographer connect claude --server-url https://kb.example.com/mcp --auth --token-env KB_TOKEN --kb kb-a
+```
+
+`--kb all` follows the server: you receive the KBs mounted later too. When the
+server mounts several KBs and there is no `--kb`, the command stops and lists
+them. A server without a token is a private-network one: leave out `--auth` and
+`--token-env`. `cartographer status` proves the connection. No local service is
+installed.
+
 ## 2. Set up Meridian, the first KB and your agents
+
+This is for a server on this machine; to use one that already exists, see
+§Join your team's server.
 
 ```bash
 cartographer setup
@@ -215,6 +238,16 @@ agent made can be reviewed or reverted with ordinary git.
   it (`connect --no-tray` skips it) and the last `disconnect` removes it. The service is **optional** — a stdio-only setup
   (`serve --kb <path>`) is a legitimate way to run (`deployment.md` §Example: stdio) and installs none of this.
 - **A data directory**, `~/cartographer-data` by default, holding the cloned KBs.
+- **The files Cartographer keeps for itself.** In `$HOME`: `.cartographer.yaml`,
+  `.cartographer-state.json`, `.cartographer-machine.json`,
+  `.cartographer-sync.lock.json`, `.cartographer-client.lock`,
+  `.cartographer-created.json`, `.cartographer-usage-scan` with
+  `.cartographer-usage-scan.lock`, `.cartographer-sync-stamp` and one
+  `.cartographer-sync-stamp-<client>` for each client that syncs at session start,
+  and with `--auth` `.cartographer-token`, a copy of the token with mode `0600`.
+  In the configuration folder (`~/.config/cartographer/`): `workspace-derived.json`,
+  `workspace-consent.json` and `repos.json`. For what stays after a disconnect see
+  [`configurator.md`](configurator.md#cartographer-disconnect-providerall).
 - **Writes into your agent clients' own configuration** under `$HOME`, and only
   when you run `cartographer connect` — never before. Each destination path is
   listed in [`sync.md`](sync.md) §Kind × provider matrix. A sync timer

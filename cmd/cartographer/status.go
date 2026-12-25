@@ -181,6 +181,9 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 	if line := lastChangeLine(s.LastChange); line != "" {
 		fmt.Println(line)
 	}
+	if s.notReceived != "" {
+		fmt.Println(s.notReceived)
+	}
 	printPendingDerivedStatus(os.Stdout, s.PendingDerived)
 	// One block for the approvals every provider waits for; the provider lists
 	// below keep a count and every other line.

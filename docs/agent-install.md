@@ -16,6 +16,9 @@ ask about anything that has a default (port, data directory, server name).
    host), in which setup creates the KB, or a repository that **already holds a Cartographer KB**,
    which setup mounts. Only if they explicitly accept a throwaway local-only KB (not backed up,
    never synced) do you proceed without one — and say that limitation back to them.
+   The other answer is **a server that already exists: its URL** (a team's). Then ask which agents,
+   which KB (or all of them) and the name of the environment variable holding the token, if the
+   server needs one; follow §Join an existing server after step 1.
 2. **Which agent clients to connect.** Default: the one you are running in — name it (`claude`,
    `codex`, `opencode`, `kiro`, `antigravity`, `crush`, `copilot`, `pi`, `cline`). Offer to add the others they
    use on this machine.
@@ -83,6 +86,22 @@ cartographer version
 ```
 
 Expected output: a Cartographer version.
+
+## Join an existing server
+
+Only when the answer to question 1 was a server URL: this replaces steps 2 and 3, and installs no
+local service. git 2.43 or later is needed. The user puts the token the server's operator gave them
+in an environment variable that the agent's own process also sees (here `KB_TOKEN`); never write
+the value in a command or a file.
+
+```bash
+cartographer connect claude --server-url https://kb.example.com/mcp --auth --token-env KB_TOKEN --kb kb-a
+```
+
+Replace `claude` with the agent, the URL, and `kb-a` with the KB; `--kb all` follows the server.
+With several KBs and no `--kb` the command stops and lists them: ask the user. Without a token the
+server is a private-network one: leave out `--auth` and `--token-env`. Then run
+`cartographer status`, which must show the agent in sync, and continue from step 4.
 
 ## 2. Preview the plan
 
