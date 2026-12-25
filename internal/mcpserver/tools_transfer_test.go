@@ -111,6 +111,10 @@ func TestConceptTransfer_FlatPage(t *testing.T) {
 	if !strings.Contains(got, "See A page and the alias and `[code](a.md)`.") {
 		t.Errorf("inbound links not turned into plain text (code span kept):\n%s", got)
 	}
+	// AC-transfer-keeps-links-6: this fixture mounts nothing, so no cross name.
+	if !strings.Contains(xferText(res), "this KB has no mount name for the target") {
+		t.Errorf("plain text not explained:\n%s", xferText(res))
+	}
 
 	var out struct {
 		Source     struct{ KB, Commit string } `json:"source"`

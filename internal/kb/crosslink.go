@@ -25,6 +25,10 @@ type CrossLink struct {
 // (internal/boundaries): keep the two in step.
 var kbNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
+// ValidCrossName reports whether the name of a mounted KB can be written in a
+// cross link.
+func ValidCrossName(name string) bool { return kbNameRe.MatchString(name) }
+
 // ParseCrossLink reads the target of a wiki-link (group 1 of wikiLinkRe: no
 // "#section", no label). ok is false when raw does not start with the kb: scheme, so
 // it is an ordinary link.

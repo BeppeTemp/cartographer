@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/kb"
 )
 
@@ -123,6 +124,217 @@ func TestTransferInternalizesSelfNamed(t *testing.T) {
 	}
 	if at := gitOut(t, k, "show", sha+":"+filepath.ToSlash(rel)); !strings.Contains(at, "[[z]] [[mv2b]]") {
 		t.Errorf("the transfer's own commit holds %q", at)
+	}
+}
+
+// keepLinksRig is kb-a and kb-b mounted, with the given pages in kb-a.
+func keepLinksRig(t *testing.T, pages map[string]string) moveRig {
+	t.Helper()
+	r := newMoveRig(t, moveRigOpts{noLinks: true})
+	for rel, content := range pages {
+		xferWrite(t, r.kbs["kb-a"], rel, content)
+	}
+	xferCommit(t, r.kbs["kb-a"])
+	return r
+}
+
+// noBrokenCross fails when a whole-KB lint of name reports a broken link, cross or internal.
+func (r moveRig) noBrokenCross(t *testing.T, name string) {
+	t.Helper()
+	res := r.multi.CallKB(transferCtx(), name, "lint", json.RawMessage(`{}`))
+	if res.IsError || strings.Contains(resultText(res), "broken_cross_kb_link") || strings.Contains(resultText(res), "broken_link") {
+		t.Errorf("lint of %s: %s", name, resultText(res))
+	}
+}
+
+// AC-transfer-keeps-links-3
+func TestTransferKeepsLinksInSource(t *testing.T) {
+	t.Parallel()
+	for name, ctx := range map[string]context.Context{
+		"whole KB": transferCtx(),
+		"slot-scoped target writer": principal(auth.Permission{KB: "kb-a", Write: true},
+			auth.Permission{KB: "kb-b", Write: true, Maps: []string{"wiki"}}),
+	} {
+		r := keepLinksRig(t, map[string]string{
+			"notes/_map.md": "---\ntype: Map\n---\n",
+			"notes/o.md":    notePage + "a second page: a lone one is no orphan\n",
+			"notes/x.md":    notePage + "x\n",
+			"notes/p.md":    notePage + "[[notes/x#intro|the page]] [the page](x.md#intro) [[notes/x]] `[[notes/x]]`\n",
+		})
+		res := r.transfer(ctx, `[{"source_id":"notes/x","target_id":"wiki/x"}]`)
+		if res.IsError {
+			t.Fatalf("%s: %s", name, resultText(res))
+		}
+		want := "[[kb:kb-b/wiki/x#intro|the page]] [[kb:kb-b/wiki/x#intro|the page]] [[kb:kb-b/wiki/x]] `[[notes/x]]`\n"
+		if got := pageBody(t, r.kbs["kb-a"], "notes/p"); !strings.HasSuffix(got, "---\n"+want) {
+			t.Errorf("%s: stayer = %q", name, got)
+		}
+		if strings.Contains(resultText(res), "broken_cross_kb_link") || !strings.Contains(resultText(res), `"unlinked_in"`) {
+			t.Errorf("%s: %s", name, resultText(res))
+		}
+		// p's new cross link clears its orphan: only a caller who does not read
+		// kb-b whole is still shown it.
+		if got, want := strings.Contains(resultText(res), `"orphan"`), name != "whole KB"; got != want {
+			t.Errorf("%s: orphan shown = %v, want %v: %s", name, got, want, resultText(res))
+		}
+		r.noBrokenCross(t, "kb-a")
+	}
+}
+
+// AC-transfer-keeps-links-4
+func TestTransferBackRestoresInternalLinks(t *testing.T) {
+	t.Parallel()
+	r := keepLinksRig(t, map[string]string{
+		"notes/x.md": notePage + "x\n",
+		"notes/p.md": notePage + "[[notes/x|l]]\n",
+	})
+	if res := r.transfer(transferCtx(), `[{"source_id":"notes/x","target_id":"wiki/x"}]`); res.IsError {
+		t.Fatal(resultText(res))
+	}
+	res := r.multi.CallKB(transferCtx(), "kb-b", "concept_transfer",
+		json.RawMessage(`{"target_kb":"kb-a","moves":[{"source_id":"wiki/x","target_id":"notes/x"}]}`))
+	if res.IsError {
+		t.Fatal(resultText(res))
+	}
+	got := pageBody(t, r.kbs["kb-a"], "notes/p")
+	if !strings.HasSuffix(got, "---\n[[notes/x|l]]\n") || strings.Contains(got, "kb:kb-a/") {
+		t.Errorf("stayer = %q", got)
+	}
+	r.noBrokenCross(t, "kb-a")
+	r.noBrokenCross(t, "kb-b")
+}
+
+// AC-transfer-keeps-links-5: in two calls the ids are kept, as a's link to b
+// is copied as it was (links_to_source) and resolves once b arrives.
+func TestTransferKeepsLinksBetweenTwoPages(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		to    string // the target map
+		calls []string
+	}{
+		{"wiki", []string{`[{"source_id":"notes/a","target_id":"wiki/a"},{"source_id":"notes/b","target_id":"wiki/b"}]`}},
+		{"notes", []string{`[{"source_id":"notes/a","target_id":"notes/a"}]`, `[{"source_id":"notes/b","target_id":"notes/b"}]`}},
+	} {
+		r := keepLinksRig(t, map[string]string{
+			"notes/a.md": notePage + "[[notes/b]]\n",
+			"notes/b.md": notePage + "[[notes/a]]\n",
+			"notes/q.md": notePage + "[[notes/a]] [[notes/b]]\n",
+		})
+		for i, moves := range c.calls {
+			if res := r.transfer(transferCtx(), moves); res.IsError {
+				t.Fatal(resultText(res))
+			}
+			if i == 0 && len(c.calls) == 2 {
+				if got := pageBody(t, r.kbs["kb-a"], "notes/b"); !strings.HasSuffix(got, "---\n[[kb:kb-b/notes/a]]\n") {
+					t.Errorf("after the first call, b = %q", got)
+				}
+			}
+		}
+		for id, link := range map[string]string{"a": "b", "b": "a"} {
+			want := "---\n[[" + c.to + "/" + link + "]]\n"
+			if got := pageBody(t, r.kbs["kb-b"], c.to+"/"+id); !strings.HasSuffix(got, want) {
+				t.Errorf("%s/%s = %q", c.to, id, got)
+			}
+		}
+		want := "---\n[[kb:kb-b/" + c.to + "/a]] [[kb:kb-b/" + c.to + "/b]]\n"
+		if got := pageBody(t, r.kbs["kb-a"], "notes/q"); !strings.HasSuffix(got, want) {
+			t.Errorf("q = %q", got)
+		}
+		r.noBrokenCross(t, "kb-a")
+		r.noBrokenCross(t, "kb-b")
+	}
+}
+
+// AC-transfer-keeps-links-7: the source step fails after a stayer was already
+// rewritten (a later linker has a frontmatter that does not parse).
+func TestTransferSourceFailureLeavesNoCrossLink(t *testing.T) {
+	t.Parallel()
+	r := keepLinksRig(t, map[string]string{
+		"notes/x.md": notePage + "x\n",
+		"notes/a.md": notePage + "[[notes/x]]\n",
+		"notes/z.md": "---\ntype: [unclosed\n---\n[[notes/x]]\n",
+	})
+	a, b := r.kbs["kb-a"], r.kbs["kb-b"]
+	head, before, bb := xferHead(t, a), pageBody(t, a, "notes/a"), commitCount(t, b)
+	res := r.transfer(transferCtx(), `[{"source_id":"notes/x","target_id":"wiki/x"}]`)
+	if !res.IsError || !strings.Contains(resultText(res), "source step failed") {
+		t.Fatalf("want a source-step failure, got %s", resultText(res))
+	}
+	if xferHead(t, a) != head || pageBody(t, a, "notes/a") != before {
+		t.Errorf("the source changed: %q", pageBody(t, a, "notes/a"))
+	}
+	if _, err := os.Stat(filepath.Join(b.DataRoot(), "wiki", "x.md")); !os.IsNotExist(err) || commitCount(t, b) != bb+2 {
+		t.Errorf("target not reverted by a new commit: %v", err)
+	}
+	xferClean(t, a)
+}
+
+// AC-transfer-keeps-links-8
+func TestTransferKeepsOtherTreatments(t *testing.T) {
+	t.Parallel()
+	r := keepLinksRig(t, map[string]string{
+		"notes/x/index.md": notePage + "x\n",
+		"notes/x/pic.png":  "\x89PNG\r\n\x1a\n",
+		"notes/s.md":       "---\ntype: Note\nsuperseded_by: notes/x\nprovenance:\n  - notes/x\n---\ns ![img](x/pic.png)\n",
+		"notes/y/index.md": notePage + "[[notes/x|x]]\n",
+		"notes/_map.md":    "---\ntype: Map\n---\n",
+		"notes/index.md":   "- [[notes/x]] and [[notes/s]]\n",
+		"index.md":         "see [[notes/x]]\n",
+	})
+	a := r.kbs["kb-a"]
+	res := r.transfer(transferCtx(), `[{"source_id":"notes/x","target_id":"wiki/x"}]`)
+	if res.IsError {
+		t.Fatal(resultText(res))
+	}
+	text := resultText(res)
+	for _, want := range []string{`"superseded_by_cleared":["notes/s"]`, `"provenance_not_rewritten":[{"id":"notes/s","source":"notes/x"}]`,
+		"links to the moved asset notes/x/pic.png", "became plain text"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("answer lacks %s: %s", want, text)
+		}
+	}
+	if got := pageBody(t, a, "notes/s"); strings.Contains(got, "superseded_by") || !strings.Contains(got, "![img](x/pic.png)") {
+		t.Errorf("s = %q", got)
+	}
+	if got := pageBody(t, a, "notes/y/index"); !strings.HasSuffix(got, "---\n[[kb:kb-b/wiki/x|x]]\n") {
+		t.Errorf("expanded concept's index = %q", got)
+	}
+	for _, id := range []string{"index", "notes/index"} {
+		if got := pageBody(t, a, id); strings.Contains(got, "kb:") || strings.Contains(got, "[[notes/x") {
+			t.Errorf("%s.md = %q", id, got)
+		}
+	}
+}
+
+// AC-transfer-keeps-links-9
+func TestTransferCrossLinkVisibility(t *testing.T) {
+	t.Parallel()
+	r := keepLinksRig(t, map[string]string{
+		"notes/x.md": notePage + "x\n",
+		"notes/p.md": notePage + "[[notes/x]]\n",
+	})
+	if res := r.transfer(transferCtx(), `[{"source_id":"notes/x","target_id":"wiki/x"}]`); res.IsError {
+		t.Fatal(resultText(res))
+	}
+	ask := func(ctx context.Context, kbName, args string) string {
+		res := r.multi.CallKB(ctx, kbName, "graph_neighbors", json.RawMessage(args))
+		if res.IsError {
+			t.Fatal(resultText(res))
+		}
+		return resultText(res)
+	}
+	both := perms(map[string]bool{"kb-a": false, "kb-b": false})
+	if got := ask(both, "kb-a", `{"id":"notes/p"}`); !strings.Contains(got, `"cross"`) || !strings.Contains(got, `"resolved"`) {
+		t.Errorf("stayer = %s", got)
+	}
+	if got := ask(both, "kb-b", `{"id":"wiki/x","direction":"in"}`); !strings.Contains(got, "notes/p") {
+		t.Errorf("target, reader of both = %s", got)
+	}
+	if got := ask(perms(map[string]bool{"kb-b": false}), "kb-b", `{"id":"wiki/x","direction":"in"}`); strings.Contains(got, "notes/p") || strings.Contains(got, "cross") {
+		t.Errorf("target, no read on the source = %s", got)
+	}
+	if got := ask(perms(map[string]bool{"kb-a": false}), "kb-a", `{"id":"notes/p"}`); !strings.Contains(got, `"unresolved"`) || strings.Contains(got, `"resolved"`) {
+		t.Errorf("stayer, no read on the target = %s", got)
 	}
 }
 
