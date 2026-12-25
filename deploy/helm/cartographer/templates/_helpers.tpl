@@ -200,7 +200,7 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 {{- fail (printf "surveyors[%d].config.name is owned by the chart: it is set from surveyors[%d].name" $i $i) -}}
 {{- end -}}
 {{- if not $sv.existingSecret -}}
-{{- fail (printf "surveyors[%d].existingSecret is required: the Secret whose keys become the environment (the token and the keys the config names with token_env and api_key_env)" $i) -}}
+{{- fail (printf "surveyors[%d].existingSecret is required: the Secret whose keys become the environment (the token and the keys the config names with token_env, api_key_env and models[].headers)" $i) -}}
 {{- end -}}
 {{- range $f, $_ := ($sv.files | default dict) -}}
 {{- if eq $f "surveyor.yaml" -}}

@@ -165,6 +165,50 @@ func TestSurveyorBadConfigExits2(t *testing.T) {
 	wantExit(t, err, 2)
 }
 
+// AC-model-headers-5, AC-model-headers-7: the values of a loaded profile reach
+// both providers, and the start error of a bad model holds none.
+func TestBuildModelPassesHeaders(t *testing.T) {
+	t.Setenv("TENANT_VAR", surveyorCanary+"-h")
+	var got atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.Store(r.Header.Get("X-Example-Tenant"))
+		http.Error(w, "no", http.StatusBadRequest)
+	}))
+	t.Cleanup(srv.Close)
+	body, err := os.ReadFile(surveyorCfg(t, srv.URL, surveyorCanary+"-token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "surveyor.yaml")
+	withHeaders := strings.Replace(string(body), "    budget:", "    headers: {X-Example-Tenant: TENANT_VAR}\n    budget:", 1)
+	if err := os.WriteFile(path, []byte(withHeaders), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := surveyor.LoadConfig(path, noop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range []string{surveyor.ProviderAnthropic, surveyor.ProviderOpenAI} {
+		p := cfg.Models[0]
+		p.Provider, p.BaseURL = provider, srv.URL
+		m, err := buildModel(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got.Store("")
+		if _, err := m.Complete(context.Background(), surveyor.Request{}); err == nil {
+			t.Fatalf("%s: want the server's 400", provider)
+		}
+		if got.Load() != surveyorCanary+"-h" {
+			t.Errorf("%s: the header did not reach the endpoint", provider)
+		}
+		p.BaseURL = "ftp://example.com"
+		if _, err := buildModel(p); err == nil || strings.Contains(err.Error(), surveyorCanary) {
+			t.Errorf("%s: start error = %v", provider, err)
+		}
+	}
+}
+
 func TestSurveyorCommandWithoutConfigPrintsUsageExit2(t *testing.T) {
 	if got := cmdSurveyor(nil); got != 2 {
 		t.Fatalf("exit = %d, want 2", got)
