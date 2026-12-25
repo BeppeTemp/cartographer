@@ -1,6 +1,6 @@
 ---
 topic: concurrency-git
-amended_by: D100016
+amended_by: D100016, D100020
 ---
 
 # D33 — Git Step 4: record→finalize conflict resolution, per-content merge

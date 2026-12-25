@@ -415,6 +415,11 @@ The async push worker's conflict handler (`OnPushConflict`: it writes `conflicts
 - `edit` — use the supplied complete reconciled file;
 - `union` — both sides' lines, for a reserved `log.md` or `index.md` entry only.
 
+An `edit` body that still has the server's `status: degraded` is committed with
+the status the page had: the local version's, else the remote's, else none. When
+either committed version is itself `degraded`, the value is the author's and
+stays, as does any other status in the body.
+
 When one side deleted the file and the other changed it, the side that deleted it
 is chosen like the other one, and choosing it deletes the file, page or artifact;
 `conflicts_list` says which side that is, and the answer of the resolution names
