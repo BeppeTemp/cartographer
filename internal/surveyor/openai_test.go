@@ -2,8 +2,10 @@ package surveyor
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -65,6 +67,20 @@ func TestOpenAI_NoKeyNoAuthHeader(t *testing.T) {
 	}
 	if _, ok := hdr["Authorization"]; ok {
 		t.Errorf("Authorization sent without a key: %v", hdr)
+	}
+}
+
+// AC-model-headers-4
+func TestOpenAI_NoValueInGoString(t *testing.T) {
+	m, err := NewOpenAI("http://127.0.0.1:1", canary, "m", WithHeaders(testHeaders))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := fmt.Sprintf("%v %+v %#v %s %v %+v %#v %s", m, m, m, m, *m, *m, *m, *m)
+	for _, v := range []string{canary, testHeaders["X-Example-Tenant"], testHeaders["x-gateway-key"]} {
+		if strings.Contains(text, v) {
+			t.Errorf("a secret is printed: %s", text)
+		}
 	}
 }
 
