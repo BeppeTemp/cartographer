@@ -91,6 +91,10 @@ in that clone, delete it (`rm <path>`) and retry the write; nothing else needs r
 The same error appears when the write's sync step (the rebase onto the remote's new commits) meets the lock; it is not a
 merge conflict. If another server process holds the KB at start, the leftover is not removed and the server log says so.
 
+## A write says `ignored_path`. What do I do?
+
+Git ignores that path, so the file would be in no commit and would never reach the remote. The message names the rule and where it is: a `.gitignore` of the KB, or the git ignore file of the server's user (`core.excludesFile`; the server log names the file). Use another name, or have the rule changed. An earlier release answered such writes as saved without committing them: find those files with `git -C <kb> status --short --ignored`. Once the rule is changed, the next write commits them.
+
 ## Can I turn off the offer to report a bug from an agent?
 
 Yes. Set `feedback.destination: off` on the server (`CARTOGRAPHER_FEEDBACK_DESTINATION=off`): the served instructions stop naming when to offer a report and internal-error results lose their report hint. Set it to an `https://` URL template with `{title}` (and optionally `{kind}`, `{body}`) to send agents to your own tracker instead of GitHub. Nothing is ever sent by Cartographer: the user opens the link and submits it. See [deployment.md](deployment.md).

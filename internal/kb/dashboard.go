@@ -657,6 +657,9 @@ func (kb *KB) WriteDashboard(name string, data []byte) error {
 	if err != nil {
 		return err
 	}
+	if err := kb.CheckCommittable(path); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}

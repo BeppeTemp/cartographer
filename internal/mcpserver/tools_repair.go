@@ -944,6 +944,15 @@ func moveLegacySkill(k *kb.KB, from, to string) error {
 		return err
 	}
 	absFromDir := filepath.Dir(absFrom)
+	// The files at their new path, as for a concept move: an ignore rule that
+	// matches one would commit only its removal.
+	targets, err := moveTargets(k, kb.ConceptLocation{Expanded: true, Dir: absFromDir}, kb.ConceptLocation{Dir: absTo})
+	if err != nil {
+		return err
+	}
+	if err := k.CheckCommittable(targets...); err != nil {
+		return err
+	}
 	if err := os.Rename(absFromDir, absTo); err != nil {
 		return err
 	}

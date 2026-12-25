@@ -14,6 +14,10 @@ For each mounted KB, Meridian keeps only a **rebuildable derived index** and a p
   frontmatter, required fields, path/layout constraints and strict-map type
   palettes.
 - `if_match` protects updates from stale overwrites.
+- A write that would create a file at a path git ignores is refused as
+  `ignored_path` before any file is written, because no commit would hold it. The
+  rules are the ones git reads, the git ignore file of the server's user
+  (`core.excludesFile`) included; a tracked file is never refused.
 - Each successful logical write in a git KB produces one commit (D903: there is no
   setting that turns it off). A concept, map or index write appends its own
   one-line entry to the root `log.md` (`concept_batch`: one summary entry); asset

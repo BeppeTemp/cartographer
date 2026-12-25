@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
+	"os/exec"
 	gopath "path"
 	"path/filepath"
 	"slices"
@@ -992,6 +994,56 @@ func indexEntriesDropped(k *kb.KB, indexPath, before, after string) []string {
 	}
 	sort.Strings(dropped)
 	return dropped
+}
+
+// moveTargets lists the files a move creates: a flat page's target (and a new
+// folder's index.md stub), or every file of an expanded folder at its new
+// place but those the source already ignores (a .DS_Store moves along).
+// An ignored page the move rewrites is still checked (moveRewrites).
+func moveTargets(k *kb.KB, source, target kb.ConceptLocation) ([]string, error) {
+	if !source.Expanded {
+		files := []string{target.File}
+		// map/concept/child in a new folder: WriteConcept stubs its index.md.
+		rel, err := filepath.Rel(k.DataRoot(), target.File)
+		if err == nil && !strings.HasPrefix(rel, "..") && strings.Count(filepath.ToSlash(rel), "/") == 2 {
+			if _, err := os.Stat(filepath.Dir(target.File)); os.IsNotExist(err) {
+				files = append(files, filepath.Join(filepath.Dir(target.File), "index.md"))
+			}
+		}
+		return files, nil
+	}
+	var rels, within []string
+	if err := filepath.WalkDir(source.Dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(k.Root, p)
+		if err != nil {
+			return err
+		}
+		inside, err := filepath.Rel(source.Dir, p)
+		rels, within = append(rels, filepath.ToSlash(rel)), append(within, inside)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	ignored, err := gitx.Uncommittable(k.Root, rels)
+	if err != nil && !errors.Is(err, exec.ErrNotFound) {
+		// git's output can carry server paths: it stays in the log.
+		fmt.Fprintf(os.Stderr, "cartographer: cannot check the ignore rules of the KB: %v\n", err)
+		return nil, errors.New("cannot check the git ignore rules (details in the server log); nothing was written")
+	}
+	skip := make(map[string]bool, len(ignored))
+	for _, p := range ignored {
+		skip[p.Path] = true
+	}
+	var files []string
+	for i, rel := range rels {
+		if !skip[rel] {
+			files = append(files, filepath.Join(target.Dir, within[i]))
+		}
+	}
+	return files, nil
 }
 
 // conceptMoveRemove and conceptMoveRename are the two filesystem calls that
@@ -2081,6 +2133,9 @@ type moveOptions struct {
 	// call moved (descendants of an expanded concept included): the input of
 	// the cross-KB follow-up, kept out of the JSON result.
 	MoveMapOut *map[string]string
+	// CheckOnly stops after the validation pass, the ignore rules included:
+	// nothing is written and both returns are nil when the move would pass.
+	CheckOnly bool
 }
 
 // applyConceptMoves validates every move, applies them, rebases the moved
@@ -2234,35 +2289,129 @@ func applyConceptMoves(k *kb.KB, moves []conceptMoveEntry, rewriteLinks bool, op
 		made[parent], arrived[vm.targetID] = true, vm.sourceID
 	}
 
+	// An ignored target would be moved out of every commit: the commit would
+	// remove the source and not hold the page.
+	var targets []string
+	for _, vm := range valid {
+		files, err := moveTargets(k, vm.source, vm.target)
+		if err != nil {
+			return nil, errRes(errorResult(fmt.Sprintf("concept_move: check target %q: %v", vm.targetID, hideKBRoot(k, err.Error()))))
+		}
+		targets = append(targets, files...)
+	}
+	// The pages the move rewrites after it (moveRewrites, by their place before
+	// the move): one a rule ignores would be refused then, with the folder
+	// already renamed and an uncommitted page left behind in it.
+	moveRewrites := map[okf.ConceptID]bool{}
+	var movedDirs []movedConcept
+	allMoves := map[string]string{}
+	for _, vm := range valid {
+		maps.Copy(allMoves, vm.mappings)
+		mc := movedConcept{sourceID: vm.sourceID, targetID: vm.targetID, pages: vm.mappings}
+		if vm.expanded {
+			mc.targetDir = vm.source.Dir
+		}
+		movedDirs = append(movedDirs, mc)
+	}
+	outMap, err := outboundMoveMap(movedDirs, allMoves)
+	if err != nil {
+		return nil, errRes(errorResult(fmt.Sprintf("concept_move: %v", relPathErr(err, k.Root))))
+	}
+	for _, mc := range movedDirs {
+		if mc.targetDir == "" {
+			continue // a flat page is rewritten at its target, listed already
+		}
+		for oldID, newID := range mc.pages {
+			data, err := k.ReadConcept(okf.ConceptID(oldID))
+			if err != nil {
+				continue // not rewritten either
+			}
+			if _, err := okf.ParseFrontmatter(data.FrontmatterRaw); err != nil {
+				continue
+			}
+			oldBase, _ := k.ConceptRelPath(okf.ConceptID(oldID))
+			newBase := newID + strings.TrimPrefix(oldBase, oldID)
+			if _, n := kb.RewriteOutboundLinks(data.Body, oldBase, newBase, outMap); n > 0 {
+				moveRewrites[okf.ConceptID(oldID)] = true
+			}
+		}
+	}
+
 	// A linker whose frontmatter does not parse cannot be rewritten, and the
 	// rewrite runs after the moves: finding it there left the batch half done.
 	// Refuse before any file moves, naming every such linker.
 	if rewriteLinks {
 		var olds []okf.ConceptID
-		allMoves := map[string]string{}
-		for _, vm := range valid {
-			for old, moved := range vm.mappings {
-				olds = append(olds, okf.ConceptID(old))
-				allMoves[old] = moved
-			}
+		for old := range allMoves {
+			olds = append(olds, okf.ConceptID(old))
 		}
 		var bad []string
 		if err := k.WalkConceptsLinkingTo(olds, nil, func(id okf.ConceptID, basePath, content string) error {
 			fmRaw, body, _ := okf.SplitFrontmatter(content)
-			if _, perr := okf.ParseFrontmatter(fmRaw); perr != nil {
+			fm, perr := okf.ParseFrontmatter(fmRaw)
+			// A page that moves too is read as the pass will find it, rebased.
+			// One that does not parse is not rebased: resolve from where it is.
+			if newID, ok := allMoves[string(id)]; ok && perr == nil {
+				newBase := newID + strings.TrimPrefix(basePath, string(id))
+				body, _ = kb.RewriteOutboundLinks(body, basePath, newBase, outMap)
+				basePath = newBase
+			}
+			_, n := kb.RewriteLinks(body, basePath, allMoves, k.AssetExists)
+			switch {
+			case perr != nil:
 				// Only a linker with a link to rewrite fails the pass later
 				// (rewriteBacklinks skips one with nothing to do).
-				if _, n := kb.RewriteLinks(body, basePath, allMoves, k.AssetExists); n > 0 {
+				if n > 0 {
 					bad = append(bad, fmt.Sprintf("%s (%v)", id, perr))
 				}
+			case n > 0 || relationMoved(fm, allMoves):
+				moveRewrites[id] = true
 			}
 			return nil
 		}); err != nil {
 			return nil, errRes(errorResult(fmt.Sprintf("concept_move: list linkers: %v", relPathErr(err, k.Root))))
 		}
 		if len(bad) > 0 {
-			return nil, errRes(errorResult("concept_move: nothing moved: these pages link to a moved concept but their frontmatter does not parse, so their links cannot be rewritten; fix them first: " + strings.Join(bad, "; ")))
+			return nil, errRes(errorResult("concept_move: " + unparsedLinkersRefusal + strings.Join(bad, "; ")))
 		}
+	}
+
+	listed := make(map[string]bool, len(targets))
+	for _, t := range targets {
+		listed[t] = true
+	}
+	ids := make([]string, 0, len(moveRewrites))
+	for id := range moveRewrites {
+		ids = append(ids, string(id))
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		loc, err := k.LocateConcept(okf.ConceptID(id))
+		if err != nil {
+			return nil, errRes(errorResult(fmt.Sprintf("concept_move: check linker %q: %v", id, relPathErr(err, k.Root))))
+		}
+		file := loc.File
+		for _, vm := range valid {
+			inside, err := filepath.Rel(vm.source.Dir, file)
+			switch {
+			case vm.expanded && err == nil && filepath.IsLocal(inside):
+				file = filepath.Join(vm.target.Dir, inside)
+			case !vm.expanded && file == vm.source.File:
+				file = vm.target.File
+			default:
+				continue
+			}
+			break
+		}
+		if !listed[file] {
+			targets = append(targets, file)
+		}
+	}
+	if err := k.CheckCommittable(targets...); err != nil {
+		return nil, errRes(errorResult("concept_move: " + err.Error()))
+	}
+	if opts.CheckOnly {
+		return nil, nil
 	}
 
 	// --- apply pass: all entries already validated above. ---
@@ -2575,6 +2724,13 @@ func toolConceptMerge(k *kb.KB) Tool {
 				return errorResult(fmt.Sprintf("concept_merge: parse parent frontmatter: %v", relPathErr(err, k.Root))), nil
 			}
 			newParentBody := strings.TrimRight(parent.Body, "\n") + "\n\n## " + heading + "\n\n" + strings.TrimSpace(mergedBody) + "\n"
+			moveMap := map[string]string{params.SatelliteID: string(parentID)}
+			// Every page the merge writes is checked before the first write:
+			// a linker refused after the delete would leave a merge half done,
+			// and the restore cannot bring back a satellite git ignores.
+			if err := checkMergeCommittable(k, params.SatelliteID, parentID, moveMap); err != nil {
+				return errorResult(fmt.Sprintf("concept_merge: %v", relPathErr(err, k.Root))), nil
+			}
 			if _, err := k.WriteConcept(parentID, parentFM, newParentBody, parent.ContentHash); err != nil {
 				return errorResult(fmt.Sprintf("concept_merge: write parent %q: %v", parentID, relPathErr(err, k.Root))), nil
 			}
@@ -2584,7 +2740,6 @@ func toolConceptMerge(k *kb.KB) Tool {
 
 			// Inbound links — including from sibling satellites, which the
 			// whole-KB pass covers with no special case.
-			moveMap := map[string]string{params.SatelliteID: string(parentID)}
 			touched, replacements, err := rewriteBacklinks(k, moveMap)
 			if err != nil {
 				return errorResult(fmt.Sprintf("concept_merge: merged %q but redirecting inbound links failed: %v", params.SatelliteID, relPathErr(err, k.Root))), nil
@@ -2722,6 +2877,9 @@ func toolConceptCollapse(k *kb.KB) Tool {
 			if len(leftover) > 0 {
 				return errorResult(fmt.Sprintf("concept_collapse %q: the directory still holds %s, which would have no home after the collapse — remove it first",
 					params.ID, strings.Join(leftover, ", "))), nil
+			}
+			if err := k.CheckCommittable(flatAbs); err != nil {
+				return errorResult(fmt.Sprintf("concept_collapse %q: %v", params.ID, err)), nil
 			}
 			for _, name := range junk {
 				if err := os.RemoveAll(filepath.Join(dirAbs, name)); err != nil {
@@ -3220,6 +3378,58 @@ func joinIndex(fmRaw string, hasFM bool, body string) string {
 		return body
 	}
 	return "---\n" + strings.TrimSuffix(fmRaw, "\n") + "\n---\n" + body
+}
+
+// relationMoved reports that a superseded_by or provenance entry of fm names a
+// moved concept, so rewriteBacklinks writes the page.
+func relationMoved(fm *okf.Frontmatter, moveMap map[string]string) bool {
+	if v, ok := fm.Get("superseded_by"); ok {
+		if old, ok := v.(string); ok && moveMap[old] != "" {
+			return true
+		}
+	}
+	return slices.ContainsFunc(kb.ProvenanceEntries(fm), func(e string) bool { return moveMap[e] != "" })
+}
+
+// unparsedLinkersRefusal precedes the list of linkers whose links cannot be
+// rewritten; a move and a merge refuse them before their first write.
+const unparsedLinkersRefusal = "nothing moved: these pages link to a moved concept but their frontmatter does not parse, so their links cannot be rewritten; fix them first: "
+
+// checkMergeCommittable refuses a concept_merge that would fail or be lost
+// after its first write: a page rewriteBacklinks cannot rewrite, or the parent
+// or a linker git ignores.
+func checkMergeCommittable(k *kb.KB, satelliteID string, parentID okf.ConceptID, moveMap map[string]string) error {
+	ids := []okf.ConceptID{parentID}
+	var bad []string
+	if err := k.WalkConceptsLinkingTo([]okf.ConceptID{okf.ConceptID(satelliteID)}, []okf.ConceptID{parentID}, func(id okf.ConceptID, basePath, content string) error {
+		if string(id) == satelliteID || id == parentID {
+			return nil
+		}
+		fmRaw, body, _ := okf.SplitFrontmatter(content)
+		_, n := kb.RewriteLinks(body, basePath, moveMap, k.AssetExists)
+		fm, err := okf.ParseFrontmatter(fmRaw)
+		if err != nil && n > 0 {
+			bad = append(bad, fmt.Sprintf("%s (%v)", id, err))
+		}
+		if n > 0 || (err == nil && relationMoved(fm, moveMap)) {
+			ids = append(ids, id)
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("list linkers: %w", err)
+	}
+	if len(bad) > 0 {
+		return errors.New(unparsedLinkersRefusal + strings.Join(bad, "; "))
+	}
+	files := make([]string, 0, len(ids))
+	for _, id := range ids {
+		loc, err := k.LocateConcept(id)
+		if err != nil {
+			return fmt.Errorf("check %q: %w", id, err)
+		}
+		files = append(files, loc.File)
+	}
+	return k.CheckCommittable(files...)
 }
 
 // rewriteBacklinks rewrites every markdown/wiki-link whose resolved target is

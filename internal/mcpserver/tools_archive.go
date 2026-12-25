@@ -128,6 +128,14 @@ func toolConceptArchive(k *kb.KB) Tool {
 				return errorResult(fmt.Sprintf("concept_archive: %q is superseded, which already retires it (to relocate it, use concept_move)", params.ID)), nil
 			}
 
+			// The move's own checks run first: a refusal, an ignored target among
+			// them, comes before the status is written.
+			moves := []conceptMoveEntry{{SourceID: params.ID, TargetID: target}}
+			view := newCallerView(ctx, k)
+			if _, errRes := applyConceptMoves(k, moves, true, moveOptions{View: view, CheckOnly: true}); errRes != nil {
+				return *errRes, nil
+			}
+
 			// The status is written before the move, in the same gitWrap commit:
 			// an application error from here on is rolled back by gitWrap when the
 			// tree was clean before the call (D1549), as for concept_move.
@@ -150,9 +158,9 @@ func toolConceptArchive(k *kb.KB) Tool {
 				detail += ", " + reason
 			}
 			var moveMap map[string]string
-			result, errRes := applyConceptMoves(k, []conceptMoveEntry{{SourceID: params.ID, TargetID: target}}, true, moveOptions{
+			result, errRes := applyConceptMoves(k, moves, true, moveOptions{
 				LogTitle:       fmt.Sprintf("concept_archive: %s -> %s (%s)", params.ID, target, detail),
-				View:           newCallerView(ctx, k),
+				View:           view,
 				ReportMentions: true,
 				MoveMapOut:     &moveMap,
 			})

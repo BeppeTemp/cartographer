@@ -798,6 +798,9 @@ func toolArtifactWrite(k *kb.KB) Tool {
 				return errorResult("executable is not allowed for structured artifact files"), nil
 			}
 
+			if err := k.CheckCommittable(abs); err != nil {
+				return errorResult(fmt.Sprintf("artifact_write %q: %v", params.Path, err)), nil
+			}
 			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 				return errorResult(fmt.Sprintf("artifact_write %q: mkdir: %v", params.Path, relPathErr(err, k.Root))), nil
 			}
