@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/BeppeTemp/cartographer/internal/config"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,24 @@ func sinkRegistry(t *testing.T, blocking bool) *hooks.Registry {
 		t.Fatal(err)
 	}
 	return reg
+}
+
+// AC-grants-hook-7
+func TestBuildServerHooksGrants(t *testing.T) {
+	grants := hooks.Hook{Name: "acme/forge", Point: hooks.PointGrants}
+	second := hooks.Hook{Name: "acme/idp", Point: hooks.PointGrants}
+	proxy := config.AuthConfig{ProxyIdentity: &config.ProxyIdentitySpec{}}
+	for _, c := range []struct {
+		cfg  config.Config
+		want string
+	}{
+		{config.Config{CredentialsDir: t.TempDir(), Auth: proxy, Hooks: []hooks.Hook{grants, second}}, "2 grants hooks: at most one serves the point"},
+		{config.Config{CredentialsDir: t.TempDir(), Hooks: []hooks.Hook{grants}}, "a grants hook needs auth.proxy_identity"},
+	} {
+		if _, err := buildServerHooks(&c.cfg, nil); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("want %q, got %v", c.want, err)
+		}
+	}
 }
 
 // An audit_sink without an audit log refuses the start; with one, the sinks

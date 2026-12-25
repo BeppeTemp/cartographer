@@ -27,6 +27,7 @@ const (
 	PointAuditSink      = "audit_sink"
 	PointSecretResolver = "secret_resolver"
 	PointIdentity       = "identity"
+	PointGrants         = "grants"
 )
 
 // Failure policies, mandatory in every entry (there is no default).
@@ -46,11 +47,14 @@ const (
 	// included.
 	DefaultTimeout = 2 * time.Second
 	MaxTimeout     = 10 * time.Second
-	// DefaultCacheTTL is the cache_ttl of the resolver and identity points when
-	// the operator does not say.
+	// DefaultCacheTTL is the cache_ttl of the resolver, identity and grants
+	// points when the operator does not say.
 	DefaultCacheTTL = 60 * time.Second
 	// MaxCacheTTL bounds cache_ttl of the resolver and the identity point.
 	MaxCacheTTL = 600 * time.Second
+	// MaxGrantsCacheTTL bounds cache_ttl of the grants point: it is part of how
+	// long a revoked access lasts.
+	MaxGrantsCacheTTL = 300 * time.Second
 	// MaxReasonLen bounds a deny reason, in printable characters.
 	MaxReasonLen = 200
 	// maxIdentityHeaders bounds the headers an identity hook is handed.
@@ -77,7 +81,7 @@ type Hook struct {
 	KBs       []string      // write_veto: narrow to these KBs; empty means every KB
 	BatchSize int           // audit_sink
 	Blocking  bool          // audit_sink
-	CacheTTL  time.Duration // secret_resolver and identity
+	CacheTTL  time.Duration // secret_resolver, identity and grants
 	Headers   []string      // identity: request headers handed to the hook
 }
 
@@ -103,9 +107,9 @@ func (h *Hook) Normalize() error {
 	}
 	fail := func(f string, a ...any) error { return fmt.Errorf("hook %q: %s", h.Name, fmt.Sprintf(f, a...)) }
 	switch h.Point {
-	case PointWriteVeto, PointAuditSink, PointSecretResolver, PointIdentity:
+	case PointWriteVeto, PointAuditSink, PointSecretResolver, PointIdentity, PointGrants:
 	default:
-		return fail("point %q: want write_veto, audit_sink, secret_resolver or identity", h.Point)
+		return fail("point %q: want write_veto, audit_sink, secret_resolver, identity or grants", h.Point)
 	}
 	if h.Plugin != m[1] {
 		return fail("plugin %q must be the namespace of the name (%q)", h.Plugin, m[1])
@@ -139,6 +143,9 @@ func (h *Hook) Normalize() error {
 	if h.Point == PointSecretResolver && h.FailurePolicy != FailClosed {
 		return fail("failure_policy: a secret resolver has nothing to open to, it must be fail_closed")
 	}
+	if h.Point == PointGrants && h.FailurePolicy != FailClosed {
+		return fail("failure_policy: a grants hook has nothing to open to, it must be fail_closed")
+	}
 	if h.Point == PointSecretResolver && h.Mode == ModeDryRun {
 		// A resolver supplies a value or nothing: there is no observe-only
 		// resolver, and silently enforcing one would hand out live values.
@@ -150,8 +157,9 @@ func (h *Hook) Normalize() error {
 	if (h.BatchSize != 0 || h.Blocking) && h.Point != PointAuditSink {
 		return fail("batch_size and blocking apply to audit_sink only")
 	}
-	if h.CacheTTL != 0 && h.Point != PointSecretResolver && h.Point != PointIdentity {
-		return fail("cache_ttl applies to secret_resolver and identity only")
+	cached := h.Point == PointSecretResolver || h.Point == PointIdentity || h.Point == PointGrants
+	if h.CacheTTL != 0 && !cached {
+		return fail("cache_ttl applies to secret_resolver, identity and grants only")
 	}
 	if len(h.Headers) > 0 && h.Point != PointIdentity {
 		return fail("headers applies to identity only")
@@ -166,11 +174,15 @@ func (h *Hook) Normalize() error {
 			return fail("headers: %q is not an allowed header name", name)
 		}
 	}
-	if h.CacheTTL == 0 && (h.Point == PointSecretResolver || h.Point == PointIdentity) {
+	if h.CacheTTL == 0 && cached {
 		h.CacheTTL = DefaultCacheTTL
 	}
-	if h.CacheTTL < 0 || h.CacheTTL > MaxCacheTTL {
-		return fail("cache_ttl %s: want up to %s", h.CacheTTL, MaxCacheTTL)
+	maxTTL := MaxCacheTTL
+	if h.Point == PointGrants {
+		maxTTL = MaxGrantsCacheTTL
+	}
+	if h.CacheTTL < 0 || h.CacheTTL > maxTTL {
+		return fail("cache_ttl %s: want up to %s", h.CacheTTL, maxTTL)
 	}
 	if h.Point == PointAuditSink {
 		if h.BatchSize < 0 || h.BatchSize > 1000 {

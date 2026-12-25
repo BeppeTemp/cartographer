@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
 )
@@ -186,8 +188,13 @@ func validateProxyIdentity(a AuthConfig, proxyTokens int) error {
 	if proxyTokens == 0 {
 		return fmt.Errorf("proxy_identity needs at least one token with proxy: true")
 	}
-	if len(p.GroupRoles) == 0 {
-		return fmt.Errorf("proxy_identity: group_roles maps no group to a role, so nobody could sign in")
+	if p.GroupGrants != nil {
+		if err := validateGrantPrefix(p.GroupGrants.Prefix); err != nil {
+			return err
+		}
+	}
+	if len(p.GroupRoles) == 0 && p.GroupGrants == nil && !a.GrantsHook {
+		return fmt.Errorf("proxy_identity: nobody could sign in: group_roles maps no group to a role, group_grants is not set and no grants hook is declared")
 	}
 	roles := make(map[string]bool, len(a.Roles))
 	for _, r := range a.Roles {
@@ -199,6 +206,17 @@ func validateProxyIdentity(a AuthConfig, proxyTokens int) error {
 				return fmt.Errorf("proxy_identity: group %q maps to unknown role %q", g, name)
 			}
 		}
+	}
+	return nil
+}
+
+// validateGrantPrefix judges group_grants.prefix. An empty one would read every
+// group as a grant.
+func validateGrantPrefix(prefix string) error {
+	n := utf8.RuneCountInString(prefix)
+	bad := strings.IndexFunc(prefix, func(r rune) bool { return !unicode.IsPrint(r) || unicode.IsSpace(r) || r == '<' || r == '>' })
+	if n < 1 || n > 64 || bad >= 0 {
+		return fmt.Errorf("proxy_identity: group_grants.prefix must be 1 to 64 printable characters, without whitespace, \"<\" or \">\"")
 	}
 	return nil
 }

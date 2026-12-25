@@ -289,7 +289,8 @@ func (c *Config) serverValue(path string) (any, bool) {
 	case "auth.proxy_identity":
 		return c.Auth.ProxyIdentity != nil, c.Auth.ProxyIdentity != nil
 	case "auth.proxy_identity.trusted_addresses", "auth.proxy_identity.user_header", "auth.proxy_identity.groups_header",
-		"auth.proxy_identity.groups_separator", "auth.proxy_identity.group_roles", "auth.proxy_identity.require_user":
+		"auth.proxy_identity.groups_separator", "auth.proxy_identity.group_roles", "auth.proxy_identity.require_user",
+		"auth.proxy_identity.group_grants", "auth.proxy_identity.group_grants.prefix":
 		pi := c.Auth.ProxyIdentity
 		if pi == nil {
 			return nil, false
@@ -305,6 +306,13 @@ func (c *Config) serverValue(path string) (any, bool) {
 			return str(pi.GroupsSeparator)
 		case "auth.proxy_identity.require_user":
 			return pi.RequiresUser(), pi.RequireUser != nil
+		case "auth.proxy_identity.group_grants":
+			return pi.GroupGrants != nil, pi.GroupGrants != nil
+		case "auth.proxy_identity.group_grants.prefix":
+			if pi.GroupGrants == nil {
+				return nil, false
+			}
+			return str(pi.GroupGrants.Prefix)
 		}
 		return pi.GroupRoles, len(pi.GroupRoles) > 0
 	case "auth.roles":

@@ -22,7 +22,7 @@ only the pages relevant to your task.
 | [sync.md](sync.md) | Client ↔ server provisioning sync: manifest+revision, lockfile, drift detection, layered triggers, prune, path-portability placeholders |
 | [api.md](api.md) | The public read API for applications: the `/api/v1` prefix (never `/api/ui/v1`), the stable routes, what each tier promises, errors and the changes to the stable routes |
 | [deprecation.md](deprecation.md) | The deprecation and support policy: the closed list of contracts, one minor of notice before a removal, the supported versions and how a deprecation is announced |
-| [hooks.md](hooks.md) | The hook protocol: HTTP webhooks at four points of the core (write veto, audit sink, secret resolver, identity), versioning, failure policy and breaker, request and response of each point with examples, and the JSON Schemas in `docs/schemas/hooks/` |
+| [hooks.md](hooks.md) | The hook protocol: HTTP webhooks at five points of the core (write veto, audit sink, secret resolver, identity, grants), versioning, failure policy and breaker, request and response of each point with examples, and the JSON Schemas in `docs/schemas/hooks/` |
 | [plugins.md](plugins.md) | Plugins: a git repository or folder that adds clients, skills, subagents, hooks, commands and MCP tools; manifest, approval per version, the Starlark script model and its permissions, a worked example; the plugins film is at the top |
 | [plugins-server-scripts.md](plugins-server-scripts.md) | Plugins: the server side's script (`server.star`): the family, the permissions of the server side, hosts and env, `kb.call` as the caller, the served tools |
 | [plugins-server-data.md](plugins-server-data.md) | Plugins: the server side's data families: roles (`from:` templates for `auth.roles`), presets, personal-data patterns for the `personal_data` lint check |
@@ -37,6 +37,7 @@ only the pages relevant to your task.
 | [overview.md](overview.md) | Current architecture, runtime shapes, principles and component diagram |
 | [concurrency.md](concurrency.md) | Single-writer boundary, git sync, `if_match` and conflict registry |
 | [transport-auth.md](transport-auth.md) | stdio / HTTP transport, static bearer tokens, per-KB scopes and statelessness |
+| [external-identity.md](external-identity.md) | The `identity` hook and grants (group-name convention, `grants` hook): what an external system says about a person behind a proxy, under the proxy token's ceiling |
 | [loop.md](loop.md) | Current read, write, validate and lint workflow |
 | [kb-relations.md](kb-relations.md) | `depends_on` and `contains` in a KB's `settings.yaml`: declaration, remote guard, default-branch read |
 | [kb-inheritance.md](kb-inheritance.md) | What a KB hands down to its descendants' readers: `descent` (`full` or `projected`) in `settings.yaml`, read from the default branch |
@@ -112,7 +113,7 @@ page that was not touched; the table and the file change together, and a test
 | Atlas branding plugin point: the branding folder (`internal/branding`) | `plugins.md` §Atlas branding |
 | A plugin's Atlas page: `page/`, its serving, the handshake and the calls to its plugin (`internal/atlasext/page.go`, `internal/mcpserver/uiapi_pluginpage.go`, `internal/mcpserver/uiapi_pluginrelay.go`, `web/src/components/PluginPage.tsx`, `web/src/components/pluginRelay.ts`) | `plugins-atlas-page.md` |
 | Client or service subcommands (`setup`/`agents`/`connect`/`disconnect`/`reconnect`/`status`/`sync`/`call`/`docs`/`doctor`/`service`…), `docsfs.go` and `internal/docskb` (the embedded docs and their generated KB), or server YAML config | `configurator.md` (Compass) / `deployment.md` (Meridian config) |
-| Token/scope format or enforcement (`kb:<name>:r\|rw`), git identity (author, committer, `Cartographer-Token`) or SOPS | `transport-auth.md` (auth/scopes) + `deployment.md` (server config, `KBSpec`) |
+| Token/scope format or enforcement (`kb:<name>:r\|rw`), git identity (author, committer, `Cartographer-Token`) or SOPS | `transport-auth.md` (auth/scopes; `external-identity.md` for the identity hook and grants) + `deployment.md` (server config, `KBSpec`) |
 | New provisioning `kind` (beyond skill/agent/hook) or per-provider destination | `configurator.md` (client) + `sync.md` (manifest/diff) + its `KindInfo` in `contract.Kinds` (the Atlas lists it; a test fails without it, D864) |
 | A feature is **not** implemented (deferred, planned, "future work") | An `idea` issue, which the maintainer records in the backlog and closes (`CONTRIBUTING.md` §Issues: bug, idea) — never prose in `docs/`. The page keeps only the current limit, with a link to the issue |
 | Project status, task or bug changes | GitHub issue / pull request / release; update `CHANGELOG.md` only through the release workflow (which groups the newest section by area, D865) |

@@ -25,7 +25,7 @@
 {"q": "how are secrets stored encrypted with SOPS in a KB?", "want": ["using-cartographer/skills-services-secrets/sops-files"]}
 {"q": "how does sync detect drift on the client?", "want": ["using-cartographer/sync/on-disk-verification-and-healing-d139", "using-cartographer/sync/detection-and-triggers-layered-model"]}
 {"q": "what are the core concepts of sync: manifest, revision and lockfile?", "want": ["using-cartographer/sync/core-concepts"]}
-{"q": "what are the four hook points?", "want": ["using-cartographer/hooks/the-four-points"]}
+{"q": "what are the five hook points?", "want": ["using-cartographer/hooks/the-five-points"]}
 {"q": "what is the failure policy of a hook and its circuit breaker?", "want": ["using-cartographer/hooks/failure-policy-circuit-breaker-dry-run"]}
 {"q": "how do I write my first plugin?", "want": ["using-cartographer/plugins/write-your-first-plugin"]}
 {"q": "which permissions a plugin manifest declares?", "want": ["using-cartographer/plugins/manifest-permissions"]}
@@ -36,6 +36,8 @@
 {"q": "how do changes land in the KB through the single writer?", "want": ["internals-contributing/concurrency/how-changes-land", "internals-contributing/concurrency/writer-boundary"]}
 {"q": "where is a git merge conflict recorded in the conflict registry?", "want": ["internals-contributing/concurrency/conflict-registry"]}
 {"q": "how do bearer tokens and per-KB scopes work?", "want": ["internals-contributing/transport-auth/per-kb-scopes", "internals-contributing/transport-auth/enabling-bearer-authentication"]}
+{"q": "how does an identity hook name the person behind a proxy?", "want": ["internals-contributing/external-identity/identity-hook", "internals-contributing/external-identity", "using-cartographer/hooks/the-five-points-identity"]}
+{"q": "how does the group-name convention grant a KB without a role?", "want": ["internals-contributing/external-identity/grants"]}
 {"q": "what are the transports of the MCP server, stdio and HTTP?", "want": ["internals-contributing/transport-auth/transports", "internals-contributing/transport-auth/transports-one-routed-topology-d288"]}
 {"q": "what is the operating loop to orient, read and write?", "want": ["internals-contributing/loop/orient-and-read", "internals-contributing/loop/write"]}
 {"q": "how does a page link a page of another mounted KB?", "want": ["internals-contributing/cross-kb-links", "internals-contributing/cross-kb-links/syntax-extraction-and-storage"]}

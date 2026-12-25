@@ -1,9 +1,10 @@
 # Hooks: the protocol contract
 
-Meridian calls external **hooks** at four points of the core, so that governance (a change
+Meridian calls external **hooks** at five points of the core, so that governance (a change
 approval, an external audit store, a vault, a directory) can live in a plugin without the server
 running third-party code. A hook is a separate HTTP service; it supplies an input or denies, and
-it can never replace a decision of the core. This page is the contract a hook author builds
+it can never replace a decision of the core (the [`grants`](#grants) point supplies permissions,
+under a ceiling the core holds). This page is the contract a hook author builds
 against; the server-side keys are in [deployment](deployment.md) §Configuration: flags, env, YAML
 (the `hooks:` paragraph). Why: `D1957`.
 
@@ -13,7 +14,7 @@ One transport: a `POST` of a JSON object to the entry's `url`, with these header
 
 | Header | Value |
 |---|---|
-| `Cartographer-Hook` | the point (`write_veto`, `audit_sink`, `secret_resolver`, `identity`) |
+| `Cartographer-Hook` | the point (`write_veto`, `audit_sink`, `secret_resolver`, `identity`, `grants`) |
 | `Cartographer-Hook-Version` | the protocol version, an integer: `1` |
 | `Cartographer-Request-Id` | 32 hex characters, also in the body |
 | `Authorization` | `Bearer <the content of the entry's credential file>` (trimmed; a regular file of at most 4096 bytes, not empty: anything else refuses the start, naming the hook) |
@@ -36,7 +37,9 @@ the request's is a failure.
 **Answers are input or deny.** Where a point decides, the answer is `"decision": "deny"` (with an
 optional `reason`) or anything else, which is **no opinion**: `allow` is no opinion too, so a hook
 can only turn a core allow into a deny. The core decides first: a hook is never asked about a
-request the core refused. A `reason` is cut to 200 printable characters and only ever shown to the
+request the core refused. The one exception is the `grants` point, which supplies permissions: the
+core clamps them by the proxy token's own and they never carry secrets or artifact writes, so
+they widen a person only inside what the operator gave the proxy. A `reason` is cut to 200 printable characters and only ever shown to the
 caller inside the coded denial (and, for a hook in `dry_run`, in the server log line that records what it would
 have denied); no hook output reaches a commit, a file path or a shell.
 
@@ -63,11 +66,11 @@ timeout per request. A
 call the caller cancelled is not a failure of the hook (the breaker is untouched), but it has no
 answer, so the policy still decides. `mode: dry_run` calls the hook and records what it would have
 decided (`dry_run_deny`) without ever acting on its answer. A `secret_resolver` must be
-`fail_closed` and refuses `dry_run`; an `audit_sink` ignores `mode`. Failures and circuit
+`fail_closed` and refuses `dry_run`; a `grants` hook must be `fail_closed`; an `audit_sink` ignores `mode`. Failures and circuit
 transitions are logged with the hook name, never a body, a URL query or a credential (a dry-run deny logs the
 hook's reason).
 
-## The four points
+## The five points
 
 ### `write_veto`
 
@@ -191,7 +194,7 @@ Names the person behind a trusted proxy: asked only for a request on a `proxy: t
 trusted peer whose user header carries an identity (`auth.proxy_identity`), never for a public path.
 The answer is only names: the core maps the groups to roles and clamps them by the proxy token, so
 the hook can never exceed it. Cached for `cache_ttl` (default 60 s). See
-[transport-auth](transport-auth.md) §Identity and audit boundaries.
+[external-identity](external-identity.md) §Identity hook.
 
 | Request field | Meaning |
 |---|---|
@@ -216,6 +219,39 @@ identity stays.
 <!-- hook-example: identity response -->
 ```json
 {"version":1,"user":"user","groups":["staff","ops"]}
+```
+
+### `grants`
+
+Says which KBs, with what access, a person behind a trusted proxy has: an external system (forge
+groups, an IdP) instead of a role per group in the server config. At most one, and
+`auth.proxy_identity` must be set. A plain token has no external identity and keeps its scopes.
+`failure_policy` must be `fail_closed`, and here it means **no external grants**: the person keeps
+the `group_roles` policy, never a wider one. `cache_ttl` is at most 300 s (default 60 s). See
+[external-identity](external-identity.md) §Grants.
+
+| Request field | Meaning |
+|---|---|
+| `peer` | the client address |
+| `token_id` | the proxy token's id |
+| `principal` | `id` (`user:<user>`), `user` and `groups` (sorted), as the identity left them |
+
+| Response field | Meaning |
+|---|---|
+| `grants` | an array of `{kb, access, maps?}`: `access` is `r` or `rw`, `maps` narrows to those maps; absent or empty, no external grant |
+| `decision` | `deny` refuses the person with a `403` (`grants denied`; a `reason` is not shown) |
+
+The answer is judged whole: at most 256 grants, a `kb` of letters, digits, `_` and `-`, at most 32
+`maps` of one path segment each. It has no admin, journal or type field.
+
+<!-- hook-example: grants request -->
+```json
+{"version":1,"hook":"acme/forge","request_id":"0123456789abcdef0123456789abcdef","time":"2026-01-01T10:00:00Z","peer":"192.0.2.7","token_id":"sso","principal":{"id":"user:user","user":"user","groups":["ops","staff"]}}
+```
+
+<!-- hook-example: grants response -->
+```json
+{"version":1,"grants":[{"kb":"kb-a","access":"rw"},{"kb":"kb-b","access":"r","maps":["runbooks"]}]}
 ```
 
 ## A hook-side plugin calling back

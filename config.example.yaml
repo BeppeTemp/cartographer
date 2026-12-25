@@ -120,7 +120,8 @@ auth:
   # declared proxy: true (never admin; its scopes or roles are the ceiling of
   # every person behind it) and names the person in a header; the server
   # believes the header only from trusted_addresses and on that token. The
-  # groups map to roles through group_roles. A running server picks up a change
+  # groups map to roles through group_roles; group_grants and a grants hook can
+  # grant more, under the same ceiling. A running server picks up a change
   # without a restart.
   # proxy_identity:
   #   CIDRs (or addresses) of the proxy's TCP peer; required. A /0 prefix is
@@ -145,10 +146,19 @@ auth:
   #   require_user: true
   #
   #   Group name to the roles it grants. A person's permissions are the union of
-  #   their groups' roles, clamped by the proxy token's own; no mapped group is a
-  #   403.
+  #   their groups' roles and of any grants (group_grants, a grants hook), clamped
+  #   by the proxy token's own; nothing granted is a 403. May be empty when
+  #   group_grants is set or a grants hook is declared.
   #   group_roles:
   #     staff: [runbook-editor]
+  #
+  #   The group-name convention: a group named <prefix><kb>[/<map>]:<r|rw> grants
+  #   content access to that KB (or map) without a role, clamped by the proxy
+  #   token, never secrets nor artifact writes. Absent: off.
+  #   group_grants:
+  #     Required in group_grants: what a group name starts with to be read as a
+  #     grant; 1 to 64 printable characters, no whitespace, < or >.
+  #     prefix: ""
 
 # The KBs to clone and mount: each entry has a remote. A KB that is a folder
 # under data is discovered and needs no entry. KBs from
@@ -321,9 +331,10 @@ api:
 #     min_replicas: 1
 
 # The hook points the server calls, one HTTP webhook each (protocol version
-# 1). A hook can supply an input or deny, never allow: the core decides first
-# and a hook can only turn an allow into a deny. An entry is active only when
-# its plugin is pinned in plugins. Empty or absent: the server behaves as
+# 1). A hook can supply an input or deny: the core decides first and a hook
+# can only turn an allow into a deny. The exception is a grants hook, which
+# supplies permissions bounded by the proxy token's. An entry is active only
+# when its plugin is pinned in plugins. Empty or absent: the server behaves as
 # without hooks. YAML only.
 # Needs a restart
 # hooks:

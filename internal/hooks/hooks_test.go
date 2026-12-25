@@ -61,6 +61,38 @@ func TestNormalizeRefusals(t *testing.T) {
 	}
 }
 
+// AC-grants-hook-6
+func TestNormalizeGrants(t *testing.T) {
+	t.Parallel()
+	grants := func(edit func(*Hook)) (Hook, error) {
+		h := valid()
+		h.Point, h.FailurePolicy = PointGrants, FailClosed
+		edit(&h)
+		err := h.Normalize()
+		return h, err
+	}
+	h, err := grants(func(*Hook) {})
+	if err != nil || h.CacheTTL != DefaultCacheTTL {
+		t.Fatalf("defaults: %v, cache_ttl %s", err, h.CacheTTL)
+	}
+	if _, err := grants(func(h *Hook) { h.Mode, h.CacheTTL = ModeDryRun, MaxGrantsCacheTTL }); err != nil {
+		t.Errorf("dry_run at the TTL cap: %v", err)
+	}
+	for key, edit := range map[string]func(*Hook){
+		"failure_policy": func(h *Hook) { h.FailurePolicy = FailOpen },
+		"kbs":            func(h *Hook) { h.KBs = []string{"kb-a"} },
+		"headers":        func(h *Hook) { h.Headers = []string{"X-Session"} },
+		"blocking":       func(h *Hook) { h.Blocking = true },
+		"batch_size":     func(h *Hook) { h.BatchSize = 1 },
+		"cache_ttl":      func(h *Hook) { h.CacheTTL = MaxGrantsCacheTTL + time.Second },
+	} {
+		h, err := grants(edit)
+		if err == nil || !strings.Contains(err.Error(), h.Name) || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s: %v", key, err)
+		}
+	}
+}
+
 func TestLoopbackHTTPAccepted(t *testing.T) {
 	for _, u := range []string{"http://127.0.0.1:9/v", "http://localhost/v", "http://[::1]:8080/v"} {
 		h := valid()
