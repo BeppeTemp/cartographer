@@ -859,6 +859,13 @@ func (m *MultiKBServer) CallKB(ctx context.Context, name, tool string, args json
 	if !ok {
 		return errorResult(fmt.Sprintf("kb %q is not mounted", name))
 	}
+	if k := srv.kbRef; k != nil {
+		done, ok := k.Use() // a write here must land before the unmount's flush
+		if !ok {
+			return errorResult(fmt.Sprintf("kb %q is not mounted", name))
+		}
+		defer done()
+	}
 	return srv.callTool(ctx, tool, args)
 }
 

@@ -30,6 +30,21 @@ type kbSearchState struct {
 
 func setSearchState(st *kbSearchState) { st.k.Attach(st) }
 
+// RetiredStandIn is what kb.Mounts keeps of an unmounted KB once its calls have
+// ended: its root, its authorization name and when it went, without the caches,
+// indexes and server the KB itself holds.
+func RetiredStandIn(k *kb.KB) *kb.KB {
+	t := &kb.KB{Root: k.Root, AuthName: k.AuthName}
+	t.SetDetached(true)
+	t.Seal(true)
+	if st := searchStateFor(k); st != nil {
+		gone := &kbSearchState{k: t}
+		gone.retiredAt.Store(st.retiredAt.Load())
+		setSearchState(gone)
+	}
+	return t
+}
+
 // searchStateFor returns the search state of k, nil for a KB the server did
 // not register: a KB with no state is never searched by another.
 func searchStateFor(k *kb.KB) *kbSearchState {

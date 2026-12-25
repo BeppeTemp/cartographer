@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"maps"
 	"sort"
 	"sync/atomic"
 )
@@ -23,12 +24,25 @@ type Mounts interface {
 	Canonical(name string) string
 	// NamesFor lists the current name and every alias pointing at it, sorted.
 	NamesFor(current string) []string
+	// Retired finds, by name or alias, a KB unmounted while the server runs.
+	// Lookup never does: it is for a request already past dispatch, which
+	// must still judge the caller's rights on what it read of that KB.
+	Retired(name string) (*KB, bool)
 }
 
 type mounts struct {
 	byName  map[string]*KB
 	order   []string
 	aliases map[string]string // from -> to, flat, single hop
+	retired map[string]*KB
+}
+
+// NewMountsRetiring is NewMounts for a server that has unmounted the KBs of
+// retired, by their mount name. retired is copied.
+func NewMountsRetiring(byName map[string]*KB, order []string, aliases map[string]string, retired map[string]*KB) Mounts {
+	m := NewMounts(byName, order, aliases).(*mounts)
+	m.retired = maps.Clone(retired)
+	return m
 }
 
 // NewMounts builds the set the server hands to every KB. byName and aliases
@@ -79,6 +93,14 @@ func (m *mounts) Lookup(name string) (*KB, bool) {
 	return nil, false
 }
 
+func (m *mounts) Retired(name string) (*KB, bool) {
+	if _, ok := m.byName[name]; ok {
+		return nil, false
+	}
+	k, ok := m.retired[m.Canonical(name)]
+	return k, ok
+}
+
 func (m *mounts) Names() []string { return append([]string(nil), m.order...) }
 
 func (m *mounts) Canonical(name string) string {
@@ -87,6 +109,9 @@ func (m *mounts) Canonical(name string) string {
 	}
 	if to, ok := m.aliases[name]; ok {
 		if _, ok := m.byName[to]; ok {
+			return to
+		}
+		if _, ok := m.retired[to]; ok {
 			return to
 		}
 	}
@@ -136,7 +161,45 @@ func (k *KB) Attached() any { return k.attached.Load() }
 // SetDetached says the server no longer serves this KB, which the Mounts of
 // other KBs may still hold. Its folder can then be removed: a cross-KB lookup
 // that cannot read it leaves it out instead of failing for every other KB.
-func (k *KB) SetDetached(v bool) { k.detached.Store(v) }
+func (k *KB) SetDetached(v bool) {
+	k.detached.Store(v)
+	if !v {
+		k.users.CompareAndSwap(-1, 0) // served again: the Seal is over
+	}
+}
+
+// Use says a call served by another KB is about to use what the server keeps
+// open for this one (its search index, its push), so an unmount waits for
+// done. ok is false, and nothing is held, once the unmount has sealed the KB:
+// until then a request past dispatch still gets it.
+func (k *KB) Use() (done func(), ok bool) {
+	for {
+		n := k.users.Load()
+		if n < 0 {
+			return nil, false
+		}
+		if k.users.CompareAndSwap(n, n+1) {
+			return func() {
+				// Not below a Seal that gave up waiting.
+				for n := k.users.Load(); n > 0 && !k.users.CompareAndSwap(n, n-1); n = k.users.Load() {
+				}
+			}, true
+		}
+	}
+}
+
+// Seal refuses every later Use and reports true, unless one is not done yet;
+// force seals anyway.
+func (k *KB) Seal(force bool) bool {
+	if force {
+		k.users.Store(-1)
+		return true
+	}
+	return k.users.CompareAndSwap(0, -1) || k.users.Load() < 0
+}
+
+// InUse says a Use is not done yet.
+func (k *KB) InUse() bool { return k.users.Load() > 0 }
 
 // MountName is the name this KB is mounted under: the entry of Names() whose
 // Lookup is this very *KB (an alias never counts). Empty when Mounts() is nil

@@ -126,6 +126,11 @@ func toolConceptTransfer(src *kb.KB, deps Deps) Tool {
 		if err := authorizeTransferTarget(ctx, src, dst, p.TargetKB, p.Moves); err != nil {
 			return errorResult(err.Error()), nil
 		}
+		done, ok := dst.Use()
+		if !ok {
+			return errorResult(fmt.Sprintf("unknown target_kb %q", p.TargetKB)), nil
+		}
+		defer done()
 
 		return runTransfer(ctx, args, src, srcName, dst, p), nil
 	}

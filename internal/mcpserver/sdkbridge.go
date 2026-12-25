@@ -349,6 +349,7 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 // end the process and every KB and agent on it. The stack is logged and an
 // audit call already opened is closed with the internal-error outcome.
 func (s *Server) callToolChecked(ctx context.Context, name string, args json.RawMessage, check func(*Tool, json.RawMessage) error) (res ToolResult, resErr error) {
+	defer s.beginCall()()
 	var open *auditCall // the audit call whose completion is still owed
 	defer func() {
 		r := recover()

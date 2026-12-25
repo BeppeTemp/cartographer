@@ -121,6 +121,13 @@ func searchLineage(ctx requestContext, k *kb.KB, plan lineagePlan, q searchQuery
 		if st == nil {
 			continue
 		}
+		if i > 0 {
+			done, ok := st.k.Use() // its index stays open until the search ends
+			if !ok {
+				continue
+			}
+			defer done()
+		}
 		sources = append(sources, source{name: n, st: st, pass: &searchPass{}})
 	}
 

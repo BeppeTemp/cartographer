@@ -26,8 +26,8 @@ import (
 // pushMu-guarded state authoritative and pushWake a pure "recheck now" poke
 // avoids that class of race entirely.
 //
-// The worker is started lazily on first use (ensurePushWorker) and, once
-// started, runs for the lifetime of the process — parked on a channel
+// The worker is started lazily on first use (ensurePushWorker) and, unless
+// StopPushWorker ends it, runs for the lifetime of the process — parked on a channel
 // receive between signals. This is a deliberate, bounded "leak": one
 // goroutine per KB that scheduled a push, acceptable because the number of
 // KBs a server mounts is small and fixed. With SyncOutDebounce == 0 a write
@@ -46,7 +46,9 @@ func (k *KB) ensurePushWorker() {
 	if k.pushStarted {
 		return
 	}
-	k.pushWake = make(chan struct{}, 1)
+	if k.pushWake == nil { // kept across a restart: wakePushWorker reads it unlocked
+		k.pushWake = make(chan struct{}, 1)
+	}
 	k.pushStarted = true
 	go k.pushWorkerLoop()
 }
@@ -110,12 +112,28 @@ func (k *KB) FlushPush(timeout time.Duration) error {
 	}
 }
 
+// StopPushWorker ends the worker once nothing is pending, so it no longer keeps
+// an unmounted KB in memory. A later SchedulePush still pushes.
+func (k *KB) StopPushWorker() {
+	k.pushMu.Lock()
+	defer k.pushMu.Unlock()
+	k.pushStop = true
+	if k.pushStarted {
+		k.wakePushWorker()
+	}
+}
+
 // pushWorkerLoop is the body of the per-KB async push worker goroutine
-// started by ensurePushWorker. It never returns.
+// started by ensurePushWorker. It returns only after StopPushWorker.
 func (k *KB) pushWorkerLoop() {
 	for {
 		k.pushMu.Lock()
 		if !k.pushPending {
+			if k.pushStop {
+				k.pushStarted = false
+				k.pushMu.Unlock()
+				return
+			}
 			k.pushMu.Unlock()
 			<-k.pushWake
 			continue
