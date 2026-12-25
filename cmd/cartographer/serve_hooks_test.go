@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"github.com/BeppeTemp/cartographer/internal/config"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/audit"
 	"github.com/BeppeTemp/cartographer/internal/hooks"
+	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 )
 
 func sinkRegistry(t *testing.T, blocking bool) *hooks.Registry {
@@ -42,6 +45,59 @@ func TestBuildServerHooksGrants(t *testing.T) {
 		if _, err := buildServerHooks(&c.cfg, nil); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("want %q, got %v", c.want, err)
 		}
+	}
+}
+
+func TestBuildServerHooksDeclaredPoints(t *testing.T) {
+	creds := t.TempDir()
+	if err := os.WriteFile(filepath.Join(creds, "acme.token"), []byte("tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entry := func(name, point string) hooks.Hook {
+		return hooks.Hook{Name: "acme/" + name, Point: point, Plugin: "acme", URL: "http://127.0.0.1:1/x",
+			Credential: "acme.token", FailurePolicy: hooks.FailClosed}
+	}
+	build := func(declared []string, entries ...hooks.Hook) (*hooks.Registry, string, error) {
+		p := &core.Plugin{Manifest: core.Manifest{Name: "acme", Components: map[core.Side]core.Component{core.SideServer: {Hooks: declared}}}}
+		var buf bytes.Buffer
+		old := log.Writer()
+		log.SetOutput(&buf)
+		defer log.SetOutput(old)
+		reg, err := buildServerHooks(&config.Config{CredentialsDir: creds, Hooks: entries}, []*core.Plugin{p})
+		return reg, buf.String(), err
+	}
+	sink := entry("siem", hooks.PointAuditSink)
+
+	// AC-manifest-hooks-5
+	reg, out, err := build([]string{hooks.PointAuditSink}, sink)
+	if err != nil || reg.Len() != 1 || out != "" {
+		t.Errorf("declared: %v, log %q", err, out)
+	}
+	// AC-manifest-hooks-6
+	reg, out, err = build(nil, sink)
+	want := "warning: hook acme/siem: plugin acme declares no hooks list under components.server; a later release will refuse to start without it: add hooks: [audit_sink] there, set cartographer: \">=0.34.0\", then vendor the plugin again and pin the new digest"
+	if err != nil || reg.Len() != 1 || strings.Count(out, "warning:") != 1 || !strings.Contains(out, want) {
+		t.Errorf("no key: %v, log %q", err, out)
+	}
+	// One line per hook, and the advice names every configured point.
+	_, out, err = build(nil, sink, entry("vault", hooks.PointSecretResolver))
+	if err != nil || strings.Count(out, "add hooks: [audit_sink, secret_resolver]") != 2 {
+		t.Errorf("two hooks, no key: %v, log %q", err, out)
+	}
+	// AC-manifest-hooks-7
+	_, _, err = build([]string{hooks.PointWriteVeto, hooks.PointIdentity}, sink)
+	want = `config: hooks: hook "acme/siem": plugin "acme" does not implement point "audit_sink": its manifest lists write_veto, identity`
+	if err == nil || err.Error() != want {
+		t.Errorf("other points: %v", err)
+	}
+	// AC-manifest-hooks-8
+	reg, out, err = build([]string{hooks.PointAuditSink, hooks.PointWriteVeto}, sink)
+	if err != nil || reg.Len() != 1 || len(reg.ForPoint(hooks.PointWriteVeto)) != 0 || out != "" {
+		t.Errorf("declared, not configured: %v, log %q", err, out)
+	}
+	reg, out, err = build([]string{hooks.PointAuditSink})
+	if err != nil || reg != nil || out != "" {
+		t.Errorf("no entry: %v %v, log %q", reg, err, out)
 	}
 }
 

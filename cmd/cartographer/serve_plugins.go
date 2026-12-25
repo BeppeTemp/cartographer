@@ -265,6 +265,9 @@ func logServerPlugins(plugins []*core.Plugin, tools []servedPluginTool) {
 		if x := serverExportCount(p); x > 0 {
 			line += fmt.Sprintf(", exports %d", x)
 		}
+		if points := p.Manifest.Components[core.SideServer].Hooks; points != nil {
+			line += ", hooks " + strings.Join(points, ", ")
+		}
 		log.Print(line)
 	}
 }

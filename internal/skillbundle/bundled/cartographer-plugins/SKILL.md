@@ -1,7 +1,7 @@
 ---
 name: cartographer-plugins
 description: Install, review, update and write Cartographer plugins; use when the user asks to add a plugin, a fork or in-house client, a plugin command or tool, or to author one.
-version: "1.0"
+version: "1.1"
 ---
 # Cartographer plugins
 
@@ -45,7 +45,11 @@ served by the local stdio bridge as `<plugin>_<tool>`, hyphens in the plugin nam
    `plugin.star` (Starlark) with optional `lib/*.star`; it registers `command(...)`, `tool(...)` and `on(...)`.
 3. Declare the least the plugin needs under `permissions:` in the manifest. A script can use `kb.call`, `http.request`,
    `files.*` and `env.get` only for what is granted, and runs no process. Settings are read through `settings`.
-4. Read the preview as the user will: `cartographer plugin install <dir>` then `cartographer plugin show <name>`.
+4. A plugin that serves a server hook point (`write_veto`, `audit_sink`, `secret_resolver`, `identity`, `grants`)
+   is a schema 2 plugin that lists it under `components.server.hooks` and states `cartographer: ">=0.34.0"`. The list
+   grants nothing: the operator still wires the hook in the server config's `hooks:`.
+5. Read the preview as the user will: `cartographer plugin install <dir>` then `cartographer plugin show <name>`.
+   A plugin with no client side is refused there: preview and pin it with `cartographer plugin vendor <dir> --to <store>`.
    If you would hesitate to approve it, so will they: narrow the permissions.
 
 The reference, with a worked example, is `docs/plugins.md` in the Cartographer repository.

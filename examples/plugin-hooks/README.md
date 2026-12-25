@@ -6,7 +6,7 @@ point.
 
 | Path | What it is |
 |---|---|
-| `plugin/cartographer-plugin.yaml` | The plugin: a manifest with a bare server side and nothing else |
+| `plugin/cartographer-plugin.yaml` | The plugin: a manifest with a server side that lists its two hook points, and nothing else |
 | `meridian.yaml` | The lines to add to Meridian's config: the pin and the two `hooks:` entries |
 | `service/` | The hook service, a small Go HTTP server; `storeEvents` and `lookupSecret` are the two functions to replace with the SIEM and vault calls |
 
@@ -14,7 +14,8 @@ point.
 
 Meridian runs no plugin code: the hooks are HTTP services the operator wires in `hooks:`. The plugin is the consent:
 a hook is active only when its plugin (the `<plugin>/` of the hook's name) is pinned by digest and loaded **on the
-server side**. So the manifest needs `components: {server: {}}` and no file. A plugin with an atlas side only is
+server side**. So the manifest needs `components: {server: {hooks: [audit_sink, secret_resolver]}}` and no file: the
+list names the points the plugin implements, and a `hooks:` entry for another one stops the start. A plugin with an atlas side only is
 pinned and loaded, but it serves no hook: the start stops with `hook "<name>": plugin "<plugin>" is not an approved
 plugin that serves audit_sink` (`TestExampleHooksPluginServesItsHooks`).
 

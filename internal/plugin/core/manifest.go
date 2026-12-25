@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/BeppeTemp/cartographer/internal/configurator"
+	"github.com/BeppeTemp/cartographer/internal/hooks"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/updatecheck"
 	"gopkg.in/yaml.v3"
@@ -85,6 +86,9 @@ type Component struct {
 	// A declared entry is a requirement.
 	SDK         map[string]int
 	Permissions *Permissions
+	// Hooks names the hook points the server side implements (not the client
+	// `hooks/` folder), sorted. Nil when the key is absent. A declaration grants nothing.
+	Hooks []string
 }
 
 // manifestV2 is the strict shape of a schema 2 file. The sides stay nodes so a
@@ -105,6 +109,8 @@ type manifestV2 struct {
 type sideV2 struct {
 	SDK         map[string]int `yaml:"sdk"`
 	Permissions *Permissions   `yaml:"permissions"`
+	// Hooks is a node so that a key with no value is not read as absent.
+	Hooks yaml.Node `yaml:"hooks"`
 }
 
 // Permissions is what a plugin asks for. Here it is validated as data; nothing
@@ -319,7 +325,12 @@ func parseV2(data []byte, opts Options) (Manifest, []string) {
 			}
 			continue
 		}
-		m.Components[side] = Component{SDK: sv.SDK, Permissions: sv.Permissions}
+		points, ok := hookList(&node, &sv.Hooks)
+		if !ok && side == SideServer {
+			perr = append(perr, "components."+key+".hooks: want a list of hook points (valid: "+strings.Join(hooks.Points(), ", ")+")")
+			continue
+		}
+		m.Components[side] = Component{SDK: sv.SDK, Permissions: sv.Permissions, Hooks: points}
 	}
 	if len(perr) > 0 {
 		sort.Strings(perr)
@@ -327,8 +338,34 @@ func parseV2(data []byte, opts Options) (Manifest, []string) {
 	}
 	m.Permissions = m.Components[SideClient].Permissions
 	v.manifestV2(&m, len(raw.Components), opts)
+	// Sorted after the validation, whose indexes are those of the file.
+	slices.Sort(m.Components[SideServer].Hooks)
 	sort.Strings(v.problems)
 	return m, v.problems
+}
+
+// hookList reads a side's `hooks`: nil when the key is absent, empty and non-nil
+// when it has no value, not ok when the value is not a list. The side's own node
+// wins over the decoded one: re-encoding a side turns a flow-style `{hooks: }`
+// into an empty string.
+func hookList(side, decoded *yaml.Node) ([]string, bool) {
+	n := decoded
+	for i := 0; i+1 < len(side.Content); i += 2 {
+		if side.Content[i].Value == "hooks" {
+			n = side.Content[i+1]
+		}
+	}
+	if n.Kind == 0 {
+		return nil, true
+	}
+	points := []string{}
+	if n.ShortTag() == "!!null" {
+		return points, true
+	}
+	if n.Kind != yaml.SequenceNode || n.Decode(&points) != nil {
+		return []string{}, false
+	}
+	return points, true
 }
 
 func hasAlias(n *yaml.Node) bool {
@@ -427,6 +464,32 @@ func (v *validator) manifestV2(m *Manifest, sides int, opts Options) {
 		if c.Permissions != nil {
 			v.sidePermissions(base+".permissions", side, side == SideServer && c.SDK["scripts"] > 0, c.Permissions)
 		}
+		if c.Hooks != nil {
+			v.sideHooks(base+".hooks", side, c.Hooks)
+		}
+	}
+}
+
+// sideHooks checks the hook points a side lists.
+func (v *validator) sideHooks(base string, side Side, points []string) {
+	if side != SideServer {
+		v.add(base, "only the server side serves hook points")
+		return
+	}
+	valid := strings.Join(hooks.Points(), ", ")
+	if len(points) == 0 {
+		v.add(base, "empty; list the points or drop the key (valid: %s)", valid)
+	}
+	seen := map[string]bool{}
+	for i, p := range points {
+		at := fmt.Sprintf("%s[%d]", base, i)
+		switch {
+		case !slices.Contains(hooks.Points(), p):
+			v.add(at, "%s is not a hook point (valid: %s)", q(p), valid)
+		case seen[p]:
+			v.add(at, "%s is listed twice (valid: %s)", q(p), valid)
+		}
+		seen[p] = true
 	}
 }
 

@@ -40,7 +40,13 @@ func serverTree(files ...string) []core.TreeFile {
 // vendorTree is vendorServerPlugin for a whole tree.
 func vendorTree(t *testing.T, tree []core.TreeFile) (string, string) {
 	t.Helper()
-	opts := core.Options{RunningVersion: "0.29.0"}
+	return vendorTreeAt(t, tree, "0.29.0")
+}
+
+// vendorTreeAt is vendorTree for a tree whose floor needs another version.
+func vendorTreeAt(t *testing.T, tree []core.TreeFile, running string) (string, string) {
+	t.Helper()
+	opts := core.Options{RunningVersion: running}
 	p, probs := core.ReadTree(tree, opts)
 	if len(probs) != 0 {
 		t.Fatal(probs)

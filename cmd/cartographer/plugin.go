@@ -257,6 +257,10 @@ func pluginValidate(args []string) int {
 		if p.Manifest.Schema != nil && *p.Manifest.Schema == core.SchemaVersion {
 			// Additive, schema 2 only: a schema 1 document stays what 0.28 printed.
 			doc["sides"], doc["unsupported"], doc["unknown"] = append([]core.Side{}, p.Sides...), p.Unsupported, append([]string{}, p.Unknown...)
+			if points := p.Manifest.Components[core.SideServer].Hooks; points != nil && len(probs) == 0 {
+				// Valid only: an invalid list is the raw names as written.
+				doc["hooks"] = points
+			}
 		}
 		printJSON(doc)
 	} else if len(probs) == 0 {
@@ -396,6 +400,7 @@ func pluginInstall(args []string) int {
 func pluginPreview(w io.Writer, p core.Plugin, e clientconfig.PluginEntry, cfg *clientconfig.Config) {
 	have := func(n string) (string, bool) { o, ok := cfg.Plugin(n); return o.Version, ok }
 	plugin.Preview(w, p, plugin.PreviewInfo{Source: gitx.RedactRemoteURL(e.Source), Ref: e.Ref, SHA: e.SHA, Side: core.SideClient, Have: have, Dep: depInfo(cfg)}, pluginOpts())
+	plugin.PreviewServerHookPoints(w, p)
 	previewScripts(w, p)
 }
 
@@ -457,6 +462,9 @@ func printSides(w io.Writer, p core.Plugin) {
 		sides = append(sides, string(s))
 	}
 	fmt.Fprintf(w, "sides: %s\n", escapeControl(strings.Join(sides, ", ")))
+	if points := p.Manifest.Components[core.SideServer].Hooks; points != nil {
+		fmt.Fprintf(w, "hook points this side implements (the operator's hooks: entry activates each): %s\n", escapeControl(strings.Join(points, ", ")))
+	}
 	for _, s := range p.Sides {
 		if why := p.Unsupported[s]; why != "" {
 			fmt.Fprintf(w, "%s side not loadable by this build: %s\n", s, escapeControl(why))
@@ -528,11 +536,14 @@ type pluginRow struct {
 	// InvalidReason is why an invalid plugin is invalid, with the fix: `plugin
 	// show` only.
 	InvalidReason string `json:"invalid_reason,omitempty"`
+	// HookPoints are the hook points the server side lists.
+	HookPoints []string `json:"hook_points,omitempty"`
 }
 
 func newPluginRow(name string, e clientconfig.PluginEntry, st core.Status, p core.Plugin) pluginRow {
 	r := pluginRow{Name: name, Version: e.Version, Source: gitx.RedactRemoteURL(e.Source), SHA: e.SHA, Installed: e.Installed,
-		Approved: e.Approved, State: string(st), Contributions: map[string]int{}, UpdateAvailable: e.Approved != "" && e.Installed != e.Approved}
+		Approved: e.Approved, State: string(st), Contributions: map[string]int{}, UpdateAvailable: e.Approved != "" && e.Installed != e.Approved,
+		HookPoints: p.Manifest.Components[core.SideServer].Hooks}
 	for pt, cs := range p.Contributions {
 		r.Contributions[pt] = len(cs)
 	}
@@ -579,6 +590,9 @@ func pluginList(args []string) int {
 			digest = r.Approved // the tree that runs, not the pending one
 		}
 		line := fmt.Sprintf("%-20s %-8s %-18s %-12.12s %s", r.Name, r.Version, r.State, digest, r.Source)
+		if len(r.HookPoints) > 0 {
+			cs = append(cs, "hooks: "+strings.Join(r.HookPoints, "+"))
+		}
 		if len(cs) > 0 {
 			line += "  [" + strings.Join(cs, ", ") + "]"
 		}

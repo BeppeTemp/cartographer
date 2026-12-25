@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/BeppeTemp/cartographer/internal/audit"
@@ -34,9 +36,10 @@ var serverGrantsHook auth.GrantsHook
 // buildServerHooks builds the registry or refuses the start, naming the hook.
 // A hook is active only when the operator's entry AND an approved plugin exist:
 // approved means pinned by digest in plugins and loaded for the server side.
-// The manifest does not yet declare which hook points a plugin implements, so
-// the point is not cross-checked against it here (hooks.Options.Approved is the
-// one place that check lands).
+// hooks.Options.Approved answers only that: the point is checked here against
+// the list the manifest declares under components.server.hooks. A plugin that
+// lists other points stops the start; one with no list only warns, for one
+// release (D-new-plugin-declares-hooks).
 func buildServerHooks(cfg *config.Config, plugins []*core.Plugin) (*hooks.Registry, error) {
 	if len(cfg.Hooks) == 0 {
 		return nil, nil
@@ -45,9 +48,22 @@ func buildServerHooks(cfg *config.Config, plugins []*core.Plugin) (*hooks.Regist
 	if dir == "" {
 		return nil, fmt.Errorf("config: hooks: a folder session has no credentials directory to read the hook credentials from (set credentials_dir)")
 	}
-	loaded := map[string]bool{}
+	loaded := map[string]*core.Plugin{}
 	for _, p := range plugins {
-		loaded[p.Manifest.Name] = true
+		loaded[p.Manifest.Name] = p
+	}
+	// A plugin that is not loaded keeps the message of hooks.NewRegistry.
+	for _, h := range cfg.Hooks {
+		p := loaded[h.Plugin]
+		if p == nil {
+			continue
+		}
+		switch points := p.Manifest.Components[core.SideServer].Hooks; {
+		case points == nil:
+			log.Printf("warning: hook %s: plugin %s declares no hooks list under components.server; a later release will refuse to start without it: add hooks: [%s] there, set cartographer: \">=0.34.0\", then vendor the plugin again and pin the new digest", h.Name, h.Plugin, configuredPoints(cfg.Hooks, h.Plugin))
+		case !slices.Contains(points, h.Point):
+			return nil, fmt.Errorf("config: hooks: hook %q: plugin %q does not implement point %q: its manifest lists %s", h.Name, h.Plugin, h.Point, strings.Join(points, ", "))
+		}
 	}
 	n := 0
 	for _, h := range cfg.Hooks {
@@ -75,8 +91,21 @@ func buildServerHooks(cfg *config.Config, plugins []*core.Plugin) (*hooks.Regist
 	}
 	return hooks.NewRegistry(cfg.Hooks, hooks.Options{
 		CredentialsDir: dir,
-		Approved:       func(plugin, _ string) bool { return loaded[plugin] },
+		Approved:       func(plugin, _ string) bool { return loaded[plugin] != nil },
 	})
+}
+
+// configuredPoints are the points the config wires to the plugin. The advice
+// names them all: a list with one of them only would stop the next start.
+func configuredPoints(entries []hooks.Hook, plugin string) string {
+	var out []string
+	for _, h := range entries {
+		if h.Plugin == plugin && !slices.Contains(out, h.Point) {
+			out = append(out, h.Point)
+		}
+	}
+	slices.Sort(out)
+	return strings.Join(out, ", ")
 }
 
 // logServerHooks says one line per hook, never a URL's query or a credential.

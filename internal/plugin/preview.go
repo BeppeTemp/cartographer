@@ -211,6 +211,16 @@ func previewPermissions(w io.Writer, head string, side core.Side, pm *core.Permi
 	}
 }
 
+// PreviewServerHookPoints prints the hook points of the server side for a
+// preview restricted to another side (install, show, approve, update), which
+// does not print that side. Nothing when the manifest has no hooks key. It is
+// not part of Preview: `plugin vendor` previews side by side and would repeat it.
+func PreviewServerHookPoints(w io.Writer, p core.Plugin) {
+	if h := p.Manifest.Components[core.SideServer].Hooks; h != nil {
+		fmt.Fprintf(w, "hook points its server side implements (the operator's hooks: entry activates each): %s\n", escAll(h))
+	}
+}
+
 // previewSides prints, for the side asked for (every declared side when none),
 // its sdk levels and permissions, then what the other sides and the tree hold
 // that this build does not load.
@@ -240,6 +250,9 @@ func previewSides(w io.Writer, p core.Plugin, in PreviewInfo) {
 			fmt.Fprintf(w, "not loadable by this build: %s\n", esc(why))
 		}
 		previewPermissions(w, head, side, c.Permissions)
+		if side == core.SideServer && c.Hooks != nil {
+			fmt.Fprintf(w, "  hook points this side implements (the operator's hooks: entry activates each): %s\n", escAll(c.Hooks))
+		}
 		if side == core.SideSurveyor {
 			for _, f := range p.Files {
 				if f.Path == core.SurveyorScript {
