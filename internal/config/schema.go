@@ -161,6 +161,14 @@ var Schema = settingschema.Schema{Keys: []settingschema.Key{
 	{Path: "components[].min_replicas", Scope: settingschema.ScopeServer, Type: "int", Values: "1 to 16", Default: "1", Restart: true,
 		Description: "Live replicas below which the component is degraded."},
 
+	{Path: "registry.kb", Scope: settingschema.ScopeServer, Type: "string", Default: `""`, Restart: true,
+		Description: "The KB whose kb-entry pages list the KBs to serve. YAML only."},
+	{Path: "registry.interval", Scope: settingschema.ScopeServer, Type: "duration", Values: "at least 5s", Default: "30s", Restart: true,
+		Description: "How often the registry is meant to be read again."},
+	{Path: "registry.remotes", Scope: settingschema.ScopeServer, Type: "list", Values: "URL or path prefixes", Default: "[]", Restart: true,
+		Example:     "- https://git.example.com/projects",
+		Description: "The remote prefixes an entry may name. Required."},
+
 	{Path: "hooks", Scope: settingschema.ScopeServer, Type: "list", Default: "[]", Restart: true,
 		Example:     "- name: acme/review\n  point: write_veto\n  plugin: acme\n  url: https://hooks.example.com/veto\n  credential: acme-review.token\n  failure_policy: fail_closed",
 		Description: "The hook points the server calls, one HTTP webhook each (protocol version 1). A hook can supply an input or deny: the core decides first and a hook can only turn an allow into a deny. The exception is a grants hook, which supplies permissions bounded by the proxy token's. An entry is active only when its plugin is pinned in plugins. Empty or absent: the server behaves as without hooks. YAML only.",

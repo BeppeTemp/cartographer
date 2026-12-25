@@ -18,6 +18,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/buildid"
 	"github.com/BeppeTemp/cartographer/internal/config"
+	"github.com/BeppeTemp/cartographer/internal/kbregistry"
 	"github.com/BeppeTemp/cartographer/internal/procattr"
 	"github.com/BeppeTemp/cartographer/internal/webui"
 )
@@ -226,7 +227,7 @@ func (m *Manager) validateExistingConfig(opts InstallOptions) error {
 	if _, err := os.Stat(configPath); err != nil {
 		return nil
 	}
-	if _, err := config.Load(configPath); err != nil {
+	if _, err := kbregistry.Load(configPath); err != nil {
 		return fmt.Errorf("service: the server cannot load %s, so nothing was changed (the installed service and server are as they were): fix the file and run `cartographer service install` again: %w", configPath, err)
 	}
 	return nil
@@ -1233,7 +1234,7 @@ func (m *Manager) Replace(opts ReplaceOptions) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load(configPath)
+	cfg, err := kbregistry.Load(configPath)
 	if err != nil {
 		return fmt.Errorf("service: load config %s: %w", configPath, err)
 	}
