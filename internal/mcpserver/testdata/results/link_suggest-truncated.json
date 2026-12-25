@@ -1,0 +1,18 @@
+{
+  "candidates": [
+    {
+      "id": "ops/x",
+      "title": "X",
+      "score": 0.6667,
+      "common": [
+        "ops/a",
+        "ops/b"
+      ]
+    }
+  ],
+  "count": 1,
+  "id": "ops/u",
+  "method": "resource_allocation",
+  "total": 2,
+  "truncated": true
+}

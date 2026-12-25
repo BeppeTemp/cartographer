@@ -235,7 +235,8 @@ func toolGraphContext(k *kb.KB, rec *searchReconciler, deps Deps) Tool {
 				}
 				results = append(results, r)
 			}
-			if len(results) > limit {
+			if total := len(results); total > limit {
+				result["truncated"], result["total"] = true, total
 				results = results[:limit]
 			}
 			if params.Query != "" {
@@ -294,8 +295,13 @@ func toolLinkSuggest(k *kb.KB, rec *searchReconciler, deps Deps) Tool {
 				Common []string `json:"common"`
 			}
 			candidates := []candidateOut{}
+			total := 0 // eligible candidates, those past the limit included
 			for _, c := range graphalgo.ResourceAllocation(lg.Graph, u, linkSuggestMinCommon) {
 				if status := lg.Facets[c.Node].Status; kb.IsRetired(status) {
+					continue
+				}
+				total++
+				if len(candidates) == limit {
 					continue
 				}
 				common := make([]string, 0, 5)
@@ -308,26 +314,34 @@ func toolLinkSuggest(k *kb.KB, rec *searchReconciler, deps Deps) Tool {
 				candidates = append(candidates, candidateOut{
 					ID: string(lg.IDs[c.Node]), Title: lg.Facets[c.Node].Title, Score: round4(c.Score), Common: common,
 				})
-				if len(candidates) == limit {
-					break
-				}
 			}
+			truncated := total > limit
 			method := "resource_allocation"
 			if len(candidates) == 0 && len(lg.Graph.Undirected()[u]) == 0 {
 				// An orphan has no neighbour to share (D317): fall back to the
 				// concepts the search ranks for its title. score 0 and no
 				// common neighbours say the evidence is text, not the graph.
 				method = "text_similarity"
-				for _, id := range titleMatches(ctx, k, rec, deps, lg, u, limit) {
+				ids, cut := titleMatches(ctx, k, rec, deps, lg, u, limit)
+				truncated = cut
+				for _, id := range ids {
 					candidates = append(candidates, candidateOut{ID: string(lg.IDs[id]), Title: lg.Facets[id].Title, Common: []string{}})
 				}
 			}
-			out, _ := json.Marshal(map[string]interface{}{
+			result := map[string]interface{}{
 				"id":         params.ID,
 				"method":     method,
 				"candidates": candidates,
 				"count":      len(candidates),
-			})
+			}
+			if truncated {
+				result["truncated"] = true
+				// Text matches are only a floor, and this tool prints no floor.
+				if method == "resource_allocation" {
+					result["total"] = total
+				}
+			}
+			out, _ := json.Marshal(result)
 			return textResult(string(out)), nil
 		},
 	}
@@ -339,13 +353,14 @@ const titleTermSearches = 8
 
 // titleMatches returns up to limit visible concepts the keyword search ranks
 // for u's title (its id's last segment when untitled), u itself and retired
-// concepts excluded: link_suggest's fallback for an orphan (D317).
+// concepts excluded: link_suggest's fallback for an orphan (D317). cut says
+// that more than limit were found.
 //
 // Trap: search requires every term first and widens to any term only when
 // nothing matches all of them — and u's own title always matches all of them,
 // so a multi-word title would return u alone. When the whole title finds
 // nothing else, each term is searched on its own and the hits merged.
-func titleMatches(ctx requestContext, k *kb.KB, rec *searchReconciler, deps Deps, lg *kb.LinkGraph, u, limit int) []int {
+func titleMatches(ctx requestContext, k *kb.KB, rec *searchReconciler, deps Deps, lg *kb.LinkGraph, u, limit int) (ids []int, cut bool) {
 	query := lg.Facets[u].Title
 	if query == "" {
 		query = path.Base(string(lg.IDs[u]))
@@ -354,14 +369,16 @@ func titleMatches(ctx requestContext, k *kb.KB, rec *searchReconciler, deps Deps
 	// Advice from stored text: a title above the query caps is shortened to its
 	// first terms, and nothing is searched when no word fits.
 	if query = boundedQuery(query); query == "" {
-		return nil
+		return nil, false
 	}
 	best := map[int]float64{}
 	// One pass for the whole advice: the candidates a narrowed caller's
 	// searches read are one budget, not one per term or glossary variant.
 	pass := &searchPass{planned: (1 + titleTermSearches) * (1 + glossaryMaxVariants)}
+	// limit+2 hits: u matches its own title and takes a slot, and one match
+	// past the limit must still be seen.
 	collect := func(q string) {
-		hits, _, _ := expandedKeywordHitsPass(ctx, k, rec, deps, pass, q, "", limit+1, false)
+		hits, _, _ := expandedKeywordHitsPass(ctx, k, rec, deps, pass, q, "", limit+2, false)
 		for _, h := range hits {
 			i, ok := lg.Index[okf.ConceptID(h.ID)]
 			if !ok || i == u {
@@ -390,7 +407,7 @@ func titleMatches(ctx requestContext, k *kb.KB, rec *searchReconciler, deps Deps
 			}
 		}
 	}
-	ids := make([]int, 0, len(best))
+	ids = make([]int, 0, len(best))
 	for i := range best {
 		ids = append(ids, i)
 	}
@@ -401,9 +418,9 @@ func titleMatches(ctx requestContext, k *kb.KB, rec *searchReconciler, deps Deps
 		return ids[a] < ids[b]
 	})
 	if len(ids) > limit {
-		ids = ids[:limit]
+		return ids[:limit], true
 	}
-	return ids
+	return ids, false
 }
 
 // --- graph_path ---

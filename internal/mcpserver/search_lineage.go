@@ -56,6 +56,11 @@ type lineageAnswer struct {
 	Mode       string
 	ExpandedTo []string
 	Lineage    lineageBlock
+	// Cut: a KB's list or the merged one was cut to the limit. Held is the sum
+	// of what each searched KB held, a floor of the matches. Lineage.Truncated
+	// is another fact: KBs not searched.
+	Cut  bool
+	Held int
 	// ArchivedFallback: nothing live matched in the whole lineage, these are
 	// archived entries (D322), decided once for the lineage.
 	ArchivedFallback bool
@@ -121,6 +126,7 @@ func searchLineage(ctx requestContext, k *kb.KB, plan lineagePlan, q searchQuery
 
 	round := func(skipArchived bool) ([]rankedHit, error) {
 		var all []rankedHit
+		ans.Cut, ans.Held = false, 0 // the counts of the round that is kept
 		for pos, src := range sources {
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -136,6 +142,8 @@ func searchLineage(ctx requestContext, k *kb.KB, plan lineagePlan, q searchQuery
 			if err != nil {
 				return nil, err
 			}
+			ans.Held += res.Held
+			ans.Cut = ans.Cut || res.Held > q.Limit
 			if pos == 0 {
 				ans.Mode = res.Mode
 			}
@@ -177,6 +185,7 @@ func searchLineage(ctx requestContext, k *kb.KB, plan lineagePlan, q searchQuery
 	sort.SliceStable(all, func(i, j int) bool { return rankedLess(all[i], all[j]) })
 	if q.Limit > 0 && len(all) > q.Limit {
 		all = all[:q.Limit]
+		ans.Cut = true
 	}
 	ans.Hits = make([]searchHit, 0, len(all)) // [] when empty, never null (D1327)
 	for _, r := range all {
