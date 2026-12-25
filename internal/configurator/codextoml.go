@@ -29,10 +29,6 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/safewrite"
 )
 
-// codexTOMLHeader matches a TOML table ([name]) or array-of-tables ([[name]])
-// header line, capturing the key as written.
-var codexTOMLHeader = regexp.MustCompile(`^\[\[?([^\[\]]+)\]\]?$`)
-
 // codexManagedMarker matches a Cartographer block marker line in config.toml
 // ("# cartographer:<id>:begin — <display text>" / "# cartographer:<id>:end"),
 // capturing the block id and the begin/end side. The display text after the
@@ -106,10 +102,13 @@ type CodexBlockWrite struct {
 	CheckSyntax bool
 	// Check, when set, may refuse the file; it runs again on a retry.
 	Check func() error
+	// SameTarget compares CodexEntryTarget; nil keeps (Cartographer's own entry).
+	SameTarget func(found, wanted string) bool
 }
 
 type CodexBlockResult struct {
 	Repaired, Changed bool
+	Reset             bool // the entries start as new: SameTarget said no
 	Evicted, Adopted  []string
 }
 
@@ -140,21 +139,37 @@ func writeCodexBlockOnce(baseDir, path string, w CodexBlockWrite) (res CodexBloc
 			return res, err
 		}
 	}
+	// Before anything cuts by line: a marker inside a string is not ours.
+	if err := checkCodexServers(path, content, w.Body); err != nil {
+		return res, err
+	}
 	if w.RepairLoneMarker {
 		content, res.Repaired = repairLoneMarker(content, w.Begin, w.End)
 	}
-	if _, err := blocktext.Merge(path, content, w.Begin, w.End, w.Body); err != nil {
+	// Read from the whole file, before eviction and adoption move or cut tables.
+	res.Reset = w.SameTarget != nil && !w.SameTarget(CodexEntryTarget(content, w.Body), CodexEntryTarget(w.Body, w.Body))
+	body := KeepCodexPolicy(content, w.Body, !res.Reset)
+	if _, err := blocktext.Merge(path, content, w.Begin, w.End, body); err != nil {
 		return res, err
 	}
 	if w.EvictForeign {
-		ownKeys := codexBodyHeaderKeys(w.Body)
+		ownKeys := codexBodyHeaderKeys(body)
 		content, res.Evicted = evictCodexTables(content, w.Begin, w.End, func(key []string) bool {
 			return keyDeclaredIn(key, ownKeys)
 		})
 	}
-	content, res.Adopted = stripCodexOrphanTables(content, CodexMCPTableOwner(w.Body))
-	next, err := blocktext.Merge(path, content, w.Begin, w.End, w.Body)
+	content, res.Adopted = stripCodexOrphanTables(content, CodexMCPTableOwner(body))
+	// A sub-table in a neighbour's block would be declared twice (D99 keeps mains).
+	if id, ok := codexMarkerBlockID(w.Begin); ok {
+		owned := CodexMCPTableOwner(body)
+		content = cutCodexTables(content, func(other string) bool { return other != id },
+			func(key []string) bool { return len(key) > 2 && owned(key, "") })
+	}
+	next, err := blocktext.Merge(path, content, w.Begin, w.End, body)
 	if err != nil {
+		return res, err
+	}
+	if err := checkCodexServers(path, next, body); err != nil {
 		return res, err
 	}
 	// Before the no-change return: a symlinked path is refused (D148) even then.
@@ -171,6 +186,39 @@ func writeCodexBlockOnce(baseDir, path string, w CodexBlockWrite) (res CodexBloc
 	}
 	res.Changed, err = safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(next), 0o644, data, existed)
 	return res, err
+}
+
+// RemoveCodexServer cuts only server name's tables out of Cartographer's block.
+func RemoveCodexServer(name, baseDir string, dryRun bool) (removed bool, err error) {
+	path := filepath.Join(baseDir, ".codex", "config.toml")
+	if !dryRun { // a refusal on the legacy file leaves config.toml as it is
+		if _, err := removeLegacyCodexJSON(name, baseDir, true); err != nil {
+			return false, err
+		}
+	}
+	err = editCodexConfig(baseDir, path, func(content string) (string, bool, error) {
+		removed = false
+		if err := checkTOMLFile(path, []byte(content)); err != nil {
+			return "", false, err
+		}
+		// A marker inside a string is not ours: nothing is cut by line then.
+		if err := checkCodexServers(path, content, "[mcp_servers."+QuoteTOMLString(name)+"]\n"); err != nil {
+			return "", false, err
+		}
+		id, _ := codexMarkerBlockID(codexMCPBlockBegin)
+		next := cutCodexTables(content, func(other string) bool { return other == id },
+			func(key []string) bool { return len(key) >= 2 && key[0] == "mcp_servers" && key[1] == name })
+		if removed = next != content; !removed {
+			return "", false, nil
+		}
+		return next, !dryRun, safewrite.CheckPath(baseDir, path)
+	})
+	if err != nil {
+		return removed, err
+	}
+	// The legacy .codex/config.json goes too, as with Remove.
+	legacy, err := removeLegacyCodexJSON(name, baseDir, dryRun)
+	return removed || legacy, err
 }
 
 // CheckCodexBlockSyntax refuses a config.toml with a marker of ours that is not TOML.
@@ -252,14 +300,7 @@ func CodexOrphanTables(path string, owned func(key []string, body string) bool) 
 // managed block about to be written: those, and only those, are the tables that
 // block is the single source of truth for.
 func CodexMCPTableOwner(blockBody string) func(key []string, body string) bool {
-	var names []string
-	for _, line := range strings.Split(blockBody, "\n") {
-		key, ok := codexTableHeaderKey(line)
-		if !ok || len(key) != 2 || key[0] != "mcp_servers" {
-			continue
-		}
-		names = append(names, key[1])
-	}
+	names := codexServerNames(blockBody)
 	return func(key []string, _ string) bool {
 		if len(key) < 2 || key[0] != "mcp_servers" {
 			return false
@@ -282,14 +323,13 @@ func CodexMCPTable(content, name string) (string, bool) {
 		if len(g.key) != 2 || g.key[0] != "mcp_servers" || g.key[1] != name {
 			continue
 		}
-		var out []string
-		for i, line := range strings.Split(content[g.start:g.end], "\n") {
-			if _, isHeader := codexTableHeaderKey(line); isHeader && i > 0 {
-				break
+		table := content[g.start:g.end]
+		for i, l := range codexLines(table) {
+			if l.key != nil && i > 0 {
+				return strings.TrimSuffix(table[:l.start], "\n"), true
 			}
-			out = append(out, line)
 		}
-		return strings.Join(out, "\n"), true
+		return table, true
 	}
 	return "", false
 }
@@ -350,27 +390,45 @@ func joinSeam(before, after string) string {
 }
 
 // codexLine is one line of config.toml: its byte range, the table key it
-// declares (nil if it is not a table header) and whether it is a comment.
+// declares (nil if no header) and whether it is a comment. A line going on with
+// an earlier value is cont, and neither; inString inside a multi-line string.
 type codexLine struct {
-	start, end int
-	key        []string
-	comment    bool
+	start, end     int
+	key            []string
+	comment        bool
+	cont, inString bool
 }
 
 // codexLines splits content into lines, classifying each one.
 func codexLines(content string) []codexLine {
 	var lines []codexLine
+	// A value's open brackets and string, as CheckTOMLSyntax follows them.
+	depth, multi := 0, ""
 	for off := 0; off < len(content); {
 		end := len(content)
 		if i := strings.IndexByte(content[off:], '\n'); i >= 0 {
 			end = off + i + 1
 		}
 		l := codexLine{start: off, end: end}
-		text := strings.TrimSpace(content[off:end])
-		if strings.HasPrefix(text, "#") {
+		raw := strings.TrimRight(content[off:end], "\r\n")
+		text := strings.TrimSpace(raw)
+		switch {
+		case multi != "":
+			l.cont, l.inString = true, true
+			if rest, ok := skipMultiline(raw, multi); ok {
+				depth, multi, _ = scanValue(rest, depth)
+			}
+		case depth > 0:
+			l.cont = true
+			depth, multi, _ = scanValue(raw, depth)
+		case strings.HasPrefix(text, "#"):
 			l.comment = true
-		} else {
-			l.key, _ = codexTableHeaderKey(text)
+		default:
+			if l.key, _ = codexTableHeaderKey(text); l.key == nil {
+				if eq := keyEnd(text); eq >= 0 {
+					depth, multi, _ = scanValue(text[eq+1:], 0)
+				}
+			}
 		}
 		lines = append(lines, l)
 		off = end
@@ -382,11 +440,12 @@ func codexLines(content string) []codexLine {
 // table or array-of-tables header, unquoted so a bare and a quoted spelling of
 // the same name compare equal.
 func codexTableHeaderKey(line string) ([]string, bool) {
-	m := codexTOMLHeader.FindStringSubmatch(strings.TrimSpace(line))
-	if m == nil {
+	text := strings.TrimSpace(line)
+	if !strings.HasPrefix(text, "[") {
 		return nil, false
 	}
-	return splitTOMLKey(m[1])
+	key, err := parseTOMLHeader(text)
+	return key, err == nil
 }
 
 // splitTOMLKey splits a dotted TOML key into its segments, unquoting the quoted
@@ -556,7 +615,8 @@ func isBareKeyRune(r rune) bool {
 // group is a table header plus everything up to the next header that is not one
 // of its sub-tables — so [mcp_servers.x] carries [mcp_servers.x.env] with it,
 // and [[hooks.E]] carries its [[hooks.E.hooks]]. Comment lines directly above
-// the next header introduce it and are left out of the group.
+// the next header introduce it and are left out of the group, and a marker of
+// ours ends it.
 func codexTableGroups(content string) []codexTableGroup {
 	lines := codexLines(content)
 	var groups []codexTableGroup
@@ -568,6 +628,11 @@ func codexTableGroups(content string) []codexTableGroup {
 		next := i + 1
 		for ; next < len(lines); next++ {
 			if lines[next].key != nil && !isSubKey(lines[next].key, g.key) {
+				break
+			}
+			// A marker of ours ends a group too: a sub-table past an end marker
+			// is outside the block its server is in, and is adopted by itself.
+			if lines[next].comment && codexManagedMarker.MatchString(strings.TrimSpace(content[lines[next].start:lines[next].end])) {
 				break
 			}
 		}
@@ -695,9 +760,9 @@ func codexTableGroupsInRange(content string, r span) []codexTableGroup {
 // contents (about to replace the span) declares.
 func codexBodyHeaderKeys(body string) [][]string {
 	var keys [][]string
-	for _, line := range strings.Split(body, "\n") {
-		if key, ok := codexTableHeaderKey(line); ok {
-			keys = append(keys, key)
+	for _, l := range codexLines(body) {
+		if l.key != nil {
+			keys = append(keys, l.key)
 		}
 	}
 	return keys

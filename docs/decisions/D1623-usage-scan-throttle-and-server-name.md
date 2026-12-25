@@ -1,5 +1,6 @@
 ---
 topic: client-configurator
+amended_by: D-new-sync-keeps-entry-policy
 ---
 
 # D1623 — The usage scan is throttled and runs off the client lock, and `server_name` is a plain identifier

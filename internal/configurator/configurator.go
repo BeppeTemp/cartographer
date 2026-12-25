@@ -377,7 +377,7 @@ func Apply(results []*EmitResult, baseDir string, dryRun bool) ([]string, error)
 			}
 			for _, key := range res.Adopted {
 				r.Warnings = append(r.Warnings, fmt.Sprintf(
-					"codex: removed a stale [%s] table left outside the managed block by Codex's own config.toml rewrite (it would have been a duplicate key)", key))
+					"codex: took the [%s] table that Codex's own config.toml rewrite left outside the managed block back into the block", key))
 			}
 			changed := res.Changed
 			// A match of a pattern counts only when its bytes changed: applyGlob
@@ -877,11 +877,9 @@ func mergeJSON(existing, incoming []byte, provider Provider, at []string, shapeU
 	if err := json.Unmarshal(incoming, &incomMap); err != nil {
 		return incoming, nil
 	}
-	// A server entry is replaced whole: merging into the old one would keep a
-	// removed header, command/args after a transport change, and would unite
-	// the old and new args. MergeMCPEmission merges at the level of the server
-	// map, at the path the emitter wrote (at), and removes an older shape of the
-	// same name so it cannot shadow what was just written (D2056).
+	// A deep merge of an entry would unite old and new args: MergeMCPEmission
+	// merges per server (MergeMCPEntry), at the path the emitter wrote (at), and
+	// removes an older shape of the name so it cannot shadow this one (D2056).
 	if err := MergeMCPEmissionShaped(existMap, incomMap, provider, at, shapeUnknown); err != nil {
 		return nil, err
 	}

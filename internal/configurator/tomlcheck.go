@@ -49,7 +49,7 @@ func CheckTOMLSyntax(content string) error {
 			continue
 		}
 		if text[0] == '[' {
-			if err := checkTOMLHeader(text); err != nil {
+			if _, err := parseTOMLHeader(text); err != nil {
 				return fmt.Errorf("line %d: %w", n, err)
 			}
 			continue
@@ -116,7 +116,8 @@ func closingQuote(s string, i int) int {
 	return -1
 }
 
-func checkTOMLHeader(text string) error {
+// parseTOMLHeader reads a header's key: quoted brackets, trailing comment.
+func parseTOMLHeader(text string) ([]string, error) {
 	open, closer := "[", "]"
 	if strings.HasPrefix(text, "[[") {
 		open, closer = "[[", "]]"
@@ -129,7 +130,7 @@ func checkTOMLHeader(text string) error {
 		case '"', '\'':
 			j := closingQuote(body, i)
 			if j < 0 {
-				return fmt.Errorf("unterminated string in the table header")
+				return nil, fmt.Errorf("unterminated string in the table header")
 			}
 			i = j
 		case ']':
@@ -140,20 +141,21 @@ func checkTOMLHeader(text string) error {
 		}
 	}
 	if end < 0 {
-		return fmt.Errorf("the table header %q is not closed", text)
+		return nil, fmt.Errorf("the table header %q is not closed", text)
 	}
-	if _, ok := splitTOMLKey(body[:end]); !ok {
-		return fmt.Errorf("invalid table name %q", strings.TrimSpace(body[:end]))
+	key, ok := splitTOMLKey(body[:end])
+	if !ok {
+		return nil, fmt.Errorf("invalid table name %q", strings.TrimSpace(body[:end]))
 	}
 	rest := strings.TrimSpace(body[end:])
 	if !strings.HasPrefix(rest, closer) {
-		return fmt.Errorf("the table header %q is not closed", text)
+		return nil, fmt.Errorf("the table header %q is not closed", text)
 	}
 	rest = strings.TrimSpace(rest[len(closer):])
 	if rest != "" && rest[0] != '#' {
-		return fmt.Errorf("unexpected text after the table header")
+		return nil, fmt.Errorf("unexpected text after the table header")
 	}
-	return nil
+	return key, nil
 }
 
 // skipMultiline returns what follows the delimiter that closes a multi-line

@@ -98,6 +98,10 @@ type ManagedFile struct {
 	// every other entry and before the first acceptance: a lockfile written
 	// without it reads as it always did.
 	UpgradedHash string `json:"upgraded_hash,omitempty"`
+	// MCPTarget (kind "mcp") hashes the descriptor's url, command and args,
+	// MCPEntry those of the entry as written (D-new-sync-keeps-entry-policy).
+	MCPTarget string `json:"mcp_target,omitempty"`
+	MCPEntry  string `json:"mcp_entry,omitempty"`
 }
 
 // Lock is the client's lockfile: applied revision + managed files.
@@ -1970,6 +1974,7 @@ hookLoop:
 		// executable, recorded so the hash above stays reproducible where the
 		// filesystem cannot report the bit (ManagedFile.ExecutablePaths).
 		var execPaths []string
+		var target, entry string // ManagedFile.MCPTarget, MCPEntry
 
 		if a.Kind == "mcp" {
 			// Third-party MCP server (D69, WP3): no file materialized in its own
@@ -2016,6 +2021,7 @@ hookLoop:
 				if len(env) == 0 {
 					env = nil
 				}
+				target = mcpTarget(kbSpec)
 				spec := configurator.ServerSpec{Type: kbSpec.Type, URL: kbSpec.URL, Command: kbSpec.Command, Args: kbSpec.Args, Headers: kbSpec.Headers, Env: env}
 				if err := checkMCPDescriptorNames(a, kbSpec, opts); err != nil {
 					if holdForeign(a, err) {
@@ -2045,7 +2051,7 @@ hookLoop:
 							"mcp %q: %s has no headers for MCP servers, served through `cartographer mcp exec` (bridge)", a.Name, d.Provider))
 					}
 				}
-				rp, warnings, regErr := registerMCPServerOwned(opts.BaseDir, a.Name, spec, opts.Provider, opts.Scope, opts.OpenCodeMajor, mcpOwnedInLock(opts.Lock, a.Name))
+				rp, warnings, regErr := registerMCPServerOwned(opts.BaseDir, a.Name, spec, opts.Provider, opts.Scope, opts.OpenCodeMajor, mcpOwnedInLock(opts.Lock, a.Name), mcpSameTarget(opts.Lock, a, target, needsLauncher(kbSpec, d, known), &entry))
 				if regErr != nil {
 					if errors.Is(regErr, configurator.ErrMCPNameUnrepresentable) || errors.Is(regErr, configurator.ErrMCPSectionUnusable) {
 						// The client cannot carry this name without ambiguity: skip the
@@ -2084,6 +2090,7 @@ hookLoop:
 						} else if cited {
 							result.Warnings = append(result.Warnings, mcpResolvedPreview(a.Name, ks))
 						}
+						target = mcpTarget(ks)
 					}
 				}
 				relPaths = []string{destRel}
@@ -2284,6 +2291,8 @@ hookLoop:
 				Source:           a.Source,
 				DerivedFrom:      derivedFromLabel(a),
 				ExecutablePaths:  execPaths,
+				MCPTarget:        target,
+				MCPEntry:         entry,
 			}
 			newManaged = append(newManaged, mf)
 			result.Written = append(result.Written, mf)
@@ -3826,6 +3835,32 @@ func yamlNodeDeclaresCommands(n *yaml.Node, seen map[*yaml.Node]bool) bool {
 		}
 	}
 	return false
+}
+
+// mcpTarget hashes where a descriptor points (ManagedFile.MCPTarget).
+func mcpTarget(spec contract.MCPServerSpec) string {
+	return configurator.TargetHash([]any{spec.URL, spec.Command, spec.Args})
+}
+
+// mcpSameTarget: MCPTarget is the descriptor's and the entry is the one wanted
+// or last written; without it, launcher hash or disk. wrote receives MCPEntry.
+func mcpSameTarget(lock Lock, a contract.Artifact, target string, launcher bool, wrote *string) func(found, wanted string) bool {
+	var last ManagedFile
+	for _, mf := range lock.Managed {
+		if mf.Kind == a.Kind && mf.Name == a.Name {
+			last = mf
+		}
+	}
+	return func(found, wanted string) bool {
+		*wrote = wanted
+		switch {
+		case last.MCPTarget != "":
+			return last.MCPTarget == target && (found == wanted || found == last.MCPEntry)
+		case launcher && last.Name != "":
+			return last.ContentHash == a.ContentHash
+		}
+		return found == wanted
+	}
 }
 
 // needsLauncher says whether a descriptor is started through `mcp exec`: it
