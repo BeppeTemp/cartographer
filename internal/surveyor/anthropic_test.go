@@ -2,8 +2,10 @@ package surveyor
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -80,6 +82,20 @@ func TestAnthropic_StopTable(t *testing.T) {
 		srv.Close()
 		if err != nil || resp.Stop != want || resp.RawStop != raw {
 			t.Errorf("%s: %+v %v", raw, resp, err)
+		}
+	}
+}
+
+// AC-model-headers-4
+func TestAnthropic_NoValueInGoString(t *testing.T) {
+	m, err := NewAnthropic("http://127.0.0.1:1", canary, "m", WithHeaders(testHeaders))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := fmt.Sprintf("%v %+v %#v %s %v %+v %#v %s", m, m, m, m, *m, *m, *m, *m)
+	for _, v := range []string{canary, testHeaders["X-Example-Tenant"], testHeaders["x-gateway-key"]} {
+		if strings.Contains(text, v) {
+			t.Errorf("a secret is printed: %s", text)
 		}
 	}
 }
