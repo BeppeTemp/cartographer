@@ -55,7 +55,7 @@ parsed when it is JSON, for a tool that writes as for one that reads: the notes 
 pair. Each plugin has one slot: two calls of the same plugin never run together, while calls of different plugins do,
 at most four at once in the process, so a long call of one plugin (a model generation, a slow HTTP answer) does not hold
 the others. A call fails `busy` when its plugin's slot, or one of the four, does not free within the pin's
-`call_timeout`; an export a script calls runs inside its caller's slot and never waits on one, so a dependency's
+`call_timeout`, and `cancelled` instead when its request ends during that wait; an export a script calls runs inside its caller's slot and never waits on one, so a dependency's
 export called from another plugin's script can run beside a top-level call of that dependency. The memory cap of a call
 is measured on the process's heap, so a script running beside another counts the other's allocations too
 ([D2889](decisions/D2889-plugin-slots.md)).

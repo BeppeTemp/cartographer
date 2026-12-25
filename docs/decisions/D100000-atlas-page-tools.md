@@ -1,6 +1,7 @@
 ---
 topic: architecture
 amends: D2793, D226
+amended_by: D100029
 ---
 
 # D100000 — A plugin's page calls its own plugin's read-only tools, through the Atlas

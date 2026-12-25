@@ -293,6 +293,49 @@ func TestServerExportRunsInTheCallersSlot(t *testing.T) {
 	}
 }
 
+// AC-plugin-page-cancel-9
+func TestACancelledCallStopsAnExportOfAnotherPlugin(t *testing.T) {
+	tools := serveSvcs(t, exportSvcs()...)
+	byName := map[string]mcpserver.PluginTool{}
+	for _, tool := range pluginToolsFor(tools, "docs") {
+		byName[tool.ServedName()] = tool
+	}
+	kb := &probeKB{gate: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := byName["app_svc_read_it"].Run(ctx, []byte(`{}`), kb)
+		done <- err
+	}()
+	reached := func() bool {
+		kb.mu.Lock()
+		defer kb.mu.Unlock()
+		return len(kb.calls) > 0
+	}
+	for i := 0; i < 500 && !reached(); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !reached() {
+		t.Fatal("the export never reached kb.call")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		var ce *starcore.CallError
+		if !errors.As(err, &ce) || ce.Kind != starcore.Cancelled {
+			t.Errorf("the cancelled call: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the cancelled call did not return")
+	}
+	next, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	if _, err := byName["app_svc_call"].Run(next, []byte(`{}`), &probeKB{}); err != nil {
+		t.Errorf("the next call: %v", err)
+	}
+}
+
 // AC-PSS-48: `plugin vendor` of a server side lists the exports and the
 // permissions of each dependency present in the store, with its digest, and
 // says they run with the dependency's own pin.

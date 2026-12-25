@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -23,6 +24,10 @@ type relayFixture struct {
 	multi *MultiKBServer
 	ran   map[string]*atomic.Int32
 	audit string
+	// The slow tool signals started, then waits for slowWait or for its context's
+	// end, which it reports on stopped. A zero slowWait waits for the context only.
+	started, stopped chan struct{}
+	slowWait         time.Duration
 }
 
 // relayTools registers, on kb-a, the tools the relay tests call: list (atlas,
@@ -30,7 +35,7 @@ type relayFixture struct {
 // of other plugins.
 func newRelayFixture(t *testing.T, ts *auth.TokenStore) *relayFixture {
 	t.Helper()
-	f := &relayFixture{ran: map[string]*atomic.Int32{}}
+	f := &relayFixture{ran: map[string]*atomic.Int32{}, started: make(chan struct{}, 1), stopped: make(chan struct{}, 1)}
 	run := func(name, text string) PluginTool {
 		c := &atomic.Int32{}
 		f.ran[name] = c
@@ -48,7 +53,23 @@ func newRelayFixture(t *testing.T, ts *auth.TokenStore) *relayFixture {
 		Run: func(context.Context, json.RawMessage, PluginKB) (string, error) {
 			return "", &relayErr{strings.Repeat("e", 5000)}
 		}}, true, false)
+	slow := mk("acme-page", PluginTool{Name: "slow", Description: "d", Params: json.RawMessage(`{"type":"object"}`),
+		Run: func(ctx context.Context, _ json.RawMessage, _ PluginKB) (string, error) {
+			f.started <- struct{}{}
+			var answer <-chan time.Time
+			if f.slowWait > 0 {
+				answer = time.After(f.slowWait)
+			}
+			select {
+			case <-answer:
+				return "late", nil
+			case <-ctx.Done():
+				f.stopped <- struct{}{}
+				return "", ctx.Err()
+			}
+		}}, true, false)
 	tools := []PluginTool{
+		slow,
 		mk("acme-page", run("list", "the list"), true, false),
 		mk("acme-page", run("wr", "wrote"), true, true),
 		mk("acme-page", run("plain", "plain"), false, false),
@@ -140,6 +161,92 @@ func TestPluginRelay_CallsAnAtlasReadOnlyTool(t *testing.T) {
 	body := decodeUI(t, rr)
 	if msg, _ := body["error"].(string); rr.Code != http.StatusOK || len(msg) != relayMaxError {
 		t.Errorf("failed tool: %d, error length %d", rr.Code, len(msg))
+	}
+}
+
+// slowRequest is a relay call of the slow tool to a real server, whose
+// connection the server's read deadline and the client's abort act on.
+func slowRequest(t *testing.T, ctx context.Context, url string) *http.Request {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url+relayPath, strings.NewReader(`{"kb":"kb-a","tool":"slow","args":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", url)
+	req.Header.Set(RelayHeader, "1")
+	req.Header.Set("Content-Type", "application/json")
+	return req
+}
+
+// AC-plugin-page-cancel-10
+func TestPluginRelay_ClientAbortCancelsTheToolContext(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t, auth.NewTokenStore(nil))
+	returned := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.h.ServeHTTP(w, r)
+		close(returned)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := slowRequest(t, ctx, srv.URL)
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		if res, err := srv.Client().Do(req); err == nil {
+			res.Body.Close()
+		}
+	}()
+	wait := func(c <-chan struct{}, what string, d time.Duration) {
+		t.Helper()
+		select {
+		case <-c:
+		case <-time.After(d):
+			t.Fatal(what)
+		}
+	}
+	wait(f.started, "the tool never started", 5*time.Second)
+	cancel()
+	wait(f.stopped, "the tool's context did not end", time.Second)
+	wait(returned, "the handler did not return", 5*time.Second)
+	wait(sent, "the client did not return", 5*time.Second)
+	var n int
+	var outcomes []string
+	for _, e := range auditEntries(t, f.audit) {
+		if e.Tool == "acme_page_slow" {
+			n++
+			if e.Outcome != "" {
+				outcomes = append(outcomes, e.Outcome)
+			}
+		}
+	}
+	if n != 2 || len(outcomes) == 0 || outcomes[len(outcomes)-1] != audit.OutcomeApplicationErr {
+		t.Errorf("audit: %d entries, outcomes %v, want the pair ending application_error", n, outcomes)
+	}
+}
+
+// AC-plugin-page-cancel-11: net/http drops the read deadline once the body is
+// read, so the server's ReadTimeout (60 s) does not cut a long call.
+func TestPluginRelay_ALongCallIsNotCutByTheReadTimeout(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t, auth.NewTokenStore(nil))
+	f.slowWait = 700 * time.Millisecond
+	srv := httptest.NewUnstartedServer(f.h)
+	srv.Config.ReadTimeout = 200 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+	res, err := srv.Client().Do(slowRequest(t, context.Background(), srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != http.StatusOK || !strings.Contains(string(body), `"result":"late`) {
+		t.Fatalf("%d %s %v", res.StatusCode, body, err)
+	}
+	if len(f.stopped) != 0 {
+		t.Error("the tool's context was cancelled")
 	}
 }
 
