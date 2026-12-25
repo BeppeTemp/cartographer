@@ -165,5 +165,5 @@ func registrar(what, kind string, atlasKeyword bool) *starlark.Builtin {
 func ToolOptions(entry, kind, exportKind string) Options {
 	// kb is a name the script may use: calling it works only in a call, never
 	// while the script loads (CallPhase).
-	return Options{Entry: entry, Registrars: starlark.StringDict{"tool": AtlasToolRegistrar(kind), "export": ExportRegistrar(exportKind)}, Extra: starlark.StringDict{"kb": KBModule(), "plugins": PluginsModule(), "state": StateModule()}}
+	return Options{Entry: entry, Registrars: starlark.StringDict{"tool": AtlasToolRegistrar(kind), "export": ExportRegistrar(exportKind)}, Extra: starlark.StringDict{"kb": KBModule(), "plugins": PluginsModule(), "state": StateModule(), "emit": PageEmitBuiltin()}}
 }
