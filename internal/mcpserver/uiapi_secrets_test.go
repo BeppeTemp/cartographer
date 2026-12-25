@@ -55,6 +55,8 @@ func secretsUIHandler(t *testing.T) (http.Handler, string) {
 	ts := auth.NewScopedTokenStore([]auth.ScopedToken{
 		{Token: "whole", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "docs"}}}},
 		{Token: "narrow", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "docs", Maps: []string{"visible"}}}}},
+		{Token: "client", Kind: auth.KindClient, Policy: auth.Policy{Permissions: []auth.Permission{{KB: "docs"}}}},
+		{Token: "client-allow", Kind: auth.KindClient, Policy: auth.Policy{Permissions: []auth.Permission{{KB: "docs", SecretsAllowed: true}}}},
 	})
 	multi := NewMultiKBServer("test")
 	multi.MountKB("docs", func(s *Server) { RegisterKBTools(s, k, Deps{}) })
@@ -105,6 +107,26 @@ func TestUIAPI_SecretsStructure(t *testing.T) {
 		w, ok := want[e.Pointer]
 		if !ok || e.AADPath != w.aad || len(e.ReferencedBy) != w.by || !strings.HasPrefix(e.Enc, "ENC[AES256_GCM,") {
 			t.Errorf("entry %+v, want %+v", e, w)
+		}
+	}
+}
+
+// AC-secrets-default-deny-2: a client token's read rule shows the secret files
+// only when it says secrets: allow.
+func TestUIAPI_SecretsOfAClientToken(t *testing.T) {
+	t.Parallel()
+	h, _ := secretsUIHandler(t)
+	for token, want := range map[string]bool{"client": false, "client-allow": true} {
+		code := http.StatusNotFound
+		if want {
+			code = http.StatusOK
+		}
+		if rr := getUI(t, h, UIAPIPrefix+"/kbs/docs/secrets", token); rr.Code != code {
+			t.Errorf("%s: secrets endpoint %d, want %d", token, rr.Code, code)
+		}
+		rr := getUI(t, h, UIAPIPrefix+"/kbs", token)
+		if got := strings.Contains(rr.Body.String(), `"secrets":true`); got != want {
+			t.Errorf("%s: secrets flag %v, want %v: %s", token, got, want, rr.Body.String())
 		}
 	}
 }

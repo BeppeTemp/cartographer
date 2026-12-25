@@ -22,7 +22,7 @@ This is the part that traps people, so it comes before the procedure.
 | Declare which values a concept uses | Cartographer (`concept_write`, `secret_refs`) |
 | Resolve declared values | Cartographer (`secret_resolve`, `service_get`) |
 
-`secret_set`, `secret_resolve` and `service_get` are in `tools/list`; `secret_set` and `secret_resolve` need an unscoped `rw` rule without `secrets: none`, and so does writing `secret_refs` or `secrets_source` (a token whose write rules are all scoped, or carry `secrets: none`, is refused with `secrets_restricted`).
+`secret_set`, `secret_resolve` and `service_get` are in `tools/list`; `secret_set` and `secret_resolve` need an unscoped `rw` rule on the whole KB that allows secrets (on a `kind: client` token it says `secrets: allow`), and so does writing `secret_refs` or `secrets_source` (a token whose write rules are all scoped, or do not allow secrets, is refused with `secrets_restricted`).
 
 An MCP descriptor (`mcp/<slug>.json`) takes a secret in `env` or `headers` as `${secret:<concept-id>#NAME}`
 (`NAME` a `secret_refs` name of that concept; `env_literal` is for non-secret constants). Clients are given
@@ -153,8 +153,8 @@ secret_set(path: "secrets/keycloak.sops.yaml", key: "/work_client/DEV/client_sec
 ```
 
 It runs `sops set --value-stdin`, verifies the result is still encrypted, and
-commits through the normal KB write flow. Requires an unscoped `rw` rule without
-`secrets: none` (see above) and the KB's age key in the server's credentials directory.
+commits through the normal KB write flow. Requires an unscoped `rw` rule that allows
+secrets (on a `kind: client` token, `secrets: allow`; see above) and the KB's age key in the server's credentials directory.
 
 ## 4. JSON Pointer rules
 

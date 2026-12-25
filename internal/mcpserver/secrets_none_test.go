@@ -105,6 +105,48 @@ func TestSecretsNoneTools(t *testing.T) {
 	}
 }
 
+// AC-secrets-default-deny-1, AC-secrets-default-deny-3,
+// AC-secrets-default-deny-6: the default of a client token, through the
+// token store (an auth.Policy literal skips the compile that applies it).
+func TestSecretsDefaultOfClientToken(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	k.AuthName = "docs"
+	omitted := auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true}}}
+	allow := auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true, SecretsAllowed: true}}}
+	legacy := []auth.KBScope{{KB: "docs", Write: true}}
+	store := auth.NewScopedTokenStore([]auth.ScopedToken{
+		{Token: "omitted-value", Kind: auth.KindClient, Policy: omitted},
+		{Token: "allow-value", Kind: auth.KindClient, Policy: allow},
+		{Token: "legacy-value", Kind: auth.KindClient, Scopes: legacy},
+		{Token: "both-value", Kind: auth.KindClient, Policy: allow, Scopes: legacy},
+	})
+	calls := map[string]string{
+		"secret_resolve": `{"concept_id":"a/b"}`,
+		"secret_set":     `{"path":"secrets/x.sops.yaml","pointer":"/a","value":"v"}`,
+		"service_get":    `{"service_id":"s","resolve_secrets":true}`,
+	}
+	for token, allowed := range map[string]bool{"omitted-value": false, "allow-value": true, "legacy-value": false, "both-value": true} {
+		p, ok := store.PrincipalOf(token)
+		if !ok {
+			t.Fatalf("%s: unknown token", token)
+		}
+		if p.Policy.SecretsVisible("docs") != allowed {
+			t.Errorf("%s: SecretsVisible = %v", token, !allowed)
+		}
+		for tool, args := range calls {
+			err := authorizeTool(p.Policy, k, "docs", tool, []byte(args))
+			refused := err != nil && strings.Contains(err.Error(), "secrets_restricted")
+			if refused == allowed {
+				t.Errorf("%s, %s: %v, allowed want %v", token, tool, err, allowed)
+			}
+			if refused && (!strings.Contains(err.Error(), "kind: client") || !strings.Contains(err.Error(), "add secrets: allow") || strings.Contains(err.Error(), token)) {
+				t.Errorf("%s, %s: hint %v", token, tool, err)
+			}
+		}
+	}
+}
+
 func TestSecretsVisibleFollowsTheRule(t *testing.T) {
 	t.Parallel()
 	k := setupTestKB(t)

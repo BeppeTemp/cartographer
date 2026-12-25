@@ -8,14 +8,15 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ImplicitSecretClients names the kind: client tokens whose secret authority
-// or secret-file visibility rests on a rule that does not say so: the tokens a
-// default of secrets: none for a client would change. A token is named by its
+// ImplicitSecretClients names the kind: client tokens that no longer hold the
+// secret authority or secret-file visibility of a rule that does not say
+// "allow" or "none": the default of a client token is none, and this is its
+// migration list (D2785). A token is named by its
 // id, or "#<index>" (its place in auth.tokens) when it has none, because the
 // derived id needs the token value, which a lenient reader never has.
 //
-// It answers, for every KB, whether forcing the token's implicit unselected
-// rules (secrets omitted, legacy scopes included) to "none" would change what
+// It answers, for every KB, whether writing "allow" on the token's implicit
+// unselected rules (secrets omitted, legacy scopes included) would change what
 // Policy.AllowsSecrets (an unselected write rule that is not drafts-only) or
 // Policy.SecretsVisible (an unselected rule of any mode) report; an "allow" rule
 // of the same KB that keeps them makes the implicit one irrelevant. A rule
@@ -23,7 +24,7 @@ import (
 // A role that still takes its rules from a plugin ("from") contributes nothing:
 // call it after ExpandPluginRoles. human, surveyor and plugin-bound tokens are
 // not looked at: the first is the operator's own, the others are forced to
-// "none" already (D1894).
+// "none" whatever the key says (D1894).
 func ImplicitSecretClients(a AuthConfig) []string {
 	roles := make(map[string][]RuleSpec, len(a.Roles))
 	for _, r := range a.Roles {

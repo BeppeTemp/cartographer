@@ -10,10 +10,11 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 )
 
-// policyOf compiles a token's rules the way the server does (rule by rule,
-// legacy scopes as plain permissions), with every rule that leaves secrets
-// implicit forced to NoSecrets when force is set.
-func policyOf(a AuthConfig, tok TokenSpec, force bool) auth.Policy {
+// storePolicy compiles a token's rules as the server does and reads the policy
+// through the token store, so buildSnapshot applies the default of its kind.
+// With allow set, every rule that leaves secrets implicit says "allow" (a legacy
+// scope cannot, so it becomes a rule that does).
+func storePolicy(a AuthConfig, tok TokenSpec, allow bool) auth.Policy {
 	byName := map[string]RoleSpec{}
 	for _, r := range a.Roles {
 		byName[r.Name] = r
@@ -23,21 +24,29 @@ func policyOf(a AuthConfig, tok TokenSpec, force bool) auth.Policy {
 		for _, r := range byName[name].Rules {
 			p.Permissions = append(p.Permissions, auth.Permission{
 				KB: r.KB, Write: r.Access == "rw", Maps: r.Maps, Journals: r.Journals, Types: r.Types,
-				NoSecrets:  r.Secrets == "none" || (force && r.Secrets == ""),
-				DraftsOnly: r.Writes == "drafts",
+				NoSecrets:      r.Secrets == "none",
+				SecretsAllowed: r.Secrets == "allow" || (allow && r.Secrets == ""),
+				DraftsOnly:     r.Writes == "drafts",
 			})
 		}
 	}
+	var scopes []auth.KBScope
 	for _, s := range tok.Scopes {
 		for _, sc := range auth.ParseScopes(s) {
-			p.Permissions = append(p.Permissions, auth.Permission{KB: sc.KB, Write: sc.Write, NoSecrets: force})
+			if allow {
+				p.Permissions = append(p.Permissions, auth.Permission{KB: sc.KB, Write: sc.Write, SecretsAllowed: true})
+			} else {
+				scopes = append(scopes, sc)
+			}
 		}
 	}
-	return p
+	store := auth.NewScopedTokenStore([]auth.ScopedToken{{Token: "t1", Kind: auth.Kind(tok.Kind), Policy: p, Scopes: scopes}})
+	principal, _ := store.PrincipalOf("t1")
+	return principal.Policy
 }
 
 func policyChanges(a AuthConfig, tok TokenSpec, kbs ...string) bool {
-	before, after := policyOf(a, tok, false), policyOf(a, tok, true)
+	before, after := storePolicy(a, tok, false), storePolicy(a, tok, true)
 	for _, kb := range kbs {
 		if before.AllowsSecrets(kb) != after.AllowsSecrets(kb) || before.SecretsVisible(kb) != after.SecretsVisible(kb) {
 			return true
@@ -46,10 +55,10 @@ func policyChanges(a AuthConfig, tok TokenSpec, kbs ...string) bool {
 	return false
 }
 
-// AC-auth-hardening-2: the helper lists a client token exactly when forcing its
-// implicit rules to NoSecrets changes the compiled policy; the pin recomputes
-// that from auth.Policy so the helper cannot drift from AllowsSecrets and
-// SecretsVisible.
+// AC-auth-hardening-2, AC-secrets-default-deny-9: the helper lists a client
+// token exactly when writing "allow" on its implicit rules changes the policy
+// the token store gives it, so it cannot drift from the code that enforces the
+// default.
 func TestImplicitSecretClients(t *testing.T) {
 	rule := func(kb, access, secrets string) RuleSpec { return RuleSpec{KB: kb, Access: access, Secrets: secrets} }
 	role := func(name string, rules ...RuleSpec) RoleSpec { return RoleSpec{Name: name, Rules: rules} }
@@ -100,7 +109,7 @@ func TestImplicitSecretClients(t *testing.T) {
 			// The pin, for the rows the policy can express.
 			if row.tok.Kind == "client" && row.tok.Plugin == "" && !strings.Contains(row.name, "unexpanded") {
 				if c := policyChanges(a, row.tok, "kb-a", "kb-b"); c != row.listed {
-					t.Fatalf("compiled policy changes under forcing = %v, helper listed = %v", c, row.listed)
+					t.Fatalf("compiled policy changes under allow = %v, helper listed = %v", c, row.listed)
 				}
 			}
 		})

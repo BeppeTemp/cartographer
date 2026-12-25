@@ -563,21 +563,22 @@ Surveyor's tool allowlist stays its own (D1257). A read-only token, such as a
 dashboard, is a `client` token with `r` scopes: read-only is the scope's
 decision, not the kind's.
 
-**Deprecated, removed in 0.34: the implicit secret authority and visibility of a
-`client` token.** A `client` token whose rules leave secrets unsaid (no
-`secrets:` key on an unselected rule, legacy `scopes` included, read-only
-rules too) keeps in 0.33 both what an `rw` rule gives (`secret_resolve`,
-`secret_set`, `service_get` with `resolve_secrets`, the concept fields that
-point at a secret) and what any rule gives (the KB's secret files in the Atlas).
-In 0.34 `secrets: none` becomes the default for a `client` token, read-only ones
-included, because `none` also hides those files. Write `secrets: allow` on the
-rules that need to keep them (the role value, `deployment.md` §Fine-grained
-roles): it compiles to exactly today's permission. Until then the server logs
-one line at start, and again whenever a reload changes the set, naming the
-tokens by `id` (or `#<index>` when a token has none: give it an `id`), and
-`cartographer doctor` reports a `client-token-secrets` warning for the local
-server's config file. Nothing changes what a token may do in this release.
-`human` tokens are not affected. Rollback rule: a server before 0.33 refuses at start a file that carries any of these 0.33 keys: `secrets: allow`, `writes: drafts`, a token's `token_file`, `auth.rate_limit` and a plugin's `atlas_page`. Write them only once every replica of the deployment runs 0.33 (a ConfigMap shared during a rolling upgrade stops the old replicas at their next restart), and remove them before a rollback to 0.32. A plugin role that carries `secrets: allow` needs a server of 0.33 or later.
+**A `client` token holds no secrets unless a rule says `secrets: allow`.** The
+rules of a `client` token default to `secrets: none`, read-only rules included:
+without the key it gets neither what an `rw` rule gives a `human` token
+(`secret_resolve`, `secret_set`, `service_get` with `resolve_secrets`, the
+concept fields that point at a secret) nor what any rule gives one (the KB's
+secret files in the Atlas). `secrets: allow` on the role rule
+(`deployment.md` §Fine-grained roles) keeps both. Legacy `scopes:` cannot carry
+it, so a token that has only `scopes:` needs a role; a role that says `allow` on
+the same KB restores them, rules being unioned. A `client` token that is
+`proxy: true` is the ceiling of the people behind it, who lose secrets with it.
+`human` tokens are not affected, and a `surveyor` or plugin-bound token is
+`none` whatever its rules say. The server logs one line at start, and again
+whenever a reload changes the set, naming the `client` tokens whose rules leave
+secrets unsaid, by `id` (or `#<index>` when a token has none: give it an `id`),
+and `cartographer doctor` reports a `client-token-secrets` warning for the local
+server's config file; `secrets: none` or `allow` on those rules silences both. Rollback rule: a server before 0.33 refuses at start a file that carries any of these 0.33 keys: `secrets: allow`, `writes: drafts`, a token's `token_file`, `auth.rate_limit` and a plugin's `atlas_page`. Write them only once every replica of the deployment runs 0.33 (a ConfigMap shared during a rolling upgrade stops the old replicas at their next restart), and remove them before a rollback to 0.32. A plugin role that carries `secrets: allow` needs a server of 0.33 or later.
 
 ### A token bound to a plugin
 
@@ -650,7 +651,7 @@ Two properties are load-bearing:
   not observable. Every other denial reads `forbidden: <code>: <hint>` (D343:
   `unclassified_tool`, `bad_arguments`, `read_only_token`, `needs_whole_kb`,
   `outside_scope`, `template_unusable`, `missing_id`, `no_kb_access`,
-  `no_principal`, `artifacts_read_only`, `drafts_only` (a rule with `writes: drafts` refused the call, below), `secrets_restricted` (a rule with `secrets: none`, D1894, or write rules that are all scoped to maps, journals or types, which hold no secrets authority), and `unbound_folder` for a read-only routed session, D1018, `read_only_profile` for `access=read-min`, D1184, `read_only_kb` for a KB Compass set read-only with `readonly=`, D1409, whose reason names the causes, `access: read` on the client, a KB the folder reaches only by a binding's subtree, and a transversal KB outside a folder bound to it (D2410), `denied_by_hook` and `hook_unavailable` for a write an operator's `write_veto` hook refused or could not judge under `fail_closed`, the `hooks:` block of `deployment.md`); the reason describes the caller's own token and arguments,
+  `no_principal`, `artifacts_read_only`, `drafts_only` (a rule with `writes: drafts` refused the call, below), `secrets_restricted` (a rule with `secrets: none`, D1894; a `kind: client` token whose rule does not say `secrets: allow`; or write rules that are all scoped to maps, journals or types, which hold no secrets authority), and `unbound_folder` for a read-only routed session, D1018, `read_only_profile` for `access=read-min`, D1184, `read_only_kb` for a KB Compass set read-only with `readonly=`, D1409, whose reason names the causes, `access: read` on the client, a KB the folder reaches only by a binding's subtree, and a transversal KB outside a folder bound to it (D2410), `denied_by_hook` and `hook_unavailable` for a write an operator's `write_veto` hook refused or could not judge under `fail_closed`, the `hooks:` block of `deployment.md`); the reason describes the caller's own token and arguments,
   never hidden content, and a `concept_batch` denial never names an operation for being out of scope (a wrong argument is named to every grant, [control-plane](control-plane.md) §MCP API). `import_session` `add` authorizes each of its operations like `concept_batch` (the same helper, the drafts rule included) and a denial names none; its other actions need the write grant on the KB.
 - **A drafts-only rule** (`writes: drafts`) admits an explicit list of tools: `concept_new`, `concept_write`, `concept_patch`, `concept_batch`, `import_session` (`add`, per operation as `concept_batch`), `concept_delete` and `concept_move`. It creates a page only with `status` exactly `draft` (a missing, other or non-string status is refused as `drafts_only`), changes or deletes a page only while its stored `status` is `draft`, and never changes a status: a full write must propose `draft`, and a patch that names a `status` key in `frontmatter`, `frontmatter_append`, `frontmatter_remove` or `unset` is refused whatever the value. The stored status is read at dispatch and again under the git lock after the sync, so a page that stopped being a draft in between is refused. A page outside the maps, journals and types the rule grants still answers `not found`; `drafts_only` is answered only inside them. Every other write tool (`concept_merge`, `concept_expand`, `concept_archive`, `concept_transfer`, `supersede`, `asset_*`, `index_patch`, the whole-KB and plugin tools) is closed to a token whose only write rule on the KB is drafts-only, and answers `drafts_only` whatever its arguments; a second write rule on the KB keeps the answers that rule gives. A Surveyor route (heartbeat, runs, settings) treats such a KB as read-only for the token, because the Surveyor writes active pages. `force` on `concept_delete`, or on a `delete` operation of a batch, is refused as `drafts_only`: it lifts the cross-KB link refusal, which would leave dangling links to the draft. In a `concept_batch` one refused operation writes nothing and the denial names no operation.
 - **Absence.** For a caller, a page, a KB or a commit it cannot read is

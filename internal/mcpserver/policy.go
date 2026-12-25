@@ -56,7 +56,7 @@ var denyHints = map[string]string{
 	denyNoKBAccess:       "the token has no access to this KB",
 	denyNoPrincipal:      "no principal resolved for this connection",
 	denyArtifactsRO:      "the token's rule for this KB carries artifacts: r, which withholds the tools that change skills, agents and hooks",
-	denySecretsRestr:     "the token holds no authority over this KB's secrets (a rule with secrets: none, or write rules scoped to maps, journals or types only), which refuses the secret tools (they stay listed, the call is refused), secret resolution and the concept fields that point at a secret",
+	denySecretsRestr:     "the token holds no authority over this KB's secrets (a rule with secrets: none; for a kind: client token, a rule that does not say secrets: allow, which is the fix: add secrets: allow to the role rule, giving a token with only scopes: a role in their place first, and changing the proxy token's rule for a person behind a kind: client token with proxy: true; or write rules scoped to maps, journals or types only), which refuses the secret tools (they stay listed, the call is refused), secret resolution and the concept fields that point at a secret",
 	denyDeniedByHook:     "a hook the operator configured refused this write",
 	denyHookUnavailable:  "a hook the operator configured could not be reached and its failure policy is fail_closed: retry later or ask the operator",
 	denyDraftsOnly:       "the token's rule for this KB carries writes: drafts, which allows creating, changing and deleting only pages whose status is draft, and never changing a status",

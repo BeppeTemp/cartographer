@@ -3,6 +3,7 @@ package auth
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -111,6 +112,30 @@ func TestPrincipalProxyTokenFlag(t *testing.T) {
 				t.Fatalf("status %d, ProxyToken = %v, want %v (principal %+v)", code, p.ProxyToken, c.want, p)
 			}
 		})
+	}
+}
+
+// AC-secrets-default-deny-5: a client proxy token is the ceiling of the people
+// behind it, so without secrets: allow on its role they hold no secrets; a
+// per-request grant never restores them.
+func TestProxyClientTokenCeilingOnSecrets(t *testing.T) {
+	for _, allowed := range []bool{false, true} {
+		cfg := &ProxyConfig{
+			Trusted: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}, UserHeader: "X-User", GroupsHeader: "X-Groups",
+			GroupPolicies: map[string]Policy{"staff": {Permissions: []Permission{{KB: "kb-a", Write: true}}}},
+			Grants: func(*http.Request, Principal, Identity) ([]Permission, error) {
+				return []Permission{{KB: "kb-a", Write: true, NoSecrets: true}}, nil
+			},
+		}
+		ceiling := Policy{Permissions: []Permission{{KB: "kb-a", Write: true, SecretsAllowed: allowed}}}
+		store := NewScopedTokenStore([]ScopedToken{{Token: "proxy-tok", Principal: "sso", Kind: KindClient, Policy: ceiling, Proxy: true}}).SetProxy(cfg).RequireAuth()
+		code, p := doProxy(store, "192.0.2.7:1", map[string]string{"X-User": "alice", "X-Groups": "staff"})
+		if code != 200 || p.ID != "user:alice" {
+			t.Fatalf("allow %v: status %d, principal %+v", allowed, code, p)
+		}
+		if p.Policy.AllowsSecrets("kb-a") != allowed || p.Policy.SecretsVisible("kb-a") != allowed {
+			t.Errorf("allow %v: policy %+v", allowed, p.Policy)
+		}
 	}
 }
 

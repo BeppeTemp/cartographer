@@ -253,13 +253,15 @@ type RuleSpec struct {
 	// grants everything it grants except changing artifacts (skills, agents,
 	// hooks). A narrower allow, not a deny.
 	Artifacts string `yaml:"artifacts,omitempty"`
-	// Secrets is "" (today: a write rule is authority over the KB's secrets and
-	// any rule shows its secret files in the Atlas), "allow" (the same, written
-	// down: what a kind: client token will have to say once the default of its
-	// rules becomes "none") or "none": the rule then grants everything it grants
-	// except that authority and that visibility (D1894). A narrower allow, like
-	// Artifacts "r". On an access "r" rule "allow" keeps the secret files
-	// visible and "none" hides them; it holds no authority there either way.
+	// Secrets is "", "allow" or "none". The omitted key means, for a human
+	// token, that a write rule is authority over the KB's secrets and any rule
+	// shows its secret files in the Atlas; for a kind: client token it means
+	// "none". "allow" gives a client token what a human one has by default.
+	// "none": the rule grants everything it grants except that authority and
+	// that visibility (D1894). A narrower allow, like Artifacts "r". On an
+	// access "r" rule "allow" keeps the secret files visible and "none" hides
+	// them; it holds no authority there either way. Surveyor and plugin-bound
+	// tokens are "none" whatever the key says.
 	Secrets string `yaml:"secrets,omitempty"`
 	// Writes is "" (the rule writes every page it reaches) or "drafts": the
 	// rule then creates, changes and deletes only pages whose status is
