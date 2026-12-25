@@ -15,6 +15,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/audit"
 	"github.com/BeppeTemp/cartographer/internal/auth"
+	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 )
 
 const relayPath = UIAPIPrefix + "/plugins/acme-page/call"
@@ -28,6 +29,8 @@ type relayFixture struct {
 	// end, which it reports on stopped. A zero slowWait waits for the context only.
 	started, stopped chan struct{}
 	slowWait         time.Duration
+	// emit is the body of the tool "emit", set by the stream tests.
+	emit func(ctx context.Context, sink core.PageSink) (string, error)
 }
 
 // relayTools registers, on kb-a, the tools the relay tests call: list (atlas,
@@ -68,8 +71,13 @@ func newRelayFixture(t *testing.T, ts *auth.TokenStore) *relayFixture {
 				return "", ctx.Err()
 			}
 		}}, true, false)
+	emit := mk("acme-page", PluginTool{Name: "emit", Description: "d", Params: json.RawMessage(`{"type":"object"}`),
+		Run: func(ctx context.Context, _ json.RawMessage, _ PluginKB) (string, error) {
+			return f.emit(ctx, core.PageSinkFrom(ctx))
+		}}, true, false)
 	tools := []PluginTool{
 		slow,
+		emit,
 		mk("acme-page", run("list", "the list"), true, false),
 		mk("acme-page", run("wr", "wrote"), true, true),
 		mk("acme-page", run("plain", "plain"), false, false),
