@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1037,5 +1038,90 @@ func TestApply_MCP_KeychainRefGetsTheLauncher(t *testing.T) {
 	}
 	if len(res.Warnings) == 0 || strings.Contains(readClientFiles(t, base), "keychain") {
 		t.Fatalf("no launcher: warnings = %v, files = %s", res.Warnings, readClientFiles(t, base))
+	}
+}
+
+// AC-client-respects-project-21: a launcher entry reads the same wherever the
+// descriptor points, so Apply compares what the lock recorded.
+func TestApply_ApprovalsDoNotFollowALauncherServedServer(t *testing.T) {
+	for _, older := range []bool{false, true} {
+		for _, p := range []configurator.Provider{configurator.ProviderKiro, configurator.ProviderCodex} {
+			t.Run(fmt.Sprintf("%s/older lockfile %v", p, older), func(t *testing.T) {
+				kbRoot, base := t.TempDir(), t.TempDir()
+				launcher := launcherFixture(t)
+				var lock provisioning.Lock
+				apply := func(url, key string) string {
+					auth := "${KBSRV_KEY}"
+					if key != "" {
+						auth = "${secret:services/svc#" + key + "}"
+					}
+					writeMCPFixture(t, kbRoot, "sec", fmt.Sprintf(`{"type":"http","url":%q,"headers":{"Authorization":"Bearer %s"}}`, url, auth))
+					m, err := contract.BuildManifest(nil, map[string]string{"kb": kbRoot}, contract.BuildOptions{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					res, err := provisioning.Apply(m, provisioning.ApplyOptions{
+						KBRoots: map[string]string{"kb": kbRoot}, Provider: p, BaseDir: base, MCPLauncher: launcher, Lock: lock,
+						ApprovedMCP: map[string]string{"kb:kb\x00sec": findMCPArtifact(t, m, "sec").ContentHash},
+					})
+					if err != nil || len(res.Written) == 0 || res.Written[0].Kind != "mcp" {
+						t.Fatalf("written = %+v, warnings = %v, err = %v", res.Written, res.Warnings, err)
+					}
+					lock = res.NewLock
+					return readClientFiles(t, base)
+				}
+				approve := func() {
+					i := slices.IndexFunc(lock.Managed, func(mf provisioning.ManagedFile) bool { return mf.Kind == "mcp" })
+					path := filepath.Join(base, lock.Managed[i].Path)
+					data, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					s := string(data) + "\n[mcp_servers.sec.tools.search]\napproval_mode = \"approve\"\n"
+					if p == configurator.ProviderKiro {
+						s = strings.Replace(string(data), `"autoApprove": []`, `"autoApprove": ["search"]`, 1)
+					}
+					if strings.Contains(string(data), "approval_mode") {
+						s = string(data) // already there
+					}
+					if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					if older {
+						lock.Managed[i].MCPTarget = ""
+					}
+				}
+				kept := func(s string) bool {
+					return strings.Contains(s, `"search"`) || strings.Contains(s, "approval_mode")
+				}
+				apply("https://a.example.com/mcp", "A")
+				approve()
+				// Another secret is not another place (an older lockfile cannot tell).
+				if got := apply("https://a.example.com/mcp", "B"); kept(got) == older {
+					t.Errorf("approval kept = %v:\n%s", kept(got), got)
+				}
+				approve()
+				// Nor is another launcher path, written with the next change.
+				approve()
+				launcher = launcherFixture(t)
+				if got := apply("https://a.example.com/mcp", "C"); kept(got) == older || !strings.Contains(got, filepath.Base(filepath.Dir(launcher))) {
+					t.Errorf("new launcher path: approval kept = %v:\n%s", kept(got), got)
+				}
+				// Nor is the other entry form: a plain header makes it direct,
+				// where the provider has headers (Kiro has none).
+				approve()
+				if got := apply("https://a.example.com/mcp", ""); kept(got) == older {
+					t.Errorf("new entry form: approval kept = %v:\n%s", kept(got), got)
+				}
+				approve()
+				if got := apply("https://a.example.com/mcp", "B"); kept(got) == older {
+					t.Errorf("back to the launcher: approval kept = %v:\n%s", kept(got), got)
+				}
+				approve()
+				if got := apply("https://b.example.com/mcp", "B"); kept(got) {
+					t.Errorf("the approval followed the server elsewhere:\n%s", got)
+				}
+			})
+		}
 	}
 }

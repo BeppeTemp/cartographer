@@ -1034,7 +1034,8 @@ func isEntryUnchangedIn(provider string, d configurator.Descriptor, entries []mc
 				parts = append(parts, string(r.Content))
 			}
 		}
-		block := configurator.CodexMCPBlockBegin + "\n" + strings.TrimRight(strings.Join(parts, "\n"), "\n") + "\n" + configurator.CodexMCPBlockEnd + "\n"
+		body := configurator.KeepCodexPolicy(string(data), strings.Join(parts, "\n"), true)
+		block := configurator.CodexMCPBlockBegin + "\n" + strings.TrimRight(body, "\n") + "\n" + configurator.CodexMCPBlockEnd + "\n"
 		rep, outcome := blocktext.ReplaceBlock(string(data), configurator.CodexMCPBlockBegin, configurator.CodexMCPBlockEnd, block)
 		return outcome == blocktext.Found && rep == string(data)
 	}
@@ -1054,7 +1055,8 @@ func isEntryUnchangedIn(provider string, d configurator.Descriptor, entries []mc
 	}
 	got, _ := configurator.MCPServerEntry(existing, configurator.Provider(provider), e.Name)
 	want, _ := configurator.MCPServerEntry(emit, configurator.Provider(provider), e.Name)
-	return reflect.DeepEqual(got, want)
+	// Merged, not compared whole: a key the person set is not a change.
+	return got != nil && reflect.DeepEqual(got, configurator.MergeMCPEntry(got, want))
 }
 
 // applyMCPEntries applies every provider's MCP entries to its configuration
@@ -1183,9 +1185,10 @@ func removeMCPEntries(baseName string, kbs []string, providers []string, dir str
 		// entry in it is re-emitted there is nothing to strip: removing it only
 		// to put the same bytes back rewrote config.toml (a new inode and mtime)
 		// at every sync (#2134). A stale entry still goes through the removal,
-		// which takes the block with it, so the write does not move it out of
+		// which cuts its tables alone, so the write does not move it out of
 		// the block as a table that is not ours.
-		if present != nil && len(reemit[provider]) > 0 {
+		shared := present != nil && len(reemit[provider]) > 0
+		if shared {
 			stale := false
 			for name, in := range present {
 				if in && !slices.ContainsFunc(reemit[provider], func(e mcpEntry) bool { return e.Name == name }) {
@@ -1202,7 +1205,15 @@ func removeMCPEntries(baseName string, kbs []string, providers []string, dir str
 			}
 			nameRemoved := false
 			for _, base := range providerBaseDirs(provider, dir, claudeDirs) {
-				ok, err := configurator.Remove(&configurator.ServerConfig{Name: name, AuthEnabled: auth, TokenEnv: tokenEnv}, configurator.Provider(provider), base, dryRun)
+				var ok bool
+				var err error
+				if shared {
+					// Other entries of the block are written again, and what a
+					// person set on them is read from it: only name's tables go.
+					ok, err = configurator.RemoveCodexServer(name, base, dryRun)
+				} else {
+					ok, err = configurator.Remove(&configurator.ServerConfig{Name: name, AuthEnabled: auth, TokenEnv: tokenEnv}, configurator.Provider(provider), base, dryRun)
+				}
 				if provisioning.IsRefusal(err) {
 					refused = append(refused, &entryRefusal{Name: name, Provider: provider, Err: err})
 					continue

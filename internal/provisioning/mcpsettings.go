@@ -42,15 +42,15 @@ func mcpServerMarkers(name string) (begin, end string) {
 // into (see DestDir(kind:"mcp", ...)) — plus any non-fatal warnings from
 // EmitServer (e.g. a header codex cannot represent, D69 WP3).
 func registerMCPServer(baseDir, name string, spec configurator.ServerSpec, provider configurator.Provider, scope contract.Scope, openCodeMajor int) (relPath string, warnings []string, err error) {
-	return registerMCPServerOwned(baseDir, name, spec, provider, scope, openCodeMajor, true)
+	return registerMCPServerOwned(baseDir, name, spec, provider, scope, openCodeMajor, true, mcpSameTarget(Lock{}, contract.Artifact{}, "", false, new(string)))
 }
 
 // registerMCPServerOwned is registerMCPServer for a caller that knows whether
 // the lockfile records name for this client. An entry of the client's config
 // under that name that the lock does not record is the user's: it is never
 // replaced, adopted or later pruned, and the call refuses with
-// ErrForeignDestination before anything is written.
-func registerMCPServerOwned(baseDir, name string, spec configurator.ServerSpec, provider configurator.Provider, scope contract.Scope, openCodeMajor int, owned bool) (relPath string, warnings []string, err error) {
+// ErrForeignDestination before anything is written; same is mcpSameTarget.
+func registerMCPServerOwned(baseDir, name string, spec configurator.ServerSpec, provider configurator.Provider, scope contract.Scope, openCodeMajor int, owned bool, same func(found, wanted string) bool) (relPath string, warnings []string, err error) {
 	r, err := configurator.EmitServer(name, spec, provider, configurator.ForOpenCodeMajor(openCodeMajor))
 	if err != nil {
 		return "", nil, err
@@ -81,6 +81,7 @@ func registerMCPServerOwned(baseDir, name string, spec configurator.ServerSpec, 
 			RepairLoneMarker: provider == configurator.ProviderCodex,
 			Check:            check,
 			CheckSyntax:      true,
+			SameTarget:       same,
 		})
 		if err != nil {
 			return "", nil, fmt.Errorf("provisioning: write mcp %s into %s: %w", name, r.FilePath, err)
@@ -89,21 +90,24 @@ func registerMCPServerOwned(baseDir, name string, spec configurator.ServerSpec, 
 			warnings = append(warnings, fmt.Sprintf(
 				"codex: removed a lone marker line of the cartographer:mcp:%s block left by Codex's own config.toml rewrite", name))
 		}
+		fate := "took the [%s] table that Codex's own config.toml rewrite left outside the managed block back into the block"
+		if res.Reset {
+			fate = "removed the [%s] table outside the managed block: the server points elsewhere, so its entry starts as new"
+		}
 		for _, key := range res.Adopted {
-			warnings = append(warnings, fmt.Sprintf(
-				"codex: removed a stale [%s] table left outside the managed block by Codex's own config.toml rewrite (it would have been a duplicate key)", key))
+			warnings = append(warnings, fmt.Sprintf("codex: "+fate, key))
 		}
 		return r.FilePath, warnings, nil
 	}
 
 	return guarded(filepath.Join(baseDir, r.FilePath), func() (string, []string, error) {
-		return mergeMCPJSON(baseDir, name, provider, r, owned)
+		return mergeMCPJSON(baseDir, name, provider, r, owned, same)
 	})
 }
 
 var afterCodexCheck = func() {} // test seam: the client saves after the check
 
-func mergeMCPJSON(baseDir, name string, provider configurator.Provider, r *configurator.EmitResult, owned bool) (string, []string, error) {
+func mergeMCPJSON(baseDir, name string, provider configurator.Provider, r *configurator.EmitResult, owned bool, same func(found, wanted string) bool) (string, []string, error) {
 	settingsPath := filepath.Join(baseDir, r.FilePath)
 	_, statErr := os.Lstat(settingsPath)
 	createdFile := errors.Is(statErr, os.ErrNotExist)
@@ -127,10 +131,21 @@ func mergeMCPJSON(baseDir, name string, provider configurator.Provider, r *confi
 		return "", nil, fmt.Errorf("provisioning: decode mcp emission %s: %w", name, err)
 	}
 
+	// The shape is settled first, while the old entry still says which it is.
+	at := r.MCPServerPath
+	if r.MCPShapeUnknown && len(at) > 0 {
+		at = configurator.AdaptUnknownShape(settings, incoming, provider, at)
+	}
+	old, had := configurator.MCPServerEntry(settings, provider, name)
+	want, _ := configurator.MCPServerEntry(incoming, provider, name)
+	if !same(configurator.MCPEntryTarget(old), configurator.MCPEntryTarget(want)) && had {
+		configurator.RemoveMCPServer(settings, provider, name)
+	}
+
 	// One merge, in every shape the provider reads: an entry of another shape
 	// with the same name is removed, or it would shadow the one just written
 	// (D2056).
-	if err := configurator.MergeMCPEmissionShaped(settings, incoming, provider, r.MCPServerPath, r.MCPShapeUnknown); err != nil {
+	if err := configurator.MergeMCPEmissionShaped(settings, incoming, provider, at, false); err != nil {
 		return "", nil, fmt.Errorf("provisioning: mcp %s in %s: %w", name, r.FilePath, err)
 	}
 	// OpenCode's "$schema" hint (see configurator's emitOpenCodeServer): keep

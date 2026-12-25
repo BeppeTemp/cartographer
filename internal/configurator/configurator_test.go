@@ -1069,8 +1069,8 @@ func TestApplyThenRemoveKeepsTheUsersLayout(t *testing.T) {
 	}
 }
 
-// An entry is replaced whole: a header removed from the spec and the old args
-// do not survive an Apply over the previous entry.
+// The owned keys of an entry are replaced whole: a header removed from the spec
+// and the old args do not survive an Apply over the previous entry.
 func TestApplyReplacesTheWholeServerEntry(t *testing.T) {
 	baseDir := t.TempDir()
 	path := filepath.Join(baseDir, ".claude.json")
