@@ -107,6 +107,10 @@ type disconnectOptions struct {
 	// disconnected providers in the config (reconnect): the rebuild gives them
 	// back and a crash between the halves loses nothing.
 	KeepBindings bool
+	// KeepBackups leaves the copies of hand-edited artifacts in place
+	// (reconnect). Not implied by KeepToken: a provider a plugin retires loses
+	// its copies (D100040).
+	KeepBackups bool
 }
 
 // disconnectProviderResult is the per-provider outcome of a disconnect pass.
@@ -373,6 +377,22 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 		}
 	} else if err := provisioning.WriteLockFile(lockPath, lockFile); err != nil {
 		return disconnectResult{}, err
+	}
+
+	// The copies of a disconnected provider's edited artifacts go with it, and
+	// the folder with the last provider. A failure never stops the disconnect.
+	if !opts.KeepBackups {
+		root := filepath.Join(opts.Dir, provisioning.BackupDirName)
+		var errs []error
+		for _, p := range disconnected {
+			errs = append(errs, provisioning.RemoveBackups(root, p))
+		}
+		if len(lockFile.Providers) == 0 && len(lockFile.Workspaces) == 0 && len(disconnected) == len(opts.Providers) {
+			errs = append(errs, provisioning.RemoveBackupRoot(root))
+		}
+		if err := errors.Join(errs...); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: copies of edited files not removed from %s: %s\n", escapeControl(root), escapeControl(err.Error()))
+		}
 	}
 
 	// cfg (server.url/name/auth/token/kbs) is preserved even
