@@ -1,6 +1,7 @@
 package starcore
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -82,8 +83,9 @@ func httpRequest(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tup
 		method, rawURL, body string
 		headers              starlark.Value = starlark.None
 		timeoutV             starlark.Value = starlark.None
+		onLineV              starlark.Value = starlark.None
 	)
-	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "method", &method, "url", &rawURL, "headers?", &headers, "body?", &body, "timeout?", &timeoutV); err != nil {
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "method", &method, "url", &rawURL, "headers?", &headers, "body?", &body, "timeout?", &timeoutV, "on_line?", &onLineV); err != nil {
 		return nil, err
 	}
 	c, err := CallPhase(thread, b.Name())
@@ -119,6 +121,10 @@ func httpRequest(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tup
 		timeout = time.Duration(f * float64(time.Second))
 	default:
 		return nil, fmt.Errorf("http.request: timeout must be a number of seconds, not %s", t.Type())
+	}
+	onLine, callable := onLineV.(starlark.Callable)
+	if !callable && onLineV != starlark.None {
+		return nil, fmt.Errorf("http.request: on_line must be a function, not %s", onLineV.Type())
 	}
 	if n.requests.Add(1) > MaxHTTPRequests {
 		return nil, LimitErr("http.request: more than %d requests in one call", MaxHTTPRequests)
@@ -176,15 +182,16 @@ func httpRequest(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tup
 		return nil, fmt.Errorf("http.request: %s", client.Escape(err.Error()))
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxHTTPResponseBytes+1))
+	// Only a success is handed out line by line: an error answer stays whole in
+	// body, so the script can read what the server says went wrong.
+	var data []byte
+	if onLine != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		err = eachLine(thread, resp.Body, onLine)
+	} else {
+		data, err = readBody(resp.Body)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("http.request: reading the response: %s", client.Escape(err.Error()))
-	}
-	if len(data) > MaxHTTPResponseBytes {
-		return nil, LimitErr("http.request: the response is over the %d byte cap", MaxHTTPResponseBytes)
-	}
-	if !utf8.Valid(data) {
-		return nil, errors.New("http.request: the response body is not valid UTF-8")
+		return nil, err
 	}
 	names := make([]string, 0, len(resp.Header))
 	for k := range resp.Header {
@@ -200,6 +207,83 @@ func httpRequest(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tup
 	_ = out.SetKey(starlark.String("headers"), hd)
 	_ = out.SetKey(starlark.String("body"), starlark.String(data))
 	return out, nil
+}
+
+// readBody reads a whole response within MaxHTTPResponseBytes.
+func readBody(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, MaxHTTPResponseBytes+1))
+	if err != nil {
+		return nil, readErr(err)
+	}
+	if len(data) > MaxHTTPResponseBytes {
+		return nil, responseCapErr()
+	}
+	if !utf8.Valid(data) {
+		return nil, errBodyNotUTF8
+	}
+	return data, nil
+}
+
+// eachLine calls fn on thread with each line of r as it arrives, without its
+// "\n" or "\r\n", and keeps none of them (D-new-plugin-page-stream). An error
+// of fn is returned as it is, so it classifies as in any other builtin.
+func eachLine(thread *starlark.Thread, r io.Reader, fn starlark.Callable) error {
+	br := bufio.NewReader(r)
+	var line []byte
+	total := 0
+	for {
+		// ReadSlice returns what one buffer holds, so a line with no end is
+		// refused at the cap instead of being collected first.
+		chunk, err := br.ReadSlice('\n')
+		if total += len(chunk); total > MaxHTTPResponseBytes {
+			return responseCapErr()
+		}
+		line = append(line, chunk...)
+		ended := err == nil
+		switch {
+		case ended, errors.Is(err, bufio.ErrBufferFull):
+		case errors.Is(err, io.EOF):
+			if len(line) == 0 {
+				return nil
+			}
+		default:
+			return readErr(err)
+		}
+		text := line
+		if ended {
+			text = text[:len(text)-1]
+		}
+		// A trailing "\r" is not counted: it may be half of a "\r\n".
+		if n := len(text); n > 0 && text[n-1] == '\r' {
+			text = text[:n-1]
+		}
+		if len(text) > MaxHTTPLineBytes {
+			return LimitErr("http.request: a line is over the %d byte cap (on_line is for line-based answers)", MaxHTTPLineBytes)
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if !utf8.Valid(text) {
+			return errBodyNotUTF8
+		}
+		if _, cerr := starlark.Call(thread, fn, starlark.Tuple{starlark.String(text)}, nil); cerr != nil {
+			return cerr
+		}
+		if !ended {
+			return nil
+		}
+		line = line[:0]
+	}
+}
+
+var errBodyNotUTF8 = errors.New("http.request: the response body is not valid UTF-8")
+
+func readErr(err error) error {
+	return fmt.Errorf("http.request: reading the response: %s", client.Escape(err.Error()))
+}
+
+func responseCapErr() error {
+	return LimitErr("http.request: the response is over the %d byte cap", MaxHTTPResponseBytes)
 }
 
 // checkURL applies the scheme and host rules to the first request and to every
