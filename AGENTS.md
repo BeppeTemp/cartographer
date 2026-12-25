@@ -80,6 +80,7 @@ internal/graphalgo                holds the graph algorithms behind the retrieva
 internal/hooks                    calls the hook points of the core
 internal/jsonorder                edits a JSON object without reformatting the rest
 internal/kb                       implements the data plane of the OKF knowledge base
+internal/kbregistry               lists KBs
 internal/lint                     implements deterministic lint checks on a KB scope
 internal/mcpbridge                is the local stdio MCP server scoped to a folder's KBs (D737)
 internal/mcpexec                  resolves an approved MCP descriptor and its secrets
@@ -152,4 +153,4 @@ Not duplicated here:
 - Releases → maintainer-local tooling, unversioned; on demand: `CONTRIBUTING.md` §Releases.
 - **Documentation is updated in the same session as the code**: which-file table in `docs/index.md`.
 - Conventions → `docs/conventions.md`. A decision is `docs/decisions/D<n>-<slug>.md`, `<n>` the PR's (D672) or, queued, `D-new-<slug>` numbered by the lander; never regenerate `docs/decisions.md` in a feature PR (D328).
-- **This file is stable imprinting**: no mutable state, versions, counts or changelog. Topic docs describe the **current state**; history lives in `docs/decisions/` and git. Size is a gate — `internal/repodocs` fails the build past 120 hand-written lines (generated blocks aside) or 12.000 characters in all: past that a client drops instructions.
+- **This file is stable imprinting**: no mutable state, versions, counts or changelog. Topic docs describe the **current state**; history lives in `docs/decisions/` and git. Size is a gate — `internal/repodocs` fails the build past 120 hand-written lines (generated blocks aside) or 12.000 characters in all.

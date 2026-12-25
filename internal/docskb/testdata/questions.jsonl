@@ -69,6 +69,8 @@
 {"q": "why can a lint check not be switched off?", "want": ["decisions/d907-the-lint-cannot-be-escaped", "decisions/d371-every-check-active-by-default-inactive-ones-say-why", "using-cartographer/lint/no-check-can-be-switched-off-d907"]}
 {"q": "why do maintainer changes land in trains?", "want": ["decisions/d1706-trains"]}
 {"q": "why does the hosted demo run on Cloud Run behind a Cloudflare Worker?", "want": ["decisions/d751-the-live-mcp-demo-runs-on-cloud-run-behind-a-cloudflare-worker", "using-cartographer/deployment/deployment-and-packaging-the-embedded-atlas-ui-d227-the-hosted-mcp-demo-d751-d800"]}
+{"q": "kb-entry lifecycle archived revoked", "want": ["using-cartographer/kb-registry/entry-format", "using-cartographer/kb-registry"]}
+{"q": "registry remotes prefix remote_not_allowed", "want": ["using-cartographer/kb-registry/what-the-operator-allows", "using-cartographer/kb-registry"]}
 {"q": "how are tokens scoped per KB?", "want": ["decisions/d45-per-kb-r-rw-scope-enforcement-scoped-tokenstore-body", "internals-contributing/transport-auth/per-kb-scopes"]}
 {"q": "why does a workspace binding scope the tools through a local stdio bridge?", "want": ["decisions/d737-workspace-scope-through-a-local-stdio-bridge"]}
 {"q": "why does the client refuse a cleartext server URL?", "want": ["decisions/d1023-refuse-cleartext-server-url"]}
