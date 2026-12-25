@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 
@@ -687,7 +688,8 @@ func pluginRemove(args []string) int {
 			return pluginFail(1, "read lockfile: %s", escapeControl(err.Error()))
 		}
 		changed := false
-		var retired []string // providers of a treeless plugin whose lock section is gone
+		var retired []string      // providers of a treeless plugin whose lock section is gone
+		var sweeps []func() error // the copies of what left, once the lockfile is saved
 		// The configuration, not the lockfile, says which workspaces are ours.
 		cfgNow, err := clientconfig.Load(c.dir)
 		if err != nil {
@@ -742,6 +744,7 @@ func pluginRemove(args []string) int {
 				gone[mf.Kind+"\x00"+mf.Name+"\x00"+mf.Path] = true
 				pruned = append(pruned, label+": "+filepathSlash(mf.Path))
 			}
+			previous := lock.Managed
 			kept := lock.Managed[:0:0]
 			for _, mf := range lock.Managed {
 				if !gone[mf.Kind+"\x00"+mf.Name+"\x00"+mf.Path] {
@@ -756,7 +759,9 @@ func pluginRemove(args []string) int {
 			// An inferred section goes only when this run emptied it: one that
 			// was already empty says nothing about the plugin.
 			retire := (ownSection || inferred && len(own) > 0 && len(lock.Managed) == 0) && refused == nil
+			root := filepath.Join(c.dir, provisioning.BackupDirName)
 			if retire {
+				sweeps = append(sweeps, func() error { return provisioning.SweepBackups(root, key.Provider, key.Workspace, nil) })
 				lf.RemoveProjection(key)
 				retired = append(retired, key.Provider)
 			} else {
@@ -764,12 +769,21 @@ func pluginRemove(args []string) int {
 					fmt.Fprintf(os.Stderr, "[%s] kept: the lockfile does not say the rest of this section is from %s\n", escapeControl(label), name)
 				}
 				lf.SetProjection(key, lock)
+				sweeps = append(sweeps, func() error {
+					return provisioning.SweepLeftBackups(root, key.Provider, key.Workspace, previous, kept)
+				})
 			}
 			changed = changed || len(done) > 0 || retire
 		}
 		if changed {
 			if err := provisioning.WriteLockFile(lockPath, lf); err != nil {
 				return pluginFail(1, "write lockfile: %s", escapeControl(err.Error()))
+			}
+			// No later sync sees these artifacts leave the lock.
+			for _, sweep := range sweeps {
+				if err := sweep(); err != nil {
+					fmt.Fprintf(os.Stderr, "warning: stale copies not removed: %s\n", escapeControl(err.Error()))
+				}
 			}
 		}
 		for _, l := range pruned {

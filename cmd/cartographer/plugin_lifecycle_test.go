@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -276,6 +278,32 @@ func TestPluginRemovePrunesItsArtifactsAndLeavesOthersAlone(t *testing.T) {
 		if provisioning.PluginName(mf.Source) == "team-forks" {
 			t.Errorf("lock still lists %+v", mf)
 		}
+	}
+}
+
+// The command saves the reduced lock itself, so no later sync would drop the
+// copies of what it pruned.
+func TestPluginRemoveSweepsTheCopiesOfItsArtifacts(t *testing.T) {
+	home := pluginFixture(t)
+	runPlugin(t, "install", writePlugin(t, "team-forks", nil), "--yes")
+	mine := skillEntry(t, home, "helper", "plugin:team-forks")
+	kb := skillEntry(t, home, "kbskill", "kb:kb-a")
+	lockWith(t, home, mine, kb)
+	copies := filepath.Join(home, provisioning.BackupDirName, "claude", "global", "skill")
+	for _, name := range []string{"helper", "kbskill"} {
+		if err := os.MkdirAll(filepath.Join(copies, name, "files"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if code, out := runPlugin(t, "remove", "team-forks"); code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(copies, "helper")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the copy of the removed plugin's skill is left: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(copies, "kbskill")); err != nil {
+		t.Errorf("the copy of an artifact that stays is gone: %v", err)
 	}
 }
 
