@@ -461,6 +461,14 @@ func tornRead(path string, bad []byte) bool {
 // its write, where a client's own save lands (#2639).
 var afterMergeRead = func() {}
 
+// SetAfterMergeRead sets that seam, for the tests of the packages above, and
+// returns what restores it.
+func SetAfterMergeRead(f func()) (restore func()) {
+	previous := afterMergeRead
+	afterMergeRead = f
+	return func() { afterMergeRead = previous }
+}
+
 // mergeForWrite returns what Apply writes to fullPath: for a JSON file r.Content
 // merged non-destructively into the file as it is now (existing, existed), else
 // r.Content as it is (a SKILL.md is always overwritten).

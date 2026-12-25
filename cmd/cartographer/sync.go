@@ -624,6 +624,8 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	}
 
 	var refusedMCP, corruptMCP []string
+	// removalChanged: provider → file that kept changing under a removal.
+	removalChanged := map[string]string{}
 	var unusableMCP map[string]string
 	if healthErr == nil {
 		// removeMCPEntries is fed the UNION of every known KB, never a
@@ -641,6 +643,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		var refusalNotes []string
 		if provisioning.IsRefusal(err) {
 			refusalNotes = refusalWarnings(err)
+			maps.Copy(removalChanged, changedRemovals(err))
 			retainedKBs = refusedEntryKBs(err, cfg.ServerName, previousKnownKBs)
 			err = nil
 		}
@@ -801,7 +804,9 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	}
 	var pruneDenied []string
 	writeDenied := slices.Clone(hookDenied)
-	results, err := materializeForProviders(manifests, projections, dir, facts.Version, opts.DryRun, opts.NoHeal, portabilityFor(cfg, opts.Streams, held, followers, heldTransversal).collecting(&pruneDenied, &writeDenied), kbOrderForProviders(cfg, targets), approvals)
+	port := portabilityFor(cfg, opts.Streams, held, followers, heldTransversal).collecting(&pruneDenied, &writeDenied)
+	port.RemovalChanged = removalChanged
+	results, err := materializeForProviders(manifests, projections, dir, facts.Version, opts.DryRun, opts.NoHeal, port, kbOrderForProviders(cfg, targets), approvals)
 	if err != nil {
 		return syncResult{}, err
 	}
@@ -822,13 +827,14 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	}
 	printInstructionsSizeWarnings(out, dir, results, opts.DryRun, unreadable)
 	printSyncRevisions(out, results, targets, opts.DryRun)
-	for p, file := range hookChanged {
+	maps.Copy(removalChanged, hookChanged)
+	for p, file := range removalChanged {
 		r := results[p]
 		r.ChangedFile = file
 		results[p] = r
 	}
 	if opts.OnApplied != nil && !opts.DryRun && len(pullFailures) == 0 && len(providerFailures) == 0 &&
-		len(unreadable) == 0 && len(pruneDenied) == 0 && len(writeDenied) == 0 && len(skippedParts(refusedMCP, nil, results)) == 0 {
+		len(unreadable) == 0 && len(pruneDenied) == 0 && len(writeDenied) == 0 && len(syncSkippedParts(refusedMCP, results)) == 0 {
 		opts.OnApplied()
 	}
 	// D326: after the apply, so the lockfile names what was just materialised.
@@ -857,7 +863,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		}
 		firePluginEvent(cfg, eventSyncAfter, eventFields(eventSyncAfter, targets, lockedBefore, results, errs), errw)
 	}
-	refused := markUnusable(skippedParts(refusedMCP, nil, results), unusableMCP)
+	refused := markUnusable(syncSkippedParts(refusedMCP, results), unusableMCP)
 	for p, r := range results {
 		ref := r.InvalidFile
 		if r.ChangedFile != "" {

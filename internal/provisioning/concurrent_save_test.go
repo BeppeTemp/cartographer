@@ -246,6 +246,40 @@ func TestRefuse_RecordsAChangedFile(t *testing.T) {
 	}
 }
 
+// Registering a Codex hook over an invalid config.toml that still holds an old
+// registration names that file: it is one to correct, not a link.
+func TestRefuse_AHookOverAnInvalidConfigTomlNamesTheFile(t *testing.T) {
+	begin, end := codexHookMarkers("notify")
+	for name, content := range map[string]string{
+		"markers":    begin + "\n[[hooks.Stop]]\ncommand = \"x\"\n" + end + "\n[broken\n",
+		"no markers": "[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ncommand = \".codex/hooks/notify/run.sh\"\n[broken\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			dir := filepath.Join(base, ".codex", "hooks", "notify")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "hook.json"), []byte(`{"event":"Stop","command":"run.sh"}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(base, ".codex", "config.toml")
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := registerCodexHook(base, "notify", dir)
+			var result AppliedResult
+			a := contract.Artifact{Kind: "hook", Name: "notify"}
+			if !refuse(&result, a, err) || len(result.RefusedChanged) != 1 || result.InvalidFile != path || result.ChangedFile != "" {
+				t.Errorf("err = %v, result = %+v", err, result)
+			}
+			if data, readErr := os.ReadFile(path); readErr != nil || string(data) != content {
+				t.Errorf("file changed: %v\n%s", readErr, data)
+			}
+		})
+	}
+}
+
 // A config.toml that is not TOML is left byte for byte: no entry appended, no
 // block of ours taken out of it.
 func TestCodexMCP_AnInvalidConfigTomlIsLeftAsItIs(t *testing.T) {

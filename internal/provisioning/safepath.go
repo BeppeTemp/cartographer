@@ -26,7 +26,8 @@ func refuse(result *AppliedResult, a contract.Artifact, err error) bool {
 		result.RefusedInvalid = append(result.RefusedInvalid, a)
 	}
 	changed := configurator.ConfigChanged(err)
-	if changed || a.Kind == "mcp" && errors.Is(err, configurator.ErrUnusableConfig) {
+	// A hook is one too: registering a Codex hook reads config.toml.
+	if changed || (a.Kind == "mcp" || a.Kind == "hook") && errors.Is(err, configurator.ErrUnusableConfig) {
 		result.RefusedChanged = append(result.RefusedChanged, a)
 		if changed {
 			result.ChangedFile = configurator.UnusableConfigPath(err)
