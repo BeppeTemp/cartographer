@@ -67,6 +67,12 @@ var observations = []ObservationSpec{
 		Advice: "split it: concept_expand into a dossier, or sibling satellites for a satellite; leave it when it is one reference",
 	},
 	{
+		Name: "locator_personal", Category: CategoryPages,
+		Why:    "a person may keep a source in a personal place on purpose, and the URL alone cannot tell every case",
+		Closes: "the locator no longer matches (the document moved and the locator is updated), or the Source is retired (concept_archive)",
+		Advice: "ask the person or operator to move the document to a shared place (never move, copy or share it yourself), then update the locator (concept_patch); archive the Source (concept_archive) if it is no longer needed; leave it when keeping it there is the decision",
+	},
+	{
 		Name: "map_oversize", Category: CategoryMaps, WholeGraph: true,
 		Why:    "a map grows by construction and none of its pages is the one that is wrong",
 		Closes: "the map has at most 50 top-level concepts",
@@ -255,6 +261,15 @@ func observationFindings(k *kb.KB, concepts []*reviewConcept, contracts map[stri
 		}
 		if f, ok := conceptOversizeObservation(c.id, c.body); ok {
 			found = append(found, f)
+		}
+		// Reads only the frontmatter Review parsed already (no file, walk or
+		// git): a type compare per page, one url.Parse per Source with a
+		// locator. The type is c.fm.Type(), not c.typ, which not every caller
+		// sets.
+		if c.fm != nil {
+			if f, ok := locatorPersonalObservation(c.id, c.fm, c.status); ok {
+				found = append(found, f)
+			}
 		}
 	}
 	sortedArchives := append([]string(nil), archives...)
