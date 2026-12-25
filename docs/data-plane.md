@@ -524,9 +524,22 @@ validate a nested per-type grammar.
   The Surveyor's synthesis task (D1263) writes its hypotheses this way: `provenance`
   lists the concepts the hypothesis rests on, `involves` the ones it is about, and three
   optional keys that the server does not interpret mark it: `origin: synthesis`,
-  `confidence: low | medium | high` and, set by whoever closes it, `resolution_outcome:
-  confirmed | rejected` (`resolution` stays the prose). `work_list where origin=synthesis`
-  lists them; a rejected one is never proposed again.
+  `confidence: low | medium | high` and, set by whoever checks it, `resolution_outcome:
+  confirmed | rejected | partial | unverifiable` (`resolution` stays the prose). The server
+  reads none of these values. `confirmed`, `rejected` and `partial` close the item
+  (`resolution_status: resolved`). `partial` also needs a new open gap for what is left,
+  because a closed id is never proposed again: write it with `concept_write` (or `concept_new`
+  when the KB has a template for gaps), with a new id, a gap
+  `contradiction_kind` (`open_question` or `missing_context`; without one it is a contradiction,
+  which blocks `commit_gate`), `resolution_status: open`, `involves` the pages still in question,
+  and no `origin`, because it is no longer the Surveyor's hypothesis. `unverifiable` leaves the gap open:
+  `resolution_status: open`, `status: blocked`, `waiting_on` and a `review_after` date. It is
+  still listed by `work_list` and counted in `open_gaps`: the date does not hide it. A map
+  whose contract lists `status` values has to allow `blocked`, or use its own blocked word.
+  Closing it later also removes `status` (or sets a closed one), `waiting_on` and
+  `review_after`: a blocked `status` keeps a resolved gap in `work_list`.
+  `work_list where origin=synthesis` lists the open hypotheses; a closed id is never proposed
+  again.
 - **The source ledger (D278).** A `Source` records one primary source the KB has
   absorbed (document, transcript, ticket, thread, web page, dataset), so the KB
   can answer *already ingested?*, *what is pending?*, *where does this claim come
