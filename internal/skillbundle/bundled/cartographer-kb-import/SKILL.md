@@ -1,7 +1,7 @@
 ---
 name: cartographer-kb-import
 description: Agent-guided procedure to import an existing non-OKF wiki or knowledge base (Obsidian vault, markdown folder, wiki export) into a Cartographer KB, incrementally and without big-bang LLM rewriting.
-version: "1.4"
+version: "1.5"
 ---
 # KB Import — Skill
 
@@ -53,7 +53,8 @@ sessions.
 
 Then propose, and get the operator's explicit approval on:
 - target **Maps** (existing ones, or new via `map_create`: `entities/`, `topics/`,
-  `notes/`, `incidents/`, or custom) and the mapping *source directory → map[/expanded concept]*;
+  `notes/`, `incidents/`, or custom; each new one with a one-line `description` of what it is for)
+  and the mapping *source directory → map[/expanded concept]*;
 - what to **exclude** (assets, templates, generated files, empty stubs);
 - whether the target is an existing KB or a new one (create it first with the `cartographer-kb-create` skill).
 

@@ -23,6 +23,8 @@ The decisions are the operator's; your job is to propose a design, show it as te
 
 ## Maps: one question each
 
+- Give every Map a `description` in `map_create` (one line, at most 140 characters): what goes in
+  it and what does not, with no dates or counts that would go stale.
 - A Map answers "where does a page about X live?" with no hesitation. Test the layout with five
   real subjects: if one fits two Maps, merge them or sharpen the criterion; if one fits none, the
   layout has a hole.

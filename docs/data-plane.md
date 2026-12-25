@@ -173,6 +173,7 @@ Every map/journal declares its kind and the palette of allowed concepts in the `
 ---
 type: Map
 title: Smart Home
+description: Devices and automations at home   # optional, one line
 kind: map                      # map (thematic) | journal (chronological log)
 concept_types: [Entity, Topic, Runbook]   # a non-empty list makes the map strict (D907)
 required_fields.*: [timestamp]            # optional, required on every concept by lint
@@ -183,6 +184,8 @@ forbidden_fields: [state]                 # optional, fields no concept may carr
 timestamp: 2026-06-25T10:00:00Z
 ---
 ```
+
+`description` says what the map is for: optional, written by `map_create` and `map_update` (`""` removes it), one line of at most 140 characters. It is not a contract key: it checks nothing, a missing one is no finding and changing it loosens no rule.
 
 The contract has one shape, keyed by type: `required_fields.<Type>` and `field_values.<Type>.<field>`, where `<Type>` is a concept type or `*` for every type. `map_list` returns `required_fields` and `field_values` for each map in that shape, so a client can check a value before writing (D343); the contract stays a lint check, not a write gate. `map_create` and `map_update` take `required_fields` (`{"*": [..], "Runbook": [..]}`) and `field_values` (`{"*": {"status": [..]}, "Incident": {"outcome": [..]}}`) as objects keyed the same way; an object replaces every `required_fields.*` / `field_values.*` key of the map and `{}` removes them. A type must be non-empty and have no `.`.
 

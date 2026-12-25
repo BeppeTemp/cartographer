@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -26,6 +27,27 @@ func TestCheckPresetCreate(t *testing.T) {
 	}
 	if ValidateTemplate([]byte(testTemplate)) != nil || ValidateTemplate([]byte("---\ntype: Note\nx-template.nope: [a]\n---\n# H\n")) == nil {
 		t.Error("ValidateTemplate must be artifact_write's judgement")
+	}
+}
+
+// AC-map-descriptions-5
+func TestPresetMapDescription(t *testing.T) {
+	t.Parallel()
+	c := PresetCreate{Title: "Runbooks", Kind: "map", MapDescription: strings.Repeat("a", 140)}
+	if err := CheckPresetCreate(c, nil); err != nil {
+		t.Fatal(err)
+	}
+	c.MapDescription += "a"
+	if err := CheckPresetCreate(c, nil); err == nil || !strings.Contains(err.Error(), "map_description: at most 140 characters (got 141)") {
+		t.Errorf("141 characters: %v", err)
+	}
+	if (PresetCreate{MapDescription: "x"}).IsZero() {
+		t.Error("a contract with only map_description is not zero")
+	}
+	create := json.RawMessage(`{"title":"Runbooks","kind":"map","map_description":"How to operate"}`)
+	got := presetListResult(t, Deps{Presets: []PresetEntry{{ID: "team/a", PluginVersion: "1.0.0", Kind: "map", Create: create, Templates: []PresetTemplate{}}}})
+	if len(got) != 1 || !strings.Contains(string(got[0].Create), `"map_description":"How to operate"`) {
+		t.Fatalf("preset_list: %+v", got)
 	}
 }
 

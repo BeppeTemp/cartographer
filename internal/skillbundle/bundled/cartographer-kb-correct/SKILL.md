@@ -1,7 +1,7 @@
 ---
 name: cartographer-kb-correct
 description: Use when someone says a Cartographer KB is wrong (a fact, a step, a date, an owner) or a page contradicts reality - find whether the error is the KB's (a bad distillation, placement or stale synthesis) or the source's, measure which other pages it reaches, record the person's correction as a Source, fix the pages it covers and propose a lesson so the same error does not return. For a new source that disagrees with the KB use cartographer-kb-ingest.
-version: "1.0"
+version: "1.1"
 ---
 # KB Correct - Skill
 
@@ -73,7 +73,7 @@ part of the table, fix only that part.
 ### 5. Record the correction as a Source
 The ledger journal (`sources` by default) must exist: `source_register` refuses with "map ... does not
 exist" otherwise. On a new KB create it as `cartographer-kb-ingest` does:
-`map_create(name: "sources", kind: "journal")`, then register.
+`map_create(name: "sources", title: "Sources", kind: "journal", description: "Primary sources, one concept per source")`, then register.
 
 `source_register` with `title` (what was corrected), `source_kind: correction`, `timestamp` (when it
 was stated), `body`: the **role** of who stated it (for example "the service owner", "an on-call

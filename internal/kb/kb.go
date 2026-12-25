@@ -2322,6 +2322,9 @@ type MapContract struct {
 	// loosening (ContractLoosening ignores it). A journal's pages are read whole
 	// whatever this lists.
 	ReadWhole []string
+	// Description says in one line what the map is for. A signpost, not a
+	// rule: it checks nothing (ContractLoosening ignores it).
+	Description string
 	// LegacyKeys are the removed keys the descriptor still carries (D907),
 	// sorted: contract_legacy_key reports them and the repair rewrites the
 	// descriptor. They have no effect on the contract, except that a flat
@@ -2457,6 +2460,9 @@ func (kb *KB) writeMapFiles(mapAbs, title, kind string, conceptTypes []string, c
 	if err := checkMapDescriptorInputs(title, conceptTypes); err != nil {
 		return err
 	}
+	if err := CheckMapDescription(contract.Description); err != nil {
+		return err
+	}
 	// A journal declares what "open" means (D321): the server default is the
 	// minimum every work journal uses; map_update changes it.
 	if kind == "journal" && len(contract.OpenStatuses) == 0 {
@@ -2469,6 +2475,9 @@ func (kb *KB) writeMapFiles(mapAbs, title, kind string, conceptTypes []string, c
 	mapFM.Set("type", "Map")
 	mapFM.Set("title", title)
 	mapFM.Set("kind", kind)
+	if d := strings.TrimSpace(contract.Description); d != "" {
+		mapFM.Set("description", d)
+	}
 	setList := func(key string, values []string, dedupe bool) {
 		if dedupe {
 			values = sortedUnique(values)
@@ -2667,6 +2676,8 @@ type MapContractUpdate struct {
 	ForbiddenTitleTerms *[]string
 	// D1207: ReadWhole nil leaves the list, an empty one removes it.
 	ReadWhole *[]string
+	// Description: nil leaves the key, "" removes it.
+	Description *string
 	// ConceptTypes nil leaves the list, an empty one removes it (the map is
 	// then flexible); a non-empty list makes the map strict (D907: the mode is
 	// derived from it).
@@ -2886,6 +2897,17 @@ func (kb *KB) UpdateMapContract(name string, upd MapContractUpdate) (MapContract
 				return MapContract{}, fmt.Errorf("UpdateMapContract %s: value_synonyms canonical %q must be non-empty and contain no '.'", name, c)
 			}
 			setList("value_synonyms."+c, upd.ValueSynonyms[c])
+		}
+	}
+	if upd.Description != nil {
+		// Unwrapped: the message is the one map_create gives.
+		if err := CheckMapDescription(*upd.Description); err != nil {
+			return MapContract{}, err
+		}
+		if d := strings.TrimSpace(*upd.Description); d != "" {
+			fm.Set("description", d)
+		} else {
+			fm.Delete("description")
 		}
 	}
 	var oldTitle, newTitle string
@@ -3258,6 +3280,9 @@ func (kb *KB) contractFromMeta(relPath string, meta *okf.Frontmatter) MapContrac
 	contract := MapContract{RequiredFieldsByType: map[string][]string{}}
 	if kind, ok := meta.Get("kind"); ok {
 		contract.Kind, _ = kind.(string)
+	}
+	if d, ok := meta.Get("description"); ok {
+		contract.Description, _ = d.(string)
 	}
 	// The ontology mode is derived from the list (D907), never read.
 	if ctVal, ok := meta.Get("concept_types"); ok {
@@ -3924,6 +3949,24 @@ const defaultInstructionsContent = "# How to use this KB\n\n" +
 	"- Act on every finding a write returns: fix or acknowledge it before moving on.\n" +
 	"- Run `gate_check` at the end of a session and resolve what it reports.\n" +
 	"- Every write is a git commit, revertible. Close sessions with `log_append`.\n"
+
+// MapDescriptionMax is the longest Map description a tool writes, in runes.
+const MapDescriptionMax = 140
+
+// CheckMapDescription refuses a Map description that is not one line of at most
+// MapDescriptionMax runes, surrounding whitespace aside. Empty is valid: the
+// key is optional.
+func CheckMapDescription(s string) error {
+	s = strings.TrimSpace(s)
+	// U+2028 and U+2029 are line breaks that unicode.IsControl does not report.
+	if strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }) {
+		return fmt.Errorf("description: must be one line, with no line break or control character")
+	}
+	if n := utf8.RuneCountInString(s); n > MapDescriptionMax {
+		return fmt.Errorf("description: at most %d characters (got %d)", MapDescriptionMax, n)
+	}
+	return nil
+}
 
 // checkMapDescriptorInputs refuses a title or a concept type that cannot be
 // written into a descriptor and read back as itself: a title with a line break
