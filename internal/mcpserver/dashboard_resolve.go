@@ -661,7 +661,7 @@ func resolveCrossLink(src *dashSources, l kb.CrossLink) dashboardEntry {
 	if st != crossResolved {
 		return dashboardEntry{State: string(st)}
 	}
-	target, canonical, ok := crossMounted(src.k, l.KB)
+	target, canonical, ok := crossMounted(src.ctx, src.k, l.KB)
 	if !ok {
 		return dashboardEntry{State: string(crossUnresolved)}
 	}

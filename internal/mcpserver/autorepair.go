@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -405,7 +406,13 @@ func (s *Server) StartAutoRepair(ctx context.Context) {
 		}
 		s.triggerAutoRepair()
 	}
-	go s.autoRepairLoop(ctx, interval, delay)
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	s.autoRepairCancel, s.autoRepairDone = cancel, done
+	go func() {
+		defer close(done)
+		s.autoRepairLoop(ctx, interval, delay)
+	}()
 }
 
 // triggerAutoRepair signals the heartbeat after a pull that moved HEAD. It
@@ -813,6 +820,9 @@ func (s *Server) runAutoRepairQuota(ctx context.Context) autoRepairRun {
 	rctx := withUnattended(auth.ContextWithPrincipal(ctx, auth.LocalAdminPrincipal()))
 	args, _ := json.Marshal(map[string]any{"reason": autoRepairReason})
 	res, err := tool.Handler(rctx, args)
+	if errors.Is(err, context.Canceled) {
+		return run // cancelled while waiting for the KB: nothing ran
+	}
 	failure := ""
 	switch {
 	case err != nil:

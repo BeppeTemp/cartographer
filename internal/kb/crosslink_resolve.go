@@ -158,6 +158,9 @@ func (kb *KB) inbounds(target okf.ConceptID) ([]inbound, map[string]uint64, erro
 		}
 		v, err := other.viewWithin(crossMaxAge)
 		if err != nil {
+			if other.detached.Load() {
+				continue
+			}
 			return nil, nil, fmt.Errorf("cross-KB links of %q are unknown: %w", x, err)
 		}
 		gens[x] = v.generation
@@ -170,6 +173,9 @@ func (kb *KB) inbounds(target okf.ConceptID) ([]inbound, map[string]uint64, erro
 				// remote x's relation of that name declares.
 				followed, err := other.aliasFollowed(n, kb)
 				if err != nil {
+					if other.detached.Load() {
+						continue
+					}
 					return nil, nil, fmt.Errorf("cross-KB links of %q are unknown: %w", x, err)
 				}
 				if !followed {
@@ -286,6 +292,9 @@ func (kb *KB) CrossInboundDigest() string {
 			if other, ok := m.Lookup(x); ok && other != kb {
 				g, err := other.GraphGenerationWithin(crossMaxAge)
 				if err != nil {
+					if other.detached.Load() {
+						continue // left out of inbounds too
+					}
 					break
 				}
 				now[x] = g

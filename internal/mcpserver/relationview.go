@@ -24,7 +24,7 @@ import (
 // leaf: what it depends on is never read. n is a current mount name.
 func wholeIn(ctx context.Context, k *kb.KB) func(string) bool {
 	return func(n string) bool {
-		m := k.Mounts()
+		m := mountsSeenBy(ctx, k)
 		if m == nil {
 			return false
 		}
@@ -48,7 +48,7 @@ func relationViewFor(ctx context.Context, k *kb.KB) (kb.RelationView, error) {
 		return kb.RelationView{Declared: []kb.Relation{}, Resolved: []string{}, Closure: []string{}, Unresolved: []kb.RelationUnresolved{}}, nil
 	}
 	v, err := kb.ResolveRelations(kb.RelationEnv{
-		Mounts:   k.Mounts(),
+		Mounts:   mountsSeenBy(ctx, k),
 		Readable: func(n string) bool { return kbRosterVisible(ctx, n) },
 		Expand:   wholeIn(ctx, k),
 	}, k)
@@ -80,7 +80,7 @@ func keepInSet[T any](ctx context.Context, list []T, name func(T) string) []T {
 // view.
 func containsViewFor(ctx context.Context, k *kb.KB) (kb.ContainsView, error) {
 	v, err := kb.ResolveContains(kb.RelationEnv{
-		Mounts:   k.Mounts(),
+		Mounts:   mountsSeenBy(ctx, k),
 		Readable: func(n string) bool { return kbRosterVisible(ctx, n) },
 		// A target the caller reads only in part is a leaf: its origin is not
 		// read, so it never yields read_failed, remote_mismatch or no_remote.
@@ -145,7 +145,7 @@ type containedByIndex map[string][]string
 // mid-scan returns its error and no index: a partial map would drop parents.
 func buildContainedByIndex(ctx context.Context, from *kb.KB) (containedByIndex, error) {
 	idx := containedByIndex{}
-	m := from.Mounts()
+	m := mountsSeenBy(ctx, from)
 	if m == nil {
 		return idx, nil
 	}
@@ -202,7 +202,7 @@ func withContainedByIndex(ctx context.Context) context.Context {
 // future failure of the scan itself.
 func reverseEdgesFor(ctx context.Context, k *kb.KB, edges func(*kb.KB) ([]string, error)) (out []string, skipped []string, err error) {
 	out = []string{}
-	m := k.Mounts()
+	m := mountsSeenBy(ctx, k)
 	if m == nil {
 		return out, nil, nil
 	}
@@ -567,10 +567,11 @@ func appendRelationFindings(ctx context.Context, k *kb.KB, findings []lint.Findi
 	if !WholeVisible(ctx, k, false) {
 		return findings
 	}
-	rel, err := lint.RelationFindings(k)
+	mounts := mountsSeenBy(ctx, k)
+	rel, err := lint.RelationFindings(k, mounts)
 	if err == nil {
 		var cyc []lint.Finding
-		if cyc, err = lint.ContainsFindings(k); err == nil {
+		if cyc, err = lint.ContainsFindings(k, mounts); err == nil {
 			rel = append(rel, cyc...)
 		}
 	}

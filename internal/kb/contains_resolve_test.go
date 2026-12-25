@@ -296,3 +296,25 @@ func TestContainsOneUnreadableItemIsIsolated(t *testing.T) {
 		t.Fatalf("descendants = %v", got)
 	}
 }
+
+// A detached contained KB whose folder is gone, its origin still memoized, ends
+// its branch of the reach instead of failing it.
+func TestContainsReach_DetachedRemovedTarget(t *testing.T) {
+	t.Parallel()
+	f := newFleet()
+	f.add("kb-a", conKB(t, "kb-a", [][2]string{{"kb-b", "kb-b"}}))
+	f.add("kb-b", conKB(t, "kb-b", nil))
+	m := f.mount(nil)
+	b := f.byName["kb-b"]
+	if _, ok := b.NormalizedOrigin(); !ok {
+		t.Fatal("kb-b has no origin")
+	}
+	b.SetDetached(true)
+	if err := os.RemoveAll(b.Root); err != nil {
+		t.Fatal(err)
+	}
+	_, reach, err := ContainsReach(RelationEnv{Mounts: m}, f.byName["kb-a"])
+	if err != nil || !reflect.DeepEqual(reach, []string{"kb-b"}) {
+		t.Fatalf("ContainsReach = %v, %v", reach, err)
+	}
+}

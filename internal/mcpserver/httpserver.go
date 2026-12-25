@@ -308,6 +308,10 @@ type KBCapability struct {
 type MultiKBServer struct {
 	// mounted is the snapshot of the mounted KBs, read with set() (mountset.go).
 	mounted atomic.Pointer[mountSet]
+	// mountMu serialises the changes of a serving set (livemount.go).
+	mountMu sync.Mutex
+	// liveMounts says a KB can be mounted without a restart (EnableLiveMounts).
+	liveMounts bool
 	// pages are the plugin pages the Atlas may frame (uiapi_pluginpage.go).
 	pages pluginPages
 	// background counts the goroutines serve must see end before it returns
@@ -486,12 +490,7 @@ func NewMultiKBServer(version string) *MultiKBServer {
 // MountKB registers a KB with the given name and creates a dedicated MCP
 // server for it.
 func (m *MultiKBServer) MountKB(name string, setupFn func(s *Server)) {
-	srv := New(m.version)
-	srv.liveSurveyor = m.surveyors.hasLive
-	srv.SetPolicyKB(name)
-	srv.SetFeedback(m.feedback)
-	srv.atlasURL = m.servedAtlasURL
-	setupFn(srv)
+	srv := m.newKBServer(name, setupFn)
 	next := m.set().with(name, srv)
 	if next.routed != nil {
 		// The copied view reads the previous snapshot: build it again.
@@ -499,6 +498,17 @@ func (m *MultiKBServer) MountKB(name string, setupFn func(s *Server)) {
 		next.views.byKey[routedViewKey(next.routedNames, routedNormal)] = next.routed
 	}
 	m.mounted.Store(next)
+}
+
+// newKBServer builds the dedicated server of the KB name, not yet mounted.
+func (m *MultiKBServer) newKBServer(name string, setupFn func(s *Server)) *Server {
+	srv := New(m.version)
+	srv.liveSurveyor = m.surveyors.hasLive
+	srv.SetPolicyKB(name)
+	srv.SetFeedback(m.feedback)
+	srv.atlasURL = m.servedAtlasURL
+	setupFn(srv)
+	return srv
 }
 
 // FlushReadAccess writes the read-access log of every mounted KB. serveHTTP

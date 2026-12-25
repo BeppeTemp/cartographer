@@ -144,7 +144,7 @@ func (env RelationEnv) containsPathBack(self *KB, start relationEdge, entered ma
 		stack = append(stack, e.name)
 		defer func() { stack = stack[:len(stack)-1] }()
 		items, err := e.target.Contains()
-		if err != nil {
+		if err != nil && !e.target.detached.Load() {
 			return err
 		}
 		for _, r := range items {

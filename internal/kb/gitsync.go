@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -361,6 +362,31 @@ func (k *KB) checkRebaseState() error {
 // their working-tree changes and commits.
 func (k *KB) WithGitLock(fn func() error) error {
 	k.mu.Lock()
+	return k.runLocked(fn)
+}
+
+// WithGitLockContext is WithGitLock, except that the wait for the mutex ends
+// with ctx: it then returns ctx's error and fn does not run.
+func (k *KB) WithGitLockContext(ctx context.Context, fn func() error) error {
+	got := make(chan struct{})
+	go func() {
+		k.mu.Lock()
+		select {
+		case got <- struct{}{}:
+		case <-ctx.Done():
+			k.mu.Unlock() // nobody waits for it any more
+		}
+	}()
+	select {
+	case <-got:
+		return k.runLocked(fn)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// runLocked is the body of WithGitLock; it unlocks k.mu, which the caller took.
+func (k *KB) runLocked(fn func() error) error {
 	defer k.mu.Unlock()
 	// Whatever fn wrote, a poller must not keep trusting a validation older
 	// than it (GraphGenerationWithin).

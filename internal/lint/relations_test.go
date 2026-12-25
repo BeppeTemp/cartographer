@@ -62,7 +62,7 @@ func TestRelationFindings(t *testing.T) {
 	byName := map[string]*kb.KB{"client-kb": client, "other-kb": other, "core-kb": core, "loop-kb": loop}
 	mountAll(byName, []string{"client-kb", "other-kb", "core-kb", "loop-kb"}, map[string]string{"old-core": "core-kb"})
 
-	fs, err := RelationFindings(client)
+	fs, err := RelationFindings(client, client.Mounts())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestRelationFindings(t *testing.T) {
 	// Through the alias, a KB renamed: the finding names the current name.
 	mountAll(map[string]*kb.KB{"client-kb": client, "other-kb": other, "core-kb": core, "loop-kb": loop},
 		[]string{"client-kb", "other-kb", "core-kb", "loop-kb"}, nil)
-	fs2, err := RelationFindings(client)
+	fs2, err := RelationFindings(client, client.Mounts())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,12 +116,12 @@ func TestRelationFindingsSelfAndNoDeclaration(t *testing.T) {
 	t.Parallel()
 	lone := relNode(t, "lone-kb", "lone-kb")
 	mountAll(map[string]*kb.KB{"lone-kb": lone}, []string{"lone-kb"}, nil)
-	if fs, err := RelationFindings(lone); err != nil || len(fs) != 0 {
+	if fs, err := RelationFindings(lone, lone.Mounts()); err != nil || len(fs) != 0 {
 		t.Errorf("a KB declaring nothing: %v, %v", fs, err)
 	}
 	me := relNode(t, "me-kb", "me-kb", [2]string{"me-kb", "me-kb"})
 	mountAll(map[string]*kb.KB{"me-kb": me}, []string{"me-kb"}, nil)
-	fs, err := RelationFindings(me)
+	fs, err := RelationFindings(me, me.Mounts())
 	if err != nil || len(fs) != 1 || len(fs[0].OtherKBs) != 0 || fs[0].Check != "kb_relation_unresolved" {
 		t.Errorf("self: %+v, %v", fs, err)
 	}
@@ -148,7 +148,7 @@ func TestRelationCycleNamesItsWholePath(t *testing.T) {
 	b := relNode(t, "b-kb", "b-kb", [2]string{"c-kb", "c-kb"})
 	c := relNode(t, "c-kb", "c-kb", [2]string{"a-kb", "a-kb"})
 	mountAll(map[string]*kb.KB{"a-kb": a, "b-kb": b, "c-kb": c}, []string{"a-kb", "b-kb", "c-kb"}, nil)
-	fs, err := RelationFindings(a)
+	fs, err := RelationFindings(a, a.Mounts())
 	if err != nil || len(fs) != 1 || fs[0].Check != "kb_relation_cycle" {
 		t.Fatalf("%+v, %v", fs, err)
 	}

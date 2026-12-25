@@ -243,6 +243,10 @@ type Server struct {
 	// by StartAutoRepair. autoRepairPullGap is the debounce between runs
 	// (overridable in tests).
 	autoRepairTrigger chan struct{}
+	// autoRepairCancel ends the loop StartAutoRepair started and
+	// autoRepairDone closes when it has returned; nil when none was started.
+	autoRepairCancel  context.CancelFunc
+	autoRepairDone    chan struct{}
 	autoRepairPullGap time.Duration
 	// autoRepairAfter replaces time.After for the debounce; nil in production.
 	autoRepairAfter func(time.Duration) <-chan time.Time

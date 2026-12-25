@@ -71,7 +71,7 @@ func crossMovesOf(k *kb.KB, moveMap map[string]string) []kb.CrossRetarget {
 // rewriting inbound links), a roster right, the KB served by the connection and
 // not read-only on it. Stricter than reading on purpose.
 func crossWritable(ctx context.Context, k *kb.KB, name string) bool {
-	target, canonical, mounted := crossMounted(k, name)
+	target, canonical, mounted := crossMounted(ctx, k, name)
 	if !mounted || !kbRosterVisible(ctx, canonical) || !WholeVisible(ctx, target, true) {
 		return false
 	}
@@ -204,7 +204,10 @@ func crossFollowUps(ctx context.Context, deps Deps, k *kb.KB, moves []kb.CrossRe
 		if set := routedSetFrom(ctx); (set != nil && !containsString(set, x)) || !crossReadable(ctx, k, x) {
 			continue
 		}
-		target, _, _ := crossMounted(k, x)
+		target, _, mounted := crossMounted(ctx, k, x)
+		if !mounted {
+			continue // unmounted before this request
+		}
 		seen := map[string]bool{}
 		for _, id := range pagesOf[x] {
 			if !seen[id] && Visible(ctx, target, id) {
@@ -296,7 +299,7 @@ func crossDeleteBlockers(ctx context.Context, k *kb.KB, id string) []string {
 		if t != id && !(expanded && strings.HasPrefix(t, id+"/")) {
 			continue
 		}
-		target, _, ok := crossMounted(k, ref.KB)
+		target, _, ok := crossMounted(ctx, k, ref.KB)
 		if !ok || !crossWritable(ctx, k, ref.KB) || !Visible(ctx, target, string(ref.ID)) {
 			continue
 		}
