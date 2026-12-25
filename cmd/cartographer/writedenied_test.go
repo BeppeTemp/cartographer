@@ -136,7 +136,7 @@ func TestEnsureBootstrapDeniedSettingsIsADenialNotAFailure(t *testing.T) {
 	if _, _, err := ensureBootstrapRefusals(providers, dir, false); err == nil {
 		t.Fatal("connect keeps the fatal error")
 	}
-	warnings, denied, err := ensureBootstrapDenials(providers, dir, false)
+	warnings, denied, err := ensureBootstrapDenials(providers, dir, false, map[string]string{})
 	if err != nil {
 		t.Fatalf("sync must go on: %v", err)
 	}

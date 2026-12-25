@@ -134,6 +134,9 @@ func repairHookRegistration(m contract.Manifest, opts ApplyOptions, name string,
 			}
 		}
 		if err != nil {
+			if configurator.ConfigChanged(err) {
+				result.ChangedFile = configurator.UnusableConfigPath(err)
+			}
 			result.Warnings = append(result.Warnings, fmt.Sprintf("hook %q: its registration could not be repaired: %v", name, err))
 			return
 		}

@@ -58,23 +58,135 @@ func AdoptCodexOrphanTables(path string, owned func(key []string, body string) b
 // client base dir baseDir: the rewrite, which only happens when there is a
 // table to remove, is refused when the file or any directory between baseDir
 // and it is a symlink or not a plain file or directory.
-func AdoptCodexOrphanTablesUnder(baseDir, path string, owned func(key []string, body string) bool) ([]string, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+func AdoptCodexOrphanTablesUnder(baseDir, path string, owned func(key []string, body string) bool) (removed []string, err error) {
+	err = editCodexConfig(baseDir, path, func(content string) (string, bool, error) {
+		var stripped string
+		stripped, removed = stripCodexOrphanTables(content, owned)
+		if len(removed) == 0 {
+			return "", false, nil
+		}
+		return stripped, true, checkTOMLFile(path, []byte(content))
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	stripped, removed := stripCodexOrphanTables(string(data), owned)
-	if len(removed) == 0 {
-		return nil, nil
-	}
-	if err := safewrite.WriteFile(baseDir, path, []byte(stripped), 0o644); err != nil {
-		return nil, err
-	}
 	return removed, nil
+}
+
+var afterCodexRead = func() {}
+
+// editCodexConfig is the guarded edit of an existing config.toml.
+func editCodexConfig(baseDir, path string, edit func(content string) (string, bool, error)) error {
+	return GuardedEdit(path, func() error {
+		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		afterCodexRead()
+		next, write, err := edit(string(data))
+		if err != nil || !write {
+			return err
+		}
+		_, err = safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(next), 0o644, data, true)
+		return err
+	})
+}
+
+// CodexBlockWrite says how WriteCodexBlock puts a managed block in config.toml.
+type CodexBlockWrite struct {
+	Begin, End, Body string
+	// RepairLoneMarker drops a marker line left without its partner (D2474).
+	RepairLoneMarker bool
+	// EvictForeign moves the tables Body does not declare out of the block (D126).
+	EvictForeign bool
+	// CheckSyntax refuses a file that is not TOML (#2195).
+	CheckSyntax bool
+	// Check, when set, may refuse the file; it runs again on a retry.
+	Check func() error
+}
+
+type CodexBlockResult struct {
+	Repaired, Changed bool
+	Evicted, Adopted  []string
+}
+
+// WriteCodexBlock repairs, evicts, adopts (D99) and writes the block from one read.
+func WriteCodexBlock(baseDir, path string, w CodexBlockWrite) (res CodexBlockResult, err error) {
+	err = GuardedEdit(path, func() error {
+		res, err = writeCodexBlockOnce(baseDir, path, w)
+		return err
+	})
+	return res, err
+}
+
+func writeCodexBlockOnce(baseDir, path string, w CodexBlockWrite) (res CodexBlockResult, err error) {
+	data, err := os.ReadFile(path)
+	existed := !errors.Is(err, os.ErrNotExist)
+	if existed && err != nil {
+		return res, err
+	}
+	afterCodexRead()
+	if w.CheckSyntax && existed {
+		if err := checkTOMLFile(path, data); err != nil {
+			return res, err
+		}
+	}
+	content := string(data)
+	if w.Check != nil {
+		if err := w.Check(); err != nil {
+			return res, err
+		}
+	}
+	if w.RepairLoneMarker {
+		content, res.Repaired = repairLoneMarker(content, w.Begin, w.End)
+	}
+	if _, err := blocktext.Merge(path, content, w.Begin, w.End, w.Body); err != nil {
+		return res, err
+	}
+	if w.EvictForeign {
+		ownKeys := codexBodyHeaderKeys(w.Body)
+		content, res.Evicted = evictCodexTables(content, w.Begin, w.End, func(key []string) bool {
+			return keyDeclaredIn(key, ownKeys)
+		})
+	}
+	content, res.Adopted = stripCodexOrphanTables(content, CodexMCPTableOwner(w.Body))
+	next, err := blocktext.Merge(path, content, w.Begin, w.End, w.Body)
+	if err != nil {
+		return res, err
+	}
+	// Before the no-change return: a symlinked path is refused (D148) even then.
+	if err := safewrite.CheckPath(baseDir, path); err != nil {
+		return res, err
+	}
+	if existed && next == string(data) {
+		return res, nil
+	}
+	if !existed {
+		if err := safewrite.MkdirAllNoFollow(baseDir, filepath.Dir(path), 0o755); err != nil {
+			return res, err
+		}
+	}
+	res.Changed, err = safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(next), 0o644, data, existed)
+	return res, err
+}
+
+// CheckCodexBlockSyntax refuses a config.toml with a marker of ours that is not TOML.
+func CheckCodexBlockSyntax(path, begin, end string) error {
+	data, err := os.ReadFile(path)
+	if err != nil || (!strings.Contains(string(data), begin) && !strings.Contains(string(data), end)) {
+		return nil // the removal itself deals with a file it cannot read
+	}
+	return checkTOMLFile(path, data)
+}
+
+func checkTOMLFile(path string, data []byte) error {
+	if synErr := CheckTOMLSyntax(string(stripBOM(data))); synErr != nil {
+		return unusableTOML(path, synErr)
+	}
+	return nil
 }
 
 // RepairCodexLoneMarker removes from Codex's config.toml at path the one
@@ -90,25 +202,33 @@ func AdoptCodexOrphanTablesUnder(baseDir, path string, owned func(key []string, 
 // path is checked only when there is a line to remove: a file with nothing to
 // repair is never a refusal (blocktext.Remove's rule).
 func RepairCodexLoneMarker(baseDir, path, begin, end string) (bool, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
+	return DropCodexLoneMarkerAndTables(baseDir, path, begin, end, func([]string, string) bool { return false })
+}
+
+// DropCodexLoneMarkerAndTables removes a lone marker and the owned tables in one write.
+func DropCodexLoneMarkerAndTables(baseDir, path, begin, end string, owned func(key []string, body string) bool) (dropped bool, err error) {
+	err = editCodexConfig(baseDir, path, func(content string) (string, bool, error) {
+		var next string
+		next, dropped = repairLoneMarker(content, begin, end)
+		if !dropped {
+			return "", false, nil
+		}
+		next, _ = stripCodexOrphanTables(next, owned)
+		return next, true, safewrite.CheckPath(baseDir, path)
+	})
 	if err != nil {
 		return false, err
 	}
-	start, stop, ok := blocktext.LoneMarker(string(data), begin, end)
+	return dropped, nil
+}
+
+// repairLoneMarker drops the lone marker line of the block, if there is one.
+func repairLoneMarker(content, begin, end string) (string, bool) {
+	start, stop, ok := blocktext.LoneMarker(content, begin, end)
 	if !ok {
-		return false, nil
+		return content, false
 	}
-	if err := safewrite.CheckPath(baseDir, path); err != nil {
-		return false, err
-	}
-	repaired := string(data[:start]) + string(data[stop:])
-	if err := safewrite.WriteFileAtomicNoFollow(baseDir, path, []byte(repaired), 0o644); err != nil {
-		return false, err
-	}
-	return true, nil
+	return content[:start] + content[stop:], true
 }
 
 // CodexOrphanTables is the read-only half of AdoptCodexOrphanTables: it
@@ -648,26 +768,30 @@ func EvictTablesFromBlock(path, begin, end string, ours func(key []string) bool)
 
 // EvictTablesFromBlockUnder is EvictTablesFromBlock for a file under the client
 // base dir baseDir, with the refusal of AdoptCodexOrphanTablesUnder.
-func EvictTablesFromBlockUnder(baseDir, path, begin, end string, ours func(key []string) bool) ([]string, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+func EvictTablesFromBlockUnder(baseDir, path, begin, end string, ours func(key []string) bool) (relocated []string, err error) {
+	err = editCodexConfig(baseDir, path, func(content string) (string, bool, error) {
+		var next string
+		next, relocated = evictCodexTables(content, begin, end, ours)
+		return next, len(relocated) > 0, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	content := string(data)
+	return relocated, nil
+}
 
+// evictCodexTables moves the tables not ours before the block, and returns their keys.
+func evictCodexTables(content, begin, end string, ours func(key []string) bool) (string, []string) {
 	beginID, ok := codexMarkerBlockID(begin)
 	if !ok {
-		return nil, nil
+		return content, nil
 	}
 	if endID, ok := codexMarkerBlockID(end); !ok || endID != beginID {
-		return nil, nil
+		return content, nil
 	}
 	target, ok := codexManagedSpanByID(content, beginID)
 	if !ok {
-		return nil, nil
+		return content, nil
 	}
 
 	var foreign []codexTableGroup
@@ -677,18 +801,14 @@ func EvictTablesFromBlockUnder(baseDir, path, begin, end string, ours func(key [
 		}
 	}
 	if len(foreign) == 0 {
-		return nil, nil
-	}
-
-	if err := safewrite.WriteFile(baseDir, path, []byte(evictGroupsFromSpan(content, target, foreign)), 0o644); err != nil {
-		return nil, err
+		return content, nil
 	}
 
 	relocated := make([]string, len(foreign))
 	for i, g := range foreign {
 		relocated[i] = strings.Join(g.key, ".")
 	}
-	return relocated, nil
+	return evictGroupsFromSpan(content, target, foreign), relocated
 }
 
 // evictGroupsFromSpan cuts foreign (in file order, all within target) out of

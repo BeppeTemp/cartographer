@@ -38,33 +38,51 @@ import (
 // whose file, or any directory component below baseDir, is a symlink or
 // otherwise not a plain file or directory. baseDir itself may be a link.
 func Write(baseDir, path, begin, end, body string) error {
-	block := begin + "\n" + strings.TrimRight(body, "\n") + "\n" + end + "\n"
+	return safewrite.RetryChanged(func() error { return writeOnce(baseDir, path, begin, end, body) })
+}
 
+// AfterRead is a test seam, run between the read of the file and its write.
+var AfterRead = func() {}
+
+func writeOnce(baseDir, path, begin, end, body string) error {
 	if err := safewrite.CheckPath(baseDir, path); err != nil {
 		return err
 	}
 	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
+	existed := !errors.Is(err, os.ErrNotExist)
+	if existed && err != nil {
+		return err
+	}
+	AfterRead()
+
+	next, err := Merge(path, string(data), begin, end, body)
+	if err != nil {
+		return err
+	}
+	if !existed {
 		// Unrecorded on purpose: a directory this creates is never removed
 		// (docs/sync.md §Pruning); blocktext cannot import the configurator's ledger.
 		if err := safewrite.MkdirAllNoFollow(baseDir, filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
-		return safewrite.WriteFileAtomicNoFollow(baseDir, path, []byte(block), 0o644)
+	} else if next == string(data) {
+		return nil
 	}
-	if err != nil {
-		return err
-	}
+	_, err = safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(next), 0o644, data, existed)
+	return err
+}
 
-	content := string(data)
+// Merge is Write on content: the block replaced or appended, a corrupted one refused.
+func Merge(path, content, begin, end, body string) (string, error) {
+	block := begin + "\n" + strings.TrimRight(body, "\n") + "\n" + end + "\n"
 	replaced, outcome := ReplaceBlock(content, begin, end, block)
 	switch outcome {
 	case Corrupted:
-		return corruptedError(path)
+		return "", corruptedError(path)
 	case Found:
-		return safewrite.WriteFileAtomicNoFollow(baseDir, path, []byte(replaced), 0o644)
+		return replaced, nil
 	}
-	return safewrite.WriteFileAtomicNoFollow(baseDir, path, []byte(appendBlock(content, block)), 0o644)
+	return appendBlock(content, block), nil
 }
 
 // Remove strips the block delimited by begin/end (markers included) from the
@@ -78,7 +96,15 @@ func Write(baseDir, path, begin, end, body string) error {
 // a block was found: a file with nothing of ours in it is a no-op and never an
 // error. A dry run refuses too when it would have changed something, so it
 // reports what the real run would do.
-func Remove(baseDir, path, begin, end string, dryRun bool) (bool, error) {
+func Remove(baseDir, path, begin, end string, dryRun bool) (removed bool, err error) {
+	err = safewrite.RetryChanged(func() error {
+		removed, err = removeOnce(baseDir, path, begin, end, dryRun)
+		return err
+	})
+	return removed, err
+}
+
+func removeOnce(baseDir, path, begin, end string, dryRun bool) (bool, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -86,6 +112,7 @@ func Remove(baseDir, path, begin, end string, dryRun bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	AfterRead()
 
 	content := string(data)
 	stripped, outcome := ReplaceBlock(content, begin, end, "")
@@ -103,11 +130,12 @@ func Remove(baseDir, path, begin, end string, dryRun bool) (bool, error) {
 	}
 	if strings.TrimSpace(stripped) == "" {
 		// A listed leaf link is never removed: the file is rewritten through it.
-		if err := safewrite.Remove(baseDir, path); !errors.Is(err, safewrite.ErrLinkedLeaf) {
-			return true, err
+		if err := safewrite.RemoveIfUnchanged(baseDir, path, data); !errors.Is(err, safewrite.ErrLinkedLeaf) {
+			return err == nil, err
 		}
 	}
-	return true, safewrite.WriteFileAtomicNoFollow(baseDir, path, []byte(stripped), 0o644)
+	_, err = safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(stripped), 0o644, data, true)
+	return err == nil, err
 }
 
 // ErrCorruptedBlock is returned (wrapped, naming the file) by Write and Remove

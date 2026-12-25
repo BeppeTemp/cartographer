@@ -355,61 +355,31 @@ func Apply(results []*EmitResult, baseDir string, dryRun bool) ([]string, error)
 		// instead of parsing/re-serializing the user's hand-curated config.toml
 		// (D58) — see EmitResult.Content's doc comment.
 		if filepath.Ext(fullPath) == ".toml" {
-			// A file that is not TOML is refused as the JSON ones are: Codex
-			// cannot read it, and a block appended to it would hide that (#2195).
-			if raw, err := os.ReadFile(fullPath); err == nil {
-				if synErr := CheckTOMLSyntax(string(stripBOM(raw))); synErr != nil {
-					return written, unusableTOML(fullPath, synErr)
-				}
+			res, err := WriteCodexBlock(absoluteBaseDir, fullPath, CodexBlockWrite{
+				Begin: codexMCPBlockBegin, End: codexMCPBlockEnd, Body: string(r.Content),
+				RepairLoneMarker: r.Provider == ProviderCodex,
+				EvictForeign:     true,
+				CheckSyntax:      true,
+			})
+			if errors.Is(err, ErrUnusableConfig) {
+				return written, err
 			}
-			// Codex's rewrite can leave one marker of the block alone, far from
-			// its table: that line goes, and the adoption below takes the table
-			// by its key (D2474).
-			if r.Provider == ProviderCodex {
-				repaired, err := RepairCodexLoneMarker(absoluteBaseDir, fullPath, codexMCPBlockBegin, codexMCPBlockEnd)
-				if err != nil {
-					return written, fmt.Errorf("reconcile %s: %w", fullPath, err)
-				}
-				if repaired {
-					r.Warnings = append(r.Warnings,
-						"codex: removed a lone Cartographer MCP marker line left by Codex's own config.toml rewrite")
-				}
-			}
-			// A corrupted block is refused before the reconcile steps below edit
-			// the file around it: blocktext.Write would refuse it anyway (#1502).
-			if err := blocktext.CheckFile(fullPath, codexMCPBlockBegin, codexMCPBlockEnd); err != nil {
+			if err != nil {
 				return written, fmt.Errorf("write %s: %w", fullPath, err)
 			}
-			// Codex may have written its own tables (e.g. [hooks.state.*]
-			// trusted-hash bookkeeping) inside the managed block, positionally
-			// after the last table it found in the file: relocate them out of
-			// the block before rewriting it, or they would be destroyed (D126).
-			evicted, err := EvictForeignTablesFromBlock(fullPath, codexMCPBlockBegin, codexMCPBlockEnd, string(r.Content))
-			if err != nil {
-				return written, fmt.Errorf("reconcile %s: %w", fullPath, err)
+			if res.Repaired {
+				r.Warnings = append(r.Warnings,
+					"codex: removed a lone Cartographer MCP marker line left by Codex's own config.toml rewrite")
 			}
-			for _, key := range evicted {
+			for _, key := range res.Evicted {
 				r.Warnings = append(r.Warnings, fmt.Sprintf(
 					"codex: moved a Codex-owned [%s] table out of the managed block so it would not be lost on rewrite", key))
 			}
-
-			// Codex rewrites config.toml behind our back and drops the markers
-			// with every other comment: adopt the tables it left orphaned
-			// before writing the block, or they would become duplicate keys
-			// (D99).
-			adopted, err := AdoptCodexOrphanTables(fullPath, CodexMCPTableOwner(string(r.Content)))
-			if err != nil {
-				return written, fmt.Errorf("reconcile %s: %w", fullPath, err)
-			}
-			for _, key := range adopted {
+			for _, key := range res.Adopted {
 				r.Warnings = append(r.Warnings, fmt.Sprintf(
 					"codex: removed a stale [%s] table left outside the managed block by Codex's own config.toml rewrite (it would have been a duplicate key)", key))
 			}
-			before := readBounded(fullPath)
-			if err := blocktext.Write(absoluteBaseDir, fullPath, codexMCPBlockBegin, codexMCPBlockEnd, string(r.Content)); err != nil {
-				return written, fmt.Errorf("write %s: %w", fullPath, err)
-			}
-			changed := string(before) != string(readBounded(fullPath))
+			changed := res.Changed
 			// A match of a pattern counts only when its bytes changed: applyGlob
 			// removes the stale files when anything was written.
 			if changed || !r.viaGlob {
@@ -714,7 +684,7 @@ func removeEntryOnce(cfg *ServerConfig, provider Provider, baseDir, relPath stri
 		}
 		removed, err := blocktext.Remove(baseDir, fullPath, codexMCPBlockBegin, codexMCPBlockEnd, dryRun)
 		if err != nil {
-			return false, fmt.Errorf("remove block %s: %w", fullPath, err)
+			return false, fmt.Errorf("remove block %s: %w", fullPath, ChangedRefusal(fullPath, err))
 		}
 		if provider == ProviderCodex {
 			// Best-effort migration cleanup: earlier Cartographer versions wrote
@@ -774,7 +744,7 @@ func removeEntryOnce(cfg *ServerConfig, provider Provider, baseDir, relPath stri
 	// "$schema" hint, there is nothing worth keeping — delete the file outright
 	// instead of leaving an empty shell nobody reads.
 	if d, ok := Lookup(provider); ok && MayDeleteEmpty(d, baseDir, r.FilePath) && isEmptyProviderShell(root) {
-		rmErr := safewrite.Remove(baseDir, fullPath)
+		rmErr := safewrite.RemoveIfUnchanged(baseDir, fullPath, data)
 		if rmErr != nil && !errors.Is(rmErr, safewrite.ErrLinkedLeaf) {
 			return false, fmt.Errorf("remove %s: %w", fullPath, rmErr)
 		}
@@ -1413,6 +1383,18 @@ func ConfigChanged(err error) bool { return errors.Is(err, ErrConfigChanged) }
 
 func newChangedConfig(path string) error {
 	return &UnusableConfigError{Path: path, Changed: true, msg: fmt.Sprintf("%s was changed by another process while it was being updated, twice; nothing was written: run the command again", path)}
+}
+
+func ChangedRefusal(path string, err error) error {
+	if errors.Is(err, safewrite.ErrChangedUnderneath) {
+		return newChangedConfig(path)
+	}
+	return err
+}
+
+// GuardedEdit retries once an edit of path that found it changed, then refuses it.
+func GuardedEdit(path string, edit func() error) error {
+	return ChangedRefusal(path, safewrite.RetryChanged(edit))
 }
 
 func newUnusableConfig(path, msg string) error { return &UnusableConfigError{Path: path, msg: msg} }

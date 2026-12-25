@@ -548,6 +548,10 @@ type AppliedResult struct {
 	// only Refused counts as a skipped part of a connect (#1693). They stay in
 	// the lockfile and the next sync retries.
 	RefusedRemovals []contract.Artifact
+	// RefusedChanged: refused over the client's file, changed twice (ChangedFile,
+	// also from a removal or repair) or an invalid MCP config (InvalidFile).
+	RefusedChanged           []contract.Artifact
+	ChangedFile, InvalidFile string
 	// Healed: artifacts restored because their files on disk had diverged
 	// from what the lockfile recorded (D139). Reported separately from
 	// Written: a restore means someone's local change was discarded, which
@@ -3960,15 +3964,27 @@ func writeInstructionsBlockChanged(baseDir, path, body string) (bool, error) {
 	return writeInstructionsBlockWithHeaderChanged(baseDir, path, body, "")
 }
 
-func writeInstructionsBlockWithHeaderChanged(baseDir, path, body, header string) (bool, error) {
+// The write is guarded as blocktext.Write's.
+func writeInstructionsBlockWithHeaderChanged(baseDir, path, body, header string) (changed bool, err error) {
+	err = configurator.GuardedEdit(path, func() error {
+		changed, err = writeInstructionsBlockOnce(baseDir, path, body, header)
+		return err
+	})
+	return changed, err
+}
+
+var afterInstructionsRead = func() {}
+
+func writeInstructionsBlockOnce(baseDir, path, body, header string) (bool, error) {
 	block := instructionsBlockBegin + "\n" + body + "\n" + instructionsBlockEnd + "\n"
 
 	data, err := os.ReadFile(path)
+	afterInstructionsRead()
 	if errors.Is(err, os.ErrNotExist) {
 		if err := mkdirAllNoFollow(baseDir, filepath.Dir(path), 0o755); err != nil {
 			return false, err
 		}
-		return true, writeFileAtomicNoFollow(baseDir, path, []byte(header+block), 0o644)
+		return safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(header+block), 0o644, nil, false)
 	}
 	if err != nil {
 		return false, err
@@ -4000,7 +4016,7 @@ func writeInstructionsBlockWithHeaderChanged(baseDir, path, body, header string)
 	if next == content {
 		return false, nil
 	}
-	return true, writeFileAtomicNoFollow(baseDir, path, []byte(next), 0o644)
+	return safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(next), 0o644, data, true)
 }
 
 // removeInstructionsBlock removes the managed block (markers included) from
@@ -4009,6 +4025,10 @@ func writeInstructionsBlockWithHeaderChanged(baseDir, path, body, header string)
 // trigger-always frontmatter on .agents/rules/cartographer.md), the file itself
 // is removed; otherwise the residual content is kept.
 func removeInstructionsBlock(baseDir, path string) error {
+	return configurator.GuardedEdit(path, func() error { return removeInstructionsBlockOnce(baseDir, path) })
+}
+
+func removeInstructionsBlockOnce(baseDir, path string) error {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -4016,6 +4036,7 @@ func removeInstructionsBlock(baseDir, path string) error {
 	if err != nil {
 		return err
 	}
+	afterInstructionsRead()
 
 	content := string(data)
 	stripped, outcome := replaceBetweenMarkers(content, "")
@@ -4034,11 +4055,12 @@ func removeInstructionsBlock(baseDir, path string) error {
 	}
 	if strings.TrimSpace(residual) == "" {
 		// A listed leaf link is never removed: the file is rewritten through it.
-		if err := safewrite.Remove(baseDir, path); !errors.Is(err, safewrite.ErrLinkedLeaf) {
+		if err := safewrite.RemoveIfUnchanged(baseDir, path, data); !errors.Is(err, safewrite.ErrLinkedLeaf) {
 			return err
 		}
 	}
-	return writeFileAtomicNoFollow(baseDir, path, []byte(stripped), 0o644)
+	_, err = safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(stripped), 0o644, data, true)
+	return err
 }
 
 // replaceBetweenMarkers returns content with the instructions block (markers
