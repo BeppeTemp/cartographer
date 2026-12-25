@@ -140,7 +140,9 @@ and leave every comment already in the file alone.
 **Hooks (`hooks:`).** The server calls external hooks over HTTP webhooks, protocol version 1 (the contract a hook
 author builds against, each point's request and response: [hooks](hooks.md)); with no `hooks:` entry it
 behaves as without hooks. Each entry has `name` (`<plugin>/<name>`), `point` (`write_veto`, `audit_sink`,
-`secret_resolver`, `identity`, `grants`), `plugin` (the namespace of `name`, which must be pinned and enabled in `plugins`), `url`
+`secret_resolver`, `identity`, `grants`), `plugin` (the namespace of `name`, which must be pinned and enabled in `plugins`; the start stops when the plugin's
+`components.server.hooks` list lacks the entry's `point`, and a plugin with no list only warns, for one release:
+[hooks](hooks.md) §How the plugin and the operator combine), `url`
 (`https`, or `http` only to a loopback host; no credentials in it), `credential` (the name of a file in `credentials_dir`
 holding the bearer sent as `Authorization`; a missing or empty file stops the start), `timeout` (default `2s`, at most
 `10s`, over the whole call), `failure_policy` (`fail_open` or `fail_closed`, **required**) and `mode` (`enforce`, the

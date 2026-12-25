@@ -13,13 +13,14 @@ import (
 
 var exampleHooksPlugin = filepath.Join("..", "..", "examples", "plugin-hooks", "plugin")
 
+// AC-manifest-hooks-9
 // The example hook plugin (examples/plugin-hooks) is the minimal plugin a hook
 // needs: pinned, it loads as a server plugin and its two hooks build. The same
 // plugin with an atlas side only loads, but serves no hook: the start stops
 // naming the hook, because buildServerHooks approves server plugins only.
 func TestExampleHooksPluginServesItsHooks(t *testing.T) {
 	old := version
-	version = "0.29.0"
+	version = "0.34.0"
 	t.Cleanup(func() { version = old })
 	files, err := core.ReadFolder(exampleHooksPlugin)
 	if err != nil {
@@ -42,7 +43,7 @@ func TestExampleHooksPluginServesItsHooks(t *testing.T) {
 			}}
 	}
 
-	root, digest := vendorTree(t, tree)
+	root, digest := vendorTreeAt(t, tree, version)
 	cfg := cfgFor(root, digest)
 	server, _, err := loadPinnedPlugins(cfg)
 	if err != nil || len(server) != 1 {
@@ -53,8 +54,11 @@ func TestExampleHooksPluginServesItsHooks(t *testing.T) {
 		t.Fatalf("its two hooks must build: %v", err)
 	}
 
-	atlasOnly := strings.Replace(string(tree[0].Content), "  server: {}", "  atlas: {}", 1)
-	root, digest = vendorTree(t, []core.TreeFile{{Path: core.ManifestFile, Content: []byte(atlasOnly)}})
+	atlasOnly := strings.Replace(string(tree[0].Content), "  server:\n    hooks: [audit_sink, secret_resolver]", "  atlas: {}", 1)
+	if !strings.Contains(atlasOnly, "  atlas: {}") {
+		t.Fatal("the manifest's server lines were not replaced")
+	}
+	root, digest = vendorTreeAt(t, []core.TreeFile{{Path: core.ManifestFile, Content: []byte(atlasOnly)}}, version)
 	cfg = cfgFor(root, digest)
 	server, atlas, err := loadPinnedPlugins(cfg)
 	if err != nil || len(server) != 0 || len(atlas) != 1 {

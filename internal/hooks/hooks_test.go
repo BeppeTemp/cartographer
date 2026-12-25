@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +59,24 @@ func TestNormalizeRefusals(t *testing.T) {
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+// AC-manifest-hooks-4
+func TestPointsAreTheConstantsAndNormalizeAcceptsOnlyThem(t *testing.T) {
+	want := []string{PointWriteVeto, PointAuditSink, PointSecretResolver, PointIdentity, PointGrants}
+	if got := Points(); !slices.Equal(got, want) {
+		t.Fatalf("Points() = %v, want %v", got, want)
+	}
+	for _, p := range append(Points(), "nope", "") {
+		h := Hook{Name: "acme/x", Point: p, Plugin: "acme"}
+		refused := false
+		if err := h.Normalize(); err != nil {
+			refused = strings.Contains(err.Error(), "want write_veto, audit_sink, secret_resolver, identity or grants")
+		}
+		if refused == slices.Contains(want, p) {
+			t.Errorf("point %q: refused %v", p, refused)
+		}
 	}
 }
 

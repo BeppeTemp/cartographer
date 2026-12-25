@@ -100,7 +100,8 @@ func dependLines(m map[string]string) []string {
 // allPermissionLines are the client side's permission lines and the server
 // side's, which a plugin update flags the same way: a server side that gains
 // the scripts family, or kb, net, env, net_private or operator_hosts, is a
-// consent the operator of that server reads again.
+// consent the operator of that server reads again. So is a hook point the
+// server side newly lists.
 func allPermissionLines(m core.Manifest) []string {
 	out := permissionLines(m.Permissions)
 	// A page is plugin code that runs in the Atlas (sandboxed, D2793).
@@ -113,6 +114,9 @@ func allPermissionLines(m core.Manifest) []string {
 	}
 	if srv.SDK["scripts"] > 0 {
 		out = append(out, "server scripts: server.star, run by Meridian")
+	}
+	for _, v := range srv.Hooks {
+		out = append(out, "server hook point: "+v)
 	}
 	for _, l := range permissionLines(srv.Permissions) {
 		out = append(out, "server "+l)
