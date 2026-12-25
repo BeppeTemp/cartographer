@@ -3,6 +3,8 @@ package surveyor
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -56,19 +58,28 @@ type Profile struct {
 	MaxOutputTokens   int // the most one answer may hold; 0 is the loop's default
 	TimeoutSeconds    int // per attempt of a model call; 0 is the client's default
 
-	apiKey string
+	// Headers are the extra headers of the model endpoint, header name to the
+	// name of the variable holding the value.
+	Headers map[string]string
+
+	apiKey     string
+	headerVals map[string]string // header name to value, read at load
 }
 
 // APIKey is the key read from APIKeyEnv at load, empty when the profile names none.
 func (p Profile) APIKey() string { return p.apiKey }
 
+// HeaderValues is a copy of the headers read at load, header name to value.
+func (p Profile) HeaderValues() map[string]string { return maps.Clone(p.headerVals) }
+
 // String redacts the key.
 func (p Profile) String() string { return p.GoString() }
 
-// GoString redacts the key.
+// GoString redacts the key, and prints of the headers the names only, never a
+// variable's value.
 func (p Profile) GoString() string {
-	return fmt.Sprintf("surveyor.Profile{Name: %q, Provider: %q, BaseURL: %q, Model: %q, Tier: %q, DailyTokens: %d, RunTokens: %d, key: [redacted]}",
-		p.Name, p.Provider, p.BaseURL, p.Model, p.Tier, p.DailyTokens, p.RunTokens)
+	return fmt.Sprintf("surveyor.Profile{Name: %q, Provider: %q, BaseURL: %q, Model: %q, Tier: %q, DailyTokens: %d, RunTokens: %d, headers: %v, key: [redacted]}",
+		p.Name, p.Provider, p.BaseURL, p.Model, p.Tier, p.DailyTokens, p.RunTokens, slices.Sorted(maps.Keys(p.Headers)))
 }
 
 // Window is the daily time window the surveyor acts in, in its own time zone.
@@ -218,11 +229,14 @@ type rawModel struct {
 	AllowInsecureHTTP bool   `yaml:"allow_insecure_http"`
 	Model             string `yaml:"model"`
 	APIKeyEnv         string `yaml:"api_key_env"`
-	Tier              string `yaml:"tier"`
-	ContextTokens     int    `yaml:"context_tokens"`
-	MaxOutputTokens   int    `yaml:"max_output_tokens"`
-	TimeoutSeconds    int    `yaml:"timeout_seconds"`
-	Budget            struct {
+	// Headers stays a node so modelHeaders decodes it: a decoder error would
+	// quote a literal secret written in place of the mapping.
+	Headers         yaml.Node `yaml:"headers"`
+	Tier            string    `yaml:"tier"`
+	ContextTokens   int       `yaml:"context_tokens"`
+	MaxOutputTokens int       `yaml:"max_output_tokens"`
+	TimeoutSeconds  int       `yaml:"timeout_seconds"`
+	Budget          struct {
 		DailyTokens int `yaml:"daily_tokens"`
 		RunTokens   int `yaml:"run_tokens"`
 	} `yaml:"budget"`
@@ -271,7 +285,7 @@ func LoadConfigScoped(path string, kinds *Kinds, scope EnvScope) (*Config, error
 func parseConfig(data []byte, kinds *Kinds, dir string, scope EnvScope) (*Config, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, err
+		return nil, yamlError(err, data)
 	}
 	if len(doc.Content) == 0 {
 		return nil, errors.New("the file is empty")
@@ -286,7 +300,7 @@ func parseConfig(data []byte, kinds *Kinds, dir string, scope EnvScope) (*Config
 	}
 	var raw rawConfig
 	if err := root.Decode(&raw); err != nil {
-		return nil, err
+		return nil, yamlError(err, data)
 	}
 	c := &Config{doc: &doc, Checks: NewCheckLog()}
 	v := &validator{raw: raw, root: root, c: c, kinds: kinds, dir: dir, scope: scope}
@@ -295,6 +309,35 @@ func parseConfig(data []byte, kinds *Kinds, dir string, scope EnvScope) (*Config
 	}
 	return c, nil
 }
+
+// yamlError rewords the YAML decoder's errors about an anchor or an alias: they
+// quote the text after the * or &, which can be a secret written where the name
+// of its variable goes. Every other error is returned as it is.
+func yamlError(err error, data []byte) error {
+	msg := err.Error()
+	var line string
+	switch {
+	case strings.Contains(msg, "unknown anchor '"), strings.Contains(msg, "' value contains itself"):
+		// These carry no line: find the first use of the name they quote.
+		_, name, _ := strings.Cut(msg, "anchor '")
+		name = name[:max(strings.LastIndex(name, "'"), 0)]
+		use := regexp.MustCompile(`\*` + regexp.QuoteMeta(name) + `($|[^0-9A-Za-z_-])`)
+		for i, l := range strings.Split(string(data), "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(l), "#") && use.MatchString(strings.TrimRight(l, "\r")) {
+				line = fmt.Sprintf("line %d: ", i+1)
+				break
+			}
+		}
+	case strings.Contains(msg, "did not find expected alphabetic or numeric character"):
+		// Only the scanner of anchors and aliases says this.
+		line = yamlLineRE.FindString(msg)
+	default:
+		return err
+	}
+	return errors.New(line + "an unquoted value cannot start with * or &")
+}
+
+var yamlLineRE = regexp.MustCompile(`line \d+: `)
 
 // pathNode is the tree of known keys, built from the key table: the one place
 // that lists them.
@@ -629,7 +672,13 @@ func (v *validator) models() error {
 			if err != nil {
 				return err
 			}
+			if problem := controlCharProblem(key); problem != "" {
+				return v.errf(at+".api_key_env", ln("api_key_env"), "the value of environment variable %s %s", m.APIKeyEnv, problem)
+			}
 			p.apiKey = key
+		}
+		if err := v.modelHeaders(at, ln, m.Headers, &p); err != nil {
+			return err
 		}
 		switch m.Tier {
 		case "":
@@ -650,6 +699,58 @@ func (v *validator) models() error {
 			return v.errf(at+".budget.run_tokens", ln("budget"), "%d is above daily_tokens (%d)", m.Budget.RunTokens, m.Budget.DailyTokens)
 		}
 		v.c.Models = append(v.c.Models, p)
+	}
+	return nil
+}
+
+// modelHeaders checks models[i].headers, header name to variable name, and reads
+// the variables when the scope asks for the model keys. No error holds a value,
+// neither the variable's nor what the file has in its place.
+func (v *validator) modelHeaders(at string, ln func(...string) int, node yaml.Node, p *Profile) error {
+	if node.Kind == 0 {
+		return nil
+	}
+	path := at + ".headers"
+	var headers map[string]string
+	if node.Decode(&headers) != nil {
+		return v.errf(path, ln("headers"), "must be a mapping of header name to environment variable name, each header once")
+	}
+	if len(headers) == 0 {
+		return nil
+	}
+	if len(headers) > MaxModelHeaders {
+		return v.errf(path, ln("headers"), "at most %d headers per model (MaxModelHeaders)", MaxModelHeaders)
+	}
+	seen := map[string]string{}
+	vals := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(headers)) {
+		line, env := ln("headers", name), headers[name]
+		if reason := refusedHeader(name); reason != "" {
+			return v.errf(path, line, "header %q %s", name, reason)
+		}
+		canon := http.CanonicalHeaderKey(name)
+		if other, ok := seen[canon]; ok {
+			return v.errf(path, line, "%q and %q are the same header", other, name)
+		}
+		seen[canon] = name
+		if !envNameRE.MatchString(env) {
+			return v.errf(path, line, "the value of %q must be the name of an environment variable (capitals, digits and _), not a value", name)
+		}
+		if !v.scope.ModelKeys {
+			continue
+		}
+		val, err := v.envValue(path+"."+name, line, env)
+		if err != nil {
+			return err
+		}
+		if problem := headerValueProblem(val); problem != "" {
+			return v.errf(path+"."+name, line, "the value of environment variable %s %s", env, problem)
+		}
+		vals[name] = val
+	}
+	p.Headers = headers
+	if len(vals) > 0 {
+		p.headerVals = vals
 	}
 	return nil
 }
