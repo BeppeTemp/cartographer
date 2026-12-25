@@ -222,7 +222,7 @@ func TestRegisterCodexMCP_RefusesEntrySavedMeanwhile(t *testing.T) {
 	t.Cleanup(func() { afterCodexCheck = previous })
 
 	_, _, err := registerMCPServerOwned(base, "wiki", configurator.ServerSpec{Type: "http", URL: "https://example.com/mcp"},
-		configurator.ProviderCodex, contract.ScopeGlobal, 0, false)
+		configurator.ProviderCodex, contract.ScopeGlobal, 0, false, mcpSameTarget(Lock{}, contract.Artifact{}, "", false, new(string)))
 	if !errors.Is(err, ErrForeignDestination) {
 		t.Fatalf("err = %v, want ErrForeignDestination", err)
 	}

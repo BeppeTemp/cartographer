@@ -1,8 +1,12 @@
 package configurator
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -210,9 +214,49 @@ func MCPServerEntry(root map[string]any, p Provider, name string) (any, bool) {
 	return nil, false
 }
 
+// ownedEntryKeys are ours in a JSON entry, and "oauth" as the false we write.
+var ownedEntryKeys = []string{"type", "url", "headers", "command", "args", "env", "environment", "serverUrl", "exposure", "toolExposure"}
+
+// createdEntryKeys are written only when an entry is created.
+var createdEntryKeys = []string{"tools", "autoApprove", "enabled"}
+
+// MergeMCPEntry returns what the entry old becomes when emitted is written over it.
+func MergeMCPEntry(old, emitted any) any {
+	was, okOld := old.(map[string]any)
+	now, okNew := emitted.(map[string]any)
+	if !okOld || !okNew {
+		return emitted
+	}
+	merged := maps.Clone(was)
+	for _, k := range ownedEntryKeys {
+		delete(merged, k)
+	}
+	if merged["oauth"] == false {
+		delete(merged, "oauth")
+	}
+	for k, v := range now {
+		if !slices.Contains(createdEntryKeys, k) {
+			merged[k] = v
+		}
+	}
+	return merged
+}
+
+// MCPEntryTarget hashes the url, command and args of a JSON entry.
+func MCPEntryTarget(entry any) string {
+	m, _ := entry.(map[string]any)
+	return TargetHash([]any{m["url"], m["serverUrl"], m["command"], m["args"]})
+}
+
+// TargetHash hashes a decoded url, command and args.
+func TargetHash(v any) string {
+	data, _ := json.Marshal(v) // decoded values: cannot fail
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
 // MergeMCPEmission merges one emitted provider config into root and makes the
-// emitted shape the one that wins: every server entry replaces the same-named
-// one whole, and the name is removed from every other shape provider accepts.
+// emitted shape the one that wins: every server entry is merged over its
+// namesake (MergeMCPEntry), and the name leaves every other shape provider accepts.
 // That last half is what keeps a file converged: a client still normalizing the
 // V1 flat map (OpenCode 2.x) would otherwise keep serving a stale entry that
 // shadows the one just written, and Cartographer would never see the difference.
@@ -257,7 +301,7 @@ func MergeMCPEmissionShaped(root, emitted map[string]any, p Provider, at []strin
 		return err
 	}
 	for name, entry := range src {
-		dst[name] = entry
+		dst[name] = MergeMCPEntry(dst[name], entry)
 		for _, other := range paths {
 			if samePath(other, at) {
 				continue
