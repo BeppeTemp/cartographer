@@ -38,6 +38,7 @@ func liveURL(path string) string {
 }
 
 // The committed copy is the reviewable diff of a shape change.
+// AC-map-descriptions-12: it carries the optional CollectionRow.description.
 func TestOpenAPI_CommittedCopyIsCurrent(t *testing.T) {
 	t.Parallel()
 	want, err := OpenAPIDocument()

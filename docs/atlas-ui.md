@@ -147,7 +147,8 @@ that matched; it is the way to a concept, and there is no concept list beside
 the canvas. The brand in the top bar returns to the atlas on *All*, nothing selected; Meridian's version
 sits at the foot of the rail (a button: it opens the release history), and the connection status appears only when the
 server is unreachable. The rail lists the KB's Maps and Journals in two
-groups, *All* first, each with its count; a click always opens the Atlas on
+groups, *All* first, each with its count; a Map with a `description` shows it
+on a second line, cut to one line, and as the row's tooltip; a click always opens the Atlas on
 that Map, and the rail marks a Map only while the Atlas is open (Work, Activity
 and Health filter by Map inside the page).
 
