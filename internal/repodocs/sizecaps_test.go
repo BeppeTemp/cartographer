@@ -88,7 +88,7 @@ func TestDocSizeCaps(t *testing.T) {
 func TestGrandfatherListsOnlyShrink(t *testing.T) {
 	wantPages := map[string]int{
 		"docs/configurator.md": 2250,
-		"docs/deployment.md":   2450,
+		"docs/deployment.md":   2300,
 		"docs/sync.md":         1200,
 		"docs/testing.md":      1600,
 	}

@@ -552,4 +552,4 @@ only in a whole-KB lint, and their findings name the artifact file (`skills/<nam
   prefix (`mywiki/`); a prefix without a trailing `/` must end a path segment (`/srv/app` is not
   `/srv/application`). The finding and the repair use the same matcher, so a repaired page is clean.
 
-The Atlas Artifacts panel shows these findings beside each artifact (`docs/deployment.md`).
+The Atlas Artifacts panel shows these findings beside each artifact (`docs/atlas-ui.md`).
