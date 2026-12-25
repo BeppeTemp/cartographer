@@ -432,16 +432,40 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 	// remote clones — each carrying its own spec), then auto-discovered from
 	// Data (zero-value spec). A KB's credentials are files named after it in
 	// the credentials directory, whatever its origin (D905).
+	phase, endPhases := timedPhases(phase, time.Now)
 	phase("cloning")
 	credDir := cfg.CredentialsPath()
 	skipped := mcpserver.NewSkippedKBs()
 	var retries []cloneRetry
 	var firstOpenErr error // the first KB that would not open, for the fatal when none mounts
 	var mounts []kbMount
+	// The clones run first, several at a time; their results are applied below in
+	// the order of kbs[], so mounts, skips and retries do not depend on timing.
+	var remotes []config.KBSpec
+	var cloneKeys []string
+	for _, spec := range cfg.KBs {
+		if spec.Remote != "" {
+			remotes = append(remotes, spec)
+			// Lower-cased: a case-insensitive filesystem makes "A" and "a" one directory.
+			cloneKeys = append(cloneKeys, strings.ToLower(resolveKBName(spec, "")))
+		}
+	}
+	clones := runCloneJobs(maxParallelClones, cfg.HTTP == "", cloneKeys, func(i int) cloneOutcome {
+		spec := remotes[i]
+		name := resolveKBName(spec, "")
+		missing := !isGitRepoDir(filepath.Join(cfg.Data, name))
+		start := time.Now()
+		dest, err := ensureClonedKBOn(spec.Remote, name, cfg.Data, spec.BranchOverride, gitEnvForKB(name, credDir)...)
+		if err == nil && missing {
+			log.Printf("KB %q: clone finished in %s", name, time.Since(start).Round(time.Millisecond))
+		}
+		return cloneOutcome{dest: dest, err: err}
+	})
 	for _, spec := range cfg.KBs {
 		if spec.Remote != "" {
 			name := resolveKBName(spec, "")
-			dest, err := ensureClonedKBOn(spec.Remote, name, cfg.Data, spec.BranchOverride, gitEnvForKB(name, credDir)...)
+			dest, err := clones[0].dest, clones[0].err
+			clones = clones[1:]
 			if err != nil {
 				reason := skipReason(err)
 				if hint := credentialHint(spec.Remote, name, credDir); hint != "" {
@@ -665,6 +689,7 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 			log.Printf("sqlindex: reconciled at startup: indexed=%d updated=%d removed=%d", stats.Indexed, stats.Updated, stats.Removed)
 		}
 	}
+	endPhases(len(kbs))
 	return kbBootstrap{kbs: kbs, names: kbNames, artifactSigners: kbArtifactSigners, sqlIdxs: sqlIdxs, skipped: skipped, retries: retries}
 }
 
