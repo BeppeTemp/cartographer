@@ -106,6 +106,17 @@ func TestRedactBareIPv6(t *testing.T) {
 		{"not addresses", "at 12:34:56 mac 00:1a:2b:3c:4d:5e, a::b and std::string", "at 12:34:56 mac 00:1a:2b:3c:4d:5e, a::b and std::string"},
 		{"code word", "cafe::Foo in code", "cafe::Foo in code"},
 		{"mapped", "peer ::ffff:1.2.3.4 seen", "peer example.com seen"},
+		{"glued name keeps no group", "ip_fd00:1::5", "example.org"},
+		{"name glued to the left", "hostfd00:1::5", "example.org"},
+		{"name glued, long group", "ip6fd00::5", "example.org"},
+		{"underscore ends the address", "fd00::5_eth0", "example.com_eth0"},
+		{"port without brackets", "fd00::5:39273", "example.com:39273"},
+		{"label with port", "ipv6:fd00::5:39273", "ipv6:example.com:39273"},
+		{"eight groups and a port", "fd00:1:2:3:4:5:6:7:443", "example.com:443"},
+		{"zone with eight groups", "fe80:0:0:0:0:0:0:1%eth0", "example.com"},
+		{"six groups and an IPv4 tail", "fd00:0:0:0:0:0:10.0.0.7", "example.com"},
+		{"a letter after the address stays", "fd00::5x", "fd00::5x"},
+		{"digits and colons are not an address", "12:34:56 and 1:2:3", "12:34:56 and 1:2:3"},
 	} {
 		got, _ := Redact(c.in, known())
 		if got != c.want {

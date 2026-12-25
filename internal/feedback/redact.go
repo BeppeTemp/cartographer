@@ -69,7 +69,9 @@ var (
 	ipv4RE  = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
 	// A candidate: a compressed form (with "::", an optional zone) or eight or more groups.
 	// Validated by netip, and bounded by the names around it (see ipv6).
-	ipv6RE = regexp.MustCompile(`[0-9A-Fa-f:.]*::[0-9A-Fa-f:.]*(?:%[0-9A-Za-z_.-]+)?|[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){7,}`)
+	ipv6RE = regexp.MustCompile(`[0-9A-Fa-f:.]*::[0-9A-Fa-f:.]*(?:%[0-9A-Za-z_.-]+)?|(?:[0-9A-Fa-f]{1,4}:){6}[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){7,}(?:%[0-9A-Za-z_.-]+)?`)
+	// The label before an address that is part of its text: "ipv6:", "ip6:", "inet6:".
+	ipv6LabelRE = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_])(?:ipv|ip|inet)6$`)
 	// The only compressed form that reads as code and stays: a letter, "::", a
 	// hex group ("a::b", "a::1"). Every other compressed address is replaced.
 	ipv6CodeRE = regexp.MustCompile(`^[A-Fa-f]::[0-9A-Fa-f]{1,4}$`)
@@ -314,24 +316,31 @@ func (r *redactor) ipv6(s string) string {
 		for lo < hi && (m[lo] == '.' || m[lo] == ':') && !strings.HasPrefix(m[lo:hi], "::") {
 			lo++
 		}
-		// A label before the address is not part of it: in "ipv6:fd00::5" the
-		// candidate is "6:fd00::5", so the group before a single colon goes, but
-		// only when what is left is an address ("ip_1:2:3:4:5:6:7:8" keeps its 1).
-		if at+lo > 0 && isNameByte(s[at+lo-1]) {
-			if i := strings.IndexByte(m[lo:hi], ':'); i > 0 && !strings.HasPrefix(m[lo+i:hi], "::") {
-				if _, err := netip.ParseAddr(m[lo+i+1 : hi]); err == nil {
-					lo += i + 1
-				}
+		// A label is not part of the address: in "ipv6:fd00::5" the candidate is
+		// "6:fd00::5", so the group before a single colon goes, but only after
+		// "ipv6", "ip6" or "inet6" and only when what is left is an address.
+		// Any other group belongs to the address ("ip_fd00:1::5").
+		if i := strings.IndexByte(m[lo:hi], ':'); i > 0 && !strings.HasPrefix(m[lo+i:hi], "::") && ipv6LabelRE.MatchString(s[:at+lo+i]) {
+			if _, _, ok := ipv6Core(m[lo+i+1 : hi]); ok {
+				lo += i + 1
 			}
 		}
-		core := m[lo:hi]
-		end := at + hi
-		// A name continues the candidate on the right: "cafe::Foo", "std::string".
-		if end < len(s) && isNameByte(s[end]) {
+		// A name glued to the front: "ip6fd00::5" leaves "fd00::5" when the first
+		// group is longer than four digits.
+		if _, _, ok := ipv6Core(m[lo:hi]); !ok {
+			if i := strings.IndexByte(m[lo:hi], ':'); i > 4 {
+				lo += i - 4
+			}
+		}
+		addr, n, ok := ipv6Core(m[lo:hi])
+		if !ok || !addr.Is6() {
 			return m
 		}
-		addr, err := netip.ParseAddr(core)
-		if err != nil || !addr.Is6() {
+		hi = lo + n
+		core := m[lo:hi]
+		// A letter or a digit continues the candidate on the right: "cafe::Foo",
+		// "std::string". An underscore ends an address: "fd00::5_eth0".
+		if end := at + hi; end < len(s) && isAlnum(s[end]) {
 			return m
 		}
 		if ipv6CodeRE.MatchString(core) {
@@ -346,10 +355,27 @@ func (r *redactor) ipv6(s string) string {
 	})
 }
 
-// isNameByte reports whether c can be part of a name, so an address after it
-// is a label's tail ("ip_fd00::5") rather than the start of an address.
-func isNameByte(c byte) bool {
-	return isAlnum(c) || c == '_'
+// ipv6Core parses the address at the start of c: c itself, or c without a port
+// of up to five digits after its last colon. n is the length of the address.
+func ipv6Core(c string) (addr netip.Addr, n int, ok bool) {
+	if a, err := netip.ParseAddr(c); err == nil {
+		return a, len(c), true
+	}
+	if j := strings.LastIndexByte(c, ':'); j > 0 && len(c)-j-1 <= 5 && isDigits(c[j+1:]) {
+		if a, err := netip.ParseAddr(c[:j]); err == nil {
+			return a, j, true
+		}
+	}
+	return netip.Addr{}, 0, false
+}
+
+func isDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // paths turns each workspace into $HOME/project[-N], then the home into $HOME.
