@@ -1406,6 +1406,9 @@ type portabilityOptions struct {
 	// WriteDenied, when set, collects the providers whose write was denied
 	// (#2242): the pass goes on with the others. Nil keeps the error fatal.
 	WriteDenied *[]writeDenial
+	// RemovalChanged, when set, collects per provider the client file that kept
+	// changing under the removal of an orphaned projection.
+	RemovalChanged map[string]string
 }
 
 // portabilityFor is the options of one materialize pass, shared by sync and
@@ -1517,7 +1520,7 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 	// This runs before the projections are applied, so the files are gone
 	// before anything is written in their place.
 	if !dryRun {
-		orphans, err := pruneOrphanProjections(portability.Streams, &lockFile, projections, manifests, targetDir, portability.PruneDenied, portability.HeldDerived)
+		orphans, err := pruneOrphanProjections(portability.Streams, &lockFile, projections, manifests, targetDir, portability.PruneDenied, portability.HeldDerived, portability.RemovalChanged)
 		if err != nil {
 			return nil, err
 		}

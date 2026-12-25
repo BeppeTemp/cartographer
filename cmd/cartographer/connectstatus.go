@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -54,9 +55,14 @@ const (
 	partChangedFile   = "client file (changed)"
 )
 
+// hookPart is the part recorded for a refused hook: part, unless the refusal is
+// about the config file the registration reads, which is no symlink.
 func hookPart(err error, part string) string {
-	if configurator.ConfigChanged(err) {
+	switch {
+	case configurator.ConfigChanged(err):
 		return partChangedFile
+	case errors.Is(err, configurator.ErrUnusableConfig):
+		return partUnusableConfig
 	}
 	return part
 }
@@ -113,11 +119,25 @@ func skippedParts(refusedMCP []string, hooks map[string][]string, applied map[st
 		if len(kinds) > 0 {
 			out[p] = appendUnique(out[p], kinds...)
 		}
-		if r.ChangedFile != "" {
+		// A removal or a repair alone stays a warning for connect: the provider
+		// is still wired. sync counts it too (syncSkippedParts).
+		if r.ChangedFile != "" && slices.ContainsFunc(r.Refused, func(a contract.Artifact) bool { return containsArtifact(r.RefusedChanged, a) }) {
 			out[p] = appendUnique(out[p], partChangedFile)
 		}
 		if r.InvalidFile != "" {
 			out[p] = appendUnique(out[p], partUnusableConfig)
+		}
+	}
+	return out
+}
+
+// syncSkippedParts is skippedParts for a sync, where anything left undone over
+// a changed file counts, a refused removal included.
+func syncSkippedParts(refusedMCP []string, applied map[string]provisioning.AppliedResult) map[string][]string {
+	out := skippedParts(refusedMCP, nil, applied)
+	for p, r := range applied {
+		if r.ChangedFile != "" {
+			out[p] = appendUnique(out[p], partChangedFile)
 		}
 	}
 	return out
@@ -155,6 +175,9 @@ func invalidKinds(applied map[string]provisioning.AppliedResult) map[string][]st
 		link := map[string]bool{}
 		var kinds []string
 		for _, a := range r.Refused {
+			if containsArtifact(r.RefusedChanged, a) {
+				continue // neither a link nor its own content
+			}
 			part := pluralKind(escapeControl(a.Kind))
 			if invalid[a.Kind+"\x00"+a.Name+"\x00"+a.Source] {
 				kinds = appendUnique(kinds, part)
@@ -182,7 +205,9 @@ func providerStatusLine(p string, skipped, invalid []string) (string, bool) {
 	}
 	var link []string
 	for _, part := range skipped {
-		if part != partChangedFile && !slices.Contains(invalid, part) {
+		switch {
+		case part == partChangedFile, part == partChangedConfig, part == partUnusableConfig, slices.Contains(invalid, part):
+		default:
 			link = append(link, part)
 		}
 	}
@@ -190,30 +215,48 @@ func providerStatusLine(p string, skipped, invalid []string) (string, bool) {
 	if len(invalid) > 0 {
 		refusedClause = fmt.Sprintf("%s: refused artifact, the KB holds one this client refuses: the warning above names it and the fix", strings.Join(invalid, ", "))
 	}
+	const changedClause = "a client file was changed by another process while it was being updated: run sync again; the warnings above name what was skipped"
+	changed := slices.Contains(skipped, partChangedFile)
+	var linkClause, hint string
+	if len(link) > 0 {
+		linkClause = strings.Join(link, ", ") + " skipped: destination is a symlink"
+		hint = symlinkHint(p)
+	}
+	// with appends the non-empty clauses to a line that already names a cause.
+	with := func(line string, clauses ...string) string {
+		for _, c := range clauses {
+			if c != "" {
+				line += "; " + c
+			}
+		}
+		return line
+	}
+	var changedToo string
+	if changed {
+		changedToo = changedClause
+	}
 	switch {
 	case slices.Contains(skipped, partChangedConfig):
-		return fmt.Sprintf("not connected: %s (its config file was changed by another process while it was being updated: run sync again)", p), false
+		return with(fmt.Sprintf("not connected: %s (its config file was changed by another process while it was being updated: run sync again)", p), linkClause+hint, refusedClause), false
 	case slices.Contains(skipped, partUnusableConfig):
 		line := fmt.Sprintf("not connected: %s (its config file is not valid JSON or TOML: the warning above names it; fix it, or move it aside, then run sync)", p)
-		// Parts refused for a symlink in the same run are named too.
-		if other := slices.DeleteFunc(slices.Clone(link), func(s string) bool { return s == partUnusableConfig }); len(other) > 0 {
-			line += fmt.Sprintf("; %s skipped: destination is a symlink%s", strings.Join(other, ", "), symlinkHint(p))
-		}
-		return line, false
+		// Parts refused for another cause in the same run are named too.
+		return with(line, linkClause+hint, refusedClause, changedToo), false
 	case slices.Contains(skipped, partMCPEntry):
-		line := fmt.Sprintf("not connected: %s (%s skipped: destination is a symlink)%s", p, strings.Join(link, ", "), symlinkHint(p))
-		if refusedClause != "" {
-			line = fmt.Sprintf("not connected: %s (%s skipped: destination is a symlink; %s)%s", p, strings.Join(link, ", "), refusedClause, symlinkHint(p))
-		}
-		return line, false
-	case slices.Contains(skipped, partChangedFile):
-		return fmt.Sprintf("partially connected: %s (a client file was changed by another process while it was being updated: run sync again; the warnings above name what was skipped)", p), false
-	case len(link) == 0:
-		return fmt.Sprintf("partially connected: %s (skipped: %s)", p, refusedClause), false
-	case refusedClause != "":
-		return fmt.Sprintf("partially connected: %s (skipped: %s: destination is a symlink; %s)%s", p, strings.Join(link, ", "), refusedClause, symlinkHint(p)), false
+		return fmt.Sprintf("not connected: %s (%s)%s", p, with(linkClause, refusedClause, changedToo), hint), false
+	case changed && len(link) == 0 && refusedClause == "":
+		return fmt.Sprintf("partially connected: %s (%s)", p, changedClause), false
 	default:
-		return fmt.Sprintf("partially connected: %s (skipped: %s: destination is a symlink)%s", p, strings.Join(link, ", "), symlinkHint(p)), false
+		var clauses []string
+		if len(link) > 0 {
+			clauses = append(clauses, strings.Join(link, ", ")+": destination is a symlink")
+		}
+		for _, c := range []string{refusedClause, changedToo} {
+			if c != "" {
+				clauses = append(clauses, c)
+			}
+		}
+		return fmt.Sprintf("partially connected: %s (skipped: %s)%s", p, strings.Join(clauses, "; "), hint), false
 	}
 }
 

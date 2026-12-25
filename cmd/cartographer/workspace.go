@@ -2351,7 +2351,7 @@ func joinCapped(items []string, max int) string {
 // removed by `disconnect`, which owns that decision — reaching it from here
 // would delete a connected provider's catalogue because it was absent from one
 // `sync --client` invocation.
-func pruneOrphanProjections(st syncStreams, lockFile *provisioning.LockFile, declared []syncProjection, manifests map[string]contract.Manifest, clientBaseDir string, denied *[]string, held map[string]bool) ([]string, error) {
+func pruneOrphanProjections(st syncStreams, lockFile *provisioning.LockFile, declared []syncProjection, manifests map[string]contract.Manifest, clientBaseDir string, denied *[]string, held map[string]bool, changed ...map[string]string) ([]string, error) {
 	wanted := map[string]bool{}
 	providersInPlay := map[string]bool{}
 	unlisted := map[string]bool{}
@@ -2427,6 +2427,9 @@ func pruneOrphanProjections(st syncStreams, lockFile *provisioning.LockFile, dec
 				// away "changed since sync" (#2218).
 				lockFile.SetProjection(key, provisioning.LockAfterPartialPrune(lock, removed, configurator.Provider(key.Provider), base))
 				fmt.Fprintf(st.err(), "warning: %s not pruned: %v\n", key.String(), err)
+				if path, ok := changedPruneFile(err); ok && len(changed) > 0 && changed[0] != nil {
+					changed[0][key.Provider] = path
+				}
 				if denied != nil && errors.Is(err, provisioning.ErrPruneDenied) && !slices.Contains(*denied, key.Workspace) {
 					// A permission error (#2178) is a refused removal that
 					// the run exits 3 for, as for an unreadable workspace.
@@ -2449,6 +2452,21 @@ func pruneOrphanProjections(st syncStreams, lockFile *provisioning.LockFile, dec
 		fmt.Fprintf(st.out(), "[%s] pruned the projection in %s\n", key.Provider, key.Workspace)
 	}
 	return pruned, nil
+}
+
+// changedPruneFile is the file of the refusal of a prune that found it changed.
+// Each refusal is read on its own: another one of the same pass may name an
+// invalid file, which errors.As on the whole error would return first.
+func changedPruneFile(err error) (string, bool) {
+	var refused *provisioning.PruneRefusedError
+	if errors.As(err, &refused) {
+		for _, e := range refused.Unwrap() {
+			if configurator.ConfigChanged(e) {
+				return configurator.UnusableConfigPath(e), true
+			}
+		}
+	}
+	return "", false
 }
 
 // codexUntrustedDetail is the status/doctor text for a Codex workspace that is

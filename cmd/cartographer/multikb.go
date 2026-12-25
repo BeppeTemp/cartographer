@@ -533,7 +533,9 @@ func managedEntryNames(baseName string, kbs []string) []string {
 // Its text is the refusal's own.
 type entryRefusal struct {
 	Name string
-	Err  error
+	// Provider is set for a refused removal.
+	Provider string
+	Err      error
 }
 
 func (e *entryRefusal) Error() string { return e.Err.Error() }
@@ -564,6 +566,27 @@ func refusedEntryKBs(err error, baseName string, kbs []string) []string {
 			out = append(out, kb)
 		}
 	}
+	return out
+}
+
+// changedRemovals is, per provider, the config file that kept changing under a
+// removal removeMCPEntries refused (err is its error).
+func changedRemovals(err error) map[string]string {
+	out := map[string]string{}
+	var walk func(error)
+	walk = func(e error) {
+		if j, ok := e.(interface{ Unwrap() []error }); ok {
+			for _, inner := range j.Unwrap() {
+				walk(inner)
+			}
+			return
+		}
+		var r *entryRefusal
+		if errors.As(e, &r) && r.Provider != "" && configurator.ConfigChanged(r.Err) {
+			out[r.Provider] = configurator.UnusableConfigPath(r.Err)
+		}
+	}
+	walk(err)
 	return out
 }
 
@@ -1181,7 +1204,7 @@ func removeMCPEntries(baseName string, kbs []string, providers []string, dir str
 			for _, base := range providerBaseDirs(provider, dir, claudeDirs) {
 				ok, err := configurator.Remove(&configurator.ServerConfig{Name: name, AuthEnabled: auth, TokenEnv: tokenEnv}, configurator.Provider(provider), base, dryRun)
 				if provisioning.IsRefusal(err) {
-					refused = append(refused, &entryRefusal{Name: name, Err: err})
+					refused = append(refused, &entryRefusal{Name: name, Provider: provider, Err: err})
 					continue
 				}
 				if err != nil {

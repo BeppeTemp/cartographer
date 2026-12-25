@@ -163,6 +163,82 @@ func TestSkippedParts_ARefusedRemovalIsNotASkippedPart(t *testing.T) {
 	}
 }
 
+// Each cause of a refusal in one run keeps its own words.
+func TestConnectStatus_EachCauseHasItsOwnWords(t *testing.T) {
+	art := func(kind, name string) contract.Artifact { return contract.Artifact{Kind: kind, Name: name} }
+	changed, link, invalid, config := art("hook", "c"), art("skill", "l"), art("hook", "i"), art("mcp", "u")
+	const (
+		changedWords = "changed by another process"
+		linkWords    = "destination is a symlink"
+		invalidWords = "refused artifact"
+		configWords  = "not valid JSON or TOML"
+	)
+	for name, tc := range map[string]struct {
+		applied provisioning.AppliedResult
+		want    []string
+	}{
+		"changed alone": {provisioning.AppliedResult{
+			Refused: []contract.Artifact{changed}, RefusedChanged: []contract.Artifact{changed}, ChangedFile: "f",
+		}, []string{changedWords}},
+		"changed and symlink": {provisioning.AppliedResult{
+			Refused: []contract.Artifact{changed, link}, RefusedChanged: []contract.Artifact{changed}, ChangedFile: "f",
+		}, []string{changedWords, linkWords}},
+		"changed and invalid of the same kind": {provisioning.AppliedResult{
+			Refused: []contract.Artifact{changed, invalid}, RefusedChanged: []contract.Artifact{changed},
+			RefusedInvalid: []contract.Artifact{invalid}, ChangedFile: "f",
+		}, []string{changedWords, invalidWords}},
+		"changed and unreadable config": {provisioning.AppliedResult{
+			Refused: []contract.Artifact{changed, config}, RefusedChanged: []contract.Artifact{changed, config},
+			ChangedFile: "f", InvalidFile: "g",
+		}, []string{changedWords, configWords}},
+		"refused removal alone": {provisioning.AppliedResult{
+			RefusedRemovals: []contract.Artifact{link}, ChangedFile: "f",
+		}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			applied := map[string]provisioning.AppliedResult{"claude": tc.applied}
+			skipped := skippedParts(nil, nil, applied)
+			line, ok := providerStatusLine("claude", skipped["claude"], invalidKinds(applied)["claude"])
+			if tc.want == nil {
+				if !ok || line != "connected: claude" {
+					t.Errorf("line = %q, connected = %v", line, ok)
+				}
+				return
+			}
+			for _, words := range []string{changedWords, linkWords, invalidWords, configWords} {
+				if got := strings.Contains(line, words); ok || got != slices.Contains(tc.want, words) {
+					t.Errorf("%q in line = %v, connected = %v: %q", words, got, ok, line)
+				}
+			}
+			if strings.Contains(line, partChangedFile) {
+				t.Errorf("the changed file is listed as a part: %q", line)
+			}
+		})
+	}
+}
+
+// A bootstrap hook refused over an invalid config.toml names that file, and no
+// symlink: registering a Codex hook reads it.
+func TestConnectStatus_AHookOverAnInvalidConfigTomlIsNotASymlink(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := "[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ncommand = \".codex/hooks/cartographer-bootstrap/run.sh\"\n[broken\n"
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, refused, err := ensureBootstrapRefusals([]string{"codex"}, dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, ok := providerStatusLine("codex", refused["codex"], nil)
+	if ok || !strings.Contains(line, "not valid JSON or TOML") || strings.Contains(line, "symlink") {
+		t.Errorf("parts = %v, line = %q (%v)", refused["codex"], line, ok)
+	}
+}
+
 // sync shares printMCPEntryLines: a refused provider's entry is not announced.
 func TestCmdSync_ARefusedEntryIsNotAnnounced(t *testing.T) {
 	srv := multiKBServer(t, `{"status":"ok","version":"9","kbs":[{"name":"alpha"}]}`)
@@ -241,5 +317,16 @@ func TestSkippedParts_InstructionsIsNotPluralizedTwice(t *testing.T) {
 	syncRefusedExit(&b, syncResult{Refused: map[string][]string{"claude": got}})
 	if strings.Contains(b.String(), "instructionss") || !strings.Contains(b.String(), "claude (instructions, skills skipped)") {
 		t.Errorf("refusal line = %q", b.String())
+	}
+}
+
+func TestProviderStatusLine_AConfigFileRefusalKeepsTheOtherCauses(t *testing.T) {
+	for _, config := range []string{partChangedConfig, partUnusableConfig} {
+		line, _ := providerStatusLine("claude", []string{config, "skills", "agents"}, []string{"skills"})
+		for _, want := range []string{"skills: refused artifact", "agents skipped: destination is a symlink (replace the link"} {
+			if !strings.Contains(line, want) {
+				t.Errorf("%s: line %q lacks %q", config, line, want)
+			}
+		}
 	}
 }
