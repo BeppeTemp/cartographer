@@ -87,7 +87,8 @@ test or a decision record: none of them is a preference.
   host, which a read or a write would then contact.
 - **`kb_guide {}` stays the whole guide**, whatever `initialize` carries (D1100, D1316): it
   is the only route for a host that drops `initialize.instructions`. Tell the agent it
-  already holds the text; never empty the fallback.
+  already holds the text; never empty the fallback. It may carry more than `initialize` (the Map
+  descriptions), never less.
 - **A request is one unit of work**: a read handler that runs several passes (search's
   glossary variants and archived fallback) shares one `searchPass` — one reconcile, one
   ranking view, one archived set. A helper that validates the graph or asks

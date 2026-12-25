@@ -63,23 +63,27 @@ func toolAtlasOverview(k *kb.KB) Tool {
 					if isReservedFolder(a) {
 						continue
 					}
-					kind := "map"
+					kind, description := "map", ""
 					if meta, err := k.ReadArchiveMeta(a); err == nil {
 						if v, ok := meta.Get("kind"); ok {
 							kind, _ = v.(string)
 						}
+						description = mapDescriptionLine(meta)
 					}
 					if !VisibleCollection(ctx, k, a, kind) {
 						continue
+					}
+					if description != "" {
+						description = ": " + description
 					}
 					conceptCount, expandedCount := counts[a], 0
 					if WholeVisible(ctx, k, false) {
 						expandedCount, _ = k.ExpandedCount(a)
 					}
 					if expandedCount > 0 {
-						sb.WriteString(fmt.Sprintf("- **%s** (%d concepts, %d expanded)\n", a, conceptCount, expandedCount))
+						sb.WriteString(fmt.Sprintf("- **%s** (%d concepts, %d expanded)%s\n", a, conceptCount, expandedCount, description))
 					} else {
-						sb.WriteString(fmt.Sprintf("- **%s** (%d concepts)\n", a, conceptCount))
+						sb.WriteString(fmt.Sprintf("- **%s** (%d concepts)%s\n", a, conceptCount, description))
 					}
 				}
 			}
@@ -91,6 +95,30 @@ func toolAtlasOverview(k *kb.KB) Tool {
 			return textResult(sb.String()), nil
 		},
 	}
+}
+
+// mapDescriptionLine is a Map's `description` as a list of Maps shows it
+// (atlas_overview, the kb_guide Map list, the UI overview): its first line,
+// trimmed, cut at kb.MapDescriptionMax runes with "…". A write is refused past
+// that, so only a hand edit is ever cut; map_list returns the value whole.
+func mapDescriptionLine(meta *okf.Frontmatter) string {
+	v, ok := meta.Get("description")
+	if !ok {
+		return ""
+	}
+	s, _ := v.(string)
+	s = strings.TrimSpace(s)
+	if i := strings.IndexFunc(s, isLineBreak); i >= 0 {
+		s = strings.TrimSpace(s[:i])
+	}
+	if r := []rune(s); len(r) > kb.MapDescriptionMax {
+		s = string(r[:kb.MapDescriptionMax]) + "…"
+	}
+	return s
+}
+
+func isLineBreak(r rune) bool {
+	return r == '\n' || r == '\r' || r == '\u2028' || r == '\u2029'
 }
 
 // --- index_get ---

@@ -242,6 +242,9 @@ type uiCollectionRow struct {
 	Expanded int    `json:"expanded_concepts"`
 	// Archive marks a map that lists retired pages by design (D820).
 	Archive bool `json:"archive"`
+
+	// Description is the Map's one line, cut as atlas_overview cuts it.
+	Description string `json:"description,omitempty"`
 }
 
 type uiConceptCounts struct {
@@ -338,6 +341,7 @@ func (m *MultiKBServer) uiOverview(w http.ResponseWriter, r *http.Request, srv *
 			if v, ok := meta.Get("title"); ok {
 				row.Title, _ = v.(string)
 			}
+			row.Description = mapDescriptionLine(meta)
 		}
 		collections = append(collections, row)
 	}
