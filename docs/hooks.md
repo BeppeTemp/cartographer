@@ -271,12 +271,14 @@ rule grants `artifacts: rw`. See [transport-auth](transport-auth.md) §A token b
 
 A hook entry is active only when the operator wired it in the server config **and** its plugin
 (the namespace of the hook name) is pinned and enabled in `plugins`; a missing plugin stops the
-start. The manifest of a plugin does not yet declare which hook points it serves, so the point is
-not cross-checked against it. Where and how the hook is called — the URL, the credential, the
-timeout, the failure policy and the mode — is always the operator's. Removing every `hooks:` entry
-restores the behaviour of a server without hooks exactly.
+start. The manifest lists the points the plugin implements under `components.server.hooks`
+([plugins](plugins.md) §Schema 2: sides and sdk levels). A configured point the list lacks stops the start, naming the
+hook, the plugin, the point and the list. A plugin with no `hooks` key still starts, with one warning per configured
+hook; a later release refuses it. A declaration grants nothing: a listed point no entry names is never called, and
+where and how a hook is called — the URL, the credential, the timeout, the failure policy and the mode — is always
+the operator's. Removing every `hooks:` entry restores the behaviour of a server without hooks exactly.
 
-The minimal plugin is a manifest whose `components` holds a bare `server: {}`: the server side is what approves
-a hook, so a plugin with an atlas side only is loaded but serves none, and the start stops naming the hook.
-`examples/plugin-hooks` is such a plugin with a reference service for `audit_sink` and `secret_resolver`, tested
-against the server's hook client and the schemas above.
+The minimal plugin is a manifest whose `components` holds a `server` side with its `hooks` list: the server side is
+what approves a hook, so a plugin with an atlas side only is loaded but serves none, and the start stops naming the
+hook. `examples/plugin-hooks` is such a plugin, declaring `audit_sink` and `secret_resolver`, with a reference service
+for both, tested against the server's hook client and the schemas above.

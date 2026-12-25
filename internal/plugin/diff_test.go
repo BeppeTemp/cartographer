@@ -127,6 +127,22 @@ func TestDiffServerPermissionLinesAreExactAndUnique(t *testing.T) {
 	}
 }
 
+// AC-manifest-hooks-12
+func TestDiffFlagsAHookPointAddedOrDropped(t *testing.T) {
+	head := "schema: 2\nname: acme-svc\nversion: 0.1.0\ndisplay_name: Svc\ndescription: A service.\ncartographer: \">=0.29.0\"\ncomponents:\n  server:\n"
+	parse := func(points string) core.Plugin {
+		m, probs := core.ParseManifest([]byte(head+"    hooks: "+points+"\n"), v2Opts)
+		if len(probs) != 0 {
+			t.Fatal(probs)
+		}
+		return core.Plugin{Manifest: m}
+	}
+	d := Diff(parse("[audit_sink, identity]"), parse("[audit_sink, write_veto]"), core.ProviderEnv{})
+	if !slices.Equal(d.PermissionsAdded, []string{"server hook point: write_veto"}) || !slices.Equal(d.PermissionsRemoved, []string{"server hook point: identity"}) {
+		t.Errorf("added %q removed %q", d.PermissionsAdded, d.PermissionsRemoved)
+	}
+}
+
 // AC-PSS-49: the preview and the update diff show server_depends.
 func TestServerDependsShowInThePreviewAndTheDiff(t *testing.T) {
 	old, probs := core.ReadTree(goodTree(), testOpts)

@@ -2,7 +2,8 @@
 
 A server side contributes data besides its optional script: roles, presets and personal-data patterns. This page is the
 reference for those families; the manifest, the store, the approval and the pin keys are in [plugins](plugins.md), the
-script in [plugins-server-scripts](plugins-server-scripts.md).
+script in [plugins-server-scripts](plugins-server-scripts.md). The hook points a server side implements are its
+`hooks` key, described in [plugins](plugins.md) §Schema 2: sides and sdk levels.
 
 ## Roles, presets and personal-data patterns
 

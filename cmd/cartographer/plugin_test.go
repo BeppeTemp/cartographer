@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -284,6 +285,79 @@ func TestPluginValidateReportsSides(t *testing.T) {
 	_, out = runPlugin(t, "validate", writePlugin(t, "team-forks", nil), "--output", "json")
 	if strings.Contains(out, `"sides"`) {
 		t.Errorf("schema 1 json grew keys:\n%s", out)
+	}
+}
+
+// writeHooksPlugin writes a plugin with a client side and a server side holding
+// the given keys.
+func writeHooksPlugin(t *testing.T, name, server string) string {
+	t.Helper()
+	dir := t.TempDir()
+	manifest := "schema: 2\nname: " + name + "\nversion: 1.0.0\ndisplay_name: Hooks\ndescription: Serves hooks.\ncartographer: \">=0.29.0\"\ncomponents:\n  client: {}\n  server: " + server + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "cartographer-plugin.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// AC-manifest-hooks-11
+func TestPluginValidatePrintsTheHookPoints(t *testing.T) {
+	pluginFixture(t)
+	with := writeHooksPlugin(t, "acme", "{hooks: [write_veto, audit_sink]}")
+	code, out := runPlugin(t, "validate", with)
+	if code != 0 || !strings.Contains(out, "hook points this side implements (the operator's hooks: entry activates each): audit_sink, write_veto") {
+		t.Errorf("validate: exit %d\n%s", code, out)
+	}
+	_, out = runPlugin(t, "validate", with, "--output", "json")
+	var doc struct{ Hooks []string }
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || !slices.Equal(doc.Hooks, []string{"audit_sink", "write_veto"}) {
+		t.Errorf("json: %v\n%s", err, out)
+	}
+	invalid := writeHooksPlugin(t, "acme", `{hooks: ["no\u001bpe"]}`)
+	if code, out = runPlugin(t, "validate", invalid, "--output", "json"); code != 1 || strings.Contains(out, `"hooks":`) {
+		t.Errorf("invalid json: exit %d\n%s", code, out)
+	}
+	without := writeHooksPlugin(t, "acme", "{}")
+	for _, args := range [][]string{{"validate", without}, {"validate", without, "--output", "json"}} {
+		if code, out = runPlugin(t, args...); code != 0 || strings.Contains(out, "hook") {
+			t.Errorf("%v: exit %d\n%s", args, code, out)
+		}
+	}
+}
+
+// AC-manifest-hooks-13
+func TestPluginListCarriesTheHookPoints(t *testing.T) {
+	old := version
+	version = "0.29.0"
+	t.Cleanup(func() { version = old })
+	pluginFixture(t)
+	// The client's previews do not print the server side, yet list its points.
+	const line = "hook points its server side implements (the operator's hooks: entry activates each): audit_sink, identity\n"
+	for name, server := range map[string]string{"with-hooks": "{hooks: [audit_sink, identity]}", "without-hooks": "{}"} {
+		code, out := runPlugin(t, "install", writeHooksPlugin(t, name, server), "--yes")
+		if code != 0 {
+			t.Fatalf("install %s: exit %d\n%s", name, code, out)
+		}
+		_, shown := runPlugin(t, "show", name)
+		for _, o := range []string{out, shown} {
+			if name == "with-hooks" && strings.Count(o, line) != 1 || name == "without-hooks" && strings.Contains(o, "hook points") {
+				t.Errorf("%s: preview of the points:\n%s", name, o)
+			}
+		}
+	}
+	code, out := runPlugin(t, "list", "--output", "json")
+	var doc struct{ Plugins []map[string]any }
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || code != 0 || len(doc.Plugins) != 2 {
+		t.Fatalf("list json: %v exit %d\n%s", err, code, out)
+	}
+	if got, _ := json.Marshal(doc.Plugins[0]["hook_points"]); string(got) != `["audit_sink","identity"]` {
+		t.Errorf("with the key: %s", out)
+	}
+	if _, ok := doc.Plugins[1]["hook_points"]; ok {
+		t.Errorf("without the key: %s", out)
+	}
+	if _, out = runPlugin(t, "list"); strings.Count(out, "hooks: audit_sink+identity]") != 1 {
+		t.Errorf("list text:\n%s", out)
 	}
 }
 

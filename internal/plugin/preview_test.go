@@ -84,6 +84,27 @@ func TestPreviewNamesThePrivateGrant(t *testing.T) {
 	}
 }
 
+// AC-manifest-hooks-10
+func TestPreviewListsTheHookPoints(t *testing.T) {
+	preview := func(server string) string {
+		manifest := "schema: 2\nname: acme-svc\nversion: 1.0.0\ndisplay_name: Svc\ndescription: A service.\ncartographer: \">=0.29.0\"\ncomponents:\n  server: " + server + "\n"
+		p, probs := core.ReadTree([]core.TreeFile{{Path: core.ManifestFile, Content: []byte(manifest)}}, core.Options{RunningVersion: "0.29.0"})
+		if len(probs) != 0 {
+			t.Fatal(probs)
+		}
+		var buf bytes.Buffer
+		Preview(&buf, p, PreviewInfo{Side: core.SideServer}, core.Options{RunningVersion: "0.29.0"})
+		return buf.String()
+	}
+	want := "hook points this side implements (the operator's hooks: entry activates each): audit_sink, write_veto\n"
+	if out := preview("{hooks: [write_veto, audit_sink]}"); !strings.Contains(out, want) {
+		t.Errorf("preview lacks the sorted points:\n%s", out)
+	}
+	if out := preview("{}"); strings.Contains(out, "hook points") {
+		t.Errorf("no key, no line:\n%s", out)
+	}
+}
+
 // The server side of a plugin with a script says that Meridian runs it and
 // spells operator_hosts out (WP2 of plugin-services).
 func TestPreviewListsTheServerScript(t *testing.T) {

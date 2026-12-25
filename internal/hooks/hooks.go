@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -29,6 +30,12 @@ const (
 	PointIdentity       = "identity"
 	PointGrants         = "grants"
 )
+
+// Points lists the hook points in declaration order. It is the one list: Normalize
+// tests membership with it and the plugin manifest parser judges `hooks` by it.
+func Points() []string {
+	return []string{PointWriteVeto, PointAuditSink, PointSecretResolver, PointIdentity, PointGrants}
+}
 
 // Failure policies, mandatory in every entry (there is no default).
 const (
@@ -106,10 +113,9 @@ func (h *Hook) Normalize() error {
 		return fmt.Errorf("name %q: want <plugin>/<name> (lowercase letters, digits and dashes)", h.Name)
 	}
 	fail := func(f string, a ...any) error { return fmt.Errorf("hook %q: %s", h.Name, fmt.Sprintf(f, a...)) }
-	switch h.Point {
-	case PointWriteVeto, PointAuditSink, PointSecretResolver, PointIdentity, PointGrants:
-	default:
-		return fail("point %q: want write_veto, audit_sink, secret_resolver, identity or grants", h.Point)
+	if points := Points(); !slices.Contains(points, h.Point) {
+		last := len(points) - 1
+		return fail("point %q: want %s or %s", h.Point, strings.Join(points[:last], ", "), points[last])
 	}
 	if h.Plugin != m[1] {
 		return fail("plugin %q must be the namespace of the name (%q)", h.Plugin, m[1])

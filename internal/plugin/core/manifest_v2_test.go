@@ -1,6 +1,7 @@
 package core
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -122,6 +123,60 @@ func TestNetPrivateOnTheSurveyorSideOnly(t *testing.T) {
 func TestParseManifestV2OnOlderBinary(t *testing.T) {
 	_, probs := ParseManifest([]byte(validV2), Options{RunningVersion: "0.28.4"})
 	if len(probs) != 1 || probs[0] != "cartographer: needs Cartographer >=0.29.0 (this is 0.28.4)" {
+		t.Errorf("got %v", probs)
+	}
+}
+
+// AC-manifest-hooks-1
+func TestParseManifestV2ServerHooks(t *testing.T) {
+	m, probs := ParseManifest([]byte(v2With("components:\n  server:\n    hooks: [audit_sink, secret_resolver]\n")), v2Opts)
+	if len(probs) != 0 || !slices.Equal(m.Components[SideServer].Hooks, []string{"audit_sink", "secret_resolver"}) {
+		t.Fatalf("hooks not read: %v %+v", probs, m.Components[SideServer])
+	}
+	// Only an absent key is "not declared".
+	m, probs = ParseManifest([]byte(v2With("components:\n  server: {}\n")), v2Opts)
+	if len(probs) != 0 || m.Components[SideServer].Hooks != nil {
+		t.Errorf("no key: %v %#v", probs, m.Components[SideServer].Hooks)
+	}
+	// The points are kept sorted, whatever the order of the file.
+	m, probs = ParseManifest([]byte(v2With("components:\n  server: {hooks: [write_veto, audit_sink]}\n")), v2Opts)
+	if len(probs) != 0 || !slices.Equal(m.Components[SideServer].Hooks, []string{"audit_sink", "write_veto"}) {
+		t.Errorf("order: %v %v", probs, m.Components[SideServer].Hooks)
+	}
+}
+
+// AC-manifest-hooks-2
+func TestParseManifestV2ServerHooksProblems(t *testing.T) {
+	valid := "(valid: write_veto, audit_sink, secret_resolver, identity, grants)"
+	for _, c := range []struct{ components, want string }{
+		{"  server: {hooks: [audit_sink, nope]}\n", `components.server.hooks[1]: "nope" is not a hook point ` + valid},
+		{"  server: {hooks: [identity, identity]}\n", `components.server.hooks[1]: "identity" is listed twice ` + valid},
+		{"  server: {hooks: []}\n", "components.server.hooks: empty; list the points or drop the key " + valid},
+		{"\n  server:\n    hooks:\n", "components.server.hooks: empty; list the points or drop the key " + valid},
+		{"  server:\n    hooks: null\n", "components.server.hooks: empty; list the points or drop the key " + valid},
+		{"  server:\n    hooks: ~\n", "components.server.hooks: empty; list the points or drop the key " + valid},
+		{"  server: {hooks: }\n", "components.server.hooks: empty; list the points or drop the key " + valid},
+		{"  server: {hooks: identity}\n", "components.server.hooks: want a list of hook points " + valid},
+		{"  server: {hooks: 3}\n", "components.server.hooks: want a list of hook points " + valid},
+		{"  server: {hooks: {identity: true}}\n", "components.server.hooks: want a list of hook points " + valid},
+		{"  client: {hooks: identity}\n", "components.client.hooks: only the server side serves hook points"},
+		{"  client: {hooks: [identity]}\n", "components.client.hooks: only the server side serves hook points"},
+		{"  surveyor: {hooks: [identity]}\n", "components.surveyor.hooks: only the server side serves hook points"},
+		{"  atlas: {hooks: []}\n", "components.atlas.hooks: only the server side serves hook points"},
+	} {
+		_, probs := ParseManifest([]byte(v2With("components:\n"+c.components)), v2Opts)
+		if len(probs) != 1 || probs[0] != c.want {
+			t.Errorf("%q: got %q, want %q", c.components, probs, c.want)
+		}
+	}
+}
+
+// AC-manifest-hooks-3: an older build reads the range before the strict decode,
+// so it never reports the key as unknown.
+func TestParseManifestV2ServerHooksOnOlderBinary(t *testing.T) {
+	data := strings.Replace(v2With("components:\n  server: {hooks: [audit_sink]}\n"), `">=0.29.0"`, `">=0.34.0"`, 1)
+	_, probs := ParseManifest([]byte(data), Options{RunningVersion: "0.33.1"})
+	if len(probs) != 1 || probs[0] != "cartographer: needs Cartographer >=0.34.0 (this is 0.33.1)" {
 		t.Errorf("got %v", probs)
 	}
 }
