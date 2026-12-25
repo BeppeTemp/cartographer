@@ -1,7 +1,7 @@
 ---
 name: cartographer-kb-ingest-plan
 description: Use when the operator wants to ingest MANY sources (a documentation corpus, a ticket archive, a set of feeds) into a Cartographer KB as one campaign - plan it once (Maps, subject ownership, one self-contained unit per source), get the plan approved, then drive a pool of subagents over the unit queue and have every done unit checked by an independent reviewer. For one source use cartographer-kb-ingest.
-version: "1.1"
+version: "1.2"
 ---
 # KB Ingest Plan - Skill
 
@@ -45,7 +45,7 @@ volume to cheap subagents under an exact mandate (a digest of ids and pointers, 
 No writes yet.
 
 ### 3. Design
-Maps (existing ones first; `map_create` only when none fits), the **ownership table** (subject, owning
+Maps (existing ones first; `map_create` only when none fits, with a one-line `description`), the **ownership table** (subject, owning
 concept ID, Map: one owner per subject, so two units never create the same page), the concept ID
 scheme, the extraction rules, the order, and any sequencing between units that share a target. Show
 the operator the design as text before writing it.

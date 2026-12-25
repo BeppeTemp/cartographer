@@ -125,7 +125,9 @@ var fixedCostToolsListBudget = map[string]map[int]int{
 	// +485 bytes at 1 KB, +661 at 9 KBs on the cells above: 34792 bytes, 9 KBs 44200).
 	// 35000 and 44450 since its commit action (dry_run, plan_hash, reason and a sentence): measured
 	// +203 bytes at 1 KB and at 9 KBs on the cells above (34995 bytes, 9 KBs 44403).
-	"agent": {1: 35000, 9: 44450},
+	// AC-map-descriptions-6: 35150 and 44600 since D-new-map-description: map_create and map_update
+	// gain `description` and one clause (measured +150 bytes at 1 KB and at 9 KBs: 35145, 9 KBs 44553).
+	"agent": {1: 35150, 9: 44600},
 	// Measured on v0.27.0 (#1206): 1 KB 13065 bytes, 9 KBs 15895.
 	// 14550 and 19950 since D-new-secret-list: secret_list is a read tool (the
 	// same +241 and +429 bytes).

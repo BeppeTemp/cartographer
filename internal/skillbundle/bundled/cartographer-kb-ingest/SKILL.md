@@ -62,7 +62,7 @@ When the source is a file, compute the sha256 of the **original bytes** with the
 
 ### 2. Register
 `source_register(title, source_kind, locator?, sha256?, timestamp?)`. The ledger journal
-(`sources` by default) must exist: `map_create(name: "sources", kind: "journal")` if it does not.
+(`sources` by default) must exist: `map_create(name: "sources", title: "Sources", kind: "journal", description: "Primary sources, one concept per source")` if it does not.
 The first registration gives the journal a `source` template (`templates/source.md`); edit it there to widen it.
 - A new Source returns its `content_hash`: use it as the first `if_match` of `concept_patch`, no read first. Pass the distillation as `body` to `source_register` when it is ready; otherwise a new Source's body is its `# <title>` line, so the first `concept_patch` edits that line (`old_string: "# <title>"`, `new_string` the heading plus the distillation) or patches `frontmatter` alone.
 - `duplicate: true` with `ingest_status: ingested` → **stop** and tell the operator.

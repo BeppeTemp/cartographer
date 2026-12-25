@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/BeppeTemp/cartographer/internal/kb"
 )
 
 // A preset is data of the server, not of a KB: a plugin pinned in the server
@@ -21,6 +23,9 @@ type PresetCreate struct {
 	ForbiddenFields []string                       `json:"forbidden_fields,omitempty" yaml:"forbidden_fields"`
 	Templates       []string                       `json:"templates,omitempty" yaml:"templates"`
 	DefaultTemplate string                         `json:"default_template,omitempty" yaml:"default_template"`
+	// MapDescription is map_create's description: that name is the preset's own
+	// description in preset.yaml, which inlines this struct.
+	MapDescription string `json:"map_description,omitempty" yaml:"map_description"`
 }
 
 // ValidateTemplate judges a template file as artifact_write does.
@@ -32,7 +37,7 @@ func ValidateTemplate(data []byte) error {
 // IsZero reports a contract made of nothing: no title, no kind, no other key.
 func (c PresetCreate) IsZero() bool {
 	return c.Title == "" && c.Kind == "" && len(c.ConceptTypes) == 0 && len(c.RequiredFields) == 0 &&
-		len(c.FieldValues) == 0 && len(c.ForbiddenFields) == 0 && len(c.Templates) == 0 && c.DefaultTemplate == ""
+		len(c.FieldValues) == 0 && len(c.ForbiddenFields) == 0 && len(c.Templates) == 0 && c.DefaultTemplate == "" && c.MapDescription == ""
 }
 
 // CheckPreset judges a whole preset: its contract as CheckPresetCreate does, or
@@ -59,6 +64,9 @@ func CheckPresetCreate(c PresetCreate, slugs []string) error {
 	}
 	if c.Kind != "map" && c.Kind != "journal" {
 		return fmt.Errorf("kind must be \"map\" or \"journal\", got %q", c.Kind)
+	}
+	if err := kb.CheckMapDescription(c.MapDescription); err != nil {
+		return fmt.Errorf("map_%w", err)
 	}
 	for _, t := range c.ConceptTypes {
 		if strings.TrimSpace(t) == "" || strings.ContainsAny(t, ",[]\n\r") {

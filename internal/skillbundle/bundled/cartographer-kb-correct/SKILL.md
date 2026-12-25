@@ -76,7 +76,7 @@ part of the table, fix only that part.
 ### 5. Record the correction as a Source
 The ledger journal (`sources` by default) must exist: `source_register` refuses with "map ... does not
 exist" otherwise. On a new KB create it as `cartographer-kb-ingest` does:
-`map_create(name: "sources", kind: "journal")`, then register.
+`map_create(name: "sources", title: "Sources", kind: "journal", description: "Primary sources, one concept per source")`, then register.
 
 `source_register` with `title` (what was corrected), `source_kind: correction`, `timestamp` (when it
 was stated), `body`: the **role** of who stated it (for example "the service owner", "an on-call

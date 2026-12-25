@@ -1061,7 +1061,7 @@ func toolMapCreate(k *kb.KB) Tool {
 	return Tool{
 		Name:            "map_create",
 		HiddenArguments: []string{"map"},
-		Description:     "Creates a Map or Journal (kind: journal) with _map.md, index.md, log.md. name: kebab-case, not `services` (reserved). concept_types (non-empty) makes the map strict. templates (slugs) make every page follow one. required_fields and field_values are keyed by concept type, \"*\" for every type. No contract key switches a check off.",
+		Description:     "Creates a Map or Journal (kind: journal) with _map.md, index.md, log.md. name: kebab-case, not `services` (reserved). concept_types (non-empty) makes the map strict. templates (slugs) make every page follow one. required_fields and field_values are keyed by concept type, \"*\" for every type. No contract key switches a check off. description: one line, 140 characters at most.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["name", "title"],
@@ -1093,7 +1093,8 @@ func toolMapCreate(k *kb.KB) Tool {
 				},
 				"templates": {"type": "array", "items": {"type": "string"}},
 				"default_template": {"type": "string"},
-				"read_whole": {"type": "array", "items": {"type": "string"}}
+				"read_whole": {"type": "array", "items": {"type": "string"}},
+				"description": {"type": "string"}
 			}
 		}`),
 		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
@@ -1109,6 +1110,7 @@ func toolMapCreate(k *kb.KB) Tool {
 				Templates       []string                       `json:"templates"`
 				DefaultTemplate string                         `json:"default_template"`
 				ReadWhole       []string                       `json:"read_whole"`
+				Description     string                         `json:"description"`
 			}
 			if err := json.Unmarshal(args, &params); err != nil {
 				return errorResult("invalid params: " + err.Error()), nil
@@ -1140,6 +1142,7 @@ func toolMapCreate(k *kb.KB) Tool {
 				DefaultTemplate: params.DefaultTemplate,
 				ForbiddenFields: params.ForbiddenFields,
 				ReadWhole:       params.ReadWhole,
+				Description:     params.Description,
 			}
 			contract.RequiredFields, contract.RequiredFieldsByType = splitRequiredFields(params.RequiredFields)
 			contract.FieldValues, contract.FieldValuesByType = splitFieldValues(params.FieldValues)
@@ -1159,6 +1162,9 @@ func toolMapCreate(k *kb.KB) Tool {
 					result["kind"] = created.Kind
 				}
 				result["ontology_mode"] = created.OntologyMode
+				if created.Description != "" {
+					result["description"] = created.Description
+				}
 			}
 			var warnings []string
 			if w := mapTitleWarning(params.Name, params.Title); w != "" {
@@ -1398,7 +1404,7 @@ func generatedBlockEdited(k *kb.KB, mapName, before, after string) string {
 func toolMapUpdate(k *kb.KB) Tool {
 	return Tool{
 		Name:        "map_update",
-		Description: "Changes a map's title or lint contract: given keys are replaced whole, an empty list, \"\" or {} removes one. required_fields and field_values are keyed by concept type, \"*\" for every type. stale_after and harvest_after: N days, -1 = the default (they cannot be switched off). A change that loosens a rule (drops a required field, a forbidden field, a field's allowed values or the type list or templates, or widens one) needs a reason.",
+		Description: "Changes a map's title or lint contract: given keys are replaced whole, an empty list, \"\" or {} removes one. required_fields and field_values are keyed by concept type, \"*\" for every type. stale_after and harvest_after: N days, -1 = the default (they cannot be switched off). A change that loosens a rule (drops a required field, a forbidden field, a field's allowed values or the type list or templates, or widens one) needs a reason. description: one line, 140 characters at most.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["map"],
@@ -1437,7 +1443,8 @@ func toolMapUpdate(k *kb.KB) Tool {
 				"work_map": {"type": "string"},
 				"forbidden_title_terms": {"type": "array", "items": {"type": "string"}},
 				"read_whole": {"type": "array", "items": {"type": "string"}},
-				"title": {"type": "string"}
+				"title": {"type": "string"},
+				"description": {"type": "string"}
 			}
 		}`),
 		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
@@ -1465,6 +1472,7 @@ func toolMapUpdate(k *kb.KB) Tool {
 				ForbiddenTitleTerms *[]string                      `json:"forbidden_title_terms"`
 				ReadWhole           *[]string                      `json:"read_whole"`
 				Title               *string                        `json:"title"`
+				Description         *string                        `json:"description"`
 			}
 			if err := json.Unmarshal(args, &params); err != nil {
 				msg := err.Error()
@@ -1488,8 +1496,8 @@ func toolMapUpdate(k *kb.KB) Tool {
 			if params.RequiredFields == nil && params.FieldValues == nil && params.ForbiddenFields == nil && params.ValueSynonyms == nil &&
 				params.OpenStatuses == nil && params.OpenField == nil && params.OpenMarkers == nil && params.StaleAfter == nil && params.HarvestAfter == nil && params.ConceptTypes == nil && params.Templates == nil && params.DefaultTemplate == nil &&
 				params.PromoteTo == nil && params.ProcedureHeadings == nil && params.Glossary == nil &&
-				params.Index == nil && params.WorkMap == nil && params.ForbiddenTitleTerms == nil && params.ReadWhole == nil && params.Title == nil {
-				return errorResult("nothing to change: pass at least one of title, required_fields, field_values, forbidden_fields, value_synonyms, open_statuses, open_field, open_markers, stale_after, harvest_after, concept_types, templates, default_template, promote_to, procedure_headings, glossary, index, work_map, forbidden_title_terms, read_whole"), nil
+				params.Index == nil && params.WorkMap == nil && params.ForbiddenTitleTerms == nil && params.ReadWhole == nil && params.Title == nil && params.Description == nil {
+				return errorResult("nothing to change: pass at least one of title, required_fields, field_values, forbidden_fields, value_synonyms, open_statuses, open_field, open_markers, stale_after, harvest_after, concept_types, templates, default_template, promote_to, procedure_headings, glossary, index, work_map, forbidden_title_terms, read_whole, description"), nil
 			}
 			var forbidden []string
 			if params.ForbiddenFields != nil {
@@ -1546,6 +1554,7 @@ func toolMapUpdate(k *kb.KB) Tool {
 				ForbiddenTitleTerms: params.ForbiddenTitleTerms,
 				ReadWhole:           params.ReadWhole,
 				Title:               params.Title,
+				Description:         params.Description,
 				Guard: func(before, after kb.MapContract) error {
 					loosened = kb.ContractLoosening(before, after)
 					if len(loosened) > 0 && reason == "" {
@@ -1635,6 +1644,9 @@ func toolMapUpdate(k *kb.KB) Tool {
 				echo["default_template"] = contract.DefaultTemplate
 			}
 			echo["glossary"] = contract.Glossary
+			if contract.Description != "" {
+				echo["description"] = contract.Description
+			}
 			// Top-level copies of the common keys (#836); they stay in contract too.
 			for key, v := range map[string]string{"kind": contract.Kind, "ontology_mode": contract.OntologyMode} {
 				if v != "" {

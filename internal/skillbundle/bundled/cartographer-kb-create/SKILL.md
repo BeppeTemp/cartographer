@@ -1,7 +1,7 @@
 ---
 name: cartographer-kb-create
 description: Operator procedure to declare and provision a new Knowledge Base GitOps-style, so it survives pod restarts; also covers authoring the KB's artifacts (skills, subagents, hooks, MCP descriptors) and the SOPS encryption flow.
-version: "3.4"
+version: "3.5"
 ---
 # KB Create — Skill
 
@@ -159,8 +159,9 @@ and a structural mistake made now becomes long-lived knowledge debt. So **before
 - Ask the user to describe the **Maps** (thematic, mixed concept types) or **Journals**
   (chronological logs, e.g. incidents/notes) they need: `name`, `title`, `kind`
   (`map`/`journal`), `concept_types` (a non-empty list makes the map strict: a page of another
-  type is refused; leave it empty for a map open to any type).
-- Call `map_create` for each one.
+  type is refused; leave it empty for a map open to any type), and the one-line purpose of each
+  (ask for it, or propose it).
+- Call `map_create` for each one, passing that line as `description` (at most 140 characters).
 - A concept that outgrows a single file becomes an **expanded concept** via `concept_expand`
   (turns `<id>.md` into `<id>/index.md` plus satellite concepts) — there is no separate
   "dossier create" step.
