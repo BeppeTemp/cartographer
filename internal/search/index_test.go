@@ -2,6 +2,7 @@ package search
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -270,6 +271,46 @@ func TestIndex_SearchOrFloor(t *testing.T) {
 		if h.Partial {
 			t.Fatalf("partial hit with %d AND hits: %+v", OrFallbackFloor, hits)
 		}
+	}
+}
+
+// AC-search-stopwords-8
+// AC-search-stopwords-10
+// AC-search-stopwords-12
+func TestIndex_OrPassDropsStopwords(t *testing.T) {
+	t.Parallel()
+	idx := New()
+	idx.Add("rotate", "rotate the certificates of the gateway")
+	idx.Add("noise1", "the the do do the other")
+	idx.Add("noise2", "how we do the thing")
+
+	ids := func(hits []Hit) (out []string) {
+		for _, h := range hits {
+			out = append(out, fmt.Sprintf("%s:%v", h.ID, h.Partial))
+		}
+		return out
+	}
+	q := "how do we rotate the certificates"
+	if got, want := ids(idx.Search(q, "", 10)), []string{"rotate:true"}; !slices.Equal(got, want) {
+		t.Errorf("fallback = %v, want %v", got, want)
+	}
+	found, partial := idx.ReadableMatches(q, "", 10, nil)
+	if !slices.Equal(found, []string{"rotate"}) || !partial["rotate"] {
+		t.Errorf("ReadableMatches = %v %v", found, partial)
+	}
+	scores := idx.ScoreAmong(q, found, partial, func(string) bool { return true })
+	if want := idx.Search(q, "", 10)[0].Score; scores["rotate"] != want {
+		t.Errorf("ScoreAmong = %v, want %v", scores["rotate"], want)
+	}
+
+	// Only stopwords: the any-term pass runs over all of them.
+	if got := ids(idx.Search("how do the", "", 10)); len(got) != 3 || got[0] != "noise2:false" {
+		t.Errorf("all-stopword = %v", got)
+	}
+	// The AND pass keeps the stopword, and stays ahead of the OR hits.
+	got := ids(idx.Search("the certificates", "", 10))
+	if !slices.Equal(got, []string{"rotate:false"}) {
+		t.Errorf("full match = %v", got)
 	}
 }
 

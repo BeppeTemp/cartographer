@@ -295,7 +295,8 @@ var KBKeys = []settingschema.Key{
 	{Path: "personal_data", Scope: settingschema.ScopeKB, Type: "string", Values: "warn | block | off", Default: "warn",
 		Description: "What this KB does about personal data (an email address, an IBAN or an Italian fiscal code) in a page: warn (the default) lets the write pass and reports the finding in the result and in lint; block refuses a write that introduces one, naming the kind and the location, never the value; off evaluates nothing. The working copy's settings.yaml counts, not the default branch's. Another value is ignored and reported."},
 	{Path: "language", Scope: settingschema.ScopeKB, Type: "string", Values: "en | it | es | fr | de | pt", Default: "en",
-		Description: "Language this KB is written in: en (the default), it, es, fr, de or pt, in lowercase, with no region tag. The working copy's settings.yaml counts, not the default branch's. Another value is ignored and reported, and en is used."},
+		Description: "Language this KB is written in: en (the default), it, es, fr, de or pt, in lowercase, with no region tag. When a search falls back to matching any term, the function words of this language and of English are not searched. The working copy's settings.yaml counts, not the default branch's. Another value is ignored and reported, and en is used.",
+		Previous:    []string{"Language this KB is written in: en (the default), it, es, fr, de or pt, in lowercase, with no region tag. The working copy's settings.yaml counts, not the default branch's. Another value is ignored and reported, and en is used."}},
 }
 
 // kbKeyHome is the reason given for a KB-scope key met in kbs[] (D906).

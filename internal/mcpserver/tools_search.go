@@ -940,6 +940,10 @@ func keywordHitsPass(ctx requestContext, k *kb.KB, rec *searchReconciler, deps D
 		window = pass.narrowedWindow(limit)
 	}
 
+	// Read once per search: the OR pass and the re-scoring must agree, and the
+	// setting can change under a long-lived index.
+	lang := k.Language()
+
 	var kwHits []searchHit
 	mode := "keyword"
 	useMem := deps.SQLIndex == nil
@@ -947,7 +951,7 @@ func keywordHitsPass(ctx requestContext, k *kb.KB, rec *searchReconciler, deps D
 		// Prefer SQLite FTS5, fall back to the in-memory index when FTS5 fails.
 		// The view stops with the request: a client that went away takes the
 		// work with it (#2189).
-		ix := deps.SQLIndex.WithContext(ctx)
+		ix := deps.SQLIndex.WithContext(ctx).WithLanguage(lang)
 		find := ix.SearchFTSFiltered
 		// A narrowed caller's candidates are the readable matches, read in
 		// one unranked pass (no OFFSET paging): their excerpts are cut for
@@ -975,12 +979,12 @@ func keywordHitsPass(ctx requestContext, k *kb.KB, rec *searchReconciler, deps D
 	}
 	if useMem && ctx.Err() == nil {
 		if narrowed {
-			ids, partial := live.readableMatches(query, scope, window, pick)
+			ids, partial := live.readableMatches(query, scope, window, pick, lang)
 			for _, id := range ids {
 				kwHits = append(kwHits, searchHit{ID: id, Partial: partial[id]})
 			}
 		} else {
-			for _, h := range live.searchFiltered(query, scope, window, pick) {
+			for _, h := range live.searchFiltered(query, scope, window, pick, lang) {
 				kwHits = append(kwHits, searchHit{ID: h.ID, Score: h.Score, Partial: h.Partial})
 			}
 		}
@@ -993,10 +997,12 @@ func keywordHitsPass(ctx requestContext, k *kb.KB, rec *searchReconciler, deps D
 	pass.spent += len(kwHits)
 	if narrowed && len(kwHits) > 0 {
 		ids := make([]string, len(kwHits))
+		partial := map[string]bool{}
 		for i, h := range kwHits {
 			ids[i] = h.ID
+			partial[h.ID] = h.Partial
 		}
-		scores := live.scoreAmong(query, ids, visible)
+		scores := live.scoreAmong(query, ids, partial, visible, lang)
 		for i := range kwHits {
 			kwHits[i].Score = scores[kwHits[i].ID]
 		}

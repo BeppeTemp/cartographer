@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -430,6 +431,86 @@ func TestSearchFTS_OrFloor(t *testing.T) {
 			t.Fatalf("partial with 3 AND hits: %+v", hits)
 		}
 	}
+}
+
+// The same fixtures on both backends: same ids in the same classes.
+//
+// AC-search-stopwords-9
+// AC-search-stopwords-10
+// AC-search-stopwords-11
+// AC-search-stopwords-12
+func TestOrPassStopwordsParity(t *testing.T) {
+	t.Parallel()
+	ix, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer ix.Close()
+	mem := search.New()
+	for id, body := range map[string]string{
+		"rotate": "rotate the certificates of the gateway",
+		"other":  "other things gather there",
+		"noise":  "how come we do the thing per day",
+		"env":    "dev",
+	} {
+		if err := ix.Upsert(id, id, body, ""); err != nil {
+			t.Fatal(err)
+		}
+		mem.Add(id, body)
+	}
+	for _, c := range []struct {
+		query, lang string
+		want        []string
+	}{
+		{"how rotate the certificates", "", []string{"rotate:true"}},
+		{"rotate gateway nowhere", "", []string{"rotate:true"}},
+		// All stopwords: unchanged. No page holds either as a mere substring.
+		{"how should", "", []string{"noise:true"}},
+		{"the certificates", "", []string{"rotate:false"}},
+		{"come per certificates", "it", []string{"rotate:true"}},
+		{"come per certificates", "", []string{"noise:true", "rotate:true"}},
+		{"come the certificates", "de", []string{"noise:true", "rotate:true"}},
+		// "dev" is a content word, not the elided Italian one.
+		{"dev nowhere", "it", []string{"env:true"}},
+	} {
+		view := ix.WithLanguage(c.lang).WithContext(t.Context())
+		ranked, err := view.SearchFTS(c.query, "", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		readable, err := view.SearchFTSReadable(c.query, "", 10, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var inMemory []string
+		for _, h := range mem.WithLanguage(c.lang).Search(c.query, "", 10) {
+			inMemory = append(inMemory, fmt.Sprintf("%s:%v", h.ID, h.Partial))
+		}
+		slices.Sort(inMemory)
+		for name, got := range map[string][]string{"ranked": hitClasses(ranked), "readable": hitClasses(readable), "memory": inMemory} {
+			if !slices.Equal(got, c.want) {
+				t.Errorf("%s %q lang %q = %v, want %v", name, c.query, c.lang, got, c.want)
+			}
+		}
+	}
+	// Outside the table, the backends differ: "the" is a substring of "other"
+	// for the trigram tokenizer only.
+	hits, err := ix.SearchFTS("how the", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := hitClasses(hits), []string{"noise:false", "other:true", "rotate:true"}; !slices.Equal(got, want) {
+		t.Errorf("substring case = %v, want %v", got, want)
+	}
+}
+
+func hitClasses(hits []Hit) []string {
+	var out []string
+	for _, h := range hits {
+		out = append(out, fmt.Sprintf("%s:%v", h.ID, h.Partial))
+	}
+	slices.Sort(out)
+	return out
 }
 
 const sectionsDoc = "---\ntype: Runbook\ntitle: Gateway\n---\nIntro.\n\n## Install\nrun the installer and wait\n\n## Rollback\nrestore the snapshot, then restart the rollback worker\n"
