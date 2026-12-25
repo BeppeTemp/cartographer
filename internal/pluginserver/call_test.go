@@ -298,6 +298,139 @@ func TestTheGlobalCapBoundsThePlugins(t *testing.T) {
 	}
 }
 
+// cancelWhen runs a call and cancels it once started is closed, and returns its
+// error. A call that does not return within a second of the cancel fails.
+func cancelWhen(t *testing.T, started <-chan struct{}, call func(context.Context) error) error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- call(ctx) }()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("the call ended before the cancel: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call never started")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(time.Second):
+		t.Fatal("the cancelled call did not return")
+		return nil
+	}
+}
+
+func slotsAreFree(t *testing.T) {
+	t.Helper()
+	if len(pluginSlot("acme")) != 0 || len(slots.global) != 0 {
+		t.Errorf("slots still held: %d of acme, %d global", len(pluginSlot("acme")), len(slots.global))
+	}
+}
+
+// AC-plugin-page-cancel-6
+func TestACancelledCallStopsTheScriptAndClosesItsRequest(t *testing.T) {
+	started, ended := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+		close(ended)
+	}))
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	prog, err := LoadScript(scriptFiles("def go(a):\n    " + fetch("https://wiki.example.com:"+u.Port()+"/") + "\ntool(\"go\", go, \"go\")\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	specHook = func(s *starcore.CallSpec) { s.Seams = &startest.Seams{Net: loopbackSeams(srv)} }
+	t.Cleanup(func() { specHook = nil })
+	err = cancelWhen(t, started, func(ctx context.Context) error {
+		_, err := prog.RunTool(ctx, Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`),
+			Permissions:       &core.Permissions{Net: []string{"wiki.example.com"}, NetPrivate: []string{"wiki.example.com"}},
+			AllowPrivateHosts: []string{"wiki.example.com"}})
+		return err
+	})
+	callKind(t, err, starcore.Cancelled)
+	select {
+	case <-ended:
+	case <-time.After(time.Second):
+		t.Error("the outgoing request is still open")
+	}
+	slotsAreFree(t)
+}
+
+// AC-plugin-page-cancel-7: the deadline case (busy) is held by
+// TestConcurrentCallsRunOnePerPlugin and TestTheGlobalCapBoundsThePlugins.
+func TestACallCancelledWhileItWaitsForTheSlotNeverRuns(t *testing.T) {
+	prog, err := LoadScript(scriptFiles("def go(a):\n    return \"x\"\ntool(\"go\", go, \"go\")\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := 0
+	specHook = func(*starcore.CallSpec) { ran++ }
+	t.Cleanup(func() { specHook = nil })
+	cancelledCall := func() {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(30*time.Millisecond, cancel)
+		_, err := prog.RunTool(ctx, Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`), CallTimeout: time.Minute})
+		if ce := callKind(t, err, starcore.Cancelled); ce.Msg != "cancelled" {
+			t.Errorf("%q", ce.Msg)
+		}
+	}
+
+	own := pluginSlot("acme")
+	own <- struct{}{}
+	cancelledCall()
+	if len(own) != 1 || len(slots.global) != 0 {
+		t.Errorf("waiting for the plugin's slot: %d of acme, %d global", len(own), len(slots.global))
+	}
+	<-own
+
+	for range cap(slots.global) {
+		slots.global <- struct{}{}
+	}
+	cancelledCall()
+	if len(own) != 0 || len(slots.global) != cap(slots.global) {
+		t.Errorf("waiting for a global slot: %d of acme, %d global", len(own), len(slots.global))
+	}
+	for range cap(slots.global) {
+		<-slots.global
+	}
+	if ran != 0 {
+		t.Errorf("the script ran %d times", ran)
+	}
+}
+
+// blockedKB is a kb.call that ends only with the call's context.
+type blockedKB struct {
+	fakeKB
+	started chan struct{}
+}
+
+func (k *blockedKB) Call(ctx context.Context, _ string, _ map[string]any) (string, error) {
+	close(k.started)
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+// AC-plugin-page-cancel-8
+func TestACancelledKBCallReturnsAndFreesTheSlot(t *testing.T) {
+	kb := &blockedKB{fakeKB: fakeKB{ro: map[string]bool{"search": true}}, started: make(chan struct{})}
+	prog, err := LoadScript(scriptFiles("def go(a):\n    return kb.call(\"search\")\ntool(\"go\", go, \"go\")\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = cancelWhen(t, kb.started, func(ctx context.Context) error {
+		_, err := prog.RunTool(ctx, Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`), Permissions: &core.Permissions{KB: "read"}, KB: kb})
+		return err
+	})
+	callKind(t, err, starcore.Cancelled)
+	slotsAreFree(t)
+}
+
 // after and panicking wrap a CallSpec function without naming its Starlark
 // types, which only starcore may import.
 func after[V any](f func(context.Context, V) (any, error), done func()) func(context.Context, V) (any, error) {

@@ -146,6 +146,109 @@ describe("the relay (AC-plugin-page-calls-8, 9)", () => {
     expect(got[0]).toEqual({ id: 8, error: { message: "too many requests" } });
     expect(calls.fn).toHaveBeenCalledTimes(8);
   });
+
+  /** Calls that stay open until their signal aborts, as fetch does; `signals` in the order of the calls. */
+  function hanging() {
+    const signals: AbortSignal[] = [];
+    calls.fn.mockImplementation((...a: unknown[]) => {
+      const signal = a[4] as AbortSignal;
+      signals.push(signal);
+      return new Promise((_, reject) => signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+    });
+    return signals;
+  }
+  /** Lets every message and promise in the channel arrive, so that "no answer" means none. */
+  const drain = () => new Promise((r) => setTimeout(r, 30));
+  const cancelled = (id: unknown) => ({ id, error: { message: "cancelled" } });
+
+  // AC-plugin-page-cancel-1
+  it("a cancel aborts that request only and answers cancelled once", async () => {
+    const { port, got } = await ready();
+    const signals = hanging();
+    port.postMessage({ id: 1, tool: "list" });
+    port.postMessage({ id: 2, tool: "list" });
+    port.postMessage({ id: 1, cancel: true });
+    await drain();
+    expect(got).toEqual([cancelled(1)]);
+    expect(signals.map((s) => s.aborted)).toEqual([true, false]);
+  });
+
+  // AC-plugin-page-cancel-2
+  it("ignores a cancel of an unknown, answered or cancelled id", async () => {
+    const { port, got } = await ready();
+    port.postMessage({ id: 1, tool: "list" });
+    await waitFor(() => expect(got).toHaveLength(1));
+    hanging();
+    port.postMessage({ id: 2, tool: "list" });
+    port.postMessage({ id: 1, cancel: true });
+    port.postMessage({ id: 9, cancel: true });
+    port.postMessage({ id: 2, cancel: true });
+    port.postMessage({ id: 2, cancel: true });
+    await drain();
+    expect(got).toEqual([{ id: 1, result: "ok" }, cancelled(2)]);
+  });
+
+  // AC-plugin-page-cancel-2
+  it("refuses a malformed cancel and keeps the call", async () => {
+    const { port, got } = await ready();
+    const signals = hanging();
+    port.postMessage({ id: 1, tool: "list" });
+    for (const m of [{ id: 1, cancel: false }, { id: 1, cancel: true, tool: "list" }, { id: 1, cancel: 1 }, { cancel: true }]) port.postMessage(m);
+    await drain();
+    expect(got).toEqual([1, 1, 1, null].map((id) => ({ id, error: { message: "bad request" } })));
+    expect(signals[0]!.aborted).toBe(false);
+  });
+
+  // AC-plugin-page-cancel-3
+  it("a cancelled request frees its place at once", async () => {
+    const { port, got } = await ready();
+    calls.fn.mockReturnValue(new Promise(() => {})); // never settles, not even on abort
+    for (let i = 0; i < 8; i++) port.postMessage({ id: i, tool: "list" });
+    port.postMessage({ id: 0, cancel: true });
+    port.postMessage({ id: 8, tool: "list" });
+    await drain();
+    expect(got).toEqual([cancelled(0)]);
+    expect(calls.fn).toHaveBeenCalledTimes(9);
+  });
+
+  // AC-plugin-page-cancel-4
+  it("cancels both requests of a shared id, matched as sent", async () => {
+    const { port, got } = await ready();
+    const signals = hanging();
+    port.postMessage({ id: 1, tool: "list" });
+    port.postMessage({ id: "1", tool: "list" });
+    port.postMessage({ id: 1, tool: "list" });
+    port.postMessage({ id: 1, cancel: true });
+    await drain();
+    expect(got).toEqual([cancelled(1), cancelled(1)]);
+    expect(signals.map((s) => s.aborted)).toEqual([true, false, true]);
+  });
+
+  // AC-plugin-page-cancel-1: the answer and the cancel may arrive in either order.
+  it("drops a response that arrives after the cancel", async () => {
+    const { port, got } = await ready();
+    let answer: (v: unknown) => void = () => {};
+    calls.fn.mockReturnValue(new Promise((r) => (answer = r)));
+    port.postMessage({ id: 1, tool: "list" });
+    port.postMessage({ id: 1, cancel: true });
+    await waitFor(() => expect(got).toHaveLength(1));
+    answer({ result: "late" });
+    await drain();
+    expect(got).toEqual([cancelled(1)]);
+  });
+
+  // AC-plugin-page-cancel-5: the init message is pinned by the handshake tests above.
+  it("unmount aborts every request and answers nothing", async () => {
+    const { port, got, view } = await ready();
+    const signals = hanging();
+    port.postMessage({ id: 1, tool: "list" });
+    port.postMessage({ id: 2, tool: "list" });
+    await waitFor(() => expect(signals).toHaveLength(2));
+    view.unmount();
+    await drain();
+    expect(signals.map((s) => s.aborted)).toEqual([true, true]);
+    expect(got).toEqual([]);
+  });
 });
 
 describe("the theme (AC-plugin-page-calls-16)", () => {

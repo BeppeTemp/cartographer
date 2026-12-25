@@ -90,6 +90,23 @@ reaches the page. The Atlas sends the call with the plugin it framed and the KB 
 the signed-in user: the call is audited and authorized like an MCP call. A tool that is not `atlas=True`, or that writes, or
 is not the page's plugin's, or is not on the open KB, is an error.
 
+To cancel a call, the page posts its `id` over the same port:
+
+```js
+port.postMessage({ id: 1, cancel: true });
+```
+
+The Atlas aborts that call and answers `{id: 1, error: {message: "cancelled"}}`, once; the call leaves the 8 in flight at
+once. A cancel for an `id` that is unknown or already answered is ignored, without an answer. A cancel with any other key,
+or with `cancel` other than `true`, is `bad request`. Ids are matched as sent (`1` and `"1"` are two ids), and a cancel for
+an `id` shared by several requests in flight cancels them all, each answered `cancelled` once. An older Atlas does not know
+the message: a `bad request` for an `id` right after the page sent a cancel for it means that the call was not cancelled and
+will still answer once.
+
+On the server, the abort closes the request: the script stops, its outgoing `http.request` is closed and the plugin's slot
+frees. Inside a `kb.call` the script stops when that core tool returns. The audit shows the attempt and its completion, with
+outcome `application_error`.
+
 The 30-minute capability only loads the page's files. Calls use the Atlas's own session, so a page that has been open for
 longer keeps calling; one that loads a file after a restart or a new approval gets a 404 until the user opens it again.
 Streams, the client side and write calls are out of scope.

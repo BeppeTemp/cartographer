@@ -9,6 +9,7 @@ package pluginserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -100,24 +101,40 @@ func pluginSlot(plugin string) chan struct{} {
 }
 
 // acquireSlot takes the plugin's slot, then one of the global ones, always in
-// that order; release gives them back. It fails busy when ctx ends first.
+// that order; release gives them back. It fails cancelled when the caller gave
+// up, busy when the deadline ended the wait.
 func acquireSlot(ctx context.Context, plugin string) (release func(), err error) {
 	own := pluginSlot(plugin)
 	select {
 	case own <- struct{}{}:
 	case <-ctx.Done():
+		if err := cancelledWait(ctx); err != nil {
+			return nil, err
+		}
 		return nil, &starcore.CallError{Kind: starcore.LimitExceeded, Msg: "busy: another call of this plugin is running and its slot did not free in time"}
 	}
 	select {
 	case slots.global <- struct{}{}:
 	case <-ctx.Done():
 		<-own
+		if err := cancelledWait(ctx); err != nil {
+			return nil, err
+		}
 		return nil, &starcore.CallError{Kind: starcore.LimitExceeded, Msg: fmt.Sprintf("busy: %d plugin calls are running and none ended in time", maxConcurrentScripts)}
 	}
 	return func() { <-slots.global; <-own }, nil
 }
 
 type slotHeld struct{}
+
+// cancelledWait is the error of a wait for a slot that the caller gave up; nil
+// when the deadline ended it, which is the busy case.
+func cancelledWait(ctx context.Context) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return &starcore.CallError{Kind: starcore.Cancelled, Msg: "cancelled"}
+	}
+	return nil
+}
 
 // specHook is a seam of the tests of this package: it edits the call's spec
 // (the network seams). Production never sets it, and nothing outside the
