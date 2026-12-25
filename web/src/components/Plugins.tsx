@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ExtensionComponent, Extensions, ExtensionPlugin } from "../api/types";
+import { newerAtSource } from "../lib/pluginsource";
 import { Sheet } from "./Sheet";
 import { ErrorState } from "./States";
 
@@ -55,6 +56,27 @@ export function summarize(contributions: Record<string, number> | undefined): st
       if (!names) return `${n} ${point}`;
       return names[0] === names[1] ? names[0] : `${n} ${n === 1 ? names[0] : names[1]}`;
     });
+}
+
+/**
+ * "→ v0.5.0 available", a link to that release or to the repository; plain text when the source has no web page. Only a
+ * Compass checks its sources: "up to date" needs an answer, and a client that sent none is "unknown".
+ */
+function Newer({ comp }: { comp: ExtensionComponent }) {
+  const newer = newerAtSource(comp);
+  if (!newer) {
+    if (comp.component !== "compass") return null;
+    const current = comp.newer_checked && !comp.newer_version && !comp.newer_commit;
+    return <span className="plugins__newer plugins__version">{current ? "up to date" : "newer version: unknown"}</span>;
+  }
+  const text = `→ ${newer.label} available`;
+  return newer.url ? (
+    <a className="plugins__newer" href={newer.url} target="_blank" rel="noopener noreferrer">
+      {text}
+    </a>
+  ) : (
+    <span className="plugins__newer">{text}</span>
+  );
 }
 
 /** One plugin as one component holds it. */
@@ -189,6 +211,7 @@ function PluginRows({
               <button type="button" className="plugins__name" onClick={() => onOpen(p)}>
                 {name} <span className="plugins__version">{c.version || p.version}</span>
               </button>
+              <Newer comp={c} />
               <span className={`pill ${TONE[c.state] ?? ""}`}>{label(c.state)}</span>
               {showMachine && onlyMachine && <span className="plugins__machine">{onlyMachine}</span>}
               {c.digest && (
@@ -240,7 +263,9 @@ function PluginSheet({ plugin, extensions, onClose }: { plugin: ExtensionPlugin;
                     <span className={`pill ${TONE[c.state] ?? ""}`}>{label(c.state)}</span>
                   </dd>
                   <dt>Version</dt>
-                  <dd>{c.version || plugin.version}</dd>
+                  <dd>
+                    {c.version || plugin.version} <Newer comp={c} />
+                  </dd>
                   {c.installed && (
                     <>
                       <dt>Installed</dt>

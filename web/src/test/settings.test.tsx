@@ -388,7 +388,7 @@ describe("the Plugins tab", () => {
               name: "acme", version: "1.2.0", display_name: "Acme", description: "Team forks",
               components: [
                 { ...comp("meridian", "approved", full), contributions: { views: 1, apps: 1 }, permissions: ["net"] },
-                { ...comp("compass", "changed", full), machine: "laptop-a", installed: full, approved: "d".repeat(64), source: "https://example.com/acme.git", contributions: { agents: 2, skills: 3 } },
+                { ...comp("compass", "changed", full), machine: "laptop-a", installed: full, approved: "d".repeat(64), source: "https://example.com/acme.git", newer_version: "v9.9.0", contributions: { agents: 2, skills: 3 } },
               ],
             },
             { name: "solo", version: "0.1.0", display_name: "Solo", components: [{ ...comp("compass", "pending approval", full), machine: "laptop-b" }] },
@@ -408,13 +408,19 @@ describe("the Plugins tab", () => {
     expect(within(compass).getByText("laptop-b")).toBeInTheDocument();
     expect(within(compass).getByRole("listitem", { name: "Acme on Compass" })).toHaveTextContent("2 agents · 3 skills");
     expect(within(compass).getByRole("listitem", { name: "Acme on Compass" })).toHaveTextContent("installed tree differs from the approved one");
+    expect(within(compass).getByRole("link", { name: "→ v9.9.0 available" })).toHaveAttribute("target", "_blank");
+    expect(within(meridian).queryByRole("link")).toBeNull();
     expect(within(compass).queryByText(/not on /)).toBeNull();
     expect(within(screen.getByRole("region", { name: "Plugins on Surveyor" })).getByText("Not reported.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /approve/i })).toBeNull();
     await user.click(within(meridian).getByRole("button", { name: /Acme 1\.2\.0/ }));
     const sheet = screen.getByRole("dialog", { name: "Plugin Acme" });
     expect(within(sheet).getByText("https://dash.example.com/")).toBeInTheDocument();
-    expect(within(sheet).queryByRole("link")).toBeNull();
+    // The URLs a plugin declares stay text; the one link is the newer version's, rebuilt from the source.
+    const link = within(sheet).getByRole("link");
+    expect(link).toHaveTextContent("→ v9.9.0 available");
+    expect(link).toHaveAttribute("href", "https://example.com/acme");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
     expect(within(sheet).getByText("/api/v1/kbs/{kb}/x")).toBeInTheDocument();
     expect(within(sheet).getByText("d".repeat(64))).toBeInTheDocument();
     expect(within(sheet).getByText("https://example.com/acme.git")).toBeInTheDocument();
@@ -457,7 +463,21 @@ describe("the Plugins tab", () => {
     const cell = within(compass).getByRole("listitem", { name: "Acme on Compass" });
     expect(cell).toHaveTextContent("laptop-a");
     expect(cell).toHaveTextContent("active");
+    expect(cell).toHaveTextContent("newer version: unknown");
+    expect(cell).not.toHaveTextContent("up to date");
     expect(within(screen.getByRole("region", { name: "Plugins on Meridian" })).getByText("No plugin installed.")).toBeInTheDocument();
+  });
+
+  it("says up to date only when the client's check of the source answered with nothing newer", () => {
+    const view = (more: object) => {
+      const component = { component: "compass", state: "active", digest: "", ...more };
+      const extensions = { views: [], apps: [], reported: ["compass"], plugins: [{ name: "acme", version: "1.0.0", components: [component] }] } as never;
+      return <PluginsPanel extensions={extensions} error={null} onRetry={() => {}} operatorOnly={false} />;
+    };
+    const { rerender } = render(view({ newer_checked: true }));
+    expect(screen.getByText("up to date")).toBeInTheDocument();
+    rerender(view({ newer_checked: true, newer_version: "not a version" }));
+    expect(screen.getByText("newer version: unknown")).toBeInTheDocument();
   });
 
   it("says Compass reported when it did and holds no plugin", async () => {

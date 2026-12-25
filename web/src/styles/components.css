@@ -4800,6 +4800,9 @@ a.rail__panel { text-decoration: none; }
   font-weight: normal;
   color: var(--text-muted);
 }
+.plugins__newer {
+  font-size: var(--text-sm);
+}
 .plugins__desc,
 .plugins__brings {
   margin: var(--space-1) 0 0;

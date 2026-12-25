@@ -1039,6 +1039,11 @@ export interface ExtensionComponent {
   approved?: string;
   /** The source, credentials redacted. */
   source?: string;
+  /** What the source has past the installed version, as the client last saw it: a version tag, or a commit. */
+  newer_version?: string;
+  newer_commit?: string;
+  /** The client's last check of the source answered; absent (an older client too) is unknown, not up to date. */
+  newer_checked?: boolean;
   /** What the plugin adds here, a count per extension point. */
   contributions?: Record<string, number>;
   /** The kinds of permission the manifest declares (kb, net, files, env): names, never values. */

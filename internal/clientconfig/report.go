@@ -65,6 +65,14 @@ type ReportPlugin struct {
 	Installed string `json:"installed,omitempty"`
 	// Source is the source as `plugin list` prints it, credentials redacted.
 	Source string `json:"source,omitempty"`
+	// NewerVersion and NewerCommit are what the source has past the installed
+	// version, from the client's cached check: a version tag, or a commit for a
+	// plugin that follows a branch.
+	NewerVersion string `json:"newer_version,omitempty"`
+	NewerCommit  string `json:"newer_commit,omitempty"`
+	// NewerChecked: the last check of the source answered, so no newer version
+	// means up to date. Absent (an older client too) means unknown.
+	NewerChecked bool `json:"newer_checked,omitempty"`
 	// Description is the manifest's one-line description.
 	Description string `json:"description,omitempty"`
 	// Contributions counts what the plugin adds per extension point

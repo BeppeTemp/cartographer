@@ -223,7 +223,7 @@ func TestUIAPI_ExtensionsMergesCompassPlugins(t *testing.T) {
 	}
 	multi.EnableWeb(nil)
 	multi.clientReports.put("local-admin", clientReport{Machine: "laptop-a", Plugins: []clientconfig.ReportPlugin{
-		{Name: "acme", Version: "1.0.0", State: "active", Approved: "aaaaaaaaaaaa", Installed: "aaaaaaaaaaaa", Description: "Team forks",
+		{Name: "acme", Version: "1.0.0", State: "active", Approved: "aaaaaaaaaaaa", Installed: "aaaaaaaaaaaa", Description: "Team forks", NewerVersion: "v1.1.0", NewerChecked: true,
 			Contributions: map[string]int{"skills": 3, "agents": 2}, Permissions: []string{"net"}},
 		{Name: "solo", Version: "0.2.0", DisplayName: "Solo", State: "pending approval", Installed: "bbbbbbbbbbbb"},
 	}})
@@ -240,6 +240,9 @@ func TestUIAPI_ExtensionsMergesCompassPlugins(t *testing.T) {
 	acme := rows["acme"]
 	if len(acme) != 2 || acme[0]["component"] != "meridian" || acme[1]["component"] != "compass" || acme[1]["machine"] != "laptop-a" || acme[1]["state"] != "active" || acme[1]["digest"] != "aaaaaaaaaaaa" {
 		t.Errorf("acme components = %v", acme)
+	}
+	if acme[1]["newer_version"] != "v1.1.0" || acme[1]["newer_checked"] != true || acme[0]["newer_version"] != nil || acme[0]["newer_checked"] != nil {
+		t.Errorf("newer version = %v", acme)
 	}
 	if acme[1]["version"] != "1.0.0" || acme[1]["installed"] != "aaaaaaaaaaaa" || acme[1]["permissions"].([]interface{})[0] != "net" ||
 		acme[1]["contributions"].(map[string]interface{})["skills"] != float64(3) {

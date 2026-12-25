@@ -110,6 +110,12 @@ type uiExtComponent struct {
 	Approved  string `json:"approved,omitempty"`
 	// Source is the redacted source (Compass reports it; Meridian's pin has none).
 	Source string `json:"source,omitempty"`
+	// NewerVersion and NewerCommit are what Compass found at the source past
+	// the installed version; Meridian asks no git host for them.
+	NewerVersion string `json:"newer_version,omitempty"`
+	NewerCommit  string `json:"newer_commit,omitempty"`
+	// NewerChecked false is "unknown", never "up to date".
+	NewerChecked bool `json:"newer_checked,omitempty"`
 	// Contributions counts what the plugin adds here per extension point;
 	// Permissions names the permission kinds its manifest declares (never values).
 	Contributions map[string]int `json:"contributions,omitempty"`
@@ -261,7 +267,8 @@ func mergeCompassPlugins(base []uiExtPlugin, reports []clientReport) ([]uiExtPlu
 				digest = cp.Approved
 			}
 			comp := uiExtComponent{Component: "compass", Machine: rep.Machine, State: cp.State, Digest: digest, Version: cp.Version,
-				Installed: cp.Installed, Approved: cp.Approved, Source: cp.Source, Contributions: cp.Contributions, Permissions: cp.Permissions}
+				Installed: cp.Installed, Approved: cp.Approved, Source: cp.Source,
+				NewerVersion: cp.NewerVersion, NewerCommit: cp.NewerCommit, NewerChecked: cp.NewerChecked, Contributions: cp.Contributions, Permissions: cp.Permissions}
 			idx := -1
 			for i := range out {
 				if out[i].Name == cp.Name {

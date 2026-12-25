@@ -152,6 +152,10 @@ func TestPluginNoticeStatusListAndDoctor(t *testing.T) {
 		t.Errorf("%d plugin-newer findings, want 1", found)
 	}
 
+	if rep := reportPlugins(cfg); len(rep) != 4 || rep[3].Name != "team-forks" || rep[3].NewerVersion != "v1.3.0" || !rep[3].NewerChecked || rep[1].NewerVersion != "" || rep[1].NewerChecked {
+		t.Errorf("the settings report: %+v", rep)
+	}
+
 	// An answer is dropped with the ref, the source, or the commit, it was asked
 	// for (AC-plugin-newer-finish-3).
 	for _, move := range []func(*clientconfig.PluginEntry){
