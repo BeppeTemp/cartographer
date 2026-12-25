@@ -182,8 +182,26 @@ func TestResolveScopedTokenSaysWhyItNeedsTheWholeKB(t *testing.T) {
 	d := newDeps(stdioDesc)
 	d.down = errors.New("forbidden: needs_whole_kb: this tool has no partial meaning")
 	_, err := Resolve(context.Background(), d, "kb-a/svc")
-	if err == nil || !strings.Contains(err.Error(), "needs an unscoped rw rule on the whole KB") || !strings.Contains(err.Error(), "secrets: none") {
+	if err == nil || !strings.Contains(err.Error(), "needs an unscoped rw rule on the whole KB that allows secrets (on a kind: client token it says secrets: allow)") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A secrets_restricted refusal already says what to change: nothing is added to
+// it, while any other refusal of secret_resolve names the rule it needs.
+func TestResolveRefusalEnding(t *testing.T) {
+	const ending = "(secret_resolve needs an rw rule, which on a kind: client token also says secrets: allow)"
+	for msg, want := range map[string]bool{
+		"forbidden: secrets_restricted: add secrets: allow to the role rule": false,
+		"forbidden: write access required":                                   true,
+	} {
+		d := newDeps(stdioDesc)
+		d.approved = hashOf("svc", d.desc)
+		d.callErr = msg
+		_, err := Resolve(context.Background(), d, "kb-a/svc")
+		if err == nil || !strings.Contains(err.Error(), msg) || strings.Contains(err.Error(), "secret_resolve needs") != want || strings.Contains(err.Error(), ending) != want {
+			t.Errorf("%q: err = %v, want the ending: %v", msg, err, want)
+		}
 	}
 }
 

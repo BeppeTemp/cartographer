@@ -596,6 +596,53 @@ func TestSurveyorKindForcesReadOnlyArtifacts(t *testing.T) {
 	}
 }
 
+// AC-secrets-default-deny-3, AC-secrets-default-deny-4: the default of a token kind, per rule shape.
+// Only an unbound client token is changed by the omitted key.
+func TestSecretsDefaultByKind(t *testing.T) {
+	rw := Permission{KB: "kb-a", Write: true}
+	with := func(f func(*Permission)) Permission { p := rw; f(&p); return p }
+	allow := with(func(p *Permission) { p.SecretsAllowed = true })
+	legacy := []KBScope{{KB: "kb-a", Write: true}}
+	// authority and visibility of the client token; other is the human one.
+	type want struct{ authority, visible bool }
+	shapes := []struct {
+		name          string
+		perms         []Permission
+		scopes        []KBScope
+		client, human want
+	}{
+		{"omitted", []Permission{rw}, nil, want{}, want{true, true}},
+		{"allow", []Permission{allow}, nil, want{true, true}, want{true, true}},
+		{"none", []Permission{with(func(p *Permission) { p.NoSecrets = true })}, nil, want{}, want{}},
+		{"maps", []Permission{with(func(p *Permission) { p.Maps = []string{"x"}; p.SecretsAllowed = true })}, nil, want{}, want{}},
+		{"read", []Permission{{KB: "kb-a"}}, nil, want{}, want{false, true}},
+		{"read allow", []Permission{{KB: "kb-a", SecretsAllowed: true}}, nil, want{false, true}, want{false, true}},
+		{"drafts", []Permission{with(func(p *Permission) { p.DraftsOnly = true })}, nil, want{}, want{false, true}},
+		{"drafts allow", []Permission{with(func(p *Permission) { p.DraftsOnly = true; p.SecretsAllowed = true })}, nil, want{false, true}, want{false, true}},
+		{"legacy scope", nil, legacy, want{}, want{true, true}},
+		{"role allow and legacy scope", []Permission{allow}, legacy, want{true, true}, want{true, true}},
+	}
+	for _, s := range shapes {
+		for _, c := range []struct {
+			kind   Kind
+			plugin string
+			want   want
+		}{
+			{KindClient, "", s.client},
+			{KindClient, "acme", want{}},
+			{KindSurveyor, "", want{}},
+			{KindHuman, "", s.human},
+			{"", "", s.human},
+		} {
+			store := NewScopedTokenStore([]ScopedToken{{Token: "t", Kind: c.kind, Plugin: c.plugin, Policy: Policy{Permissions: s.perms}, Scopes: s.scopes}})
+			p, _ := store.PrincipalOf("t")
+			if got := (want{p.Policy.AllowsSecrets("kb-a"), p.Policy.SecretsVisible("kb-a")}); got != c.want {
+				t.Errorf("%s, kind %q plugin %q: %+v, want %+v", s.name, c.kind, c.plugin, got, c.want)
+			}
+		}
+	}
+}
+
 // Replace swaps the tokens of a running store: the new one authorises, the
 // removed one is refused, and an empty set is refused when authentication is
 // required (the store keeps what it had).

@@ -1677,7 +1677,7 @@ auth:
         - kb: kb-a
           access: rw
           artifacts: r          # rw (default) | r: everything above except changing skills, agents, hooks
-          secrets: none         # omit (default) | none | allow: none = everything above except authority over secrets
+          secrets: none         # omit | none | allow: none = everything above except authority over secrets; omit means none for a kind: client token
           writes: drafts        # omit (default) | drafts: everything above except writing a page whose status is not draft
   tokens:
     - token: ${CARTOGRAPHER_TOKEN}
@@ -1702,15 +1702,15 @@ perimeter, `rw` on the perimeter's KBs, `artifacts: r`, no other KB. Declare the
 `concept_batch`, `concept_merge` or `concept_expand` whose arguments name `secret_refs` or `secrets_source` (a
 conservative scan: a false positive denies). They answer `secrets_restricted` at call time: the tools stay in `tools/list`
 (a client builds its tool list from it, D1191), only the call is refused. An unselected rule (no maps, journals or types) of the token without the key
-restores them; on an `access: r` rule it holds no authority but still decides what the Atlas shows: without the key, or with
-`secrets: allow`, the KB's secret files (names, pointers and ciphertext) stay visible, with `secrets: none` they are hidden.
+restores them for a `human` token; on an `access: r` rule it holds no authority but still decides what the Atlas shows: with
+`secrets: allow`, or without the key for a `human` token, the KB's secret files (names, pointers and ciphertext) stay visible, with `secrets: none` they are hidden.
 A `surveyor` token always has it.
 
-`secrets: allow` is the third value: it says in the file what an omitted key already means, so the rule compiles to exactly
-the permission it has without the key, on a write rule, a read rule and a `writes: drafts` rule (there it grants visibility only,
-since a drafts-only rule holds no secret authority). A `surveyor` token or a token bound to a plugin ignores it (both are
-forced to `none`). It is accepted in a role a plugin supplies. Nothing changes for any token today; write it on the roles of a
-`kind: client` token that has to keep its secret authority or its secret files in the Atlas. Rollback rule: a server before 0.33 refuses at start a file that carries any of these 0.33 keys: `secrets: allow`, `writes: drafts`, a token's `token_file`, `auth.rate_limit` and a plugin's `atlas_page`. Write them only once every replica of the deployment runs 0.33 (a ConfigMap shared during a rolling upgrade stops the old replicas at their next restart), and remove them before a rollback to 0.32. A plugin role that carries `secrets: allow` needs a server of 0.33 or later.
+`secrets: allow` is the third value, and it is how a `kind: client` token keeps secrets. The omitted key means authority
+(and visibility of the secret files) for a `human` token and `none` for a `client` one, read rules included
+(`transport-auth.md` §Token kinds and expiry); on a `writes: drafts` rule `allow` grants visibility only, since a drafts-only
+rule holds no secret authority. A `surveyor` token or a token bound to a plugin ignores it (both are forced to `none`). It is
+accepted in a role a plugin supplies. Rollback rule: a server before 0.33 refuses at start a file that carries any of these 0.33 keys: `secrets: allow`, `writes: drafts`, a token's `token_file`, `auth.rate_limit` and a plugin's `atlas_page`. Write them only once every replica of the deployment runs 0.33 (a ConfigMap shared during a rolling upgrade stops the old replicas at their next restart), and remove them before a rollback to 0.32. A plugin role that carries `secrets: allow` needs a server of 0.33 or later.
 
 `writes: drafts` is the same shape for page status: the rule grants what its `access` grants except writing a page that is
 not a draft, and never changing a status. It is a narrower allow, unioned with the token's other rules: a second rule without
@@ -1722,17 +1722,20 @@ no artifact, secret or whole-KB write.
 
 The match is exact: `bozza` or `Draft` are not `draft`. A page the server marks `degraded` because it is in conflict is no longer a draft, so the rule stops covering it until the conflict is settled. The tools it admits are `concept_new`, `concept_write`, `concept_patch`, `concept_batch`, `concept_delete` (never with `force`) and `concept_move` (only for drafts; link rewriting is allowed when no concept links to the moved drafts, the index lines being rewritten by the server, else `drafts_only` naming the linkers, D100005); `concept_merge` and every other write tool are closed to a token whose only write rule on the KB is drafts-only. A patch that names a `status` key is refused, and a refusal answers `drafts_only`.
 
-A write rule scoped to maps, journals or types holds no authority over the KB's secrets either (an unselected rule without
-the key is what grants it): a token whose write rules on a KB are all scoped, or carry `secrets: none`, cannot write
-`secret_refs` or `secrets_source`, whether a call names them or `concept_move`, `concept_archive` or `supersede` carries a
-concept that holds them, and answers `secrets_restricted`.
+A write rule scoped to maps, journals or types holds no authority over the KB's secrets either. What grants it is an
+unselected `rw` rule that is not `writes: drafts`: without the `secrets` key for a `human` token, with `secrets: allow` for
+a `kind: client` one. A token with no such rule on a KB (all its write rules are scoped or drafts-only, or carry
+`secrets: none`, or, on a `client` token, do not say `secrets: allow`) cannot write `secret_refs` or `secrets_source`,
+whether a call names them or `concept_move`, `concept_archive` or `supersede` carries a concept that holds them, and
+answers `secrets_restricted`.
 
 Rollout notes:
 
-- **Nothing changes until you opt in.** Tokens without `roles` behave exactly as
-  before: unscoped tokens stay admin, `scopes` keep granting whole-KB access. A role whose write rules on a KB are all
-  scoped (maps, journals, types) no longer writes `secret_refs` or `secrets_source` there; add an unselected `rw` rule
-  without `secrets: none` for a token that has to.
+- **`roles` are opt-in.** For a `human` token without `roles` nothing changes: an unscoped token stays admin, `scopes`
+  keep granting whole-KB access, secrets included. A `kind: client` token's `scopes` grant no authority over secrets
+  (§Upgrades, schema migration, and repo growth). A role whose write rules on a KB are all scoped (maps, journals, types)
+  does not write `secret_refs` or `secrets_source` there; for a token that has to, add an unselected `rw` rule without
+  `secrets: none`, which on a `client` token must say `secrets: allow`.
 - **Migrate one token at a time.** `roles` and `scopes` on the same token are
   unioned, so a token can gain a narrow role while keeping an existing scope.
 - **Validation is fatal at startup.** A duplicate role or principal ID, two tokens with the same secret value, an
@@ -1966,6 +1969,7 @@ What is promised across releases, the notice before a removal and the supported 
 - **0.33: for a caller who cannot read the whole KB the ancestor chain is read from memory**: a `settings.yaml` changed outside the server (a `git pull` or an edit in the clone) shows to such a caller only at the next refresh.
 - **0.33: `import_session` carries a session of at most 125 operations and 1 MiB**, and a `concept_batch` refused for its size now points to `import_session`: split a larger import into sessions.
 - **0.33: Helm chart**: a `token_file` entry is accepted without `extraEnvFrom`, and an entry that carries both `token` and `token_file` is refused at render.
+- **0.34: breaking: a `kind: client` token holds no secrets unless a rule says `secrets: allow`** ([D100033](decisions/D100033-client-secrets-default-none.md)). An omitted key now means `none` on its rules, read-only ones included, and legacy `scopes:` hold none: a refused call answers `secrets_restricted` and the KB's secret files are hidden in the Atlas. `human` tokens are untouched, except that the people behind a `kind: client` token with `proxy: true` lose secrets with it until the proxy token's rule says `secrets: allow`. In order: (1) on 0.33 the start log and `cartographer doctor` (`client-token-secrets`) name the tokens (`doctor` only on a machine that also has a client configuration, as without one it stops at `client-config`; elsewhere read the start log); (2) for each one that needs secrets (a service token that runs `cartographer mcp exec`, a hook or integration that calls `secret_resolve`, a dashboard that shows the secret files) write `secrets: allow` on its role rule, giving a role first to a token that has only `scopes:`, while one that does not need them writes `secrets: none`, or nothing; (3) write `allow` only once every replica runs 0.33, and remove it before a rollback to 0.32; (4) then upgrade to 0.34: during a rolling upgrade a 0.33 replica still allows what a 0.34 replica refuses for a token that did not write the key, so write the key first and upgrade after; (5) a rollback from 0.34 to 0.33 needs nothing, as 0.33 accepts the key and keeps the old default.
 - **0.30.1: an MCP approval binds the targets of the secret references it cites** ([D2491](decisions/D2491-secret-ref-binding.md)). The binding applies only on a client at 0.30.1 or later: an older client launches whatever the descriptor resolves to, so update every machine that runs a launcher. An approval made before this release has no binding, so a descriptor that cites `${secret:}` is refused (`approved before secret references were bound`) until it is renewed with `cartographer approve mcp <name> --kb <kb>`; descriptors with no secret reference are unaffected. Update the server before the clients: a new client refuses an old server with "update the server". A `rw` token scoped to maps, journals or types can no longer write `secret_refs` or `secrets_source`, nor any argument that names those fields (`secrets_restricted`). Re-approving needs a reachable server and a token allowed `secret_resolve`.
 - **0.30.1: `review_after` is read only as `YYYY-MM-DD` or RFC 3339** (the latter counts as its UTC day). A timestamp without a time zone is no longer a date: it no longer pauses `stale_open`, and a page that pairs it with `waiting_on` gets `wait_undated`.
 - **0.30.1: a Contradiction without `resolution_status` counts as open** everywhere it is counted; `commit_gate` and `gate_check` warn on such a Contradiction instead of blocking.

@@ -311,9 +311,9 @@ but a role rule can withhold the authority: `secrets: none` on a `rw` rule
 `resolve_secrets` and any concept write whose arguments name `secret_refs` or
 `secrets_source`, with `secrets_restricted`, and hides the KB's secret files in
 the Atlas. Reading the names of a concept's `secret_refs` through `concept_read`
-stays allowed (names and pointers, never a value). Without the key, a token with
-a whole-KB `rw` rule is authority over every secret the KB's age key can decrypt, as before; `secrets: allow` says the same
-explicitly, and a `kind: client` token should write it from 0.33 on, since 0.34 makes `none` its default
+stays allowed (names and pointers, never a value). Without the key, a `human` token with
+a whole-KB `rw` rule is authority over every secret the KB's age key can decrypt, while for a `kind: client` token the
+omitted key means `none`: it holds that authority only on a rule that says `secrets: allow`
 (`transport-auth.md` §Token kinds and expiry). A token that
 writes the KB only through rules scoped to maps, journals or types holds no authority over its secrets either: it
 cannot write `secret_refs` or `secrets_source` (`secrets_restricted`), since where a name points decides which stored

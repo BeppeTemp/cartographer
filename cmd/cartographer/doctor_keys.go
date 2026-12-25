@@ -76,8 +76,8 @@ func checkServerConfigReadable() []doctorFinding {
 }
 
 // checkClientTokenSecrets warns of the kind: client tokens of the installed
-// service's config file whose rules leave secret authority or secret-file
-// visibility implicit: 0.34 makes secrets: none their default
+// service's config file that the secrets: none default of their kind took
+// secret authority or secret-file visibility from
 // (config.ImplicitSecretClients). The file is read leniently
 // (config.AuthTokensFromYAML: no ${NAME} expansion, no validation), so a
 // machine without the token variables still sees the finding, and a role a
@@ -107,7 +107,7 @@ func checkClientTokenSecrets() []doctorFinding {
 	}
 	return []doctorFinding{{
 		Check: "client-token-secrets", Severity: doctorWarning, Path: path,
-		Message: fmt.Sprintf("client token(s) %s leave secret authority or secret-file visibility implicit: 0.34 makes secrets: none the default for kind: client, so they would lose both", strings.Join(quoted, ", ")),
-		Fix:     "add secrets: allow to the role rules that need them to keep today's behaviour (write it only once every replica runs 0.33, and remove it before a rollback to 0.32); write an id on a token that has none",
+		Message: fmt.Sprintf("client token(s) %s lack secret authority or secret-file visibility on at least one KB, by the default of a kind: client token since 0.34", strings.Join(quoted, ", ")),
+		Fix:     "write secrets: allow on the role rules that need them, or secrets: none to close this finding (set an id on a token that has none; a token with scopes: needs them replaced by a role first)",
 	}}
 }

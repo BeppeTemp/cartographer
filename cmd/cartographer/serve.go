@@ -1439,6 +1439,7 @@ func rolePermissions(byName map[string]config.RoleSpec, names []string) []auth.P
 
 				ReadOnlyArtifacts: rule.Artifacts == "r",
 				NoSecrets:         rule.Secrets == "none",
+				SecretsAllowed:    rule.Secrets == "allow",
 				DraftsOnly:        rule.Writes == "drafts",
 			})
 		}

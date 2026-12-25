@@ -25,7 +25,7 @@ auth:
       scopes: [kb:kb-a:r]
 ```
 
-A service token that runs `cartographer mcp exec` reveals secrets, so from 0.34 it needs `secrets: allow` on its `rw` rule (an omitted key is deprecated for a `kind: client` token, `transport-auth.md` §Token kinds and expiry); a token that does not should say `secrets: none`, which also hides the KB's secret files from it in the Atlas.
+A service token that runs `cartographer mcp exec` reveals secrets, so it needs `secrets: allow` on its `rw` rule: for a `kind: client` token an omitted `secrets` key means `none` (`transport-auth.md` §Token kinds and expiry), which also hides the KB's secret files from it in the Atlas.
 
 See [transport-auth.md](transport-auth.md) §Per-KB scopes and §Identity and audit boundaries, [deployment.md](deployment.md) §Configuration: flags, env, YAML, and [config.example.yaml](https://github.com/BeppeTemp/cartographer/blob/main/config.example.yaml).
 
