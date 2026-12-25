@@ -153,6 +153,16 @@ func TestStatusAndDoctorReportASkippedKB(t *testing.T) {
 	if len(got) != 1 || got[0].Severity != doctorWarning || !strings.Contains(got[0].Message, "kb-moved") {
 		t.Errorf("doctor findings = %+v", got)
 	}
+	for reason, want := range map[string]string{
+		"path missing: moved? update kbs[].path": "kbs[] entry",
+		kb.SettingsFile + ": git_profile":        "fix the KB's " + kb.SettingsFile,
+		reservedNameReason:                       "rename the KB",
+	} {
+		f := serverFacts{health: &client.Health{SkippedKBs: []client.SkippedKB{{Name: "kb-a", Reason: reason}}}}
+		if got := checkSkippedKBs(t.TempDir(), f, nil); len(got) != 1 || !strings.Contains(got[0].Fix, want) {
+			t.Errorf("reason %q: findings = %+v, want a fix with %q", reason, got, want)
+		}
+	}
 	if got := checkSkippedKBs(t.TempDir(), facts, os.ErrNotExist); len(got) != 0 {
 		t.Errorf("unreachable server: findings = %+v, want none", got)
 	}

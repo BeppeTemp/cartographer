@@ -14,8 +14,9 @@
 #   2. Tools are not prefixed: /health advertises no tool_prefix, the per-KB
 #      endpoint answers on the bare tool name and the routed one lists it.
 #   3. The routed mount is served although mount_mode says per-kb.
-#   4. A KB named like the routed endpoint ("routed") is skipped with a warning
-#      to rename it; the other KBs are unaffected.
+#   4. A KB named like the routed endpoint ("routed") is skipped with an error
+#      to rename it: it is not served, /health lists it in skipped_kbs with that
+#      reason, and the other KBs are unaffected.
 #
 # Expected environment variables: E2E_TMP_DIR, E2E_HTTP_PORT, REPO_ROOT.
 
@@ -90,7 +91,11 @@ echo "--- Phase 4: a KB named like the routed endpoint is skipped ---"
 assert_file_contains "$SERVER_LOG" 'KB "routed"'
 assert_file_contains "$SERVER_LOG" "rename the KB"
 assert_file_contains "$HEALTH" '"name":"plainkb"'
-assert_file_not_contains "$HEALTH" '"name":"routed"'
+assert_file_contains "$HEALTH" '"skipped_kbs":[{"name":"routed","reason":"its name is the path of the routed endpoint: rename the KB"}]'
+# Without the skipped list, what is left of /health names the served KBs only.
+SERVED="${DIR}/served.json"
+sed 's/"skipped_kbs":\[[^]]*\]//' "$HEALTH" > "$SERVED"
+assert_file_not_contains "$SERVED" '"name":"routed"'
 
 echo ""
 if [[ "${E2E_FAILURES}" -eq 0 ]]; then

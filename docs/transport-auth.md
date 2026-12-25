@@ -164,8 +164,9 @@ cannot drift from the per-KB path.
 **Tools are never prefixed.** One entry cannot collide with itself, so
 `kbs[].tool_prefix` and `mcp.tool_prefix_mode` (D102/D153) were removed by D325 the same
 way (a leftover key in YAML is silently ignored, so an upgrade never fails to start). A KB named `routed` collides with the
-endpoint's own path and is **skipped** with a warning to rename it. A `?kb=` on
-the routed URL is refused with 400.
+endpoint's own path and is **skipped**: the log has an `ERROR` line and `/health`
+lists it in `skipped_kbs` with the reason, to rename it. A `?kb=` on the routed
+URL is refused with 400.
 
 **With `auth: false` the binding is advisory**: a client can edit its own URL. It
 is exactly as true of the old per-KB entries (a client can add any `/mcp/<name>`
