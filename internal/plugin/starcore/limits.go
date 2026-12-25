@@ -64,9 +64,11 @@ const (
 // Network caps of one call (http.request).
 const (
 	MaxHTTPResponseBytes = 8 << 20
-	MaxHTTPRequestBytes  = 4 << 20
-	MaxHTTPRequests      = 50
-	MaxHTTPRedirects     = 10
+	// MaxHTTPLineBytes caps one line handed to on_line.
+	MaxHTTPLineBytes    = 256 << 10
+	MaxHTTPRequestBytes = 4 << 20
+	MaxHTTPRequests     = 50
+	MaxHTTPRedirects    = 10
 	// HTTPTimeout is the default for one request; the call's own deadline can
 	// only shorten it.
 	HTTPTimeout = 30 * time.Second
