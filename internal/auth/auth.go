@@ -45,7 +45,11 @@ const (
 // rule of the same token without it restores them, as the union of any two
 // rules does. NoSecrets is the same shape for secrets: the rule grants what it
 // grants except authority over the KB's secrets (the secret tools, service
-// resolution, and concept fields that point at a secret). DraftsOnly is the
+// resolution, and concept fields that point at a secret). SecretsAllowed says
+// the rule wrote `secrets: allow`: for a kind: client token the omitted key
+// means NoSecrets, and buildSnapshot, which knows the kind, forces it on every
+// permission without this flag (NoSecrets alone cannot tell "omitted" from
+// "allow"). No reader of the policy looks at it. DraftsOnly is the
 // same shape for page status: the rule writes only pages whose status is
 // exactly "draft" and never changes a status. It grants nothing to Allows,
 // AllowsCollection, AllowsWholeKB, AllowsArtifactWrite and AllowsSecrets for a
@@ -60,6 +64,7 @@ type Permission struct {
 	Types             []string
 	ReadOnlyArtifacts bool
 	NoSecrets         bool
+	SecretsAllowed    bool
 	DraftsOnly        bool
 }
 
@@ -506,6 +511,16 @@ func buildSnapshot(tokens []ScopedToken) *tokenSnapshot {
 				// the role rules carry their own flag, set by the compiler.
 				for i := range policy.Permissions {
 					policy.Permissions[i].NoSecrets = true
+				}
+			}
+			if kind == KindClient && st.Plugin == "" {
+				// A client token holds secrets only where a rule says so; a
+				// legacy scope cannot. Forced after the union, like the two
+				// above; a plugin-bound token is forced already.
+				for i := range policy.Permissions {
+					if !policy.Permissions[i].SecretsAllowed {
+						policy.Permissions[i].NoSecrets = true
+					}
 				}
 			}
 			snap.hashes[h] = tokenEntry{

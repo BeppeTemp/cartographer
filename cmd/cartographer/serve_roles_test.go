@@ -1,7 +1,6 @@
 package main
 
 import (
-	"reflect"
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
@@ -61,27 +60,27 @@ func TestRolePermissionsCompileWritesDrafts(t *testing.T) {
 	}
 }
 
-// AC-auth-hardening-1: secrets: allow compiles to exactly the permission of
-// the same rule without the key, on a write rule, a read rule and a drafts rule;
-// only "none" reaches NoSecrets.
-func TestRolePermissionsCompileSecretsAllowLikeTheOmittedKey(t *testing.T) {
+// AC-auth-hardening-1: secrets: allow and the omitted key differ only in
+// SecretsAllowed, on a write rule, a read rule and a drafts rule; only "none"
+// reaches NoSecrets here (the default of a client token is applied by the token
+// store, which knows the kind).
+func TestRolePermissionsCompileSecrets(t *testing.T) {
 	for name, rule := range map[string]config.RuleSpec{
 		"rw":     {KB: "docs", Access: "rw"},
 		"r":      {KB: "docs", Access: "r"},
 		"drafts": {KB: "docs", Access: "rw", Writes: "drafts"},
 	} {
-		withAllow := rule
-		withAllow.Secrets = "allow"
-		compile := func(r config.RuleSpec) []auth.Permission {
-			return rolePermissions(map[string]config.RoleSpec{"x": {Name: "x", Rules: []config.RuleSpec{r}}}, []string{"x"})
+		compile := func(secrets string) auth.Permission {
+			r := rule
+			r.Secrets = secrets
+			return rolePermissions(map[string]config.RoleSpec{"x": {Name: "x", Rules: []config.RuleSpec{r}}}, []string{"x"})[0]
 		}
-		if got, want := compile(withAllow), compile(rule); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: allow compiles to %+v, the omitted key to %+v", name, got, want)
+		omitted, allow, none := compile(""), compile("allow"), compile("none")
+		if omitted.NoSecrets || omitted.SecretsAllowed || allow.NoSecrets || !allow.SecretsAllowed {
+			t.Errorf("%s: omitted %+v, allow %+v", name, omitted, allow)
 		}
-		none := rule
-		none.Secrets = "none"
-		if p := compile(none); len(p) != 1 || !p[0].NoSecrets {
-			t.Errorf("%s: none did not reach NoSecrets: %+v", name, p)
+		if !none.NoSecrets || none.SecretsAllowed {
+			t.Errorf("%s: none = %+v", name, none)
 		}
 	}
 }

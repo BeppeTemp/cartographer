@@ -388,7 +388,7 @@ func (r *resolver) call(ctx context.Context, tool string, args map[string]any) (
 		}
 		hint := ""
 		if strings.Contains(msg, "needs_whole_kb") {
-			hint = "; resolving the descriptor's ${secret:} references needs an unscoped rw rule on the whole KB, without secrets: none, and this token's rules are narrowed to part of the KB (Maps, journals or types)"
+			hint = "; resolving the descriptor's ${secret:} references needs an unscoped rw rule on the whole KB that allows secrets (on a kind: client token it says secrets: allow), and this token's rules are narrowed to part of the KB (Maps, journals or types)"
 		}
 		return "", fmt.Errorf("%s: %s%s (secrets are never cached, the MCP server was not started)", tool, client.Escape(msg), hint)
 	}
@@ -493,7 +493,11 @@ type secretAnswer struct {
 func (r *resolver) resolveRef(ctx context.Context, ref contract.SecretRef, reveal bool) (secretAnswer, error) {
 	out, err := r.call(ctx, "secret_resolve", map[string]any{"concept_id": ref.Concept, "names": []string{ref.Name}, "reveal": reveal, "targets": true})
 	if err != nil {
-		return secretAnswer{}, fmt.Errorf("%w (secret_resolve needs an rw token that allows secrets)", err)
+		// The server's secrets_restricted text already says what to change.
+		if strings.Contains(err.Error(), "secrets_restricted") {
+			return secretAnswer{}, err
+		}
+		return secretAnswer{}, fmt.Errorf("%w (secret_resolve needs an rw rule, which on a kind: client token also says secrets: allow)", err)
 	}
 	var m map[string]secretAnswer
 	if json.Unmarshal([]byte(out), &m) != nil {

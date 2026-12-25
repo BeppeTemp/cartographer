@@ -1,6 +1,7 @@
 ---
 topic: transport-auth
 amends: D1894, D261
+amended_by: D100033
 ---
 
 # D2785 — A client token says whether it holds secrets
