@@ -115,7 +115,7 @@ func searchLineage(ctx requestContext, k *kb.KB, plan lineagePlan, q searchQuery
 			st = searchStateFor(k)
 		} else if m := k.Mounts(); m != nil {
 			if t, ok := m.Lookup(n); ok {
-				st = searchStateFor(t)
+				st = searchStateSeenBy(ctx, t)
 			}
 		}
 		if st == nil {

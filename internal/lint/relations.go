@@ -12,18 +12,18 @@ import (
 // decided by Finding.OtherKBs, never here. The intrinsic malformed items already
 // ride contract_malformed (settings.yaml). An error is the caller's to log: a
 // lint response never claims the relations are fine because they could not be
-// read.
+// read. mounts is k.Mounts(), or the part of it a request sees.
 //
 // Not part of Run: the findings depend on the server's mounts and on other
 // KBs, so they stay out of the cached run, of the write gate and of the history.
-func RelationFindings(k *kb.KB) ([]Finding, error) {
-	v, err := kb.ResolveRelations(kb.RelationEnv{Mounts: k.Mounts()}, k)
+func RelationFindings(k *kb.KB, mounts kb.Mounts) ([]Finding, error) {
+	v, err := kb.ResolveRelations(kb.RelationEnv{Mounts: mounts}, k)
 	if err != nil {
 		return nil, err
 	}
 	current := func(name string) string {
-		if m := k.Mounts(); m != nil {
-			return m.Canonical(name)
+		if mounts != nil {
+			return mounts.Canonical(name)
 		}
 		return name
 	}

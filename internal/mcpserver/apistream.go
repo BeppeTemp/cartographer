@@ -140,7 +140,9 @@ func (h *streamHub) wait() { h.wg.Wait() }
 type kbWatcher struct {
 	ctx    context.Context
 	cancel context.CancelFunc
-	subs   map[chan struct{}]struct{}
+	// k is the KB it polls: the same name may be mounted again as another one.
+	k    *kb.KB
+	subs map[chan struct{}]struct{}
 	// ready closes once the watcher holds the head it compares against.
 	ready chan struct{}
 }
@@ -160,10 +162,10 @@ func (h *streamHub) subscribe(ctx context.Context, name string, k *kb.KB) (wake 
 	ch := make(chan struct{}, 1)
 	h.mu.Lock()
 	w := h.watchers[name]
-	creator := w == nil
+	creator := w == nil || w.k != k
 	if creator {
 		wctx, cancel := context.WithCancel(context.Background())
-		w = &kbWatcher{ctx: wctx, cancel: cancel, subs: map[chan struct{}]struct{}{}, ready: make(chan struct{})}
+		w = &kbWatcher{ctx: wctx, cancel: cancel, k: k, subs: map[chan struct{}]struct{}{}, ready: make(chan struct{})}
 		if h.watchers == nil {
 			h.watchers = map[string]*kbWatcher{}
 		}

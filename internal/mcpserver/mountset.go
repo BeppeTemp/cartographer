@@ -13,6 +13,7 @@ import (
 // change of the set stores a new one. A routed view belongs to the snapshot that built it:
 // its closures keep reading that one, and a swap drops the cache with it.
 type mountSet struct {
+	gen     uint64             // grows by one at each change of the set
 	servers map[string]*Server // one MCP server per KB
 	kbs     []KBInfo           // in mount order
 	// routed is the optional single endpoint advertising the union of the
@@ -58,6 +59,7 @@ func (m *MultiKBServer) setFor(ctx context.Context) *mountSet {
 // s is not touched. routed is still the view of s: the caller builds it again.
 func (s *mountSet) with(name string, srv *Server) *mountSet {
 	next := &mountSet{
+		gen:         s.gen + 1,
 		servers:     maps.Clone(s.servers),
 		kbs:         append(slices.Clone(s.kbs), KBInfo{Name: name, Status: "normal"}),
 		routed:      s.routed,
@@ -68,5 +70,20 @@ func (s *mountSet) with(name string, srv *Server) *mountSet {
 		next.servers = map[string]*Server{}
 	}
 	next.servers[name] = srv
+	return next
+}
+
+// without returns a copy of s that no longer mounts name, with no cached view.
+// Like with, it leaves s alone and the caller builds routed again.
+func (s *mountSet) without(name string) *mountSet {
+	next := &mountSet{
+		gen:         s.gen + 1,
+		servers:     maps.Clone(s.servers),
+		kbs:         slices.DeleteFunc(slices.Clone(s.kbs), func(i KBInfo) bool { return i.Name == name }),
+		routed:      s.routed,
+		routedNames: s.routedNames,
+		views:       &routedViewCache{byKey: map[string]*Server{}},
+	}
+	delete(next.servers, name)
 	return next
 }

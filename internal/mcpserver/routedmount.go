@@ -67,7 +67,7 @@ func (m *MultiKBServer) EnableRoutedMount(version string, setup func(s *Server))
 	m.routedVersion = version
 	m.routedSetup = setup
 	names := cur.mountedNames()
-	next := &mountSet{servers: cur.servers, kbs: cur.kbs, routedNames: names, views: &routedViewCache{byKey: map[string]*Server{}}}
+	next := &mountSet{gen: cur.gen, servers: cur.servers, kbs: cur.kbs, routedNames: names, views: &routedViewCache{byKey: map[string]*Server{}}}
 	next.routed = m.buildRouted(next, names, routedNormal)
 	next.views.byKey[routedViewKey(names, routedNormal)] = next.routed
 	m.mounted.Store(next)
@@ -429,7 +429,7 @@ func routedRenamed(ctx context.Context) map[string]string {
 // MountKB: a mounted name always beats an alias, so an item whose from is
 // mounted is logged and dropped here, once, instead of being consulted on every
 // request. An item whose target is not mounted is kept and stays unknown at
-// resolution, because only a restart changes the mounted set.
+// resolution. A from mounted later (MountKBLive) wins at resolution too.
 func (m *MultiKBServer) SetKBAliases(aliases []config.KBAlias) {
 	ms := m.set()
 	m.routedAliases = map[string]string{}
@@ -563,8 +563,9 @@ func (m *MultiKBServer) routedForReadOnlyIn(ms *mountSet, ctx context.Context, r
 		// looked up as an alias, so a KB created later under an old name is
 		// reached by its own name, not redirected to the renamed one. (A
 		// mounted name the principal cannot read falls to unknown below, with
-		// no alias lookup: SetKBAliases drops an alias whose from is mounted.)
-		if to, ok := m.routedAliases[n]; ok && isReadable[to] {
+		// no alias lookup, also when it was mounted after SetKBAliases.)
+		_, mounted := ms.servers[n]
+		if to, ok := m.routedAliases[n]; ok && !mounted && isReadable[to] {
 			renamed[n] = to
 			inSet[to] = true
 			continue
@@ -784,9 +785,12 @@ func (m *MultiKBServer) routedHandler(ms *mountSet, toolName string, set []strin
 				return refuse("", errorResult(fmt.Sprintf("kb %q is not available on this connection — allowed: %s. "+
 					"Use one of the allowed KBs.", kbName, allowed)))
 			}
+			later := "a KB created after the server started is mounted only by a server restart (cartographer service restart), then "
+			if m.liveMounts {
+				later = "a KB added after this session started needs "
+			}
 			return refuse("", errorResult(fmt.Sprintf("kb %q is not available on this connection — allowed: %s"+
-				"; a KB created after the server started is mounted only by a server restart (cartographer service restart), "+
-				"then cartographer sync and a new agent session. "+routedScopeHint, kbName, allowed)))
+				"; %scartographer sync and a new agent session. "+routedScopeHint, kbName, allowed, later)))
 		}
 		srv := ms.servers[kbName]
 		if !srv.hasTool(toolName) {
@@ -847,8 +851,10 @@ func (m *MultiKBServer) targetRefusal(ms *mountSet, set []string) func(context.C
 // CallKB runs tool of the KB mounted as name through that KB's own Server
 // (callTool, the entry routedHandler uses): the policy, write veto, audit and
 // git wrapper are the target's, applied to the caller of ctx. Deps.CallKB.
+// It reads the snapshot of the request: the follow-ups of one call reach the
+// same servers even when the set is swapped between them.
 func (m *MultiKBServer) CallKB(ctx context.Context, name, tool string, args json.RawMessage) ToolResult {
-	ms := m.set()
+	ms := m.setFor(ctx)
 	srv, ok := ms.servers[name]
 	if !ok {
 		return errorResult(fmt.Sprintf("kb %q is not mounted", name))

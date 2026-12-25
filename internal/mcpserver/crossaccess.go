@@ -28,9 +28,9 @@ const (
 
 // crossMounted finds the mounted KB a name points at (an alias is followed) and
 // its current name. ok is false when k has no mounts or nothing is mounted
-// under name.
-func crossMounted(k *kb.KB, name string) (target *kb.KB, canonical string, ok bool) {
-	m := k.Mounts()
+// under name for the request of ctx.
+func crossMounted(ctx context.Context, k *kb.KB, name string) (target *kb.KB, canonical string, ok bool) {
+	m := mountsSeenBy(ctx, k)
 	if m == nil {
 		return nil, name, false
 	}
@@ -43,14 +43,26 @@ func crossMounted(k *kb.KB, name string) (target *kb.KB, canonical string, ok bo
 
 // crossReadable is the one "readable" predicate for a finding that names
 // another KB: a read grant on it (kbRosterVisible, by the current name, D772)
-// and, when it is mounted, a whole-KB read of it. A relation view uses
-// kbRosterVisible alone, on purpose; this one is never wider than that.
+// and, when it is mounted, a whole-KB read of it. A KB unmounted before the
+// request is readable by nobody: the shared lint still reads it through
+// kb.Mounts, and what it says of its pages is told to no one. A relation view
+// uses kbRosterVisible alone, on purpose; this one is never wider than that.
 func crossReadable(ctx context.Context, k *kb.KB, name string) bool {
-	target, canonical, mounted := crossMounted(k, name)
-	if !kbRosterVisible(ctx, canonical) {
+	target, canonical, mounted := crossMounted(ctx, k, name)
+	if !kbRosterVisible(ctx, canonical) || crossGone(ctx, k, name) {
 		return false
 	}
 	return !mounted || WholeVisible(ctx, target, false)
+}
+
+// crossGone says name points at a KB unmounted before the request of ctx.
+func crossGone(ctx context.Context, k *kb.KB, name string) bool {
+	m := k.Mounts()
+	if m == nil {
+		return false
+	}
+	t, ok := m.Lookup(name)
+	return ok && unmountedSeenBy(ctx, t)
 }
 
 // crossFindingVisible is the threshold for a finding about other KBs: visible
@@ -62,7 +74,13 @@ func crossReadable(ctx context.Context, k *kb.KB, name string) bool {
 // is not shown it. A caller who reads none sees it whether or not the page it
 // links, or that links it, exists there: the verdict is no existence oracle.
 func crossFindingVisible(ctx context.Context, k *kb.KB, f lint.Finding) bool {
+	// A relation finding is resolved without the unmounted KBs
+	// (appendRelationFindings): it says of one what it says of a KB never mounted.
+	relation := strings.HasPrefix(f.Check, "kb_relation_") || strings.HasPrefix(f.Check, "kb_contains_")
 	for _, n := range f.OtherKBs {
+		if relation && crossGone(ctx, k, n) && kbRosterVisible(ctx, k.Mounts().Canonical(n)) {
+			continue
+		}
 		if !crossReadable(ctx, k, n) {
 			return false
 		}
@@ -104,7 +122,7 @@ func crossStateFor(ctx context.Context, k *kb.KB, l kb.CrossLink) crossState {
 	if l.Server != "" || l.Malformed {
 		return crossUnresolved
 	}
-	target, canonical, mounted := crossMounted(k, l.KB)
+	target, canonical, mounted := crossMounted(ctx, k, l.KB)
 	if !mounted || !kbRosterVisible(ctx, canonical) {
 		return crossUnresolved
 	}
@@ -182,8 +200,11 @@ func crossFingerprint(ctx context.Context, k *kb.KB) string {
 	}
 	var read []string
 	for _, n := range named {
-		if crossReadable(ctx, k, n) {
+		switch {
+		case crossReadable(ctx, k, n):
 			read = append(read, n)
+		case crossGone(ctx, k, n) && kbRosterVisible(ctx, k.Mounts().Canonical(n)):
+			read = append(read, "gone:"+n) // still told its relation finding
 		}
 	}
 	sort.Strings(read)

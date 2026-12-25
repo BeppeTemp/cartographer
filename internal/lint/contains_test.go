@@ -41,7 +41,7 @@ func TestContainsFindings(t *testing.T) {
 	b := containsNode(t, "b-kb", "c-kb")
 	c := containsNode(t, "c-kb", "a-kb")
 	mountAll(map[string]*kb.KB{"a-kb": a, "b-kb": b, "c-kb": c}, []string{"a-kb", "b-kb", "c-kb"}, nil)
-	fs, err := ContainsFindings(a)
+	fs, err := ContainsFindings(a, a.Mounts())
 	if err != nil || len(fs) != 1 || fs[0].Check != "kb_contains_cycle" {
 		t.Fatalf("%+v, %v", fs, err)
 	}
@@ -55,7 +55,7 @@ func TestContainsFindings(t *testing.T) {
 
 	self := containsNode(t, "s-kb", "s-kb")
 	mountAll(map[string]*kb.KB{"s-kb": self}, []string{"s-kb"}, nil)
-	if fs, err := ContainsFindings(self); err != nil || len(fs) != 1 || fs[0].Check != "kb_contains_cycle" || len(fs[0].OtherKBs) != 0 {
+	if fs, err := ContainsFindings(self, self.Mounts()); err != nil || len(fs) != 1 || fs[0].Check != "kb_contains_cycle" || len(fs[0].OtherKBs) != 0 {
 		t.Errorf("self: %+v, %v", fs, err)
 	}
 
@@ -65,7 +65,7 @@ func TestContainsFindings(t *testing.T) {
 	y := containsNode(t, "y-kb", "z-kb")
 	z := containsNode(t, "z-kb")
 	mountAll(map[string]*kb.KB{"p-kb": p, "x-kb": x, "y-kb": y, "z-kb": z}, []string{"p-kb", "x-kb", "y-kb", "z-kb"}, nil)
-	if fs, err := ContainsFindings(p); err != nil || len(fs) != 0 {
+	if fs, err := ContainsFindings(p, p.Mounts()); err != nil || len(fs) != 0 {
 		t.Errorf("diamond + missing: %+v, %v", fs, err)
 	}
 
@@ -73,7 +73,7 @@ func TestContainsFindings(t *testing.T) {
 	q := containsNode(t, "q-kb", "r-kb")
 	r := containsNode(t, "other-kb")
 	mountAll(map[string]*kb.KB{"q-kb": q, "r-kb": r}, []string{"q-kb", "r-kb"}, nil)
-	if fs, err := ContainsFindings(q); err != nil || len(fs) != 1 || fs[0].Check != "kb_contains_unresolved" {
+	if fs, err := ContainsFindings(q, q.Mounts()); err != nil || len(fs) != 1 || fs[0].Check != "kb_contains_unresolved" {
 		t.Errorf("remote_mismatch: %+v, %v", fs, err)
 	}
 }
@@ -106,7 +106,7 @@ func TestContainsTooDeepNamesARemedy(t *testing.T) {
 		}
 	}
 	mountAll(nodes, names, nil)
-	fs, err := ContainsFindings(nodes[names[0]])
+	fs, err := ContainsFindings(nodes[names[0]], nodes[names[0]].Mounts())
 	if err != nil || len(fs) != 1 || !strings.Contains(fs[0].Message, "shorten the chain or split the tree") {
 		t.Fatalf("%+v, %v", fs, err)
 	}
