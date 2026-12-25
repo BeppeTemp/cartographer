@@ -283,7 +283,7 @@
         "idempotentHint": false,
         "readOnlyHint": true
       },
-      "description": "The operating guide, the procedures and the KB's skills. procedure (ingest, conflict-resolve, import) returns its steps; file, one of its references/ files. No arguments: the guide again, for a host that hides the initialize instructions. Read-only.",
+      "description": "The operating guide, the procedures and the KB's skills. procedure (ingest, conflict-resolve, import) returns its steps; file, one of its references/ files. No arguments: the guide again plus what each Map is for. Read-only.",
       "inputSchema": {
         "properties": {
           "file": {

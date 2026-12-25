@@ -990,6 +990,20 @@
   box-shadow: var(--focus-ring);
 }
 
+.rail__collection-text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+.rail__collection-description {
+  overflow: hidden;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .rail__collection-name {
   overflow: hidden;
   text-overflow: ellipsis;

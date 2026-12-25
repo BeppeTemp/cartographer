@@ -157,6 +157,8 @@ export interface CollectionSummary {
   expanded_concepts: number;
   /** A map that lists retired pages by design (D820); absent from an older server. */
   archive?: boolean;
+  /** What the Map is for, one line; absent when the Map says nothing. */
+  description?: string;
 }
 
 export interface Overview {

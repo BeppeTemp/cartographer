@@ -321,6 +321,45 @@ describe("health scope", () => {
   });
 });
 
+describe("left rail Map descriptions", () => {
+  // AC-map-descriptions-13
+  it("shows a Map's description as a tooltip and a second line, and neither without one", () => {
+    const overview = {
+      concepts: { total: 0, by_type: {}, by_status: {} },
+      collections: [
+        { name: "infra", title: "Infrastructure", kind: "map", concepts: 2, description: "Hosts and services" },
+        { name: "misc", title: "Misc", kind: "map", concepts: 1 },
+      ],
+      lint: { total: 0 },
+    } as unknown as Overview;
+    render(
+      <LeftRail
+        overview={overview}
+        scope={null}
+        panel="atlas"
+        artifactsTotal={null}
+        collapsed={false}
+        typeFilter={new Set()}
+        statusFilter={new Set()}
+        onScope={vi.fn()}
+        onPanel={vi.fn()}
+        onToggleCollapsed={vi.fn()}
+        onToggleType={vi.fn()}
+        onToggleStatus={vi.fn()}
+        onClearFilters={vi.fn()}
+      />,
+    );
+    const described = screen.getByRole("button", { name: /Infrastructure/ });
+    expect(described).toHaveAttribute("title", "Hosts and services");
+    expect(described).toHaveAccessibleDescription("Hosts and services");
+    expect(described).not.toHaveAccessibleName(/Hosts and services/);
+    expect(within(described).getByText("Hosts and services")).toHaveClass("rail__collection-description");
+    const plain = screen.getByRole("button", { name: /Misc/ });
+    expect(plain).not.toHaveAttribute("title");
+    expect(plain.querySelector(".rail__collection-description")).toBeNull();
+  });
+});
+
 describe("left rail outside the Atlas", () => {
   const overview = {
     concepts: { total: 3, by_type: { Service: 2, Note: 1 }, by_status: { draft: 1 } },
