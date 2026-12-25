@@ -434,6 +434,11 @@ type KBSpec struct {
 	// ArtifactPrefix is the scope word the KB's skills and agents must start
 	// with (artifact_unprefixed); "" checks nothing.
 	ArtifactPrefix string `yaml:"artifact_prefix,omitempty"`
+
+	// Language is the `language` of the KB's settings.yaml, for the settings
+	// view; "" means kb.DefaultLanguage. The KB's policy takes it from the
+	// file (kb.Settings.Language).
+	Language string `yaml:"language,omitempty"`
 }
 
 // AuditConfig controls the append-only audit log.

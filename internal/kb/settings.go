@@ -35,6 +35,7 @@ const (
 	kindPathList                        // remote_path_prefixes: a list of absolute paths, checked item by item
 	kindDescent                         // descent: full or projected
 	kindPersonalData                    // personal_data: warn, block or off
+	kindLanguage                        // language: en, it, es, fr, de or pt
 )
 
 // MaxArtifactPrefix is the longest artifact_prefix: a skill name is at most 64
@@ -81,6 +82,9 @@ var settingsKeys = map[string]settingSpec{
 	// personal_data lint check): warn (default), block or off. Read from the
 	// working copy by the lint, no tool writes settings.yaml (D746).
 	PersonalDataKey: {kind: kindPersonalData},
+	// language is the language the KB is written in, from a closed set; absent
+	// means en. Read from the working copy.
+	LanguageKey: {kind: kindLanguage},
 }
 
 // RemotePathPrefixesKey is the settings.yaml key listing the path prefixes of
@@ -228,6 +232,7 @@ type Settings struct {
 	prefixes  []string         // the well-formed items of remote_path_prefixes
 	descent   Descent          // the descent, "" when absent or left out
 	personal  PersonalDataMode // the personal_data mode, "" when absent or left out
+	language  string           // the language, "" when absent or left out
 }
 
 // RemotePathPrefixes returns the well-formed items of remote_path_prefixes,
@@ -349,6 +354,17 @@ func ParseSettings(data []byte) (Settings, []SettingsMalformed, error) {
 				continue
 			}
 			out.personal = m
+			out.keys = append(out.keys, key)
+			out.mapping.Content = append(out.mapping.Content, k, v)
+			continue
+		}
+		if spec.kind == kindLanguage {
+			l, reason := parseLanguage(v)
+			if reason != "" {
+				bad = append(bad, SettingsMalformed{Key: key, Reason: reason})
+				continue
+			}
+			out.language = l
 			out.keys = append(out.keys, key)
 			out.mapping.Content = append(out.mapping.Content, k, v)
 			continue

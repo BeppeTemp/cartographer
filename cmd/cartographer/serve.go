@@ -659,6 +659,7 @@ func applyKBPolicy(k *kb.KB, cfg *config.Config, server config.KBSpec, name stri
 	var pol kb.Policy
 	pol.UsageStaleDays = eff.UsageStale()
 	pol.ArtifactPrefix = eff.ArtifactPrefix
+	pol.Language = st.Settings.Language()
 	k.SetPolicy(pol)
 
 	if refresh && fmt.Sprint(prev) == fmt.Sprint(info) {

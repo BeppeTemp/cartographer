@@ -34,6 +34,7 @@
   },
   "has_remote": false,
   "kb": "kb",
+  "language": "en",
   "last_push_at": null,
   "last_sync_in_at": null,
   "open_contradictions": 0,
