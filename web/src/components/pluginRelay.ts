@@ -34,12 +34,12 @@ type Id = string | number;
 const validId = (v: unknown): v is Id =>
   (typeof v === "string" && v.length <= 64) || (typeof v === "number" && Number.isInteger(v));
 
-const reply = (port: MessagePort, id: Id | null, body: { result: string } | { error: { message: string } }) =>
+const reply = (port: MessagePort, id: Id | null, body: { partial: string } | { result: string } | { error: { message: string } }) =>
   port.postMessage({ id, ...body });
 
 /**
  * Answers the requests that arrive on `port` (the Atlas's end). A bad request is answered and goes nowhere;
- * at most MAX_IN_FLIGHT calls are open; `signal` ends them all (the page unmounted). `{id, cancel: true}`
+ * a tool that streams sends `{id, partial}` messages before its answer; at most MAX_IN_FLIGHT calls are open; `signal` ends them all (the page unmounted). `{id, cancel: true}`
  * aborts every request in flight with that id, each answered `cancelled`.
  */
 export function relay(port: MessagePort, plugin: string, kb: string, signal: AbortSignal): void {
@@ -101,7 +101,10 @@ export function relay(port: MessagePort, plugin: string, kb: string, signal: Abo
       entry.release();
       if (!silent) answer();
     };
-    callPluginTool(plugin, kb, tool, args as Record<string, unknown> | undefined, controller.signal)
+    const partial = (text: string) => {
+      if (!controller.signal.aborted) reply(port, id, { partial: text });
+    };
+    callPluginTool(plugin, kb, tool, args as Record<string, unknown> | undefined, controller.signal, partial)
       .then((a) => settle(() => ("result" in a ? reply(port, id, { result: a.result }) : bad(String(a.error)))))
       .catch((err: unknown) =>
         settle(() => {

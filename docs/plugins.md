@@ -841,6 +841,7 @@ a silent no-op:
 | `kb.call(tool, **args)` | `permissions.kb` | KB tools for scripts |
 | `kb.caller()` | `permissions.kb` (`None` outside a server call) | [plugins-server-scripts](plugins-server-scripts.md) §Who called |
 | `state.get`, `state.set`, `state.delete`, `state.keys` | nothing (server scripts only) | [plugins-server-scripts](plugins-server-scripts.md) §Ephemeral state |
+| `emit(text)` | nothing (server scripts only) | [plugins-server-scripts](plugins-server-scripts.md) §Streaming to the page |
 | `http.request(method, url, ...)` | `permissions.net` | Network and environment for scripts |
 | `env.get(name)` | `permissions.env` | Network and environment for scripts |
 | `files.read`, `files.write`, `files.remove`, `files.glob` | `permissions.files` | Files for scripts |
@@ -868,7 +869,7 @@ read-only home.
 
 ## Network and environment for scripts
 
-`http.request(method, url, headers={}, body="", timeout=30)` exists only with `permissions.net`, `env.get(name)` only
+`http.request(method, url, headers={}, body="", timeout=30, on_line=None)` exists only with `permissions.net`, `env.get(name)` only
 with `permissions.env`; without them the call is an error naming the permission. `http.request` accepts GET, HEAD, POST,
 PUT, PATCH, DELETE and OPTIONS and returns `status`, `headers` (lowercase names, repeated values joined by `, `) and
 `body` (text; a body that is not UTF-8 is an error). The scheme is `https`; plain `http` only to a loopback host. The
@@ -889,6 +890,8 @@ judged by it. On a redirect to another host only `Accept`, `Accept-Language`, `C
 header the script set is dropped; a `307` or `308` redirect to another host is refused when the request has a body (the body is never sent to a host the script did not address). Caps per call: 50 requests (every redirect hop counts), 8 MiB of response, 4 MiB of request body, 30 s per request
 and never beyond the call's deadline. `Host` and the framing and hop-by-hop headers cannot be set. `env.get` returns a
 listed variable or `None`; there is no way to list the environment.
+
+With `on_line`, a function, a `2xx` response is read as it arrives: the function is called with each whole line, without its `\n` or `\r\n`, blank lines included, and a last line with no newline at the end of the body. `body` is then empty. A response that is not `2xx` does not call it and comes back whole in `body`. A line over 256 KiB is a limit error, a line that is not UTF-8 is an error, and the response cap and the timeout are the same as without it. What the function returns is ignored; an error it raises ends the request.
 
 ## Files for scripts
 
