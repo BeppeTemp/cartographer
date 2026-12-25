@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/okf"
@@ -74,7 +75,19 @@ func cmdResolve(args []string) int {
 		return 2
 	}
 	cfg, err := clientconfig.Load(dir)
+	// What a failure says about a missing home client file, and what to do
+	// first then, since `paths set` would fail.
+	fileState, repair := "", ""
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			// The file may record another folder for this key: answering
+			// with the KB's default or a scan would pass over it unread.
+			fmt.Fprint(os.Stderr, clientFileNotice(dir))
+			fmt.Fprintf(os.Stderr, "%s could not be loaded: correct the file: %s\n", escapeControl(clientconfig.Path(dir)), escapeControl(err.Error()))
+			return 1
+		}
+		fileState = escapeControl(clientconfig.Path(dir)) + " is missing: the defaults were used\n"
+		repair = "run `cartographer connect`, which writes " + escapeControl(clientconfig.Path(dir))
 		// No .cartographer.yaml written yet (`connect` never run): the defaults
 		// (placeholders.search_roots: ~/Documents, placeholders.paths: empty) remain a reasonable base
 		// for resolving — resolve must not depend on connect.
@@ -87,7 +100,7 @@ func cmdResolve(args []string) int {
 	decl, declared := lockedPlaceholderDecl(dir, kind+":"+key)
 
 	var resolved string
-	notFound := false
+	notFound, byDefault := false, false
 	switch kind {
 	case "repo":
 		var warnings []string
@@ -97,13 +110,28 @@ func cmdResolve(args []string) int {
 			fmt.Fprintln(os.Stderr, w)
 		}
 		notFound = errors.Is(err, repoindex.ErrNotFound)
+		if err == nil {
+			// Neither paths: nor the search found it: the default answered.
+			_, _, searchErr := resolver.ResolveDeclared(key, decl.Remote)
+			byDefault = searchErr != nil
+		}
 	case "path":
 		resolved, err = provisioning.ResolveDeclaredPath(cfg.Paths, key, decl, declared)
 		notFound = err != nil
+		_, own := cfg.Paths[key]
+		byDefault = !own
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		if notFound {
+		msg := err.Error()
+		if repair != "" {
+			// The resolver's not-found text advises `paths set` itself.
+			msg = strings.Replace(msg, ", or map it with `cartographer paths set`", "", 1)
+		}
+		fmt.Fprintln(os.Stderr, "Error:", msg)
+		fmt.Fprint(os.Stderr, clientFileNotice(dir)+fileState)
+		if notFound && repair != "" {
+			fmt.Fprintf(os.Stderr, "To fix it: %s. Then run `cartographer resolve` again.\n", repair)
+		} else if notFound {
 			id := kind + ":" + key
 			run := "`cartographer paths set` with this key and the folder"
 			if cmd, ok := okf.PathsSetCommand(id); ok {
@@ -114,6 +142,11 @@ func cmdResolve(args []string) int {
 		return 1
 	}
 
+	// The KB chose this folder, not the person: whoever reads through this
+	// command has to know before opening it.
+	if byDefault {
+		fmt.Fprintln(os.Stderr, "note: this folder is the KB's declared default, not one recorded on this machine")
+	}
 	fmt.Println(resolved)
 	return 0
 }
