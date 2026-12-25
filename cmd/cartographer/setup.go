@@ -299,10 +299,7 @@ func planSetup(f setupFacts, o setupOptions) (setupPlan, error) {
 	}
 	p.Workspace = o.Workspace
 
-	total := append([]string(nil), p.Existing...)
-	if (p.KB == kbCreate || p.KB == kbClone) && !slices.Contains(total, p.KBName) {
-		total = append(total, p.KBName)
-	}
+	total := p.totalKBs()
 	switch {
 	case len(o.KBs) > 0:
 		p.KBs = o.KBs
@@ -317,6 +314,16 @@ func planSetup(f setupFacts, o setupOptions) (setupPlan, error) {
 		return p, errSetupNeedsKBChoice
 	}
 	return p, nil
+}
+
+// totalKBs are the KBs mounted after the run: the ones already there and the
+// one it adds.
+func (p *setupPlan) totalKBs() []string {
+	total := append([]string(nil), p.Existing...)
+	if (p.KB == kbCreate || p.KB == kbClone) && !slices.Contains(total, p.KBName) {
+		total = append(total, p.KBName)
+	}
+	return total
 }
 
 // narrowKBs sets the KB selection of the narrowest choice for the current
@@ -396,12 +403,30 @@ func renderSetupPlan(w io.Writer, p setupPlan, f setupFacts) {
 		}
 		line("plugins      install %s (approved only with --approve-plugins or on your answer)", escapeControl(strings.Join(shown, ", ")))
 	}
-	kbs := "every mounted KB"
+	// What connect will bind, not what the flags say: one mounted KB with no
+	// selection is bound by name (D190), so a later one is not received.
+	// A --workspace binding is a snapshot of the folder: it follows nothing, and
+	// `client bind` would not add a KB to it.
+	kbs, total, bind := "every mounted KB", p.totalKBs(), "client bind"
+	if p.Workspace != "" {
+		bind = "workspace bind"
+	}
+	later := " (one added later needs `cartographer " + bind + "`"
+	if p.Workspace != "" {
+		later += "; it replaces the folder's binding: repeat the KBs and options that `cartographer workspace list` shows"
+	}
+	later += ")"
 	switch {
+	case slices.Equal(p.KBs, []string{kbSelectionAll}) && p.Workspace != "":
+		kbs = "every KB mounted now" + later
+	case slices.Equal(p.KBs, []string{kbSelectionAll}):
+		kbs = "every mounted KB, and the ones mounted later"
 	case len(p.KBs) > 0:
 		kbs = strings.Join(p.KBs, ", ")
 	case f.ProvidersBound:
 		kbs = "their existing binding"
+	case len(total) == 1:
+		kbs = total[0] + later
 	}
 	scope := "every directory on this machine"
 	if p.Workspace != "" {

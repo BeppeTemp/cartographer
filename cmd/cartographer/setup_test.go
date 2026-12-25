@@ -21,6 +21,36 @@ func baseSetupFacts() setupFacts {
 	return setupFacts{GitFound: true, DataDir: "/data", Detected: []string{"claude"}}
 }
 
+// AC-second-kb-and-join-5: the plan names the one KB it binds, and says "every
+// mounted KB" only when that is what the agents get.
+func TestRenderSetupPlan_NamesTheKBItBinds(t *testing.T) {
+	one := setupPlan{KB: kbCreate, KBName: "kb-a", Agents: []string{"claude"}}
+	all := one
+	all.KBs = []string{kbSelectionAll}
+	// A workspace binding is a snapshot: no later KB, and another command.
+	wsOne, wsAll := one, all
+	wsOne.Workspace, wsAll.Workspace = "repo", "repo"
+	for _, tc := range []struct {
+		name  string
+		plan  setupPlan
+		bound bool
+		want  string
+	}{
+		{"one KB", one, false, "KBs: kb-a (one added later needs `cartographer client bind`);"},
+		{"kb all", all, false, "KBs: every mounted KB, and the ones mounted later;"},
+		{"one KB in a workspace", wsOne, false, "KBs: kb-a (one added later needs `cartographer workspace bind`; it replaces the folder's binding: repeat the KBs and options that `cartographer workspace list` shows);"},
+		{"kb all in a workspace", wsAll, false, "KBs: every KB mounted now (one added later needs `cartographer workspace bind`; it replaces the folder's binding: repeat the KBs and options that `cartographer workspace list` shows);"},
+		{"existing bindings", one, true, "KBs: their existing binding;"},
+		{"none known", setupPlan{Agents: []string{"claude"}}, false, "KBs: every mounted KB;"},
+	} {
+		var out strings.Builder
+		renderSetupPlan(&out, tc.plan, setupFacts{ProvidersBound: tc.bound})
+		if !strings.Contains(out.String(), tc.want) {
+			t.Errorf("%s: want %q in:\n%s", tc.name, tc.want, out.String())
+		}
+	}
+}
+
 func TestPlanSetup(t *testing.T) {
 	kb := func(name, origin string) kbRow { return kbRow{Name: name, IsRepo: true, IsKB: true, Origin: origin} }
 

@@ -61,7 +61,7 @@ func TestValidateKBName(t *testing.T) {
 func withNoGuidance(t *testing.T, f func()) {
 	t.Helper()
 	orig := printPostCreateGuidanceFn
-	printPostCreateGuidanceFn = func(string, bool) int { return 0 }
+	printPostCreateGuidanceFn = func(string, string, bool) int { return 0 }
 	defer func() { printPostCreateGuidanceFn = orig }()
 	f()
 }
@@ -1259,11 +1259,51 @@ func TestPrintPostCreateGuidance_NamesOpenSessions(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte("http: "+strings.TrimPrefix(srv.URL, "http://")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out := withStdout(t, func() { _ = printPostCreateGuidance(cfg, false) })
+	out := withStdout(t, func() { _ = printPostCreateGuidance(cfg, "", false) })
 	for _, want := range []string{"cartographer service restart", "On connected client machines, run: cartographer sync", openSessionsLine} {
 		if strings.Count(out, want) != 1 {
 			t.Errorf("want %q exactly once in:\n%s", want, out)
 		}
+	}
+}
+
+// AC-second-kb-and-join-4: the guidance after `kb create` and `kb clone` names
+// the bind this machine's agents need, and none for a remote server.
+func TestPrintPostCreateGuidance_NamesTheBind(t *testing.T) {
+	const bind = "cartographer client bind claude kb-b, then cartographer sync"
+	const generic = "(an agent bound to named KBs needs `cartographer client bind <agent> kb-b` first)"
+	for _, tc := range []struct {
+		name, serverURL, bound, want, not string
+	}{
+		{"bound to another KB", "http://127.0.0.1:39273/mcp", "kb-a", "No agent on this machine receives kb-b yet. Once it is mounted, run: " + bind, generic},
+		{"follows the server", "http://127.0.0.1:39273/mcp", kbSelectionAll, generic, "No agent on this machine"},
+		{"no agent", "http://127.0.0.1:39273/mcp", "", generic, "No agent on this machine"},
+		{"remote server", "https://kb.example.com/mcp", "kb-a", generic, "No agent on this machine"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			setHome(t, dir)
+			c := &clientconfig.Config{ServerURL: tc.serverURL, KnownKBs: []string{"kb-a"}}
+			if tc.bound != "" {
+				c.Agents = []string{"claude"}
+				var err error
+				if tc.bound == kbSelectionAll {
+					err = c.BindAll("claude")
+				} else {
+					err = c.Bind("claude", tc.bound)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := clientconfig.Save(dir, c); err != nil {
+				t.Fatal(err)
+			}
+			out := withStdout(t, func() { _ = printPostCreateGuidance(guidanceConfig(t, healthServer(t, "kb-a")), "kb-b", false) })
+			if !strings.Contains(out, tc.want) || strings.Contains(out, tc.not) {
+				t.Errorf("want %q and not %q in:\n%s", tc.want, tc.not, out)
+			}
+		})
 	}
 }
 

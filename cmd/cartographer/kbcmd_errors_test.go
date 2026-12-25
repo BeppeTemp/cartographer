@@ -122,7 +122,7 @@ func TestPrintPostCreateGuidance_FailedRestartExitsNonZero(t *testing.T) {
 	restartServiceFn = func() error { return errors.New("boom") }
 
 	var code int
-	stderr := withStderr(t, func() { code = printPostCreateGuidance(cfg, true) })
+	stderr := withStderr(t, func() { code = printPostCreateGuidance(cfg, "", true) })
 	if code != restartFailedExit || !strings.Contains(stderr, "restart failed") {
 		t.Errorf("create guidance: code=%d stderr=%q", code, stderr)
 	}
@@ -132,7 +132,7 @@ func TestPrintPostCreateGuidance_FailedRestartExitsNonZero(t *testing.T) {
 	}
 	// Not asked, or nothing to restart: exit 0.
 	stubRestart(t, false)
-	withStderr(t, func() { code = printPostCreateGuidance(cfg, false) })
+	withStderr(t, func() { code = printPostCreateGuidance(cfg, "", false) })
 	if code != 0 {
 		t.Errorf("no --restart: code=%d", code)
 	}

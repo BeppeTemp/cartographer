@@ -321,7 +321,7 @@ func cmdKBCreate(args []string) int {
 		printNoRemoteWarning(path)
 	}
 
-	return printPostCreateGuidanceFn(*configFlag, *restartFlag)
+	return printPostCreateGuidanceFn(*configFlag, name, *restartFlag)
 }
 
 // operatorIdentity is the author of a commit a command makes directly in a
@@ -975,14 +975,14 @@ func cmdKBClone(args []string) int {
 			fmt.Printf("note: the KB's own settings.yaml names branch %s; the server override wins, and the KB's setting is not read here\n", teamBranch)
 		}
 		warnIfCannotPush(name, path, configPath, dataDir)
-		return printPostCreateGuidanceFn(*configFlag, *restartFlag)
+		return printPostCreateGuidanceFn(*configFlag, name, *restartFlag)
 	}
 
 	cloned = true
 	fmt.Printf("KB %q mounted at %s\n", name, path)
 	cfgPath, _ := serverConfigFile(*configFlag)
 	warnIfCannotPush(name, path, cfgPath, dataDir)
-	return printPostCreateGuidanceFn(*configFlag, *restartFlag)
+	return printPostCreateGuidanceFn(*configFlag, name, *restartFlag)
 }
 
 // hasKBLayout reports whether ref of the clone at path holds data/index.md,
@@ -1551,9 +1551,12 @@ func restartLocalService(base, configPath string) (ok, failed bool) {
 // nothing running to restart, and the user is presumably still mid-setup (e.g.
 // using the KB with `serve --kb <path>` directly, no service involved).
 //
+// name is the new KB, for the bind the client machines may need (syncHintFor);
+// empty when the caller has rewritten the bindings itself.
+//
 // It returns the exit code the command ends with: restartFailedExit when
 // --restart was asked and the restart failed, else 0.
-func printPostCreateGuidance(configPath string, restart bool) int {
+func printPostCreateGuidance(configPath, name string, restart bool) int {
 	base := serverHealthBaseURL(configPath)
 	if base == "" {
 		fmt.Println(noHealthListenerHint)
@@ -1567,7 +1570,7 @@ func printPostCreateGuidance(configPath string, restart bool) int {
 		if !ok {
 			return 0
 		}
-		fmt.Println("On connected client machines, run: cartographer sync")
+		fmt.Println(syncHintFor(name))
 		fmt.Println(openSessionsLine)
 		return 0
 	}
@@ -1575,7 +1578,7 @@ func printPostCreateGuidance(configPath string, restart bool) int {
 		return 0
 	}
 	fmt.Println("Restart the service to mount it: cartographer service restart")
-	fmt.Println("On connected client machines, run: cartographer sync")
+	fmt.Println(syncHintFor(name))
 	fmt.Println(openSessionsLine)
 	return 0
 }

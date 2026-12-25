@@ -29,6 +29,12 @@ type stateFile struct {
 	// KBChange is the last sync that changed KnownKBs. Absent in a state file
 	// written before it, and while nothing was recorded.
 	KBChange *KBChange `json:"kb_change,omitempty"`
+	// UnnamedKBs are the KBs seen only by a `sync --client` or an unattended
+	// run: the next sync somebody reads still has to name the ones no agent
+	// receives.
+	UnnamedKBs []string `json:"unnamed_kbs,omitempty"`
+	// UnnamedLoggedKBs are those of UnnamedKBs an unattended run has logged.
+	UnnamedLoggedKBs []string `json:"unnamed_logged_kbs,omitempty"`
 	// ServerMountMode and ServerRoutedPath record the mount topology (D187).
 	ServerMountMode  string `json:"server_mount_mode,omitempty"`
 	ServerRoutedPath string `json:"server_routed_path,omitempty"`
@@ -87,7 +93,7 @@ func writeState(dir string, cfg *Config) error {
 
 // writeStateChanged is writeState and says whether it wrote anything.
 func writeStateChanged(dir string, cfg *Config) (bool, error) {
-	s := stateFile{KnownKBs: cfg.KnownKBs, KBChange: cfg.KBChange, ServerMountMode: cfg.ServerMountMode, ServerRoutedPath: cfg.ServerRoutedPath, SyncTimerOptOut: cfg.SyncTimerOptOut, TrayOptOut: cfg.TrayOptOut}
+	s := stateFile{KnownKBs: cfg.KnownKBs, KBChange: cfg.KBChange, UnnamedKBs: cfg.UnnamedKBs, UnnamedLoggedKBs: cfg.UnnamedLoggedKBs, ServerMountMode: cfg.ServerMountMode, ServerRoutedPath: cfg.ServerRoutedPath, SyncTimerOptOut: cfg.SyncTimerOptOut, TrayOptOut: cfg.TrayOptOut}
 	if cfg.Agents != nil {
 		agents := cfg.Agents
 		s.Agents = &agents
@@ -101,7 +107,7 @@ func writeStateChanged(dir string, cfg *Config) (bool, error) {
 	}
 	data = append(data, '\n')
 	old, readErr := os.ReadFile(StatePath(dir))
-	if readErr != nil && len(s.KnownKBs) == 0 && s.ServerMountMode == "" && s.ServerRoutedPath == "" && s.KBChange == nil && s.Agents == nil && !s.SyncTimerOptOut && !s.TrayOptOut {
+	if readErr != nil && len(s.KnownKBs) == 0 && s.ServerMountMode == "" && s.ServerRoutedPath == "" && s.KBChange == nil && len(s.UnnamedKBs) == 0 && s.Agents == nil && !s.SyncTimerOptOut && !s.TrayOptOut {
 		return false, nil
 	}
 	if bytes.Equal(old, data) {
