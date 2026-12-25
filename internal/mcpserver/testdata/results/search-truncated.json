@@ -1,0 +1,37 @@
+{
+  "count": 1,
+  "mode": "keyword",
+  "query": "zeppelin",
+  "related": [
+    {
+      "id": "ops/alpha",
+      "title": "Alpha",
+      "via": "ops/beta",
+      "bytes": 89
+    },
+    {
+      "id": "ops/gamma",
+      "title": "Gamma",
+      "via": "ops/beta",
+      "bytes": 53
+    },
+    {
+      "id": "ops/hub",
+      "title": "Hub",
+      "via": "ops/alpha",
+      "bytes": 60
+    }
+  ],
+  "results": [
+    {
+      "id": "ops/beta",
+      "score": 0.04185189671116608,
+      "title": "Beta",
+      "snippet": "# Beta\n\nSecond page about the zeppelin. [gamma](gamma.md).",
+      "type": "Note",
+      "bytes": 90
+    }
+  ],
+  "total_at_least": 3,
+  "truncated": true
+}

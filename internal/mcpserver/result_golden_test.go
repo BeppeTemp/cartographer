@@ -59,6 +59,7 @@ type goldenCase struct {
 func goldenCases() []goldenCase {
 	return []goldenCase{
 		{"search-hit", "search", `{"query":"zeppelin"}`}, // the default answer: limit 20, related 5 (D1354)
+		{"search-truncated", "search", `{"query":"zeppelin","limit":1}`},
 		{"search-hit-related", "search", `{"query":"zeppelin","related":3,"limit":20}`},
 		{"search-miss", "search", `{"query":"nonexistentterm","record_miss":false,"limit":20,"related":5}`},
 		{"search-partial", "search", `{"query":"zeppelin nonexistentterm","record_miss":false,"limit":20,"related":5}`},
@@ -76,6 +77,7 @@ func goldenCases() []goldenCase {
 		{"map_list", "map_list", `{}`},
 		{"graph_neighbors", "graph_neighbors", `{"id":"ops/alpha","direction":"both"}`},
 		{"graph_context", "graph_context", `{"ids":["ops/beta"]}`},
+		{"graph_context-truncated", "graph_context", `{"ids":["ops/beta"],"limit":1}`},
 		{"graph_path", "graph_path", `{"source":"ops/alpha","target":"ops/gamma"}`},
 		{"graph_edges", "graph_edges", `{"ids":["ops/alpha","ops/beta","ops/gamma"]}`}, // AC-graph-edges-8
 		{"link_suggest", "link_suggest", `{"id":"ops/gamma"}`},

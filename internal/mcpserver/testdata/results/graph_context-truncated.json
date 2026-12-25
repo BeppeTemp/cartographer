@@ -1,0 +1,25 @@
+{
+  "count": 1,
+  "ids": [
+    "ops/beta"
+  ],
+  "results": [
+    {
+      "id": "ops/alpha",
+      "title": "Alpha",
+      "score": 0.2493,
+      "hops": 1,
+      "bytes": 89,
+      "via": "ops/beta"
+    }
+  ],
+  "seeds": [
+    {
+      "id": "ops/beta",
+      "title": "Beta",
+      "weight": 1
+    }
+  ],
+  "total": 3,
+  "truncated": true
+}

@@ -259,6 +259,7 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 	var mode string
 	var expandedTo []string
 	archivedFallback := false
+	cut, held := false, 0 // the limit cut the hits; at least held pages match
 	if params.Lineage || params.Subtree || params.Wide {
 		var plan lineagePlan
 		var err error
@@ -276,6 +277,7 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 		}
 		lin = &ans
 		hits, mode, expandedTo, archivedFallback = ans.Hits, ans.Mode, ans.ExpandedTo, ans.ArchivedFallback
+		cut, held = ans.Cut, ans.Held
 	} else {
 		st := &kbSearchState{k: k, rec: rec, deps: deps, misses: misses, reads: reads}
 		pass := &searchPass{} // one reconcile, one ranking view, one archived set for the whole request
@@ -297,6 +299,7 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 			}
 		}
 		hits, mode, expandedTo = res.Hits, res.Mode, res.ExpandedTo
+		cut, held = res.Held > limit, res.Held
 		if params.WithHash {
 			if err := fillContentHashes(ctx, k, hits[:min(len(hits), searchHashMaxHits)]); err != nil {
 				return ToolResult{}, err
@@ -358,6 +361,10 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 	}
 	if lin != nil {
 		result["results"] = lineageReportedHits(ctx, k, lin.Lineage.Searched, hits)
+	}
+	if cut && len(hits) > 0 {
+		result["truncated"] = true
+		result["total_at_least"] = held
 	}
 	if len(expandedTo) > 0 {
 		result["expanded_to"] = expandedTo
@@ -501,6 +508,9 @@ type kbSearchResult struct {
 	Hits       []searchHit
 	Mode       string
 	ExpandedTo []string
+	// Held is the candidates the pass held before its cut to the limit: a
+	// floor of the matches, never their total. Above the limit, the hits are cut.
+	Held int
 }
 
 // searchKB runs the keyword search of one KB for the caller of ctx and
@@ -534,7 +544,7 @@ func searchKB(ctx requestContext, st *kbSearchState, pass *searchPass, query str
 		hits[i].Status = capFacet(f.Status)
 		sections.annotate(&hits[i], f.Type)
 	}
-	return kbSearchResult{Hits: hits, Mode: mode, ExpandedTo: expandedTo}, nil
+	return kbSearchResult{Hits: hits, Mode: mode, ExpandedTo: expandedTo, Held: pass.held}, nil
 }
 
 // fillContentHashes sets each hit's ContentHash to the hash concept_read gives
@@ -760,6 +770,22 @@ type searchPass struct {
 	candidateCap int
 	planned      int
 	spent        int
+
+	// held is what the last expandedKeywordHitsPassG had before its cut to the
+	// limit (keywordHitsPass sets it for one query), at most priorWindow.
+	held int
+}
+
+// priorWindow is how many candidates a whole-KB query fetches for a page of
+// limit hits (D251).
+//
+// Trap: it is at least limit+1, or a cut at limit >= maxPriorWindow could not
+// be seen. It also caps the held count: a narrowed caller reads more
+// candidates, and reporting them would make its count differ from the one of a
+// whole-KB caller on a KB without the hidden pages (D249).
+func priorWindow(limit int) int {
+	window := max(min(3*limit, maxPriorWindow), limit)
+	return max(window, limit+1) // limit+1 overflows only where window already holds
 }
 
 // narrowedWindow is how many candidates the next query of a narrowed caller
@@ -833,6 +859,7 @@ func expandedKeywordHitsPass(ctx requestContext, k *kb.KB, rec *searchReconciler
 // ancestor the caller reads only in part.
 func expandedKeywordHitsPassG(ctx requestContext, k *kb.KB, rec *searchReconciler, deps Deps, pass *searchPass, query, scope string, limit int, skipArchived, noGlossary bool) ([]searchHit, string, []string) {
 	pass.reconcile(rec)
+	pass.held = 0 // of this call, not of an earlier one on the same pass
 	// The one entry point of the keyword searches the server runs for a text
 	// it did not receive as a tool argument (a stored title): a query above the
 	// caps of argcaps.go is shortened here, and one with no word inside them
@@ -862,6 +889,7 @@ func expandedKeywordHitsPassG(ctx requestContext, k *kb.KB, rec *searchReconcile
 	for _, h := range hits {
 		best[h.ID] = h
 	}
+	held := pass.held
 	for _, v := range variants[1:] {
 		// A glossary alias can make a variant longer than the query it comes from.
 		bv := boundedQuery(v)
@@ -869,6 +897,7 @@ func expandedKeywordHitsPassG(ctx requestContext, k *kb.KB, rec *searchReconcile
 			continue
 		}
 		vh, _ := keywordHitsPass(ctx, k, rec, deps, pass, bv, scope, limit, skipArchived, true)
+		held = max(held, pass.held)
 		for _, h := range vh {
 			if cur, ok := best[h.ID]; !ok || (cur.Partial && !h.Partial) || (cur.Partial == h.Partial && h.Score > cur.Score) {
 				best[h.ID] = h
@@ -880,6 +909,12 @@ func expandedKeywordHitsPassG(ctx requestContext, k *kb.KB, rec *searchReconcile
 		merged = append(merged, h)
 	}
 	sort.Slice(merged, func(i, j int) bool { return searchHitLess(merged[i], merged[j]) })
+	// The size of a union of cut lists depends on each ranking, which differs
+	// for a narrowed caller: it counts only when no variant was cut.
+	if held <= limit {
+		held = len(merged)
+	}
+	pass.held = min(held, priorWindow(limit))
 	if len(merged) > limit {
 		merged = merged[:limit]
 	}
@@ -930,14 +965,15 @@ func keywordHitsPass(ctx requestContext, k *kb.KB, rec *searchReconciler, deps D
 	// Trap: fetch a window larger than the page (D251). The centrality prior
 	// re-ranks after the backend's cut, so with only `limit` candidates it
 	// could reorder the page but never let a central concept just below it in.
-	window := min(3*limit, maxPriorWindow)
-	window = max(window, limit)
+	// priorWindow also says why it is never less than limit+1.
+	window := priorWindow(limit)
 	// A caller who reads part of the KB is ranked on that part alone (below),
 	// so the backend's cut, made on statistics of the whole index, must not
 	// decide which hits are candidates: every readable match is.
 	narrowed := !WholeVisible(ctx, k, false)
 	if narrowed {
 		window = pass.narrowedWindow(limit)
+		window = max(window, limit+1)
 	}
 
 	// Read once per search: the OR pass and the re-scoring must agree, and the
@@ -1024,6 +1060,7 @@ func keywordHitsPass(ctx requestContext, k *kb.KB, rec *searchReconciler, deps D
 	// Trap: the partial-last order must be applied after the prior, which
 	// multiplies scores and could otherwise lift an OR-only hit over a full one.
 	sort.Slice(kwHits, func(i, j int) bool { return searchHitLess(kwHits[i], kwHits[j]) })
+	pass.held = min(len(kwHits), priorWindow(limit))
 	if len(kwHits) > limit {
 		kwHits = kwHits[:limit]
 	}
