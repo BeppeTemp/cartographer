@@ -123,7 +123,7 @@ describe("the relay (AC-plugin-page-calls-8, 9)", () => {
     expect(got[0]).toEqual({ id: 1, error: { message: "bad request" } }); // an extra key is refused
     port.postMessage({ id: 2, tool: "list", args: { n: 2 } });
     await waitFor(() => expect(got).toHaveLength(2));
-    expect(calls.fn).toHaveBeenCalledWith("acme", "kb-a", "list", { n: 2 }, expect.anything());
+    expect(calls.fn).toHaveBeenCalledWith("acme", "kb-a", "list", { n: 2 }, expect.anything(), expect.any(Function));
     expect(got[1]).toEqual({ id: 2, result: "ok" });
   });
 
@@ -136,6 +136,54 @@ describe("the relay (AC-plugin-page-calls-8, 9)", () => {
     await waitFor(() => expect(got).toHaveLength(2));
     expect(got).toContainEqual({ id: 1, error: { message: "not found" } });
     expect(got).toContainEqual({ id: 2, error: { message: "the tool failed" } });
+  });
+
+  // AC-plugin-page-stream-15: an unreachable server or a broken stream, and a line that is not JSON.
+  it("answers request failed to a status-0 error and to a bad line", async () => {
+    const { port, got } = await ready();
+    calls.fn.mockRejectedValueOnce(Object.assign(new Error("Meridian is unreachable"), { status: 0, code: "offline" }));
+    calls.fn.mockRejectedValueOnce(new SyntaxError("Unexpected token"));
+    port.postMessage({ id: 1, tool: "ask" });
+    port.postMessage({ id: 2, tool: "ask" });
+    await waitFor(() => expect(got).toHaveLength(2));
+    expect(got).toContainEqual({ id: 1, error: { message: "request failed" } });
+    expect(got).toContainEqual({ id: 2, error: { message: "request failed" } });
+  });
+
+  // AC-plugin-page-stream-14: the order and the ids at the port; the network's chunks are in pluginclient.test.ts.
+  it("posts each partial with its id, before the answer of that id", async () => {
+    const { port, got } = await ready();
+    const open: { partial: (t: string) => void; end: (a: unknown) => void }[] = [];
+    calls.fn.mockImplementation((...a: unknown[]) => new Promise((end) => open.push({ partial: a[5] as (t: string) => void, end })));
+    port.postMessage({ id: 1, tool: "ask" });
+    port.postMessage({ id: 2, tool: "ask" });
+    await waitFor(() => expect(open).toHaveLength(2));
+    open[0]!.partial("a");
+    open[1]!.partial("x");
+    open[0]!.partial("b");
+    open[0]!.end({ result: "ab" });
+    open[1]!.partial("y");
+    open[1]!.end({ error: "no" });
+    await waitFor(() => expect(got).toHaveLength(6));
+    const of = (id: number) => (got as { id: number }[]).filter((g) => g.id === id);
+    expect(of(1)).toEqual([{ id: 1, partial: "a" }, { id: 1, partial: "b" }, { id: 1, result: "ab" }]);
+    expect(of(2)).toEqual([{ id: 2, partial: "x" }, { id: 2, partial: "y" }, { id: 2, error: { message: "no" } }]);
+  });
+
+  // AC-plugin-page-stream-16: what the page stops receiving; the read is cancelled in pluginclient.test.ts.
+  it("posts no partial of a cancelled request", async () => {
+    const { port, got } = await ready();
+    let partial: (t: string) => void = () => {};
+    calls.fn.mockImplementation((...a: unknown[]) => {
+      partial = a[5] as (t: string) => void;
+      return new Promise(() => {});
+    });
+    port.postMessage({ id: 1, tool: "ask" });
+    port.postMessage({ id: 1, cancel: true });
+    await waitFor(() => expect(got).toHaveLength(1));
+    partial("late");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(got).toEqual([{ id: 1, error: { message: "cancelled" } }]);
   });
 
   it("refuses the ninth concurrent request", async () => {

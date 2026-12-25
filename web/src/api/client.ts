@@ -513,9 +513,12 @@ export async function callPluginTool(
   tool: string,
   args: Record<string, unknown> | undefined,
   signal?: AbortSignal,
+  onPartial?: (text: string) => void,
 ): Promise<PluginCallAnswer> {
   if (STATIC_MODE) throw new ApiError(404, "not_found", "not found");
-  const headers: Record<string, string> = { Accept: "application/json", "Content-Type": "application/json", "X-Cartographer-Relay": "1" };
+  // The stream is asked for only by a caller that takes its partials (D-new-plugin-page-stream).
+  const accept = onPartial ? `${STREAM_TYPE}, application/json;q=0.9` : "application/json";
+  const headers: Record<string, string> = { Accept: accept, "Content-Type": "application/json", "X-Cartographer-Relay": "1" };
   if (token) headers.Authorization = `Bearer ${token}`;
   let response: Response;
   try {
@@ -542,7 +545,59 @@ export async function callPluginTool(
     }
     throw new ApiError(response.status, code, message);
   }
+  // The server streams only from the first partial on: what came decides, not what was asked for.
+  if (onPartial && response.headers.get("Content-Type")?.startsWith(STREAM_TYPE)) {
+    return readPluginStream(response, onPartial, signal);
+  }
   return (await response.json()) as PluginCallAnswer;
+}
+
+const STREAM_TYPE = "application/x-ndjson";
+/** The most one partial line of the stream may take. */
+const MAX_PARTIAL_LINE = 128 << 10;
+/** The last line holds a whole result: 1 MiB of text, each byte at most six characters once JSON-escaped. */
+const MAX_FINAL_LINE = (6 << 20) + 64;
+
+/**
+ * Reads the relay's stream: `{partial}` lines, then one `{result}` or `{error}`. A bad or oversized line, or an
+ * end with no last line, fails the call; `signal` cancels the read, which ends the call on the server.
+ */
+async function readPluginStream(response: Response, onPartial: (text: string) => void, signal?: AbortSignal): Promise<PluginCallAnswer> {
+  const failed = () => new ApiError(0, "error", "request failed");
+  const aborted = () => new DOMException("aborted", "AbortError");
+  if (!response.body) throw failed();
+  const reader = response.body.getReader();
+  const cancel = () => void reader.cancel().catch(() => {});
+  signal?.addEventListener("abort", cancel);
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for (;;) {
+      if (signal?.aborted) throw aborted();
+      const { done, value } = await reader.read();
+      if (signal?.aborted) throw aborted(); // a cancelled reader reports a plain end
+      if (done) throw failed();
+      const lines = (buffer + decoder.decode(value, { stream: true })).split("\n");
+      buffer = lines.pop()!;
+      for (const line of lines) {
+        if (line.length > MAX_FINAL_LINE) throw failed();
+        const message = JSON.parse(line) as Record<string, unknown> | null;
+        const keys = Object.keys(message ?? {});
+        const [key] = keys;
+        const text = key ? message![key] : undefined;
+        if (keys.length !== 1 || typeof text !== "string") throw failed();
+        if (key === "result") return { result: text };
+        if (key === "error") return { error: text };
+        if (key !== "partial" || line.length > MAX_PARTIAL_LINE) throw failed();
+        if (signal?.aborted) throw aborted();
+        onPartial(text);
+      }
+      if (buffer.length > MAX_FINAL_LINE) throw failed();
+    }
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    cancel(); // nothing after the last line is wanted
+  }
 }
 
 /** The branding the Atlas wears; a 404 is "no branding" (null), any other failure rejects. */

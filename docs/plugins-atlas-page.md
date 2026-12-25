@@ -46,7 +46,7 @@ and is refused.
 
 ## The message
 
-The page asks, the Atlas answers once. When its listener is installed, the page posts to its parent:
+The page asks, the Atlas answers. When its listener is installed, the page posts to its parent:
 
 ```js
 window.parent.postMessage({ type: "cartographer:ready", version: 2 }, "*");
@@ -107,9 +107,17 @@ On the server, the abort closes the request: the script stops, its outgoing `htt
 frees. Inside a `kb.call` the script stops when that core tool returns. The audit shows the attempt and its completion, with
 outcome `application_error`.
 
+A tool that sends its text in pieces ([plugins-server-scripts](plugins-server-scripts.md) §Streaming to the page) reaches
+the page as zero or more `{id, partial}` messages, `partial` a string, in order and before the `{id, result}` or
+`{id, error}` of that id. Nothing is asked of the page: one that ignores `partial` loses nothing. The `result` is what the
+tool returns, which may or may not equal the pieces joined. A page like the one above shows them
+by handling `"partial" in m.data` before the answer, for example by appending the text to what it shows and replacing it
+with `result` at the end. A cancel stops
+the pieces too: after `cancelled` nothing more arrives for that request.
+
 The 30-minute capability only loads the page's files. Calls use the Atlas's own session, so a page that has been open for
 longer keeps calling; one that loads a file after a restart or a new approval gets a 404 until the user opens it again.
-Streams, the client side and write calls are out of scope.
+The client side and write calls are out of scope.
 
 ## Serving it
 

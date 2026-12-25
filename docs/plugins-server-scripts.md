@@ -93,13 +93,49 @@ plugin); what must last goes in the KB with `kb.call` ([D2893](decisions/D2893-p
 A server script may `export` functions and `plugins.call` the exports of the plugins it depends on, on the same KB and
 under each callee's own pin: [plugins-exports](plugins-exports.md) §On the server.
 
+## Streaming to the page
+
+`emit(text)`, a builtin of server scripts only, sends partial text to the Atlas page that called the tool, while the tool
+still runs ([plugins-atlas-page](plugins-atlas-page.md) §Calling the plugin). With `on_line` of `http.request`
+([plugins](plugins.md) §Network and environment for scripts) a script passes a model's answer on as it arrives:
+
+```python
+def ask(params):
+    parts = []
+    def on_line(line):
+        if line.startswith("data: {"):
+            text = json.decode(line[6:]).get("text", "")   # the model's own format
+            parts.append(text)
+            emit(text)
+    r = http.request("POST", "https://api.example.com/v1/chat", body = json.encode({"q": params["question"]}),
+                     timeout = 300, on_line = on_line)
+    if r["status"] != 200:
+        fail("the model answered %d" % r["status"])
+    return "".join(parts)
+
+tool("ask", ask, "Ask the model", atlas = True,
+     params = {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]})
+```
+
+The `timeout` of `http.request` covers the whole answer and is 30 s when left out, so a script that streams a long one
+raises it. The whole call is bounded too, by the pin's `call_timeout` (30 s when the pin sets none, at most 5m;
+[deployment](deployment.md)), so a longer answer also needs the operator to raise that.
+
+The page receives only what the script passes to `emit`. Over MCP, and in any call that is not a page's stream, `emit`
+does nothing and is not an error: the caller gets the returned value alone, so one tool serves the page and an agent.
+`emit` takes a UTF-8 string of at most 64 KiB at a time, and one call, the exports it calls included, at most 1 MiB in
+all, counted apart from the result; past it the call fails with a limit error. It never waits for the page: a page that
+does not keep up (more than 256 KiB waiting, or a write that takes over 10 s) has its call cancelled. It grants no
+permission and writes nothing, and works in an export too, for the page of the outer call. It exists only during a call.
+
 ## Tools in the bridge
 
 Meridian now has plugin tools of its own: a server script's tools are served as `<plugin>_<tool>` on the KBs of the
 pin, listed by `tools/list`, and read-only (`readOnlyHint`) exactly when registered `writes=False`
 ([control-plane](control-plane.md) §Plugin tools). A tool of `server.star` (not `export`, not a client's `tool`) may also be
 registered `atlas=True` (default false, needs `writes=False`, else the script does not load): the plugin's own Atlas page may
-then call it ([plugins-atlas-page](plugins-atlas-page.md) §Calling the plugin). `plugin validate` and the install and update
+then call it ([plugins-atlas-page](plugins-atlas-page.md) §Calling the plugin), and receive what it passes to `emit`
+(§Streaming to the page). `plugin validate` and the install and update
 preview show it as `tool <plugin>_<name> (atlas)`, which is the approver's consent, and `plugin update` flags a tool that gains
 it as `!! PERMISSION ADDED`. A client plugin that registers a tool of the same served name loses
 it: the bridge drops a name Meridian serves (D1757).
