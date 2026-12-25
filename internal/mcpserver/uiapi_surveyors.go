@@ -170,7 +170,8 @@ func (s *surveyorStore) repairOwners(kb string, observed func(principal string) 
 // kb: while it is non-empty the server's background repair of kb is paused. It
 // is the seam the maintenance view reads.
 func (m *MultiKBServer) RepairDelegates(kb string) []string {
-	srv, ok := m.servers[kb]
+	ms := m.set()
+	srv, ok := ms.servers[kb]
 	if !ok {
 		return []string{}
 	}
@@ -391,6 +392,7 @@ func clampCount(n int64) int64 {
 // can write and this server mounts. None left answers the 404 of an unknown KB,
 // so the route is no existence oracle. The heartbeat grants nothing.
 func (m *MultiKBServer) handleSurveyors(w http.ResponseWriter, r *http.Request) {
+	ms := m.setFor(r.Context())
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		writeUIError(w, http.StatusMethodNotAllowed, uiCodeMethodNotAllow, "use POST", "")
@@ -479,7 +481,7 @@ func (m *MultiKBServer) handleSurveyors(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		seen[name] = true
-		if _, mounted := m.servers[name]; mounted && p.ID != "" && surveyorMayWrite(p.Policy, name) {
+		if _, mounted := ms.servers[name]; mounted && p.ID != "" && surveyorMayWrite(p.Policy, name) {
 			accepted = append(accepted, name)
 		}
 	}
@@ -530,7 +532,7 @@ func (m *MultiKBServer) handleSurveyors(w http.ResponseWriter, r *http.Request) 
 	kbs := make(map[string]kbIdle, len(accepted))
 	for _, name := range accepted {
 		var e kbIdle
-		if at, ok := m.servers[name].lastActivity(); ok {
+		if at, ok := ms.servers[name].lastActivity(); ok {
 			s := at.Format(time.RFC3339Nano)
 			idle := int64(now.Sub(at) / time.Second)
 			if idle < 0 {

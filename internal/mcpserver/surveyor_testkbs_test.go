@@ -35,7 +35,7 @@ func TestSurveyorPayloadsOfTheTestKBsAreAcceptedByTheRoutes(t *testing.T) {
 		multi.MountKB(name, func(s *Server) { RegisterKBTools(s, k, Deps{}) })
 		perms = append(perms, auth.Permission{KB: name, Write: true})
 	}
-	for _, s := range multi.servers {
+	for _, s := range multi.set().servers {
 		s.now = clock.now
 	}
 	ts := auth.NewScopedTokenStore([]auth.ScopedToken{{Token: "t0k3n-9x", Principal: "dev-principal", Kind: auth.KindSurveyor, Policy: auth.Policy{Permissions: perms}}})

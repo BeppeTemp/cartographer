@@ -245,6 +245,7 @@ type runsBody struct {
 // route, so it is no existence oracle either. A run for a KB the caller cannot
 // write or the server does not mount is dropped, not refused.
 func (m *MultiKBServer) handleSurveyorRuns(w http.ResponseWriter, r *http.Request) {
+	ms := m.setFor(r.Context())
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		writeUIError(w, http.StatusMethodNotAllowed, uiCodeMethodNotAllow, "use POST", "")
@@ -296,7 +297,7 @@ func (m *MultiKBServer) handleSurveyorRuns(w http.ResponseWriter, r *http.Reques
 	runs := make([]surveyorRun, 0, len(body.Runs))
 	p := auth.PrincipalFromContext(r.Context())
 	writable := func(kb string) bool {
-		_, mounted := m.servers[kb]
+		_, mounted := ms.servers[kb]
 		return mounted && p.ID != "" && surveyorMayWrite(p.Policy, kb)
 	}
 	for _, x := range body.Runs {

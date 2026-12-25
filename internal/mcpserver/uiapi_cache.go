@@ -267,7 +267,7 @@ func canonicalQuery(q url.Values, allowed []string) (string, bool) {
 // Called once after the KBs are mounted, in the background; a write
 // invalidates lazily (the next read recomputes), never ahead of a request.
 func (m *MultiKBServer) WarmUI() {
-	for name, srv := range m.servers {
+	for name, srv := range m.set().servers {
 		if srv.kbRef == nil {
 			continue
 		}

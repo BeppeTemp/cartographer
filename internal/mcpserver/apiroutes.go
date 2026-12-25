@@ -316,6 +316,7 @@ func buildAPIRoutes(routes []apiRoute) []apiRoute {
 // The one POST of the UI API, a plugin page's tool relay, is not in this table
 // (handleUIAPI branches before here, uiapi_pluginrelay.go): a table of reads stays one.
 func (m *MultiKBServer) serveAPI(w http.ResponseWriter, r *http.Request, prefix string, tiers apiTier) {
+	ms := m.setFor(r.Context())
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		writeUIError(w, http.StatusMethodNotAllowed, uiCodeMethodNotAllow,
@@ -351,7 +352,7 @@ func (m *MultiKBServer) serveAPI(w http.ResponseWriter, r *http.Request, prefix 
 	}
 
 	name := segments[1]
-	srv, ok := m.servers[name]
+	srv, ok := ms.servers[name]
 	if !ok || srv.kbRef == nil || !uiKBVisible(r.Context(), srv.kbRef) {
 		writeUINotFound(w)
 		return

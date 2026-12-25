@@ -286,9 +286,9 @@ func TestProvisionedContextCarrier(t *testing.T) {
 	// handler, so the handler is what is exercised.
 	f := newViewFixture(t, nil, "kb-a", "kb-b")
 	views := func() int {
-		f.multi.routedMu.Lock()
-		defer f.multi.routedMu.Unlock()
-		return len(f.multi.routedViews)
+		f.multi.set().views.mu.Lock()
+		defer f.multi.set().views.mu.Unlock()
+		return len(f.multi.set().views.byKey)
 	}
 	plain := RoutedMountPath + "?kbs=kb-a"
 	if rr := f.post(t, tokAdmin, plain, toolsListBody); rr.Code != http.StatusOK {

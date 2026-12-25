@@ -182,10 +182,11 @@ type uiVisibleKB struct {
 // visibleKBs is the one loop that decides which KBs the caller is shown, sorted
 // by name: GET /kbs and GET /kb-map both call it, so their sets cannot drift.
 func (m *MultiKBServer) visibleKBs(ctx requestContext) []uiVisibleKB {
-	_, infos, _ := m.readiness()
+	ms := m.setFor(ctx)
+	_, infos, _ := ms.readiness()
 	var out []uiVisibleKB
 	for _, info := range infos {
-		srv, ok := m.servers[info.Name]
+		srv, ok := ms.servers[info.Name]
 		if !ok || srv.kbRef == nil || !uiKBVisible(ctx, srv.kbRef) {
 			continue
 		}

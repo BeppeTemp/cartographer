@@ -69,7 +69,7 @@ func (c *pushHealthCache) refresh(name string, k *kb.KB, now time.Time) {
 func (m *MultiKBServer) refreshPushHealth(ctx context.Context) {
 	sem := make(chan struct{}, pushHealthWorkers)
 	var wg sync.WaitGroup
-	for name, srv := range m.servers {
+	for name, srv := range m.set().servers {
 		if srv.kbRef == nil {
 			continue
 		}

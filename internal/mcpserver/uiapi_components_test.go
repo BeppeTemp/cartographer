@@ -156,7 +156,7 @@ func TestMaintenanceSummary_NamesWhoRepairs(t *testing.T) {
 	}
 	// Handed over: a live Surveyor declaring repair, seen repairing.
 	f.beatOK(t, "surv", repairBeat("w-1", nil))
-	f.multi.servers["kb-a"].noteSurveyorRepair("surv")
+	f.multi.set().servers["kb-a"].noteSurveyorRepair("surv")
 	if st, owner, by, since := f.repairOf(t); st != "surveyor" || owner != "surveyor" || by != "team-a" || !since {
 		t.Fatalf("handed over: %s %s %q %v", st, owner, by, since)
 	}
@@ -244,7 +244,7 @@ func TestComponentRoutes_KindMatrix(t *testing.T) {
 func TestTouchActivity_ByKind(t *testing.T) {
 	t.Parallel()
 	f := kindFixture(t)
-	s := f.multi.servers["kb-a"]
+	s := f.multi.set().servers["kb-a"]
 	// A declared surveyor is no activity even with no live declaration.
 	s.touchActivity("surv", true, "kb_status")
 	if _, ok := s.lastActivity(); ok {

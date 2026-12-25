@@ -186,13 +186,14 @@ func (m *MultiKBServer) uiPlaceholders(w http.ResponseWriter, r *http.Request, s
 // would disclose what it declares.
 func (m *MultiKBServer) attachPlaceholderConflicts(r *http.Request, self *Server, reg kb.PathRegistry, keys map[string]*uiPlaceholderKey) {
 	ctx := r.Context()
-	names := make([]string, 0, len(m.servers))
-	for name := range m.servers {
+	ms := m.setFor(ctx)
+	names := make([]string, 0, len(ms.servers))
+	for name := range ms.servers {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		other := m.servers[name]
+		other := ms.servers[name]
 		if other == self || other.kbRef == nil || !WholeVisible(ctx, other.kbRef, false) {
 			continue
 		}
@@ -912,11 +913,12 @@ type uiWhoamiBody struct {
 // scopes. It is the caller's own policy, so nothing in it is anyone else's;
 // the rules are narrowed to the KBs this server mounts.
 func (m *MultiKBServer) uiWhoami(w http.ResponseWriter, r *http.Request) {
+	ms := m.setFor(r.Context())
 	p := auth.PrincipalFromContext(r.Context())
 	rules := []uiRuleRow{}
 	seen := map[string]bool{}
 	for _, rule := range p.Policy.Permissions {
-		if _, mounted := m.servers[rule.KB]; !mounted {
+		if _, mounted := ms.servers[rule.KB]; !mounted {
 			continue
 		}
 		row := uiRuleRow{KB: rule.KB, Write: rule.Write, Maps: rule.Maps, Journals: rule.Journals, Types: rule.Types}
