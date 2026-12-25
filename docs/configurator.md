@@ -1345,7 +1345,7 @@ paths" table materialized in the instructions block — the block's placeholder 
 agents here, and to `cartographer paths set` when resolution fails (`docs/sync.md` §Path portability placeholders), as well
 as a standalone debugging tool.
 
-When a key is not found, stderr carries, after the `Error:` line, one line with the question to ask the person (quoting the `paths.yaml` description, if any) and the commands that fix it (`cartographer paths set <kind>:<key> <folder>`, `cartographer sync` and `cartographer paths suggest`; the hint quotes the key and path for the shell of the OS it runs on, single quotes with `'` closed and reopened in a POSIX shell and doubled in PowerShell, when they hold special characters); stdout stays empty and the exit code is 1. A key outside the key grammar exits 2 instead: stderr gives the reason and says to rename the key in the KB that cites it, since neither `paths set` nor `paths suggest` can resolve it.
+When a key is not found, stderr carries, after the `Error:` line, one line with the question to ask the person (quoting the `paths.yaml` description, if any) and the commands that fix it (`cartographer paths set <kind>:<key> "<folder>"`, `cartographer sync` and `cartographer paths suggest`; the command names the key only when it is a plain word (else it says to run `cartographer paths set` with this key and the folder), and the folder is the literal `"<folder>"`); stdout stays empty and the exit code is 1. Any failure to resolve also names on stderr the client file read, from the home folder whatever the current folder (a successful `resolve` adds nothing, except for a key resolved by the KB's declared default, not by a `paths:` entry or, for `repo:`, the clone search: one `note:` line on stderr says so, with the same stdout and exit code). With that file missing, the fix named is `cartographer connect`, never `paths set`. With a file that does not load, `resolve` gives no folder (not even the declared default): exit 1, empty stdout, and stderr names the file and the reason, as `paths list` does; `paths list` says the same state on stderr, prints no line advising `paths set`, `paths ignore` or `sync`, and still exits 0. A key outside the key grammar exits 2 instead: stderr gives the reason and says to rename the key in the KB that cites it, since neither `paths set` nor `paths suggest` can resolve it.
 
 ```bash
 cartographer resolve repo:cartographer          # short form: key = last segment of the remote
@@ -1391,11 +1391,11 @@ unreachable, predates the route or refuses the token costs a debug line, never t
 ### `cartographer paths [list [--json]] | suggest | set <key> <path> | ignore <key> | unset <key>`
 
 The placeholder keys the last sync met, and the command that records where they live on this
-machine (D262). No network call: everything is read from the lockfile and `.cartographer.yaml`.
+machine (D262). No network call: everything is read from the lockfile and the `.cartographer.yaml` of the home folder, whatever the current folder; `list` and `set` name that file on stderr, and say when one in the current folder is not read.
 
 ```bash
 cartographer paths                          # = paths list: every key, its KB(s), path or failure reason; a question and command under each unresolved one
-cartographer paths list --json              # {"placeholders": [{key, kbs, path | reason, description, default, declared_by, ignored}]}
+cartographer paths list --json              # {"client_file": "<path>", "placeholders": [{key, kbs, path | reason, description, default, declared_by, ignored}]}
 cartographer paths set path:kubeconfig ~/.kube/config
 cartographer paths set repo:dotfiles ~/src/dotfiles   # answers `paths: repo:dotfiles -> <path>`: the echo carries the `<kind>:<key>` id
 cartographer paths ignore repo:work-tools      # never exists on this machine: stop reporting it (D282)

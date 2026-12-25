@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"github.com/BeppeTemp/cartographer/internal/mcpexec"
@@ -211,6 +212,30 @@ func printPathsUsage(w io.Writer) {
 	fmt.Fprintln(w, "set, ignore and unset edit .cartographer.yaml; apply them with: cartographer sync")
 }
 
+// clientFileNotice names, for stderr, the client file a command read. It is
+// always the one in dir (the home folder, clientconfig.TargetDir), so a
+// .cartographer.yaml in the current folder is called out as not read: an empty
+// answer must not pass for "nothing configured".
+func clientFileNotice(dir string) string {
+	read := clientconfig.Path(dir)
+	notice := fmt.Sprintf("client file: %s (read from every folder; the current folder does not matter)\n", escapeControl(read))
+	cwd, err := os.Getwd()
+	if err != nil {
+		return notice
+	}
+	here := clientconfig.Path(cwd)
+	hereInfo, err := os.Stat(here)
+	if err != nil {
+		return notice
+	}
+	// The same file by another name (the home folder reached through a link)
+	// is the one that was read.
+	if readInfo, err := os.Stat(read); err == nil && os.SameFile(readInfo, hereInfo) {
+		return notice
+	}
+	return notice + escapeControl(here) + " is not read\n"
+}
+
 // cmdPathsList prints every key the lockfile records — no network call: it
 // shows what the last sync found, which is what `status` summarizes.
 func cmdPathsList(args []string) int {
@@ -225,6 +250,7 @@ func cmdPathsList(args []string) int {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
 	}
+	fmt.Fprint(os.Stderr, clientFileNotice(dir))
 	lf, err := provisioning.ReadLockFile(lockFilePath(dir))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
@@ -238,10 +264,20 @@ func cmdPathsList(args []string) int {
 			rows[i].Reason = okf.InvalidPlaceholderKeyReason()
 		}
 	}
-	// A missing config is not an error here: nothing is ignored yet.
+	// A missing or broken client file does not fail the list, which comes from
+	// the lock, but it is said: nothing is ignored, and nothing can be set.
 	var ignored []string
-	if cfg, err := clientconfig.Load(dir); err == nil {
+	cfg, err := clientconfig.Load(dir)
+	// `paths set`, `paths ignore` and `sync` fail without a client file that
+	// loads, so no line of the list advises them then.
+	usable := err == nil
+	switch {
+	case err == nil:
 		ignored = cfg.IgnoredPaths
+	case errors.Is(err, os.ErrNotExist):
+		fmt.Fprintf(os.Stderr, "%s is missing: run `cartographer connect`, which writes it\n", escapeControl(clientconfig.Path(dir)))
+	default:
+		fmt.Fprintf(os.Stderr, "%s could not be loaded: correct the file: %s\n", escapeControl(clientconfig.Path(dir)), escapeControl(err.Error()))
 	}
 	for i := range rows {
 		rows[i].Ignored = !rows[i].Resolved() && containsString(ignored, rows[i].Key)
@@ -249,13 +285,19 @@ func cmdPathsList(args []string) int {
 
 	if *asJSON {
 		out, _ := json.MarshalIndent(struct {
+			ClientFile   string           `json:"client_file"`
 			Placeholders []placeholderRow `json:"placeholders"`
-		}{rows}, "", "  ")
+		}{clientconfig.Path(dir), rows}, "", "  ")
 		fmt.Println(string(out))
 		return 0
 	}
 	if len(rows) == 0 {
-		fmt.Println("no placeholder recorded — run `cartographer sync` first, or the connected KBs cite none")
+		next := ""
+		if usable {
+			next = ": run `cartographer sync`, or the connected KBs cite none"
+		}
+		fmt.Printf("no placeholder recorded in %s (client file %s)%s; this reads the home folder whatever the current folder\n",
+			escapeControl(lockFilePath(dir)), escapeControl(clientconfig.Path(dir)), next)
 		return 0
 	}
 	unresolved, invalid := 0, 0
@@ -293,7 +335,7 @@ func cmdPathsList(args []string) int {
 		}
 		// The question and the command of an unresolved key; one outside the
 		// grammar has neither (see the closing line).
-		if _, k, ok := okf.SplitPlaceholderID(r.Key); ok && !r.Resolved() && !r.Ignored && okf.ValidPlaceholderKey(k) {
+		if _, k, ok := okf.SplitPlaceholderID(r.Key); ok && usable && !r.Resolved() && !r.Ignored && okf.ValidPlaceholderKey(k) {
 			run := "cartographer paths set with this key and the folder"
 			if cmd, ok := okf.PathsSetCommand(r.Key); ok {
 				run = cmd
@@ -301,7 +343,7 @@ func cmdPathsList(args []string) int {
 			fmt.Printf("\t%s; run: %s\n", okf.PathsQuestion(r.Key, r.Description), run)
 		}
 	}
-	if unresolved > 0 {
+	if unresolved > 0 && usable {
 		fmt.Printf("\n%d unresolved — record each with `cartographer paths set <key> <path>` (or `cartographer paths ignore <key>` if it never exists here), then run `cartographer sync`\n", unresolved)
 	}
 	if invalid > 0 {
@@ -447,6 +489,9 @@ func pathExists(p string) bool {
 func cmdPathsSet(args []string) int {
 	if len(args) != 2 || args[0] == "" || args[1] == "" {
 		fmt.Fprintln(os.Stderr, "Usage: cartographer paths set <key> <path>")
+		if len(args) > 2 {
+			fmt.Fprintln(os.Stderr, "the folder has spaces: put it in quotes")
+		}
 		return 2
 	}
 	key, kind := pathsConfigKey(args[0])
@@ -493,6 +538,7 @@ func cmdPathsSet(args []string) int {
 		fmt.Printf("note: %s has no repo: or path: prefix: it is stored as the name %s and resolves {{repo:%s}} and {{path:%s}}\n", key, key, key, key)
 	}
 	fmt.Println("apply it with: cartographer sync")
+	fmt.Fprint(os.Stderr, clientFileNotice(dir))
 	return 0
 }
 
@@ -621,7 +667,7 @@ func loadConfigForPaths() (string, *clientconfig.Config, func(), int) {
 		return "", nil, noop, 2
 	}
 	if _, err := os.Stat(clientconfig.Path(dir)); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %s not found — run `cartographer connect` first\n", clientconfig.Path(dir))
+		fmt.Fprintf(os.Stderr, "Error: %s not found in the home folder, which is read from every folder — run `cartographer connect` first: it writes the file\n", clientconfig.Path(dir))
 		return "", nil, noop, 2
 	}
 	release, err := lockClient(dir)
