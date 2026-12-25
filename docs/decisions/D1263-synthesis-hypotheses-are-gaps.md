@@ -1,5 +1,6 @@
 ---
 topic: data-plane
+amended_by: D100027
 ---
 
 # D1263 — A synthesis hypothesis is a gap Contradiction, written behind a worker-side guard

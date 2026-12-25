@@ -242,7 +242,7 @@ An alternative never weakens a rule: a delegated session never deletes a concept
    A gap makes the wait visible; the item stays listed until the answer is written:
    - `search` first for an open gap on the same concept and question; if one exists, `concept_patch`
      it with the new evidence instead of opening a second;
-   - otherwise `concept_new` a `Contradiction` (map: the KB's contradiction map) with
+   - otherwise `concept_write` (or `concept_new` when the KB has a template for gaps) a `Contradiction` (map: the KB's contradiction map) with
      `contradiction_kind: open_question` (a question raised) or `missing_context` (the KB lacks
      information it should have), `resolution_status: open`, `involves` the concepts, `title` the
      question in one sentence, the body the evidence and the options. Gaps never block a gate
@@ -250,7 +250,11 @@ An alternative never weakens a rule: a delegated session never deletes a concept
    - the next session meets the item again, finds the open gap in step 1 and does not ask twice.
      Count the item against the budget.
    Closing a gap later (the answer arrives) is `concept_patch` (`resolution_status: resolved`), (`resolved` or `wontfix` are the only closing values; `conflict_resolve` is not in `tools/list`); step 1 reads the open ones back.
-   A gap with `origin: synthesis` is a Surveyor's hypothesis, not a fact: leave its `origin` and `confidence`, and close it with `resolution_status: resolved`, `resolution` (the prose) and `resolution_outcome: confirmed` after writing what it proposed through the normal path, or `rejected` with the reason (a rejected one is never proposed again).
+   A gap with `origin: synthesis` is a Surveyor's hypothesis, not a fact: leave its `origin` and `confidence`, and record the check in `resolution_outcome`. Closing is `resolution_status: resolved` with a `resolution` (the prose) and `resolution_date`; a closed id is never proposed again.
+   - `confirmed`: write what it proposed through the normal path, then close.
+   - `rejected`: close, the reason in `resolution`.
+   - `partial`: write the confirmed half through the normal path, then close, `resolution` saying what was confirmed and what was not; a new open gap for the rest with `concept_write` (or `concept_new` when the KB has a template for gaps): a new id, `contradiction_kind: open_question` or `missing_context` (without one it counts as a contradiction and blocks the commit gate), `resolution_status: open`, `involves` the pages still in question, and no `origin`, because it is no longer the Surveyor's hypothesis.
+   - `unverifiable`: do not close. `concept_patch` `status: blocked`, `waiting_on`, `review_after` (a date, required), `resolution_outcome: unverifiable`, the reason in the body; `work_list` still lists it. If the map's `status` values refuse `blocked`, use the map's blocked word, or add it with `map_update` (`reason` required): `field_values` is replaced whole, so send the existing one with `blocked` added (read it with `map_list`, which gives `field_values` in the nested form `map_update` takes; `concept_read` of the map does not). `loosened` in the answer must name only `blocked`, or something was lost. Later, set the real outcome and close, and `unset` `status`, `waiting_on` and `review_after` (if the map requires `status`, set a closed one it allows): a blocked `status` keeps the closed gap in `work_list`.
 
 5b. **Harvest and archive.** `kb_review` `kind: "harvest_candidate"`: a journal entry that is closed
    and older than the journal's `harvest_after` (default 45 days). Extracting the durable facts is

@@ -85,7 +85,12 @@ A Surveyor's synthesis task (D1263) also writes gaps, marked `origin: synthesis`
 evidence in `provenance`: they are hypotheses, not claims. Whoever confirms one writes the
 content through the normal path, then closes the item with `resolution_status: resolved`, a
 `resolution` and `resolution_outcome: confirmed`; rejecting it is the same with `rejected`
-and the reason in `resolution`, so it is never proposed again.
+and the reason in `resolution`. When only part is confirmed, the outcome is `partial`: write the
+confirmed half through the normal path, then close; the `resolution` says what was confirmed and
+what was not, and what is left goes into a new open gap. When the check cannot be done now, the outcome is `unverifiable` and the gap stays open,
+with `status: blocked`, `waiting_on` and a `review_after` date; `work_list` keeps listing it.
+A closed id is never proposed again
+([data-plane.md](data-plane.md) has the full rules).
 
 ## Register what you ingest
 
