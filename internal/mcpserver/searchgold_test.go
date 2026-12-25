@@ -27,6 +27,8 @@ const (
 
 type goldFloor struct{ Recall, MRR float64 }
 
+// AC-search-stopwords-13: the natural keys are floors like the other types'.
+//
 // goldFloors is keyed "<tool>/<backend>/<type>". Each is the measured value of a
 // report-mode run (SEARCHGOLD_REPORT=1, three identical runs, every key 1.00)
 // less the margin 0.02 (recall) and 0.03 (MRR), confirmed in review.
@@ -36,21 +38,25 @@ var goldFloors = map[string]goldFloor{
 	"graph_context/memory/alias":   {Recall: 0.98, MRR: 0.97},
 	"graph_context/memory/fold":    {Recall: 0.98, MRR: 0.97},
 	"graph_context/memory/partial": {Recall: 0.98, MRR: 0.97},
+	"graph_context/memory/natural": {Recall: 0.98, MRR: 0.97},
 	"graph_context/sqlite/title":   {Recall: 0.98, MRR: 0.97},
 	"graph_context/sqlite/body":    {Recall: 0.98, MRR: 0.97},
 	"graph_context/sqlite/alias":   {Recall: 0.98, MRR: 0.97},
 	"graph_context/sqlite/fold":    {Recall: 0.98, MRR: 0.97},
 	"graph_context/sqlite/partial": {Recall: 0.98, MRR: 0.97},
+	"graph_context/sqlite/natural": {Recall: 0.98, MRR: 0.97},
 	"search/memory/title":          {Recall: 0.98, MRR: 0.97},
 	"search/memory/body":           {Recall: 0.98, MRR: 0.97},
 	"search/memory/alias":          {Recall: 0.98, MRR: 0.97},
 	"search/memory/fold":           {Recall: 0.98, MRR: 0.97},
 	"search/memory/partial":        {Recall: 0.98, MRR: 0.97},
+	"search/memory/natural":        {Recall: 0.98, MRR: 0.97},
 	"search/sqlite/title":          {Recall: 0.98, MRR: 0.97},
 	"search/sqlite/body":           {Recall: 0.98, MRR: 0.97},
 	"search/sqlite/alias":          {Recall: 0.98, MRR: 0.97},
 	"search/sqlite/fold":           {Recall: 0.98, MRR: 0.97},
 	"search/sqlite/partial":        {Recall: 0.98, MRR: 0.97},
+	"search/sqlite/natural":        {Recall: 0.98, MRR: 0.97},
 	"search/memory/ancestor":       {Recall: 0.98, MRR: 0.97},
 	"search/memory/subtree":        {Recall: 0.98, MRR: 0.97},
 	"search/sqlite/ancestor":       {Recall: 0.98, MRR: 0.97},

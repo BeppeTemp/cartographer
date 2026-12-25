@@ -1,5 +1,6 @@
 ---
 topic: control-plane
+amended_by: D100026
 ---
 
 # D343 — MCP denials name a reason, reads expose the vocabularies, search rescues thin AND results
