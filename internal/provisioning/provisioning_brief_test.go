@@ -261,6 +261,20 @@ func TestShared_Convergence(t *testing.T) {
 	}
 }
 
+// AC-map-descriptions-10: the block names the Maps alone, so a description in a
+// _map.md moves neither its bytes nor its hash.
+func TestShared_MapDescriptionsStayOutOfTheBlock(t *testing.T) {
+	root := makeKBWithArchives(t, map[string][]string{"entities": {"a.md"}})
+	build := func() contract.Manifest { return buildSignedManifest(t, map[string]string{"kb-1": root}) }
+	base := t.TempDir()
+	r1, content1 := applyBlock(t, build(), base, provisioning.Lock{})
+	writeFile(t, filepath.Join(root, "data", "entities", "_map.md"), "---\nkind: map\ndescription: One page per entity\n---\n")
+	r2, content2 := applyBlock(t, build(), base, r1.NewLock)
+	if len(r2.Written) != 0 || content2 != content1 || !strings.Contains(content1, "Maps: entities/") {
+		t.Errorf("a description changed the block: %+v\n%s", r2.Written, content2)
+	}
+}
+
 // #1316: "Archives:" became "Maps:". A block an older release wrote with the
 // old word is rewritten once, then stays byte-identical; and the guide-only
 // texts (cold start, procedures list) never reach the block (D1182).

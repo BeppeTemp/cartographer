@@ -228,6 +228,9 @@
           "concepts": {
             "type": "integer"
           },
+          "description": {
+            "type": "string"
+          },
           "expanded_concepts": {
             "type": "integer"
           },
