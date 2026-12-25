@@ -77,8 +77,16 @@ next:
 }
 
 // sshBatchCommand is the ssh invocation that never asks: no password or
-// passphrase prompt, and a bounded connect.
-const sshBatchCommand = "ssh -o BatchMode=yes -o ConnectTimeout=10"
+// passphrase prompt, a bounded connect and keep-alives.
+const sshBatchCommand = "ssh -o BatchMode=yes -o ConnectTimeout=10 " + SSHKeepAlive
+
+// SSHKeepAlive ends an ssh connection whose peer is gone in about one minute.
+const SSHKeepAlive = "-o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+
+// CloneStall is how long an http(s) clone may receive nothing before git ends
+// it. Five minutes and not one: a proxy that buffers may pass nothing on while
+// the forge packs. It bounds the silence, never the duration.
+var CloneStall = 5 * time.Minute
 
 // netEnv is gitEnv for a command that talks to the remote. On top of it, ssh
 // runs in batch mode — unless GIT_SSH_COMMAND or GIT_SSH is already set by the caller or
@@ -274,7 +282,11 @@ func cloneAnonymous(ctx context.Context, remote, dest string, extra ...string) e
 // GIT_SSH_COMMAND is set only for an ssh remote and only when nobody else
 // provided one: an operator who configured a proxy command, an identity file
 // or a jump host has said how to reach their forge, and overwriting that
-// breaks a working setup to prevent a hypothetical one.
+// breaks a working setup to prevent a hypothetical one. The limit on a silent
+// http(s) transfer follows the same rule, for the two GIT_HTTP_LOW_SPEED_*
+// variables and for http.lowSpeed* in git config, which the environment would
+// override. They are environment and not -c: GIT_CONFIG_COUNT is taken by the
+// KB's credential helper.
 func cloneEnv(remote string, extra []string) []string {
 	env := gitEnv(extra)
 	// A redirect or a submodule must not reintroduce a transport helper
@@ -282,10 +294,48 @@ func cloneEnv(remote string, extra []string) []string {
 	if !hasEnv(env, "GIT_ALLOW_PROTOCOL") {
 		env = append(env, "GIT_ALLOW_PROTOCOL="+strings.Join(allowedRemoteSchemes, ":"))
 	}
-	if !isSSHRemote(remote) || hasEnv(env, "GIT_SSH_COMMAND") {
+	if !isSSHRemote(remote) {
+		if hasEnv(env, "GIT_HTTP_LOW_SPEED_LIMIT") || hasEnv(env, "GIT_HTTP_LOW_SPEED_TIME") || hasSpeedLimitConfig(remote, env) {
+			return env
+		}
+		return append(env, "GIT_HTTP_LOW_SPEED_LIMIT=1",
+			"GIT_HTTP_LOW_SPEED_TIME="+strconv.Itoa(int(CloneStall/time.Second)))
+	}
+	if hasEnv(env, "GIT_SSH_COMMAND") {
 		return env
 	}
-	return append(env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=10")
+	return append(env, "GIT_SSH_COMMAND="+sshBatchCommand)
+}
+
+// hasSpeedLimitConfig reports whether git config sets http.lowSpeedLimit or
+// http.lowSpeedTime for remote, plainly or under http.<url>.
+func hasSpeedLimitConfig(remote string, env []string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cfg := procattr.Hide(exec.CommandContext(ctx, "git", "config", "--get-urlmatch", "http", remote))
+	cfg.Env = env
+	killGroupOnCancel(cfg)
+	cfg.WaitDelay = time.Second
+	out, err := cfg.Output()
+	return err == nil && strings.Contains(string(out), "http.lowspeed")
+}
+
+// AwaitAnswer asks remote for its HEAD and returns a *RemoteTimeoutError when
+// limit passes with no answer. It looks at time only: any other failure is nil,
+// left to the clone that follows, whose error has the cause and the remedy.
+func AwaitAnswer(ctx context.Context, remote string, limit time.Duration, env ...string) error {
+	if ValidateRemote(remote) != nil {
+		return nil
+	}
+	// cloneEnv first: its config probe is not the remote's time (see runGitNet).
+	env = cloneEnv(remote, env)
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	_, err := netCommand(ctx, env, "ls-remote", "--", remote, "HEAD").CombinedOutput()
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return &RemoteTimeoutError{Remote: RedactRemoteURL(remote), After: limit}
+	}
+	return nil
 }
 
 // allowedRemoteSchemes are the URL schemes a remote may use.

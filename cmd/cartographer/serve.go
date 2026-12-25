@@ -34,6 +34,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 	"github.com/BeppeTemp/cartographer/internal/pluginserver"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
+	"github.com/BeppeTemp/cartographer/internal/repoindex"
 	"github.com/BeppeTemp/cartographer/internal/service"
 	"github.com/BeppeTemp/cartographer/internal/skillbundle"
 	"github.com/BeppeTemp/cartographer/internal/sops"
@@ -509,6 +510,7 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 	var kbs []*kb.KB
 	var kbNames []string                       // index-aligned with kbs
 	var kbArtifactSigners []ed25519.PrivateKey // index-aligned with kbs
+	var refused []mcpserver.SkippedKB          // listed after the loop, unless the name is mounted
 	for _, m := range mounts {
 		// The same directory spelled two ways (a relative path, a symlink) is one
 		// KB: mounting it twice would open its index.db twice and leave the first
@@ -577,6 +579,7 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 		// the server git profile does not mount at all.
 		if refusal := realignKBSettings(k, m.Name); refusal != "" {
 			log.Printf("ERROR: KB %q (%s) refuses to mount: %s", m.Name, m.Path, refusal)
+			refused = append(refused, mcpserver.SkippedKB{Name: m.Name, Reason: refusal})
 			continue
 		}
 		// The KB's own settings.yaml wins over kbs[] (D746): resolve it first,
@@ -590,12 +593,16 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 		if name == strings.TrimPrefix(mcpserver.RoutedMountPath, "/mcp/") {
 			// The routed endpoint's own path (D288): a KB with this name would
 			// be unreachable through /mcp/<name> and ambiguous next to it.
-			log.Printf("warning: KB %q (%s) collides with the routed endpoint %s — skipping it; rename the KB", name, m.Path, mcpserver.RoutedMountPath)
+			log.Printf("ERROR: KB %q (%s) collides with the routed endpoint %s — skipping it; rename the KB", name, m.Path, mcpserver.RoutedMountPath)
+			skipped.Set(mcpserver.SkippedKB{Name: name, Reason: reservedNameReason})
 			continue
 		}
 		if prev, ok := seenNames[name]; ok {
 			log.Printf("warning: KB name collision %q (first: %s, duplicate: %s) — skipping duplicate", name, prev, m.Path)
 			continue
+		}
+		if m.Spec.Remote != "" {
+			warnRemoteChanged(k, name, m.Spec.Remote)
 		}
 		seenNames[name] = m.Path
 		seenRoots[mountRootKey(m.Path)] = name
@@ -618,6 +625,12 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 		// says nothing about it. What D151 needed stays visible where it is looked
 		// for: `cartographer doctor` reports the capability as discovered, and its
 		// policy comes from its own settings.yaml (D746).
+	}
+
+	for _, row := range refused {
+		if _, taken := seenNames[row.Name]; !taken {
+			skipped.Set(row)
+		}
 	}
 
 	if len(kbs) == 0 && (cfg.Data == "" || cfg.HTTP == "") && len(retries) == 0 {
@@ -653,6 +666,56 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 		}
 	}
 	return kbBootstrap{kbs: kbs, names: kbNames, artifactSigners: kbArtifactSigners, sqlIdxs: sqlIdxs, skipped: skipped, retries: retries}
+}
+
+// reservedNameReason is why a KB named like the routed endpoint is skipped;
+// `doctor` tells it apart to print the fix.
+const reservedNameReason = "its name is the path of the routed endpoint: rename the KB"
+
+// warnRemoteChanged says that the clone's origin is not the configured remote.
+// The change is not applied: re-pointing the clone could leave its unpushed
+// commits behind, or meet another history. Both names are redacted and then
+// normalized; a local path has no normalized form and is not compared. When the
+// redaction of either cannot be trusted, the line shows neither.
+func warnRemoteChanged(k *kb.KB, name, remote string) {
+	// A local path (a Windows one would read as the scp form of a host "c").
+	// Windows gives "x:token@host/…" a volume name too: with an "@" it is not
+	// taken for a drive, so it is said, as on the other systems.
+	driveRelative := filepath.VolumeName(remote) != "" && !strings.Contains(remote, "@")
+	if filepath.IsAbs(remote) || driveRelative || !strings.ContainsAny(remote, ":@") {
+		return
+	}
+	// Redact first: on a malformed remote NormalizeRemote takes part of the
+	// userinfo for the host or the path.
+	redacted := gitx.RedactRemoteURL(remote)
+	want, err := repoindex.NormalizeRemote(redacted)
+	origin, ok := k.NormalizedOrigin()
+	if !ok || (err == nil && origin == string(want)) {
+		return
+	}
+	const ways = "it keeps syncing with that one: " +
+		"set the clone's origin with `git remote set-url origin <url>`, or move the folder away and restart to clone it again"
+	// The origin is read raw for this check alone: it goes nowhere else.
+	rawOrigin, _, originErr := gitx.RemoteURLIfConfigured(k.Root, "origin")
+	if originErr != nil || !remoteCanBeNamed(remote) || !remoteCanBeNamed(rawOrigin) {
+		log.Printf("WARN: KB %q: kbs[].remote is not the origin of its clone, and %s", name, ways)
+		return
+	}
+	log.Printf("WARN: KB %q: kbs[].remote is %s but its clone has origin %s, and %s", name, want, origin, ways)
+}
+
+// remoteCanBeNamed reports whether the normalized form of a raw remote is safe to
+// log: it parses, redaction takes no "@" out of it (a lost one may have cut a
+// password in two), and none is left in the name (it may follow a credential: a
+// one-letter user with no scheme reads as a drive letter).
+func remoteCanBeNamed(raw string) bool {
+	redacted := gitx.RedactRemoteURL(raw)
+	if _, err := repoindex.NormalizeRemote(raw); err != nil ||
+		strings.Count(redacted, "@") < strings.Count(raw, "@") {
+		return false
+	}
+	name, err := repoindex.NormalizeRemote(redacted)
+	return err == nil && !strings.Contains(string(name), "@")
 }
 
 // applyKBPolicy lays the KB's own settings.yaml over its server spec (D746) and

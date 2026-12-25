@@ -1,5 +1,6 @@
 ---
 topic: deployment-release
+amended_by: D100031
 ---
 
 # D173 — `kb` commands: bounded clone, correct local target, read-only list

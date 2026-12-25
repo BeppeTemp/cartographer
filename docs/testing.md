@@ -664,8 +664,9 @@ signature is not hashed) and requires both commands to fail with
 server whose config still carries `mcp.mount_mode`, `mcp.tool_prefix_mode` and an explicit
 `kbs[].tool_prefix` (D288, D325) plus a KB named like the routed endpoint. It asserts the server
 starts and logs no deprecation warning, tools are bare on the per-KB endpoint and listed on `/mcp/routed`,
-`/health` carries no per-KB `tool_prefix` value, and the KB named `routed` is skipped with a warning
-to rename it while its siblings are unaffected.
+`/health` carries no per-KB `tool_prefix` value, and the KB named `routed` is skipped with an `ERROR`
+in the log while its siblings are unaffected: it is not served, and `/health` lists it in
+`skipped_kbs` with the reason, to rename it.
 
 **The routed mount is asserted on the wire, not only in Go.** `17_routed_multikb`
 starts a real three-KB server with no topology setting (routed is always on) and drives it with

@@ -42,6 +42,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/gitx"
+	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/safewrite"
@@ -1364,10 +1365,17 @@ func checkSkippedKBs(dir string, facts serverFacts, err error) []doctorFinding {
 	}
 	var out []doctorFinding
 	for _, k := range facts.health.SkippedKBs {
+		fix := "fix the KB's kbs[] entry (path or remote) in the server config, then restart the server"
+		switch {
+		case strings.HasPrefix(k.Reason, kb.SettingsFile+":"):
+			fix = "fix the KB's " + kb.SettingsFile + ", then restart the server"
+		case k.Reason == reservedNameReason:
+			fix = "rename the KB, then restart the server"
+		}
 		out = append(out, doctorFinding{
 			Check: "kb-not-mounted", Severity: doctorWarning, Path: filepath.Join(dir, clientconfig.FileName),
 			Message: fmt.Sprintf("KB %q is not mounted on the server: %s", escapeControl(k.Name), escapeControl(k.Reason)),
-			Fix:     "fix the KB's kbs[] entry (path or remote) in the server config, then restart the server",
+			Fix:     fix,
 		})
 	}
 	return out
