@@ -859,6 +859,44 @@ func IgnoredPaths(dir string, paths []string) ([]string, error) {
 	return ignored, nil
 }
 
+// IgnoredPath is a path a commit would leave out, with the rule that does it.
+type IgnoredPath struct {
+	Path    string // as the caller gave it
+	Source  string // the file that holds the rule, as git names it
+	Line    string
+	Pattern string
+}
+
+// Uncommittable returns those of paths (relative to dir, which need not exist
+// yet) that a commit would leave out. Unlike IgnoredPaths it reads the index
+// (no --no-index): git commits a tracked file whatever the rules say, so a
+// tracked path is never returned. --verbose also names the paths a "!" rule
+// takes back: those are dropped. A dir that is not in a repository has no
+// rules. The error wraps git's, so exec.ErrNotFound shows through.
+func Uncommittable(dir string, paths []string) ([]IgnoredPath, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	out, errOut, err := runGitStdin(dir, strings.Join(paths, "\x00")+"\x00", "check-ignore", "--verbose", "--stdin", "-z")
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && (ee.ExitCode() == 1 || strings.Contains(errOut, "not a git repository")) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("git check-ignore: %w: %s", err, errOut)
+	}
+	// Four NUL-terminated fields per path: source, line, pattern, path.
+	fields := strings.Split(out, "\x00")
+	var ignored []IgnoredPath
+	for i := 0; i+3 < len(fields); i += 4 {
+		if strings.HasPrefix(fields[i+2], "!") {
+			continue
+		}
+		ignored = append(ignored, IgnoredPath{Source: fields[i], Line: fields[i+1], Pattern: fields[i+2], Path: fields[i+3]})
+	}
+	return ignored, nil
+}
+
 // HeadSHA returns the SHA of the HEAD commit.
 //
 // env is layered on the process environment like runGitEnv's; the poll passes

@@ -18,25 +18,15 @@ type movedConcept struct {
 	// pages maps the old ID of each page to its new one: the concept itself
 	// and, when it is expanded, every satellite under its directory.
 	pages map[string]string
-	// targetDir is the directory an expanded concept now lives in (absolute),
+	// targetDir is the directory that holds an expanded concept (absolute),
 	// "" for a flat one.
 	targetDir string
 }
 
-// rebaseMovedOutbound rewrites the relative links of every page a move
-// carried, from the path the page had to the path it has (D160). It returns
-// the number of links rewritten.
-//
-// A satellite is rebased like index.md: the directory moves as a unit, but a
-// "../x.md" in it names a sibling of the OLD parent, and the new parent has
-// other siblings. Pages that were not moved are never touched here.
-//
-// Trap: moveMap holds concept IDs only, so a link between two pages of the
-// same expanded concept is not recognised as moving with them unless the
-// concept's own files are mapped too: index.md ("<id>/index" is no concept ID)
-// and every asset. Without that, the link is resolved against where its target
-// used to be, and one that was still valid once the directory moved is broken.
-func rebaseMovedOutbound(k *kb.KB, moved []movedConcept, moveMap map[string]string) (int, error) {
+// outboundMoveMap is moveMap plus every file of each expanded concept (see the
+// trap on rebaseMovedOutbound). targetDir is where those files are when it is
+// called: the source directory before the move, the target one after it.
+func outboundMoveMap(moved []movedConcept, moveMap map[string]string) (map[string]string, error) {
 	outMap := make(map[string]string, len(moveMap))
 	for oldID, newID := range moveMap {
 		outMap[oldID] = newID
@@ -65,8 +55,30 @@ func rebaseMovedOutbound(k *kb.KB, moved []movedConcept, moveMap map[string]stri
 			return nil
 		})
 		if err != nil {
-			return 0, fmt.Errorf("applied the move but could not list the files of %q: %w", mc.targetID, err)
+			return nil, fmt.Errorf("could not list the files of %q: %w", mc.targetID, err)
 		}
+	}
+
+	return outMap, nil
+}
+
+// rebaseMovedOutbound rewrites the relative links of every page a move
+// carried, from the path the page had to the path it has (D160). It returns
+// the number of links rewritten.
+//
+// A satellite is rebased like index.md: the directory moves as a unit, but a
+// "../x.md" in it names a sibling of the OLD parent, and the new parent has
+// other siblings. Pages that were not moved are never touched here.
+//
+// Trap: moveMap holds concept IDs only, so a link between two pages of the
+// same expanded concept is not recognised as moving with them unless the
+// concept's own files are mapped too: index.md ("<id>/index" is no concept ID)
+// and every asset. Without that, the link is resolved against where its target
+// used to be, and one that was still valid once the directory moved is broken.
+func rebaseMovedOutbound(k *kb.KB, moved []movedConcept, moveMap map[string]string) (int, error) {
+	outMap, err := outboundMoveMap(moved, moveMap)
+	if err != nil {
+		return 0, fmt.Errorf("applied the move but %w", err)
 	}
 
 	fixed := 0

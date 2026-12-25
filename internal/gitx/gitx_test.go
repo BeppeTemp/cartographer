@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1698,5 +1699,29 @@ func TestLogNameStatusSurveyorRunLastWins(t *testing.T) {
 		if c := commits[i]; c.SurveyorRun != w.run || c.Reason != w.reason || c.Token != w.token || len(c.Files) != 1 {
 			t.Errorf("commit %d = run %q reason %q token %q files %d, want %q / %q / %q", i, c.SurveyorRun, c.Reason, c.Token, len(c.Files), w.run, w.reason, w.token)
 		}
+	}
+}
+
+func TestUncommittable(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "init", dir).CombinedOutput(); err != nil {
+		t.Skipf("git init: %v\n%s", err, out)
+	}
+	for name, content := range map[string]string{".gitignore": "*.tmp\n!kept.tmp\n", "tracked.tmp": "x\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := exec.Command("git", "-C", dir, "add", "-f", "tracked.tmp").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, out)
+	}
+	got, err := Uncommittable(dir, []string{"tracked.tmp", "kept.tmp", "plain.md", "new one.tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []IgnoredPath{{Path: "new one.tmp", Source: ".gitignore", Line: "1", Pattern: "*.tmp"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Uncommittable = %+v, want %+v", got, want)
 	}
 }

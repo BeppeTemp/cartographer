@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,5 +148,34 @@ func TestSkillInstall_LegacyNameInstallsUnderTheNewName(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(k.Root, "skills", "kb-create")); !os.IsNotExist(err) {
 		t.Fatalf("the legacy directory must not appear: %v", err)
+	}
+}
+
+// AC-ignored-path-writes-4: a rule that ignores the new path would commit only
+// the removal of the old one.
+func TestRepairLegacySkillName_RefusesAnIgnoredNewPath(t *testing.T) {
+	t.Parallel()
+	k, s := repairKB(t, 0)
+	writeKBSkill(t, k, "kb-create", legacySkillText)
+	if err := os.WriteFile(filepath.Join(k.Root, ".gitignore"), []byte("cartographer-kb-create/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.CommitOpAs("test: ignore the new name", "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	before := commitCount(t, k)
+	out := repairApply(t, s, "legacy_skill_name")
+	if out["applied"].(float64) != 0 || !strings.Contains(fmt.Sprint(out["skipped"]), "ignored_path") {
+		t.Fatalf("want the move skipped as ignored_path: %v", out)
+	}
+	if raw, err := os.ReadFile(filepath.Join(k.Root, "skills", "kb-create", "SKILL.md")); err != nil || string(raw) != legacySkillText {
+		t.Fatalf("the legacy skill changed: %q, %v", raw, err)
+	}
+	if _, err := os.Stat(filepath.Join(k.Root, "skills", "cartographer-kb-create")); !os.IsNotExist(err) {
+		t.Fatalf("the new directory exists: %v", err)
+	}
+	if got := commitCount(t, k); got != before {
+		t.Fatalf("commits = %d, want %d", got, before)
 	}
 }

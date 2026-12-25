@@ -234,6 +234,9 @@ func (kb *KB) WriteAsset(id okf.ConceptID, assetPath string, data []byte, ifMatc
 	} else if ifMatch != "" {
 		return AssetEntry{}, fmt.Errorf("%w: if_match must be omitted when creating %s", okf.ErrStaleWrite, assetPath)
 	}
+	if err := kb.CheckCommittable(abs); err != nil {
+		return AssetEntry{}, err
+	}
 	if err := kb.WriteFileAtomic(rel, data); err != nil {
 		return AssetEntry{}, err
 	}
