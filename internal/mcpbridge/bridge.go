@@ -49,6 +49,9 @@ var eofGrace = 30 * time.Second
 // maxLine is the largest single JSON-RPC message accepted on stdin.
 const maxLine = 16 * 1024 * 1024
 
+// maxBody is the largest JSON answer of the server that is relayed.
+const maxBody = 64 * 1024 * 1024
+
 // Bridge proxies one stdio MCP session to the routed endpoint, restricted to
 // the KBs of the folder it was started in.
 type Bridge struct {
@@ -848,6 +851,34 @@ func (b *Bridge) forward(ctx context.Context, scope Scope, raw []byte, m message
 		return
 	}
 	defer resp.Body.Close()
+	// A plain 2xx answer is judged before the access check: a login page has no
+	// confirmation header and says nothing about the server's version, so it
+	// must not mark the server too old for the rest of the session. Only the
+	// verdict, never the body, leaves before the check. A stream is not read
+	// here: subscriptions/listen never ends.
+	empty := resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNoContent
+	plain := resp.StatusCode >= 200 && resp.StatusCode < 300 &&
+		(empty || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"))
+	var body []byte
+	if plain {
+		if !empty {
+			if body, err = io.ReadAll(io.LimitReader(resp.Body, maxBody+1)); err != nil {
+				b.brokenOff(m, reqURL, resp, err)
+				return
+			}
+		}
+		reason := client.NoResponseReason(resp, body, maxBody)
+		switch {
+		case reason == "":
+		case m.isRequest():
+			b.writeError(m.ID, -32000, reqURL+" "+reason)
+			return
+		case !empty && (len(body) > maxBody || client.Classify(body) == client.NotJSONRPC):
+			// Nothing is owed an answer here: the cause goes to the log.
+			b.logf("%s %s", reqURL, reason)
+			return
+		}
+	}
 	if !b.checkAccess(scope, resp) {
 		b.answerLocally(serverTooOldScope(scope), m)
 		return
@@ -889,14 +920,30 @@ func (b *Bridge) forward(ctx context.Context, scope Scope, raw []byte, m message
 		}
 		b.relayEvents(resp.Body, fix, m)
 	default:
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024*1024))
-		if err != nil {
-			b.writeError(m.ID, -32000, fmt.Sprintf("could not read response from %s: %v", reqURL, err))
-			return
+		if !plain {
+			if body, err = io.ReadAll(io.LimitReader(resp.Body, maxBody)); err != nil {
+				b.brokenOff(m, reqURL, resp, err)
+				return
+			}
 		}
 		body = bytes.TrimSpace(body)
-		if resp.StatusCode != http.StatusOK && !json.Valid(body) {
-			b.writeError(m.ID, -32000, fmt.Sprintf("%s returned HTTP %d: %s", reqURL, resp.StatusCode, strings.TrimSpace(string(body))))
+		kind := client.Classify(body)
+		msg := fmt.Sprintf("%s returned HTTP %d: %s", reqURL, resp.StatusCode, body)
+		switch {
+		case m.isRequest() && kind != client.Response:
+			// A plain 2xx one returned above: this is an error status.
+			b.writeError(m.ID, -32000, msg)
+			return
+		case m.isRequest() && !client.Answers(body):
+			// The client cannot match it: the server's message goes under the
+			// request's id. After the access check, which the message is not
+			// to leave ahead of.
+			b.writeError(m.ID, -32000, fmt.Sprintf("%s answered HTTP %d with %s", reqURL, resp.StatusCode, client.Escape(client.Unmatched(body))))
+			return
+		case resp.StatusCode >= 300 && kind == client.NotJSONRPC:
+			// What is owed no answer gets none, not even under the id of a
+			// client reply: the cause goes to the log.
+			b.logf("%s", msg)
 			return
 		}
 		if len(body) > 0 {
@@ -911,7 +958,20 @@ func (b *Bridge) forward(ctx context.Context, scope Scope, raw []byte, m message
 	}
 }
 
-// relayEvents copies each complete `data:` event of an SSE response to stdout.
+// brokenOff reports an answer cut in transit: an error to a request, a log line
+// for what is owed no answer.
+func (b *Bridge) brokenOff(m message, reqURL string, resp *http.Response, err error) {
+	msg := reqURL + " " + client.BrokenOffReason(resp, err)
+	if !m.isRequest() {
+		b.logf("%s", msg)
+		return
+	}
+	b.writeError(m.ID, -32000, msg)
+}
+
+// relayEvents copies each complete `data:` event of an SSE response that is
+// JSON-RPC to stdout; to a request, a batch that holds a response and a response
+// without an id are held back.
 // When the stream ends (broken or cut) without m's own response having been
 // forwarded, m gets a -32000 error like the JSON branch does, so the client is
 // never left waiting for an id.
@@ -920,9 +980,23 @@ func (b *Bridge) relayEvents(r io.Reader, fix func([]byte) []byte, m message) {
 	sc.Buffer(make([]byte, 64*1024), maxLine)
 	var data []string
 	answered := false // this request's response was forwarded
+	unmatched := ""   // what a response without an id said
 	flush := func() {
 		if len(data) > 0 {
 			ev := []byte(strings.Join(data, "\n"))
+			data = nil
+			switch kind := client.Classify(ev); {
+			case kind == client.NotJSONRPC:
+				b.logf("dropped an event of the response stream that is not JSON-RPC")
+				return
+			case m.isRequest() && kind == client.Batch:
+				// Never the answer to one request, which gets an error instead.
+				unmatched = "a batch to a single request"
+				return
+			case m.isRequest() && kind == client.Response && !client.Answers(ev):
+				unmatched = client.Escape(client.Unmatched(ev))
+				return
+			}
 			var em message
 			if json.Unmarshal(ev, &em) == nil && em.isResponse() && string(em.ID) == string(m.ID) {
 				answered = true
@@ -934,7 +1008,6 @@ func (b *Bridge) relayEvents(r io.Reader, fix func([]byte) []byte, m message) {
 				ev = fix(ev)
 			}
 			b.write(ev)
-			data = nil
 		}
 	}
 	for sc.Scan() {
@@ -954,6 +1027,9 @@ func (b *Bridge) relayEvents(r io.Reader, fix func([]byte) []byte, m message) {
 		reason := "the response stream ended without a response"
 		if err := sc.Err(); err != nil {
 			reason = "the response stream broke: " + err.Error()
+		}
+		if unmatched != "" {
+			reason = "the response stream carried " + unmatched
 		}
 		b.writeError(m.ID, -32000, reason)
 	}
