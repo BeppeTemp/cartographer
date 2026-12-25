@@ -160,7 +160,7 @@ decides every step **before** running any:
   narrowest choice); otherwise, with two or more KBs and nothing to go on, an interactive run
   asks with the same picker as `connect` and a non-interactive one exits 2 naming `--kb`. The picker
   has one extra choice, "all of them, and the ones mounted later", which records `kbs: all` (the
-  provider follows the server); ticking every KB records the list.
+  provider follows the server); ticking every KB records the list. The plan says what will be bound: `every mounted KB, and the ones mounted later` for `--kb all`, the one KB's name with `(one added later needs ...)` when it binds itself, and `every mounted KB` only when none is known. With `--workspace` the folder's binding is a list that follows nothing: `--kb all` reads `every KB mounted now`, and both forms name `cartographer workspace bind` and say that it replaces the folder's binding.
 - **Refusals, all before any change:** no `git` on `PATH` (2.43 or later is required, D2038); a client already pointed at a
   non-loopback server (setup provisions a local one — `connect` is the command for a remote
   server); no remote and no mounted KB in a non-interactive run; no agent detected and none named.
@@ -708,7 +708,7 @@ cartographer status
 
 A skill or hook the KB ships with a file path the client refuses (`references/aux.md`, a Windows device name, a control character) is not drift: `sync` installs the rest and skips it, so it changes nothing. `status` names it under the provider, in sync or not, as `refused <kind>/<name> [kb:<kb>]: <reason>; <remedy>` (the reason and the remedy of the `sync` warning), never as a `+` line (it names the file-path reason: a skill or hook that waits for an approval or has an invalid name stays pending, and a symlinked destination, which `status` cannot know, is only found by `sync`), and it neither makes the provider `drift` nor changes the exit code by itself (`sync` exits 3 for it). In `--output json` the provider carries an additive `refused` list of `{kind, name, source, reason, remedy}`, absent when empty (#2540). The remedy is to delete the file in the KB with `artifact_delete` or rename it with git in the KB's repository; for a path holding a control character, which the artifact tools refuse, git only.
 
-Each provider also reports `bound_kbs` and `binding_origin` in `--output json` (and on its `kbs` line): `explicit` for a list of names, `all` for `kbs: all`, `default` for no binding; the last two follow the server.
+Each provider also reports `bound_kbs` and `binding_origin` in `--output json` (and on its `kbs` line): `explicit` for a list of names, `all` for `kbs: all`, `default` for no binding; the last two follow the server. A mounted KB that no connected agent receives (by binding and lineage, workspace binding and subtree, transversal or trade flag) gets one line, `mounted, and no agent on this machine receives it: kb-b — bind with ...`, naming at most five KBs and the command that binds them for the first agent in alphabetical order; agents whose command differs only by their name are listed with it, each other one (other scope or lineage options) with its own command. The `client bind` form repeats the binding's `--no-lineage` or `--exclude`, which a bind replaces; the `workspace bind` form says that it replaces the folder's binding. Nothing when an agent follows the server or none is connected. It is information: the state and the exit code do not change. In `--output json` it is `kbs_not_received` (additive, absent when empty). `sync` prints it too (§`cartographer sync`).
 
 A provider that follows the server (`kbs: all`, or no binding) also shows `not synced yet: ...` when the server lists KBs the last sync did not apply (not drift: `sync` applies them) and `last change <date>: + kb-x, - kb-y` for the last sync that changed the mounted KBs. In `--output json` they are `kbs_pending` (`{added, removed}`, per provider) and `kb_change` (`{at, added, removed}`, top level, from the state file); both are additive and absent when nothing is pending or recorded.
 
@@ -775,7 +775,7 @@ no mounted KB (which has none), are not.
 ### `cartographer sync`
 
 Re-runs `sync_pull` and reapplies the manifest for every connected provider: materializes
-add/update, prunes obsolete artifacts, updates the lockfile. Idempotent.
+add/update, prunes obsolete artifacts, updates the lockfile. Idempotent. The first `sync` that sees a mounted KB no connected agent receives names it and the command that binds it (`mounted, and no agent on this machine receives it: kb-b — bind with ...`, the line of §`cartographer status`), with `[dry-run]` in front in a dry run; later syncs do not repeat it. A `--client` run (the session-start hook) does not print it: it records the KBs it saw arrive (`unnamed_kbs` in the state file) and the next full `sync` names them. A full run nobody reads (`--log-file`, `--if-older-than`, or stdout on a file or socket, as the sync timer's) prints the line once per KB (`unnamed_logged_kbs`) and keeps the record, so the first `sync` with a terminal or pipe as stdout still names it. A recorded KB that the server cannot mount for a while stays recorded while `known_kbs` lists it, and is named when it is mounted again.
 
 ```bash
 cartographer sync [--client <provider>]... [--dry-run] [--no-heal] [--log-file <path>] [--report-to <url>]

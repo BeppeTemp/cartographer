@@ -112,7 +112,7 @@ go install github.com/BeppeTemp/cartographer/cmd/cartographer@latest
 Pre-1.0: breaking changes bump the minor version and are called out in the [changelog](CHANGELOG.md).
 Windows runs natively; WSL is covered in [`docs/deployment.md`](docs/deployment.md).
 
-Then, with **git** and an **empty git repository** you own (GitHub, Gitea, any host) to hold your first KB:
+Then, with **git** 2.43 or later and an **empty git repository** you own (GitHub, Gitea, any host) to hold your first KB:
 
 ```bash
 cartographer setup    # server, first KB and your agents, in one guided step
@@ -131,6 +131,18 @@ ask something related: the agent finds what it wrote and builds on it.
 Your KB stays your git repository: Meridian, the only writer, pushes to the remote you gave it.
 Cartographer calls no model itself (only the Surveyor does, if you run one), and on loopback no token
 is needed; a shared server uses bearer tokens ([`docs/transport-auth.md`](docs/transport-auth.md)).
+
+**Joining a server that already exists?** Skip `setup`: install the binary, put the token its
+operator gave you in an environment variable your agent's process also sees (here `KB_TOKEN`), run
+this (git 2.43 or later) and restart the agent:
+
+```bash
+cartographer connect claude --server-url https://kb.example.com/mcp --auth --token-env KB_TOKEN --kb kb-a
+```
+
+`--kb all` follows the server, and without a token (a private-network server) leave out `--auth` and
+`--token-env`. `cartographer status` proves it; no local service is installed. See
+[Join your team's server](docs/getting-started.md#join-your-teams-server).
 
 **Prefer to let your agent install it?** Paste this:
 

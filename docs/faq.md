@@ -38,6 +38,10 @@ hand-written configuration; Cartographer owns the files it generates, which its 
 tracks. If generated files must stay under a dotfiles manager, it will see them as
 drift, so ignore those paths on its side.
 
+## What does it cost in tokens?
+
+The agent reads the tool list and the instructions at the start of each session: in the order of 15,000 tokens with one KB. `cartographer connect <agent> --access read-min` is the small profile, read-only, for an agent that only reads. The measured figures are in the table that a test keeps true: [control-plane.md §Tool descriptions and their size budget](control-plane.md#tool-descriptions-and-their-size-budget).
+
 ## Why not just a `CLAUDE.md`, or Notion, or Obsidian?
 
 They are good choices for what they cover. Cartographer starts where they stop.

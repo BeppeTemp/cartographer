@@ -18,6 +18,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
+	xterm "github.com/charmbracelet/x/term"
 )
 
 // cmdSync re-fetches the manifest from the configured server (sync_pull) and
@@ -126,7 +127,7 @@ func cmdSync(args []string) (code int) {
 	if *ifOlderThan > 0 && len(clients) > 0 {
 		clients = connectedOnly(cfg.Agents, clients)
 	}
-	res, err := runSync(dir, cfg, syncOptions{DryRun: *dryRun, NoHeal: *noHeal, Clients: clients, RepairService: true, Locked: locked, Unlock: unlock, OnApplied: onApplied})
+	res, err := runSync(dir, cfg, syncOptions{DryRun: *dryRun, NoHeal: *noHeal, Clients: clients, Unattended: unattendedSync(*logFile, *ifOlderThan, os.Stdout), RepairService: true, Locked: locked, Unlock: unlock, OnApplied: onApplied})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", syncErrorText(err, dir, migratedBackup))
 		// The exit stays 2, but the skipped workspaces are not lost with it.
@@ -274,6 +275,24 @@ func syncFailureExit(err error) int {
 	return 2
 }
 
+// unattendedSync tells a run nobody reads: a log file, the session-start
+// script's freshness gate, or a stdout that is a file or a socket, which is
+// where launchd and the systemd journal send the sync timer's plain `sync`, or
+// the null device (a character device that is no terminal, on Windows too). A
+// terminal and a pipe have a reader.
+func unattendedSync(logFile string, ifOlderThan time.Duration, stdout *os.File) bool {
+	if logFile != "" || ifOlderThan > 0 {
+		return true
+	}
+	info, err := stdout.Stat()
+	if err != nil {
+		return false
+	}
+	mode := info.Mode()
+	return mode.IsRegular() || mode&os.ModeSocket != 0 ||
+		mode&os.ModeCharDevice != 0 && !xterm.IsTerminal(stdout.Fd())
+}
+
 // syncOptions carries runSync's policy knobs. Both cmdSync and
 // cartographer upgrade-repair (D121) construct this from an already loaded
 // clientconfig.Config.
@@ -288,6 +307,9 @@ type syncOptions struct {
 	// restoring them (D139). upgrade-repair never sets it: repairing is its
 	// entire purpose.
 	NoHeal bool
+	// Unattended says nobody reads this run's output (unattendedSync), so it
+	// does not count as having named a KB no agent receives.
+	Unattended bool
 	// RepairService replaces a native local service still running the
 	// previous binary before syncing (D199). Only cmdSync sets it:
 	// upgrade-repair has already verified the service itself.
@@ -682,6 +704,31 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		followers = followingProviders(cfg, targets)
 		addedKBs, removedKBs = kbDiff(previousKnownKBs, withRetainedKBs(kbs, heldNames(held)))
 		printKBFollow(out, addedKBs, removedKBs, followers, opts.DryRun)
+		// Only the KBs a full sync sees for the first time: sync runs at every
+		// session start, and a KB left out on purpose must not be named each
+		// time (`status` always names it). A --client run is not the machine's,
+		// and nobody reads an unattended one (the sync timer, the session-start
+		// hook): what either saw arrive is kept for a sync somebody reads. An
+		// unattended run still logs each KB, once.
+		unnamed := slices.Concat(cfg.UnnamedKBs, addedKBs)
+		slices.Sort(unnamed)
+		unnamed = slices.Compact(unnamed)
+		logged := slices.Clone(cfg.UnnamedLoggedKBs)
+		// Only a listed KB can be named: one that is unmounted for now stays
+		// recorded while known_kbs keeps it.
+		notListed := func(kb string) bool { return !slices.Contains(kbs, kb) }
+		if len(opts.Clients) == 0 && facts.Listed {
+			toName := slices.DeleteFunc(slices.Clone(unnamed), notListed)
+			if opts.Unattended {
+				toName = slices.DeleteFunc(toName, func(kb string) bool { return slices.Contains(logged, kb) })
+			}
+			if line := notReceivedLine(cfg, kbsNotReceived(cfg, toName)); line != "" {
+				if opts.DryRun {
+					line = "[dry-run] " + line
+				}
+				fmt.Fprintln(out, line)
+			}
+		}
 		for _, p := range targets {
 			if names := cfg.HeldTransversalKBs(p); len(names) > 0 {
 				heldTransversal[p] = names
@@ -713,6 +760,23 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 				// stale entries by: a KB unmounted meanwhile stays listed until
 				// a full sync reconciles them (D2342).
 				cfg.KnownKBs = withRetainedKBs(cfg.KnownKBs, previousKnownKBs)
+			}
+			// The record follows the known_kbs being saved.
+			unknown := func(kb string) bool { return !slices.Contains(cfg.KnownKBs, kb) }
+			unnamed = slices.DeleteFunc(unnamed, unknown)
+			logged = slices.DeleteFunc(logged, func(kb string) bool { return !slices.Contains(unnamed, kb) })
+			switch {
+			case len(opts.Clients) > 0:
+				cfg.UnnamedKBs, cfg.UnnamedLoggedKBs = unnamed, logged
+			case opts.Unattended:
+				if facts.Listed {
+					logged = slices.DeleteFunc(slices.Clone(unnamed), func(kb string) bool { return notListed(kb) && !slices.Contains(logged, kb) })
+				}
+				cfg.UnnamedKBs, cfg.UnnamedLoggedKBs = unnamed, logged
+			case facts.Listed:
+				// Every listed KB has now been seen.
+				cfg.UnnamedKBs = slices.DeleteFunc(unnamed, func(kb string) bool { return !notListed(kb) })
+				cfg.UnnamedLoggedKBs = slices.DeleteFunc(logged, func(kb string) bool { return !notListed(kb) })
 			}
 			// D1166: before the apply, so what a pre-D1141 client installed is
 			// approved by this very run instead of frozen by it.

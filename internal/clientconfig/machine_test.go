@@ -3,6 +3,7 @@ package clientconfig_test
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -344,6 +345,7 @@ func TestLoadOrDefaultReadsTheStateFileWithoutYAML(t *testing.T) {
 	seed := clientconfig.Default()
 	seed.Agents = []string{"claude"}
 	seed.TrayOptOut = true
+	seed.UnnamedKBs, seed.UnnamedLoggedKBs = []string{"kb-a", "kb-b"}, []string{"kb-a"}
 	if err := clientconfig.Save(dir, seed); err != nil {
 		t.Fatal(err)
 	}
@@ -353,6 +355,9 @@ func TestLoadOrDefaultReadsTheStateFileWithoutYAML(t *testing.T) {
 	cfg, err := clientconfig.LoadOrDefault(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.UnnamedKBs, seed.UnnamedKBs) || !slices.Equal(cfg.UnnamedLoggedKBs, seed.UnnamedLoggedKBs) {
+		t.Errorf("unnamed KBs not read: %v, %v", cfg.UnnamedKBs, cfg.UnnamedLoggedKBs)
 	}
 	if len(cfg.Agents) != 1 || cfg.Agents[0] != "claude" || !cfg.TrayOptOut {
 		t.Errorf("state not read: %+v", cfg)

@@ -568,6 +568,10 @@ type statusSnapshot struct {
 	// KBChange is what the last sync that changed the mounted KBs added and
 	// removed (additive); absent when nothing was recorded.
 	KBChange *clientconfig.KBChange `json:"kb_change,omitempty"`
+	// KBsNotReceived are the mounted KBs no agent on this machine receives
+	// (additive, information only); notReceived is the line printed for them.
+	KBsNotReceived []string `json:"kbs_not_received,omitempty"`
+	notReceived    string
 	// PendingDerived are the repositories a KB declares that wait for
 	// `workspace accept` (additive); absent when none.
 	PendingDerived []pendingDerivedStatus `json:"pending_derived,omitempty"`
@@ -793,6 +797,10 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 		cfg.HeldKBs = heldNames(heldKBs(cfg.KnownKBs, s.KBs, health.SkippedKBs, declaredTransversal(cfg, connected)))
 		cfg.KnownKBs = slices.DeleteFunc(slices.Clone(cfg.KnownKBs), func(kb string) bool { return !slices.Contains(s.KBs, kb) })
 		defer func() { cfg.HeldKBs, cfg.KnownKBs = nil, knownBefore }()
+		// Against what the server lists, not the last sync's list: a KB
+		// mounted since is one no named binding receives either.
+		s.KBsNotReceived = kbsNotReceived(cfg, s.KBs)
+		s.notReceived = notReceivedLine(cfg, s.KBsNotReceived)
 	}
 	routedPath := ""
 	if health.Routed() {

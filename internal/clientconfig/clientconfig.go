@@ -50,6 +50,12 @@ type Config struct {
 	// KBChange is what the last sync that changed KnownKBs added and removed
 	// (the state file's kb_change); nil when none was recorded.
 	KBChange *KBChange `yaml:"-"`
+	// UnnamedKBs are the KBs no sync somebody reads has seen yet (the state
+	// file's unnamed_kbs). Server-owned, like KnownKBs.
+	UnnamedKBs []string `yaml:"-"`
+	// UnnamedLoggedKBs are those of UnnamedKBs an unattended run has already
+	// gone over, so its log names each once (unnamed_logged_kbs).
+	UnnamedLoggedKBs []string `yaml:"-"`
 	// HeldKBs are the KBs the server could not mount (it lists them in
 	// skipped_kbs) that this run judges as held, not gone (heldKBs in
 	// cmd/cartographer). Runtime only, never persisted: `status` sets it for the
@@ -782,6 +788,8 @@ func Load(dir string) (*Config, error) {
 	if ok {
 		cfg.KnownKBs = state.KnownKBs
 		cfg.KBChange = state.KBChange
+		cfg.UnnamedKBs = state.UnnamedKBs
+		cfg.UnnamedLoggedKBs = state.UnnamedLoggedKBs
 		cfg.ServerMountMode = state.ServerMountMode
 		cfg.ServerRoutedPath = state.ServerRoutedPath
 		if state.Agents != nil {

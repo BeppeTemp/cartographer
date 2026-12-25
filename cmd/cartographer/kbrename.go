@@ -182,7 +182,7 @@ func cmdKBRename(args []string) int {
 		}
 	}
 	fmt.Println("every connected client realigns its MCP entries on its next `cartographer sync`.")
-	return printPostCreateGuidanceFn(*configFlag, *restartFlag)
+	return printPostCreateGuidanceFn(*configFlag, "", *restartFlag)
 }
 
 // planKBRename validates the rename and collects what it affects, writing
