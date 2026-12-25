@@ -20,6 +20,7 @@ type ikb struct {
 	mu      sync.Mutex
 	pages   map[string]*ipage
 	gate    string // gate_check answer
+	gateErr bool   // the gate_check call fails
 	patches []string
 	// beforePatch runs before a concept_patch is checked (a rival replica's write).
 	beforePatch func(k *ikb, id string)
@@ -196,7 +197,7 @@ func (k *ikb) CallTool(name string, args any) (client.ToolOutput, error) {
 		if k.onGate != nil {
 			k.onGate(k)
 		}
-		return client.ToolOutput{Text: k.gate}, nil
+		return client.ToolOutput{Text: k.gate, IsError: k.gateErr}, nil
 	case "concept_list":
 		var where []string
 		switch w := a["where"].(type) {
@@ -334,7 +335,7 @@ func TestIngestSelectionTierAndConnector(t *testing.T) {
 
 func TestIngestRunDoneAndSourceClosedAfterLastUnit(t *testing.T) {
 	k := newIKB()
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	k.unit("u/1", "s/a", "open", "any", nil)
 	k.unit("u/2", "s/a", "open", "any", nil)
 	in := newInst(t, TierSmall)
@@ -363,7 +364,7 @@ func TestIngestRunDoneAndSourceClosedAfterLastUnit(t *testing.T) {
 
 func TestIngestClaimRaceOneWins(t *testing.T) {
 	k := newIKB()
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	k.unit("u/1", "s/a", "open", "any", nil)
 	k.unit("u/2", "s/a", "open", "any", nil)
 	a, b := newInst(t, TierSmall), newInst(t, TierSmall)
@@ -418,7 +419,7 @@ func TestIngestReleaseCases(t *testing.T) {
 			if c.gate != "" {
 				k.gate = c.gate
 			}
-			k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+			k.src("s/a", nil)
 			k.unit("u/1", "s/a", "open", "any", nil)
 			in := newInst(t, TierSmall)
 			rt := rtFor(k, &smodel{Turns: c.turns}, "docs-aa")
@@ -455,7 +456,7 @@ func TestIngestReleaseCases(t *testing.T) {
 func TestIngestOwnContradictionIsTheUnitsOutput(t *testing.T) {
 	k := newIKB()
 	k.gate = `{"pass":false,"gate_blockers":[{"path":"pages/y.md"}]}`
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	k.unit("u/1", "s/a", "open", "any", nil)
 	in := newInst(t, TierSmall)
 	res, err := in.Run(context.Background(), next(t, in, k), rtFor(k, &smodel{Turns: writeTurns("pages/y")}, "docs-aa"))
@@ -466,7 +467,7 @@ func TestIngestOwnContradictionIsTheUnitsOutput(t *testing.T) {
 
 func TestIngestBelowTheFloorClaimsNothing(t *testing.T) {
 	k := newIKB()
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	k.unit("u/1", "s/a", "open", "any", nil)
 	in := newInst(t, TierSmall)
 	rt := rtFor(k, &smodel{}, "docs-aa")
@@ -484,7 +485,7 @@ func TestIngestBelowTheFloorClaimsNothing(t *testing.T) {
 func TestIngestRefusedReleaseLeavesTheUnitAlone(t *testing.T) {
 	k := newIKB()
 	k.gate = `{"pass":false,"lint_findings":[{}]}`
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	k.unit("u/1", "s/a", "open", "any", nil)
 	in := newInst(t, TierSmall)
 	// While the loop ends, the lease passed and another replica re-claimed the unit.
@@ -543,11 +544,11 @@ func TestIngestAllowlistIsReadsAndContentWritesOnly(t *testing.T) {
 
 func TestIngestLoopCannotWriteTheQueueOrTheLedger(t *testing.T) {
 	k := newIKB()
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	k.unit("u/1", "s/a", "open", "any", nil)
 	k.unit("u/2", "s/a", "open", "any", nil)
 	k.put("pages/plain", map[string]any{"type": "Topic"}, "x")
-	tl := &ingestTools{inner: k, unit: "u/1", targets: []string{"pages/plain"}, ctx: context.Background()}
+	tl := &ingestTools{inner: k, unit: "u/1", targets: []string{"pages/plain"}, ctx: context.Background(), read: true}
 	patch := func(id string) client.ToolOutput {
 		out, _ := tl.CallTool("concept_patch", json.RawMessage(`{"id":"`+id+`","if_match":"1","frontmatter":{"status":"done"}}`))
 		return out
@@ -587,7 +588,7 @@ func TestIngestSkipsAUnitWhoseSourceIsNotASource(t *testing.T) {
 }
 
 func TestIngestConceptNewFromASourceOrUnitTemplateIsRefused(t *testing.T) {
-	tl := &ingestTools{inner: newIKB(), unit: "u/1", targets: []string{"pages/x"}, ctx: context.Background()}
+	tl := &ingestTools{inner: newIKB(), unit: "u/1", targets: []string{"pages/x"}, ctx: context.Background(), read: true}
 	for _, tpl := range []string{"source", "unit", "nonexistent"} {
 		if out, _ := tl.CallTool("concept_new", json.RawMessage(`{"template":"`+tpl+`","id":"pages/x"}`)); !out.IsError || !strings.Contains(out.Text, "refused") {
 			t.Errorf("template %s: %+v", tpl, out)
@@ -687,7 +688,7 @@ var (
 
 func TestIngestThirdConsecutiveEmptyReleaseBlocksTheUnit(t *testing.T) {
 	k := newIKB()
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	k.unit("u/1", "s/a", "open", "any", nil)
 	for i := 1; i <= 3; i++ {
 		emptyRun(t, k, emptyTurns, 0)
@@ -716,7 +717,7 @@ func TestIngestThirdConsecutiveEmptyReleaseBlocksTheUnit(t *testing.T) {
 
 func TestIngestAnotherReasonResetsTheEmptyReleaseCount(t *testing.T) {
 	k := newIKB()
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	k.unit("u/1", "s/a", "open", "any", nil)
 	emptyRun(t, k, emptyTurns, 0)
 	emptyRun(t, k, budgetTurns, 25000) // released for another reason
@@ -748,7 +749,7 @@ func TestEmptyReleasesCountsOnlyTheSurveyorsTrailingNotes(t *testing.T) {
 
 func claimedKB(by map[string]string) *ikb {
 	k := newIKB()
-	k.src("s/doc", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/doc", nil)
 	for id, who := range by {
 		k.unit(id, "s/doc", "in-progress", "any", map[string]any{"claimed_by": who, "claimed_at": "2031-02-03T11:00:00Z", "review_after": "2031-02-05"})
 	}
@@ -795,6 +796,19 @@ func TestStartSupersedesAnOrphanWithANewerUnitOfItsGroup(t *testing.T) {
 	newInst(t, TierSmall).Start(Runtime{KB: "kb-a", Perimeter: "docs", Replica: "docs-bbbbbbbbbbbb", Tools: k})
 	if k.status("u/old") != "skipped" || k.pages["u/old"].fm["superseded_by"] != "u/new" {
 		t.Errorf("orphan = %v", k.pages["u/old"].fm)
+	}
+}
+
+// Skipping the orphan may leave no unit of the Source open, and then nothing
+// else closes it.
+func TestStartSupersedingAnOrphanClosesTheSource(t *testing.T) {
+	k := claimedKB(map[string]string{"u/old": "docs-aaaaaaaaaaaa"})
+	k.src("s/doc", nil)
+	k.pages["u/old"].fm["observed_group"], k.pages["u/old"].fm["observed_at"] = "ns/a", "2031-02-01T00:00:00Z"
+	k.unit("u/new", "s/doc", "done", "any", map[string]any{"observed_group": "ns/a", "observed_at": "2031-02-02T00:00:00Z"})
+	newInst(t, TierSmall).Start(Runtime{KB: "kb-a", Perimeter: "docs", Replica: "docs-bbbbbbbbbbbb", Tools: k})
+	if got := k.pages["s/doc"].fm["ingest_status"]; k.status("u/old") != "skipped" || got != "ingested" {
+		t.Errorf("orphan = %v, source ingest_status = %v", k.pages["u/old"].fm, got)
 	}
 }
 
@@ -869,7 +883,7 @@ func TestIngestRunBelowFloorReportsBudget(t *testing.T) {
 // unit would come back first at every Next and starve the others (#2632).
 func TestIngestRefusedClaimDoesNotStarveTheOtherUnits(t *testing.T) {
 	k := newIKB()
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	k.unit("u/1", "s/a", "open", "any", nil)
 	k.unit("u/2", "s/a", "open", "any", nil)
 	k.patchRefuse = map[string]bool{"u/1": true}
@@ -888,7 +902,7 @@ func TestIngestRefusedClaimDoesNotStarveTheOtherUnits(t *testing.T) {
 
 func TestIngestUnreadableUnitDoesNotStarveTheOtherUnits(t *testing.T) {
 	k := newIKB()
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	k.unit("u/1", "s/a", "open", "any", nil)
 	k.unit("u/2", "s/a", "open", "any", nil)
 	in := newInst(t, TierSmall)
@@ -908,7 +922,7 @@ func TestIngestUnreadableUnitDoesNotStarveTheOtherUnits(t *testing.T) {
 func TestIngestNextPagesPastUnclaimableUnits(t *testing.T) {
 	k := newIKB()
 	k.workMax = 2
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	for _, id := range []string{"a/1", "a/2", "a/3", "a/4", "a/5"} {
 		k.unit(id, "s/a", "in-progress", "any", map[string]any{"review_after": "2031-02-10"})
 	}
@@ -924,7 +938,7 @@ func TestIngestNextPagesPastUnclaimableUnits(t *testing.T) {
 func TestIngestNextIdleKBCostsOneListCall(t *testing.T) {
 	k := newIKB()
 	k.workMax = 2
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	for _, id := range []string{"a/1", "a/2", "a/3", "a/4", "a/5", "a/6"} {
 		k.unit(id, "s/a", "done", "any", nil)
 	}
@@ -939,7 +953,7 @@ func TestIngestNextIdleKBCostsOneListCall(t *testing.T) {
 
 func TestIngestSourceUnreadableAfterTheClaimReleasesTheUnitWithoutRunningTheLoop(t *testing.T) {
 	k := newIKB()
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	k.unit("u/1", "s/a", "open", "any", nil)
 	in := newInst(t, TierSmall)
 	it := next(t, in, k)
@@ -961,7 +975,7 @@ func TestIngestNothingWrittenReleaseCarriesTheModelsReason(t *testing.T) {
 		t.Fatal("the preface allows a status write the guard refuses")
 	}
 	k := newIKB()
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	k.unit("u/1", "s/a", "open", "any", nil)
 	in := newInst(t, TierSmall)
 	m := &smodel{Turns: []Response{{Stop: StopEnd, Text: "the page is a login wall,\nnothing to ingest", Usage: Usage{InputTokens: 10, OutputTokens: 5}}}}
@@ -981,13 +995,13 @@ func TestIngestNothingWrittenReleaseCarriesTheModelsReason(t *testing.T) {
 // writes to the unit's targets and the creation of a new Contradiction, nothing else.
 func TestIngestLoopWritesOnlyTheUnitsTargetsAndNewContradictions(t *testing.T) {
 	k := newIKB()
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	k.unit("u/1", "s/a", "open", "any", map[string]any{"targets": []string{"pages/t"}})
 	k.put("pages/t", map[string]any{"type": "Topic"}, "x")
 	k.put("ops/runbook", map[string]any{"type": "Runbook"}, "x")
 	k.put("ingest/plan", map[string]any{"type": "IngestPlan"}, "x")
 	k.put("gaps/old", map[string]any{"type": "Contradiction"}, "x")
-	tl := &ingestTools{inner: k, unit: "u/1", targets: []string{"pages/t", "ingest/plan", "gaps/seed"}, ctx: context.Background()}
+	tl := &ingestTools{inner: k, unit: "u/1", targets: []string{"pages/t", "ingest/plan", "gaps/seed"}, ctx: context.Background(), read: true}
 	call := func(name, args string) bool {
 		out, _ := tl.CallTool(name, json.RawMessage(args))
 		refused := out.IsError && strings.Contains(out.Text, "refused")
@@ -1031,7 +1045,7 @@ func TestIngestLoopWritesOnlyTheUnitsTargetsAndNewContradictions(t *testing.T) {
 // The targets of the claimed unit reach the loop's guard.
 func TestIngestRunFencesTheModelToTheUnitsTargets(t *testing.T) {
 	k := newIKB()
-	k.src("s/a", map[string]any{"locator": "https://example.com/a"})
+	k.src("s/a", nil)
 	k.unit("u/1", "s/a", "open", "any", map[string]any{"targets": []string{"pages/y"}})
 	k.put("ops/runbook", map[string]any{"type": "Runbook"}, "keep")
 	in := newInst(t, TierSmall)
@@ -1049,7 +1063,7 @@ func TestIngestGuardFailsClosedWhenATypeCannotBeRead(t *testing.T) {
 	k.put("pages/t", map[string]any{"type": "Topic"}, "x")
 	k.put("pages/p", map[string]any{"type": "IngestPlan"}, "x")
 	k.readFail = map[string]bool{"pages/t": true, "pages/p": true}
-	tl := &ingestTools{inner: k, unit: "u/1", targets: []string{"pages/t", "pages/p"}, ctx: context.Background()}
+	tl := &ingestTools{inner: k, unit: "u/1", targets: []string{"pages/t", "pages/p"}, ctx: context.Background(), read: true}
 	patch := func(id string) bool {
 		out, _ := tl.CallTool("concept_patch", json.RawMessage(`{"id":"`+id+`","if_match":"1","frontmatter":{"status":"x"}}`))
 		return !(out.IsError && strings.Contains(out.Text, "refused"))

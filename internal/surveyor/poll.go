@@ -380,7 +380,7 @@ func (in *pollInstance) Run(ctx context.Context, item *WorkItem, rt Runtime) (Re
 		in.noteChecked(rt.KB, r.f.ID, r.now)
 	}
 	r.res.Units = r.created + r.reused
-	r.res.Summary = fmt.Sprintf("poll %s: %d entries, %d sources registered, %d units created, %d reused, %d already handled, %d removals seen", r.f.ID, r.seen, r.sources, r.created, r.reused, r.skipped, r.removed)
+	r.res.Summary = fmt.Sprintf("poll %s: %d entries, %d sources registered, %d units created, %d reused, %d superseded, %d already handled, %d removals seen", r.f.ID, r.seen, r.sources, r.created, r.reused, r.superseded, r.skipped, r.removed)
 	if r.summary != "" && r.code == "" {
 		r.res.Summary = r.summary
 	}
@@ -495,17 +495,20 @@ func (r *pollRun) run(ctx context.Context, pi pollItem) error {
 		return r.fail(codeAmbiguousPlan, fmt.Sprintf("%d IngestPlans list this feed in sources", len(plans.Results)))
 	}
 	planID, maps := plans.Results[0].ID, strList(plans.Results[0].Fields["maps"])
-	units, err := conceptList(tools, map[string]any{"where": []string{"type=IngestUnit", "plan=" + planID}, "fields": []string{"status", "content_asset"}})
+	units, err := conceptList(tools, map[string]any{"where": []string{"type=IngestUnit", "plan=" + planID},
+		"fields": []string{"status", "content_asset", "source", "observed_group", "observed_revision", "observed_at"}})
 	if err != nil {
 		return err
 	}
 	// have maps an existing unit ID to whether it is a staged unit of ours that
 	// still lacks its content (WP7): draft with a content_asset.
 	have := map[string]bool{}
+	docs := newDocUnits()
 	var ids []string
 	for _, u := range units.Results {
 		have[u.ID] = str(u.Fields, "status") == "draft" && str(u.Fields, "content_asset") != ""
 		ids = append(ids, u.ID)
+		docs.add(u.ID, plainFields(u.Fields))
 	}
 	sort.Strings(ids)
 	unitMap, _, _ := strings.Cut(planID, "/")
@@ -545,7 +548,7 @@ func (r *pollRun) run(ctx context.Context, pi pollItem) error {
 		if e.Change == recipe.Removed || e.Content != "" {
 			return false
 		}
-		staged, exists := have[poll.UnitID(unitMap, f.ID, entryLocator(f, e), e.Revision, e.Key)]
+		staged, exists := have[docs.unitID(unitMap, f, e)]
 		return !exists || staged
 	})
 	if ferr != nil {
@@ -564,7 +567,7 @@ func (r *pollRun) run(ctx context.Context, pi pollItem) error {
 			continue
 		}
 		locator := entryLocator(f, e)
-		id := poll.UnitID(unitMap, f.ID, locator, e.Revision, e.Key)
+		id := docs.unitID(unitMap, f, e)
 		if staged, exists := have[id]; exists && !(staged && e.Content != "") {
 			r.skipped++ // handled; a staged unit with no content to redo it from stays inert
 			continue
@@ -595,6 +598,63 @@ func (r *pollRun) run(ctx context.Context, pi pollItem) error {
 		return err
 	}
 	return nil
+}
+
+// docKey is one document: its Source and the entry's key (observed_group).
+type docKey struct{ source, group string }
+
+type docUnit struct{ id, revision, at string }
+
+// docUnits indexes the plan's units by document. A unit without observed_group is
+// left out of newest and count: a planner may split one Source into several units
+// that are all current, so none of them says which revision the KB holds.
+type docUnits struct {
+	source map[string]string // unit ID -> Source
+	newest map[docKey]docUnit
+	count  map[docKey]int
+}
+
+func newDocUnits() docUnits {
+	return docUnits{source: map[string]string{}, newest: map[docKey]docUnit{}, count: map[docKey]int{}}
+}
+
+func (d docUnits) add(id string, fm map[string]any) {
+	d.source[id] = str(fm, "source")
+	k := docKey{str(fm, "source"), str(fm, "observed_group")}
+	if k.group == "" {
+		return
+	}
+	d.count[k]++
+	u := docUnit{id, str(fm, "observed_revision"), str(fm, "observed_at")}
+	if n, ok := d.newest[k]; !ok || u.at > n.at || (u.at == n.at && u.id > n.id) {
+		d.newest[k] = u
+	}
+}
+
+// unitID is the ID of the unit of an entry: the one of its revision, unless the
+// document has a newer unit. That one when it has this revision; else the
+// document went back to an earlier text, and the ID is a free revisit one.
+func (d docUnits) unitID(unitMap string, f feed.Feed, e recipe.Entry) string {
+	locator := entryLocator(f, e)
+	id := poll.UnitID(unitMap, f.ID, locator, e.Revision, e.Key)
+	source, exists := d.source[id]
+	if !exists {
+		return id
+	}
+	k := docKey{source, e.Key}
+	n, ok := d.newest[k]
+	if !ok {
+		return id
+	}
+	if n.revision == e.Revision {
+		return n.id
+	}
+	for seq := d.count[k]; ; seq++ {
+		next := poll.RevisitID(unitMap, f.ID, locator, e.Revision, e.Key, seq)
+		if _, taken := d.source[next]; !taken {
+			return next
+		}
+	}
 }
 
 // pollFailure is a reason the poll does not handle a feed: the feed_error it
@@ -754,11 +814,15 @@ func (r *pollRun) entry(ctx context.Context, rec recipe.Recipe, e recipe.Entry, 
 		return true, err
 	}
 	var prev *prevUnit
+	var supersede []map[string]any
 	if existing != "" {
-		prev = r.previous(unitMap, existing)
+		if prev, supersede, err = r.previous(unitMap, existing, e.Key, id); err != nil {
+			return true, r.lookupFailed(e, err)
+		}
 	}
 	fm := map[string]any{"type": "IngestUnit", "shape": "ingest-unit", "title": title, "plan": planID,
-		"status": "open", "timestamp": r.in.now().UTC().Format(time.RFC3339)}
+		"status": "open", "timestamp": r.in.now().UTC().Format(time.RFC3339),
+		"observed_group": e.Key, "observed_revision": e.Revision, "observed_at": r.now.UTC().Format(time.RFC3339)}
 	if e.Content != "" {
 		// Inline content (WP7): staged as draft, which work_list never offers,
 		// until the asset exists.
@@ -803,12 +867,24 @@ func (r *pollRun) entry(ctx context.Context, rec recipe.Recipe, e recipe.Entry, 
 		}
 		body = withPlanLink(body, planID)
 		// d. Create the unit, create-only (no if_match): a lost race is "exists".
-		out, err := tools.CallTool("concept_batch", map[string]any{"reason": reason, "operations": []map[string]any{unitWriteOp(id, fm, body)}})
+		create := func() (client.ToolOutput, error) {
+			ops := append([]map[string]any{unitWriteOp(id, fm, body)}, supersede...)
+			return tools.CallTool("concept_batch", map[string]any{"reason": reason, "operations": ops})
+		}
+		out, err := create()
+		if err == nil && out.IsError && len(supersede) > 0 && strings.Contains(out.Text, "stale_write") {
+			// An older unit changed under the poll: look it up again, once.
+			if _, supersede, err = r.previous(unitMap, existing, e.Key, id); err != nil {
+				return true, r.lookupFailed(e, err)
+			}
+			out, err = create()
+		}
 		if err != nil {
 			return true, err
 		}
 		if !out.IsError {
 			r.res.Commits++
+			r.superseded += len(supersede)
 			if prev != nil {
 				r.reused++
 			} else {
@@ -923,32 +999,62 @@ type prevUnit struct {
 
 // previous is the latest unit of the Source (by timestamp, ties and absent by
 // ID): a changed document keeps its targets, extract, verify and executor, in
-// whatever status that unit ended.
-func (r *pollRun) previous(unitMap, source string) *prevUnit {
+// whatever status that unit ended. It also returns the patches that skip the
+// document's open units, which the unit id supersedes. An error means the units
+// are unknown, never that there are none.
+func (r *pollRun) previous(unitMap, source, group, id string) (*prevUnit, []map[string]any, error) {
 	l, err := conceptList(r.rt.Tools, map[string]any{"scope": unitMap, "where": []string{"type=IngestUnit", "source=" + source},
-		"fields": []string{"targets", "extract", "verify", "executor", "timestamp"}})
+		"fields": []string{"targets", "extract", "verify", "executor", "timestamp", "status", "observed_group", "content_hash"}})
 	if err != nil || len(l.Results) == 0 {
-		return nil
+		return nil, nil, err
 	}
 	best := 0
+	var supersede []map[string]any
 	for i, u := range l.Results {
 		bt, _ := l.Results[best].Fields["timestamp"].(string)
 		ut, _ := u.Fields["timestamp"].(string)
 		if ut > bt || (ut == bt && u.ID > l.Results[best].ID) {
 			best = i
 		}
+		fl := plainFields(u.Fields)
+		if u.ID != id && str(fl, "status") == "open" && str(fl, "observed_group") == group && len(supersede) < systemMaxSupersede {
+			supersede = append(supersede, map[string]any{"op": "patch", "id": u.ID, "if_match": u.ContentHash,
+				"frontmatter": map[string]any{"status": "skipped", "superseded_by": id}})
+		}
 	}
 	u := l.Results[best]
 	targets := strList(u.Fields["targets"])
 	ex, vf, exec := str(u.Fields, "extract"), str(u.Fields, "verify"), str(u.Fields, "executor")
 	if len(targets) == 0 || ex == "" || vf == "" || exec == "" {
-		return nil
+		return nil, supersede, nil
 	}
 	c, err := readConcept(r.rt.Tools, u.ID)
 	if err != nil {
-		return nil
+		return nil, nil, err
 	}
-	return &prevUnit{fm: map[string]any{"targets": targets, "extract": ex, "verify": vf, "executor": exec}, body: truncateBytes(strings.TrimSpace(c.Body), poll.MaxBodyByte)}
+	return &prevUnit{fm: map[string]any{"targets": targets, "extract": ex, "verify": vf, "executor": exec}, body: truncateBytes(reusedBrief(c.Body), poll.MaxBodyByte)}, supersede, nil
+}
+
+// lookupFailed ends the run on an entry whose earlier units could not be looked
+// up, cursor untouched, so the next poll tries it again. A refusal of the server
+// is written on the feed; any other error is returned.
+func (r *pollRun) lookupFailed(e recipe.Entry, err error) error {
+	var te *toolError
+	if errors.As(err, &te) {
+		return r.fail(codeProtocol, "entry "+oneLineClip(e.Key, 80)+": "+oneLineClip(te.text, 200))
+	}
+	return fmt.Errorf("earlier units of entry %s: %w", oneLineClip(e.Key, 80), err)
+}
+
+// reusedBrief is a unit's body without what belongs to that unit's runs: the
+// Surveyor's notes, which would count against the new unit and tell its model the
+// page is current, and the earlier "Revision ... changed" lines.
+func reusedBrief(body string) string {
+	lines := slices.DeleteFunc(strings.Split(body, "\n"), func(l string) bool {
+		return strings.HasPrefix(l, "> Surveyor note (") ||
+			(strings.HasPrefix(l, "Revision ") && strings.Contains(l, " of this document changed since the previous unit"))
+	})
+	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
 // model is the poll's one model call for a new unit: no tools, the plan, the feed

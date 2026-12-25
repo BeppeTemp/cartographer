@@ -30,6 +30,8 @@ import (
 
 const (
 	ingestKindName = "ingest"
+	// sourceNotRead is the release reason of a run that never read its Source.
+	sourceNotRead = "the source was not read"
 	// ingestLeaseDays is the claim's lease. review_after is a YYYY-MM-DD date
 	// compared per day (internal/lint/decay.go), so the lease has day granularity
 	// and is only the crash net: a surveyor that fails or stops releases the unit
@@ -457,7 +459,9 @@ func (in *ingestInstance) run(ctx context.Context, c ingestCand, rt Runtime) (Re
 		defer g.reader.Close() // the clones live for this run only
 		reader = g
 	}
-	tools := &ingestTools{inner: rt.Tools, unit: c.unit, targets: strList(fm["targets"]), ctx: ctx, fetch: reader, conns: conns, connTools: connTools, inline: inline != nil || c.system}
+	tools := &ingestTools{inner: rt.Tools, unit: c.unit, targets: strList(fm["targets"]), ctx: ctx, fetch: reader, conns: conns, connTools: connTools, inline: inline != nil || c.system,
+		// A Source with no locator and no connector has nothing to read but its page.
+		read: inline != nil || c.system || (c.locator == "" && c.connector == "")}
 	names, sysPrompt := ingestAllowed(), in.system
 	if c.system {
 		names, sysPrompt = ingestSystemAllowed(), in.systemPrompt(str(src.Frontmatter, "recipe"))
@@ -491,6 +495,8 @@ func (in *ingestInstance) run(ctx context.Context, c ingestCand, rt Runtime) (Re
 		why = "cut by budget"
 	case out.Reason != ReasonDone:
 		why = "the model stopped (" + string(out.Reason) + ")"
+	case !tools.sourceRead():
+		why = sourceNotRead
 	case len(tools.written()) == 0:
 		why = "nothing was written"
 	default:
@@ -699,47 +705,98 @@ func emptyReleases(body string) int {
 	return n
 }
 
+// failedReleaseLimit consecutive failed runs block a unit, whatever each one says.
+const failedReleaseLimit = 8
+
+// excusedReleases are the release reasons that are not the unit's fault (the
+// model, the KB, a stopped Surveyor, an orphaned claim): counted, an outage
+// would block the whole queue.
+var excusedReleases = []string{"error: ", "interrupted", "the claim of ", "source unreadable: ", "content asset unreadable: ",
+	"gate_check failed: ", "gate_check unreadable: "}
+
+func excusedRelease(why string) bool {
+	return slices.ContainsFunc(excusedReleases, func(p string) bool { return strings.HasPrefix(why, p) })
+}
+
+// failedReleases counts the consecutive release notes of the unit's own fault at
+// the end of its body. Excused releases are passed over; any other Surveyor note
+// (done, blocked) ends the count.
+func failedReleases(body string) int {
+	n := 0
+	lines := strings.Split(body, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := lines[i]
+		if !strings.HasPrefix(l, "> Surveyor note (") {
+			continue
+		}
+		_, why, ok := strings.Cut(l, "): released: ")
+		if !ok {
+			break
+		}
+		if !excusedRelease(why) {
+			n++
+		}
+	}
+	return n
+}
+
 // release gives the unit back (WP4): open again, no claim, a note naming what
 // was written so the next executor continues instead of duplicating. The
 // emptyReleaseLimit-th consecutive run that wrote nothing blocks the unit
 // instead: its facts are probably already on the page, and retrying for ever
 // spends tokens for nothing (the in-memory skip TTL does not survive a restart).
+// The failedReleaseLimit-th consecutive failed run blocks it too, whatever the
+// reason, unless excused.
 func (in *ingestInstance) release(rt Runtime, id, why string, written []string) {
 	in.releaseFinal(rt, id, why, written, "")
 }
 
 // releaseFinal is release with the model's last message, which says why a run
-// wrote nothing (the preface tells it to); it follows the emptyReleaseMark
-// sentence, so the count of empty releases still reads the note.
+// wrote nothing, also when it could not read the source (the preface tells it
+// to); it follows the reason's sentence, so the release counts still read the
+// note.
 func (in *ingestInstance) releaseFinal(rt Runtime, id, why string, written []string, final string) {
 	ts := in.now().UTC().Format(time.RFC3339)
 	note := fmt.Sprintf("> Surveyor note (%s, %s): released: %s. Pages written so far: %s.", ts, rt.Replica, brief(why), idList(written))
-	if final = brief(final); final != "" && why == "nothing was written" {
+	if final = brief(final); final != "" && (why == "nothing was written" || why == sourceNotRead) {
 		note += " The model said: " + final
 	}
 	fm := map[string]any{"status": "open"}
-	if why == "nothing was written" {
-		if u, err := readConcept(rt.Tools, id); err == nil && emptyReleases(u.Body)+1 >= emptyReleaseLimit {
-			// The blocked note must not carry emptyReleaseMark: a human who reopens the unit starts a new count.
-			note = fmt.Sprintf("> Surveyor note (%s, %s): released: %s. Pages written so far: none.\n> Surveyor note (%s, %s): blocked after %d consecutive runs that wrote nothing; the page may already be current. A human closes the unit or reopens it.", ts, rt.Replica, brief(why), ts, rt.Replica, emptyReleaseLimit)
-			fm["status"] = "blocked"
+	// A newer unit of the same group was written while this one was claimed (the
+	// poll leaves a claimed unit alone): the released unit leaves the queue with a
+	// pointer instead of going back to it, or being blocked, beside its successor.
+	newer := in.newerUnit(rt, id)
+	if newer != "" {
+		fm["status"], fm["superseded_by"] = "skipped", newer
+		note += fmt.Sprintf(" Superseded by %s, a newer unit of the same observed group.", newer)
+	} else if !excusedRelease(why) {
+		if u, err := readConcept(rt.Tools, id); err == nil {
+			// A blocked note carries neither emptyReleaseMark nor "): released: ": a
+			// human who reopens the unit starts a new count.
+			switch {
+			case why == "nothing was written" && emptyReleases(u.Body)+1 >= emptyReleaseLimit:
+				note = fmt.Sprintf("> Surveyor note (%s, %s): released: %s. Pages written so far: none.\n> Surveyor note (%s, %s): blocked after %d consecutive runs that wrote nothing; the page may already be current. A human closes the unit or reopens it.", ts, rt.Replica, brief(why), ts, rt.Replica, emptyReleaseLimit)
+				fm["status"] = "blocked"
+			case failedReleases(u.Body)+1 >= failedReleaseLimit:
+				note += fmt.Sprintf("\n> Surveyor note (%s, %s): blocked after %d consecutive runs that did not finish; the last reason is above. A human closes the unit or reopens it.", ts, rt.Replica, failedReleaseLimit)
+				fm["status"] = "blocked"
+			}
 		}
 	}
-	if fm["status"] == "open" {
-		// A newer unit of the same group was written while this one was claimed (the
-		// poll leaves a claimed unit alone): the released unit leaves the queue
-		// with a pointer instead of going back to it beside its successor.
-		if newer := in.newerUnit(rt, id); newer != "" {
-			fm["status"], fm["superseded_by"] = "skipped", newer
-			note += fmt.Sprintf(" Superseded by %s, a newer unit of the same observed group.", newer)
+	if in.patchOwn(rt, id, fm, note, "release unit "+id) && newer != "" {
+		// The newer unit may have ended while this one was claimed, and then
+		// nothing else closes the Source.
+		if u, err := readConcept(rt.Tools, id); err == nil {
+			in.closeSource(rt, str(u.Frontmatter, "source"))
 		}
 	}
-	in.patchOwn(rt, id, fm, note, "release unit "+id)
 }
 
 // newerUnit is the newest not-skipped unit of the same observed_group and Source
 // that is newer than id (observed_at, then ID, as the poll orders them), or "".
-// A unit with no observed_group (a document or feed unit) has none.
+// A unit with no observed_group (a planner's, or one from before feed units
+// carried it) has none. The group is compared here: a feed's key is free text,
+// and a "!=" in it would change the meaning of the where clause.
 func (in *ingestInstance) newerUnit(rt Runtime, id string) string {
 	u, err := readConcept(rt.Tools, id)
 	if err != nil {
@@ -749,8 +806,8 @@ func (in *ingestInstance) newerUnit(rt Runtime, id string) string {
 	if group == "" || source == "" {
 		return ""
 	}
-	l, err := conceptList(rt.Tools, map[string]any{"where": []string{"type=IngestUnit", "source=" + source, "observed_group=" + group},
-		"fields": []string{"status", "observed_at"}})
+	l, err := conceptList(rt.Tools, map[string]any{"where": []string{"type=IngestUnit", "source=" + source},
+		"fields": []string{"status", "observed_at", "observed_group"}})
 	if err != nil {
 		return ""
 	}
@@ -758,7 +815,7 @@ func (in *ingestInstance) newerUnit(rt Runtime, id string) string {
 	for _, r := range l.Results {
 		fl := plainFields(r.Fields)
 		rat := str(fl, "observed_at")
-		if r.ID == id || str(fl, "status") == "skipped" || rat < at || (rat == at && r.ID < id) {
+		if r.ID == id || str(fl, "observed_group") != group || str(fl, "status") == "skipped" || rat < at || (rat == at && r.ID < id) {
 			continue
 		}
 		if best == "" || rat > bestAt || (rat == bestAt && r.ID > best) {
@@ -803,7 +860,12 @@ func (in *ingestInstance) Start(rt Runtime) {
 			fm["status"], fm["superseded_by"] = "skipped", newer
 			note += " Superseded by " + newer + ", a newer unit of the same observed group."
 		}
-		in.patchClaim(rt, r.ID, by, fm, note, "release orphaned claim of unit "+r.ID)
+		if in.patchClaim(rt, r.ID, by, fm, note, "release orphaned claim of unit "+r.ID) && fm["status"] == "skipped" {
+			// As in releaseFinal: the newer unit may have ended already.
+			if u, err := readConcept(rt.Tools, r.ID); err == nil {
+				in.closeSource(rt, str(u.Frontmatter, "source"))
+			}
+		}
 	}
 }
 
