@@ -1,6 +1,7 @@
 ---
 topic: concurrency-git
 amends: D173
+amended_by: D-new-parallel-clones
 ---
 
 # D100031 — A silent or changed remote concerns its own KB only
