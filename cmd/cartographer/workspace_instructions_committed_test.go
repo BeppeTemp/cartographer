@@ -56,6 +56,11 @@ func TestSync_CommittedAfterLocalSyncStays(t *testing.T) {
 				}
 			}
 			assertCleanTree(t, repo)
+			got := checkTrackedInstructionBlocks(e.target, e.cfg, []string{c.provider})
+			if len(got) != 1 || got[0].Severity != doctorWarning || !strings.Contains(got[0].Fix, "by hand") ||
+				!strings.Contains(got[0].Fix, "rm --cached "+c.file) || strings.Contains(got[0].Message, "removes") {
+				t.Errorf("doctor: %+v", got)
+			}
 		})
 	}
 }
@@ -66,7 +71,7 @@ func TestSync_RebindToLocalTakesTheBlockOut(t *testing.T) {
 	e.sync()
 	e.bind(clientconfig.InstructionsLocal)
 	e.sync()
-	if got := e.read("AGENTS.md"); e.hasBlock("AGENTS.md") || strings.TrimSpace(got) != strings.TrimSpace(teamRules) {
+	if got := e.read("AGENTS.md"); got != teamRules {
 		t.Errorf("AGENTS.md = %q", got)
 	}
 }
@@ -104,6 +109,41 @@ func TestSync_LocalFileCleanedAfterOlderClient(t *testing.T) {
 	}
 }
 
+// Both providers that share AGENTS.md are re-bound by the printed fix.
+func TestDoctor_SharedFileFixNamesEveryProvider(t *testing.T) {
+	repo := cloneOf(t, "example.com/owner/r", "AGENTS.md")
+	e := newInstrEnv(t, "codex", "", repo)
+	e.also = []string{"opencode"}
+	_ = e.cfg.SetWorkspaceScope("opencode", clientconfig.ScopeWorkspace)
+	bind := func(mode string) {
+		for _, p := range []string{"codex", "opencode"} {
+			if err := e.cfg.BindWorkspaceWith(p, repo, []string{"kb-a"}, clientconfig.BindOptions{Instructions: mode}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	bind("")
+	e.sync()
+	check := func() []doctorFinding {
+		return checkTrackedInstructionBlocks(e.target, e.cfg, []string{"codex", "opencode"})
+	}
+	one := func(p string) string {
+		return "cartographer workspace bind " + p + " " + shellPath(repo) + " --kb kb-a --instructions local"
+	}
+	got := check()
+	if want := one("codex") + " && " + one("opencode") + " && cartographer sync"; len(got) != 1 || got[0].Fix != want {
+		t.Fatalf("fix: %+v, want %q", got, want)
+	}
+	if !strings.Contains(got[0].Message, "no instructions there") || strings.Contains(got[0].Message, "the fix moves") {
+		t.Errorf("message: %q", got[0].Message)
+	}
+	bind(clientconfig.InstructionsLocal)
+	e.sync()
+	if got := e.read("AGENTS.md"); got != teamRules || len(check()) != 0 {
+		t.Errorf("after the fix: %q %+v", got, check())
+	}
+}
+
 // A linked worktree whose branch tracks the file says so too.
 func TestSync_WorktreeTrackedFileIsSaid(t *testing.T) {
 	repo := cloneOf(t, "example.com/owner/r")
@@ -131,5 +171,19 @@ func TestInstructionsBindLines_Words(t *testing.T) {
 	got = strings.Join(instructionsBindLines("codex", repo, "local", clientconfig.WorkspaceBinding{}, false), "\n")
 	if !strings.Contains(got, "(AGENTS.md, kept out of git") {
 		t.Errorf("standard file in local: %q", got)
+	}
+}
+
+func TestBindCommandQuotesPath(t *testing.T) {
+	w := clientconfig.WorkspaceBinding{KBs: []string{"kb-a"}, Instructions: clientconfig.InstructionsLocal}
+	for path, want := range map[string]string{
+		"/a/b-c_d.e~f": "/a/b-c_d.e~f",
+		"/a b":         "'/a b'",
+		"/it's":        `'/it'\''s'`,
+		"/a$(x)":       "'/a$(x)'",
+	} {
+		if got := bindCommand("codex", path, w); got != "cartographer workspace bind codex "+want+" --kb kb-a" {
+			t.Errorf("%q: %q", path, got)
+		}
 	}
 }

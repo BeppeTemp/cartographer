@@ -286,6 +286,7 @@ func runDoctor(dir, only string) doctorReport {
 			}
 		}
 		findings = append(findings, checkWorkspaceProjections(dir, cfg, providers)...)
+		findings = append(findings, checkTrackedInstructionBlocks(dir, cfg, providers)...)
 		findings = append(findings, checkUpdateAvailable()...)
 		findings = append(findings, checkTray()...)
 		findings = append(findings, checkSteeringPatterns(dir, providers)...)

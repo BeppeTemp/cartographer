@@ -9,9 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/configurator"
@@ -263,6 +265,19 @@ func blockWhere(provider, skipped string) string {
 	return "there"
 }
 
+// shellPath quotes path for sh when a printed command would break on it. On
+// Windows its own separator and drive colon are plain.
+func shellPath(path string) string {
+	odd := func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("/._-~", r) &&
+			(runtime.GOOS != "windows" || !strings.ContainsRune(`\:`, r))
+	}
+	if strings.IndexFunc(path, odd) < 0 {
+		return path
+	}
+	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+}
+
 // linkedWorktrees lists a bound folder's linked git worktrees; a variable so a
 // test can make the listing fail.
 var linkedWorktrees = func(dir string) ([]string, error) { return clientconfig.LinkedWorktrees(dir) }
@@ -316,7 +331,7 @@ func projectionsFor(cfg *clientconfig.Config, provider, clientBaseDir string) ([
 				continue
 			}
 			return nil, fmt.Errorf("%s: bound workspace %s is gone — rebind it, or remove the binding with `cartographer workspace unbind %s %s`",
-				provider, w.Path, provider, w.Path)
+				provider, w.Path, provider, shellPath(w.Path))
 		}
 		unreadable := ""
 		if !w.Derived {
@@ -329,7 +344,7 @@ func projectionsFor(cfg *clientconfig.Config, provider, clientBaseDir string) ([
 			// it was computed, in this same run.
 			if err := clientconfig.CheckWorkspaceRemote(w); err != nil {
 				return nil, fmt.Errorf("%s: %w — rebind it, or remove the binding with `cartographer workspace unbind %s %s`",
-					provider, err, provider, w.Path)
+					provider, err, provider, shellPath(w.Path))
 			}
 		}
 		sp := syncProjection{
@@ -972,7 +987,7 @@ func subtreeBindLine(cfg *clientconfig.Config, provider, canonical string) strin
 // KBs into hand-bound ones), and the lineage options when w carries them, since
 // a rebind that does not repeat them turns them off. A derived binding has none.
 func bindCommand(provider, path string, w clientconfig.WorkspaceBinding) string {
-	cmd := "cartographer workspace bind " + provider + " " + path
+	cmd := "cartographer workspace bind " + provider + " " + shellPath(path)
 	own := w.OwnKBs()
 	if len(own) == 0 {
 		cmd += " --no-kb"
@@ -1145,7 +1160,7 @@ func cmdWorkspaceUnbind(args []string) int {
 		// Nothing is removed, so nothing is saved and no success line follows:
 		// the binding stays and a sync would remove nothing.
 		fmt.Fprintf(os.Stderr, "note: %s is bound by a KB's paths.yaml, not by a `workspace bind`, so there is nothing to unbind; "+
-			"`cartographer workspace bind %s %s --no-kb` opts it out on this machine, `bind: false` in the KB's paths.yaml for everyone\n", path, provider, path)
+			"`cartographer workspace bind %s %s --no-kb` opts it out on this machine, `bind: false` in the KB's paths.yaml for everyone\n", path, provider, shellPath(path))
 		return 1
 	}
 	if err := cfg.UnbindWorkspace(provider, path); err != nil {
@@ -1374,7 +1389,7 @@ func renderWorkspaceResolve(cfg *clientconfig.Config, path string, providers []s
 			}
 			if scope.Binding.Derived {
 				fmt.Fprintf(&sb, "  bound by %s  ->  %s  (derived from %s; `workspace bind %s %s --no-kb` opts out here)\n",
-					scope.Binding.Path, kbs, sourcesLabel(*scope.Binding), p, scope.Binding.Path)
+					scope.Binding.Path, kbs, sourcesLabel(*scope.Binding), p, shellPath(scope.Binding.Path))
 			} else {
 				fmt.Fprintf(&sb, "  bound by %s  ->  %s\n", scope.Binding.Path, kbs)
 			}
@@ -2350,7 +2365,7 @@ func checkWorkspaceProjections(dir string, cfg *clientconfig.Config, providers [
 				out = append(out, doctorFinding{
 					Check: "workspace", Severity: doctorError, Path: w.Path,
 					Message: fmt.Sprintf("%s: the bound workspace is not there any more", provider),
-					Fix:     fmt.Sprintf("cartographer workspace unbind %s %s", provider, w.Path),
+					Fix:     fmt.Sprintf("cartographer workspace unbind %s %s", provider, shellPath(w.Path)),
 				})
 			case "no access":
 				out = append(out, doctorFinding{
