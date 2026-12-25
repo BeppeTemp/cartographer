@@ -10,8 +10,10 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/blocktext"
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
+	"github.com/BeppeTemp/cartographer/internal/safewrite"
 )
 
 // A removal refused because the client kept saving its file exits 3 like a
@@ -92,6 +94,114 @@ func TestCmdSync_ARemovalRefusedAsChangedExits3AndIsRetried(t *testing.T) {
 				t.Errorf("quiet sync = %d, locked = %v, file:\n%s", code, locked(), data)
 			}
 		})
+	}
+}
+
+// A removal of an MCP entry refused as changed exits 3, though the writes that
+// follow it go through, and the next sync removes the entry.
+func TestCmdSync_ARefusedEntryRemovalExits3AndIsRetried(t *testing.T) {
+	srv := multiKBServer(t, `{"status":"ok","kbs":[{"name":"alpha"}]}`)
+	defer srv.Close()
+	dir := t.TempDir()
+	setHome(t, dir)
+	cfg := &clientconfig.Config{ServerURL: srv.URL + "/mcp", ServerName: "wiki", Token: "${TOKEN}", Agents: []string{"claude"}, KnownKBs: []string{"alpha", "beta"}}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".claude.json")
+	if err := os.WriteFile(path, []byte(`{"mcpServers":{"wiki-beta":{"type":"http","url":"https://example.com/beta"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The client saves on the first three reads: the absent "wiki" entry and
+	// the two attempts to remove "wiki-beta".
+	saves := 0
+	restore := configurator.SetAfterMergeRead(func() {
+		if saves++; saves > 3 {
+			return
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(strings.Replace(string(data), "{", `{"save`+strconv.Itoa(saves)+`":1,`, 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Cleanup(restore)
+	var code int
+	stderr := withStderr(t, func() { withStdout(t, func() { code = cmdSync(nil) }) })
+	data, _ := os.ReadFile(path)
+	if code != exitPartiallyConnected || !strings.Contains(stderr, "run the sync again") || !strings.Contains(string(data), "wiki-beta") {
+		t.Fatalf("sync = %d, stderr:\n%s\nfile:\n%s", code, stderr, data)
+	}
+
+	restore()
+	withStderr(t, func() { withStdout(t, func() { code = cmdSync(nil) }) })
+	data, _ = os.ReadFile(path)
+	if code != 0 || strings.Contains(string(data), "wiki-beta") {
+		t.Errorf("quiet sync = %d, file:\n%s", code, data)
+	}
+}
+
+// The removal of an orphaned projection refused as changed exits 3, and the
+// projection stays in the lock for the next sync.
+func TestCmdSync_ARefusedProjectionPruneExits3AndIsRetried(t *testing.T) {
+	srv := multiKBServer(t, `{"status":"ok","kbs":[{"name":"alpha"}]}`)
+	defer srv.Close()
+	dir := t.TempDir()
+	setHome(t, dir)
+	cfg := &clientconfig.Config{ServerURL: srv.URL + "/mcp", ServerName: "wiki", Token: "${TOKEN}", Agents: []string{"codex"}, KnownKBs: []string{"alpha"}}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	ws := t.TempDir()
+	path := filepath.Join(ws, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("# cartographer:mcp:extra:begin\n[mcp_servers.extra]\nurl = \"https://example.com/x\"\n# cartographer:mcp:extra:end\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	projection := provisioning.Projection{Provider: "codex", Workspace: ws}
+	var lockFile provisioning.LockFile
+	lockFile.SetProjection(projection, provisioning.Lock{Provider: "codex", BaseDir: ws, Managed: []provisioning.ManagedFile{
+		{Kind: "mcp", Name: "extra", Path: ".codex/config.toml", Source: "kb:alpha"},
+	}})
+	if err := provisioning.WriteLockFile(lockFilePath(dir), lockFile); err != nil {
+		t.Fatal(err)
+	}
+	locked := func() bool {
+		lf, err := provisioning.ReadLockFile(lockFilePath(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(lf.ForProjection(projection).Managed) > 0
+	}
+
+	previous, saves := blocktext.AfterRead, 0
+	blocktext.AfterRead = func() {
+		saves++
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(string(data)+"# save "+strconv.Itoa(saves)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { blocktext.AfterRead = previous })
+	var code int
+	stderr := withStderr(t, func() { withStdout(t, func() { code = cmdSync(nil) }) })
+	data, _ := os.ReadFile(path)
+	if code != exitPartiallyConnected || !strings.Contains(stderr, "run the sync again") || !locked() || !strings.Contains(string(data), "example.com/x") {
+		t.Fatalf("sync = %d, locked = %v, stderr:\n%s\nfile:\n%s", code, locked(), stderr, data)
+	}
+
+	blocktext.AfterRead = previous
+	withStderr(t, func() { withStdout(t, func() { code = cmdSync(nil) }) })
+	data, _ = os.ReadFile(path)
+	if code != 0 || locked() || strings.Contains(string(data), "example.com/x") {
+		t.Errorf("quiet sync = %d, locked = %v, file:\n%s", code, locked(), data)
 	}
 }
 
@@ -185,5 +295,17 @@ func TestCmdSync_ABootstrapHookRefusedAsChangedExits3(t *testing.T) {
 	stderr := withStderr(t, func() { withStdout(t, func() { code = cmdSync(nil) }) })
 	if code != exitPartiallyConnected || !strings.Contains(stderr, "settings.json was changed by another process") {
 		t.Errorf("sync = %d, stderr:\n%s", code, stderr)
+	}
+}
+
+func TestChangedPruneFile_NamesTheChangedFileNotAnInvalidOne(t *testing.T) {
+	dir := t.TempDir()
+	invalid, changed := filepath.Join(dir, "config.toml"), filepath.Join(dir, "hooks.json")
+	err := &provisioning.PruneRefusedError{Refusals: []provisioning.PruneRefusal{
+		{Err: &configurator.UnusableConfigError{Path: invalid}},
+		{Err: configurator.ChangedRefusal(changed, safewrite.ErrChangedUnderneath)},
+	}}
+	if path, ok := changedPruneFile(err); !ok || path != changed {
+		t.Errorf("changedPruneFile = %q, %v, want %q", path, ok, changed)
 	}
 }

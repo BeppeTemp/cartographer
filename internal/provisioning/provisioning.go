@@ -545,8 +545,10 @@ type AppliedResult struct {
 	// they, or their registration, sit behind a symlink (D148). Kept apart from
 	// Refused on purpose: a refused write leaves the provider unwired, a
 	// refused removal leaves something stale behind a provider that works, so
-	// only Refused counts as a skipped part of a connect (#1693). They stay in
-	// the lockfile and the next sync retries.
+	// only Refused counts as a skipped part of a connect (#1693), which only
+	// warns about a removal. A sync warns too, and exits 3 when the removal was
+	// refused over a changed file (ChangedFile). They stay in the lockfile and
+	// the next sync retries.
 	RefusedRemovals []contract.Artifact
 	// RefusedChanged: refused over the client's file, changed twice (ChangedFile,
 	// also from a removal or repair) or an invalid MCP config (InvalidFile).
