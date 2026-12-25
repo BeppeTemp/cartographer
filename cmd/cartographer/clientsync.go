@@ -1569,6 +1569,10 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 			// approved trees at this run (manifestPlugins).
 			ActivePlugins: manifestPlugins(manifest),
 		}
+		// Every projection keeps the copies in the client directory, never in
+		// its own base dir: a workspace is a repository (D-new-backup-before-restore).
+		opts.BackupDir = filepath.Join(targetDir, provisioning.BackupDirName)
+		opts.BackupScope = p.Workspace // empty is the global projection
 		// What a derived projection leaves alone because git tracks the file
 		// is not its to prune either: those lock entries are held out of the
 		// diff Apply computes and carried forward unchanged.
@@ -1902,6 +1906,35 @@ func printResolverNotes(wr io.Writer, label string, degraded []provisioning.Degr
 // a pass that never happened — precisely when the reader asked to see the plan
 // before committing to it (D147).
 //
+// printEditedCopies says where the edits of a rewritten artifact went. The
+// copies of a restored artifact are on its "restored" line, except on a dry
+// run, where nothing was written yet.
+func printEditedCopies(wr io.Writer, label string, copies []provisioning.EditedCopy, restored map[string]bool) {
+	for _, c := range copies {
+		key := c.Kind + "/" + c.Name
+		name := escapeControl(key)
+		switch {
+		case c.Planned && c.Files > 0:
+			fmt.Fprintf(wr, "[%s] would keep a copy of your edits to %s%s\n", label, name, notCopied(c))
+		case c.Planned:
+			fmt.Fprintf(wr, "[%s] would replace %s without a copy%s\n", label, name, notCopied(c))
+		case restored[key]:
+		case c.Dir != "":
+			fmt.Fprintf(wr, "[%s] kept a copy of your edits to %s in %s before replacing them%s\n", label, name, escapeControl(c.Dir), notCopied(c))
+		default:
+			fmt.Fprintf(wr, "[%s] replaced %s without a copy%s\n", label, name, notCopied(c))
+		}
+	}
+}
+
+// notCopied names the files of an artifact its copy left out, "" when none.
+func notCopied(c provisioning.EditedCopy) string {
+	if len(c.Skipped) == 0 {
+		return ""
+	}
+	return "; not copied: " + escapeControl(strings.Join(c.Skipped, ", "))
+}
+
 // notReceived is explicit, not variadic: a caller that has the reasons of the
 // descriptors a client does not receive must pass them, and one that has none
 // says nil, so they cannot be dropped by omission.
@@ -1974,8 +2007,17 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 				continue
 			}
 			healedArtifacts[key] = true
-			fmt.Fprintf(wr, "[%s] %s %s from the server (local changes discarded)\n", p, verb("restored", "would restore"), escapeControl(key))
+			kept := ""
+			if i := slices.IndexFunc(r.EditedCopies, func(c provisioning.EditedCopy) bool { return !c.Planned && c.Kind == h.Kind && c.Name == h.Name }); i >= 0 {
+				c := r.EditedCopies[i]
+				if c.Dir != "" {
+					kept = "; a copy of them is in " + escapeControl(c.Dir)
+				}
+				kept += notCopied(c)
+			}
+			fmt.Fprintf(wr, "[%s] %s %s from the server (local changes discarded)%s\n", p, verb("restored", "would restore"), escapeControl(key), kept)
 		}
+		printEditedCopies(wr, p, r.EditedCopies, healedArtifacts)
 		for _, h := range r.Deduplicated {
 			fmt.Fprintf(wr, "[%s] %s hook/%s (it was registered more than once)\n", p, verb("re-registered", "would re-register"), escapeControl(h.Name))
 		}
@@ -2085,7 +2127,8 @@ func refusedForSymlink(rf contract.Artifact, warnings []string) bool {
 	prefix := rf.Kind + "/" + rf.Name + " not "
 	for _, w := range warnings {
 		if strings.HasPrefix(w, prefix) {
-			return strings.Contains(w, "symlink")
+			// A link in the backup folder is not one at the destination.
+			return strings.Contains(w, "symlink") && !strings.Contains(w, provisioning.ErrBackupFailed.Error())
 		}
 	}
 	return true

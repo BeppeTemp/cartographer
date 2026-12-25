@@ -410,8 +410,8 @@ every run: `kb-create` and the other old names reach the agent client next to th
 Revision comparison answers "is the lockfile current"; it says nothing about the files. Every
 `sync` therefore also verifies the managed artifacts **against the filesystem** and restores what
 diverged: a skill edited by hand, an agent file deleted, a managed key or block removed from a
-shared file. Meridian is the source of truth — a restore is a rewrite, never a merge, and no
-backup copy is kept. That is exactly what the provenance stamp promises the reader.
+shared file. Meridian is the source of truth, as the provenance stamp says: a restore is a rewrite, never a merge. The edited files of a skill, agent or hook are first copied to `$HOME/.cartographer-backups/`,
+one owner-only copy per artifact, the last one ([D-new-backup-before-restore](decisions/D-new-backup-before-restore.md)); nothing reads it back, and an artifact whose copy cannot be written is refused, not rewritten.
 
 Verification scope per kind, decided by what is verifiable:
 
@@ -434,9 +434,9 @@ artifact on every client at once on the first upgrade. A pre-D138 entry whose fi
 `missing` like any other, and is healed. A read error is a finding too, never a fatal: one
 unreadable artifact must not abort the verification of the others.
 
-The sync summary words a restore by what it did: `restored <kind>/<name> from the server (local changes discarded)` for an artifact whose files were `missing` or `modified`, and `re-registered <kind>/<name> (its registration was missing)` for one whose files were intact but whose registration (`unregistered`, `unrunnable`) was written again, where nothing local was discarded (`AppliedResult.Reregistered`). A hook found registered more than once is left registered once: `re-registered hook/<name> (it was registered more than once)` (`AppliedResult.Deduplicated`).
+The sync summary words a restore by what it did: `restored <kind>/<name> from the server (local changes discarded)` for an artifact whose files were `missing` or `modified`, and `re-registered <kind>/<name> (its registration was missing)` for one whose files were intact but whose registration (`unregistered`, `unrunnable`) was written again, where nothing local was discarded (`AppliedResult.Reregistered`). A hook found registered more than once is left registered once: `re-registered hook/<name> (it was registered more than once)` (`AppliedResult.Deduplicated`). A restore with a copy ends its line with `; a copy of them is in <dir>`; a KB update over an edit prints `kept a copy of your edits to <kind>/<name> in <dir> before replacing them`; a dry run prints `would keep a copy of your edits to <kind>/<name>`. Files left out of a copy (a link, one over the size limits) are named on the line.
 
-`cartographer sync --no-heal` reports divergence and skips the restore, for someone deliberately
+`cartographer sync --no-heal` reports divergence and skips the restore (and its copy), for someone deliberately
 iterating on a local copy. `cartographer status` counts on-disk divergence as drift, so a locally
 modified artifact exits 1. Healing obeys the pruning guarantee
 unchanged: only paths in `managed[]` are ever read, written or removed, and `--dry-run` writes

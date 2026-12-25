@@ -268,6 +268,12 @@ func RemoveBackups(root, provider string) error {
 	return removeBackupTree(filepath.Dir(root), filepath.Join(root, backupSegment(provider)))
 }
 
+// RemoveBackupRoot removes root, the client directory's BackupDirName folder,
+// and every copy in it.
+func RemoveBackupRoot(root string) error {
+	return removeBackupTree(filepath.Dir(root), root)
+}
+
 // readBackupDir lists a folder of ours, refusing a link on the way to it. A
 // missing one is empty.
 func readBackupDir(anchor, dir string) ([]os.DirEntry, error) {
