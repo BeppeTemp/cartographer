@@ -36,7 +36,11 @@ func crossMounted(ctx context.Context, k *kb.KB, name string) (target *kb.KB, ca
 	}
 	target, ok = m.Lookup(name)
 	if !ok {
-		return nil, name, false
+		// Unmounted after the request's snapshot: what it read of that KB is
+		// still judged by the caller's rights on its pages.
+		if target, ok = k.Mounts().Retired(name); !ok || unmountedSeenBy(ctx, target) {
+			return nil, name, false
+		}
 	}
 	return target, m.Canonical(name), true
 }
@@ -62,6 +66,9 @@ func crossGone(ctx context.Context, k *kb.KB, name string) bool {
 		return false
 	}
 	t, ok := m.Lookup(name)
+	if !ok {
+		t, ok = m.Retired(name)
+	}
 	return ok && unmountedSeenBy(ctx, t)
 }
 

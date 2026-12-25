@@ -365,3 +365,26 @@ func TestFlushPushWaitsForWriteSignalledDuringRunningPush(t *testing.T) {
 		t.Fatalf("FlushPush returned with pending=%v running=%v: a write was left unpushed", pending, running)
 	}
 }
+
+func TestStopPushWorker(t *testing.T) {
+	t.Parallel()
+	k := &KB{Root: t.TempDir(), SyncOutDebounce: time.Hour}
+	running := func() bool {
+		k.pushMu.Lock()
+		defer k.pushMu.Unlock()
+		return k.pushStarted
+	}
+	k.SchedulePush()
+	k.StopPushWorker()
+	if !running() {
+		t.Fatal("the worker left a push pending")
+	}
+	if err := k.FlushPush(10 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); running(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the worker is still running")
+		}
+	}
+}

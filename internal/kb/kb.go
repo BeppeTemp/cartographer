@@ -132,6 +132,9 @@ type KB struct {
 
 	// detached says the server unmounted this KB (SetDetached).
 	detached atomic.Bool
+	// users counts the calls of other KBs that are using this one (Use);
+	// -1 once sealed (Seal).
+	users atomic.Int64
 
 	// crossDigest memoizes CrossInboundDigest (crosslink_resolve.go).
 	crossDigest crossDigestMemo
@@ -286,6 +289,8 @@ type KB struct {
 	// starting the worker, so it stays a no-op — and starts no goroutine —
 	// when SchedulePush was never called.
 	pushStarted bool
+	// pushStop makes the worker return when idle (StopPushWorker).
+	pushStop bool
 	// pushWake nudges the worker to promptly re-read the state below
 	// instead of waiting out a timer or blocking; it carries no
 	// information of its own (see the package comment in pushworker.go for

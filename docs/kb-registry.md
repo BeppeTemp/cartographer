@@ -76,3 +76,21 @@ A finding reads `registry entry "<name>": <code>: <detail>`. An **error** ignore
 | `duplicate_remote` | error | an earlier entry, by name, already serves that remote (the second is ignored) |
 | `unknown_parent` | warning | no other entry has that name |
 | `unknown_role` | warning | no such role in `auth.roles`; that grant is not applied |
+
+## Live mount
+
+`serve` over HTTP can mount a KB into, and unmount it from, the running server. No trigger calls it yet.
+
+A KB mounted live goes through the same checks and setup as a KB of the start: tools, search index, signing seed,
+repair timer, cross-KB lookups (`concept_transfer`, `[[kb:…]]` links) from and to every mounted KB, and the push flush at
+shutdown. Two things differ:
+
+- Its `serverInfo.name` is always `cartographer:<name>`; the KBs already mounted keep the name they had.
+- The KBs mounted before it learn its folder for lint's `cross_kb_path` check at the next restart. The new KB has the
+  whole set at once.
+
+An unmount waits, at most 10 seconds, for the calls running on the KB, those of other KBs that write into it or
+search it included, then pushes its pending commits and closes its search index.
+
+With `registry` set, a `plugins.<name>.kbs` entry naming a KB the server does not have is a warning at start, not an
+error: the registry may name it.

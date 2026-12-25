@@ -73,18 +73,23 @@ func TestUnmountedPluginKBs(t *testing.T) {
 		"alpha": {Enabled: true, KBs: []string{"a", "gone"}, Line: 4},
 		"beta":  {Enabled: false, KBs: []string{"gone"}},
 	}
-	got, pending := UnmountedPluginKBs(pins, []string{"a", "b"}, nil)
+	got, pending := UnmountedPluginKBs(pins, []string{"a", "b"}, nil, false)
 	if len(got) != 1 || !strings.Contains(got[0], `plugins.alpha.kbs (line 4): names "gone"`) || len(pending) != 0 {
 		t.Fatalf("%q %q", got, pending)
 	}
 	// A configured KB the bootstrap skipped is pending, not unknown: the start
 	// goes on and warns; a name that is no KB at all still stops it.
-	got, pending = UnmountedPluginKBs(pins, []string{"a"}, []string{"gone"})
+	got, pending = UnmountedPluginKBs(pins, []string{"a"}, []string{"gone"}, false)
 	if len(got) != 0 || len(pending) != 1 || !strings.Contains(pending[0], `names "gone", a KB that is skipped at start`) {
 		t.Fatalf("%q %q", got, pending)
 	}
-	if got, _ = UnmountedPluginKBs(pins, []string{"a"}, []string{"other"}); len(got) != 1 {
+	if got, _ = UnmountedPluginKBs(pins, []string{"a"}, []string{"other"}, false); len(got) != 1 {
 		t.Fatalf("a name that is no KB passed: %q", got)
+	}
+	// With a registry the name may be mounted later: a warning, never a stop.
+	got, pending = UnmountedPluginKBs(pins, []string{"a"}, nil, true)
+	if len(got) != 0 || len(pending) != 1 || !strings.Contains(pending[0], `names "gone"`) {
+		t.Fatalf("live: %q %q", got, pending)
 	}
 }
 

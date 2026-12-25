@@ -118,6 +118,7 @@ func RegisterKBTools(s *Server, k *kb.KB, deps Deps) {
 		return len(rec.live.searchFiltered(query, "", 1, nil, k.Language())) > 0
 	})
 	s.uiSearch = func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
+		defer s.beginCall()() // the UI API calls it past RegisterTool (WaitCalls)
 		return handleSearch(ctx, k, rec, nil, nil, deps, args)
 	}
 	if _, err := rec.reconcile(); err != nil {

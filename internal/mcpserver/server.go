@@ -108,7 +108,9 @@ type Server struct {
 	// latestrelease.go). Nil means never known.
 	latestVersion func() string
 	tools         map[string]*Tool
-	toolsOrd      []string // maintains registration order for tools/list
+	// calls is how many calls run right now (calls.go).
+	calls    atomic.Int64
+	toolsOrd []string // maintains registration order for tools/list
 	// agentProfile hides advanced tools (advancedToolNames, D65) from
 	// tools/list; they remain callable via tools/call. Zero value = full list,
 	// so New() keeps its historical behavior; `serve` always sets "agent"
@@ -420,6 +422,13 @@ func (s *Server) hasTool(name string) bool {
 // RegisterTool registers an MCP tool. Overwrites if the same name is already
 // registered.
 func (s *Server) RegisterTool(t Tool) {
+	// Counted here too: the UI API calls a Handler directly, past callTool.
+	if h := t.Handler; h != nil {
+		t.Handler = func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
+			defer s.beginCall()()
+			return h(ctx, args)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, exists := s.tools[t.Name]; !exists {
