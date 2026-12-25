@@ -439,6 +439,10 @@ func (lf LockFile) CoOwnedPaths(p Projection) map[string]bool {
 		for _, mf := range lock.Managed {
 			out[filepath.ToSlash(mf.Path)] = true
 		}
+		// An override-only block has no managed entry.
+		for _, rel := range recordedBlockPaths(ApplyOptions{Provider: configurator.Provider(provider), Scope: contract.ScopeProject, Lock: lock}) {
+			out[rel] = true
+		}
 	}
 	return out
 }

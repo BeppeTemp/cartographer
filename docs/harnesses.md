@@ -73,8 +73,9 @@ tools (through the bridge, D737) but not their skills or agents: a repository a 
 | OpenCode 2.0.32 | yes | no |
 
 Claude Code 2.1.304 also reads an untracked `CLAUDE.local.md` beside a tracked `CLAUDE.md`
-(probed 2026-10-22: a unique token in it was repeated by `claude -p`), which is where a derived
-binding puts its instructions block when the repository tracks `CLAUDE.md`.
+(probed 2026-10-22: a unique token in it was repeated by `claude -p`), which is where a binding in
+`local` mode puts its instructions block (a derived one only when the repository tracks `CLAUDE.md`).
+Not probed: a `CLAUDE.local.md` with no `CLAUDE.md` beside it.
 
 ## claude
 

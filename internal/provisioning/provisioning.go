@@ -172,6 +172,11 @@ type Lock struct {
 	// enters the manifest diff. Empty (older lockfile) triggers one rewrite,
 	// which is what puts the paragraph into an existing block.
 	PathsSectionHash string `json:"paths_section_hash,omitempty"`
+	// InstructionsPath: file of a block with no managed entry; empty: standard.
+	InstructionsPath string `json:"instructions_path,omitempty"`
+	// InstructionsMode: "local" when a hand-made `local` binding wrote the
+	// block; absent: written as `tracked` (every older lockfile).
+	InstructionsMode string `json:"instructions_mode,omitempty"`
 	// SessionHookLimitAcked records that `connect`/`reconnect` has shown this
 	// provider's SessionHookLimit (D300) to the operator, so `status` stops
 	// repeating it on every run (D320). Absent — an older lockfile — means
@@ -385,10 +390,27 @@ type ApplyOptions struct {
 
 	// InstructionsRel, when non-empty, is the project-scope file the
 	// "instructions" block goes into, instead of the matrix cell (D1019): a
-	// derived workspace binding must not edit a CLAUDE.md git tracks, so Claude
-	// Code's block goes to CLAUDE.local.md, which it reads beside CLAUDE.md.
-	// Only read for ScopeProject.
+	// derived or `local` binding must not edit a tracked CLAUDE.md (D1019).
+	// Only read for ScopeProject. A block recorded elsewhere is removed.
 	InstructionsRel string
+
+	// NoInstructionsBlock: this projection writes no block. Only one the lock
+	// records there is removed: another one in that file is a teammate's.
+	NoInstructionsBlock bool
+
+	// HeldBlockPaths: files of the held KBs' entries, taken out of Lock.
+	HeldBlockPaths []string
+
+	// KeepTrackedBlocks leaves a block in a tracked file (derived bindings).
+	KeepTrackedBlocks bool
+
+	// LocalMode (hand-made `local`): a block it wrote stays once git tracks the
+	// file; nobody re-bound.
+	LocalMode bool
+
+	// DropLocalBlock (`tracked`, `none`): our block leaves the local
+	// instructions file whatever the lock says (an older client drops the mode).
+	DropLocalBlock bool
 
 	// WithholdLocalPaths keeps this machine's absolute paths out of the
 	// instructions block (#1897): the "Local paths" table has no rows, and the
@@ -513,6 +535,12 @@ type AppliedResult struct {
 	// the block on disk: nothing is carried for them, so the client drops their
 	// instructions lock entry instead of holding it.
 	HeldKBsWithoutSection []string
+	// HeldSectionsPath is where the carried held regions are now ("" if none).
+	HeldSectionsPath string
+	// blockPath is where the block is after this Apply (Lock.InstructionsPath).
+	blockPath string
+	// blockMode is Lock.InstructionsMode after this Apply.
+	blockMode string
 	// Unsupported: artifacts whose kind has no known destination for the
 	// provider (DestDir == ""). Distinct from NeedsApproval: no approval
 	// unblocks them — the provider simply doesn't support them.
@@ -2366,6 +2394,10 @@ hookLoop:
 		Provider:         string(opts.Provider),
 		Managed:          newManaged,
 		PathsSectionHash: pathsHash,
+		InstructionsMode: result.blockMode,
+	}
+	if pathsHash != "" && !slices.ContainsFunc(newManaged, func(mf ManagedFile) bool { return mf.Kind == "instructions" }) {
+		result.NewLock.InstructionsPath = result.blockPath
 	}
 	for id := range opts.Lock.UnresolvedPlaceholders {
 		result.PriorUnresolved = append(result.PriorUnresolved, id)
@@ -2694,6 +2726,36 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 	heldSecs, heldMissing := heldInstructions(opts, destRel)
 	result.HeldKBsWithoutSection = heldMissing
 
+	result.blockPath = destRel
+	if opts.LocalMode {
+		result.blockMode = lockModeLocal
+	}
+	if opts.DropLocalBlock && opts.Scope == contract.ScopeProject && !opts.DryRun {
+		roots, rel, err := DropLocalBlock(opts.BaseDir, opts.Provider, opts.CoOwnedPaths)
+		if err != nil {
+			if !IsRefusal(err) {
+				return fmt.Errorf("provisioning: remove local instructions block %s: %w", rel, err)
+			}
+			refusePrune(result, ManagedFile{Kind: "instructions", Path: rel}, err)
+		}
+		result.PrunedRoots = append(result.PrunedRoots, roots...)
+	}
+	// A refusal keeps the old entries and writes nothing: the next sync retries.
+	elsewhere, err := removeMovedBlocks(destRel, opts, result)
+	if err != nil {
+		if !IsRefusal(err) {
+			return fmt.Errorf("provisioning: remove moved instructions block: %w", err)
+		}
+		for _, mf := range opts.Lock.Managed {
+			if mf.Kind == "instructions" {
+				refusePrune(result, mf, err)
+				*newManaged = append(*newManaged, mf)
+			}
+		}
+		*pathsHash, result.blockPath, result.blockMode = opts.Lock.PathsSectionHash, opts.Lock.InstructionsPath, opts.Lock.InstructionsMode
+		return nil
+	}
+
 	// Trigger: did something in the instructions kind change in this Apply —
 	// or did the managed block disappear from the provider's file (D139)?
 	// The block is rewritten when the instructions artifact itself changed, and
@@ -2730,7 +2792,7 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 	// Removals are still reported as "prune" (conceptual: the section
 	// disappears from the rebuilt block), regardless of the shared physical path.
 	for _, mf := range diff.Removed {
-		if mf.Kind == "instructions" {
+		if mf.Kind == "instructions" && !keptTracked(opts, mf.Path) {
 			result.Pruned = append(result.Pruned, mf)
 		}
 	}
@@ -2917,6 +2979,9 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 		}
 	}
 
+	if len(heldSecs) > 0 {
+		result.HeldSectionsPath = destRel
+	}
 	if !triggered {
 		return nil
 	}
@@ -2924,7 +2989,8 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 	if !have {
 		// A block another projection of this workspace still renders into the
 		// same file stays (D364): Codex, OpenCode and Antigravity share AGENTS.md.
-		if !opts.DryRun && !opts.CoOwnedPaths[filepath.ToSlash(destRel)] && opts.InstructionsMerged == nil {
+		// elsewhere: one in destRel is not ours.
+		if !elsewhere && (!opts.NoInstructionsBlock || !slices.Contains(opts.HeldBlockPaths, filepath.ToSlash(destRel)) && slices.Contains(recordedBlockPaths(opts), filepath.ToSlash(destRel))) && !keptTracked(opts, destRel) && !opts.DryRun && !opts.CoOwnedPaths[filepath.ToSlash(destRel)] && opts.InstructionsMerged == nil {
 			if err := removeInstructionsBlock(opts.BaseDir, fullPath); err != nil {
 				if !IsRefusal(err) {
 					return fmt.Errorf("provisioning: remove instructions block %s: %w", destRel, err)
@@ -2932,7 +2998,7 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 				// Refused (D148): the sections stay in the lockfile and are
 				// reported, the next sync retries. The block is still on disk,
 				// so the paths-section hash stays as it was.
-				*pathsHash = opts.Lock.PathsSectionHash
+				*pathsHash, result.blockPath, result.blockMode = opts.Lock.PathsSectionHash, opts.Lock.InstructionsPath, opts.Lock.InstructionsMode
 				kept := result.Pruned[:0]
 				for _, mf := range result.Pruned {
 					if mf.Kind == "instructions" {
@@ -2977,7 +3043,8 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 				}
 			}
 			*newManaged = kept
-			*pathsHash = opts.Lock.PathsSectionHash
+			*pathsHash, result.blockPath, result.blockMode = opts.Lock.PathsSectionHash, opts.Lock.InstructionsPath, opts.Lock.InstructionsMode
+			result.HeldSectionsPath = ""
 			return nil
 		}
 	}
@@ -3061,9 +3128,12 @@ func needsAgentsMDImport(opts ApplyOptions) bool {
 		return false
 	}
 	if opts.InstructionsRel != "" {
-		// A block beside a CLAUDE.md the repository already tracks hides
-		// nothing: that file is read as it is, and so is AGENTS.md through it.
-		return false
+		// A block beside a CLAUDE.md hides nothing: that file is read as it
+		// is. With none, Claude Code stops reading AGENTS.md on its own once a
+		// CLAUDE.local.md is on the path, so the import stays.
+		if _, err := os.Lstat(filepath.Join(opts.BaseDir, "CLAUDE.md")); err == nil {
+			return false
+		}
 	}
 	agentsPath := filepath.Join(opts.BaseDir, "AGENTS.md")
 	if _, err := os.Lstat(agentsPath); err != nil {
@@ -4017,6 +4087,91 @@ func writeInstructionsBlockOnce(baseDir, path, body, header string) (bool, error
 		return false, nil
 	}
 	return safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(next), 0o644, data, true)
+}
+
+// recordedBlockPaths are the files the lock says hold the block (slash form):
+// those of its instructions entries, or the one of an override-only block.
+func recordedBlockPaths(opts ApplyOptions) []string {
+	var out []string
+	for _, mf := range opts.Lock.Managed {
+		if mf.Kind == "instructions" {
+			out = append(out, filepath.ToSlash(mf.Path))
+		}
+	}
+	out = append(out, opts.HeldBlockPaths...)
+	if len(out) > 0 || opts.Lock.PathsSectionHash == "" {
+		return out
+	}
+	if opts.Lock.InstructionsPath != "" {
+		return []string{opts.Lock.InstructionsPath}
+	}
+	opts.InstructionsRel = ""
+	return []string{instructionsDest(opts)}
+}
+
+const lockModeLocal = "local"
+
+// keptTracked: the block in a tracked rel stays (KeepTrackedBlocks, or written
+// by a `local` binding that still is one).
+func keptTracked(opts ApplyOptions, rel string) bool {
+	if !opts.KeepTrackedBlocks && (!opts.LocalMode || opts.Lock.InstructionsMode != lockModeLocal) {
+		return false
+	}
+	opts.InstructionsRel = rel
+	return InstructionsDestTracked(opts)
+}
+
+// DropLocalBlock removes our block from provider's local instructions file
+// under base, unless git tracks it or coOwned names it. The person's text
+// stays. rel is that file ("" when nothing was to remove).
+func DropLocalBlock(base string, provider configurator.Provider, coOwned map[string]bool) (roots []string, rel string, err error) {
+	owned := OwnedLocalInstructions(base, provider)
+	if len(owned) == 0 || coOwned[owned[0]] {
+		return nil, "", nil
+	}
+	rel = owned[0]
+	if InstructionsDestTracked(ApplyOptions{Provider: provider, BaseDir: base, Scope: contract.ScopeProject, InstructionsRel: rel}) {
+		return nil, rel, nil
+	}
+	if err := removeInstructionsBlock(base, filepath.Join(base, filepath.FromSlash(rel))); err != nil {
+		return nil, rel, err
+	}
+	return pruneEmptyDirs(base, rel), rel, nil
+}
+
+// removeMovedBlocks removes the block from each recorded project file but
+// destRel. elsewhere: the lock records blocks, none of them in destRel.
+func removeMovedBlocks(destRel string, opts ApplyOptions, result *AppliedResult) (elsewhere bool, err error) {
+	if opts.Scope != contract.ScopeProject {
+		return false, nil
+	}
+	recordedHere, moved := false, false
+	seen := map[string]bool{}
+	// A held KB's block stays where it is when nothing is written instead.
+	if opts.NoInstructionsBlock {
+		opts.HeldBlockPaths = nil
+	}
+	recorded := recordedBlockPaths(opts)
+	for _, path := range recorded {
+		rel := filepath.ToSlash(path)
+		if rel == filepath.ToSlash(destRel) {
+			recordedHere = true
+			continue
+		}
+		moved = true
+		if seen[rel] || opts.DryRun || !lockPathLocal(path) || opts.CoOwnedPaths[rel] {
+			continue
+		}
+		seen[rel] = true
+		if keptTracked(opts, rel) {
+			continue
+		}
+		if err := removeInstructionsBlock(opts.BaseDir, filepath.Join(opts.BaseDir, path)); err != nil {
+			return false, err
+		}
+		result.PrunedRoots = append(result.PrunedRoots, pruneEmptyDirs(opts.BaseDir, path)...)
+	}
+	return moved && !recordedHere, nil
 }
 
 // removeInstructionsBlock removes the managed block (markers included) from

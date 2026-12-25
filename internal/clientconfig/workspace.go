@@ -88,6 +88,9 @@ type WorkspaceBinding struct {
 	// absent, and turned off by a rebind without the flag.
 	Isolated bool `yaml:"isolated,omitempty"`
 
+	// Instructions: absent means tracked, as before; read InstructionsMode.
+	Instructions string `yaml:"instructions,omitempty"`
+
 	// Derived and Sources are never stored here: a binding with Derived set
 	// comes from the paths.yaml of the KBs named in Sources (D1019), not from
 	// the user's `workspaces:` table.
@@ -421,6 +424,53 @@ type BindOptions struct {
 	// Isolated records the isolated binding (see WorkspaceBinding); it cannot
 	// be combined with the three options above.
 	Isolated bool
+	// Instructions is stored as given ("" leaves the key out).
+	Instructions string
+}
+
+// The `workspace bind --instructions` values: never into a tracked file, into
+// the standard project file, no block.
+const (
+	InstructionsLocal   = "local"
+	InstructionsTracked = "tracked"
+	InstructionsNone    = "none"
+)
+
+// ValidateInstructions refuses a value that is not one of the three.
+func ValidateInstructions(mode string) error {
+	switch mode {
+	case InstructionsLocal, InstructionsTracked, InstructionsNone:
+		return nil
+	}
+	return fmt.Errorf("invalid instructions mode %q: it is %s, %s or %s", mode, InstructionsLocal, InstructionsTracked, InstructionsNone)
+}
+
+// InstructionsMode is the effective mode. An unknown value (a hand edit) reads
+// as local, which never edits a tracked file.
+func (w WorkspaceBinding) InstructionsMode() string {
+	switch {
+	case w.Derived:
+		return InstructionsLocal
+	case w.Instructions == "":
+		return InstructionsTracked
+	case ValidateInstructions(w.Instructions) != nil:
+		return InstructionsLocal
+	}
+	return w.Instructions
+}
+
+// StoredWorkspace is provider's stored binding of exactly dir.
+func (c *Config) StoredWorkspace(provider, dir string) (WorkspaceBinding, bool) {
+	path, err := CanonicalWorkspacePath(dir)
+	if err != nil {
+		return WorkspaceBinding{}, false
+	}
+	for _, w := range c.Workspaces[provider] {
+		if w.Path == path {
+			return w, true
+		}
+	}
+	return WorkspaceBinding{}, false
 }
 
 // BindWorkspaceWith is BindWorkspace with the binding's options.
@@ -443,6 +493,11 @@ func (c *Config) BindWorkspaceWith(provider, dir string, kbs []string, opts Bind
 	}
 	if opts.Isolated && (opts.NoLineage || opts.Subtree || len(opts.Exclude) > 0) {
 		return fmt.Errorf("clientconfig: an isolated binding takes no no_lineage, exclude or subtree: it already serves its own KBs only")
+	}
+	if opts.Instructions != "" {
+		if err := ValidateInstructions(opts.Instructions); err != nil {
+			return fmt.Errorf("clientconfig: %w", err)
+		}
 	}
 	var exclude []string
 	for _, kb := range opts.Exclude {
@@ -469,6 +524,8 @@ func (c *Config) BindWorkspaceWith(provider, dir string, kbs []string, opts Bind
 		Exclude:   exclude,
 		Subtree:   opts.Subtree,
 		Isolated:  opts.Isolated,
+
+		Instructions: opts.Instructions,
 	}
 	list := c.Workspaces[provider]
 	for i := range list {

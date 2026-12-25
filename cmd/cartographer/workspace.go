@@ -79,6 +79,8 @@ type syncProjection struct {
 	Derived             bool
 	InstructionsRel     string
 	InstructionsSkipped string
+	// InstructionsMode is a hand-made binding's mode ("" for derived, global).
+	InstructionsMode string
 	// SharedSkipped lists the tracked shared files (MCP and registration
 	// files) a derived projection leaves alone, and SkipKinds the artifact
 	// kinds it therefore does not apply (D1181).
@@ -212,6 +214,9 @@ func withholdLocalPaths(p syncProjection) bool {
 // tracks must not carry (area rule): it is left out there. A derived binding
 // has no exclude.
 func folderOverride(p syncProjection) string {
+	if p.InstructionsSkipped != "" {
+		return "" // no block is written for this projection
+	}
 	if p.Isolated {
 		// Its own KBs, which a tracked file may carry; a derived binding is
 		// never isolated.
@@ -230,10 +235,32 @@ func folderOverride(p syncProjection) string {
 // of an instructions file git tracks.
 func warnOverrideOmitted(w io.Writer, projections []syncProjection) {
 	for _, p := range projections {
-		if len(p.OverrideKBs) > 0 && !p.Derived && p.Unreadable == "" && !p.Worktree && withholdLocalPaths(p) {
+		if len(p.OverrideKBs) > 0 && !p.Derived && p.Unreadable == "" && !p.Worktree && p.InstructionsSkipped == "" && withholdLocalPaths(p) {
 			fmt.Fprintf(w, "note: the instructions file of %s is tracked by git, so the line naming the excluded KBs (%s) is left out of it\n", p.Label(), strings.Join(p.OverrideKBs, ", "))
 		}
 	}
+}
+
+// warnInstructionsSkipped: one line per hand-made folder, and linked worktree,
+// with a tracked file.
+func warnInstructionsSkipped(w io.Writer, projections []syncProjection, manifests map[string]contract.Manifest) {
+	for _, p := range projections {
+		if p.Derived || p.InstructionsSkipped == "" || p.InstructionsSkipped == instructionsNone {
+			continue
+		}
+		if !slices.ContainsFunc(manifests[projectionKey(p)].Artifacts, func(a contract.Artifact) bool { return a.Kind == "instructions" }) {
+			continue
+		}
+		fmt.Fprintf(w, "note: %s: instructions not written: %s is tracked by git — rebind with `--instructions tracked` to write the block %s\n", p.Label(), p.InstructionsSkipped, blockWhere(p.Provider, p.InstructionsSkipped))
+	}
+}
+
+// blockWhere names where `tracked` writes, seen from the tracked file skipped.
+func blockWhere(provider, skipped string) string {
+	if std := provisioning.ProjectDestination("instructions", "", configurator.Provider(provider)); std != skipped {
+		return "into " + std
+	}
+	return "there"
 }
 
 // linkedWorktrees lists a bound folder's linked git worktrees; a variable so a
@@ -333,8 +360,11 @@ func projectionsFor(cfg *clientconfig.Config, provider, clientBaseDir string) ([
 			out = append(out, sp)
 			continue
 		}
+		sp.InstructionsRel, sp.InstructionsSkipped = localInstructions(provider, w.Path, w.InstructionsMode(), w.Derived)
+		if !w.Derived {
+			sp.InstructionsMode = w.InstructionsMode()
+		}
 		if w.Derived {
-			sp.InstructionsRel, sp.InstructionsSkipped = derivedInstructions(provider, w.Path)
 			sp.SharedSkipped, sp.SkipKinds = derivedSharedSkips(provider, w.Path)
 			sp.HookSettingsRel = derivedHookSettings(provider, sp.SkipKinds)
 		}
@@ -353,6 +383,8 @@ func projectionsFor(cfg *clientconfig.Config, provider, clientBaseDir string) ([
 				wsp := sp
 				wsp.Workspace, wsp.BaseDir = wt, wt
 				wsp.Worktree = true
+				// Judged on this checkout: its branch may track the destination.
+				wsp.InstructionsRel, wsp.InstructionsSkipped = localInstructions(provider, wt, w.InstructionsMode(), false)
 				out = append(out, wsp)
 			}
 		}
@@ -589,6 +621,7 @@ const workspaceUsage = `usage: cartographer workspace bind <provider> <path> --k
        cartographer workspace bind <provider> <path> --kb <name>[,<name>...] --no-lineage | --exclude <name>[,<name>...]
        cartographer workspace bind <provider> <path> --kb <name>[,<name>...] --subtree    (also reads, read-only, the KBs they contain)
        cartographer workspace bind <provider> <path> --kb <name>[,<name>...] --isolated   (only those KBs: no lineage, subtree, trade or transversal KB; the session names no other)
+       cartographer workspace bind <provider> <path> --kb <name>[,<name>...] --instructions local|tracked|none   (default local: never into a file git tracks)
        cartographer workspace unbind <provider> <path>
        cartographer workspace unbind <provider> --all
        cartographer workspace list [provider]
@@ -635,6 +668,7 @@ func cmdWorkspaceBind(args []string) int {
 	var kbs []string
 	var exclude []string
 	noKB, trust, worktrees, noLineage, subtree, isolated := false, false, false, false, false, false
+	instructions := clientconfig.InstructionsLocal
 	positional := make([]string, 0, 2)
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -658,6 +692,14 @@ func cmdWorkspaceBind(args []string) int {
 		case args[i] == "--exclude": // the one with no value left
 			fmt.Fprintln(os.Stderr, "Error: --exclude needs a value: the KB names lineage must not bring")
 			return 2
+		case args[i] == "--instructions" && i+1 < len(args):
+			i++
+			instructions = args[i]
+		case strings.HasPrefix(args[i], "--instructions="):
+			instructions = strings.TrimPrefix(args[i], "--instructions=")
+		case args[i] == "--instructions": // the one with no value left
+			fmt.Fprintln(os.Stderr, "Error: --instructions needs a value: local, tracked or none")
+			return 2
 		case args[i] == "--kb" && i+1 < len(args):
 			i++
 			kbs = append(kbs, splitCommaList([]string{args[i]})...)
@@ -678,6 +720,10 @@ func cmdWorkspaceBind(args []string) int {
 		return 2
 	}
 	provider, path = positional[0], positional[1]
+	if err := clientconfig.ValidateInstructions(instructions); err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		return 2
+	}
 	kbs = dedupe(nonEmpty(kbs))
 	if len(kbs) == 0 && !noKB {
 		// Silence here would mean "every KB", which is precisely what a
@@ -747,7 +793,8 @@ func cmdWorkspaceBind(args []string) int {
 			fmt.Fprintf(os.Stderr, "warning: the server does not list its KBs; could not check that it mounts %s\n", strings.Join(named, ", "))
 		}
 	}
-	if err := cfg.BindWorkspaceWith(provider, path, kbs, clientconfig.BindOptions{Worktrees: worktrees, NoLineage: noLineage, Exclude: exclude, Subtree: subtree, Isolated: isolated}); err != nil {
+	previous, rebound := cfg.StoredWorkspace(provider, path)
+	if err := cfg.BindWorkspaceWith(provider, path, kbs, clientconfig.BindOptions{Worktrees: worktrees, NoLineage: noLineage, Exclude: exclude, Subtree: subtree, Isolated: isolated, Instructions: instructions}); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
 	}
@@ -790,6 +837,9 @@ func cmdWorkspaceBind(args []string) int {
 		if !noLineage && !isolated && !lineageKnown(cfg, kbs) {
 			fmt.Println("lineage is computed by sync")
 		}
+	}
+	for _, line := range instructionsBindLines(provider, canonical, instructions, previous, rebound) {
+		fmt.Println(line)
 	}
 	if switched {
 		fmt.Printf("%s switched to workspace scope: its KB artifacts now live in each bound workspace, not in your home.\n", provider)
@@ -873,6 +923,39 @@ func lineageSuffix(cfg *clientconfig.Config, provider, canonical string) string 
 	return ""
 }
 
+func instructionsBindLines(provider, path, mode string, previous clientconfig.WorkspaceBinding, rebound bool) []string {
+	override, skipped := localInstructions(provider, path, mode, false)
+	std := provisioning.ProjectDestination("instructions", "", configurator.Provider(provider))
+	dest := override
+	if dest == "" {
+		dest = std
+	}
+	line := "instructions: " + mode
+	if skipped == "" {
+		where := dest
+		if inRepo, err := gitx.CheckRepo(path); mode == clientconfig.InstructionsLocal && override == "" && err == nil && inRepo {
+			where += ", kept out of git: a `git add` of it is refused"
+		}
+		line += " (" + where + ")"
+	}
+	out := []string{line}
+	if skipped != "" && skipped != instructionsNone {
+		out = append(out, fmt.Sprintf("instructions will not be written: %s is tracked by git — `--instructions tracked` writes the block %s", skipped, blockWhere(provider, skipped)))
+	}
+	if old := previous.InstructionsMode(); rebound && old != mode {
+		change := fmt.Sprintf("instructions mode changes from %s to %s", old, mode)
+		oldRel, oldSkipped := localInstructions(provider, path, old, false)
+		if oldRel == "" {
+			oldRel = std
+		}
+		if oldSkipped == "" && (skipped != "" || oldRel != dest) {
+			change += fmt.Sprintf("; the block leaves %s at the next sync", oldRel)
+		}
+		out = append(out, change)
+	}
+	return out
+}
+
 // subtreeBindLine is the bind line's account of a binding that opted in to its
 // subtree: the KBs the stored state adds, or the fact that sync computes them.
 func subtreeBindLine(cfg *clientconfig.Config, provider, canonical string) string {
@@ -896,12 +979,12 @@ func bindCommand(provider, path string, w clientconfig.WorkspaceBinding) string 
 		if len(w.Exclude) > 0 {
 			cmd += " --exclude " + strings.Join(w.Exclude, ",")
 		}
-		return cmd
+		return cmd + instructionsFlag(w)
 	}
 	cmd += " --kb " + strings.Join(own, ",")
 	if w.Isolated {
 		// It implies every other option; a rebind without it would drop it.
-		return cmd + " --isolated"
+		return cmd + " --isolated" + instructionsFlag(w)
 	}
 	if w.NoLineage {
 		cmd += " --no-lineage"
@@ -912,7 +995,14 @@ func bindCommand(provider, path string, w clientconfig.WorkspaceBinding) string 
 	if w.Subtree {
 		cmd += " --subtree"
 	}
-	return cmd
+	return cmd + instructionsFlag(w)
+}
+
+func instructionsFlag(w clientconfig.WorkspaceBinding) string {
+	if mode := w.InstructionsMode(); mode != clientconfig.InstructionsLocal {
+		return " --instructions " + mode
+	}
+	return ""
 }
 
 // subtreeLabel is the list column's `+ client-kb (subtree of team-kb)`.
@@ -1185,6 +1275,9 @@ func cmdWorkspaceList(args []string) int {
 			}
 			if w.Worktrees {
 				kbs += "  [worktrees]"
+			}
+			if mode := w.InstructionsMode(); !w.Derived && mode != clientconfig.InstructionsTracked {
+				kbs += "  [instructions " + mode + "]"
 			}
 			fmt.Printf("  %s  →  %s%s\n", w.Path, kbs, state)
 			if w.Remote != "" {
@@ -1819,12 +1912,10 @@ func lineageInstructionsNote(provider string, w clientconfig.WorkspaceBinding) s
 		return ""
 	}
 	sp := syncProjection{Provider: provider, Workspace: w.Path, BaseDir: w.Path, Scope: contract.ScopeProject, LineageHints: hints}
-	if w.Derived {
-		var skipped string
-		sp.InstructionsRel, skipped = derivedInstructions(provider, w.Path)
-		if skipped != "" {
-			return "" // a derived binding writes no instructions at all, said elsewhere
-		}
+	var skipped string
+	sp.InstructionsRel, skipped = localInstructions(provider, w.Path, w.InstructionsMode(), w.Derived)
+	if skipped != "" {
+		return "" // no instructions at all, said elsewhere
 	}
 	if !lineageInstructionsWithheld(sp) {
 		return ""
@@ -1896,7 +1987,7 @@ func refreshWorkspaceExclusions(st syncStreams, projections []syncProjection, sk
 	}
 }
 
-// derivedLocalFiles are the untracked files the derived projections of
+// derivedLocalFiles are the untracked files the projections of
 // workspace write this run (their instructions block, D1019, and Claude Code
 // hook registrations, D1198). The exclude block is rewritten whole by each
 // projection of the workspace in turn, so every one lists all of them, not
@@ -1932,6 +2023,13 @@ func workspaceOwnership(lockFile *provisioning.LockFile, projections []syncProje
 			if p.Scope == contract.ScopeProject && p.Workspace == workspace && p.Provider == string(provider) {
 				m = withoutKinds(manifests[projectionKey(p)], p.SkipKinds)
 				notWritten = p.SharedSkipped
+				if p.InstructionsRel != "" || p.InstructionsSkipped != "" {
+					// The standard file gets no block: a person's untracked
+					// one is theirs, neither refused nor excluded.
+					if std := provisioning.ProjectDestination("instructions", "", provider); std != "" {
+						notWritten = append(slices.Clone(notWritten), std)
+					}
+				}
 				break
 			}
 		}
@@ -2033,6 +2131,25 @@ func workspaceProviders(lockFile provisioning.LockFile, declared []syncProjectio
 	return out
 }
 
+// instructionsSkippedNote is status's line for localInstructions' skipped.
+func instructionsSkippedNote(provider string, w clientconfig.WorkspaceBinding, skipped string) string {
+	if skipped == instructionsNone {
+		return "instructions not written: " + instructionsNone
+	}
+	why := ""
+	if w.Derived {
+		why = " and a derived binding never edits a tracked file"
+	}
+	return fmt.Sprintf("instructions not written: %s is tracked by git%s — `%s` writes the block %s",
+		skipped, why, trackedBindCommand(provider, w), blockWhere(provider, skipped))
+}
+
+// trackedBindCommand binds by hand in `tracked` mode (derived is always local).
+func trackedBindCommand(provider string, w clientconfig.WorkspaceBinding) string {
+	w.Instructions, w.Derived = clientconfig.InstructionsTracked, false
+	return bindCommand(provider, w.Path, w)
+}
+
 // workspaceStatuses reports one provider's workspace projections for `status`
 // and `doctor` (D193 WP7).
 //
@@ -2086,17 +2203,19 @@ func workspaceStatuses(cfg *clientconfig.Config, provider, clientBaseDir string)
 			st.State = "inactive"
 			st.Detail = codexUntrustedDetail(w, provisioning.CodexConfigPath(clientBaseDir))
 		}
-		if w.Derived {
-			if _, skipped := derivedInstructions(provider, w.Path); skipped != "" {
-				// Appended: for a Codex binding that is not trusted the detail
-				// already says why it is inactive, and the fix points at it.
-				note := fmt.Sprintf("instructions not written: %s is tracked by git and a derived binding never edits a tracked file — `%s` writes the block there",
-					skipped, st.Bind)
-				if st.Detail != "" {
-					note = st.Detail + "; " + note
-				}
-				st.Detail = note
+		if mode := w.InstructionsMode(); !w.Derived && mode != clientconfig.InstructionsTracked {
+			st.Instructions = mode
+		}
+		if _, skipped := localInstructions(provider, w.Path, w.InstructionsMode(), w.Derived); skipped != "" {
+			// Appended: an untrusted Codex binding already has a detail.
+			note := instructionsSkippedNote(provider, w, skipped)
+			if w.Derived {
+				st.Bind = trackedBindCommand(provider, w) // doctor's Fix for this detail
 			}
+			if st.Detail != "" {
+				note = st.Detail + "; " + note
+			}
+			st.Detail = note
 		}
 		if note := lineageInstructionsNote(provider, w); note != "" {
 			if st.Detail != "" {
@@ -2152,6 +2271,9 @@ func printWorkspaceLines(ws []workspaceStatus) {
 		}
 		if w.State != "ok" {
 			suffix = "  [" + w.State + "]"
+		}
+		if w.Instructions != "" {
+			suffix += "  [instructions " + w.Instructions + "]"
 		}
 		if w.Source != "" {
 			suffix += "  (" + w.Source + ")"
@@ -2436,6 +2558,12 @@ func pruneOrphanProjections(st syncStreams, lockFile *provisioning.LockFile, dec
 			}
 			return nil, fmt.Errorf("prune %s: %w", key.String(), err)
 		}
+		// The local file the lock does not name (an older client's sync).
+		roots, rel, err := provisioning.DropLocalBlock(base, configurator.Provider(key.Provider), keep)
+		if err != nil {
+			fmt.Fprintf(st.err(), "warning: %s: %s not cleaned: %v\n", key.String(), rel, err)
+		}
+		printPrunedRoots(st.out(), key.Provider, roots, false)
 		// The exclusions go with the files, but only this provider's: another
 		// provider still bound to the workspace keeps its paths excluded (#656).
 		lockFile.RemoveProjection(key)
