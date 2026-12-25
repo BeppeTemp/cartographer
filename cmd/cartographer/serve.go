@@ -1142,6 +1142,8 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		for i, k := range kbs {
 			k := k
 			name := names[i]
+			// The unattended repair leaves alone a type a role rule selects by.
+			k.RoleTypes = func() []string { return store.SelectedTypes(name) }
 			multi.MountKB(name, func(s *mcpserver.Server) {
 				if multiKB {
 					s.SetDisplayName("cartographer:" + name)

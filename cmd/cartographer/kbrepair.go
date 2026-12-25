@@ -51,6 +51,8 @@ type kbRepairCheck struct {
 	Applied  int      `json:"applied"`
 	Skipped  int      `json:"skipped"`
 	Examples []string `json:"examples,omitempty"`
+	// HeldBack is the server's note on the fixes --apply left for a person.
+	HeldBack string `json:"held_back,omitempty"`
 }
 
 type kbRepairReport struct {
@@ -192,7 +194,7 @@ func runKBRepair(c toolCaller, apply, asJSON bool, out, errOut io.Writer) int {
 				fmt.Fprintf(errOut, "kb repair: kb_repair %s: %v\n", check, err)
 				return kbRepairExitError
 			}
-			dc.Applied, dc.Skipped = done.Applied, done.Skipped
+			dc.Applied, dc.Skipped, dc.HeldBack = done.Applied, done.Skipped, done.HeldBack
 		}
 		rep.Remaining += dc.Planned - dc.Applied
 		rep.Checks = append(rep.Checks, dc)
@@ -220,11 +222,26 @@ func kbRepairRun(c toolCaller, check string, dryRun bool) (kbRepairCheck, error)
 		PlannedTotal int             `json:"planned_total"`
 		Applied      int             `json:"applied"`
 		Skipped      json.RawMessage `json:"skipped"`
+		HeldBack     string          `json:"held_back"`
 	}
-	if err := callInto(c, "kb_repair", map[string]any{"check": check, "dry_run": dryRun}, &res); err != nil {
+	args := map[string]any{"check": check, "dry_run": dryRun}
+	if !dryRun {
+		// --apply runs with nobody watching: the server holds back the fixes
+		// that need a person (a type an access rule selects by).
+		args["unattended"] = true
+	}
+	err := callInto(c, "kb_repair", args, &res)
+	// A server older than the argument refuses it (-32602). It has no fix
+	// that needs holding back, so the call is repeated as such a server
+	// expects it.
+	if err != nil && strings.Contains(err.Error(), "unknown argument(s) unattended for tool") {
+		delete(args, "unattended")
+		err = callInto(c, "kb_repair", args, &res)
+	}
+	if err != nil {
 		return kbRepairCheck{}, err
 	}
-	dc := kbRepairCheck{Check: check, Planned: res.PlannedTotal, Applied: res.Applied}
+	dc := kbRepairCheck{Check: check, Planned: res.PlannedTotal, Applied: res.Applied, HeldBack: res.HeldBack}
 	var skipped []json.RawMessage
 	if json.Unmarshal(res.Skipped, &skipped) == nil {
 		dc.Skipped = len(skipped)
@@ -285,6 +302,9 @@ func printKBRepairReport(w io.Writer, rep kbRepairReport) {
 			line += fmt.Sprintf(", %d applied, %d skipped", dc.Applied, dc.Skipped)
 		}
 		fmt.Fprintln(w, line)
+		if dc.HeldBack != "" {
+			fmt.Fprintln(w, "      "+dc.HeldBack)
+		}
 		if dc.Applied == 0 {
 			for _, ex := range dc.Examples {
 				fmt.Fprintln(w, "      "+ex)

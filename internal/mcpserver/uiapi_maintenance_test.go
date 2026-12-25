@@ -139,7 +139,7 @@ func TestUIAPI_FindingHandler(t *testing.T) {
 		// The heartbeat always realigns a pre-D907 contract.
 		{lint.Finding{Check: "contract_legacy_key", Fix: fix}, findingHandlerAuto},
 	} {
-		if got := findingHandler(tc.f, auto); got != tc.want {
+		if got := findingHandler(nil, tc.f, auto); got != tc.want {
 			t.Errorf("%s fix=%v: handler %q, want %q", tc.f.Check, tc.f.Fix != nil, got, tc.want)
 		}
 	}

@@ -406,6 +406,9 @@ func doctorDue(lastDoctor string, intervalDays int, now time.Time) bool {
 // repairable: the one call that plans, then applies, every mechanical fix.
 const repairCallHint = "kb_repair(check: \"*\") plans every mechanical fix; add dry_run: false to apply them in one commit"
 
+// repairHeldHint is added when "*" leaves some of them out (roleHeldFix).
+const repairHeldHint = "; fixes that change who reaches a page are left out and need the check named"
+
 // summarizeConformance turns the findings and the review items the caller may
 // see into the kb_status conformance object. A pure function of its inputs, so
 // the doctor_suggested truth table is testable without a KB.
@@ -421,12 +424,15 @@ const repairCallHint = "kb_repair(check: \"*\") plans every mechanical fix; add 
 // repairable counts, per check, every finding kb_repair can fix — conformance
 // check or not (D331): fixable alone hid stringified_list or title_h1_mismatch
 // from a doctor session planning its mechanical pass.
-func summarizeConformance(findings []lint.Finding, reviewTotal int, lastDoctor string, intervalDays int, now time.Time) map[string]interface{} {
-	conformance, fixable := 0, 0
+//
+// held is how many of those findings check: "*" leaves out (countRoleHeld).
+func summarizeConformance(findings []lint.Finding, held, reviewTotal int, lastDoctor string, intervalDays int, now time.Time) map[string]interface{} {
+	conformance, fixable, withFix := 0, 0, 0
 	repairable := map[string]int{}
 	for _, f := range findings {
 		if f.Fix != nil {
 			repairable[f.Check]++
+			withFix++
 		}
 		if !conformanceChecks[f.Check] {
 			continue
@@ -443,9 +449,13 @@ func summarizeConformance(findings []lint.Finding, reviewTotal int, lastDoctor s
 		"lint_findings":    len(findings),
 		"doctor_suggested": (len(findings)+reviewTotal) > 0 && doctorDue(lastDoctor, intervalDays, now),
 	}
-	if len(repairable) > 0 {
-		// Names the one call; fixed text, no finding, count or KB content.
+	// Names the one call, unless it would plan nothing; fixed text, no finding,
+	// count or KB content.
+	if withFix > held {
 		out["repair"] = repairCallHint
+		if held > 0 {
+			out["repair"] = repairCallHint + repairHeldHint
+		}
 	}
 	if lastDoctor != "" {
 		out["last_doctor"] = lastDoctor
@@ -762,6 +772,11 @@ func lintInputsStamp(k *kb.KB) string {
 		if checkLocalStatePath(filepath.Join(root, ".cartographer", "usage.json")) == nil {
 			fmt.Fprintf(h, "%s\x00%d\x00%d\n", ".cartographer/usage.json", info.Size(), info.ModTime().UnixNano())
 		}
+	}
+	// value_case_variant says when an access rule selects by a type, and the
+	// rules reload without any file of the KB changing.
+	if k.RoleTypes != nil {
+		fmt.Fprintf(h, "%q\n", k.RoleTypes())
 	}
 	// The other KBs' pages and links this KB's findings depend on (crossStamp).
 	if cs := crossStamp(k); cs != "" {

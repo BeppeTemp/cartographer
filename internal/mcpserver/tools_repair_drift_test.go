@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/lint"
 	"github.com/BeppeTemp/cartographer/internal/okf"
@@ -144,6 +145,93 @@ func TestRepairValueCaseVariant(t *testing.T) {
 	}
 	if got := readRaw(t, k, "free/c"); !strings.Contains(got, "status: active") {
 		t.Fatalf("page:\n%s", got)
+	}
+}
+
+// AC-type-spellings-6, AC-type-spellings-8
+func TestRepairValueCaseVariant_Type(t *testing.T) {
+	t.Parallel()
+	k, s := repairKB(t, 0)
+	for _, id := range []string{"a", "b"} {
+		driftWrite(t, k, "ops/"+id+".md", "---\ntype: Runbook\ntitle: "+id+"\n---\n# "+id+"\n")
+	}
+	// No write gate for this check: a minority spelling is accepted.
+	res := callTool(t, s, "concept_write", `{"index_entry":true,"id":"ops/c","frontmatter":{"type":"runbook","title":"c"},"body":"# c\n\nSee [a](a.md).\n"}`)
+	if res.IsError {
+		t.Fatalf("write refused: %s", res.Content[0].Text)
+	}
+	before := commitCount(t, k)
+	dry := repairCall(t, s, `{"check":"value_case_variant"}`)
+	if dry["planned_total"].(float64) != 1 || commitCount(t, k) != before {
+		t.Fatalf("dry run = %v", dry)
+	}
+	if out := repairApply(t, s, "value_case_variant"); out["applied"].(float64) != 1 {
+		t.Fatalf("out = %v", out)
+	}
+	for _, id := range []string{"a", "b", "c"} {
+		if got := readRaw(t, k, "ops/"+id); !strings.Contains(got, "type: Runbook") {
+			t.Fatalf("%s:\n%s", id, got)
+		}
+	}
+	if again := repairApply(t, s, "value_case_variant"); again["applied"].(float64) != 0 {
+		t.Fatalf("not idempotent: %v", again)
+	}
+}
+
+// Only a call that names value_case_variant, without unattended, moves a page
+// into or out of a type an access rule selects by; every other repair leaves it
+// and says so.
+func TestRepairValueCaseVariant_TypeRoleRuleHeld(t *testing.T) {
+	t.Parallel()
+	k, s := repairKB(t, 0)
+	for _, id := range []string{"a", "b"} {
+		driftWrite(t, k, "ops/"+id+".md", "---\ntype: runbook\ntitle: "+id+"\n---\n# "+id+"\n")
+	}
+	driftWrite(t, k, "ops/c.md", "---\ntype: Runbook\ntitle: c\n---\n# c\n")
+	store := auth.NewScopedTokenStore([]auth.ScopedToken{{Token: "t", Principal: "r", Policy: auth.Policy{
+		Permissions: []auth.Permission{{KB: "kb-a", Types: []string{"Runbook"}}},
+	}}})
+	k.RoleTypes = func() []string { return store.SelectedTypes("kb-a") }
+	const note = "held back: 1, an access rule selects pages by this type and the fix changes who reaches them; name value_case_variant without unattended to apply"
+	kept := func(call string) {
+		t.Helper()
+		if got := readRaw(t, k, "ops/c"); !strings.Contains(got, "type: Runbook") {
+			t.Fatalf("%s rewrote a role-selected type:\n%s", call, got)
+		}
+	}
+	for _, args := range []string{
+		`{"check":"*"}`,
+		`{"check":["*"]}`,
+		`{"check":"*","dry_run":false}`,
+		`{"check":"value_case_variant","unattended":true}`,
+		`{"check":"value_case_variant","dry_run":false,"unattended":true}`,
+		`{"check":["value_case_variant"],"unattended":true}`,
+		`{"check":["value_case_variant"],"dry_run":false,"unattended":true}`,
+		`{"check":"auto","dry_run":false}`,
+	} {
+		if out := repairCall(t, s, args); out["held_back"] != note {
+			t.Errorf("%s: held_back = %v", args, out["held_back"])
+		}
+		kept(args)
+	}
+	stagedAutoRepair(context.Background(), k, []string{"value_case_variant"}, 10)
+	kept("the background repair")
+	findings, err := lint.Run(k, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := countRoleHeld(k, findings); n != 1 {
+		t.Errorf("countRoleHeld = %d, want 1", n)
+	}
+	for _, args := range []string{`{"check":"value_case_variant"}`, `{"check":["value_case_variant","*"]}`} {
+		out := repairCall(t, s, args)
+		if _, held := out["held_back"]; held {
+			t.Errorf("%s holds back: %v", args, out)
+		}
+	}
+	repairCall(t, s, `{"check":["value_case_variant"],"dry_run":false}`)
+	if got := readRaw(t, k, "ops/c"); !strings.Contains(got, "type: runbook") {
+		t.Fatalf("a call naming the check must apply it:\n%s", got)
 	}
 }
 

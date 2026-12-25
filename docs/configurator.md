@@ -1001,7 +1001,7 @@ The unattended half of KB upkeep (D299), schedulable by the operator (cron, laun
 installs a schedule. It calls `kb_status`, then `kb_repair` with `dry_run: true` for every check with a
 mechanical fix, and prints per check the planned count and up to 5 examples. With `--apply` it re-runs
 **only** the checks whose fix is safe to run unattended (D323, D355, D907: `lint.AutoRepairChecks`, `[auto]` in the
-report) with `dry_run: false`; any other check is never applied by `--apply`. No setting narrows the list. Meridian applies the same checks by
+report) with `dry_run: false`; any other check is never applied by `--apply`. Its apply calls pass `unattended: true`, so a `type` fix an access role rule selects by ([lint.md](lint.md), `value_case_variant`) is left alone, counted as remaining and reported in a `held back: N, …` line. A server that predates the argument refuses it, and the call is repeated without it. No setting narrows the list. Meridian applies the same checks by
 itself every day, and each write already repairs the concepts it wrote
 (D349, always since D907), so `--apply` usually finds little. It ends with the judgement
 work left — the `kb_review` counts by kind — which only a `cartographer-kb-doctor` session with the operator handles.
