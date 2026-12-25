@@ -22,12 +22,15 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+	"github.com/BeppeTemp/cartographer/internal/configurator"
+	"github.com/BeppeTemp/cartographer/internal/provisioning"
 )
 
 func cmdReconnect(args []string) int {
@@ -53,6 +56,9 @@ func cmdReconnect(args []string) int {
 	res, err := doReconnect(reconnectOptions{Target: target, AgentsCSV: *agentsCSV, Dir: dir, DryRun: *dryRun})
 	for _, p := range res.Rebuilt {
 		fmt.Printf("[%s] was not connected: building its configuration from scratch\n", p)
+	}
+	for _, c := range res.Copies {
+		printEditedCopies(os.Stdout, c.Label, c.Copies, nil)
 	}
 	if res.Disconnected != nil {
 		printDisconnectSummary(*res.Disconnected, *dryRun)
@@ -107,11 +113,81 @@ type reconnectResult struct {
 	// Rebuilt are the selected providers that were not previously connected.
 	// They are rebuilt all the same (this is a rebuild, not a repair), but the
 	// difference is stated so an unexpected name in the output is explained.
-	Rebuilt          []string
+	Rebuilt []string
+	// Copies are the copies kept of hand-edited artifacts before the removal.
+	Copies           []projectionCopies
 	Disconnected     *disconnectResult
 	Connected        *connectResult
 	ConnectOptions   connectOptions
 	LeftDisconnected []string
+}
+
+// projectionCopies are the copies kept for one projection.
+type projectionCopies struct {
+	Label  string
+	Copies []provisioning.EditedCopy
+}
+
+// keepReconnectCopies copies the hand-edited artifacts the disconnect half is
+// about to remove, in every projection of providers
+// (D100040). The first failure stops it.
+//
+// A workspace loses what pruneProviderWorkspaces prunes: it keeps an untrusted
+// section whole and an edited artifact, so neither is copied, reported or able
+// to stop the rebuild. The exception is a file a projection outside the rebuild
+// also records (the shared .agents/skills): no prune touches it and the connect
+// half rewrites it, so it is copied.
+func keepReconnectCopies(dir string, cfg *clientconfig.Config, providers []string, dryRun bool) ([]projectionCopies, error) {
+	lockFile, err := provisioning.ReadLockFile(lockFilePath(dir))
+	if err != nil {
+		return nil, fmt.Errorf("reconnect stopped: read lockfile: %w; nothing was changed", err)
+	}
+	root := filepath.Join(dir, provisioning.BackupDirName)
+	// What the lockfile still records once the disconnect half is done.
+	after, err := provisioning.ReadLockFile(lockFilePath(dir))
+	if err != nil {
+		return nil, fmt.Errorf("reconnect stopped: read lockfile: %w; nothing was changed", err)
+	}
+	for _, p := range after.Projections() {
+		if !p.Global() && slices.Contains(providers, p.Provider) && untrustedSection(cfg, p, after.ForProjection(p), dir) == "" {
+			after.RemoveProjection(p)
+		}
+	}
+	var out []projectionCopies
+	// The disconnect half's order: it decides which paths are still co-owned.
+	for _, provider := range providers {
+		for _, p := range lockFile.Projections() {
+			if p.Provider != provider {
+				continue
+			}
+			lock := lockFile.ForProjection(p)
+			base := provisioning.LockBaseDir(lock, dir)
+			removed := lock.Managed
+			if !p.Global() {
+				if untrustedSection(cfg, p, lock, dir) != "" || lock.BaseDir != p.Workspace {
+					continue
+				}
+				removed, _, _ = verifiedPrunable(provisioning.WithoutCoOwned(lock.Managed, lockFile.CoOwnedPaths(p)), lock, p.Provider, base)
+				shared := after.CoOwnedPaths(p)
+				for _, mf := range lock.Managed {
+					if shared[filepath.ToSlash(mf.Path)] && filepath.IsLocal(mf.Path) {
+						removed = append(removed, mf)
+					}
+				}
+				// In memory only: the next provider no longer shares its paths.
+				lockFile.RemoveProjection(p)
+			}
+			copies, err := provisioning.KeepEditedCopies(lock, removed, configurator.Provider(p.Provider), base, root, p.Workspace, dryRun)
+			if len(copies) > 0 {
+				label := projectionLabel(projectionKey(syncProjection{Provider: p.Provider, Workspace: p.Workspace}))
+				out = append(out, projectionCopies{Label: label, Copies: copies})
+			}
+			if err != nil {
+				return out, fmt.Errorf("reconnect stopped: could not keep a copy of your edits to %s; nothing was changed", escapeControl(err.Error()))
+			}
+		}
+	}
+	return out, nil
 }
 
 // doReconnect is the business logic behind `reconnect`: a full doDisconnect
@@ -221,6 +297,13 @@ func doReconnect(opts reconnectOptions) (reconnectResult, error) {
 		if preRes.Deferred && preRes.DeferredErr != nil {
 			revert()
 			return res, fmt.Errorf("the rebuild cannot proceed, nothing was disconnected: %v", preRes.DeferredErr)
+		}
+
+		// Nothing is removed before its copy exists.
+		res.Copies, err = keepReconnectCopies(opts.Dir, cfg, providers, opts.DryRun)
+		if err != nil {
+			revert()
+			return res, err
 		}
 	}
 

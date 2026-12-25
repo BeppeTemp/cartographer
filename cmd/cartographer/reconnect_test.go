@@ -4,7 +4,10 @@ package main
 // rebuilds a provider's configuration, preserving every setting.
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,9 +16,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
 // treeSnapshot lists every file under root with its content, so two
@@ -121,6 +127,189 @@ func TestReconnect_KeepsTheCopies(t *testing.T) {
 	}
 	if _, err := os.Stat(copied); err != nil {
 		t.Errorf("reconnect removed a copy: %v", err)
+	}
+}
+
+// reconnectArtifacts is a server's manifest of one skill, agent and hook, and
+// the files claude gets for them.
+func reconnectArtifacts(t *testing.T) (dir string, files map[string]string) {
+	t.Helper()
+	m := pulledManifestJSON{Revision: "rev1"}
+	for _, a := range []struct{ kind, name, path, body string }{
+		{"skill", "example", "SKILL.md", "# example"},
+		{"agent", "helper", "helper.md", "---\nname: helper\ndescription: helps\n---\nhelp\n"},
+		{"hook", "guard", "guard.sh", "#!/bin/sh\nexit 0\n"},
+	} {
+		bodies := []contract.ArtifactFile{{Path: a.path, Content: []byte(a.body)}}
+		if a.kind == "hook" {
+			bodies = append(bodies, contract.ArtifactFile{Path: "hook.json", Content: []byte(`{"event":"SessionStart","command":"guard.sh"}`)})
+		}
+		art := pulledArtifactJSON{Kind: a.kind, Name: a.name, Source: "kb:alpha", ContentHash: contract.HashArtifactFiles(bodies)}
+		for _, f := range bodies {
+			art.Files = append(art.Files, pulledFileJSON{Path: f.Path, ContentB64: base64.StdEncoding.EncodeToString(f.Content)})
+		}
+		m.Artifacts = append(m.Artifacts, art)
+	}
+	manifest, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			_, _ = w.Write([]byte(`{"status":"ok","version":"1.4.0","kbs":[{"name":"alpha"}]}`))
+			return
+		}
+		var req struct {
+			ID int `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+			"content": []map[string]string{{"type": "text", "text": string(manifest)}},
+		}})
+	}))
+	t.Cleanup(srv.Close)
+	dir = t.TempDir()
+	connect := func() {
+		t.Helper()
+		if _, err := doConnect(connectOptions{Providers: []string{"claude"}, Dir: dir, ServerURL: srv.URL + "/mcp", Name: "cartographer", Token: "${TOKEN}"}); err != nil {
+			t.Fatalf("doConnect: %v", err)
+		}
+	}
+	connect()
+	// A KB hook waits for an approval: give it, and connect again.
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range m.Artifacts {
+		if a.Kind == "hook" {
+			if err := cfg.ApproveMCP("alpha", "hook/"+a.Name, a.ContentHash, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	connect()
+	lock, err := provisioning.ReadLockFile(lockFilePath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = map[string]string{}
+	for _, mf := range lock.ForProvider("claude").Managed {
+		var path string
+		switch mf.Kind + "/" + mf.Name {
+		case "skill/example":
+			path = filepath.Join(dir, ".claude", "skills", "example", "SKILL.md")
+		case "agent/helper":
+			path = filepath.Join(dir, ".claude", "agents", "helper.md")
+		case "hook/guard":
+			path = filepath.Join(dir, ".claude", "hooks", "guard", "guard.sh")
+		default:
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[mf.Kind+"/"+mf.Name] = path + "\x00" + string(data)
+	}
+	if len(files) != 3 {
+		t.Fatalf("installed %d of 3 artifacts: %v", len(files), files)
+	}
+	return dir, files
+}
+
+func editArtifacts(t *testing.T, files map[string]string) {
+	t.Helper()
+	for key, f := range files {
+		path, _, _ := strings.Cut(f, "\x00")
+		if err := os.WriteFile(path, []byte("mine "+key), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// AC-backup-before-restore-14
+func TestReconnect_CopiesEditedArtifactsFirst(t *testing.T) {
+	dir, files := reconnectArtifacts(t)
+	root := filepath.Join(dir, provisioning.BackupDirName)
+	if _, err := doReconnect(reconnectOptions{Target: "all", Dir: dir}); err != nil {
+		t.Fatalf("doReconnect: %v", err)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("a matching artifact was copied: %v", err)
+	}
+	editArtifacts(t, files)
+	res, err := doReconnect(reconnectOptions{Target: "all", Dir: dir})
+	if err != nil {
+		t.Fatalf("doReconnect: %v", err)
+	}
+	var out bytes.Buffer
+	for _, c := range res.Copies {
+		printEditedCopies(&out, c.Label, c.Copies, nil)
+	}
+	for key, f := range files {
+		path, server, _ := strings.Cut(f, "\x00")
+		if data, _ := os.ReadFile(path); string(data) != server {
+			t.Errorf("%s: installed file = %q, want the server's %q", key, data, server)
+		}
+		copied := filepath.Join(root, "claude", "global", filepath.FromSlash(key), "files", filepath.Base(path))
+		if data, err := os.ReadFile(copied); string(data) != "mine "+key {
+			t.Errorf("%s: copy = %q %v", key, data, err)
+		}
+		if !strings.Contains(out.String(), "kept a copy of your edits to "+key+" in ") {
+			t.Errorf("no line for %s:\n%s", key, out.String())
+		}
+	}
+}
+
+// AC-backup-before-restore-15
+func TestReconnect_CopyFailureRemovesNothing(t *testing.T) {
+	dir, files := reconnectArtifacts(t)
+	editArtifacts(t, files)
+	// A file where the folder goes: no copy can be written, on every OS.
+	if err := os.WriteFile(filepath.Join(dir, provisioning.BackupDirName), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := treeSnapshot(t, dir)
+	_, err := doReconnect(reconnectOptions{Target: "all", Dir: dir})
+	if err == nil || !strings.HasPrefix(err.Error(), "reconnect stopped: could not keep a copy of your edits to ") ||
+		!strings.HasSuffix(err.Error(), "; nothing was changed") {
+		t.Errorf("error: %v", err)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	if code := cmdReconnect(nil); code != 2 {
+		t.Errorf("exit = %d, want 2", code)
+	}
+	after := treeSnapshot(t, dir)
+	delete(after, ".cartographer-client.lock")
+	delete(before, ".cartographer-client.lock")
+	if !maps.Equal(before, after) {
+		t.Errorf("files changed:\nbefore %v\nafter %v", before, after)
+	}
+}
+
+// A dry run says what it would keep and writes nothing.
+func TestReconnect_DryRunCopiesNothing(t *testing.T) {
+	dir, files := reconnectArtifacts(t)
+	editArtifacts(t, files)
+	before := treeSnapshot(t, dir)
+	res, err := doReconnect(reconnectOptions{Target: "all", Dir: dir, DryRun: true})
+	if err != nil {
+		t.Fatalf("doReconnect: %v", err)
+	}
+	var out bytes.Buffer
+	for _, c := range res.Copies {
+		printEditedCopies(&out, c.Label, c.Copies, nil)
+	}
+	if !strings.Contains(out.String(), "would keep a copy of your edits to skill/example\n") {
+		t.Errorf("no would keep line:\n%s", out.String())
+	}
+	if !maps.Equal(before, treeSnapshot(t, dir)) {
+		t.Error("a dry run changed files")
 	}
 }
 
@@ -701,5 +890,131 @@ func TestDoReconnect_StaleKBDisconnectsNothing(t *testing.T) {
 			}
 		}
 		srv.Close()
+	}
+}
+
+// A workspace is copied only where the disconnect half removes: an edited
+// artifact it keeps, and an unbound section, are not copied and cannot stop the
+// rebuild; an edit hidden behind a missing registration is pruned, so it is.
+func TestReconnect_WorkspaceCopiesOnlyWhatItRemoves(t *testing.T) {
+	dir := t.TempDir()
+	// Canonical, as sync records it: a temp path may go through a link or a
+	// Windows short name, and would then match no binding.
+	ws, err := clientconfig.CanonicalWorkspacePath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := provisioning.Apply(contract.Manifest{Revision: "r", Artifacts: []contract.Artifact{
+		{Kind: "agent", Name: "helper", Source: "bundle", BuiltIn: true, ContentHash: "h-agent",
+			Files: []contract.ArtifactFile{{Path: "helper.md", Content: []byte("---\nname: helper\ndescription: helps\n---\nhelp\n")}}},
+		{Kind: "hook", Name: "guard", Source: "bundle", BuiltIn: true, ContentHash: "h-hook",
+			Files: []contract.ArtifactFile{
+				{Path: "guard.sh", Content: []byte("#!/bin/sh\nexit 0\n")},
+				{Path: "hook.json", Content: []byte(`{"event":"SessionStart","command":"guard.sh"}`)},
+			}},
+	}}, provisioning.ApplyOptions{
+		Provider: configurator.ProviderClaudeCode, BaseDir: ws, Scope: contract.ScopeProject,
+	})
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	lock := res.NewLock
+	lock.BaseDir = ws
+	lf := provisioning.LockFile{}
+	lf.SetProjection(provisioning.Projection{Provider: "claude", Workspace: ws}, lock)
+	if err := provisioning.WriteLockFile(lockFilePath(dir), lf); err != nil {
+		t.Fatal(err)
+	}
+	agent := filepath.Join(ws, ".claude", "agents", "helper.md")
+	script := filepath.Join(ws, ".claude", "hooks", "guard", "guard.sh")
+	for _, path := range []string{agent, script} {
+		if err := os.WriteFile(path, []byte("mine"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The hook's registration goes: the prune takes it, edit and all.
+	if err := os.Remove(filepath.Join(ws, ".claude", "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	bound := &clientconfig.Config{}
+	if err := bound.BindWorkspaceWith("claude", ws, []string{"alpha"}, clientconfig.BindOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := keepReconnectCopies(dir, bound, []string{"claude"}, false)
+	if err != nil {
+		t.Fatalf("keepReconnectCopies: %v", err)
+	}
+	if len(got) != 1 || len(got[0].Copies) != 1 || got[0].Copies[0].Name != "guard" {
+		t.Errorf("copies = %+v, want the pruned hook alone", got)
+	}
+	got, err = keepReconnectCopies(dir, &clientconfig.Config{}, []string{"claude"}, false)
+	if err != nil || len(got) != 0 {
+		t.Errorf("unbound workspace: copies = %+v, err = %v, want none", got, err)
+	}
+
+	// Only the kept agent is edited and no copy can be written: nothing to stop.
+	if err := os.RemoveAll(filepath.Dir(script)); err != nil {
+		t.Fatal(err)
+	}
+	blocked := t.TempDir()
+	if err := provisioning.WriteLockFile(lockFilePath(blocked), lf); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blocked, provisioning.BackupDirName), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = keepReconnectCopies(blocked, bound, []string{"claude"}, false)
+	if err != nil || len(got) != 0 {
+		t.Errorf("kept artifact: copies = %+v, err = %v, want none", got, err)
+	}
+}
+
+// A skill two projections of a workspace share is not pruned when one of them
+// is rebuilt, but the connect half rewrites it: the edit is copied first. With
+// both rebuilt the edited file is kept and nothing overwrites it.
+func TestReconnect_CopiesAnEditedSharedWorkspaceSkill(t *testing.T) {
+	ws, dir := t.TempDir(), t.TempDir()
+	cfg := &clientconfig.Config{}
+	for _, p := range []string{"codex", "antigravity"} {
+		if err := cfg.BindWorkspaceWith(p, ws, []string{"alpha"}, clientconfig.BindOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ws = cfg.WorkspaceBindings("codex")[0].Path
+	res, err := provisioning.Apply(contract.Manifest{Revision: "r", Artifacts: []contract.Artifact{
+		{Kind: "skill", Name: "notes", Source: "bundle", BuiltIn: true, ContentHash: "h-skill",
+			Files: []contract.ArtifactFile{{Path: "SKILL.md", Content: []byte("---\nname: notes\ndescription: notes\n---\nnotes\n")}}},
+	}}, provisioning.ApplyOptions{Provider: configurator.ProviderCodex, BaseDir: ws, Scope: contract.ScopeProject})
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	lock := res.NewLock
+	lock.BaseDir = ws
+	lf := provisioning.LockFile{}
+	lf.SetProjection(provisioning.Projection{Provider: "codex", Workspace: ws}, lock)
+	lf.SetProjection(provisioning.Projection{Provider: "antigravity", Workspace: ws}, lock)
+	if err := provisioning.WriteLockFile(lockFilePath(dir), lf); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, ".agents", "skills", "notes", "SKILL.md"), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := keepReconnectCopies(dir, cfg, []string{"codex"}, false)
+	if err != nil {
+		t.Fatalf("keepReconnectCopies: %v", err)
+	}
+	if len(got) != 1 || len(got[0].Copies) != 1 {
+		t.Fatalf("copies = %+v, want the shared skill", got)
+	}
+	data, err := os.ReadFile(filepath.Join(got[0].Copies[0].Dir, "files", "SKILL.md"))
+	if err != nil || string(data) != "mine" {
+		t.Errorf("copy = %q, %v, want the edit", data, err)
+	}
+
+	got, err = keepReconnectCopies(dir, cfg, []string{"codex", "antigravity"}, false)
+	if err != nil || len(got) != 0 {
+		t.Errorf("both rebuilt: copies = %+v, err = %v, want none", got, err)
 	}
 }
