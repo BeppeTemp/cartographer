@@ -86,6 +86,7 @@ func relayRefuse(w http.ResponseWriter, status int, code, msg string) {
 // uiPluginCall is POST /plugins/<plugin>/call. The order of the checks is fixed:
 // method, headers, token kind, body, served page, KB, tool, then atlas and read-only.
 func (m *MultiKBServer) uiPluginCall(w http.ResponseWriter, r *http.Request, plugin string) {
+	ms := m.setFor(r.Context())
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		relayRefuse(w, http.StatusMethodNotAllowed, uiCodeMethodNotAllow, "this route takes POST")
@@ -127,7 +128,7 @@ func (m *MultiKBServer) uiPluginCall(w http.ResponseWriter, r *http.Request, plu
 	}
 	// One answer for a plugin without a page, a KB the caller does not see and a
 	// tool the plugin does not register there: no oracle.
-	srv, ok := m.servers[req.KB]
+	srv, ok := ms.servers[req.KB]
 	if m.pages.pages[plugin] == nil || !ok || srv.kbRef == nil || !uiKBVisible(r.Context(), srv.kbRef) {
 		writeUINotFound(w)
 		return

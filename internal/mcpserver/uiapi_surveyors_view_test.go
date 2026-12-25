@@ -119,7 +119,7 @@ func TestUISurveyors_Visibility(t *testing.T) {
 
 func writeConcept(t *testing.T, f *surveyorFixture, rel, content string) {
 	t.Helper()
-	k := f.multi.servers["kb-a"].kbRef
+	k := f.multi.set().servers["kb-a"].kbRef
 	full := filepath.Join(k.DataRoot(), rel)
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		t.Fatal(err)

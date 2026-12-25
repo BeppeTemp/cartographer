@@ -50,7 +50,7 @@ func newSurveyorFixture(t *testing.T) *surveyorFixture {
 	multi.MountKB("kb-b", func(s *Server) { RegisterKBTools(s, kbb, Deps{}) })
 	clock := &testClock{t: time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)}
 	multi.surveyors.now = clock.now
-	for _, s := range multi.servers {
+	for _, s := range multi.set().servers {
 		s.now = clock.now
 	}
 	return &surveyorFixture{multi: multi, h: ts.Middleware(multi.Handler()), clock: clock}
@@ -85,7 +85,7 @@ func beat(over map[string]any) map[string]any {
 
 func (f *surveyorFixture) callAs(principal string, tool string) {
 	ctx := auth.ContextWithPrincipal(context.Background(), auth.Principal{ID: principal, Policy: auth.Policy{Admin: true}})
-	f.multi.servers["kb-a"].callTool(ctx, tool, json.RawMessage(`{}`))
+	f.multi.set().servers["kb-a"].callTool(ctx, tool, json.RawMessage(`{}`))
 }
 
 func TestSurveyors_AcceptedBeatIsStoredAndAnswered(t *testing.T) {
@@ -324,7 +324,7 @@ func TestSurveyors_AuthOffIsActivityUnknown(t *testing.T) {
 func TestActivity_WhichCallsCount(t *testing.T) {
 	t.Parallel()
 	f := newSurveyorFixture(t)
-	srv := f.multi.servers["kb-a"]
+	srv := f.multi.set().servers["kb-a"]
 	if _, ok := srv.lastActivity(); ok {
 		t.Fatal("activity before any call")
 	}
@@ -377,7 +377,7 @@ func TestActivity_WhichCallsCount(t *testing.T) {
 	}
 
 	// The other KB is untouched.
-	if _, ok := f.multi.servers["kb-b"].lastActivity(); ok {
+	if _, ok := f.multi.set().servers["kb-b"].lastActivity(); ok {
 		t.Fatal("kb-b moved")
 	}
 }
@@ -393,7 +393,7 @@ func TestSurveyors_StoppedRemovesAfterAccessLost(t *testing.T) {
 	if !f.multi.surveyors.hasLive("surveyor-a") {
 		t.Fatal("declaration missing")
 	}
-	delete(f.multi.servers, "kb-a")
+	delete(f.multi.set().servers, "kb-a")
 	if rr := f.post(t, "surveyor-a", beat(map[string]any{"state": "stopped"})); rr.Code != http.StatusNotFound {
 		t.Fatalf("stopped on an unmounted KB: %d, want 404", rr.Code)
 	}

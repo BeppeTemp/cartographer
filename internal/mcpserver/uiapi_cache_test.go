@@ -158,7 +158,7 @@ func TestUIAPI_WarmUIFillsTheCache(t *testing.T) {
 		{Token: "whole", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "docs"}}}},
 	})
 	handler := ts.Middleware(multi.Handler())
-	multi.warmKB("docs", multi.servers["docs"])
+	multi.warmKB("docs", multi.set().servers["docs"])
 	computes := uiBodyComputes(k)
 	if computes == 0 {
 		t.Fatal("the warm-up computed nothing")

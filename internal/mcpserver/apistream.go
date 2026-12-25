@@ -455,7 +455,7 @@ func (c *apiStream) alive() bool {
 		}
 		c.ctx = auth.ContextWithPrincipal(c.r.Context(), p)
 	}
-	if c.m.servers[c.name] != c.srv || !uiKBVisible(c.ctx, c.k) {
+	if c.m.set().servers[c.name] != c.srv || !uiKBVisible(c.ctx, c.k) {
 		c.end("access_changed")
 		return false
 	}

@@ -200,8 +200,8 @@ func TestKBListRelationsOnlyForReadyKBs(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := f.kbListRowsWith(t, adminCtx, func(m *MultiKBServer) {
-		for i := range m.kbs {
-			m.kbs[i].Status = "degraded"
+		for i := range m.set().kbs {
+			m.set().kbs[i].Status = "degraded"
 		}
 	})
 	for _, n := range []string{"client-kb-1", "core-kb"} {

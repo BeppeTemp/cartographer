@@ -36,6 +36,7 @@ const usageMaxCount = 1 << 30
 // usage is about artifacts, which are whole-KB resources. A caller without it
 // gets the 404 of an unknown KB, so the route is no existence oracle.
 func (m *MultiKBServer) handleUsage(w http.ResponseWriter, r *http.Request, versioned bool) {
+	ms := m.setFor(r.Context())
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		writeUIError(w, http.StatusMethodNotAllowed, uiCodeMethodNotAllow, "use POST", "")
@@ -51,11 +52,11 @@ func (m *MultiKBServer) handleUsage(w http.ResponseWriter, r *http.Request, vers
 	}
 	name := r.URL.Query().Get("kb")
 	var k *kb.KB
-	if name == "" && len(m.servers) == 1 {
-		for _, srv := range m.servers {
+	if name == "" && len(ms.servers) == 1 {
+		for _, srv := range ms.servers {
 			k = srv.kbRef
 		}
-	} else if srv, ok := m.servers[name]; ok {
+	} else if srv, ok := ms.servers[name]; ok {
 		k = srv.kbRef
 	}
 	if k == nil || !ArtifactWriteVisible(r.Context(), k) {

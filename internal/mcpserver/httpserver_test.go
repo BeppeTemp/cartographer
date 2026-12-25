@@ -451,9 +451,9 @@ func TestMultiKB_Ready_GatesOnAuditSink(t *testing.T) {
 	healthy := New("test")
 	degraded := New("test")
 	degraded.SetAuditLog(unhealthyRequiredLog(t))
-	m.servers["ok"] = healthy
-	m.servers["broken"] = degraded
-	m.kbs = []KBInfo{{Name: "ok", Status: "normal"}, {Name: "broken", Status: "normal"}}
+	m.set().servers["ok"] = healthy
+	m.set().servers["broken"] = degraded
+	m.set().kbs = []KBInfo{{Name: "ok", Status: "normal"}, {Name: "broken", Status: "normal"}}
 
 	rec := httptest.NewRecorder()
 	// Through the auth-off middleware: the local admin reads every KB, so the
@@ -484,11 +484,11 @@ func TestMultiKB_Ready_GatesOnAuditSink(t *testing.T) {
 func TestMultiKB_Ready_FollowsTheToken(t *testing.T) {
 	t.Parallel()
 	m := NewMultiKBServer("test")
-	m.servers["kb-a"] = New("test")
+	m.set().servers["kb-a"] = New("test")
 	broken := New("test")
 	broken.SetAuditLog(unhealthyRequiredLog(t))
-	m.servers["kb-b"] = broken
-	m.kbs = []KBInfo{{Name: "kb-a", Status: "normal"}, {Name: "kb-b", Status: "normal"}}
+	m.set().servers["kb-b"] = broken
+	m.set().kbs = []KBInfo{{Name: "kb-a", Status: "normal"}, {Name: "kb-b", Status: "normal"}}
 
 	get := func(p auth.Principal) (int, map[string]interface{}) {
 		t.Helper()
@@ -533,8 +533,8 @@ func TestMultiKB_Health_StaysLiveWhenNotReady(t *testing.T) {
 	m := NewMultiKBServer("test")
 	degraded := New("test")
 	degraded.SetAuditLog(unhealthyRequiredLog(t))
-	m.servers["broken"] = degraded
-	m.kbs = []KBInfo{{Name: "broken", Status: "normal"}}
+	m.set().servers["broken"] = degraded
+	m.set().kbs = []KBInfo{{Name: "broken", Status: "normal"}}
 
 	rec := httptest.NewRecorder()
 	// The raw handler has no principal and is anonymous by design (D1096): the
@@ -574,8 +574,8 @@ func TestMultiKB_Ready_SingleKBMountedStillGates(t *testing.T) {
 	m := NewMultiKBServer("test")
 	only := New("test")
 	only.SetAuditLog(unhealthyRequiredLog(t))
-	m.servers["only"] = only
-	m.kbs = []KBInfo{{Name: "only", Status: "normal"}}
+	m.set().servers["only"] = only
+	m.set().kbs = []KBInfo{{Name: "only", Status: "normal"}}
 
 	rec := httptest.NewRecorder()
 	m.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ready", nil))
@@ -591,8 +591,8 @@ func TestMultiKB_Ready_SingleKBMountedStillGates(t *testing.T) {
 func TestMultiKB_Ready_NoSinkUnaffected(t *testing.T) {
 	t.Parallel()
 	m := NewMultiKBServer("test")
-	m.servers["ok"] = New("test")
-	m.kbs = []KBInfo{{Name: "ok", Status: "normal"}}
+	m.set().servers["ok"] = New("test")
+	m.set().kbs = []KBInfo{{Name: "ok", Status: "normal"}}
 
 	rec := httptest.NewRecorder()
 	m.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ready", nil))
@@ -610,8 +610,8 @@ func TestMultiKB_Ready_BestEffortSinkUnaffected(t *testing.T) {
 	m := NewMultiKBServer("test")
 	s := New("test")
 	s.SetAuditLog(unhealthyLog(t, "best_effort"))
-	m.servers["kb-a"] = s
-	m.kbs = []KBInfo{{Name: "kb-a", Status: "normal"}}
+	m.set().servers["kb-a"] = s
+	m.set().kbs = []KBInfo{{Name: "kb-a", Status: "normal"}}
 
 	rec := httptest.NewRecorder()
 	m.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ready", nil))

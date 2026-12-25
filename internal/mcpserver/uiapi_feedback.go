@@ -296,12 +296,12 @@ func (s *surveyorStore) factsFor(c reportCandidate) draftFacts {
 // of a KB is for whoever sees that KB whole; one that names no KB (a protocol
 // disagreement) is for whoever sees every mounted KB whole, so no scoped token
 // learns of a Surveyor that serves KBs it cannot see.
-func (m *MultiKBServer) candidateVisible(ctx requestContext, c reportCandidate) bool {
+func (m *MultiKBServer) candidateVisible(ms *mountSet, ctx requestContext, c reportCandidate) bool {
 	if c.KB != "" {
-		srv, ok := m.servers[c.KB]
+		srv, ok := ms.servers[c.KB]
 		return ok && srv.kbRef != nil && WholeVisible(ctx, srv.kbRef, false)
 	}
-	for _, srv := range m.servers {
+	for _, srv := range ms.servers {
 		if srv.kbRef != nil && !WholeVisible(ctx, srv.kbRef, false) {
 			return false
 		}
@@ -320,8 +320,9 @@ func (m *MultiKBServer) uiFeedbackCandidates(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	out := []reportCandidate{}
+	ms := m.setFor(r.Context())
 	for _, c := range m.surveyors.allCandidates() {
-		if m.candidateVisible(r.Context(), c) {
+		if m.candidateVisible(ms, r.Context(), c) {
 			out = append(out, c)
 		}
 	}
@@ -332,6 +333,7 @@ func (m *MultiKBServer) uiFeedbackCandidates(w http.ResponseWriter, r *http.Requ
 // the URL that files it. Pure computation: nothing is stored, sent or changed.
 // A candidate the caller cannot see answers the 404 of an unknown one.
 func (m *MultiKBServer) uiFeedbackDraft(w http.ResponseWriter, r *http.Request) {
+	ms := m.setFor(r.Context())
 	if m.feedback.Mode() == feedback.ModeOff {
 		writeFeedbackOff(w)
 		return
@@ -344,7 +346,7 @@ func (m *MultiKBServer) uiFeedbackDraft(w http.ResponseWriter, r *http.Request) 
 	var c reportCandidate
 	found := false
 	for _, x := range m.surveyors.allCandidates() {
-		if x.ID == id && m.candidateVisible(r.Context(), x) {
+		if x.ID == id && m.candidateVisible(ms, r.Context(), x) {
 			c, found = x, true
 			break
 		}
@@ -355,8 +357,8 @@ func (m *MultiKBServer) uiFeedbackDraft(w http.ResponseWriter, r *http.Request) 
 	}
 	facts := m.surveyors.factsFor(c)
 	facts.serverVersion = m.version
-	names := make([]string, 0, len(m.servers))
-	for name := range m.servers {
+	names := make([]string, 0, len(ms.servers))
+	for name := range ms.servers {
 		names = append(names, name)
 	}
 	sort.Strings(names)

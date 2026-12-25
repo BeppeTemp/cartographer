@@ -157,12 +157,12 @@ func (s *surveyorStore) settingsRows() []surveyorSettingsRow {
 }
 
 // surveyorSettingsViews keeps the perimeters whose every KB the caller sees whole: its row names them.
-func (m *MultiKBServer) surveyorSettingsViews(r *http.Request) []surveyorSettingsRow {
+func (m *MultiKBServer) surveyorSettingsViews(ms *mountSet, r *http.Request) []surveyorSettingsRow {
 	out := []surveyorSettingsRow{}
 	for _, row := range m.surveyors.settingsRows() {
 		all := true
 		for _, k := range row.KBs {
-			srv, ok := m.servers[k]
+			srv, ok := ms.servers[k]
 			if !ok || !WholeVisible(r.Context(), srv.kbRef, false) {
 				all = false
 				break
@@ -177,6 +177,7 @@ func (m *MultiKBServer) surveyorSettingsViews(r *http.Request) []surveyorSetting
 
 // handleSurveyorSettings stores a report; surveyorconfig.Scrub runs before anything is kept.
 func (m *MultiKBServer) handleSurveyorSettings(w http.ResponseWriter, r *http.Request) {
+	ms := m.setFor(r.Context())
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		writeUIError(w, http.StatusMethodNotAllowed, uiCodeMethodNotAllow, "use POST", "")
@@ -245,7 +246,7 @@ func (m *MultiKBServer) handleSurveyorSettings(w http.ResponseWriter, r *http.Re
 	// Only the KBs it may write are kept: the others are not its to name.
 	var named []string
 	for _, k := range rep.KBs {
-		if _, mounted := m.servers[k]; mounted && p.ID != "" && surveyorMayWrite(p.Policy, k) && len(named) < maxSurveyorKBs {
+		if _, mounted := ms.servers[k]; mounted && p.ID != "" && surveyorMayWrite(p.Policy, k) && len(named) < maxSurveyorKBs {
 			named = append(named, k)
 		}
 	}

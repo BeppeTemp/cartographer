@@ -36,7 +36,7 @@ func principalCtx(id string, kbName string, write bool) context.Context {
 func TestRepairDelegatesNeedsDeclarationLivenessAndObservation(t *testing.T) {
 	t.Parallel()
 	f := newSurveyorFixture(t)
-	a := f.multi.servers["kb-a"]
+	a := f.multi.set().servers["kb-a"]
 	if got := f.multi.RepairDelegates("kb-a"); len(got) != 0 {
 		t.Fatalf("nothing declared: %v", got)
 	}
@@ -63,7 +63,7 @@ func TestRepairDelegatesNeedsDeclarationLivenessAndObservation(t *testing.T) {
 func TestRepairDelegationEnds(t *testing.T) {
 	t.Parallel()
 	f := newSurveyorFixture(t)
-	a := f.multi.servers["kb-a"]
+	a := f.multi.set().servers["kb-a"]
 	f.beatOK(t, "surveyor-a", repairBeat("one", nil))
 	f.beatOK(t, "surveyor-ab", repairBeat("two", nil))
 	a.noteSurveyorRepair("surveyor-a")
@@ -93,7 +93,7 @@ func TestRepairDelegationEnds(t *testing.T) {
 func TestRepairDelegationNeedsRecentRepair(t *testing.T) {
 	t.Parallel()
 	f := newSurveyorFixture(t)
-	a := f.multi.servers["kb-a"]
+	a := f.multi.set().servers["kb-a"]
 	b := func() { f.beatOK(t, "surveyor-a", repairBeat("one", map[string]any{"interval_seconds": 3600})) }
 	b()
 	a.noteSurveyorRepair("surveyor-a")
@@ -123,7 +123,7 @@ func TestRepairDelegationFollowsTheKBFilter(t *testing.T) {
 	t.Parallel()
 	f := newSurveyorFixture(t)
 	f.beatOK(t, "surveyor-a", repairBeat("one", map[string]any{"kbs": []string{"kb-a", "kb-b"}}))
-	f.multi.servers["kb-b"].noteSurveyorRepair("surveyor-a")
+	f.multi.set().servers["kb-b"].noteSurveyorRepair("surveyor-a")
 	if got := f.multi.RepairDelegates("kb-b"); len(got) != 0 {
 		t.Fatalf("kb-b covered without write access: %v", got)
 	}
@@ -134,7 +134,7 @@ func TestRepairDelegationFollowsTheKBFilter(t *testing.T) {
 func TestKBRepairAutoRecordsOnlyASuccessfulWriter(t *testing.T) {
 	t.Parallel()
 	f := newSurveyorFixture(t)
-	a := f.multi.servers["kb-a"]
+	a := f.multi.set().servers["kb-a"]
 	args := []byte(`{"check":"auto","dry_run":false}`)
 	if res := a.callTool(principalCtx("reader", "kb-a", false), "kb_repair", args); !res.IsError {
 		t.Fatalf("read-only token ran a repair: %+v", res)
@@ -166,7 +166,7 @@ func TestKBRepairAutoRecordsOnlyASuccessfulWriter(t *testing.T) {
 func TestSurveyorRepairObservationsAreBounded(t *testing.T) {
 	t.Parallel()
 	f := newSurveyorFixture(t)
-	a := f.multi.servers["kb-a"]
+	a := f.multi.set().servers["kb-a"]
 	for i := 0; i < 3*maxSurveyorsTotal; i++ {
 		f.clock.advance(time.Second)
 		a.noteSurveyorRepair("p" + strings.Repeat("x", i%7) + string(rune('a'+i%26)) + time.Duration(i).String())
@@ -220,7 +220,7 @@ func TestAutoRepairLoopPausesWhileDelegated(t *testing.T) {
 func TestMaintenanceSummaryShowsTheDelegate(t *testing.T) {
 	t.Parallel()
 	f := newSurveyorFixture(t)
-	a := f.multi.servers["kb-a"]
+	a := f.multi.set().servers["kb-a"]
 	a.SetRepairDelegation(func() []string { return f.multi.RepairDelegates("kb-a") })
 	f.multi.EnableWeb(nil)
 	get := func() map[string]any {
