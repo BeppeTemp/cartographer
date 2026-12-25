@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/BeppeTemp/cartographer/internal/search"
 )
 
 // The search gold's corpus: a KB generated in code from a fixed seed, with the
@@ -33,7 +35,12 @@ type goldCase struct {
 //	alias   a word that is only an `aliases` entry
 //	fold    a title word with its diacritics and case changed
 //	partial one title word plus a word no page has (the OR fallback, D343)
-var goldTypes = []string{"title", "body", "alias", "fold", "partial"}
+//	natural the partial words inside a question made of function words that
+//	        every page body holds (the stopwords of the OR fallback)
+//
+// natural is the last of a page's cases: the tree gold takes the first two of
+// each group as title and body.
+var goldTypes = []string{"title", "body", "alias", "fold", "partial", "natural"}
 
 // goldRNG is a small seeded LCG (the kind of rng in internal/testkbs, copied
 // so the corpus does not move when that fixture does).
@@ -126,6 +133,8 @@ func goldCorpus() (map[string]string, []goldCase) {
 			goldCase{Q: p.alias, Type: "alias", Want: want},
 			goldCase{Q: strings.ToUpper(fold), Type: "fold", Want: want},
 			goldCase{Q: p.t1 + " " + goldMissing, Type: "partial", Want: want},
+			// AC-search-stopwords-13
+			goldCase{Q: "what is this about " + p.t1 + " and its " + goldMissing, Type: "natural", Want: want},
 		)
 	}
 	return files, cases
@@ -176,6 +185,15 @@ func TestSearchGold_CasesAreWellFormed(t *testing.T) {
 		for _, w := range c.Want {
 			if !known[w] {
 				t.Fatalf("case %+v wants %q, not a generated page", c, w)
+			}
+		}
+		// AC-search-stopwords-13: a question of at least four stopwords, which
+		// the OR fallback reduces to the title word and the missing one.
+		if c.Type == "natural" {
+			words := strings.Fields(c.Q)
+			kept := search.OrTerms(words, "en")
+			if len(kept) != 2 || kept[1] != goldMissing || len(words)-len(kept) < 4 {
+				t.Fatalf("natural case %+v keeps %v", c, kept)
 			}
 		}
 		key := c.Type + "\x00" + c.Q

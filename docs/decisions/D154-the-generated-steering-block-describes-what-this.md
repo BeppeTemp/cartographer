@@ -1,6 +1,7 @@
 ---
 topic: sync-provisioning
 amends: D65, D141
+amended_by: D-new-search-or-stopwords
 ---
 
 # D154 — The generated steering block describes what this client received
