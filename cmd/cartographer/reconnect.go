@@ -224,7 +224,7 @@ func doReconnect(opts reconnectOptions) (reconnectResult, error) {
 		}
 	}
 
-	disconnected, err := doDisconnectLocked(disconnectOptions{Providers: providers, Dir: opts.Dir, DryRun: opts.DryRun, KeepToken: true, KeepTray: true, KeepBindings: true})
+	disconnected, err := doDisconnectLocked(disconnectOptions{Providers: providers, Dir: opts.Dir, DryRun: opts.DryRun, KeepToken: true, KeepTray: true, KeepBindings: true, KeepBackups: true})
 	if err != nil {
 		if !opts.DryRun {
 			revertSeededBindings(opts.Dir, seed)

@@ -393,6 +393,46 @@ func TestPrintDisconnectSummary_CollapsesInstructionsPrune(t *testing.T) {
 	}
 }
 
+// plantCopy puts a copy of an edited artifact of provider in the backup folder.
+func plantCopy(t *testing.T, dir, provider, scope string) string {
+	t.Helper()
+	path := filepath.Join(dir, provisioning.BackupDirName, provider, scope, "skill", "demo-skill", "files", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// AC-backup-before-restore-11
+func TestDisconnect_RemovesTheProvidersCopies(t *testing.T) {
+	dir := setupDisconnectFixture(t, "claude", "codex")
+	claude, codex := plantCopy(t, dir, "claude", "global"), plantCopy(t, dir, "codex", "global")
+	run := func(provider string, dryRun bool) {
+		t.Helper()
+		if _, err := doDisconnect(disconnectOptions{Providers: []string{provider}, Dir: dir, DryRun: dryRun}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("claude", true)
+	if _, err := os.Stat(claude); err != nil {
+		t.Errorf("a dry run removed a copy: %v", err)
+	}
+	run("claude", false)
+	if _, err := os.Stat(claude); !os.IsNotExist(err) {
+		t.Errorf("claude's copy is left: %v", err)
+	}
+	if _, err := os.Stat(codex); err != nil {
+		t.Errorf("codex is still connected and lost its copy: %v", err)
+	}
+	run("codex", false)
+	if _, err := os.Stat(filepath.Join(dir, provisioning.BackupDirName)); !os.IsNotExist(err) {
+		t.Errorf("the folder is left after the last provider: %v", err)
+	}
+}
+
 // D325: the timer exists for clients with no reliable session hook; when the
 // last one is disconnected it goes, and that is not an operator opt-out.
 func TestDisconnect_UninstallsTimerWhenNoClientNeedsIt(t *testing.T) {

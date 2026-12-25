@@ -106,6 +106,24 @@ func TestDoReconnect_RebuildsAndPreservesSettings(t *testing.T) {
 	}
 }
 
+// AC-backup-before-restore-11
+func TestReconnect_KeepsTheCopies(t *testing.T) {
+	srv := multiKBServer(t, `{"status":"ok","version":"1.4.0","kbs":[{"name":"alpha"}]}`)
+	defer srv.Close()
+	dir := t.TempDir()
+	if _, err := doConnect(connectOptions{Providers: []string{"claude"}, Dir: dir, ServerURL: srv.URL + "/mcp", Name: "cartographer", Token: "${TOKEN}"}); err != nil {
+		t.Fatalf("doConnect: %v", err)
+	}
+	// A workspace scope, so the connect half's sweep of the global one is not in play.
+	copied := plantCopy(t, dir, "claude", "ws-000000000000")
+	if _, err := doReconnect(reconnectOptions{Target: "all", Dir: dir}); err != nil {
+		t.Fatalf("doReconnect: %v", err)
+	}
+	if _, err := os.Stat(copied); err != nil {
+		t.Errorf("reconnect removed a copy: %v", err)
+	}
+}
+
 // A provider that was never connected is rebuilt anyway, and said to be.
 func TestDoReconnect_ProviderNotPreviouslyConnected(t *testing.T) {
 	srv := multiKBServer(t, `{"status":"ok","version":"1.4.0","kbs":[{"name":"alpha"}]}`)

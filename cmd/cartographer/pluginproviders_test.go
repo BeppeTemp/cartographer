@@ -213,6 +213,8 @@ func TestSyncRetiresTheProviderOfADisabledPlugin(t *testing.T) {
 	if err := clientconfig.Save(home, cfg); err != nil {
 		t.Fatal(err)
 	}
+	// AC-backup-before-restore-11: a retired provider loses its copies.
+	copied := plantCopy(t, home, "fork-cli", "global")
 	freshProcess(t, home)
 	registerPluginProviders(&bytes.Buffer{})
 	if rp, ok := configurator.PluginOf("fork-cli"); !ok || rp.Active {
@@ -227,6 +229,9 @@ func TestSyncRetiresTheProviderOfADisabledPlugin(t *testing.T) {
 	}
 	if _, err := os.Stat(written); err == nil {
 		t.Errorf("%s was not pruned", written)
+	}
+	if _, err := os.Stat(copied); !os.IsNotExist(err) {
+		t.Errorf("the retired provider's copy is left: %v", err)
 	}
 	for _, a := range cfg.Agents {
 		if a == "fork-cli" {
