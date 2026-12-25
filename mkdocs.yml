@@ -79,6 +79,7 @@ nav:
       - Agent install runbook: agent-install.md
       - Using the server from any MCP client: mcp-clients.md
       - Deployment: deployment.md
+      - The Atlas in the browser: atlas-ui.md
       - KB registry: kb-registry.md
       - Surveyor recipes: surveyor-recipes.md
       - Surveyor connectors: surveyor-connectors.md

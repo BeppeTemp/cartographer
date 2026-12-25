@@ -105,3 +105,6 @@
 {"q": "loader bounds the rest of a personal-data pattern: RE2, 300 characters, no named group", "want": ["using-cartographer/plugins-server-data/roles-presets-and-personal-data-patterns"]}
 {"q": "the files page/ may hold have which extensions?", "want": ["using-cartographer/plugins-atlas-page/the-tree"]}
 {"q": "is a page served only when its pin says atlas_page: true?", "want": ["using-cartographer/plugins-atlas-page/serving-it"]}
+{"q": "is there an SSO reverse proxy for the Atlas token prompt?", "want": ["using-cartographer/deployment/deployment-and-packaging-behind-a-sign-on-proxy"]}
+{"q": "what does the Work panel of the Atlas list?", "want": ["using-cartographer/atlas-ui/work-and-component-status"]}
+{"q": "how does the Atlas export a growth replay video?", "want": ["using-cartographer/atlas-ui/opening-a-kb-growth-replay-and-video-export"]}
