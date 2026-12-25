@@ -56,7 +56,7 @@ func TestDoConnect_UnresolvedPlaceholderNonTTYPrintsFix(t *testing.T) {
 		t.Errorf("sources = %v, want [alpha]", got)
 	}
 	out := withStdout(t, func() { printConnectResult(dir, opts.Providers, opts, res) })
-	if !strings.Contains(out, "cartographer paths set path:x <folder>") || !strings.Contains(out, "1 placeholder(s) not resolved") {
+	if !strings.Contains(out, "cartographer paths set path:x \"<folder>\"") || !strings.Contains(out, "1 placeholder(s) not resolved") {
 		t.Errorf("non-TTY connect must print the fix command:\n%s", out)
 	}
 	if strings.Count(out, "\n    path:x\n") != 1 {
@@ -400,7 +400,7 @@ func TestCmdPathsList_QuestionUnderUnresolvedKey(t *testing.T) {
 	for _, want := range []string{
 		"path:ok\t-\t" + escapeControl(target) + "\n",
 		"path:x\t-\tUNRESOLVED: no entry\n\tShared contracts\n" +
-			"\tAsk the person where this folder is on this computer: \"Shared contracts\"; run: cartographer paths set path:x <folder>\n",
+			"\tAsk the person where this folder is on this computer: \"Shared contracts\"; run: cartographer paths set path:x \"<folder>\"\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
@@ -412,6 +412,211 @@ func TestCmdPathsList_QuestionUnderUnresolvedKey(t *testing.T) {
 	}
 	if out := withStdout(t, func() { code = cmdResolve([]string{"path:x"}) }); out != "" || code != 1 {
 		t.Errorf("unresolved resolve: stdout = %q, exit %d", out, code)
+	}
+}
+
+// homeAndOtherFolder sets a test HOME whose client file and lock hold path:x
+// resolved to a folder, and moves to a folder with a client file of its own.
+func homeAndOtherFolder(t *testing.T) (home, other string) {
+	t.Helper()
+	home, other = t.TempDir(), t.TempDir()
+	setHome(t, home)
+	if err := clientconfig.Save(home, &clientconfig.Config{Paths: map[string]string{"x": home}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provisioning.WriteLockFile(lockFilePath(home), provisioning.LockFile{Providers: map[string]provisioning.Lock{
+		"claude": {ResolvedPlaceholders: map[string]string{"path:x": home}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := clientconfig.Save(other, &clientconfig.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(other)
+	return home, other
+}
+
+func TestCmdPathsList_NamesTheClientFileRead(t *testing.T) {
+	home, _ := homeAndOtherFolder(t)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := "client file: " + clientconfig.Path(home) + " (read from every folder; the current folder does not matter)"
+	ignored := clientconfig.Path(cwd) + " is not read"
+
+	// AC-missing-local-path-7
+	var out string
+	errOut := withStderr(t, func() { out = withStdout(t, func() { cmdPaths([]string{"list"}) }) })
+	if errOut != read+"\n"+ignored+"\n" || !strings.HasPrefix(out, "path:x\t") {
+		t.Errorf("list: stdout %q, stderr %q", out, errOut)
+	}
+	errOut = withStderr(t, func() { withStdout(t, func() { cmdPaths([]string{"set", "path:x", home}) }) })
+	if !strings.Contains(errOut, read) || !strings.Contains(errOut, ignored) {
+		t.Errorf("set: stderr %q", errOut)
+	}
+
+	// AC-missing-local-path-8
+	js := withStdout(t, func() { cmdPaths([]string{"list", "--json"}) })
+	var listed struct {
+		ClientFile   string           `json:"client_file"`
+		Placeholders []placeholderRow `json:"placeholders"`
+	}
+	if err := json.Unmarshal([]byte(js), &listed); err != nil {
+		t.Fatalf("list --json: %v\n%s", err, js)
+	}
+	if listed.ClientFile != clientconfig.Path(home) || !reflect.DeepEqual(listed.Placeholders, []placeholderRow{{Key: "path:x", Path: home}}) {
+		t.Errorf("list --json = %+v", listed)
+	}
+
+	// From the home folder itself nothing is ignored.
+	t.Chdir(home)
+	errOut = withStderr(t, func() { withStdout(t, func() { cmdPaths([]string{"list"}) }) })
+	if errOut != read+"\n" {
+		t.Errorf("list from home: stderr %q", errOut)
+	}
+}
+
+func TestCmdResolve_NamesTheClientFileOnFailureOnly(t *testing.T) {
+	home, _ := homeAndOtherFolder(t)
+
+	// AC-missing-local-path-9
+	var code int
+	errOut := withStderr(t, func() { withStdout(t, func() { code = cmdResolve([]string{"path:x"}) }) })
+	if code != 0 || errOut != "" {
+		t.Errorf("resolved: code %d, stderr %q", code, errOut)
+	}
+	errOut = withStderr(t, func() { code = cmdResolve([]string{"path:nope"}) })
+	if code != 1 || !strings.Contains(errOut, "client file: "+clientconfig.Path(home)) || strings.Contains(errOut, "is missing") {
+		t.Errorf("unresolved: code %d, stderr %q", code, errOut)
+	}
+	if err := os.Remove(clientconfig.Path(home)); err != nil {
+		t.Fatal(err)
+	}
+	errOut = withStderr(t, func() { code = cmdResolve([]string{"path:nope"}) })
+	if code != 1 || !strings.Contains(errOut, clientconfig.Path(home)+" is missing") {
+		t.Errorf("no client file: code %d, stderr %q", code, errOut)
+	}
+}
+
+func TestCmdPaths_MissingOrBrokenClientFileIsSaid(t *testing.T) {
+	for name, tc := range map[string]struct {
+		content        string // "" removes the client file
+		list, resolves string
+	}{
+		"missing": {"", " is missing: run `cartographer connect`", "To fix it: run `cartographer connect`"},
+		"broken":  {"paths: [\n", " could not be loaded: correct the file: clientconfig: parse ", " could not be loaded: correct the file: clientconfig: parse "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, _ := homeAndOtherFolder(t)
+			path := clientconfig.Path(home)
+			var err error
+			if tc.content == "" {
+				err = os.Remove(path)
+			} else {
+				err = os.WriteFile(path, []byte(tc.content), 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Nothing the list prints advises a command that fails here, with a
+			// key to report and with none.
+			noAdvice := func(out string) {
+				t.Helper()
+				for _, bad := range []string{"paths set", "paths ignore", "sync`", "Ask the person"} {
+					if strings.Contains(out, bad) {
+						t.Errorf("list advises %q:\n%s", bad, out)
+					}
+				}
+			}
+			noAdvice(withStdout(t, func() { withStderr(t, func() { cmdPaths([]string{"list"}) }) }))
+			lock := func(l provisioning.Lock) {
+				t.Helper()
+				if err := provisioning.WriteLockFile(lockFilePath(home), provisioning.LockFile{Providers: map[string]provisioning.Lock{"claude": l}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			lock(provisioning.Lock{UnresolvedPlaceholders: map[string]string{"path:y": "no entry"}})
+			out := withStdout(t, func() { withStderr(t, func() { cmdPaths([]string{"list"}) }) })
+			if out != "path:y\t-\tUNRESOLVED: no entry\n" {
+				t.Errorf("list with an unresolved key: %q", out)
+			}
+			noAdvice(out)
+			for _, args := range [][]string{{"list"}, {"list", "--json"}} {
+				var code int
+				var out string
+				errOut := withStderr(t, func() { out = withStdout(t, func() { code = cmdPaths(args) }) })
+				if code != 0 || !strings.Contains(errOut, path+tc.list) {
+					t.Errorf("%v: code %d, stderr %q", args, code, errOut)
+				}
+				if len(args) == 2 && !json.Valid([]byte(out)) {
+					t.Errorf("%v: stdout is not JSON: %q", args, out)
+				}
+			}
+			for _, id := range []string{"path:nope", "repo:nope"} {
+				var code int
+				errOut := withStderr(t, func() { code = cmdResolve([]string{id}) })
+				if code != 1 || !strings.Contains(errOut, tc.resolves) || strings.Contains(errOut, "paths set") || strings.Contains(errOut, "paths suggest") {
+					t.Errorf("resolve %s: code %d, stderr %q", id, code, errOut)
+				}
+			}
+		})
+	}
+}
+
+// The file may record a folder for the key: unread, it must not be passed over
+// for the KB's default. A missing file records nothing, so the default stands.
+func TestCmdResolve_ClientFileThatDoesNotLoadGivesNoFolder(t *testing.T) {
+	for _, declared := range []bool{true, false} {
+		home, _ := homeAndOtherFolder(t)
+		def := filepath.Join(home, "kb-default")
+		if err := os.MkdirAll(def, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		l := provisioning.Lock{}
+		if declared {
+			l.PlaceholderDecls = map[string]contract.PathDecl{"path:docs": {Default: "~/kb-default"}}
+		}
+		if err := provisioning.WriteLockFile(lockFilePath(home), provisioning.LockFile{Providers: map[string]provisioning.Lock{"claude": l}}); err != nil {
+			t.Fatal(err)
+		}
+		path := clientconfig.Path(home)
+		if err := os.WriteFile(path, []byte("paths:\n  docs: /recorded\nbroken: [\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var code int
+		var out string
+		errOut := withStderr(t, func() { out = withStdout(t, func() { code = cmdResolve([]string{"path:docs"}) }) })
+		if code != 1 || out != "" || strings.Contains(errOut, "note:") || strings.Contains(errOut, "paths set") {
+			t.Errorf("declared %v, broken: code %d, stdout %q, stderr %q", declared, code, out, errOut)
+		}
+		// The same line as `paths list`.
+		listErr := withStderr(t, func() { withStdout(t, func() { cmdPaths([]string{"list"}) }) })
+		if !strings.Contains(errOut, path+" could not be loaded: ") || errOut != listErr {
+			t.Errorf("declared %v: resolve says %q, list says %q", declared, errOut, listErr)
+		}
+
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		errOut = withStderr(t, func() { out = withStdout(t, func() { code = cmdResolve([]string{"path:docs"}) }) })
+		if declared && (code != 0 || strings.TrimSpace(out) != def || !strings.Contains(errOut, "declared default")) {
+			t.Errorf("missing file, default: code %d, stdout %q, stderr %q", code, out, errOut)
+		}
+		if !declared && (code != 1 || out != "" || !strings.Contains(errOut, path+" is missing")) {
+			t.Errorf("missing file, no default: code %d, stdout %q, stderr %q", code, out, errOut)
+		}
+	}
+}
+
+func TestCmdPathsSet_FolderWithSpacesAsksForQuotes(t *testing.T) {
+	setHome(t, t.TempDir())
+
+	// AC-missing-local-path-10
+	var code int
+	errOut := withStderr(t, func() { code = cmdPaths([]string{"set", "path:x", "Drive", "-", "Org"}) })
+	if code != 2 || !strings.Contains(errOut, "put it in quotes") {
+		t.Errorf("code %d, stderr %q", code, errOut)
 	}
 }
 
