@@ -1114,6 +1114,8 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 				// migration. A state without the name of the switch is only half
 				// an answer, hence the setting alongside it.
 				"capabilities": kbCapabilities(k),
+				// The effective `language` of settings.yaml, the default included.
+				"language": k.Language(),
 			}
 			// A mounted code repository (a foreign tree with real pages, or one the
 			// operator allowed): manifest names only, never a path. Absent for an

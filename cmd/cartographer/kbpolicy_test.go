@@ -63,6 +63,33 @@ func TestApplyKBPolicy_TwoServersAgree(t *testing.T) {
 	}
 }
 
+// The KB's language is in the policy snapshot, and a refresh replaces it.
+// AC-search-stopwords-3
+func TestApplyKBPolicy_Language(t *testing.T) {
+	k := policyKB(t, "language: it\n")
+	cfg := config.Default()
+	server := config.KBSpec{}
+	applyKBPolicy(k, cfg, server, "kb-a", false)
+	k.SettingsReload = func(k *kb.KB) { applyKBPolicy(k, cfg, server, "kb-a", true) }
+	if got := k.Policy().Language; got != "it" {
+		t.Fatalf("language = %q, want it", got)
+	}
+	path := filepath.Join(k.Root, kb.SettingsFile)
+	for i, c := range []struct{ file, want string }{{"language: de\n", "de"}, {"language: IT\n", "en"}} {
+		if err := os.WriteFile(path, []byte(c.file), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(time.Duration(i+1) * time.Minute)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		k.RefreshSettings()
+		if got := k.Policy().Language; got != c.want {
+			t.Errorf("after %q: language = %q, want %q", c.file, got, c.want)
+		}
+	}
+}
+
 // usage_stale_days under the minimum is raised to it, with a warning (D906).
 func TestApplyKBPolicy_UsageStaleDaysIsRaisedToTheMinimum(t *testing.T) {
 	k := policyKB(t, "usage_stale_days: 3\n")

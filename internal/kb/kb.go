@@ -38,6 +38,9 @@ type Policy struct {
 	// ArtifactPrefix is the KB's artifact_prefix: the scope word its skills and
 	// agents must start with. "" requires nothing.
 	ArtifactPrefix string
+	// Language is the KB's language code, "" meaning DefaultLanguage; read it
+	// through KB.Language.
+	Language string
 }
 
 // UsageStale is the stale-artifact threshold in days: the default when the
