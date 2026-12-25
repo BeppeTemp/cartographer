@@ -54,6 +54,19 @@ var (
 // any other identity, so it can never exceed the proxy token.
 type IdentityHook func(r *http.Request, via Principal, header Identity) (id Identity, supplied bool, err error)
 
+// ErrGrantsDenied is the one failure a GrantsHook reports: the person is
+// refused with 403.
+var ErrGrantsDenied = errors.New("grants denied")
+
+// GrantsHook answers what an external source grants a person, beside what their
+// groups map to. It runs on the final identity (after IdentityHook and the
+// limits), and via is the proxy token the request came in on. The permissions
+// come from GrantPermission and join the group_roles union before the clamp, so
+// they never exceed the proxy token. The only error is ErrGrantsDenied: the
+// implementation turns every other failure into no permissions and a nil error,
+// which leaves the person the static policy.
+type GrantsHook func(r *http.Request, via Principal, id Identity) ([]Permission, error)
+
 // ProxyConfig is the compiled proxy_identity section.
 type ProxyConfig struct {
 	Trusted         []netip.Prefix
@@ -63,10 +76,15 @@ type ProxyConfig struct {
 	// GroupPolicies is the permission set each group maps to (the union of its
 	// roles), before the clamp.
 	GroupPolicies map[string]Policy
+	// GroupGrantPrefix switches on the group-name convention of
+	// GrantsFromGroups; empty is off.
+	GroupGrantPrefix string
 	// Resolver replaces the header reader when set.
 	Resolver IdentityResolver
 	// Hook is the operator's identity hook, nil when there is none.
 	Hook IdentityHook
+	// Grants is the external grants source, nil when there is none.
+	Grants GrantsHook
 	// RequireUser: a request on a proxy token must name a person the server
 	// believes (trusted peer, identity found), or it is refused with 401; the
 	// token is never the principal itself.
@@ -252,6 +270,18 @@ func (c *ProxyConfig) resolve(r *http.Request, token Principal) (p Principal, st
 	var mapped Policy
 	for _, g := range id.Groups {
 		mapped.Permissions = append(mapped.Permissions, c.GroupPolicies[g].Permissions...)
+	}
+	mapped.Permissions = append(mapped.Permissions, GrantsFromGroups(id.Groups, c.GroupGrantPrefix)...)
+	if c.Grants != nil {
+		granted, gerr := c.Grants(r, token, id)
+		switch {
+		case errors.Is(gerr, ErrGrantsDenied):
+			return Principal{}, http.StatusForbidden, "grants denied"
+		case gerr != nil: // a hook bug never widens: the static policy alone
+			log.Printf("auth: grants source for proxy %q failed, its grants are not applied: %v", token.ID, gerr)
+		default:
+			mapped.Permissions = append(mapped.Permissions, granted...)
+		}
 	}
 	mapped = Clamp(mapped, token.Policy)
 	if len(mapped.Permissions) == 0 {
