@@ -16,6 +16,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/config"
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/kb"
+	"github.com/BeppeTemp/cartographer/internal/kbregistry"
 	"github.com/BeppeTemp/cartographer/internal/service"
 	"gopkg.in/yaml.v3"
 )
@@ -42,6 +43,7 @@ type renamePlan struct {
 	// configuration silently would be worse than telling them what to change.
 	Scopes     []string
 	ClientKeys []string
+	RegistryKB bool // registry.kb names the old KB
 
 	// Bindings are this machine's client bindings that select the KB by its
 	// old name (providers.<p>.kbs, providers.<p>.workspaces[].kbs). They are rewritten
@@ -250,7 +252,7 @@ func planServerSide(p *renamePlan, configPath, old string) error {
 	if _, err := os.Stat(configPath); errors.Is(err, os.ErrNotExist) {
 		return planCredentialMoves(p, nil)
 	}
-	cfg, err := config.Load(configPath)
+	cfg, err := kbregistry.Load(configPath)
 	if err != nil {
 		return fmt.Errorf("server config %s cannot be read, refusing to rewrite it: %w", configPath, err)
 	}
@@ -262,6 +264,7 @@ func planServerSide(p *renamePlan, configPath, old string) error {
 		return err
 	}
 	p.Scopes = scopeRefs(cfg, old)
+	p.RegistryKB = cfg.Registry.KB == old
 	return nil
 }
 
@@ -521,12 +524,15 @@ func printRenamePreflight(w io.Writer, p *renamePlan) {
 	for _, c := range p.Credentials {
 		fmt.Fprintf(w, "credentials: renaming %s → %s\n", c.From, c.To)
 	}
-	if len(p.Scopes) == 0 && len(p.ClientKeys) == 0 {
+	if len(p.Scopes) == 0 && len(p.ClientKeys) == 0 && !p.RegistryKB {
 		return
 	}
 	fmt.Fprintf(w, "\nNOT migrated by this command or by a later sync — update them yourself:\n")
 	for _, s := range p.Scopes {
 		fmt.Fprintf(w, "  auth scope in %s → %s\n", p.ConfigPath, s)
+	}
+	if p.RegistryKB {
+		fmt.Fprintf(w, "  registry.kb in %s → %s\n", p.ConfigPath, p.Old)
 	}
 	for _, k := range p.ClientKeys {
 		fmt.Fprintf(w, "  %s in this machine's .cartographer.yaml\n", k)

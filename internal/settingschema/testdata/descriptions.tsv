@@ -54,6 +54,9 @@ server	components[].kind	What is expected. Only surveyor in this release; an unk
 server	components[].name	The Surveyor's perimeter (lowercase letters, digits and dashes, up to 40), unique per kind.
 server	components[].kbs	The KBs the component must cover; each must be a mounted KB, so a typo cannot silence the alarm.
 server	components[].min_replicas	Live replicas below which the component is degraded.
+server	registry.kb	The KB whose kb-entry pages list the KBs to serve. YAML only.
+server	registry.interval	How often the registry is meant to be read again.
+server	registry.remotes	The remote prefixes an entry may name. Required.
 server	hooks	The hook points the server calls, one HTTP webhook each (protocol version 1). A hook can supply an input or deny, never allow: the core decides first and a hook can only turn an allow into a deny. An entry is active only when its plugin is pinned in plugins. Empty or absent: the server behaves as without hooks. YAML only.
 server	hooks[].name	The hook's name, namespaced by its plugin (lowercase letters, digits and dashes), unique.
 server	hooks[].point	The point of the core the hook serves.

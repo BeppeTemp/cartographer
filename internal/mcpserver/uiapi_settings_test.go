@@ -198,6 +198,7 @@ func TestUIAPI_SettingsRedactsRemoteUserinfo(t *testing.T) {
 		{Name: "kb-a", Remote: "https://bot:ghp_SECRET@git.example.com/x.git"},
 		{Name: "kb-b", Remote: "https://ghp_SECRET2@git.example.com/y.git"},
 	}
+	cfg.Registry = config.RegistrySpec{KB: "kb-a", Remotes: []string{"https://ghp_SECRET3@git.example.com/projects"}}
 	handler := settingsHandler(t, cfg, ts, "kb-a", "kb-b")
 	for _, token := range []string{"tok-admin", "only-a"} {
 		rr := getUI(t, handler, UIAPIPrefix+"/settings", token)

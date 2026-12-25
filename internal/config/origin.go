@@ -1,11 +1,13 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/settingschema"
 	"gopkg.in/yaml.v3"
 )
@@ -325,6 +327,16 @@ func (c *Config) serverValue(path string) (any, bool) {
 			names = append(names, s.Name)
 		}
 		return names, len(names) > 0
+	case "registry.kb":
+		return str(c.Registry.KB)
+	case "registry.interval":
+		return cmp.Or(c.Registry.Interval, DefaultRegistryInterval).String(), true
+	case "registry.remotes":
+		shown := []string{} // a prefix may carry a token as its user name
+		for _, r := range c.Registry.Remotes {
+			shown = append(shown, gitx.RedactRemoteURL(r))
+		}
+		return shown, len(shown) > 0
 	case "hooks":
 		names := []string{}
 		for _, h := range c.Hooks {

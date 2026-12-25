@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +56,9 @@ type Config struct {
 	// KB names are checked against the mounted KBs by UnmountedComponentKBs once
 	// they are known.
 	Components []ComponentSpec
+	Registry   RegistrySpec // KB "" means no registry
+	// RegistryErr does not fail Load: serve refuses to start on it, a reload logs it.
+	RegistryErr error
 	// Hooks are the hook points the operator wired (YAML `hooks:` only), judged
 	// at load; whether the plugin is approved and the credential readable is
 	// hooks.NewRegistry's at start.
@@ -507,6 +511,7 @@ type rawConfig struct {
 	// default is true.
 	UpdateCheck *bool                   `yaml:"update_check"`
 	Components  []rawComponent          `yaml:"components"`
+	Registry    *rawRegistry            `yaml:"registry"`
 	Hooks       []rawHook               `yaml:"hooks"`
 	PluginsDir  string                  `yaml:"plugins_dir"`
 	Plugins     map[string]rawPluginPin `yaml:"plugins"`
@@ -515,6 +520,62 @@ type rawConfig struct {
 		AutoRepair *bool `yaml:"auto_repair"`
 	} `yaml:"maintenance"`
 	Feedback rawFeedback `yaml:"feedback"`
+}
+
+type RegistrySpec struct {
+	KB       string
+	Interval time.Duration
+	// Remotes are judged at serve start: kbregistry imports this package.
+	Remotes []string
+}
+
+const DefaultRegistryInterval, minRegistryInterval = 30 * time.Second, 5 * time.Second
+
+type rawRegistry struct {
+	KB       string   `yaml:"kb"`
+	Interval *string  `yaml:"interval"`
+	Remotes  []string `yaml:"remotes"`
+}
+
+// UnmarshalYAML leaves the block to registrySpec, so it cannot fail the whole decode.
+func (*rawRegistry) UnmarshalYAML(*yaml.Node) error { return nil }
+
+// registrySpec reads the node tree, which tells a key with no value from no key.
+func registrySpec(data []byte) (out RegistrySpec, err error) {
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil || len(doc.Content) == 0 {
+		return out, nil // the typed decode reports syntax errors
+	}
+	keys, vals := mappingPairs(doc.Content[0])
+	i := slices.IndexFunc(keys, func(k *yaml.Node) bool { return k.Value == "registry" })
+	if i < 0 {
+		return out, nil
+	}
+	if err := checkKnownKeys(vals[i], reflect.TypeOf(rawRegistry{}), "registry"); err != nil {
+		return out, err
+	}
+	type plain rawRegistry // without the UnmarshalYAML above
+	var r plain
+	if err := vals[i].Decode(&r); err != nil {
+		return out, fmt.Errorf("registry: %s", strings.Join(strings.Fields(err.Error()), " "))
+	}
+	if r.KB == "" {
+		return out, fmt.Errorf("registry: kb is required")
+	}
+	if err := ValidateKBName(r.KB); err != nil {
+		return out, fmt.Errorf("registry.kb: %w", err)
+	}
+	if len(r.Remotes) == 0 {
+		return out, fmt.Errorf("registry: remotes is required (the remote prefixes an entry may name)")
+	}
+	interval := DefaultRegistryInterval
+	if r.Interval != nil {
+		interval, err = time.ParseDuration(strings.TrimSpace(*r.Interval))
+		if err != nil || interval < minRegistryInterval {
+			return out, fmt.Errorf("registry.interval: must be a duration of at least 5s")
+		}
+	}
+	return RegistrySpec{KB: r.KB, Interval: interval, Remotes: r.Remotes}, nil
 }
 
 // rawFeedback mirrors the `feedback:` block (a named type so the schema test
@@ -857,6 +918,8 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("config: components: %w", err)
 	}
 	cfg.Components = comps
+
+	cfg.Registry, cfg.RegistryErr = registrySpec(data)
 
 	cfg.PluginsDir = raw.PluginsDir
 	pins, err := pluginPins(raw.PluginsDir, raw.Plugins)

@@ -30,6 +30,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/feedback"
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/kb"
+	"github.com/BeppeTemp/cartographer/internal/kbregistry"
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 	"github.com/BeppeTemp/cartographer/internal/pluginserver"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
@@ -307,12 +308,27 @@ func loadServeConfigState(fs *flag.FlagSet, overrides config.FlagOverrides, conf
 	if err := cfg.RefusalError(); err != nil {
 		return nil, err
 	}
+	// The registry block needs a restart and must not refuse a token reload.
+	refused := ""
+	if err := kbregistry.CheckConfig(cfg); err != nil {
+		if !reload {
+			return nil, fmt.Errorf("config: %w", err)
+		}
+		if refused = err.Error(); refused != registryRefused {
+			log.Printf("auth reload: %v; keeping the registry in force", err)
+		}
+	}
+	registryRefused = refused
 
 	// The token file state follows the configuration only once it is accepted:
 	// a refused reload leaves the values and paths in force as they were.
 	commitFiles()
 	return cfg, nil
 }
+
+// registryRefused is the registry error last logged, so a poll that retries a
+// refused file does not repeat it. Reloads are serialised (authReloader.mu).
+var registryRefused string
 
 // kbMount pairs a resolved filesystem path and resolved name with the
 // config.KBSpec it came from, so each KB carries its own policy through the

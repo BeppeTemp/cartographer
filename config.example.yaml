@@ -320,6 +320,20 @@ api:
 #     kbs: [kb-a]
 #     min_replicas: 1
 
+# registry:
+#   The KB whose kb-entry pages list the KBs to serve. YAML only.
+#   Needs a restart
+#   kb: ""
+#
+#   How often the registry is meant to be read again.
+#   Values: at least 5s · needs a restart
+#   interval: 30s
+#
+#   The remote prefixes an entry may name. Required.
+#   Values: URL or path prefixes · needs a restart
+#   remotes:
+#     - https://git.example.com/projects
+
 # The hook points the server calls, one HTTP webhook each (protocol version
 # 1). A hook can supply an input or deny, never allow: the core decides first
 # and a hook can only turn an allow into a deny. An entry is active only when

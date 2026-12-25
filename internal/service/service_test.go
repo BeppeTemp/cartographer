@@ -1211,6 +1211,24 @@ func TestReplace_MalformedConfigFailsBeforeSignaling(t *testing.T) {
 	}
 }
 
+func TestReplace_RefusedRegistryFailsBeforeSignaling(t *testing.T) {
+	home := withTestHome(t, "linux")
+	configPath := filepath.Join(home, "server.yaml")
+	for _, block := range []string{"registry: {}\n", "registry:\n  kb: kb-a\n  remotes: [\"https://git.example.com\"]\n"} {
+		if err := os.WriteFile(configPath, []byte("http: \"127.0.0.1:39273\"\n"+block), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m, stub := newTestManager()
+		err := m.Replace(ReplaceOptions{ConfigPath: configPath, ExpectedVersion: "v1.2.3"})
+		if err == nil || !strings.Contains(err.Error(), "registry") {
+			t.Errorf("%q: Replace = %v, want the block's error", block, err)
+		}
+		if len(stub.calls) != 0 {
+			t.Errorf("%q: Replace signalled the process: %v", block, stub.calls)
+		}
+	}
+}
+
 func TestReplace_MissingHTTPAddrFailsBeforeSignaling(t *testing.T) {
 	home := withTestHome(t, "linux")
 	configPath := filepath.Join(home, "server.yaml")
@@ -2460,25 +2478,30 @@ func TestVerifyServing(t *testing.T) {
 func TestInstall_UnloadableConfigIsRefusedBeforeAnythingChanges(t *testing.T) {
 	for _, goosName := range []string{"darwin", "linux", "windows"} {
 		t.Run(goosName, func(t *testing.T) {
-			home := withTestHome(t, goosName)
-			cfgPath := filepath.Join(home, "server.yaml")
-			broken := "data: \"C:\\Users\\user\\data\"\n"
-			if err := os.WriteFile(cfgPath, []byte(broken), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			m, stub := newTestManager()
-			_, err := m.Install(InstallOptions{ConfigPath: cfgPath, DataDir: filepath.Join(home, "data"), HTTPAddr: "127.0.0.1:39273"})
-			if err == nil || !strings.Contains(err.Error(), "nothing was changed") || !strings.Contains(err.Error(), cfgPath) {
-				t.Fatalf("Install = %v, want a refusal naming the file and that nothing changed", err)
-			}
-			if len(stub.calls) != 0 {
-				t.Errorf("a refused install ran commands: %v", stub.calls)
-			}
-			if got, _ := os.ReadFile(cfgPath); string(got) != broken {
-				t.Errorf("the config was rewritten: %q", got)
-			}
-			if _, err := os.Stat(filepath.Join(home, "data")); err == nil {
-				t.Error("the data directory was created")
+			for _, broken := range []string{
+				"data: \"C:\\Users\\user\\data\"\n",
+				"registry: {}\n",
+				"registry:\n  kb: kb-a\n  remotes: [\"https://git.example.com\"]\n",
+			} {
+				home := withTestHome(t, goosName)
+				cfgPath := filepath.Join(home, "server.yaml")
+				if err := os.WriteFile(cfgPath, []byte(broken), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				m, stub := newTestManager()
+				_, err := m.Install(InstallOptions{ConfigPath: cfgPath, DataDir: filepath.Join(home, "data"), HTTPAddr: "127.0.0.1:39273"})
+				if err == nil || !strings.Contains(err.Error(), "nothing was changed") || !strings.Contains(err.Error(), cfgPath) {
+					t.Fatalf("Install = %v, want a refusal naming the file and that nothing changed", err)
+				}
+				if len(stub.calls) != 0 {
+					t.Errorf("a refused install ran commands: %v", stub.calls)
+				}
+				if got, _ := os.ReadFile(cfgPath); string(got) != broken {
+					t.Errorf("the config was rewritten: %q", got)
+				}
+				if _, err := os.Stat(filepath.Join(home, "data")); err == nil {
+					t.Error("the data directory was created")
+				}
 			}
 		})
 	}

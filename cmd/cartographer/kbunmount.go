@@ -13,6 +13,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/config"
 	"github.com/BeppeTemp/cartographer/internal/gitx"
+	"github.com/BeppeTemp/cartographer/internal/kbregistry"
 	"github.com/BeppeTemp/cartographer/internal/service"
 	"gopkg.in/yaml.v3"
 )
@@ -165,7 +166,7 @@ func planKBUnmount(name, dataDir, configPath string, deleteClone bool) (*unmount
 	var credCfg *config.Config
 	if configPath != "" {
 		if _, err := os.Stat(configPath); err == nil {
-			cfg, err := config.Load(configPath)
+			cfg, err := kbregistry.Load(configPath)
 			if err != nil {
 				return nil, fmt.Errorf("server config %s cannot be read, refusing to edit it: %w", configPath, err)
 			}
