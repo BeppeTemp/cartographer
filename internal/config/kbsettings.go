@@ -124,6 +124,8 @@ func setKBField(dst *KBSpec, part KBSpec, key string) bool {
 		dst.Branch = part.Branch
 	case "artifact_prefix":
 		dst.ArtifactPrefix = part.ArtifactPrefix
+	case "language":
+		dst.Language = part.Language
 	case "depends_on":
 		// Nothing to copy: KBSpec has no field for it. Its effective value is the
 		// one committed on the remote's default branch, read on demand by

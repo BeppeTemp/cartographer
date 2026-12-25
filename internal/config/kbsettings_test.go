@@ -161,6 +161,36 @@ func TestSettingsViewShowsOriginKB(t *testing.T) {
 	}
 }
 
+// The effective KBSpec carries the KB's language, so the settings view shows it,
+// and the file kb create writes lists the key.
+// AC-search-stopwords-5
+func TestResolveKBSettingsLanguage(t *testing.T) {
+	cfg := Default()
+	eff, info := ResolveKBSettings(KBSpec{Name: "kb-a"}, parse(t, "language: it\n"))
+	cfg.RecordKBSettings("kb-a", eff, info.FromKB)
+	found := false
+	for _, s := range cfg.Settings([]string{"kb-a"}).KBs {
+		for _, e := range s.Entries {
+			if e.Key == "kbs[].language" {
+				found = true
+				if e.Value != "it" || e.Origin != OriginKB {
+					t.Errorf("view entry = %+v, want it from the KB", e)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("language is not in the settings view")
+	}
+	out, err := KBSettingsSchema().Format(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "# language:") {
+		t.Error("the settings file kb create writes does not list language")
+	}
+}
+
 func intp(n int) *int { return &n }
 
 func TestKBSettingsSchemaIsTheKBKeys(t *testing.T) {
