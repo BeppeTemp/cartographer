@@ -150,9 +150,9 @@ func TestRoutedReach_IgnoredNamesAndSharedView(t *testing.T) {
 	// differ only in reach land on one cached view. A reach name in the cache
 	// key would add views and fail here.
 	views := func() int {
-		f.multi.routedMu.Lock()
-		defer f.multi.routedMu.Unlock()
-		return len(f.multi.routedViews)
+		f.multi.set().views.mu.Lock()
+		defer f.multi.set().views.mu.Unlock()
+		return len(f.multi.set().views.byKey)
 	}
 	if rr := f.post(t, tokAdmin, RoutedMountPath+ro, initializeBody); rr.Code != 200 {
 		t.Fatalf("%s: status %d", ro, rr.Code)

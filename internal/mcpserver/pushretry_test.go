@@ -85,7 +85,8 @@ func TestRetryPush_AfterARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	multi := &MultiKBServer{servers: map[string]*Server{"kb-a": {kbRef: k}}}
+	multi := &MultiKBServer{}
+	multi.mounted.Store(&mountSet{servers: map[string]*Server{"kb-a": {kbRef: k}}})
 	multi.refreshPushHealth(context.Background())
 	flushRetry(t, k)
 	assertPushed(t, k)

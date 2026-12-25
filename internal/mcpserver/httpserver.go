@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/BeppeTemp/cartographer/internal/audit"
 	"github.com/BeppeTemp/cartographer/internal/auth"
@@ -304,7 +306,8 @@ type KBCapability struct {
 
 // MultiKBServer wraps multiple KB instances served by a single HTTP server.
 type MultiKBServer struct {
-	servers map[string]*Server // one MCP server per KB
+	// mounted is the snapshot of the mounted KBs, read with set() (mountset.go).
+	mounted atomic.Pointer[mountSet]
 	// pages are the plugin pages the Atlas may frame (uiapi_pluginpage.go).
 	pages pluginPages
 	// background counts the goroutines serve must see end before it returns
@@ -314,7 +317,6 @@ type MultiKBServer struct {
 	// work starts, so no Add races the Wait.
 	bgMu     sync.Mutex
 	bgClosed bool
-	kbs      []KBInfo
 	skipped  *SkippedKBs // KBs the start could not mount (#1963); nil when none
 	version  string
 	// pushHealth holds each KB's push state for /health, filled in the
@@ -327,22 +329,12 @@ type MultiKBServer struct {
 	// (RepairLimiter).
 	repairLimit     repairLimiter
 	repairLimitOnce sync.Once
-	// routed is the optional single endpoint advertising the union of the
-	// mounted KBs' tools once, with the KB as a tool argument (D187). Nil —
-	// the default — means only the per-KB endpoints are served. See
-	// routedmount.go.
-	routed *Server
-	// routedNames are the KB names the routed mount serves, in deterministic
-	// order, used to decide whether `kb` may be omitted and to name them in
-	// the error when it may not.
-	routedNames []string
 	// routedVersion/routedSetup rebuild a routed server for a narrower KB set
-	// (D288); routedViews caches one per distinct set, keyed by the sorted,
-	// comma-joined names, under routedMu.
+	// (D288); the snapshot caches one per distinct set. routedMu guards
+	// routedWarned.
 	routedVersion string
 	routedSetup   func(s *Server)
 	routedMu      sync.Mutex
-	routedViews   map[string]*Server
 	routedWarned  map[string]bool // "effective set|unknown" pairs already logged (D756), at most routedWarnedMax
 	// routedWarnSuppressed counts the warnings dropped past that bound.
 	routedWarnSuppressed int
@@ -459,12 +451,12 @@ func (m *MultiKBServer) EnableAPI(cfg APIConfig) {
 //
 // Any degraded KB makes the process not ready: a probe must pick one answer,
 // and the conservative one is the only safe choice.
-func (m *MultiKBServer) readiness() (ready bool, kbs []KBInfo, degraded []string) {
-	ready = len(m.servers) > 0
-	kbs = make([]KBInfo, len(m.kbs))
-	copy(kbs, m.kbs)
+func (s *mountSet) readiness() (ready bool, kbs []KBInfo, degraded []string) {
+	ready = len(s.servers) > 0
+	kbs = make([]KBInfo, len(s.kbs))
+	copy(kbs, s.kbs)
 	for i := range kbs {
-		srv, ok := m.servers[kbs[i].Name]
+		srv, ok := s.servers[kbs[i].Name]
 		if !ok {
 			continue
 		}
@@ -483,11 +475,12 @@ func (m *MultiKBServer) readiness() (ready bool, kbs []KBInfo, degraded []string
 
 // NewMultiKBServer creates a multi-KB server.
 func NewMultiKBServer(version string) *MultiKBServer {
-	return &MultiKBServer{
-		servers:    make(map[string]*Server),
+	m := &MultiKBServer{
 		version:    version,
 		runHistory: newRunHistory(),
 	}
+	m.mounted.Store(&mountSet{servers: map[string]*Server{}, views: &routedViewCache{byKey: map[string]*Server{}}})
+	return m
 }
 
 // MountKB registers a KB with the given name and creates a dedicated MCP
@@ -499,14 +492,19 @@ func (m *MultiKBServer) MountKB(name string, setupFn func(s *Server)) {
 	srv.SetFeedback(m.feedback)
 	srv.atlasURL = m.servedAtlasURL
 	setupFn(srv)
-	m.servers[name] = srv
-	m.kbs = append(m.kbs, KBInfo{Name: name, Status: "normal"})
+	next := m.set().with(name, srv)
+	if next.routed != nil {
+		// The copied view reads the previous snapshot: build it again.
+		next.routed = m.buildRouted(next, next.routedNames, routedNormal)
+		next.views.byKey[routedViewKey(next.routedNames, routedNormal)] = next.routed
+	}
+	m.mounted.Store(next)
 }
 
 // FlushReadAccess writes the read-access log of every mounted KB. serveHTTP
 // calls it once the listener has drained (D1529).
 func (m *MultiKBServer) FlushReadAccess() {
-	for _, srv := range m.servers {
+	for _, srv := range m.set().servers {
 		srv.FlushReadAccess()
 	}
 }
@@ -560,13 +558,15 @@ func resourceBaseURL(r *http.Request) string {
 func (m *MultiKBServer) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = withLocalCaller(r)
+		ms := m.set()
+		r = r.WithContext(context.WithValue(r.Context(), mountSetKey{}, ms))
 		switch {
 		case r.URL.Path == "/health":
 			// Liveness: always 200 with status "ok", even when not ready.
 			// auth.isPublicPath exempts this path, and probes depend on the
 			// shape. Only `ready` reflects the audit gate (D176).
 			w.Header().Set("Content-Type", "application/json")
-			ready, kbs, _ := m.readiness()
+			ready, kbs, _ := ms.readiness()
 			result := map[string]interface{}{
 				"status":     "ok",
 				"version":    m.version,
@@ -588,7 +588,7 @@ func (m *MultiKBServer) Handler() http.Handler {
 			// writes a single MCP entry, and /health is the probe it already
 			// performs first. Emitted only when routing is on, so an older
 			// client and a per-KB server stay byte-identical.
-			if m.routed != nil {
+			if ms.routed != nil {
 				result["mount_mode"] = "routed"
 				result["routed_path"] = RoutedMountPath
 			}
@@ -604,7 +604,7 @@ func (m *MultiKBServer) Handler() http.Handler {
 				visible := make([]KBInfo, 0, len(kbs))
 				for _, info := range kbs {
 					if kbRosterVisible(r.Context(), info.Name) {
-						if srv, ok := m.servers[info.Name]; ok {
+						if srv, ok := ms.servers[info.Name]; ok {
 							info.Capabilities = m.capsCache.get(info.Name, srv.kbRef, m.capsCache.current())
 							if pushHealthVisible(r.Context(), info.Name) {
 								info.Push = m.pushHealth.peek(info.Name) // never git here (D2595)
@@ -648,15 +648,15 @@ func (m *MultiKBServer) Handler() http.Handler {
 
 		case r.URL.Path == "/ready":
 			w.Header().Set("Content-Type", "application/json")
-			ready, _, degraded := m.readiness()
+			ready, _, degraded := ms.readiness()
 			if !ready {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				// The count and the names follow the caller's token, as on
 				// /health (D1096): a token scoped to kb-a learns neither how
 				// many KBs are mounted nor which others are degraded. Admin
 				// and the auth-off local admin read every KB.
-				mounted := make([]string, 0, len(m.servers))
-				for name := range m.servers {
+				mounted := make([]string, 0, len(ms.servers))
+				for name := range ms.servers {
 					mounted = append(mounted, name)
 				}
 				body := map[string]interface{}{"ready": false, "kbs": len(readableKBs(r.Context(), mounted))}
@@ -678,8 +678,8 @@ func (m *MultiKBServer) Handler() http.Handler {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			// Collect KB names and sort them for deterministic output.
-			names := make([]string, 0, len(m.servers))
-			for name := range m.servers {
+			names := make([]string, 0, len(ms.servers))
+			for name := range ms.servers {
 				names = append(names, name)
 			}
 			sort.Strings(names)
@@ -688,7 +688,7 @@ func (m *MultiKBServer) Handler() http.Handler {
 			// The routed views record the traffic of every synchronized client
 			// (their middleware, not the per-KB servers', sees it): one block
 			// of rows per view, the view's set as kb.
-			routedRows, routedOverflow := m.routedRoster(r.Context())
+			routedRows, routedOverflow := m.routedRoster(r.Context(), ms)
 			overflow += routedOverflow
 			for _, name := range names {
 				// Rows of a KB the token cannot read are skipped before
@@ -696,7 +696,7 @@ func (m *MultiKBServer) Handler() http.Handler {
 				if !kbRosterVisible(r.Context(), name) {
 					continue
 				}
-				srv := m.servers[name]
+				srv := ms.servers[name]
 				stats, o := srv.ClientStats()
 				overflow += o
 				for _, st := range stats {
@@ -725,11 +725,11 @@ func (m *MultiKBServer) Handler() http.Handler {
 		// D187/D288: the routed mount. The KB travels in the tool arguments here
 		// (the allowed set in ?kbs=, which only narrows), so a ?kb= on this URL is a second channel for the same choice — refused
 		// rather than silently preferred, the same rule /mcp/<name> already
-		// applies to a conflicting ?kb=. The guard is on m.routed, not on the
+		// applies to a conflicting ?kb=. The guard is on ms.routed, not on the
 		// path alone: with no routed mount enabled the path falls through to
 		// /mcp/<name>, so a KB that happens to be named "routed" keeps its own
 		// endpoint instead of being shadowed by a mode nobody turned on.
-		case r.URL.Path == RoutedMountPath && m.routed != nil:
+		case r.URL.Path == RoutedMountPath && ms.routed != nil:
 			if r.URL.Query().Get("kb") != "" {
 				http.Error(w, "conflicting kb selection: the routed mount takes the KB as a tool argument, not as a query parameter", http.StatusBadRequest)
 				return
@@ -760,7 +760,7 @@ func (m *MultiKBServer) Handler() http.Handler {
 				return
 			}
 			q := r.URL.Query()
-			srv, unknown, renamed, ro, err := m.routedForReadOnly(r.Context(), q["kbs"], access, q[ReadonlyParam], isolated)
+			srv, unknown, renamed, ro, err := m.routedForReadOnlyIn(ms, r.Context(), q["kbs"], access, q[ReadonlyParam], isolated)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
@@ -781,7 +781,7 @@ func (m *MultiKBServer) Handler() http.Handler {
 				// reach=: only the names this request also set read-only (the
 				// same resolution as readonly=, against ro), so a name outside
 				// the set or still writable here is dropped without a trace.
-				ctx = withRoutedReach(ctx, m.readOnlyIn(ro, q[ReachParam]))
+				ctx = withRoutedReach(ctx, m.readOnlyIn(ms, ro, q[ReachParam]))
 			}
 			if provisioned {
 				ctx = withProvisioned(ctx)
@@ -800,8 +800,8 @@ func (m *MultiKBServer) Handler() http.Handler {
 			kbName := r.URL.Query().Get("kb")
 
 			// Single-KB mode: if only one KB is mounted, use it as default.
-			if kbName == "" && len(m.servers) == 1 {
-				for name, srv := range m.servers {
+			if kbName == "" && len(ms.servers) == 1 {
+				for name, srv := range ms.servers {
 					srv := srv
 					// A token with no grant on the only KB is told what a server
 					// of several KBs tells a request that names none.
@@ -818,7 +818,7 @@ func (m *MultiKBServer) Handler() http.Handler {
 				http.Error(w, "kb parameter required", http.StatusBadRequest)
 				return
 			}
-			m.serveKB(w, r, kbName)
+			m.serveKB(w, r, ms, kbName)
 			return
 
 		case strings.HasPrefix(r.URL.Path, "/mcp/"):
@@ -827,7 +827,7 @@ func (m *MultiKBServer) Handler() http.Handler {
 				http.Error(w, "conflicting kb selection: /mcp/<name> and ?kb= name different KBs, use one of them", http.StatusBadRequest)
 				return
 			}
-			m.serveKB(w, r, pathName)
+			m.serveKB(w, r, ms, pathName)
 			return
 
 		// The component route family (internal/componentproto): the
@@ -900,8 +900,8 @@ func (m *MultiKBServer) Handler() http.Handler {
 // kb" if no KB with that name is mounted. Per-tool/per-resource
 // authorization happens centrally in Server.dispatch (installPolicy), not
 // here.
-func (m *MultiKBServer) serveKB(w http.ResponseWriter, r *http.Request, kbName string) {
-	srv, ok := m.servers[kbName]
+func (m *MultiKBServer) serveKB(w http.ResponseWriter, r *http.Request, ms *mountSet, kbName string) {
+	srv, ok := ms.servers[kbName]
 	// A KB the token holds no grant on answers as one that is not mounted.
 	if p := auth.PrincipalFromContext(r.Context()); ok && p.ID != "" && !kbRosterVisible(r.Context(), kbName) {
 		ok = false

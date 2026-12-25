@@ -61,6 +61,7 @@ type componentsServerView struct {
 }
 
 func (m *MultiKBServer) uiComponents(w http.ResponseWriter, r *http.Request, name string, srv *Server) {
+	ms := m.setFor(r.Context())
 	if !WholeVisible(r.Context(), srv.kbRef, false) {
 		writeUINotFound(w)
 		return
@@ -84,7 +85,7 @@ func (m *MultiKBServer) uiComponents(w http.ResponseWriter, r *http.Request, nam
 	visible := func(kbs []string) []string {
 		out := []string{}
 		for _, k := range kbs {
-			if s, ok := m.servers[k]; ok && WholeVisible(r.Context(), s.kbRef, false) {
+			if s, ok := ms.servers[k]; ok && WholeVisible(r.Context(), s.kbRef, false) {
 				out = append(out, k)
 			}
 		}

@@ -29,7 +29,7 @@ func TestReadAccessIsFlushedAtShutdown(t *testing.T) {
 	s := New("test")
 	RegisterKBTools(s, k, Deps{})
 	multi := NewMultiKBServer("test")
-	multi.servers["kb-a"] = s
+	multi.set().servers["kb-a"] = s
 
 	s.reads.record("ops/a")
 	*now = now.Add(4 * time.Minute)

@@ -280,11 +280,11 @@ func TestRoutedView_NoGrantIsTheDeniedView(t *testing.T) {
 func TestRoutedView_AdminAndAuthOffKeepTodaysSurface(t *testing.T) {
 	t.Parallel()
 	f := newViewFixture(t, nil, "kb-a", "kb-b")
-	if f.view(t, tokAdmin, nil, false) != f.multi.routed {
+	if f.view(t, tokAdmin, nil, false) != f.multi.set().routed {
 		t.Error("an admin token must get the pre-built default view")
 	}
 	off := auth.ContextWithPrincipal(context.Background(), auth.LocalAdminPrincipal())
-	if srv, _, _, err := f.multi.routedFor(off, nil, ""); err != nil || srv != f.multi.routed {
+	if srv, _, _, err := f.multi.routedFor(off, nil, ""); err != nil || srv != f.multi.set().routed {
 		t.Errorf("auth off must get the pre-built default view (err=%v)", err)
 	}
 }
@@ -314,8 +314,8 @@ func TestRoutedView_CacheIsKeyedBySetAndMode(t *testing.T) {
 			f.post(t, tok, RoutedMountPath+"?kbs=kb-a", toolsListBody)
 		}
 	}
-	f.multi.routedMu.Lock()
-	defer f.multi.routedMu.Unlock()
+	f.multi.set().views.mu.Lock()
+	defer f.multi.set().views.mu.Unlock()
 	want := map[string]bool{}
 	for _, k := range []string{
 		routedViewKey([]string{"kb-a", "kb-b", "kb-c"}, routedNormal), // admin
@@ -328,13 +328,13 @@ func TestRoutedView_CacheIsKeyedBySetAndMode(t *testing.T) {
 	} {
 		want[k] = true
 	}
-	for k := range f.multi.routedViews {
+	for k := range f.multi.set().views.byKey {
 		if !want[k] {
 			t.Errorf("unexpected cached view %q", k)
 		}
 	}
-	if len(f.multi.routedViews) != len(want) {
-		t.Errorf("routedViews has %d entries, want %d", len(f.multi.routedViews), len(want))
+	if len(f.multi.set().views.byKey) != len(want) {
+		t.Errorf("routedViews has %d entries, want %d", len(f.multi.set().views.byKey), len(want))
 	}
 }
 

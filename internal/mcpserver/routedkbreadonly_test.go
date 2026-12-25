@@ -224,7 +224,7 @@ func TestRoutedKBReadOnly_EveryWriteToolIsRefused(t *testing.T) {
 	view := f.multi.routedView([]string{"kb-a"}, routedKBsReadOnly)
 	ctx := f.ctx(t, tokAdmin)
 	checked := 0
-	for name, tool := range f.multi.servers["kb-a"].Tools() {
+	for name, tool := range f.multi.set().servers["kb-a"].Tools() {
 		if tool.ReadOnly {
 			continue
 		}

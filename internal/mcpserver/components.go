@@ -175,7 +175,8 @@ func (m *MultiKBServer) SetComponents(specs []config.ComponentSpec) { m.componen
 // caller does not see whole (or does not exist) answers ok=false, the same as
 // an unmounted one: no existence oracle. The route that serves it answers 404.
 func (m *MultiKBServer) ComponentStatus(ctx context.Context, kb string) (rows []ComponentRow, ok bool) {
-	srv, mounted := m.servers[kb]
+	ms := m.setFor(ctx)
+	srv, mounted := ms.servers[kb]
 	if !mounted || !WholeVisible(ctx, srv.kbRef, false) {
 		return nil, false
 	}

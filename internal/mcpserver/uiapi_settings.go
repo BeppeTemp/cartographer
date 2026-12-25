@@ -32,13 +32,14 @@ type uiSettingsKB struct {
 // and per-KB git sync state. Secrets are redacted by config.Settings. A KB the
 // caller cannot see is absent.
 func (m *MultiKBServer) uiSettings(w http.ResponseWriter, r *http.Request) {
+	ms := m.setFor(r.Context())
 	ctx := r.Context()
 	cfg := m.settings
 	if cfg == nil {
 		cfg = config.Default()
 	}
 	var names []string
-	for name, srv := range m.servers {
+	for name, srv := range ms.servers {
 		if srv.kbRef != nil && uiKBVisible(ctx, srv.kbRef) {
 			names = append(names, name)
 		}
@@ -66,7 +67,7 @@ func (m *MultiKBServer) uiSettings(w http.ResponseWriter, r *http.Request) {
 	admin := auth.PrincipalFromContext(ctx).Policy.Admin
 	whole := map[string]bool{}
 	for _, n := range names {
-		whole[n] = WholeVisible(ctx, m.servers[n].kbRef, false)
+		whole[n] = WholeVisible(ctx, ms.servers[n].kbRef, false)
 	}
 	narrowSettingsView(&view, visible, whole, admin)
 
@@ -91,7 +92,7 @@ func (m *MultiKBServer) uiSettings(w http.ResponseWriter, r *http.Request) {
 		"kbs":     kbs,
 		"clients": clients,
 		// Surveyor perimeters the caller sees whole, and the template (D1259).
-		"surveyors": m.surveyorSettingsViews(r),
+		"surveyors": m.surveyorSettingsViews(ms, r),
 	}
 	payload["surveyor_template"] = map[string]any{"entries": surveyorconfig.Template()}
 	// What a client can set, for a viewer none of whose clients has reported:

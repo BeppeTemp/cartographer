@@ -60,16 +60,17 @@ const routedKBArgument = "kb"
 // all. The caller (serve.go) skips a KB named like the endpoint's own path
 // before mounting it, so no name can shadow the route here.
 func (m *MultiKBServer) EnableRoutedMount(version string, setup func(s *Server)) error {
-	if len(m.servers) == 0 {
+	cur := m.set()
+	if len(cur.servers) == 0 {
 		return errors.New("routed mount: no KB is mounted")
 	}
 	m.routedVersion = version
 	m.routedSetup = setup
-	names := m.mountedNames()
-	m.routedViews = map[string]*Server{}
-	m.routed = m.buildRouted(names, routedNormal)
-	m.routedViews[routedViewKey(names, routedNormal)] = m.routed
-	m.routedNames = names
+	names := cur.mountedNames()
+	next := &mountSet{servers: cur.servers, kbs: cur.kbs, routedNames: names, views: &routedViewCache{byKey: map[string]*Server{}}}
+	next.routed = m.buildRouted(next, names, routedNormal)
+	next.views.byKey[routedViewKey(names, routedNormal)] = next.routed
+	m.mounted.Store(next)
 	return nil
 }
 
@@ -159,7 +160,7 @@ const denyNoReadableKBHint = "the token has no read access to any KB this server
 // of those KBs' tools, once, with the schemas shaped for that set. The mode
 // shapes the read-only views (see routedMode). An empty set is the denied
 // view: no tool, and every metadata call is refused.
-func (m *MultiKBServer) buildRouted(set []string, mode routedMode) *Server {
+func (m *MultiKBServer) buildRouted(ms *mountSet, set []string, mode routedMode) *Server {
 	routed := New(m.routedVersion)
 	routed.readOnlySession = mode == routedBridgeReadOnly
 	routed.tokenReadOnly = mode == routedTokenReadOnly
@@ -168,15 +169,15 @@ func (m *MultiKBServer) buildRouted(set []string, mode routedMode) *Server {
 	routed.SetDisplayName("cartographer")
 	routed.SetFeedback(m.feedback)
 	routed.connKBs = append([]string(nil), set...)
-	routed.targetRefusal = m.targetRefusal(set)
+	routed.targetRefusal = m.targetRefusal(ms, set)
 	routed.connKB = func(name string) *kb.KB {
-		if srv := m.servers[name]; srv != nil {
+		if srv := ms.servers[name]; srv != nil {
 			return srv.kbRef
 		}
 		return nil
 	}
 	for _, n := range set {
-		if srv := m.servers[n]; srv != nil && srv.guideBundle != nil {
+		if srv := ms.servers[n]; srv != nil && srv.guideBundle != nil {
 			routed.guideBundle = srv.guideBundle
 			break
 		}
@@ -221,7 +222,7 @@ func (m *MultiKBServer) buildRouted(set []string, mode routedMode) *Server {
 		}
 		var lastErr error = deny(denyNoPrincipal)
 		for _, name := range set {
-			if err := m.servers[name].authorize(ctx, "", args); err == nil {
+			if err := ms.servers[name].authorize(ctx, "", args); err == nil {
 				return nil
 			} else {
 				lastErr = err
@@ -229,7 +230,7 @@ func (m *MultiKBServer) buildRouted(set []string, mode routedMode) *Server {
 		}
 		return lastErr
 	})
-	for _, t := range m.unionTools(set, routed) {
+	for _, t := range m.unionTools(ms, set, routed) {
 		routed.RegisterTool(t)
 	}
 	return routed
@@ -430,9 +431,10 @@ func routedRenamed(ctx context.Context) map[string]string {
 // request. An item whose target is not mounted is kept and stays unknown at
 // resolution, because only a restart changes the mounted set.
 func (m *MultiKBServer) SetKBAliases(aliases []config.KBAlias) {
+	ms := m.set()
 	m.routedAliases = map[string]string{}
 	for _, a := range aliases {
-		if _, mounted := m.servers[a.From]; mounted {
+		if _, mounted := ms.servers[a.From]; mounted {
 			log.Printf("kb_aliases: %q is a mounted KB, so the alias to %q is ignored (a mounted name wins)", a.From, a.To)
 			continue
 		}
@@ -474,10 +476,10 @@ func splitNames(raws []string) map[string]bool {
 // for a name that is not mounted, as for kbs), anything else is dropped without
 // a trace: an unreadable and a non-existent name are indistinguishable. It only
 // narrows: the result is a sorted subset of set.
-func (m *MultiKBServer) readOnlyIn(set []string, rawRO []string) []string {
+func (m *MultiKBServer) readOnlyIn(ms *mountSet, set []string, rawRO []string) []string {
 	var out []string
 	for n := range splitNames(rawRO) {
-		if _, mounted := m.servers[n]; !mounted {
+		if _, mounted := ms.servers[n]; !mounted {
 			if to, ok := m.routedAliases[n]; ok {
 				n = to
 			}
@@ -531,14 +533,19 @@ func (m *MultiKBServer) readOnlyIn(set []string, rawRO []string) []string {
 // subset leaves the view alone and the caller puts the names on the request
 // context (TRAP: only the all-KBs case may enter the cache key).
 func (m *MultiKBServer) routedForReadOnly(ctx context.Context, rawKBs []string, access string, rawRO []string, isolated bool) (*Server, []string, map[string]string, []string, error) {
+	return m.routedForReadOnlyIn(m.set(), ctx, rawKBs, access, rawRO, isolated)
+}
+
+// routedForReadOnlyIn is routedForReadOnly over one snapshot.
+func (m *MultiKBServer) routedForReadOnlyIn(ms *mountSet, ctx context.Context, rawKBs []string, access string, rawRO []string, isolated bool) (*Server, []string, map[string]string, []string, error) {
 	seen := splitNames(rawKBs)
-	readable := readableKBs(ctx, m.routedNames)
+	readable := readableKBs(ctx, ms.routedNames)
 	if len(readable) == 0 {
-		return m.routedView(nil, routedNormal), nil, nil, nil, nil
+		return m.routedViewIn(ms, nil, routedNormal), nil, nil, nil, nil
 	}
 	if len(seen) == 0 {
-		ro := m.readOnlyIn(readable, rawRO)
-		return m.routedView(readable, m.routedModeFor(ctx, readable, access, len(ro) == len(readable))), nil, nil, ro, nil
+		ro := m.readOnlyIn(ms, readable, rawRO)
+		return m.routedViewIn(ms, readable, m.routedModeFor(ctx, readable, access, len(ro) == len(readable))), nil, nil, ro, nil
 	}
 	isReadable := make(map[string]bool, len(readable))
 	for _, n := range readable {
@@ -595,8 +602,8 @@ func (m *MultiKBServer) routedForReadOnly(ctx context.Context, rawKBs []string, 
 	if len(renamed) == 0 {
 		renamed = nil
 	}
-	ro := m.readOnlyIn(set, rawRO)
-	return m.routedView(set, m.routedModeFor(ctx, set, access, len(ro) == len(set))), unknown, renamed, ro, nil
+	ro := m.readOnlyIn(ms, set, rawRO)
+	return m.routedViewIn(ms, set, m.routedModeFor(ctx, set, access, len(ro) == len(set))), unknown, renamed, ro, nil
 }
 
 // routedModeFor picks the view mode of a connection over set (see routedForReadOnly).
@@ -618,20 +625,25 @@ func (m *MultiKBServer) routedModeFor(ctx context.Context, set []string, access 
 }
 
 // routedView returns the cached view for (set, mode), building it on first use.
-// The default view (every mounted KB, normal) is the pre-built m.routed.
+// The default view (every mounted KB, normal) is the pre-built routed.
 func (m *MultiKBServer) routedView(set []string, mode routedMode) *Server {
+	return m.routedViewIn(m.set(), set, mode)
+}
+
+// routedViewIn is routedView over one snapshot.
+func (m *MultiKBServer) routedViewIn(ms *mountSet, set []string, mode routedMode) *Server {
 	key := routedViewKey(set, mode)
-	m.routedMu.Lock()
-	defer m.routedMu.Unlock()
-	if srv, ok := m.routedViews[key]; ok {
+	ms.views.mu.Lock()
+	defer ms.views.mu.Unlock()
+	if srv, ok := ms.views.byKey[key]; ok {
 		return srv
 	}
-	srv := m.buildRouted(set, mode)
-	m.routedViews[key] = srv
+	srv := m.buildRouted(ms, set, mode)
+	ms.views.byKey[key] = srv
 	return srv
 }
 
-// routedViewKey is the one function that names a view in routedViews: the
+// routedViewKey is the one function that names a view in routedViewCache: the
 // sorted set and the mode. A KB name cannot contain "|", so a suffix never
 // collides with a set key. An empty set is the denied view.
 func routedViewKey(set []string, mode routedMode) string {
@@ -671,9 +683,9 @@ func quoteJoin(names []string) string {
 }
 
 // mountedNames returns the mounted KB names in deterministic order.
-func (m *MultiKBServer) mountedNames() []string {
-	names := make([]string, 0, len(m.servers))
-	for name := range m.servers {
+func (s *mountSet) mountedNames() []string {
+	names := make([]string, 0, len(s.servers))
+	for name := range s.servers {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -689,11 +701,11 @@ func (m *MultiKBServer) mountedNames() []string {
 // silently hide a tool from a KB that registers it because a sibling KB does
 // not; the union registers it once and refuses it per KB at dispatch, with an
 // error naming the KB — which is the answer a caller can act on.
-func (m *MultiKBServer) unionTools(set []string, sink *Server) []Tool {
+func (m *MultiKBServer) unionTools(ms *mountSet, set []string, sink *Server) []Tool {
 	seen := map[string]bool{}
 	var out []Tool
 	for _, name := range set {
-		srv := m.servers[name]
+		srv := ms.servers[name]
 		srv.mu.Lock()
 		ord := append([]string(nil), srv.toolsOrd...)
 		srv.mu.Unlock()
@@ -710,7 +722,7 @@ func (m *MultiKBServer) unionTools(set []string, sink *Server) []Tool {
 			}
 			routedTool := *t
 			routedTool.InputSchema = withKBProperty(t.InputSchema, len(set) >= 2)
-			routedTool.Handler = m.routedHandler(toolName, set, sink)
+			routedTool.Handler = m.routedHandler(ms, toolName, set, sink)
 			routedTool.AcceptsKB = true
 			out = append(out, routedTool)
 		}
@@ -723,7 +735,7 @@ func (m *MultiKBServer) unionTools(set []string, sink *Server) []Tool {
 // entry point the per-KB endpoint uses, so authorization, audit, the
 // read/write classification and the git wrapper are the per-KB ones,
 // unchanged, applied to the KB actually named.
-func (m *MultiKBServer) routedHandler(toolName string, set []string, sink *Server) func(context.Context, json.RawMessage) (ToolResult, error) {
+func (m *MultiKBServer) routedHandler(ms *mountSet, toolName string, set []string, sink *Server) func(context.Context, json.RawMessage) (ToolResult, error) {
 	return func(ctx context.Context, args json.RawMessage) (ToolResult, error) {
 		// A refusal decided here never reaches a KB server, so it is audited
 		// here, as the denial the target KB would have recorded. The KB is
@@ -745,7 +757,7 @@ func (m *MultiKBServer) routedHandler(toolName string, set []string, sink *Serve
 				routedKBArgument, len(set), strings.Join(set, ", "))))
 		}
 		if !containsString(set, kbName) {
-			allowed := strings.Join(m.describeRoutedKBs(set), ", ")
+			allowed := strings.Join(ms.describeRoutedKBs(set), ", ")
 			// D1096: only a KB the principal can read is confirmed as mounted;
 			// an unreadable one is "unknown" (named in the URL) or "not
 			// available", with the same texts as a name that does not exist.
@@ -753,7 +765,7 @@ func (m *MultiKBServer) routedHandler(toolName string, set []string, sink *Serve
 			if text := m.notMountedText(ctx, kbName); text != "" {
 				return refuse("", errorResult(text+" — allowed: "+allowed))
 			}
-			if _, mounted := m.servers[kbName]; mounted && kbRosterVisible(ctx, kbName) {
+			if _, mounted := ms.servers[kbName]; mounted && kbRosterVisible(ctx, kbName) {
 				if !operator {
 					return refuse("", errorResult(fmt.Sprintf("kb %q is mounted on this server but is not part of this connection (allowed: %s). "+bindTextGeneric, kbName, allowed)))
 				}
@@ -776,7 +788,7 @@ func (m *MultiKBServer) routedHandler(toolName string, set []string, sink *Serve
 				"; a KB created after the server started is mounted only by a server restart (cartographer service restart), "+
 				"then cartographer sync and a new agent session. "+routedScopeHint, kbName, allowed)))
 		}
-		srv := m.servers[kbName]
+		srv := ms.servers[kbName]
 		if !srv.hasTool(toolName) {
 			// The union exposed it because a sibling KB has it. Attribute the
 			// refusal: the caller must learn which KB refused and why, not that
@@ -785,7 +797,7 @@ func (m *MultiKBServer) routedHandler(toolName string, set []string, sink *Serve
 		}
 		res := srv.callTool(withRoutedSet(ctx, set), toolName, rest)
 		if toolName == "kb_status" && !res.IsError {
-			res = m.withConnectionNotice(ctx, res, set, routedUnknown(ctx), routedRenamed(ctx))
+			res = m.withConnectionNotice(ms, ctx, res, set, routedUnknown(ctx), routedRenamed(ctx))
 		}
 		return res, nil
 	}
@@ -811,7 +823,7 @@ func routedTarget(ctx context.Context, set []string, kbName string) string {
 // targetRefusal asks the KB a routed call is for whether it would refuse the
 // call (#2945). Nil when it would not, and when the call reaches no KB of the
 // set or no tool of that KB: those keep the routed view's own answers.
-func (m *MultiKBServer) targetRefusal(set []string) func(context.Context, string, json.RawMessage) error {
+func (m *MultiKBServer) targetRefusal(ms *mountSet, set []string) func(context.Context, string, json.RawMessage) error {
 	return func(ctx context.Context, tool string, args json.RawMessage) error {
 		kbName, rest, err := splitKBArgument(args)
 		if err != nil {
@@ -821,10 +833,10 @@ func (m *MultiKBServer) targetRefusal(set []string) func(context.Context, string
 			rest = args // not an object: only a one-KB set still has a target
 		}
 		kbName = routedTarget(ctx, set, kbName)
-		if !containsString(set, kbName) || !m.servers[kbName].hasTool(tool) {
+		if !containsString(set, kbName) || !ms.servers[kbName].hasTool(tool) {
 			return nil
 		}
-		srv := m.servers[kbName]
+		srv := ms.servers[kbName]
 		if err := srv.authorize(withRoutedSet(ctx, set), tool, rest); err != nil {
 			return &kbRefusal{srv: srv, args: rest, err: err}
 		}
@@ -836,7 +848,8 @@ func (m *MultiKBServer) targetRefusal(set []string) func(context.Context, string
 // (callTool, the entry routedHandler uses): the policy, write veto, audit and
 // git wrapper are the target's, applied to the caller of ctx. Deps.CallKB.
 func (m *MultiKBServer) CallKB(ctx context.Context, name, tool string, args json.RawMessage) ToolResult {
-	srv, ok := m.servers[name]
+	ms := m.set()
+	srv, ok := ms.servers[name]
 	if !ok {
 		return errorResult(fmt.Sprintf("kb %q is not mounted", name))
 	}
@@ -871,7 +884,7 @@ const routedRenamedHint = "Names in renamed are the old names of KBs served unde
 // Content[0] only and a second block breaks them (doctornudge.go). On any
 // decoding trouble the result is returned unchanged: the notice must never
 // break kb_status.
-func (m *MultiKBServer) withConnectionNotice(ctx context.Context, res ToolResult, set, unknown []string, renamed map[string]string) ToolResult {
+func (m *MultiKBServer) withConnectionNotice(ms *mountSet, ctx context.Context, res ToolResult, set, unknown []string, renamed map[string]string) ToolResult {
 	if len(res.Content) == 0 {
 		return res
 	}
@@ -879,7 +892,7 @@ func (m *MultiKBServer) withConnectionNotice(ctx context.Context, res ToolResult
 	if err := json.Unmarshal([]byte(res.Content[0].Text), &obj); err != nil || obj == nil {
 		return res
 	}
-	mounted := readableKBs(ctx, m.mountedNames())
+	mounted := readableKBs(ctx, ms.mountedNames())
 	kbs := append([]string(nil), set...)
 	sort.Strings(kbs)
 	base, unknownHint, renamedHint := routedConnectionHint, routedUnknownHint, routedRenamedHint
@@ -943,7 +956,11 @@ func containsString(list []string, s string) bool {
 // an unknown kb carries the same information readiness() already assembles
 // rather than a bare list.
 func (m *MultiKBServer) describeRoutedKBs(set []string) []string {
-	_, kbs, degraded := m.readiness()
+	return m.set().describeRoutedKBs(set)
+}
+
+func (s *mountSet) describeRoutedKBs(set []string) []string {
+	_, kbs, degraded := s.readiness()
 	bad := map[string]bool{}
 	for _, d := range degraded {
 		bad[d] = true
@@ -1097,13 +1114,13 @@ func (m *MultiKBServer) warnRoutedOnceLocked(key, format string, args ...any) {
 // name, so a partly readable one would name a KB the token cannot see
 // (kbRosterVisible). Views that differ only by mode (read-only variants) of one
 // set are merged into one row per client identity.
-func (m *MultiKBServer) routedRoster(ctx context.Context) ([]ClientStat, int64) {
-	m.routedMu.Lock()
-	views := make(map[string]*Server, len(m.routedViews))
-	for key, srv := range m.routedViews {
+func (m *MultiKBServer) routedRoster(ctx context.Context, ms *mountSet) ([]ClientStat, int64) {
+	ms.views.mu.Lock()
+	views := make(map[string]*Server, len(ms.views.byKey))
+	for key, srv := range ms.views.byKey {
 		views[key] = srv
 	}
-	m.routedMu.Unlock()
+	ms.views.mu.Unlock()
 
 	type rowKey struct{ kb, name, version, protocol, era string }
 	merged := map[rowKey]*ClientStat{}
