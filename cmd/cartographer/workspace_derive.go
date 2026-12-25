@@ -618,30 +618,60 @@ func computeDerived(cfg *clientconfig.Config, targets, providers []string, pre *
 	return next
 }
 
-// derivedInstructions decides, for a derived projection, where its instructions
-// go: a derived binding never edits a file git tracks (D1019), because it would
-// do it in every declared repository with no command run there, and a KB name in
-// a tracked file of a public repository is a leak. rel is the project-scope
-// instructions file; when it is tracked, Claude Code gets its block in the
-// untracked CLAUDE.local.md, Antigravity in the untracked
-// .agents/rules/cartographer.md (with `trigger: always_on`), and every other
-// client gets none.
-func derivedInstructions(provider, workspace string) (override, skipped string) {
+// instructionsNone is localInstructions' skipped answer for a binding that
+// asked for no block; any other skipped answer names a tracked file.
+const instructionsNone = "--instructions none"
+
+// localInstructions decides where the instructions block of a workspace
+// projection goes, for sync and status alike: override redirects it to another
+// project file ("" for the standard one), skipped says why none is written.
+//
+// A derived binding redirects only a tracked standard file (D1019); a local one
+// always uses the local file Claude Code and Antigravity document (D50).
+func localInstructions(provider, workspace, mode string, derived bool) (override, skipped string) {
+	switch mode {
+	case clientconfig.InstructionsTracked:
+		return "", ""
+	case clientconfig.InstructionsNone:
+		return "", instructionsNone
+	}
 	rel := provisioning.ProjectDestination("instructions", "", configurator.Provider(provider))
 	if rel == "" {
 		return "", ""
 	}
-	tracked, err := provisioning.TrackedPaths(workspace)
-	if err != nil || !tracked[rel] {
-		return "", ""
+	var local string
+	switch configurator.Provider(provider) {
+	case configurator.ProviderClaudeCode:
+		local = provisioning.ClaudeLocalInstructions
+	case configurator.ProviderAntigravity:
+		local = provisioning.AntigravityLocalInstructions
 	}
-	if provider == string(configurator.ProviderClaudeCode) && !tracked[provisioning.ClaudeLocalInstructions] {
-		return provisioning.ClaudeLocalInstructions, ""
+	if derived {
+		tracked, err := provisioning.TrackedPaths(workspace)
+		switch {
+		case err != nil || !tracked[rel]:
+			return "", ""
+		case local != "" && !tracked[local]:
+			return local, ""
+		}
+		return "", rel
 	}
-	if provider == string(configurator.ProviderAntigravity) && !tracked[provisioning.AntigravityLocalInstructions] {
-		return provisioning.AntigravityLocalInstructions, ""
+	// The same question sync asks about the paths (#1897): it follows links, so
+	// a standard file that is a link to a tracked one is tracked too.
+	isTracked := func(file string) bool {
+		return provisioning.InstructionsDestTracked(provisioning.ApplyOptions{
+			Provider: configurator.Provider(provider), BaseDir: workspace, Scope: contract.ScopeProject, InstructionsRel: file,
+		})
 	}
-	return "", rel
+	switch {
+	case local != "" && isTracked(local):
+		return "", local
+	case local != "":
+		return local, ""
+	case isTracked(rel):
+		return "", rel
+	}
+	return "", ""
 }
 
 // withoutInstructions drops the instructions artifacts from m.

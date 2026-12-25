@@ -52,6 +52,44 @@ func TestApply_ProjectClaude_ImportsAgentsMD(t *testing.T) {
 	}
 }
 
+// TestApply_ProjectClaude_ImportTable: the import is written when AGENTS.md is
+// there and nothing else makes Claude Code read it: the block is in CLAUDE.md,
+// or in CLAUDE.local.md with no CLAUDE.md beside it.
+func TestApply_ProjectClaude_ImportTable(t *testing.T) {
+	for _, claudeMD := range []bool{true, false} {
+		for _, agentsMD := range []bool{true, false} {
+			for _, rel := range []string{"", provisioning.ClaudeLocalInstructions} {
+				baseDir := t.TempDir()
+				for name, present := range map[string]bool{"CLAUDE.md": claudeMD, "AGENTS.md": agentsMD} {
+					if present {
+						if err := os.WriteFile(filepath.Join(baseDir, name), []byte("# rules\n"), 0o644); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				m := contract.MergeArtifacts([]contract.Artifact{instructionsArtifact("kb-a", "KB content.\n")})
+				if _, err := provisioning.Apply(m, provisioning.ApplyOptions{
+					Provider: configurator.ProviderClaudeCode, BaseDir: baseDir, Scope: contract.ScopeProject, InstructionsRel: rel,
+				}); err != nil {
+					t.Fatalf("Apply: %v", err)
+				}
+				dest := rel
+				if dest == "" {
+					dest = "CLAUDE.md"
+				}
+				data, err := os.ReadFile(filepath.Join(baseDir, dest))
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := agentsMD && (rel == "" || !claudeMD)
+				if got := strings.Contains(string(data), "@AGENTS.md"); got != want {
+					t.Errorf("CLAUDE.md=%v AGENTS.md=%v rel=%q: import = %v, want %v", claudeMD, agentsMD, rel, got, want)
+				}
+			}
+		}
+	}
+}
+
 // TestApply_ProjectClaude_NoImportWithoutAgentsMD: AGENTS.md absent → no import line.
 func TestApply_ProjectClaude_NoImportWithoutAgentsMD(t *testing.T) {
 	baseDir := t.TempDir()

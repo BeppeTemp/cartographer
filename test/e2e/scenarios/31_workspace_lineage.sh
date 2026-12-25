@@ -4,7 +4,7 @@
 #
 # Setup: client-kb declares `depends_on: core-kb` and a repository it works on (paths.yaml);
 # a folder is bound explicitly to client-kb and holds that repository (derived) and a second
-# repository, bound explicitly too, that tracks an AGENTS.md-style CLAUDE.md. A second provider is bound to client-kb
+# repository, bound explicitly too with `--instructions tracked`, that tracks an AGENTS.md-style CLAUDE.md. A second provider is bound to client-kb
 # at provider scope.
 #
 # Verifies (operator channel only — no agent/model):
@@ -107,8 +107,9 @@ run_client "${DIR}/connect-claude.log" connect claude --server-url "$SERVER_URL"
 run_client "${DIR}/connect-codex.log" connect codex --server-url "$SERVER_URL" --kb client-kb || true
 run_client "${DIR}/bind.log" workspace bind claude "$FOLDER" --kb client-kb || true
 # A projection is written into the bound folder only: the repository that tracks
-# CLAUDE.md is bound itself, so the deepest binding is the one under test.
-run_client "${DIR}/bind-tracked.log" workspace bind claude "$REPO_TRACKED" --kb client-kb || true
+# CLAUDE.md is bound itself, so the deepest binding is the one under test. The default,
+# `local`, never writes that file: `tracked` is the mode where the lineage KB is held back.
+run_client "${DIR}/bind-tracked.log" workspace bind claude "$REPO_TRACKED" --kb client-kb --instructions tracked || true
 run_client "${DIR}/paths.log" paths set worked-on "$REPO_DERIVED" || true
 if run_client "${DIR}/sync1.log" sync; then
     _assert_pass "sync succeeds"
@@ -145,14 +146,14 @@ echo "--- Phase 3: a tracked instructions file is not edited for a lineage KB --
 assert_file_exists "${REPO_TRACKED}/.claude/skills/skill-core-kb/SKILL.md"
 assert_file_not_contains "${REPO_TRACKED}/CLAUDE.md" "core-kb"
 run_client "${DIR}/list.log" status
-# The repository is bound by hand to client-kb, so its block may enter the tracked
+# The repository is bound with `tracked` to client-kb, so its block may enter the tracked
 # file; the lineage KB never does, and the status says why its instructions are absent.
 assert_file_contains "${REPO_TRACKED}/CLAUDE.md" "# Team rules"
 assert_file_contains "${DIR}/list.log" "instructions of core-kb (lineage) not written"
 
 echo ""
 echo "--- Phase 4: --exclude opts out ---"
-run_client "${DIR}/bind-exclude.log" workspace bind claude "$REPO_TRACKED" --kb client-kb --exclude core-kb || true
+run_client "${DIR}/bind-exclude.log" workspace bind claude "$REPO_TRACKED" --kb client-kb --exclude core-kb --instructions tracked || true
 if run_client "${DIR}/sync2.log" sync; then
     _assert_pass "sync after the opt-out"
 else

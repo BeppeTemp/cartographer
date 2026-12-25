@@ -190,7 +190,7 @@ func TestDerivedInstructions(t *testing.T) {
 	}
 	for _, c := range cases {
 		dir := cloneOf(t, "example.com/owner/r", c.tracked...)
-		override, skipped := derivedInstructions(c.provider, dir)
+		override, skipped := localInstructions(c.provider, dir, clientconfig.InstructionsLocal, true)
 		if override != c.override || skipped != c.skip {
 			t.Errorf("%s: got (%q, %q), want (%q, %q)", c.name, override, skipped, c.override, c.skip)
 		}
@@ -363,9 +363,9 @@ func TestDerivationScope_CLIProviderDerivesAtProviderScope(t *testing.T) {
 
 func TestDerivedProjection_AntigravityLocalRulesFallback(t *testing.T) {
 	repo := cloneOf(t, "example.com/owner/worked-on", "AGENTS.md")
-	override, skipped := derivedInstructions("antigravity", repo)
+	override, skipped := localInstructions("antigravity", repo, clientconfig.InstructionsLocal, true)
 	if override != provisioning.AntigravityLocalInstructions || skipped != "" {
-		t.Fatalf("derivedInstructions = (%q, %q), want (%q, \"\")", override, skipped, provisioning.AntigravityLocalInstructions)
+		t.Fatalf("localInstructions = (%q, %q), want (%q, \"\")", override, skipped, provisioning.AntigravityLocalInstructions)
 	}
 
 	cfg := workspaceScoped("antigravity", "kb-a")

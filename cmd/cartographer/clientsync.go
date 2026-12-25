@@ -1598,6 +1598,9 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 		lockForApply, heldKBEntries := splitHeldKBs(lockForApply, heldKBsHere)
 		for _, mf := range heldKBEntries {
 			if mf.Kind == "instructions" {
+				if p.Scope == contract.ScopeProject {
+					opts.HeldBlockPaths = append(opts.HeldBlockPaths, mf.Path)
+				}
 				if kb, _ := strings.CutPrefix(mf.Source, "kb:"); !slices.Contains(opts.HeldKBs, kb) {
 					opts.HeldKBs = append(opts.HeldKBs, kb)
 				}
@@ -1617,10 +1620,18 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 			lockCopy.Managed = rest
 			opts.Lock = lockCopy
 		}
+		// A derived or local binding never edits a tracked file (D1019): the
+		// instructions block goes to an untracked file, or nowhere.
+		opts.InstructionsRel = p.InstructionsRel
+		if p.InstructionsSkipped != "" {
+			opts.HeldKBs = nil
+			opts.NoInstructionsBlock = true
+		}
+		opts.LocalMode = p.InstructionsMode == clientconfig.InstructionsLocal
+		opts.DropLocalBlock = p.InstructionsMode == clientconfig.InstructionsTracked || p.InstructionsMode == clientconfig.InstructionsNone
 		if p.Derived {
-			// A derived binding never edits a tracked file (D1019): the
-			// instructions block goes to an untracked file, or nowhere.
-			opts.InstructionsRel = p.InstructionsRel
+			// Nobody ran a command: a now-tracked block is not removed.
+			opts.KeepTrackedBlocks = true
 			opts.HookSettingsRel = p.HookSettingsRel
 		}
 		opts.WithholdLocalPaths = withholdLocalPaths(p)
@@ -1642,6 +1653,7 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 		opts.Unplaced = provisioning.UnplacedArtifacts(manifests[projectionKey(p)], configurator.Provider(p.Provider), p.Scope)
 		return applyPlan{previous, opts, projected, degraded, skipped, held, heldKBEntries}
 	}
+	warnInstructionsSkipped(portability.Streams.err(), projections, manifests)
 	warnOverrideOmitted(portability.Streams.err(), projections)
 	sharedParts := sharedInstructions(projections, skippedProjections, plan, portability.Streams.err())
 	var appliedSoFar []string
@@ -1692,6 +1704,9 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 			// not there.
 			if kb, _ := strings.CutPrefix(mf.Source, "kb:"); mf.Kind == "instructions" && slices.Contains(applied.HeldKBsWithoutSection, kb) {
 				continue
+			}
+			if mf.Kind == "instructions" && p.Scope == contract.ScopeProject && applied.HeldSectionsPath != "" {
+				mf.Path = applied.HeldSectionsPath
 			}
 			applied.NewLock.Managed = append(applied.NewLock.Managed, mf)
 		}
@@ -1751,10 +1766,10 @@ func resolveProjectionSet(ps []syncProjection, manifests map[string]contract.Man
 	inputs := make([]contract.ProjectionInput, 0, len(ps))
 	for _, p := range ps {
 		m := manifests[projectionKey(p)]
+		if p.InstructionsSkipped != "" {
+			m = withoutInstructions(m)
+		}
 		if p.Derived {
-			if p.InstructionsSkipped != "" {
-				m = withoutInstructions(m)
-			}
 			m = withoutKinds(m, p.SkipKinds)
 		}
 		inputs = append(inputs, contract.ProjectionInput{Key: projectionKey(p), Provider: configurator.Provider(p.Provider), Scope: p.Scope, Workspace: p.Workspace, Manifest: m})

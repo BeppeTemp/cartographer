@@ -68,6 +68,36 @@ func TestDoConnect_WorkspaceScopedProviderProjectsIntoTheWorkspaceOnly(t *testin
 	assertWorkspaceOnly(t, home, ws)
 }
 
+// AC-client-respects-project-26
+func TestDoConnect_WorkspaceKeepsTheInstructionsMode(t *testing.T) {
+	srv := newLineageServer(t, "kb-a")
+	for _, mode := range []string{"new", "", "local", "tracked", "none"} {
+		home, ws := t.TempDir(), t.TempDir()
+		setHome(t, home)
+		opts := connectOptions{Providers: []string{"claude"}, Dir: home, ServerURL: srv.URL + "/mcp", Name: "cartographer", KBs: []string{"kb-a"}, Workspace: ws}
+		want := clientconfig.InstructionsLocal
+		if mode != "new" {
+			want = mode
+			if _, err := doConnect(opts); err != nil {
+				t.Fatal(err)
+			}
+			cfg := mustLoad(t, home)
+			if err := cfg.BindWorkspaceWith("claude", ws, []string{"kb-a"}, clientconfig.BindOptions{Instructions: mode}); err != nil {
+				t.Fatal(err)
+			}
+			if err := clientconfig.Save(home, cfg); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := doConnect(opts); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := mustLoad(t, home).StoredWorkspace("claude", ws); !ok || got.Instructions != want {
+			t.Errorf("%q: stored %q (found %v), want %q", mode, got.Instructions, ok, want)
+		}
+	}
+}
+
 func TestDoReconnect_WorkspaceScopedProviderProjectsIntoTheWorkspaceOnly(t *testing.T) {
 	srv := newLineageServer(t, "kb-a", "kb-b")
 	home := t.TempDir()
