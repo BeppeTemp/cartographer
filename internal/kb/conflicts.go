@@ -1052,10 +1052,61 @@ func (k *KB) resolvedContent(c Conflict) (content string, exists bool, err error
 		if c.ResolutionBody == "" {
 			return "", false, fmt.Errorf("resolvedContent: empty body for edit resolution of %q", c.ConceptID)
 		}
-		return c.ResolutionBody, true, nil
+		return k.withoutMarker(c), true, nil
 	default:
 		return "", false, fmt.Errorf("resolvedContent: unknown strategy %q for %q", c.ResolutionStrategy, c.ConceptID)
 	}
+}
+
+// withoutMarker returns the edit body of c without the marker MarkDegraded
+// wrote on the page: an agent that reads the file and sends it back sends
+// "status: degraded" too. The page gets the status of the local version, else
+// the remote's, else none. Both committed versions are read because a
+// "degraded" either of them holds is the author's value, and the working copy,
+// which carries the marker, cannot tell the two apart. Any other status is the
+// agent's choice. The body is returned unchanged when the conflict is not on a
+// page, its frontmatter does not parse or a commit cannot be read.
+func (k *KB) withoutMarker(c Conflict) string {
+	if c.IsPathConflict() {
+		return c.ResolutionBody
+	}
+	raw, body, _ := okf.SplitFrontmatter(c.ResolutionBody)
+	fm, err := okf.ParseFrontmatter(raw)
+	if err != nil {
+		return c.ResolutionBody
+	}
+	if status, _ := fm.Get("status"); status != "degraded" {
+		return c.ResolutionBody
+	}
+	var status any
+	// The local version, then the remote one: the other side and this one.
+	for _, shas := range [][2]string{{c.RemoteSHA, c.LocalSHA}, {c.LocalSHA, c.RemoteSHA}} {
+		// A side that renamed nothing holds a renamed page under its old
+		// name. A version without the page, or with an unparseable
+		// frontmatter, has no status to give.
+		content, _, err := k.remoteVersion(c.Path, shas[0], shas[1])
+		if err != nil {
+			return c.ResolutionBody
+		}
+		head, _, _ := okf.SplitFrontmatter(content)
+		committed, err := okf.ParseFrontmatter(head)
+		if err != nil {
+			continue
+		}
+		v, had := committed.Get("status")
+		if v == "degraded" {
+			return c.ResolutionBody
+		}
+		if had && status == nil {
+			status = v
+		}
+	}
+	if status == nil {
+		fm.Delete("status")
+	} else {
+		fm.Set("status", status)
+	}
+	return "---\n" + fm.Serialize() + "\n---\n" + body
 }
 
 // stageResolved writes and stages the resolved version of file during the

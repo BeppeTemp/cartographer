@@ -131,3 +131,32 @@ func TestGitWrap_RemoteChangeDropsTheRecordedResolution(t *testing.T) {
 	d.resolve(t, "notes/alpha", pageText("merged", "added paragraph"))
 	d.finalized(t, alphaFile)
 }
+
+// #2957: a page in conflict carries the server's "status: degraded" on disk; sent
+// back as the edit body, it was committed as degraded.
+// AC-conflict-resolution-finishes-6
+func TestGitConflictResolve_EditDropsTheServersMarker(t *testing.T) {
+	t.Parallel()
+	page := func(line string) map[string]string {
+		return map[string]string{alphaFile: "---\ntype: Note\ntitle: P\nstatus: active\n---\n" + line + "\n"}
+	}
+	d := newOffline(t, page("base"), page("remote"), page("local"))
+	d.detect(t)
+	marked := d.read(t, alphaFile)
+	if !strings.Contains(marked, "status: degraded") {
+		t.Fatalf("working copy = %q, want the marker", marked)
+	}
+	d.resolve(t, "notes/alpha", strings.Replace(marked, "local", "local and remote", 1))
+	got, err := gitx.ShowFile(d.bare, d.branch, alphaFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"type: Note", "title: P", "status: active", "local and remote"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("pushed = %q, want %q", got, want)
+		}
+	}
+	if strings.Contains(got, "degraded") {
+		t.Fatalf("pushed = %q", got)
+	}
+}

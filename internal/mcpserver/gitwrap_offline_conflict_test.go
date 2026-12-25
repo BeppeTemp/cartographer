@@ -173,6 +173,30 @@ func TestOfflineConflicts_EveryFileIsRegisteredAtOnce(t *testing.T) {
 	}
 }
 
+// A stop on a reserved file registers the page a later commit conflicts on.
+// AC-conflict-resolution-finishes-2
+func TestOfflineConflicts_AReservedStopRegistersThePageOfALaterCommit(t *testing.T) {
+	t.Parallel()
+	const mapFile, page = "data/ops/_map.md", "data/ops/runbook.md"
+	mapText := func(title string) string {
+		return "---\ntype: Map\nkind: map\ntitle: " + title + "\n---\n# ops\n"
+	}
+	d := newOffline(t,
+		map[string]string{mapFile: mapText("ops"), page: pageText("base")},
+		map[string]string{mapFile: mapText("remote"), page: pageText("remote")},
+		map[string]string{mapFile: mapText("local")},
+		map[string]string{page: pageText("local")})
+	d.detect(t)
+	if got := d.open(t); got != page {
+		t.Fatalf("registry = %q, want %q", got, page)
+	}
+	d.apply(t, page, "ours")
+	if got := d.open(t); got != "" {
+		t.Fatalf("still open: %s", got)
+	}
+	d.pushed(t, page, "local")
+}
+
 // The registry survives a restart, and the remote may move between the two
 // resolutions.
 func TestOfflineConflicts_RestartAndAMovingRemote(t *testing.T) {
