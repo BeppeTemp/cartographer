@@ -18,6 +18,7 @@ type Index struct {
 	// docTerms records each document's distinct terms, so removing one
 	// touches only its own postings instead of scanning the vocabulary.
 	docTerms map[string][]string
+	lang     string // set on a WithLanguage view only
 }
 
 // Field weights (D246), matching the SQLite backend's bm25 weights: a title
@@ -46,8 +47,18 @@ type Hit struct {
 
 // OrFallbackFloor is the number of allowed full-match (AND) hits below which a
 // query of two or more terms also runs the OR pass (D343). Both backends
-// reference this one constant so they cannot drift.
+// reference this one constant so they cannot drift. The OR pass searches the
+// terms OrTerms keeps; the floor and the two-term rule count the whole query.
 const OrFallbackFloor = 3
+
+// WithLanguage returns a view of idx whose OR pass also drops the stopwords of
+// lang (OrTerms). The view shares the postings and is for reading only, for as
+// long as the caller holds whatever lock guards idx.
+func (idx *Index) WithLanguage(lang string) *Index {
+	view := *idx
+	view.lang = lang
+	return &view
+}
 
 // New creates an empty Index.
 func New() *Index {
@@ -149,8 +160,9 @@ func (idx *Index) SearchFiltered(query string, scope string, limit int, allow fu
 		}
 	}
 	partial := map[string]bool{}
+	orTerms := OrTerms(terms, idx.lang)
 	if full < OrFallbackFloor && len(terms) >= 2 {
-		for id := range idx.orCandidates(terms) {
+		for id := range idx.orCandidates(orTerms) {
 			if _, ok := candidates[id]; !ok {
 				if candidates == nil {
 					candidates = map[string]int{}
@@ -169,7 +181,12 @@ func (idx *Index) SearchFiltered(query string, scope string, limit int, allow fu
 		}
 		dl := max(idx.docLen[id], minScoredLen)
 		score := 0.0
-		for _, term := range terms {
+		// An OR-only hit gains nothing from the stopwords it repeats.
+		scored := terms
+		if partial[id] {
+			scored = orTerms
+		}
+		for _, term := range scored {
 			p := idx.inverted[term]
 			tf := p[id]
 			if tf == 0 {
@@ -235,7 +252,7 @@ func (idx *Index) ReadableMatches(query, scope string, limit int, allow func(id 
 	}
 	if len(seen) < OrFallbackFloor && len(terms) >= 2 {
 		partial = map[string]bool{}
-		for id := range idx.orCandidates(terms) {
+		for id := range idx.orCandidates(OrTerms(terms, idx.lang)) {
 			if !seen[id] && readable(id) {
 				seen[id] = true
 				partial[id] = true
@@ -257,9 +274,10 @@ func (idx *Index) ReadableMatches(query, scope string, limit int, allow func(id 
 // the concepts allow accepts only: the document count and each term's document
 // frequency count nothing else, so the result is a function of what the
 // caller can read. A concept the index does not hold, or that holds no term of
-// the query, scores 0. It is the score SearchFiltered gives on a KB in which
-// the rejected concepts do not exist.
-func (idx *Index) ScoreAmong(query string, ids []string, allow func(id string) bool) map[string]float64 {
+// the query, scores 0. partial marks the ids that came from the OR pass, which
+// are scored on its terms alone. It is the score SearchFiltered gives on a KB
+// in which the rejected concepts do not exist.
+func (idx *Index) ScoreAmong(query string, ids []string, partial map[string]bool, allow func(id string) bool) map[string]float64 {
 	terms := Tokenize(query)
 	out := make(map[string]float64, len(ids))
 	if len(terms) == 0 {
@@ -284,10 +302,15 @@ func (idx *Index) ScoreAmong(query string, ids []string, allow func(id string) b
 		}
 		df[term] = c
 	}
+	orTerms := OrTerms(terms, idx.lang)
 	for _, id := range ids {
 		dl := max(idx.docLen[id], minScoredLen)
 		score := 0.0
-		for _, term := range terms {
+		scored := terms
+		if partial[id] {
+			scored = orTerms
+		}
+		for _, term := range scored {
 			tf := idx.inverted[term][id]
 			if tf == 0 || df[term] == 0 {
 				continue
