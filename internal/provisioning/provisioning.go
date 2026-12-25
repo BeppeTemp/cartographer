@@ -2729,7 +2729,12 @@ func applyInstructionsGroup(m contract.Manifest, diff Diff, opts ApplyOptions, t
 	result.HeldKBsWithoutSection = heldMissing
 
 	result.blockPath = destRel
-	if opts.LocalMode {
+	// The mode the block was written under: unchanged when nothing is written,
+	// or a block a held KB keeps would later pass for a `local` one.
+	switch {
+	case opts.NoInstructionsBlock:
+		result.blockMode = opts.Lock.InstructionsMode
+	case opts.LocalMode:
 		result.blockMode = lockModeLocal
 	}
 	if opts.DropLocalBlock && opts.Scope == contract.ScopeProject && !opts.DryRun {
@@ -4123,6 +4128,13 @@ func keptTracked(opts ApplyOptions, rel string) bool {
 	return InstructionsDestTracked(opts)
 }
 
+// RecordsBlock reports whether lock says provider's block is in the project
+// file rel, and was written so that a sync may take it out of a tracked one.
+func RecordsBlock(provider configurator.Provider, lock Lock, rel string) (recorded, local bool) {
+	opts := ApplyOptions{Provider: provider, Scope: contract.ScopeProject, Lock: lock}
+	return slices.Contains(recordedBlockPaths(opts), rel), lock.InstructionsMode == lockModeLocal
+}
+
 // DropLocalBlock removes our block from provider's local instructions file
 // under base, unless git tracks it or coOwned names it. The person's text
 // stays. rel is that file ("" when nothing was to remove).
@@ -4197,6 +4209,12 @@ func removeInstructionsBlockOnce(baseDir, path string) error {
 
 	content := string(data)
 	stripped, outcome := replaceBetweenMarkers(content, "")
+	// A block that ends the file takes back the one separator line appendBlock
+	// wrote before it.
+	if start, stop, found := blocktext.BlockRange(content, instructionsBlockBegin, instructionsBlockEnd); found == blocktext.Found &&
+		stop == len(content) && strings.HasSuffix(content[:start], "\n\n") {
+		stripped = content[:start-1]
+	}
 	if outcome == blocktext.Corrupted {
 		return fmt.Errorf("%s: %w; left untouched, fix the markers by hand (`cartographer doctor` lists the file)", path, ErrCorruptedBlock)
 	}
