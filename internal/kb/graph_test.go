@@ -589,6 +589,56 @@ func TestWalkConceptsLinkingTo_ReadsOnlyCandidates(t *testing.T) {
 	}
 }
 
+// TestRetargetLinksToKB: links to a page that moved to another KB become cross
+// links, resolved as UnlinkTargets resolves them.
+// AC-transfer-keeps-links-1
+// AC-transfer-keeps-links-2
+func TestRetargetLinksToKB(t *testing.T) {
+	t.Parallel()
+	moves := map[string]string{"x/a": "wiki/b"}
+	for _, c := range []struct {
+		name, body, want string
+		n                int
+	}{
+		{"markdown with section", "[a](a.md#sec)", "[[kb:kb-b/wiki/b#sec|a]]", 1},
+		{"markdown with title", `[a](a.md "T")`, "[[kb:kb-b/wiki/b|a]]", 1},
+		{"markdown without label", "[](a.md)", "[[kb:kb-b/wiki/b]]", 1},
+		{"bare wiki-link", "[[x/a]]", "[[kb:kb-b/wiki/b]]", 1},
+		{"wiki-link with section", "[[x/a#s]]", "[[kb:kb-b/wiki/b#s]]", 1},
+		{"wiki-link with section and label", "[[x/a#s|alias]]", "[[kb:kb-b/wiki/b#s|alias]]", 1},
+		{"wiki-link with .md", "[[x/a.md]]", "[[kb:kb-b/wiki/b]]", 1},
+		{"image", "![alt](a.md)", "alt", 1},
+		{"code span and fence", "`[[x/a]]`\n```\n[a](a.md)\n```\n", "`[[x/a]]`\n```\n[a](a.md)\n```\n", 0},
+		{"label with a bracket", "[a [1]](a.md)", "a [1]", 1},
+		{"label with a pipe", "[a|b](a.md)", "a|b", 1},
+		{"fragment with a pipe", "[a](a.md#s|t)", "a", 1},
+		{"label with a newline", "[a\nb](a.md)", "a\nb", 1},
+		{"another page", "[o](other.md) [[x/other]]", "[o](other.md) [[x/other]]", 0},
+	} {
+		got, n := RetargetLinksToKB(c.body, "x/page.md", "kb-b", moves)
+		if got != c.want || n != c.n {
+			t.Errorf("%s: got %q (%d), want %q (%d)", c.name, got, n, c.want, c.n)
+		}
+		if again, n := RetargetLinksToKB(got, "x/page.md", "kb-b", moves); again != got || n != 0 {
+			t.Errorf("%s: second run changed %q (%d)", c.name, again, n)
+		}
+		for _, l := range ExtractLinks(got, "x/page.md") {
+			if l == "x/a" {
+				t.Errorf("%s: %q still links the moved page", c.name, got)
+			}
+		}
+	}
+
+	got, _ := RetargetLinksToKB("[a](a.md) [[x/a]] [[x/c]]", "x/page.md", "kb-b", map[string]string{"x/a": "wiki/b", "x/c": "wiki/d"})
+	cross := ExtractCrossLinks(got)
+	if len(cross) != 2 || cross[0].ID != "wiki/b" || cross[1].ID != "wiki/d" || cross[0].KB != "kb-b" {
+		t.Errorf("cross links of %q = %+v", got, cross)
+	}
+	if got, n := RetargetLinksToKB("[[x/a|l]] [a](a.md)", "x/page.md", "bad name", moves); got != "l a" || n != 2 {
+		t.Errorf("a KB name no cross link can hold: %q (%d)", got, n)
+	}
+}
+
 // TestUnlinkTargets: links to a leaving concept become their label (D760), the
 // code-span masking is the one ExtractLinks uses, other targets stay.
 func TestUnlinkTargets(t *testing.T) {
