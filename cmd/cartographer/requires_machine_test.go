@@ -40,6 +40,47 @@ func TestResolveProjectionSetJudgesRequiresOnTheLocalMachine(t *testing.T) {
 	}
 }
 
+// AC-requires-bin-5: an unmet bin: reads the same from status and from sync's
+// printer, through resolveProjectionSet and LocalMachine.
+func TestStatusPrintsTheSkippedBinNoteSyncPrints(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	cfg := &clientconfig.Config{ServerURL: "https://cartographer.example/mcp", Agents: []string{"claude"}}
+	if err := clientconfig.Save(home, cfg); err != nil {
+		t.Fatal(err)
+	}
+	m := contract.Manifest{Artifacts: []contract.Artifact{{Kind: "skill", Name: "needs-bin", Source: "kb:kb-a", ContentHash: "h", Files: []contract.ArtifactFile{{Path: "SKILL.md", Content: []byte("---\nname: needs-bin\ndescription: d\nrequires: [bin:carto-test-absent]\n---\nb\n")}}}}}
+	oldVersion, oldHealth, oldManifest, oldService := version, statusHealthFn, statusManifestsFn, statusServiceFn
+	version = "v1.0.0"
+	statusHealthFn = func(*clientconfig.Config) (*client.Health, error) { return &client.Health{Version: "v1.0.0"}, nil }
+	statusManifestsFn = func(_ *clientconfig.Config, ps []syncProjection) (map[string]contract.Manifest, map[string]contract.Relations, error) {
+		out := map[string]contract.Manifest{}
+		for _, p := range ps {
+			out[projectionKey(p)] = m
+		}
+		return out, nil, nil
+	}
+	statusServiceFn = func() (service.Status, error) { return service.Status{}, nil }
+	t.Cleanup(func() {
+		version, statusHealthFn, statusManifestsFn, statusServiceFn = oldVersion, oldHealth, oldManifest, oldService
+	})
+	t.Setenv("PATH", t.TempDir())
+
+	line := "[claude] skipped: skill/needs-bin requires bin:carto-test-absent (it is not on this machine's PATH)"
+	out := withStdout(t, func() { cmdStatus(nil) })
+	if !strings.Contains(out, line+"\n") {
+		t.Fatalf("status output lacks %q:\n%s", line, out)
+	}
+	ps := []syncProjection{{Provider: "claude", Scope: contract.ScopeGlobal}}
+	res := resolveProjectionSet(ps, map[string]contract.Manifest{"claude": m}, contract.ProjectOptions{Machine: provisioning.LocalMachine()})["claude"]
+	_, skipped := provisioning.ReportNotes(res.Notes)
+	var b strings.Builder
+	printResolverNotes(&b, "claude", nil, skipped, "degraded", "skipped")
+	if b.String() != line+"\n" {
+		t.Errorf("sync printer = %q, want %q", b.String(), line)
+	}
+}
+
 // AC-secrets-run-20: `status` prints the skipped note of an unmet env:
 // requirement as the line sync prints, and nothing when the variable is set.
 func TestStatusPrintsTheSkippedNoteSyncPrints(t *testing.T) {

@@ -100,7 +100,7 @@ func ClientModes(arts []Artifact, opts ProjectOptions) map[string][]ClientMode {
 }
 
 // machineUnknown reports whether a skip reason, anywhere in its chain, is an
-// `env:` or `os:` requirement this side could not judge.
+// `env:`, `os:` or `bin:` requirement this side could not judge.
 func machineUnknown(reason string) bool {
 	return strings.Contains(reason, "("+MachineUnknownCause+")")
 }

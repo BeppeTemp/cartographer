@@ -94,7 +94,7 @@ type providerStatus struct {
 	// drift (#2540). Additive; absent when empty.
 	Refused []statusRefused `json:"refused,omitempty"`
 	// Notes are what the resolver decided for this provider's projections (an
-	// artifact skipped for an unmet `env:`/`os:` requirement, an agent installed
+	// artifact skipped for an unmet `env:`/`os:`/`bin:` requirement, an agent installed
 	// as a skill), printed as sync prints them. Not in the JSON: no field of the
 	// schema carries them yet.
 	Notes   []statusProjectionNotes `json:"-"`
