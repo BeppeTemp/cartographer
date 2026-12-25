@@ -256,3 +256,5 @@
 /whoami	$.permissions[].write	boolean
 /kbs/{kb}/search	$.related[].kb	string
 /kbs/{kb}/overview	$.collections[].description	string
+/kbs/{kb}/search	$.total_at_least	integer
+/kbs/{kb}/search	$.truncated	boolean

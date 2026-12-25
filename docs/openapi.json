@@ -1005,6 +1005,12 @@
               "$ref": "#/components/schemas/SearchHit"
             },
             "type": "array"
+          },
+          "total_at_least": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
           }
         },
         "required": [

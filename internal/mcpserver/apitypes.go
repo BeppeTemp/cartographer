@@ -31,4 +31,6 @@ type apiSearchResult struct {
 	ArchivedFallback bool           `json:"archived_fallback,omitempty"`
 	OrFallback       bool           `json:"or_fallback,omitempty"`
 	Note             string         `json:"note,omitempty"`
+	Truncated        bool           `json:"truncated,omitempty"`
+	TotalAtLeast     int            `json:"total_at_least,omitempty"`
 }
