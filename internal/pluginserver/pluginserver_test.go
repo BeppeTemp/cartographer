@@ -47,6 +47,18 @@ func TestServerFamiliesLoad(t *testing.T) {
 	}
 }
 
+// AC-map-descriptions-5
+func TestPresetMapDescriptionLoads(t *testing.T) {
+	p, probs := read(t, tf("presets/runbooks/preset.yaml", goodPreset+"map_description: How to operate\n"), tf("presets/runbooks/templates/runbook.md", goodTemplate))
+	if len(probs) != 0 {
+		t.Fatal(probs)
+	}
+	pr := p.Contributions["presets"]
+	if len(pr) != 1 || !strings.Contains(string(pr[0].Preset.Create), `"map_description":"How to operate"`) || pr[0].Description != "Runbook map." {
+		t.Fatalf("presets = %+v", pr)
+	}
+}
+
 func TestServerFamiliesRefuse(t *testing.T) {
 	exec := core.TreeFile{Path: "roles/x.yaml", Content: []byte(goodRole), Executable: true}
 	one := func(path, content string) []core.TreeFile { return []core.TreeFile{tf(path, content)} }
@@ -65,6 +77,7 @@ func TestServerFamiliesRefuse(t *testing.T) {
 		"script in a family":         {one("roles/x.sh", "echo"), "expected a file roles/<name>.yaml"},
 		"template x-template":        {[]core.TreeFile{tf("presets/p/preset.yaml", goodPreset), tf("presets/p/templates/runbook.md", "---\ntype: Runbook\nx-template.nope: [a]\n---\n# H\n")}, "templates/runbook.md"},
 		"unknown contract":           {[]core.TreeFile{tf("presets/p/preset.yaml", goodPreset+"stale_after: 3\n"), tf("presets/p/templates/runbook.md", goodTemplate)}, "stale_after"},
+		"long map_description":       {[]core.TreeFile{tf("presets/p/preset.yaml", goodPreset+"map_description: "+strings.Repeat("a", 141)+"\n"), tf("presets/p/templates/runbook.md", goodTemplate)}, "presets/p/preset.yaml: map_description: at most 140"},
 		"missing slug":               {one("presets/p/preset.yaml", goodPreset), "not a template of this preset"},
 		"no preset.yaml":             {one("presets/p/templates/runbook.md", goodTemplate), "preset.yaml: missing"},
 		"dashboard unknown key":      {[]core.TreeFile{tf("presets/p/preset.yaml", dashOnlyPreset), tf("presets/p/dashboards/x.yaml", "widgets:\n  - id: a\n    type: stat\n    colour: red\n")}, "presets/p/dashboards/x.yaml"},

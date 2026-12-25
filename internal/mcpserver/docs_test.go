@@ -42,6 +42,7 @@ var toolPrefixes = []string{
 // entry that is a tool or a lint name fails TestDocsToolNamesExist.
 var docsNonTools = map[string]bool{
 	"artifact_signing_seed": true,
+	"map_description":       true, // preset.yaml key, passed to map_create as `description`
 	"concept_too_large":     true, // refusal code of the 1 MiB cap (D1276), not a tool
 	"sync_apply":            true, // removed in 0.29 (D-new-sync-apply-removed); the docs say so once
 	// kbs[] / settings.yaml keys (D746), not tools

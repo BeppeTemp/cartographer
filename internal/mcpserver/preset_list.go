@@ -78,7 +78,7 @@ func toolPresetList(entries []PresetEntry) Tool {
 	}
 	return Tool{
 		Name: "preset_list", ReadOnly: true,
-		Description: "Lists the presets the server's pinned plugins supply: a map contract (create: the map_create arguments, minus name) and its templates (write each at its path with artifact_write, then map_create). dashboards: for each, call dashboard_patch {name, if_match: \"\", ops} with the ops given (create only: an existing name is refused, pick another); a preset without create has no map to create. Server data, the same for every caller.",
+		Description: "Lists the presets the server's pinned plugins supply: a map contract (create: the map_create arguments, minus name; pass map_description as description) and its templates (write each at its path with artifact_write, then map_create). dashboards: for each, call dashboard_patch {name, if_match: \"\", ops} with the ops given (create only: an existing name is refused, pick another); a preset without create has no map to create. Server data, the same for every caller.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{}}`),
 		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
 			return jsonResult(sorted), nil
