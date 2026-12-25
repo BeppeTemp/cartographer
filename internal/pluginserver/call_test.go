@@ -2,6 +2,7 @@ package pluginserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -464,6 +465,85 @@ func TestTheSlotIsReleasedOnEveryPath(t *testing.T) {
 	held := context.WithValue(context.Background(), slotHeld{}, true)
 	if _, err := prog.RunTool(held, Request{Tool: "go", Plugin: "acme", Params: []byte(`{}`), CallTimeout: 50 * time.Millisecond}); err != nil {
 		t.Errorf("a nested call waited on the slot it holds: %v", err)
+	}
+}
+
+type pageText struct{ got []string }
+
+// Emit caps the total as the relay's sink does.
+func (s *pageText) Emit(text string) error {
+	if len(strings.Join(s.got, ""))+len(text) > starcore.MaxResultBytes {
+		return core.ErrPartialsOverCap
+	}
+	s.got = append(s.got, text)
+	return nil
+}
+
+// dependency runs the exports of one program for plugins.call, on the context it
+// is given, as the server's resolver does.
+type dependency struct{ prog *ScriptProgram }
+
+func (d dependency) Call(ctx context.Context, c starcore.PluginCall) (json.RawMessage, error) {
+	out, err := d.prog.RunExport(ctx, Request{Plugin: c.Dep, Version: "1.0.0", Tool: c.Export, Params: c.Args, Chain: c.Chain, PluginCalls: c.Calls})
+	return json.RawMessage(out), err
+}
+
+// AC-plugin-page-stream-5, AC-plugin-page-stream-7
+func TestAnExportEmitsToTheSinkOfTheOuterCall(t *testing.T) {
+	lib, err := LoadScript(scriptFiles(`
+def say(a):
+    for i in range(a["times"]):
+        emit(a["text"] * a["size"])
+    return "said"
+export("say", say, "say", params={"type": "object", "properties": {"text": {"type": "string"}, "size": {"type": "integer"}, "times": {"type": "integer"}}})
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := Request{Plugin: "acme", Depends: map[string]string{"lib": "*"}, Plugins: dependency{lib}}
+	call := func(ctx context.Context, body string) (string, error) {
+		src := "def go(a):\n    " + strings.ReplaceAll(body, "\n", "\n    ") + "\ntool(\"go\", go, \"go\")\n"
+		prog, err := LoadScript(scriptFiles(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := req
+		r.Tool, r.Version, r.Params = "go", "1.0.0", []byte(`{}`)
+		return prog.RunTool(ctx, r)
+	}
+
+	const body = `emit("a")
+r = plugins.call("lib", "say", text="b", size=1, times=1)
+emit("c")
+return r`
+	sink := &pageText{}
+	if got, err := call(core.WithPageSink(context.Background(), sink), body); err != nil || got != "said" {
+		t.Fatalf("%q, %v", got, err)
+	}
+	if got := strings.Join(sink.got, ","); got != "a,b,c" {
+		t.Errorf("sink got %q", got)
+	}
+	if got, err := call(context.Background(), body); err != nil || got != "said" {
+		t.Errorf("no sink: %q, %v", got, err)
+	}
+
+	// 600 KiB from each side: either alone fits, together they do not.
+	const own = `for i in range(10):
+    emit("x" * 61440)`
+	const exported = `plugins.call("lib", "say", text="y", size=61440, times=10)`
+	for name, body := range map[string]string{"tool alone": own, "export alone": exported} {
+		if _, err := call(core.WithPageSink(context.Background(), &pageText{}), body); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, body := range map[string]string{"export last": own + "\n" + exported, "tool last": exported + "\n" + own} {
+		_, err := call(core.WithPageSink(context.Background(), &pageText{}), body)
+		// The text only: a limit hit inside an export reaches the outer call
+		// with the kind Failed, as every limit of an export does.
+		var ce *starcore.CallError
+		if !errors.As(err, &ce) || !strings.Contains(ce.Msg, "more than 1048576 bytes sent to the page") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 

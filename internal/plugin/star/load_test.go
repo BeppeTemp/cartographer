@@ -193,6 +193,14 @@ func TestNoAmbientAuthority(t *testing.T) {
 	}
 }
 
+// AC-plugin-page-stream-8: a client has no page, so its script has no emit.
+func TestAClientScriptHasNoEmit(t *testing.T) {
+	_, err := Load(entry("def f():\n    emit(\"a\")\n"))
+	if err == nil || !strings.Contains(err.Error(), "undefined: emit") {
+		t.Errorf("error %v", err)
+	}
+}
+
 func TestLoadPhaseReadsNothing(t *testing.T) {
 	cases := []struct{ name, src, want string }{
 		{"time.now", "t = time.now()", "time.now is not available while plugin.star loads"},
