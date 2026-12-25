@@ -1426,7 +1426,7 @@ func (k *KB) FinalizeConflictsKeeping(before ...BeforeMergeCommit) (ids, kept []
 	}
 
 	// Push the converged history (best-effort). A failure here leaves the resolution
-	// committed locally; the next write re-attempts the push.
+	// committed locally; the next write or RetryPush re-attempts the push.
 	if perr := k.SyncOut(); perr != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: FinalizeConflicts push: %v\n", perr)
 	}

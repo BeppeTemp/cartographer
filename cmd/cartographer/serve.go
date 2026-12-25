@@ -783,7 +783,9 @@ func serveStdio(k *kb.KB, artifactSigner ed25519.PrivateKey, sqlIdxs map[string]
 	// stdin (or on a transport error) — that return is stdio's natural
 	// shutdown point. Flush any pending async push (D76/WP4) before exiting
 	// so a debounced push is not lost when the process ends.
+	stopPushRetry := mcpserver.StartPushRetry(k)
 	runErr := s.Run(os.Stdin, os.Stdout)
+	stopPushRetry()
 	s.FlushReadAccess() // a session shorter than the log's flush interval would otherwise record nothing (D1529)
 	if fErr := k.FlushPush(shutdownPushFlushTimeout); fErr != nil {
 		log.Printf("flush pending push at shutdown: %v", fErr)

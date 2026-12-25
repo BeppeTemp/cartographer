@@ -126,7 +126,8 @@ changes:
 > without a forge token. On GitLab a `Developer` on a protected default branch
 > mounts the KB, the agent writes, and the first push is refused:
 > `cartographer status` and `sync_status` say the branch is protected, the
-> commits stay on this machine and the push is not retried (D903). Ask for the
+> commits stay on this machine, and the push fails until the cause is lifted: the
+> server asks again once an hour (D903). Ask for the
 > `Maintainer` role or for Developers to be allowed to push to that branch, or
 > use the KB as a read-only reference.
 

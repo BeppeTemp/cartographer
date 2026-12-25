@@ -259,7 +259,7 @@ below are constants, not settings: a 30s freshness window and a 3s push debounce
    failure there is non-fatal. Every fetch is bounded (15s, plus the separately bounded `core.sshCommand` probe (5s plus a 1s pipe wait) that runs before the deadline and is skipped when `GIT_SSH_COMMAND`/`GIT_SSH` is set; on Unix the whole git process
    group is killed on expiry, on Windows git is killed and `WaitDelay` bounds the pipes).
    A push is bounded the same way (60s plus that probe, `gitx.PushTimeout`) and a timed-out push is not
-   retried: `SyncOut` fails at once and the commit waits locally for the next write. No
+   retried: `SyncOut` fails at once and the commit waits locally for the retry below. No
    git command prompts for a credential (`GIT_TERMINAL_PROMPT=0`, ssh in batch mode,
    D1004). After a failed fetch reads skip the fetch for 60s, so a remote
    that is down costs one bounded fetch rather than one per call; a write still fetches,
@@ -276,6 +276,17 @@ below are constants, not settings: a 30s freshness window and a 3s push debounce
    that freezes an idle instance — Cloud Run, which sets `K_SERVICE` — a debounced push would
    be stranded until the next request, so every push is made before the write returns, with no
    setting to turn on (D903).
+   A commit that did not leave (an outage, a stop before its push, a commit made by hand in the
+   server's clone) does not wait for a write: the refresher of the push health (below) calls
+   `KB.RetryPush` for every mounted KB, so a restart pushes at its first pass; over stdio, which
+   has no push health, `StartPushRetry` calls it for the one KB served, at the same period and
+   only while the session lasts. It waits two
+   minutes after a push that failed and an hour after one the remote refused (protected branch,
+   rule, identity, credential), which is asked again because whoever lifts it does so on the
+   forge. It schedules nothing with a push already pending or running, nothing ahead (a branch
+   with no tracking ref counts as ahead until a push succeeds), a conflict open, a rebase in
+   progress, unmerged paths or a failed commit as the last failure, which the next write settles
+   (D100025).
 4. A rejected push retries through fetch + pull/rebase + push, with bounded
    backoff; automatic force is never used. A push the remote refuses because the
    branch is protected (GitHub `GH006`, GitLab "protected branches", or a
@@ -303,8 +314,9 @@ A push that stays `failed`, or commits unpushed for more than a few minutes, are
 `sync_status` is the authoritative read-only view of replication: it reports
 whether the KB is not a git repository (`disabled`), has no remote, a push is pending, the latest
 commit/push failed, or writes are blocked (`degraded`), together with the best
-available ahead count. A failure is
-cleared only after a real push succeeds. Offline writes remain local-successful;
+available ahead count. A failure ends
+after a push succeeds, or when nothing is left to push (a push by hand) and the clone has no
+unmerged paths; a failed commit is not ended this way. Offline writes remain local-successful;
 in debounced mode their response reports `pending` because the later result is
 not yet knowable.
 

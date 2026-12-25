@@ -1608,7 +1608,7 @@ func checkPushLag(dir string, facts serverFacts, err error) []doctorFinding {
 		out = append(out, doctorFinding{
 			Check: "push-lag", Severity: doctorWarning, Path: configPath,
 			Message: fmt.Sprintf("KB %q: %s", escapeControl(kbInfo.Name), escapeControl(kbInfo.Push.Line())),
-			Fix:     "the changes are committed and safe in the server's clone; fix the remote or the credentials it pushes with, the next write or sync retries",
+			Fix:     "the changes are committed and safe in the server's clone; fix the remote or the credentials it pushes with, the server retries by itself",
 		})
 	}
 	return out

@@ -252,7 +252,7 @@ starts pushing to it after the upgrade (the start only warns): remove the remote
 Cartographer pushes to the KB's branch itself; if the remote refuses
 because the branch is protected, the push is reported as that (`sync_status` `failed`, `last_error` naming the
 way out: unprotect the branch, or set `branch` in the KB's `settings.yaml`, or `kbs[].branch` for this server), the change stays committed in the
-clone, and the push is not retried.
+clone, and the push fails until the cause is lifted: the server asks again once an hour.
 
 **Upgrading: realignment (D903).** The first start of a version that removed keys rewrites Meridian YAML into
 its commented form: the removed keys are dropped, values that switched a feature off are reset to the default,
@@ -2270,7 +2270,7 @@ backup before discarding any state.
 
 | Component | Behavior |
 |---|---|
-| Git remote unreachable | The local commit remains; asynchronous push logs the failure and a later sync retries |
+| Git remote unreachable | The local commit remains; asynchronous push logs the failure and the server retries by itself, two minutes after a failure and an hour after a refusal |
 | Invalid/expired git credentials | The git command fails and the error is surfaced; rotate the configured token/key |
 | Disk full | Atomic writes fail cleanly |
 | Corrupted SQLite index | Rebuilt from the `.md` files |

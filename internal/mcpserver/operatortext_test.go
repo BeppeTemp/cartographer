@@ -130,11 +130,11 @@ func TestGenericConnectionIsNeverToldToRunACLICommand(t *testing.T) {
 	// Identity rejection: the write warning and kb_status.push_last_error.
 	k.SetGitStatus("failed", &kb.ErrIdentityRejected{Branch: "main", Git: "remote: rejected"})
 	var warned ToolResult
-	appendSyncWarning(authLocalContext(), &warned, k)
+	appendSyncWarning(authLocalContext(), &warned, k, false)
 	generic1 := warned.Content[0].Text
 	assertNoCLICommand(t, "write sync warning", generic1)
 	var warnedOp ToolResult
-	appendSyncWarning(withProvisioned(authLocalContext()), &warnedOp, k)
+	appendSyncWarning(withProvisioned(authLocalContext()), &warnedOp, k, false)
 	if !strings.Contains(warnedOp.Content[0].Text, "cartographer kb reauthor") {
 		t.Errorf("a provisioned write warning lost the command: %s", warnedOp.Content[0].Text)
 	}
