@@ -544,6 +544,20 @@ func (b *Bridge) exchange(ctx context.Context, scope Scope, method string, param
 		return nil, errors.New(client.UnreachableMessage(reqURL, err) + ": " + err.Error())
 	}
 	defer resp.Body.Close()
+	noResponse := fmt.Errorf("%s returned HTTP %d without a JSON-RPC response", reqURL, resp.StatusCode)
+	stream := strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
+	// As in forward: a 2xx answer that is no JSON-RPC response is no verdict on
+	// the server's version, so it is judged before the access check.
+	plain := resp.StatusCode >= 200 && resp.StatusCode < 300 && !stream
+	var body []byte
+	if plain {
+		if body, err = io.ReadAll(io.LimitReader(resp.Body, maxBody+1)); err != nil {
+			return nil, errors.New(reqURL + " " + client.BrokenOffReason(resp, err))
+		}
+		if client.NoResponseReason(resp, body, maxBody) != "" {
+			return nil, noResponse
+		}
+	}
 	if !b.checkAccess(scope, resp) {
 		return nil, errServerTooOld
 	}
@@ -556,16 +570,17 @@ func (b *Bridge) exchange(ctx context.Context, scope Scope, method string, param
 		c := client.New(reqURL, b.Token).WithInsecureHTTP(b.Cfg.InsecureHTTPAllowed()).WithTokenEnv(b.Cfg.TokenEnv())
 		return nil, errors.New(reqURL + " rejected the request: " + c.UnauthorizedError().Error())
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024*1024))
-	if err != nil {
-		return nil, fmt.Errorf("could not read response from %s: %v", reqURL, err)
+	if !plain {
+		if body, err = io.ReadAll(io.LimitReader(resp.Body, maxBody)); err != nil {
+			return nil, errors.New(reqURL + " " + client.BrokenOffReason(resp, err))
+		}
 	}
-	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+	if stream {
 		body = eventFor(body, id)
 	}
 	var out message
-	if json.Unmarshal(bytes.TrimSpace(body), &out) != nil || !out.isResponse() {
-		return nil, fmt.Errorf("%s returned HTTP %d without a JSON-RPC response", reqURL, resp.StatusCode)
+	if client.Classify(body) != client.Response || json.Unmarshal(body, &out) != nil {
+		return nil, noResponse
 	}
 	if len(out.Error) > 0 {
 		var e struct {

@@ -118,14 +118,33 @@ func TestBridgeFailuresAreJSONRPCErrorsWithoutTheSecret(t *testing.T) {
 			http.Redirect(w, q, "http://127.0.0.1:1/"+planted, 302)
 		},
 		"empty": func(w http.ResponseWriter, q *http.Request) { w.WriteHeader(200) },
+		// AC-bridges-always-answer-2
+		"accepted": func(w http.ResponseWriter, q *http.Request) { w.WriteHeader(202) },
+		"html": func(w http.ResponseWriter, q *http.Request) {
+			w.Header().Set("Content-Type", "text/"+planted+"; charset=utf-8")
+			io.WriteString(w, "<html>"+planted+"</html>")
+		},
+		"truncated": func(w http.ResponseWriter, q *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			io.WriteString(w, `{"jsonrpc":"2.0","id":7,`)
+		},
+		"json without a response": func(w http.ResponseWriter, q *http.Request) {
+			io.WriteString(w, `{"message":"login required"}`)
+		},
+		"over the limit": func(w http.ResponseWriter, q *http.Request) {
+			io.WriteString(w, `{"jsonrpc":"2.0","id":7,"result":"`+strings.Repeat("a", maxLine)+`"}`)
+		},
 	}
 	for name, h := range cases {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(h)
 			defer srv.Close()
 			out, errw, err := runBridge(t, bridgeLaunch(t, srv.URL), `{"jsonrpc":"2.0","id":7,"method":"tools/list"}`+"\n")
-			if err != nil || !strings.Contains(out, `"id":7`) || !strings.Contains(out, `"code":-32000`) {
-				t.Fatalf("err %v, out %q", err, out)
+			if err != nil || strings.Count(out, `"id":7`) != 1 || !strings.Contains(out, `"code":-32000`) {
+				t.Fatalf("err %v, out %.300q", err, out)
+			}
+			if name == "over the limit" && (len(out) > 1000 || !strings.Contains(out, "more than 16 MiB")) {
+				t.Fatalf("out %.300q", out)
 			}
 			if strings.Contains(out+errw, planted) || strings.Contains(out+errw, "Bearer") {
 				t.Fatalf("a secret leaked: %q %q", out, errw)
@@ -134,6 +153,117 @@ func TestBridgeFailuresAreJSONRPCErrorsWithoutTheSecret(t *testing.T) {
 				t.Fatalf("401 does not name the header: %q", out)
 			}
 		})
+	}
+}
+
+// AC-bridges-always-answer-2
+func TestBridgeStreamWithOnlyANotificationIsAnError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n")
+	}))
+	defer srv.Close()
+	out, _, err := runBridge(t, bridgeLaunch(t, srv.URL), `{"jsonrpc":"2.0","id":7,"method":"tools/call"}`+"\n")
+	if err != nil || !strings.Contains(out, "notifications/progress") || !strings.Contains(out, "sent no response") {
+		t.Fatalf("err %v, out %q", err, out)
+	}
+}
+
+// AC-bridges-always-answer-4
+func TestBridgeCutReplyToANotificationIsOnlyLogged(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		w.Header().Set("Content-Length", "200")
+		io.WriteString(w, `{"jsonrpc":"2.0","method":"notifications/y"}`)
+	}))
+	defer srv.Close()
+	out, errw, err := runBridge(t, bridgeLaunch(t, srv.URL), `{"jsonrpc":"2.0","method":"notifications/x"}`+"\n")
+	if err != nil || out != "" || !strings.Contains(errw, "broke off") {
+		t.Fatalf("err %v, out %q, errw %q", err, out, errw)
+	}
+}
+
+// AC-bridges-always-answer-4
+func TestBridgeNotificationWithAnHTMLReplyIsOnlyLogged(t *testing.T) {
+	for name, body := range map[string]string{
+		"html":          "<html></html>",
+		"gateway error": `{"error":"login required"}`,
+		"empty":         "",
+		"scalar":        `1`,
+		"null":          `null`,
+		"empty batch":   `[]`,
+		"method only":   `{"method":"x"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+				io.WriteString(w, body)
+			}))
+			defer srv.Close()
+			out, errw, err := runBridge(t, bridgeLaunch(t, srv.URL), `{"jsonrpc":"2.0","method":"notifications/x"}`+"\n")
+			if err != nil || out != "" || !strings.Contains(errw, "HTTP 200") {
+				t.Fatalf("err %v, out %q, errw %q", err, out, errw)
+			}
+		})
+	}
+}
+
+// AC-bridges-always-answer-2
+func TestBridgeRequestGetsExactlyOneMessage(t *testing.T) {
+	const nullID = `{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"refused `
+	for name, c := range map[string]struct {
+		contentType, body, want string
+		length                  string // a Content-Length past the body cuts it
+	}{
+		"notification as body": {"application/json", `{"jsonrpc":"2.0","method":"notifications/x"}`, "not a JSON-RPC response", ""},
+		"null id":              {"application/json", nullID + planted + `"}}`, "without an id: refused", ""},
+		"null id, stream":      {"text/event-stream", "data: " + nullID + planted + `"}}` + "\n\n", "without an id: refused", ""},
+		"batch, stream":        {"text/event-stream", "data: [{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}]\n\n", "a batch to a single request", ""},
+		"junk event":           {"text/event-stream", "data: {\"error\":\"login\"}\n\n", "sent no response", ""},
+		"cut":                  {"application/json", `{"jsonrpc":"2.0","id":7,"result":{}}`, "HTTP 200 with a body that broke off (application/json)", "200"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+				w.Header().Set("Content-Type", c.contentType)
+				if c.length != "" {
+					w.Header().Set("Content-Length", c.length)
+				}
+				io.WriteString(w, c.body)
+			}))
+			defer srv.Close()
+			out, errw, err := runBridge(t, bridgeLaunch(t, srv.URL), `{"jsonrpc":"2.0","id":7,"method":"tools/list"}`+"\n")
+			if err != nil || strings.Count(out, "\n") != 1 || !strings.Contains(out, `"id":7`) || !strings.Contains(out, c.want) {
+				t.Fatalf("err %v, out %q", err, out)
+			}
+			if strings.Contains(out+errw, planted) || strings.Contains(out, "login page") {
+				t.Fatalf("out %q, errw %q", out, errw)
+			}
+		})
+	}
+}
+
+func TestBridgeStreamRelaysABatchOfCalls(t *testing.T) {
+	const batch = `[{"jsonrpc":"2.0","method":"notifications/x"},{"jsonrpc":"2.0","id":"s1","method":"ping"}]`
+	const answer = `{"jsonrpc":"2.0","id":7,"result":{}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: "+batch+"\n\ndata: "+answer+"\n\n")
+	}))
+	defer srv.Close()
+	out, _, err := runBridge(t, bridgeLaunch(t, srv.URL), `{"jsonrpc":"2.0","id":7,"method":"tools/list"}`+"\n")
+	if err != nil || out != batch+"\n"+answer+"\n" {
+		t.Fatalf("err %v, out %q", err, out)
+	}
+}
+
+// AC-bridges-always-answer-4
+func TestBridgeBatchGetsTheNullIDErrorAsItIs(t *testing.T) {
+	const body = `{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"batch refused"}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	out, _, err := runBridge(t, bridgeLaunch(t, srv.URL), `[{"jsonrpc":"2.0","id":1,"method":"ping"}]`+"\n")
+	if err != nil || out != body+"\n" {
+		t.Fatalf("err %v, out %q", err, out)
 	}
 }
 

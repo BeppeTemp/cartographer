@@ -232,14 +232,31 @@ func (b *bridge) forward(line []byte) {
 		}
 		b.fail(id, msg)
 		return
-	case resp.StatusCode == http.StatusAccepted:
+	case resp.StatusCode == http.StatusAccepted && !isRequest:
 		return
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
 		b.fail(id, fmt.Sprintf("the MCP server answered HTTP %d", resp.StatusCode))
 		return
 	}
-	got := 0
+	answered := false
+	reason := "the MCP server sent no response"
+	// emit writes a message of the answer under the rule of client.Classify.
 	emit := func(msg []byte) {
+		switch kind := client.Classify(msg); {
+		case kind == client.NotJSONRPC:
+			b.fail(nil, "the MCP server sent an event that is not JSON-RPC")
+			return
+		case isRequest && kind == client.Batch:
+			// Never the answer to one request, which gets an error instead.
+			reason = fmt.Sprintf("the MCP server answered HTTP %d with a batch to a single request", resp.StatusCode)
+			return
+		case isRequest && kind == client.Response:
+			if !client.Answers(msg) {
+				reason = fmt.Sprintf("the MCP server answered HTTP %d with %s", resp.StatusCode, client.Unmatched(msg))
+				return
+			}
+			answered = true
+		}
 		if head.Method == "initialize" {
 			var r struct {
 				Result struct {
@@ -252,19 +269,40 @@ func (b *bridge) forward(line []byte) {
 				b.smu.Unlock()
 			}
 		}
-		got++
 		b.write(msg)
 	}
 	if mt, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";"); strings.EqualFold(strings.TrimSpace(mt), "text/event-stream") {
 		readSSE(resp.Body, emit)
 	} else {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxLine))
-		if t := bytes.TrimSpace(body); len(t) > 0 {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxLine+1))
+		// The reason names the media type, which is the server's text: scrub it
+		// whole, before the reason drops the parameters.
+		resp.Header.Set("Content-Type", b.scrub(resp.Header.Get("Content-Type")))
+		var why string
+		if err != nil {
+			why = client.BrokenOffReason(resp, err)
+		} else {
+			why = client.NoResponseReason(resp, body, maxLine)
+		}
+		if why != "" {
+			reason = "the MCP server " + why
+		}
+		t := bytes.TrimSpace(body)
+		switch {
+		case isRequest:
+			// Decided before writing: a response, or one error in its place.
+			if why == "" {
+				emit(t)
+			}
+		case err == nil && len(body) <= maxLine && client.Classify(t) != client.NotJSONRPC:
 			emit(t)
+		case resp.StatusCode != http.StatusNoContent:
+			// Nothing is owed an answer here: the cause goes to the log.
+			b.fail(nil, b.scrub(reason))
 		}
 	}
-	if got == 0 && isRequest {
-		b.fail(id, "the MCP server sent no response")
+	if !answered && isRequest {
+		b.fail(id, b.scrub(reason))
 	}
 }
 

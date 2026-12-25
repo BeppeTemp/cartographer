@@ -459,3 +459,13 @@ func TestPluginKBCallOfAnUnboundSessionCarriesTheClientsKBSet(t *testing.T) {
 		t.Errorf("no known_kbs: %v, %d requests", err, len(rs.seen())-before)
 	}
 }
+
+// AC-bridges-always-answer-3
+func TestPluginExchangeLoginPageDoesNotReadAsAnOldServer(t *testing.T) {
+	b := stubBridge(t, func(w http.ResponseWriter, _ *http.Request) { send(w, htmlReply) })
+	b.Log, b.HTTP = io.Discard, &http.Client{}
+	_, err := b.exchange(context.Background(), Scope{KBs: []string{"kb-a"}, ReadOnly: true}, "tools/list", nil)
+	if err == nil || !strings.Contains(err.Error(), "without a JSON-RPC response") || b.isServerTooOld() {
+		t.Fatalf("err = %v, too old = %v", err, b.isServerTooOld())
+	}
+}
