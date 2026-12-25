@@ -6,11 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
 )
@@ -98,8 +103,115 @@ func WithRetryDelay(d time.Duration) Option { return func(t *transport) { t.retr
 // WithTimeout sets the limit of one attempt; 0 keeps the default.
 func WithTimeout(d time.Duration) Option { return func(t *transport) { t.timeout = d } }
 
-// transport is the HTTP half shared by both providers. key is a secret: the
-// owning types redact themselves, and every error text is scrubbed of it.
+// WithHeaders adds headers (name to value) to every request of the client. The
+// values are secrets: they are scrubbed from every error text and are not sent
+// once a redirect leaves the endpoint. The constructor refuses a bad name or
+// value (checkHeaders); the map is copied.
+func WithHeaders(headers map[string]string) Option {
+	headers = maps.Clone(headers)
+	return func(t *transport) { t.configured = headers }
+}
+
+// Limits of the configured headers of one model.
+const (
+	MaxModelHeaders     = 16
+	maxHeaderNameBytes  = 64
+	maxHeaderValueBytes = 1024
+)
+
+// headerNameRE is the token of RFC 9110.
+var headerNameRE = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+
+// refusedHeaders maps a canonical header name to why it cannot be configured.
+var refusedHeaders = func() map[string]string {
+	out := map[string]string{}
+	for _, group := range []struct {
+		reason string
+		names  []string
+	}{
+		// The model key has one way in, which the client redacts and words
+		// its errors for.
+		{"carries the model key: use api_key_env", []string{"Authorization", "x-api-key"}},
+		// The provider client sets these, or a value changes the shape of
+		// the answer it parses (anthropic-beta).
+		{"is set by the model client or changes what the provider answers", []string{"anthropic-version", "anthropic-beta", "Content-Type"}},
+		// The request body is plain JSON, and setting Accept-Encoding turns
+		// off Go's transparent gzip, so a compressed answer would be parsed.
+		{"would break the encoding of the request or of the answer", []string{"Content-Encoding", "Accept-Encoding"}},
+		// Framing, routing and hop-by-hop headers belong to Go's transport;
+		// a gateway that needs one needs a proxy.
+		{"is owned by the HTTP transport", []string{"Host", "Content-Length", "Transfer-Encoding", "Connection", "Keep-Alive", "TE", "Trailer", "Upgrade", "Proxy-Connection", "Expect"}},
+		// Credentials of the proxy or of a browser session, not of the model
+		// endpoint.
+		{"is a proxy or session credential", []string{"Proxy-Authorization", "Proxy-Authenticate", "Cookie"}},
+	} {
+		for _, n := range group.names {
+			out[http.CanonicalHeaderKey(n)] = group.reason
+		}
+	}
+	return out
+}()
+
+// refusedHeader says why name cannot be a configured header, "" when it can.
+func refusedHeader(name string) string {
+	switch {
+	case len(name) > maxHeaderNameBytes:
+		return fmt.Sprintf("has a name over %d bytes", maxHeaderNameBytes)
+	case !headerNameRE.MatchString(name):
+		return "is not a valid header name"
+	}
+	return refusedHeaders[http.CanonicalHeaderKey(name)]
+}
+
+// headerValueProblem says why value cannot be sent, "" when it can. The answer
+// never holds the value. Go refuses a control character only at send time,
+// which would be in the middle of a run.
+func headerValueProblem(value string) string {
+	if len(value) > maxHeaderValueBytes {
+		return fmt.Sprintf("is over %d bytes", maxHeaderValueBytes)
+	}
+	return controlCharProblem(value)
+}
+
+// controlCharProblem is the part of headerValueProblem that the model key obeys
+// too: it is sent in a header, but has no length limit.
+func controlCharProblem(value string) string {
+	for i := 0; i < len(value); i++ {
+		if c := value[i]; (c < 0x20 && c != '\t') || c == 0x7f {
+			return "holds a control character"
+		}
+	}
+	return ""
+}
+
+// checkHeaders refuses a set of configured headers; an error names the header
+// and never holds a value.
+func checkHeaders(headers map[string]string) error {
+	if len(headers) > MaxModelHeaders {
+		return fmt.Errorf("surveyor: %d model headers, over MaxModelHeaders (%d)", len(headers), MaxModelHeaders)
+	}
+	seen := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(headers)) {
+		if reason := refusedHeader(name); reason != "" {
+			return fmt.Errorf("surveyor: model header %q %s", name, reason)
+		}
+		canon := http.CanonicalHeaderKey(name)
+		if other, ok := seen[canon]; ok {
+			return fmt.Errorf("surveyor: model headers %q and %q are the same header", other, name)
+		}
+		seen[canon] = name
+		if problem := headerValueProblem(headers[name]); problem != "" {
+			return fmt.Errorf("surveyor: the value of model header %q %s", name, problem)
+		}
+	}
+	return nil
+}
+
+type headerField struct{ name, value string }
+
+// transport is the HTTP half shared by both providers. key and the values of
+// extra are secrets: the owning types redact themselves, and every error text
+// is scrubbed of them.
 type transport struct {
 	baseURL       string
 	key           string
@@ -109,6 +221,10 @@ type transport struct {
 	retryDelay    time.Duration
 	timeout       time.Duration
 	hc            *http.Client
+
+	configured map[string]string // as given by WithHeaders
+	extra      []headerField     // configured, checked and sorted by name
+	secrets    []string          // what scrub removes
 }
 
 func newTransport(baseURL, key, model string, opts []Option) (*transport, error) {
@@ -128,6 +244,13 @@ func newTransport(baseURL, key, model string, opts []Option) (*transport, error)
 		}
 		return nil, err
 	}
+	if err := checkHeaders(t.configured); err != nil {
+		return nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(t.configured)) {
+		t.extra = append(t.extra, headerField{name, t.configured[name]})
+	}
+	t.secrets = secretsOf(t.key, t.extra)
 	if t.timeout == 0 {
 		t.timeout = defaultTimeout
 	}
@@ -142,10 +265,13 @@ func newTransport(baseURL, key, model string, opts []Option) (*transport, error)
 	policy := hc.CheckRedirect
 	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		// Go drops Authorization on a cross-host redirect but keeps custom
-		// headers such as x-api-key: drop both whenever the host:port changes.
-		if len(via) > 0 && req.URL.Host != via[0].URL.Host {
+		// headers such as x-api-key: drop them and the configured ones too.
+		if leftHost(req, via) {
 			req.Header.Del("x-api-key")
 			req.Header.Del("Authorization")
+			for _, h := range t.extra {
+				req.Header.Del(h.name)
+			}
 		}
 		return policy(req, via)
 	}
@@ -153,12 +279,166 @@ func newTransport(baseURL, key, model string, opts []Option) (*transport, error)
 	return t, nil
 }
 
-// scrub removes the key from text that may reach an error.
+// leftHost reports whether the redirect chain, req included, has been to another
+// host:port than the first request's. It judges the whole chain because at every
+// hop Go copies the headers of the initial request again, whatever an earlier
+// check deleted: in A to B to A they would come back to A, at a path B chose.
+// The scheme is not compared: http to https of one host keeps the headers.
+func leftHost(req *http.Request, via []*http.Request) bool {
+	if len(via) == 0 {
+		return false
+	}
+	elsewhere := func(r *http.Request) bool { return !strings.EqualFold(r.URL.Host, via[0].URL.Host) }
+	return elsewhere(req) || slices.ContainsFunc(via, elsewhere)
+}
+
+// secretsOf lists what scrub looks for: the key and every header value. There
+// is no minimum length: a one-character value makes a poor message, while a
+// minimum would let a short secret out.
+func secretsOf(key string, extra []headerField) []string {
+	values := []string{key}
+	for _, h := range extra {
+		values = append(values, h.value)
+	}
+	var secrets []string
+	for _, v := range values {
+		// The wire form too: Go trims the blanks around a value it sends.
+		secrets = append(secrets, v, strings.Trim(v, " \t"))
+	}
+	for _, s := range slices.Clone(secrets) {
+		// What a JSON encoder makes of a value that is not valid UTF-8.
+		secrets = append(secrets, string([]rune(s)))
+	}
+	secrets = slices.DeleteFunc(secrets, func(s string) bool { return s == "" })
+	slices.Sort(secrets)
+	return slices.Compact(secrets)
+}
+
+// maxUnescapeDepth is how many layers of escaping scrub searches: each gateway
+// that wraps an upstream error body in a JSON string adds one.
+const maxUnescapeDepth = 8
+
+// scrub removes the secrets from text that may reach an error. A server may echo
+// one in a JSON string, and Go may quote it, with any of many valid escapes: the
+// text is searched as it is and after each layer of escapes is decoded, and each
+// stretch of it that holds a secret in any of them is redacted. Text escaped
+// deeper than maxUnescapeDepth cannot be searched and is not shown at all.
 func (t *transport) scrub(s string) string {
-	if t.key == "" {
+	if len(t.secrets) == 0 {
 		return s
 	}
-	return strings.ReplaceAll(s, t.key, "[redacted]")
+	hidden := make([]bool, len(s))
+	// find marks in hidden the source of every occurrence in text; source maps
+	// a range of text to the range of s it was read from.
+	find := func(text string, source func(from, to int) (int, int)) {
+		for _, secret := range t.secrets {
+			marked := 0
+			for at := 0; ; at++ {
+				i := strings.Index(text[at:], secret)
+				if i < 0 {
+					break
+				}
+				at += i
+				from, to := source(at, at+len(secret))
+				for j := max(from, marked); j < to; j++ {
+					hidden[j] = true
+				}
+				marked = to
+			}
+		}
+	}
+	find(s, func(from, to int) (int, int) { return from, to })
+	// Byte i of text, decoded depth times, was read from s[starts[i]:ends[i]].
+	text := s
+	var starts, ends []int32
+	for depth := 1; strings.ContainsRune(text, '\\'); depth++ {
+		next, from, to := unescape(text)
+		if len(next) == len(text) {
+			break // every escape makes the text shorter: none was left
+		}
+		if depth > maxUnescapeDepth {
+			return "[not shown: escaped too deeply to search for secrets]"
+		}
+		if starts != nil {
+			for i := range from {
+				from[i], to[i] = starts[from[i]], ends[to[i]-1]
+			}
+		}
+		text, starts, ends = next, from, to
+		find(text, func(a, b int) (int, int) { return int(starts[a]), int(ends[b-1]) })
+	}
+	var out strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch {
+		case !hidden[i]:
+			out.WriteByte(s[i])
+		case i == 0 || !hidden[i-1]:
+			out.WriteString("[redacted]")
+		}
+	}
+	return out.String()
+}
+
+// unescape decodes the backslash escapes of JSON and of Go's %q wherever they
+// are in s, which need not be valid JSON. Byte i of the result was read from
+// s[starts[i]:ends[i]].
+func unescape(s string) (text string, starts, ends []int32) {
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); {
+		n := len(out)
+		var size int
+		out, size = unescapeOne(out, s[i:])
+		for range len(out) - n {
+			starts = append(starts, int32(i))
+			ends = append(ends, int32(i+size))
+		}
+		i += size
+	}
+	return string(out), starts, ends
+}
+
+// unescapeOne appends to out what the start of s stands for and returns how many
+// bytes of s that took: one plain byte when s does not start with an escape.
+func unescapeOne(out []byte, s string) ([]byte, int) {
+	if len(s) < 2 || s[0] != '\\' {
+		return append(out, s[0]), 1
+	}
+	if i := strings.IndexByte(`"\/'abfnrtv`, s[1]); i >= 0 {
+		return append(out, "\"\\/'\a\b\f\n\r\t\v"[i]), 2
+	}
+	switch s[1] {
+	case 'x':
+		if v, ok := hexValue(s[2:], 2); ok {
+			return append(out, byte(v)), 4
+		}
+	case 'U':
+		if v, ok := hexValue(s[2:], 8); ok {
+			return utf8.AppendRune(out, v), 10
+		}
+	case 'u':
+		v, ok := hexValue(s[2:], 4)
+		if !ok {
+			break
+		}
+		if utf16.IsSurrogate(v) && strings.HasPrefix(s[6:], `\u`) {
+			if low, ok := hexValue(s[8:], 4); ok {
+				if r := utf16.DecodeRune(v, low); r != utf8.RuneError {
+					return utf8.AppendRune(out, r), 12
+				}
+			}
+		}
+		return utf8.AppendRune(out, v), 6
+	}
+	return append(out, s[0]), 1
+}
+
+// hexValue reads the n hexadecimal digits, of either case, that start s.
+func hexValue(s string, n int) (rune, bool) {
+	if len(s) < n {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(s[:n], 16, 32)
+	return rune(v), err == nil
 }
 
 // post sends body to baseURL+path with retries and returns the 2xx body.
@@ -250,6 +530,10 @@ func (t *transport) once(ctx context.Context, path string, headers map[string]st
 		return nil, "", false, fmt.Errorf("surveyor: build model request: %s", t.scrub(err.Error()))
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// Before the provider's own headers, so those win.
+	for _, h := range t.extra {
+		req.Header.Set(h.name, h.value)
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -274,7 +558,7 @@ func (t *transport) once(ctx context.Context, path string, headers map[string]st
 	if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
 		return data, "", false, nil
 	}
-	// Scrub the whole body before cutting it: a key echoed across the cut
+	// Scrub the whole body before cutting it: a secret echoed across the cut
 	// would otherwise leave a prefix of itself.
 	snippet := t.scrub(string(data))
 	if len(snippet) > maxErrorBody {
