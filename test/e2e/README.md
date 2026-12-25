@@ -41,7 +41,7 @@ scenarios in the issue it files for a flaky gate (#1952).
 | `13_stdio_mcp` | D116 trusted stdio MCP lifecycle across all provider configurations |
 | `14_rbac_visibility` | D118 fine-grained RBAC: per-KB collection visibility, exact-resource non-disclosure, out-of-perimeter write denial, admin/legacy retrocompatibility |
 | `15_operational_audit` | D119 compliance audit: attempt/completion event pairs, chain verification, export, tamper detection |
-| `16_deprecated_prefix_keys` | D288, D325 removed topology keys: a config still carrying `mount_mode`/`tool_prefix_mode` starts silently, tools are never prefixed, the routed mount is served, and a KB named like the routed endpoint is skipped with a warning |
+| `16_deprecated_prefix_keys` | D288, D325 removed topology keys: a config still carrying `mount_mode`/`tool_prefix_mode` starts silently, tools are never prefixed, the routed mount is served, and a KB named like the routed endpoint is skipped with an error and listed in `skipped_kbs` with the reason, not served |
 | `17_routed_multikb` | D187, D288 routed topology: `/health` advertises it, `/mcp/routed` lists each tool once, `kb` routing and refusals, one MCP entry per provider with `?kbs=` carrying the binding, `kb` required without enum, single-sync migration from per-KB entries |
 | `18_workspace_projection` | D193 workspace-scoped projection: each workspace receives only its own KB's same-named skill, bundled skills stay global, unbind prunes one workspace, generated files do not dirty the repository, an unbound workspace is fail-closed and read-only |
 | `19_hero_publish` | D790 the README hero's orphan branch: `publish-hero.sh` leaves one commit with the `Web-Tree:` trailer, `hero-needed.sh` answers by the tree hash of `web/` |

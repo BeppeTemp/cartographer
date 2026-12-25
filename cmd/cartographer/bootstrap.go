@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/config"
 	"github.com/BeppeTemp/cartographer/internal/gitx"
@@ -25,7 +26,7 @@ func sshCommand(key, knownHosts string) string {
 		return ""
 	}
 	// BatchMode: a passphrase-protected key must fail, not prompt on the tty (#1004).
-	cmd := "ssh -i " + shellQuote(key) + " -o BatchMode=yes -o ConnectTimeout=10"
+	cmd := "ssh -i " + shellQuote(key) + " -o BatchMode=yes -o ConnectTimeout=10 " + gitx.SSHKeepAlive
 	if knownHosts != "" {
 		cmd += " -o " + shellQuote(`UserKnownHostsFile="`+knownHosts+`"`) + " -o StrictHostKeyChecking=yes"
 	}
@@ -141,6 +142,9 @@ func gitEnvForKB(name, credDir string) []string {
 // server as an orphan in .cloning.
 var bootstrapContext = context.Background()
 
+// remoteAnswerLimit is how long a remote has to answer before its clone starts.
+var remoteAnswerLimit = time.Minute
+
 // ensureClonedKBOn clones remote into <dataDir>/<name> if not already present,
 // and returns the destination path. name is the resolved KB name
 // (resolveKBName) — it drives the clone destination so an explicit
@@ -186,7 +190,13 @@ func ensureClonedKBOn(remote, name, dataDir, override string, env ...string) (st
 		}
 		// No deadline here: a server bootstrapping a large KB must not have
 		// its clone killed mid-way. Clone's non-interactive environment is
-		// what keeps this from hanging on a prompt (D173).
+		// what keeps this from hanging on a prompt (D173). A silent remote is
+		// bounded by the question below and by gitx.CloneStall / the ssh
+		// keep-alives, never by a deadline on the clone: what is bounded is
+		// the silence, not the duration.
+		if err := gitx.AwaitAnswer(bootstrapContext, remote, remoteAnswerLimit, env...); err != nil {
+			return "", fmt.Errorf("clone %s: %w", shown, err)
+		}
 		if err := gitx.Clone(bootstrapContext, remote, tmp, env...); err != nil {
 			_ = os.RemoveAll(tmp)
 			return "", fmt.Errorf("clone %s: %w", shown, err)

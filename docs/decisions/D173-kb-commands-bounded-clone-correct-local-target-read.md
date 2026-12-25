@@ -1,5 +1,6 @@
 ---
 topic: deployment-release
+amended_by: D-new-silent-remote-one-kb
 ---
 
 # D173 — `kb` commands: bounded clone, correct local target, read-only list
