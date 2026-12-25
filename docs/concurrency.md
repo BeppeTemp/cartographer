@@ -554,7 +554,8 @@ which can be a few milliseconds ahead of its commit; the next read corrects it.
 A plugin tool (a pinned plugin's `server.star`) takes its plugin's slot, then one of four process-wide slots, both
 within the pin's `call_timeout` (which starts at the request), else the call fails `busy` and gives back what it took:
 two top-level calls of one plugin never run together, calls of different plugins do, at most four at once
-([D2889](decisions/D2889-plugin-slots.md)). The heap watchdog samples the whole process, so a script running
+([D2889](decisions/D2889-plugin-slots.md)). A call whose request ends (the page cancelled it, the client left) gives its
+slots back at once, and one still waiting for a slot fails `cancelled`, not `busy`. The heap watchdog samples the whole process, so a script running
 beside another counts the other's allocations against its cap. The slots serialise scripts only: the
 core tools of other callers run beside a script, and their allocations count against its heap cap too, so a script that
 allocates little can be cancelled by a busy server (the cap is approximate by design, `starcore/limits.go`). The tool takes no KB lock itself: it is not git-wrapped,
