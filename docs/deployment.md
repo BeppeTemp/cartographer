@@ -786,7 +786,8 @@ Exit codes: 0 graceful shutdown (SIGINT/SIGTERM), 1 runtime failure (including a
 unreachable after the start-up retries), 2 start error (nothing was started).
 
 The file is strict: an unknown key fails with its path and line. Secrets are never in it: `token_env` and
-`api_key_env` name environment variables.
+`api_key_env` name environment variables, and so does every value of a model's `headers`. A model key that holds a
+control character other than a tab is a start error.
 
 ```yaml
 name: docs-night                  # the perimeter; [a-z0-9-]{1,40}
@@ -799,6 +800,7 @@ models:                           # named profiles; tasks pick one
     provider: anthropic           # anthropic | openai
     model: claude-sonnet-4-5      # the provider's model id
     api_key_env: CLOUD_API_KEY
+    headers: {X-Example-Tenant: TENANT_VAR}   # extra request headers: name: variable
     tier: large                   # small | large
     context_tokens: 200000        # the model's window (default 32000)
     budget: {daily_tokens: 2000000, run_tokens: 500000}
@@ -816,6 +818,19 @@ tasks:                            # in priority order
 ```
 
 `server_url` is the server's `/mcp` URL or, on a routed server, its `/mcp/routed` URL: the Surveyor asks `/health`, and when the server is routed it talks to the advertised routed endpoint with `?kbs=<the config's kbs>` whichever of the two is written, and names the KB of each call as the `kb` tool argument (D2109). A `server_url` with `?kb=<name>` keeps the per-KB addressing and reaches that one KB. A start-up check that fails with 401 or 403 reports a rejected token; any other status is reported as it is, and a `400 kb parameter required` names the URL to use.
+
+**Extra model headers.** A gateway in front of a model may require headers of its own: `models[].headers` maps a
+header name to the **name** of the variable holding the value (a literal is refused at load, without being echoed). At
+most 16 headers per model, a name at most 64 bytes, a value at most 1024 bytes and with no control character but a tab.
+The variables are read at load, so a rotated one needs a restart, and an unset or empty one is a start error. The
+headers are sent on every call of the model, set before the provider's own, which therefore win. Refused, in any letter
+case: `Authorization` and `x-api-key` (the key goes in `api_key_env`); `anthropic-version`, `anthropic-beta` and
+`Content-Type` (set by the client, or changing what the provider answers); `Content-Encoding` and `Accept-Encoding`
+(they break the encoding of the request or of the answer); `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`,
+`Keep-Alive`, `TE`, `Trailer`, `Upgrade`, `Proxy-Connection` and `Expect` (owned by the HTTP transport);
+`Proxy-Authorization`, `Proxy-Authenticate` and `Cookie` (proxy or session credentials). A redirect to another host or
+port drops the headers, `x-api-key` and `Authorization` for that hop and every later one of the chain, a return to the
+first host included.
 
 The key table is `internal/surveyorconfig`. A task `kind` must be registered in the binary; a config can
 name only the kinds the binary registers: `ingest` (D1260), `poll` (§The `poll` task), `prompt` (§Prompt tasks), `synthesis` (D1263), `doctor` (§The `doctor` task) and `repair` (§The `repair` task).
@@ -1040,7 +1055,7 @@ steps, the largest prompt, tool calls and tool errors, and never a page's conten
 get `map_create` or `map_update`: the shape of a map is the operator's.
 
 **Start-up checks**, in order; each failure exits 2 and starts nothing: the config loads (and every
-`*_env` variable is set); `/health` answers (a server that is starting or unreachable is retried for up
+`*_env` variable and every variable named by `models[].headers` is set); `/health` answers (a server that is starting or unreachable is retried for up
 to 5 minutes, then exit 1) and, when it names `component_protocol`, one the Surveyor can use (within one of its own, `control-plane.md` §Component contract), else exit 2 naming both numbers; `server/discover` accepts the token (`/health` is public and serves a wrong
 token as an anonymous caller, so only this call proves it); `/health` names KBs for the token; every
 name in `kbs` is among them. The roster is a read view: the perimeter token needs `kb:<name>:rw` on
@@ -1162,7 +1177,7 @@ In Kubernetes a perimeter is one `surveyors` entry of the chart: its own ConfigM
 
 #### Example: Surveyor outside the cluster
 
-A machine with a GPU or a local model, reaching Meridian over HTTPS. `server_url` must be `https://` for a non-loopback host unless `allow_insecure_http` is set. `cartographer service` does not manage the Surveyor, so the unit is a **system unit** written by hand: the binary comes from `install.sh`, the command is `surveyor --config <file>`, and the variables the config names (`token_env`, `api_key_env`) come from an environment file with mode 0600, never from the YAML. There is no port to open.
+A machine with a GPU or a local model, reaching Meridian over HTTPS. `server_url` must be `https://` for a non-loopback host unless `allow_insecure_http` is set. `cartographer service` does not manage the Surveyor, so the unit is a **system unit** written by hand: the binary comes from `install.sh`, the command is `surveyor --config <file>`, and the variables the config names (`token_env`, `api_key_env`, the values of `models[].headers`) come from an environment file with mode 0600, never from the YAML. There is no port to open.
 
 ```ini
 # /etc/systemd/system/cartographer-surveyor.service

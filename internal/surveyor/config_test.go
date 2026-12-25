@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -265,8 +266,10 @@ func TestLoadConfigMissingFile(t *testing.T) {
 
 // The token and the keys are in the environment as a canary: none may show in
 // a %v or %+v or %#v of the config or of a profile, nor in any error above.
+// AC-model-headers-7
 func TestConfigPrintsNoSecret(t *testing.T) {
-	c, err := cfgLoad(t, cfgGolden)
+	cfgHeaderEnv(t)
+	c, err := cfgLoad(t, cfgHeaders("X-Example-Tenant: TENANT_VAR"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,6 +280,148 @@ func TestConfigPrintsNoSecret(t *testing.T) {
 				t.Errorf("%s of %T leaks a secret: %s", f, v, out)
 			}
 		}
+	}
+}
+
+// cfgHeaders is the golden config with headers on the cloud model; lines is the
+// flow mapping's content.
+func cfgHeaders(lines string) string {
+	return strings.Replace(cfgGolden, "    api_key_env: CLOUD_API_KEY\n", "    api_key_env: CLOUD_API_KEY\n    headers: {"+lines+"}\n", 1)
+}
+
+func cfgHeaderEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("TENANT_VAR", cfgCanary+"-h")
+	t.Setenv("COST_VAR", cfgCanary+"-c")
+}
+
+// cfgRefused loads body and wants an error holding every want and no secret.
+func cfgRefused(t *testing.T, body string, want ...string) {
+	t.Helper()
+	_, err := cfgLoad(t, body)
+	if err == nil {
+		t.Fatalf("loaded, want an error with %q", want)
+	}
+	for _, w := range want {
+		if !strings.Contains(err.Error(), w) {
+			t.Errorf("error %q lacks %q", err, w)
+		}
+	}
+	if strings.Contains(err.Error(), cfgCanary) {
+		t.Errorf("error leaks a value: %v", err)
+	}
+}
+
+// AC-model-headers-5
+func TestConfigModelHeaders_Good(t *testing.T) {
+	cfgHeaderEnv(t)
+	c, err := cfgLoad(t, cfgHeaders("X-Example-Tenant: TENANT_VAR, X-Cost: COST_VAR"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := c.Profile("cloud")
+	wantNames := map[string]string{"X-Example-Tenant": "TENANT_VAR", "X-Cost": "COST_VAR"}
+	wantVals := map[string]string{"X-Example-Tenant": cfgCanary + "-h", "X-Cost": cfgCanary + "-c"}
+	if !maps.Equal(p.Headers, wantNames) || !maps.Equal(p.HeaderValues(), wantVals) {
+		t.Errorf("headers %v, values %d", p.Headers, len(p.HeaderValues()))
+	}
+	plain, err := cfgLoad(t, cfgGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := plain.Profile("cloud"); p.Headers != nil || p.HeaderValues() != nil {
+		t.Errorf("a model without headers has %v", p.Headers)
+	}
+}
+
+// AC-model-headers-6
+func TestConfigModelHeaders_LiteralRefusedWithoutEcho(t *testing.T) {
+	for _, v := range []string{cfgCanary, `"my literal ` + cfgCanary + `"`} {
+		cfgRefused(t, cfgHeaders("X-Tenant: "+v), "models[0].headers (line ", `"X-Tenant"`, "name of an environment variable")
+	}
+	// Anything but a mapping of strings, where a decoder error would quote it.
+	for _, body := range []string{"X-Tenant: [" + cfgCanary + "]", "X-Tenant: {a: " + cfgCanary + "}", "X-Tenant: !!int " + cfgCanary} {
+		cfgRefused(t, cfgHeaders(body), "models[0].headers (line ", "must be a mapping")
+	}
+	cfgRefused(t, strings.Replace(cfgHeaders(""), "headers: {}", "headers: "+cfgCanary, 1), "models[0].headers (line ", "must be a mapping")
+}
+
+// AC-model-headers-6
+func TestConfigModelHeaders_ReservedNames(t *testing.T) {
+	cfgHeaderEnv(t)
+	for _, name := range []string{"aUTHORIZATION", "X-API-KEY", "Anthropic-Version", "ANTHROPIC-BETA", "content-type", "Content-Encoding",
+		"accept-encoding", "HOST", "content-length", "Transfer-Encoding", "connection", "Keep-Alive", "te", "Trailer", "upgrade",
+		"Proxy-Connection", "expect", "Proxy-Authorization", "proxy-authenticate", "Cookie"} {
+		cfgRefused(t, cfgHeaders(name+": TENANT_VAR"), "models[0].headers (line ", name)
+	}
+	cfgRefused(t, cfgHeaders("authorization: TENANT_VAR"), "api_key_env")
+	cfgRefused(t, cfgHeaders("x-api-key: TENANT_VAR"), "api_key_env")
+}
+
+// AC-model-headers-6
+func TestConfigModelHeaders_CaseDuplicate(t *testing.T) {
+	cfgHeaderEnv(t)
+	cfgRefused(t, cfgHeaders("x-tenant: TENANT_VAR, X-Tenant: COST_VAR"), "models[0].headers (line ", `"x-tenant"`, `"X-Tenant"`)
+}
+
+// AC-model-headers-6
+func TestConfigModelHeaders_UnsetOrEmptyVariable(t *testing.T) {
+	want := []string{"models[0].headers.X-Tenant (line ", "environment variable HEADER_MISSING_VAR is unset or empty"}
+	cfgRefused(t, cfgHeaders("X-Tenant: HEADER_MISSING_VAR"), want...)
+	t.Setenv("HEADER_MISSING_VAR", "")
+	cfgRefused(t, cfgHeaders("X-Tenant: HEADER_MISSING_VAR"), want...)
+}
+
+// AC-model-headers-6. A variable cannot hold NUL (os.Setenv refuses it), which
+// TestTransport_HeaderValueControlCharacters covers.
+func TestConfigModelHeaders_ValueWithLineBreak(t *testing.T) {
+	for _, sep := range []string{"\r", "\n", "\x01", "\x7f"} {
+		t.Setenv("TENANT_VAR", cfgCanary+sep+cfgCanary)
+		cfgRefused(t, cfgHeaders("X-Tenant: TENANT_VAR"), "models[0].headers.X-Tenant (line ", "TENANT_VAR", "control character")
+	}
+}
+
+// The key is sent in a header too.
+func TestConfigModelKey_ControlCharacter(t *testing.T) {
+	t.Setenv("BAD_KEY", cfgCanary+"\n"+cfgCanary)
+	body := strings.Replace(cfgGolden, "api_key_env: CLOUD_API_KEY", "api_key_env: BAD_KEY", 1)
+	cfgRefused(t, body, "models[0].api_key_env (line ", "BAD_KEY", "control character")
+}
+
+// AC-model-headers-6
+func TestConfigModelHeaders_Caps(t *testing.T) {
+	cfgHeaderEnv(t)
+	var many []string
+	for i := range MaxModelHeaders + 1 {
+		many = append(many, fmt.Sprintf("X-H%d: TENANT_VAR", i))
+	}
+	cfgRefused(t, cfgHeaders(strings.Join(many, ", ")), "models[0].headers (line ", "MaxModelHeaders")
+	cfgRefused(t, cfgHeaders(strings.Repeat("a", 65)+": TENANT_VAR"), "models[0].headers (line ", "over 64 bytes")
+	t.Setenv("TENANT_VAR", cfgCanary+strings.Repeat("v", 1025))
+	cfgRefused(t, cfgHeaders("X-Tenant: TENANT_VAR"), "TENANT_VAR", "over 1024 bytes")
+}
+
+// AC-model-headers-6
+func TestConfigModelHeaders_BadHeaderName(t *testing.T) {
+	cfgHeaderEnv(t)
+	for _, name := range []string{`"X Tenant"`, `"X:Tenant"`, `"X-Ténant"`, `""`} {
+		cfgRefused(t, cfgHeaders(name+": TENANT_VAR"), "models[0].headers (line ", "not a valid header name")
+	}
+}
+
+// AC-model-headers-8
+func TestConfigModelHeaders_NotRequiredWithoutModelKeys(t *testing.T) {
+	t.Setenv("SURVEYOR_TOKEN", cfgCanary+"-token")
+	path := filepath.Join(t.TempDir(), "surveyor.yaml")
+	if err := os.WriteFile(path, []byte(cfgHeaders("X-Tenant: HEADER_MISSING_VAR")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadConfigScoped(path, cfgKinds(), EnvScope{Token: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := c.Profile("cloud"); p.Headers["X-Tenant"] != "HEADER_MISSING_VAR" || p.HeaderValues() != nil {
+		t.Errorf("headers %v", p.Headers)
 	}
 }
 
@@ -407,7 +552,7 @@ func yamlPaths(t reflect.Type, prefix string, out *[]string) {
 		case ft.Kind() == reflect.Map && ft.Elem().Kind() == reflect.Struct:
 			*out = append(*out, path)
 			yamlPaths(ft.Elem(), path+".{name}.", out)
-		case ft.Kind() == reflect.Struct:
+		case ft.Kind() == reflect.Struct && ft != reflect.TypeOf(yaml.Node{}): // a Node is one key
 			yamlPaths(ft, path+".", out)
 		case ft.Kind() == reflect.Slice && ft.Elem().Kind() == reflect.Struct && ft.Elem() != reflect.TypeOf(yaml.Node{}):
 			*out = append(*out, path)
@@ -720,6 +865,25 @@ func TestLoadConfigExecRecipes(t *testing.T) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
 		} else if strings.Contains(err.Error(), "hunter2-secret") {
 			t.Errorf("%s: error echoes a value: %v", name, err)
+		}
+	}
+}
+
+// The YAML decoder quotes the name of an unknown anchor, which can be a literal
+// secret written in place of a variable name.
+func TestConfigAnchorErrorsPrintNoText(t *testing.T) {
+	for _, at := range []struct{ old, new string }{
+		{"api_key_env: CLOUD_API_KEY", "api_key_env: %s"},
+		{"api_key_env: CLOUD_API_KEY", "api_key_env: CLOUD_API_KEY\n    headers:\n      X-Example-Tenant: %s"},
+	} {
+		for _, value := range []string{"*sk-canary-literal", "&sk-canary$literal", "*"} {
+			body := strings.Replace(cfgGolden, at.old, fmt.Sprintf(at.new, value), 1)
+			line := 1 + strings.Count(body[:strings.Index(body, value)], "\n")
+			_, err := cfgLoad(t, body)
+			want := fmt.Sprintf("line %d: an unquoted value cannot start with * or &", line)
+			if err == nil || !strings.HasSuffix(err.Error(), want) || strings.Contains(err.Error(), "canary") {
+				t.Errorf("%q: want %q, got %v", value, want, err)
+			}
 		}
 	}
 }

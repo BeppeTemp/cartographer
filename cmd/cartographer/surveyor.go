@@ -398,7 +398,7 @@ func surveyorStartup(ctx context.Context, path string, kinds *surveyor.Kinds, re
 }
 
 func buildModel(p surveyor.Profile) (surveyor.Model, error) {
-	opts := []surveyor.Option{surveyor.WithAllowInsecureHTTP(p.AllowInsecureHTTP), surveyor.WithTimeout(time.Duration(p.TimeoutSeconds) * time.Second)}
+	opts := []surveyor.Option{surveyor.WithAllowInsecureHTTP(p.AllowInsecureHTTP), surveyor.WithTimeout(time.Duration(p.TimeoutSeconds) * time.Second), surveyor.WithHeaders(p.HeaderValues())}
 	switch p.Provider {
 	case surveyor.ProviderAnthropic:
 		return surveyor.NewAnthropic(p.BaseURL, p.APIKey(), p.Model, opts...)

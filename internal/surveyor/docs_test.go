@@ -23,6 +23,7 @@ func TestDocumentedSurveyorConfigLoads(t *testing.T) {
 	t.Setenv("SURVEYOR_TOKEN", "example-token")
 	t.Setenv("CLOUD_API_KEY", "example-key")
 	t.Setenv("MODEL_API_KEY", "example-key")
+	t.Setenv("TENANT_VAR", "example-tenant")
 	fixture, err := os.ReadFile(filepath.Join("testdata", "prompts", "weekly-digest.md"))
 	if err != nil {
 		t.Fatal(err)

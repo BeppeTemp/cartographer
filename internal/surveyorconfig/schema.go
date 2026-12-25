@@ -46,6 +46,8 @@ var Schema = settingschema.Schema{Keys: []settingschema.Key{
 		Description: "The provider's model id, as the API names it."},
 	{Path: "models[].api_key_env", Scope: settingschema.ScopeSurveyor, Type: "env", Default: `""`,
 		Description: "Name of the environment variable holding the API key; required for anthropic, optional for a local openai endpoint."},
+	{Path: "models[].headers", Scope: settingschema.ScopeSurveyor, Type: "map", Default: "{}", Example: "{X-Example-Tenant: TENANT_VAR}",
+		Description: "Extra headers sent to the model endpoint, as Header-Name: the name of the variable holding the value; at most 16, values at most 1024 bytes; removed when a request is redirected to another host. Authorization, x-api-key and the headers the client or the provider sets are refused: the key goes in api_key_env."},
 	{Path: "models[].tier", Scope: settingschema.ScopeSurveyor, Type: "string", Values: "small | large", Default: "small",
 		Description: "What the profile's model can do, which decides the units a Surveyor takes with it."},
 	{Path: "models[].context_tokens", Scope: settingschema.ScopeSurveyor, Type: "int", Values: "tokens, above 0", Default: "32000",

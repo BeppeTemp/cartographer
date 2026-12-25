@@ -33,6 +33,32 @@ func TestScrubKeepsWhatMatchesItsType(t *testing.T) {
 	}
 }
 
+// AC-model-headers-7: models[] is not reported, so no header name, variable or
+// value reaches the report.
+func TestBuildDoesNotReportModelHeaders(t *testing.T) {
+	t.Parallel()
+	cfg := "name: docs-night\nmodels:\n  - name: cloud\n    headers: {X-Example-Tenant: TENANT_VAR}\n"
+	rep, err := Build([]byte(cfg), "docs-night", "docs-night-ab12cd", "1.0", []string{"kb-a"},
+		func(string) string { return "S3CRET" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range rep.Entries {
+		if x.Key == "models[].headers" {
+			t.Errorf("reported: %+v", x)
+		}
+	}
+	raw, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{"S3CRET", "TENANT_VAR", "X-Example-Tenant"} {
+		if strings.Contains(string(raw), leak) {
+			t.Errorf("report holds %q: %s", leak, raw)
+		}
+	}
+}
+
 // Every probe of the review rounds, as an entry; none may leave a trace of S3CRET.
 func TestScrubLeavesNoTrace(t *testing.T) {
 	t.Parallel()
