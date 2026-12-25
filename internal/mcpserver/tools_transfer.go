@@ -583,6 +583,9 @@ func planTransfer(view *callerView, src, dst *kb.KB, p transferParams) (*transfe
 		}
 	}
 
+	if err := checkUnlinkCommittable(src, plan.moveMap); err != nil {
+		return nil, errRes(errorResult("concept_transfer: " + relPathErr(err, src.Root)))
+	}
 	if err := plan.scan(src, dst, p.TargetKB); err != nil {
 		return nil, errRes(errorResult(err.Error()))
 	}
@@ -987,6 +990,43 @@ func transferCrossName(src, dst *kb.KB) string {
 		return ""
 	}
 	return name
+}
+
+// checkUnlinkCommittable refuses, before either KB is written, a transfer whose
+// source step would have to rewrite a page git ignores.
+func checkUnlinkCommittable(src *kb.KB, moveMap map[string]string) error {
+	gone := make(map[string]bool, len(moveMap))
+	oldIDs := make([]okf.ConceptID, 0, len(moveMap))
+	for old := range moveMap {
+		gone[old] = true
+		oldIDs = append(oldIDs, okf.ConceptID(old))
+	}
+	var files []string
+	if err := src.WalkConceptsLinkingTo(oldIDs, nil, func(id okf.ConceptID, basePath, content string) error {
+		if gone[string(id)] {
+			return nil
+		}
+		fmRaw, body, _ := okf.SplitFrontmatter(content)
+		_, count := kb.UnlinkTargets(body, basePath, gone, src.AssetExists)
+		superseded := false
+		if fm, err := okf.ParseFrontmatter(fmRaw); err == nil {
+			v, _ := fm.Get("superseded_by")
+			s, _ := v.(string)
+			superseded = gone[s]
+		}
+		if count == 0 && !superseded {
+			return nil
+		}
+		loc, err := src.LocateConcept(id)
+		if err != nil {
+			return fmt.Errorf("check linker %q: %w", id, err)
+		}
+		files = append(files, loc.File)
+		return nil
+	}); err != nil {
+		return fmt.Errorf("list linkers: %w", err)
+	}
+	return src.CheckCommittable(files...)
 }
 
 // applyTransferSource removes the moved concepts from src and turns every link

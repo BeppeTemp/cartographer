@@ -205,6 +205,24 @@ func (kb *KB) WriteConceptBatch(ops []BatchWriteOp, logMessage string, afterFile
 		plans[i] = plan
 	}
 
+	// Every page at once, before anything is written: one git process.
+	var files []string
+	listed := make(map[string]bool, len(plans))
+	for _, plan := range plans {
+		if plan == nil {
+			continue
+		}
+		for _, f := range plan.newFiles() {
+			if !listed[f] {
+				listed[f] = true
+				files = append(files, f)
+			}
+		}
+	}
+	if err := kb.CheckCommittable(files...); err != nil {
+		return nil, fmt.Errorf("batch: %w", err)
+	}
+
 	root := kb.DataRoot()
 	logAbs := filepath.Join(root, "log.md")
 

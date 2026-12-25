@@ -1879,10 +1879,27 @@ func (kb *KB) storedTypeMissing(relPath string) bool {
 	return err != nil || parsed.Type() == ""
 }
 
+// newFiles lists the files committing plan creates or overwrites: the page and,
+// for the first child of a new folder, the index.md stub.
+func (plan *writeConceptPlan) newFiles() []string {
+	files := []string{plan.absPath}
+	if plan.newExpandedDir != "" {
+		stub := filepath.Join(plan.newExpandedDir, "index.md")
+		if _, err := os.Lstat(stub); os.IsNotExist(err) {
+			files = append(files, stub)
+		}
+	}
+	return files
+}
+
 // commitWriteConceptPlan performs the actual disk I/O for an already
 // validated plan: mkdir, atomic write, and expanded-index stub. Mirrors
 // WriteConcept's former commit tail exactly.
 func (kb *KB) commitWriteConceptPlan(plan *writeConceptPlan) (string, error) {
+	// Checked here, not in the Deferred form: a batch checks all its pages at once.
+	if err := kb.CheckCommittable(plan.newFiles()...); err != nil {
+		return "", err
+	}
 	return kb.commitWriteConceptPlanDeferred(plan, nil)
 }
 
@@ -2021,10 +2038,13 @@ func (kb *KB) ExpandConcept(id okf.ConceptID) error {
 	// Write the final file first, then remove the source: an error at any
 	// step leaves "<id>.md" as it was and no "<id>/" behind, so the retry
 	// does not answer already_expanded for a concept that is still flat.
+	indexAbs := filepath.Join(dirAbs, "index.md")
+	if err := kb.CheckCommittable(indexAbs); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dirAbs, 0o755); err != nil {
 		return fmt.Errorf("ExpandConcept: mkdir: %w", err)
 	}
-	indexAbs := filepath.Join(dirAbs, "index.md")
 	undo := func() {
 		_ = os.Remove(indexAbs)
 		_ = os.Remove(dirAbs)
@@ -2154,6 +2174,9 @@ func (kb *KB) FinishExpansion(id okf.ConceptID) error {
 	}
 	if entries := stubEntries(missing); entries != "" {
 		out = strings.TrimRight(out, "\n") + "\n\n" + entries
+	}
+	if err := kb.CheckCommittable(indexAbs); err != nil {
+		return err
 	}
 	err = expandWriteFile(indexAbs, []byte(out))
 	if err == nil {
@@ -2486,6 +2509,20 @@ func (kb *KB) writeMapFiles(mapAbs, title, kind string, conceptTypes []string, c
 	indexFM.Set("title", title)
 	indexMD := "---\n" + indexFM.Serialize() + "\n---\n# " + title + "\n"
 
+	present := func(name string) bool {
+		_, err := os.Stat(filepath.Join(mapAbs, name))
+		return onlyMissing && err == nil
+	}
+	files := []string{filepath.Join(mapAbs, "_map.md")}
+	for _, name := range []string{"index.md", "log.md"} {
+		if !present(name) {
+			files = append(files, filepath.Join(mapAbs, name))
+		}
+	}
+	if err := kb.CheckCommittable(files...); err != nil {
+		return err
+	}
+
 	if err := os.MkdirAll(mapAbs, 0o755); err != nil {
 		return fmt.Errorf("CreateMap: mkdir: %w", err)
 	}
@@ -2493,10 +2530,6 @@ func (kb *KB) writeMapFiles(mapAbs, title, kind string, conceptTypes []string, c
 		return fmt.Errorf("CreateMap: write _map.md: %w", err)
 	}
 
-	present := func(name string) bool {
-		_, err := os.Stat(filepath.Join(mapAbs, name))
-		return onlyMissing && err == nil
-	}
 	if !present("index.md") {
 		if err := writeFileAtomic(filepath.Join(mapAbs, "index.md"), []byte(indexMD)); err != nil {
 			return fmt.Errorf("CreateMap: write index.md: %w", err)

@@ -120,6 +120,7 @@ func toolCrossLinkRewrite(k *kb.KB) Tool {
 				hash string
 			}
 			var edits []edit
+			var files []string
 			links := 0
 			for _, id := range sorted {
 				data, err := k.ReadConcept(id)
@@ -134,8 +135,17 @@ func toolCrossLinkRewrite(k *kb.KB) Tool {
 				if err != nil {
 					return errorResult(fmt.Sprintf("cross_link_rewrite: parse frontmatter %q: %v", id, err)), nil
 				}
+				loc, err := k.LocateConcept(id)
+				if err != nil {
+					return errorResult(fmt.Sprintf("cross_link_rewrite: check %q: %v", id, relPathErr(err, k.Root))), nil
+				}
+				files = append(files, loc.File)
 				edits = append(edits, edit{id, fm, newBody, data.ContentHash})
 				links += n
+			}
+			// A page git ignores is refused before the first one is written.
+			if err := k.CheckCommittable(files...); err != nil {
+				return errorResult("cross_link_rewrite: " + err.Error()), nil
 			}
 			written := make([]string, 0, len(edits))
 			for _, e := range edits {

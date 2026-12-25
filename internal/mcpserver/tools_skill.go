@@ -617,6 +617,9 @@ func toolSecretSet(k *kb.KB) Tool {
 		}
 		// The audit records the path only now that it is validated.
 		audit := map[string]string{"path": p.Path}
+		if err := k.CheckCommittable(filepath.Join(k.Root, filepath.FromSlash(p.Path))); err != nil {
+			return withResultAudit(errorResult("secret_set: "+err.Error()), audit), nil
+		}
 		_, statErr := os.Lstat(filepath.Join(k.Root, p.Path))
 		creating := os.IsNotExist(statErr)
 		keyFile := k.SopsAgeKey()
@@ -871,6 +874,16 @@ func toolSkillInstall(k *kb.KB, bundleFS fs.FS) Tool {
 				return nil
 			}); err != nil {
 				return errorResult("skill_install: " + relPathErr(err, k.Root)), nil
+			}
+
+			var files []string
+			for _, p := range plan {
+				if !p.dir {
+					files = append(files, filepath.Join(dstDir, filepath.FromSlash(p.rel)))
+				}
+			}
+			if err := k.CheckCommittable(files...); err != nil {
+				return errorResult("skill_install: " + err.Error()), nil
 			}
 
 			if err := os.MkdirAll(dstDir, 0o755); err != nil {
