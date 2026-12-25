@@ -374,6 +374,14 @@ func (r *authReloader) afterReload(why string, force bool) {
 
 func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, force bool) {
 	cfg, err := r.load()
+	// The grants hook is built at start only: one this load merely declares
+	// cannot be what lets group_roles be empty.
+	if err == nil && cfg.GrantsHook && serverGrantsHook == nil {
+		cfg.GrantsHook = false
+		if err = config.ValidateAuthAt(cfg, time.Time{}); err != nil {
+			err = fmt.Errorf("%w (a grants hook added to the file needs a restart)", err)
+		}
+	}
 	if err != nil {
 		// A configuration that cannot be loaded (a half-saved edit, a file
 		// gone) must not hold back the rotation of a token file: the files are

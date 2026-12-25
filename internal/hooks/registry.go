@@ -237,6 +237,9 @@ type Outcome struct {
 	DryRun bool
 	// Answer is the parsed answer when the call succeeded (empty in dry_run).
 	Answer Answer
+	// Observed is the answer of a dry run of the grants point, and of no other:
+	// it is for a log line, never an input.
+	Observed Answer
 	// Err is the failure, when there was one (also under fail_open and dry_run).
 	// ErrCanceled means the caller cancelled: the hook did not fail (the breaker
 	// and counters are untouched), and the policy still decides the request.
@@ -275,6 +278,9 @@ func (r *Registry) Decide(ctx context.Context, name string, req Request) Outcome
 			} else {
 				r.logf("hook %s: dry run, would deny: %s", e.Name, ans.Reason)
 			}
+		}
+		if e.Point == PointGrants {
+			out.Observed = ans
 		}
 		return out
 	}
