@@ -280,6 +280,7 @@ export function LeftRail({
                         <button
                           type="button"
                           className="rail__collection"
+                          title={collection.description}
                           aria-current={scope === collection.name ? "true" : undefined}
                           onClick={() => onScope(collection.name)}
                         >
@@ -288,7 +289,15 @@ export function LeftRail({
                             aria-hidden="true"
                             style={{ background: collectionVar(collection.name) }}
                           />
-                          <span className="rail__collection-name">{collection.title || collection.name}</span>
+                          <span className="rail__collection-text">
+                            <span className="rail__collection-name">{collection.title || collection.name}</span>
+                            {/* Hidden from the accessibility tree: the title above already describes the button. */}
+                            {collection.description && (
+                              <span className="rail__collection-description" aria-hidden="true">
+                                {collection.description}
+                              </span>
+                            )}
+                          </span>
                           {/* A Map already titled as an archive (Archive, Archivio, Archiv…) needs no badge saying so. */}
                           {collection.archive && !/^archiv/i.test(collection.title || collection.name) && (
                             <span className="rail__archive">Archive</span>

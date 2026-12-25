@@ -14,7 +14,7 @@ the key. A preset carries it as `map_description`.
 signpost: the long explanation belongs in the Map's `index.md`.
 
 **Where it is shown.** On request only: `atlas_overview`, `map_list`, the `kb_guide` of one KB and
-`GET /kbs/{kb}/overview`, each only for a Map the caller sees. The `initialize` text and the managed
+`GET /kbs/{kb}/overview`, which the Atlas rail draws, each only for a Map the caller sees. The `initialize` text and the managed
 block keep the Map names alone: they are paid at every session start for every connected KB (D1182,
 D1316). `kb_guide` gets the descriptions through `contract.GuideKB.ArchiveNotes`, which only it
 fills, so one renderer and one source of the Map names remain. A hand-written value over the limit is
