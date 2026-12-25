@@ -9,6 +9,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
 // exitPartiallyConnected is the exit code of connect (and of the connect step
@@ -50,7 +51,15 @@ const (
 	// partChangedConfig is partUnusableConfig for a valid file that a client kept
 	// changing while it was updated (#2639).
 	partChangedConfig = "client config (changed)"
+	partChangedFile   = "client file (changed)"
 )
+
+func hookPart(err error, part string) string {
+	if configurator.ConfigChanged(err) {
+		return partChangedFile
+	}
+	return part
+}
 
 // A refused config file travels as a string (its path): one that is valid but
 // kept changing under two merges (#2639) carries changedSuffix, so the lines
@@ -96,14 +105,26 @@ func skippedParts(refusedMCP []string, hooks map[string][]string, applied map[st
 	for p, r := range applied {
 		var kinds []string
 		for _, a := range r.Refused {
-			kinds = appendUnique(kinds, pluralKind(escapeControl(a.Kind)))
+			if !containsArtifact(r.RefusedChanged, a) {
+				kinds = appendUnique(kinds, pluralKind(escapeControl(a.Kind)))
+			}
 		}
 		sort.Strings(kinds)
 		if len(kinds) > 0 {
 			out[p] = appendUnique(out[p], kinds...)
 		}
+		if r.ChangedFile != "" {
+			out[p] = appendUnique(out[p], partChangedFile)
+		}
+		if r.InvalidFile != "" {
+			out[p] = appendUnique(out[p], partUnusableConfig)
+		}
 	}
 	return out
+}
+
+func containsArtifact(list []contract.Artifact, a contract.Artifact) bool {
+	return slices.ContainsFunc(list, func(b contract.Artifact) bool { return b.Kind == a.Kind && b.Name == a.Name && b.Source == a.Source })
 }
 
 // pluralKind names a kind of artifact in the plural: "skill" is "skills", and
@@ -161,7 +182,7 @@ func providerStatusLine(p string, skipped, invalid []string) (string, bool) {
 	}
 	var link []string
 	for _, part := range skipped {
-		if !slices.Contains(invalid, part) {
+		if part != partChangedFile && !slices.Contains(invalid, part) {
 			link = append(link, part)
 		}
 	}
@@ -185,6 +206,8 @@ func providerStatusLine(p string, skipped, invalid []string) (string, bool) {
 			line = fmt.Sprintf("not connected: %s (%s skipped: destination is a symlink; %s)%s", p, strings.Join(link, ", "), refusedClause, symlinkHint(p))
 		}
 		return line, false
+	case slices.Contains(skipped, partChangedFile):
+		return fmt.Sprintf("partially connected: %s (a client file was changed by another process while it was being updated: run sync again; the warnings above name what was skipped)", p), false
 	case len(link) == 0:
 		return fmt.Sprintf("partially connected: %s (skipped: %s)", p, refusedClause), false
 	case refusedClause != "":
@@ -203,7 +226,7 @@ func printProviderStatuses(w io.Writer, providers []string, skipped map[string][
 	for _, p := range providers {
 		line, ok := providerStatusLine(p, skipped[p], invalid[p])
 		for _, part := range skipped[p] {
-			if part == partChangedConfig {
+			if part == partChangedConfig || part == partChangedFile {
 				connectChangedConfig = true
 			} else if part == partUnusableConfig {
 				connectUnusableConfig = true

@@ -66,45 +66,44 @@ func registerMCPServerOwned(baseDir, name string, spec configurator.ServerSpec, 
 	if filepath.Ext(r.FilePath) == ".toml" {
 		begin, end := mcpServerMarkers(name)
 		path := filepath.Join(baseDir, r.FilePath)
+		var check func() error
 		if !owned {
-			if err := foreignMCPEntryAt(baseDir, r.FilePath, name, provider); err != nil {
-				return "", nil, err
+			check = func() error {
+				err := foreignMCPEntryAt(baseDir, r.FilePath, name, provider)
+				afterCodexCheck()
+				return err
 			}
 		}
 		warnings := r.Warnings
-		// Codex's rewrite drops the comments above each [mcp_servers.*] table
-		// and moves the tables: a marker left alone goes, then the table is
-		// taken by its key (D99) and the block is written fresh
-		// (D2474).
-		if provider == configurator.ProviderCodex {
-			repaired, err := configurator.RepairCodexLoneMarker(baseDir, path, begin, end)
-			if err != nil {
-				return "", nil, fmt.Errorf("provisioning: reconcile mcp %s in %s: %w", name, r.FilePath, err)
-			}
-			if repaired {
-				warnings = append(warnings, fmt.Sprintf(
-					"codex: removed a lone marker line of the cartographer:mcp:%s block left by Codex's own config.toml rewrite", name))
-			}
-		}
-		// A corrupted block is refused before the adoption edits the file
-		// around it: blocktext.Write would refuse it anyway (#1502).
-		if err := blocktext.CheckFile(path, begin, end); err != nil {
+		// Codex moves tables: a lone marker goes, the table is taken by key (D99, D2474).
+		res, err := configurator.WriteCodexBlock(baseDir, path, configurator.CodexBlockWrite{
+			Begin: begin, End: end, Body: string(r.Content),
+			RepairLoneMarker: provider == configurator.ProviderCodex,
+			Check:            check,
+			CheckSyntax:      true,
+		})
+		if err != nil {
 			return "", nil, fmt.Errorf("provisioning: write mcp %s into %s: %w", name, r.FilePath, err)
 		}
-		adopted, err := configurator.AdoptCodexOrphanTablesUnder(baseDir, path, configurator.CodexMCPTableOwner(string(r.Content)))
-		if err != nil {
-			return "", nil, fmt.Errorf("provisioning: reconcile mcp %s in %s: %w", name, r.FilePath, err)
+		if res.Repaired {
+			warnings = append(warnings, fmt.Sprintf(
+				"codex: removed a lone marker line of the cartographer:mcp:%s block left by Codex's own config.toml rewrite", name))
 		}
-		for _, key := range adopted {
+		for _, key := range res.Adopted {
 			warnings = append(warnings, fmt.Sprintf(
 				"codex: removed a stale [%s] table left outside the managed block by Codex's own config.toml rewrite (it would have been a duplicate key)", key))
-		}
-		if err := blocktext.Write(baseDir, path, begin, end, string(r.Content)); err != nil {
-			return "", nil, fmt.Errorf("provisioning: write mcp %s into %s: %w", name, r.FilePath, err)
 		}
 		return r.FilePath, warnings, nil
 	}
 
+	return guarded(filepath.Join(baseDir, r.FilePath), func() (string, []string, error) {
+		return mergeMCPJSON(baseDir, name, provider, r, owned)
+	})
+}
+
+var afterCodexCheck = func() {} // test seam: the client saves after the check
+
+func mergeMCPJSON(baseDir, name string, provider configurator.Provider, r *configurator.EmitResult, owned bool) (string, []string, error) {
 	settingsPath := filepath.Join(baseDir, r.FilePath)
 	_, statErr := os.Lstat(settingsPath)
 	createdFile := errors.Is(statErr, os.ErrNotExist)
@@ -173,25 +172,32 @@ func removeMCPServer(baseDir, name string, provider configurator.Provider, fileP
 
 	if filepath.Ext(fullPath) == ".toml" {
 		begin, end := mcpServerMarkers(name)
+		if err := configurator.CheckCodexBlockSyntax(fullPath, begin, end); err != nil {
+			return err
+		}
 		// The register path's repair, so a lone marker never makes prune
 		// refuse (doctor tells the user sync fixes it): the lone line goes,
 		// then the server's table it stood for, by its key (D99); there is no
 		// block left to remove (D2474).
 		if provider == configurator.ProviderCodex {
-			repaired, err := configurator.RepairCodexLoneMarker(baseDir, fullPath, begin, end)
-			if err != nil {
-				return err
-			}
-			if repaired {
-				_, err := configurator.AdoptCodexOrphanTablesUnder(baseDir, fullPath, func(key []string, _ string) bool {
-					return len(key) >= 2 && key[0] == "mcp_servers" && key[1] == name
-				})
+			dropped, err := configurator.DropCodexLoneMarkerAndTables(baseDir, fullPath, begin, end, func(key []string, _ string) bool {
+				return len(key) >= 2 && key[0] == "mcp_servers" && key[1] == name
+			})
+			if err != nil || dropped {
 				return err
 			}
 		}
 		_, err := blocktext.Remove(baseDir, fullPath, begin, end, false)
-		return err
+		return configurator.ChangedRefusal(fullPath, err)
 	}
+
+	return configurator.GuardedEdit(fullPath, func() error {
+		return dropMCPJSON(baseDir, name, provider, filePath, roots)
+	})
+}
+
+func dropMCPJSON(baseDir, name string, provider configurator.Provider, filePath string, roots *[]string) error {
+	fullPath := filepath.Join(baseDir, filePath)
 
 	if _, err := os.Lstat(fullPath); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -208,7 +214,7 @@ func removeMCPServer(baseDir, name string, provider configurator.Provider, fileP
 	}
 
 	if d, ok := configurator.Lookup(provider); ok && configurator.MayDeleteEmpty(d, baseDir, filePath) && isEmptyMCPProviderShell(settings) {
-		if err := safewrite.Remove(baseDir, fullPath); err != nil {
+		if err := safewrite.RemoveIfUnchanged(baseDir, fullPath, layout.base); err != nil {
 			return fmt.Errorf("provisioning: remove %s: %w", fullPath, err)
 		}
 		if err := configurator.ForgetCreated(baseDir, filePath); err != nil {

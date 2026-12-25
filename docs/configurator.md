@@ -2149,7 +2149,7 @@ server map: the Cartographer entry is **replaced whole**, so a header or an `arg
 spec no longer has does not survive. `server_name` is letters, digits, `_` and `-` only (the
 emitters refuse anything else: it is an entry key, a bare TOML key, a tool prefix and a URL part). `disconnect` performs the
 inverse operation (`configurator.Remove`): removes only the Cartographer entry (`server_name`) from the `mcpServers`/`mcp` map and
-rewrites the file, leaving everything else intact (other MCP servers, other top-level keys).
+rewrites the file, leaving everything else intact (other MCP servers, other top-level keys). A save the client makes while Cartographer updates its file (an MCP entry, a hook registration, a Codex `config.toml` block, the instructions block) is merged in; a second one is a refusal telling the user to run the command again. The check and the rename are two steps, so a save that lands between them is still lost (rare). The files Cartographer owns whole (Kiro `cartographer.json`, the Copilot and Pi hook files, the OpenCode plugin) are the exception.
 
 ### Symlinked config files and directories are refused unless listed
 
