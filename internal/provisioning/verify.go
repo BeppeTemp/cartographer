@@ -363,32 +363,18 @@ func verifyArtifact(mf ManagedFile, provider configurator.Provider, baseDir stri
 		return finding, true
 	}
 
-	var onDisk string
-	var err error
+	onDisk, exists, err := onDiskHash(mf, provider, baseDir, scope, managed)
 	var owned map[string]bool
-	switch mf.Kind {
-	case "agent":
-		var data []byte
-		data, err = os.ReadFile(full)
-		if err == nil {
-			onDisk = contract.HashArtifactFiles([]contract.ArtifactFile{{Path: contract.AgentHashPath(mf.Name), Content: data}})
-		}
-	default:
-		// skill/hook: a directory of its own. Hashed through the lockfile
-		// entry, not through the kind alone: where the filesystem has no
-		// execute bit, only ManagedFile.ExecutablePaths can tell an executable
-		// skill helper from a plain one, and getting it wrong reports drift no
-		// repair clears (see executableOnDisk).
+	if mf.Kind != "agent" {
 		owned = ownedPaths(managed, mf, destRel)
-		onDisk, err = contentHashDirManaged(mf, full, owned)
 	}
 
 	switch {
-	case os.IsNotExist(err):
-		finding.Reason = DriftMissing
-		return finding, true
 	case err != nil:
 		finding.Reason, finding.Detail = DriftError, err.Error()
+		return finding, true
+	case !exists:
+		finding.Reason = DriftMissing
 		return finding, true
 	case onDisk != mf.MaterializedHash:
 		// Kiro 3.x upgraded our own bytes in place: not drift (#1717).
@@ -407,6 +393,38 @@ func verifyArtifact(mf ManagedFile, provider configurator.Provider, baseDir stri
 		}
 	}
 	return DriftFinding{}, false
+}
+
+// onDiskHash hashes what an agent, skill or hook has on disk, the way
+// MaterializedHash was recorded. exists is false when nothing is there (or the
+// provider has no destination for it). Verification and the copy of an edited
+// artifact (backup.go) both ask it, so they cannot disagree.
+func onDiskHash(mf ManagedFile, provider configurator.Provider, baseDir string, scope contract.Scope, managed []ManagedFile) (hash string, exists bool, err error) {
+	destRel, full, ok := managedDest(mf, provider, baseDir, scope)
+	if !ok {
+		return "", false, nil
+	}
+	if mf.Kind == "agent" {
+		var data []byte
+		data, err = os.ReadFile(full)
+		if err == nil {
+			hash = contract.HashArtifactFiles([]contract.ArtifactFile{{Path: contract.AgentHashPath(mf.Name), Content: data}})
+		}
+	} else {
+		// skill/hook: a directory of its own. Hashed through the lockfile
+		// entry, not through the kind alone: where the filesystem has no
+		// execute bit, only ManagedFile.ExecutablePaths can tell an executable
+		// skill helper from a plain one, and getting it wrong reports drift no
+		// repair clears (see executableOnDisk).
+		hash, err = contentHashDirManaged(mf, full, ownedPaths(managed, mf, destRel))
+	}
+	switch {
+	case os.IsNotExist(err):
+		return "", false, nil
+	case err != nil:
+		return "", false, err
+	}
+	return hash, true, nil
 }
 
 // ownedPaths is the set of files, relative to the artifact directory destRel
