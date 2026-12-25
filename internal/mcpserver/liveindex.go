@@ -51,26 +51,26 @@ func newLiveIndex(idx *search.Index, meta map[string]conceptMeta) *liveIndex {
 // this liveIndex: a re-entrant RLock deadlocks whenever a writer is queued
 // between the two acquisitions. The search tool passes Visible, which only
 // touches the auth policy and the KB.
-func (l *liveIndex) searchFiltered(query, scope string, limit int, allow func(id string) bool) []search.Hit {
+func (l *liveIndex) searchFiltered(query, scope string, limit int, allow func(id string) bool, lang string) []search.Hit {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	return l.idx.SearchFiltered(query, scope, limit, allow)
+	return l.idx.WithLanguage(lang).SearchFiltered(query, scope, limit, allow)
 }
 
 // readableMatches is search.Index.ReadableMatches under the read lock; allow
 // must not call back into this liveIndex (see searchFiltered).
-func (l *liveIndex) readableMatches(query, scope string, limit int, allow func(id string) bool) ([]string, map[string]bool) {
+func (l *liveIndex) readableMatches(query, scope string, limit int, allow func(id string) bool, lang string) ([]string, map[string]bool) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	return l.idx.ReadableMatches(query, scope, limit, allow)
+	return l.idx.WithLanguage(lang).ReadableMatches(query, scope, limit, allow)
 }
 
 // scoreAmong is search.Index.ScoreAmong under the read lock; allow must not
 // call back into this liveIndex (see searchFiltered).
-func (l *liveIndex) scoreAmong(query string, ids []string, allow func(id string) bool) map[string]float64 {
+func (l *liveIndex) scoreAmong(query string, ids []string, partial map[string]bool, allow func(id string) bool, lang string) map[string]float64 {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	return l.idx.ScoreAmong(query, ids, allow)
+	return l.idx.WithLanguage(lang).ScoreAmong(query, ids, partial, allow)
 }
 
 // title returns the frontmatter title for id, or "" if id is unknown or has

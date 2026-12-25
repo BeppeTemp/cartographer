@@ -115,7 +115,7 @@ func RegisterKBTools(s *Server, k *kb.KB, deps Deps) {
 		}
 	})
 	misses.SetChecker(func(query string) bool {
-		return len(rec.live.searchFiltered(query, "", 1, nil)) > 0
+		return len(rec.live.searchFiltered(query, "", 1, nil, k.Language())) > 0
 	})
 	s.uiSearch = func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
 		return handleSearch(ctx, k, rec, nil, nil, deps, args)

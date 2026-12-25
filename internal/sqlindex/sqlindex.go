@@ -54,13 +54,20 @@ type Index struct {
 	db   *sql.DB
 	path string
 	ctx  context.Context // nil: queries run to completion; see WithContext
+	lang string          // set on a WithLanguage view only
 }
 
 // WithContext returns a view of ix whose queries stop when ctx ends: a search
 // of a client that disconnected must not keep a core busy (#2189). The view
 // shares the database; closing it is closing ix.
 func (ix *Index) WithContext(ctx context.Context) *Index {
-	return &Index{db: ix.db, path: ix.path, ctx: ctx}
+	return &Index{db: ix.db, path: ix.path, ctx: ctx, lang: ix.lang}
+}
+
+// WithLanguage returns a view of ix whose OR pass also drops the stopwords of
+// lang (search.OrTerms). It shares the database, like WithContext.
+func (ix *Index) WithLanguage(lang string) *Index {
+	return &Index{db: ix.db, path: ix.path, ctx: ix.ctx, lang: lang}
 }
 
 func (ix *Index) context() context.Context {
@@ -688,7 +695,7 @@ func (ix *Index) SearchFTSReadable(query, scope string, limit int, allow func(id
 		for _, h := range hits {
 			seen[h.ID] = true
 		}
-		more, err := ix.readableIDs(`"`+strings.Join(terms, `" OR "`)+`"`, scope, limit-len(hits), allow, seen)
+		more, err := ix.readableIDs(`"`+strings.Join(search.OrTerms(terms, ix.lang), `" OR "`)+`"`, scope, limit-len(hits), allow, seen)
 		if err != nil {
 			return nil, err
 		}
@@ -765,8 +772,8 @@ func (ix *Index) searchFTS(query, scope string, limit int, allow func(id string)
 		return nil, err
 	}
 
-	tokens := terms
-	if len(hits) < search.OrFallbackFloor && len(tokens) >= 2 {
+	if len(hits) < search.OrFallbackFloor && len(terms) >= 2 {
+		tokens := search.OrTerms(terms, ix.lang)
 		seen := make(map[string]bool, len(hits))
 		for _, h := range hits {
 			seen[h.ID] = true

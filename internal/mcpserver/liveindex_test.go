@@ -96,7 +96,7 @@ func TestLiveIndexConcurrentSearchAndWrite(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 200; i++ {
-				live.searchFiltered("alpha", "", 10, nil)
+				live.searchFiltered("alpha", "", 10, nil, "")
 			}
 		}()
 	}

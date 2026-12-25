@@ -256,6 +256,28 @@ func TestKBStatus_SearchMissesResolvedAreGone(t *testing.T) {
 	}
 }
 
+// The re-check of a miss drops the same stopwords as the search: "come" alone
+// must not resolve a miss of a KB written in Italian.
+func TestSearchMiss_RecheckUsesTheKBLanguage(t *testing.T) {
+	t.Parallel()
+	k, s, _ := missFixture(t)
+	k.SetPolicy(kb.Policy{Language: "it"})
+	searchText(t, s, "come zephyrnothing")
+	page := filepath.Join(k.DataRoot(), "manutenzione", "come.md")
+	if err := os.WriteFile(page, []byte("---\ntype: Note\n---\ncome\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Misses []searchMissSummary `json:"search_misses"`
+	}
+	if err := json.Unmarshal([]byte(callOK(t, s, "kb_status", `{}`)), &out); err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := findMiss(out.Misses, "come zephyrnothing"); !ok || e.Resolved {
+		t.Fatalf("miss = %+v (present %v), want open", e, ok)
+	}
+}
+
 // D319: record_miss: false keeps a verification probe out of the log.
 func assertRecorded(t *testing.T, args string, want int) {
 	t.Helper()
