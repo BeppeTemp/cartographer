@@ -103,6 +103,23 @@ func WriteFileAtomicNoFollowIfUnchanged(baseDir, path string, data []byte, perm 
 	return writeAtomic(baseDir, path, data, perm, &baseline{bytes: base, existed: existed})
 }
 
+// RetryChanged runs edit once more on ErrChangedUnderneath.
+func RetryChanged(edit func() error) error {
+	err := edit()
+	if errors.Is(err, ErrChangedUnderneath) {
+		err = edit()
+	}
+	return err
+}
+
+// RemoveIfUnchanged is Remove, refused when the file no longer holds base.
+func RemoveIfUnchanged(baseDir, path string, base []byte) error {
+	if !(&baseline{bytes: base, existed: true}).unchanged(path) {
+		return fmt.Errorf("%w: %s", ErrChangedUnderneath, path)
+	}
+	return Remove(baseDir, path)
+}
+
 type baseline struct {
 	bytes   []byte
 	existed bool

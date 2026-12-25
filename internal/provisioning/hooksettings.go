@@ -46,6 +46,16 @@ func registerHookSettings(baseDir, settingsRel, hookName, fullDestDir string) (s
 // registerHookSettingsOwned is registerHookSettings; strict replaces only the
 // entries hookStrictOwner takes for ours (repairHookRegistrations).
 func registerHookSettingsOwned(baseDir, settingsRel, hookName, fullDestDir string, strict bool) (string, bool, error) {
+	path := claudeSettingsPath(baseDir)
+	if settingsRel != "" {
+		path = filepath.Join(baseDir, filepath.FromSlash(settingsRel))
+	}
+	return guarded(path, func() (string, bool, error) {
+		return registerHookSettingsOwnedOnce(baseDir, settingsRel, hookName, fullDestDir, strict)
+	})
+}
+
+func registerHookSettingsOwnedOnce(baseDir, settingsRel, hookName, fullDestDir string, strict bool) (string, bool, error) {
 	spec, err := loadHookSpec(fullDestDir)
 	if err != nil {
 		return hookSpecWarning(hookName, configurator.ProviderClaudeCode, err), false, nil
@@ -116,6 +126,18 @@ func removeHookEntriesOwned(baseDir, hookName string, owns func(string) bool, re
 		}
 	}
 	for _, rel := range rels {
+		err := configurator.GuardedEdit(filepath.Join(baseDir, filepath.FromSlash(rel)), func() error {
+			return removeHookEntriesIn(baseDir, hookName, owns, rel)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func removeHookEntriesIn(baseDir, hookName string, owns func(string) bool, rels ...string) error {
+	for _, rel := range rels {
 		settingsPath := filepath.Join(baseDir, filepath.FromSlash(rel))
 		data, err := os.ReadFile(settingsPath)
 		if errors.Is(err, os.ErrNotExist) {
@@ -153,7 +175,7 @@ func removeHookEntriesOwned(baseDir, hookName string, owns func(string) bool, re
 		// behind after a disconnect (#1269); any other key, or a file that existed
 		// before us (it is not in the created ledger), keeps it.
 		if len(settings) == 0 && configurator.WasCreated(baseDir, rel) {
-			if err := safewrite.Remove(baseDir, settingsPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := safewrite.RemoveIfUnchanged(baseDir, settingsPath, layout.base); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("provisioning: remove %s: %w", settingsPath, err)
 			}
 			if err := configurator.ForgetCreated(baseDir, rel); err != nil {
@@ -794,6 +816,13 @@ func registerCodexHook(baseDir, hookName, fullDestDir string) (string, bool, err
 // registerCodexHookOwned is registerCodexHook; strict replaces only the entries
 // hookStrictOwner takes for ours (repairHookRegistrations).
 func registerCodexHookOwned(baseDir, hookName, fullDestDir string, strict bool) (string, bool, error) {
+	migrated := 0 // adds up the legacy registrations removed across a retry
+	return guarded(codexHooksPath(baseDir), func() (string, bool, error) {
+		return registerCodexHookOwnedOnce(baseDir, hookName, fullDestDir, strict, &migrated)
+	})
+}
+
+func registerCodexHookOwnedOnce(baseDir, hookName, fullDestDir string, strict bool, migrated *int) (string, bool, error) {
 	spec, specErr := loadHookSpec(fullDestDir)
 	if specErr != nil {
 		return hookSpecWarning(hookName, configurator.ProviderCodex, specErr), false, nil
@@ -808,7 +837,8 @@ func registerCodexHookOwned(baseDir, hookName, fullDestDir string, strict bool) 
 	command := expectedHookCommand(configurator.ProviderCodex, hookName, spec, fullDestDir)
 
 	// The D58 registration carried the command without the trailing marker.
-	migrated, err := removeLegacyCodexHookTOML(baseDir, hookName, resolved)
+	n, err := removeLegacyCodexHookTOML(baseDir, hookName, resolved)
+	*migrated += n
 	if err != nil {
 		return "", false, err
 	}
@@ -826,7 +856,7 @@ func registerCodexHookOwned(baseDir, hookName, fullDestDir string, strict bool) 
 	if err := saveOrderedJSONObject(baseDir, path, settings, layout); err != nil {
 		return "", false, err
 	}
-	if migrated == 0 {
+	if *migrated == 0 {
 		return eventWarning, true, nil
 	}
 	migration := fmt.Sprintf(
@@ -863,6 +893,10 @@ func removeCodexHook(baseDir, hookName string) error {
 		return err
 	}
 	path := codexHooksPath(baseDir)
+	return configurator.GuardedEdit(path, func() error { return removeCodexHookFrom(baseDir, path, hookName) })
+}
+
+func removeCodexHookFrom(baseDir, path, hookName string) error {
 	if names, err := fileNamesHook(path, hookName); err != nil || !names {
 		return err
 	}
@@ -877,7 +911,7 @@ func removeCodexHook(baseDir, hookName string) error {
 	// empty object is no configuration at all, so the file goes rather than
 	// staying behind as `{}` after a disconnect. Any other key keeps it.
 	if len(settings) == 0 {
-		if err := safewrite.Remove(baseDir, path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := safewrite.RemoveIfUnchanged(baseDir, path, layout.base); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("provisioning: remove %s: %w", path, err)
 		}
 		return nil
@@ -906,6 +940,9 @@ func removeLegacyCodexHookTOML(baseDir, hookName, command string) (int, error) {
 	if err := blocktext.CheckFile(path, begin, end); err != nil {
 		return 0, fmt.Errorf("provisioning: migrate %s: %w", path, err)
 	}
+	if err := configurator.CheckCodexBlockSyntax(path, begin, end); err != nil {
+		return 0, fmt.Errorf("provisioning: migrate %s: %w", path, err)
+	}
 	adopted, err := configurator.AdoptCodexOrphanTablesUnder(baseDir, path, codexHookTableOwner(baseDir, hookName, command))
 	if err != nil {
 		return 0, fmt.Errorf("provisioning: migrate %s: %w", path, err)
@@ -917,7 +954,7 @@ func removeLegacyCodexHookTOML(baseDir, hookName, command string) (int, error) {
 	}
 	removed, err := blocktext.Remove(baseDir, path, begin, end, false)
 	if err != nil {
-		return 0, fmt.Errorf("provisioning: migrate %s: %w", path, err)
+		return 0, fmt.Errorf("provisioning: migrate %s: %w", path, configurator.ChangedRefusal(path, err))
 	}
 	n := len(adopted)
 	if removed {
@@ -967,6 +1004,12 @@ func hookProviderFromPath(path string) string {
 // workspace's .agents/hooks/, that workspace's .agents/hooks.json, D364). Tool events use matcher groups; lifecycle
 // events use the direct command-handler list required by Antigravity.
 func registerAntigravityHook(baseDir, hookName, fullDestDir string) (string, bool, error) {
+	return guarded(antigravityHooksPath(baseDir, crushHookRel(baseDir, fullDestDir)), func() (string, bool, error) {
+		return registerAntigravityHookOnce(baseDir, hookName, fullDestDir)
+	})
+}
+
+func registerAntigravityHookOnce(baseDir, hookName, fullDestDir string) (string, bool, error) {
 	spec, specErr := loadHookSpec(fullDestDir)
 	if specErr != nil {
 		return hookSpecWarning(hookName, configurator.ProviderAntigravity, specErr), false, nil
@@ -1037,6 +1080,12 @@ func antigravityHooksPath(baseDir, hookRel string) string {
 // anybody's. One that still holds another entry is only rewritten.
 func removeAntigravityHook(baseDir, hookName, hookRel string, roots *[]string) error {
 	path := antigravityHooksPath(baseDir, hookRel)
+	return configurator.GuardedEdit(path, func() error {
+		return removeAntigravityHookFrom(baseDir, path, hookName, roots)
+	})
+}
+
+func removeAntigravityHookFrom(baseDir, path, hookName string, roots *[]string) error {
 	if names, err := fileNamesHook(path, hookName); err != nil || !names {
 		return err
 	}
@@ -1054,7 +1103,7 @@ func removeAntigravityHook(baseDir, hookName, hookRel string, roots *[]string) e
 	// someone else's, so it keeps its link and gets the emptied object instead.
 	if rel, relErr := filepath.Rel(baseDir, path); len(settings) == 0 && relErr == nil && ensureSafeDir(baseDir, filepath.Dir(rel)) == nil {
 		if fi, statErr := os.Lstat(path); statErr == nil && fi.Mode().IsRegular() {
-			if err := safewrite.Remove(baseDir, path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := safewrite.RemoveIfUnchanged(baseDir, path, layout.base); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
 			noteRoots(roots, pruneEmptyDirs(baseDir, rel))

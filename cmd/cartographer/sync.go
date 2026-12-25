@@ -230,7 +230,7 @@ func syncRefusedExit(w io.Writer, res syncResult) int {
 	for p, parts := range res.Refused {
 		for _, part := range parts {
 			switch {
-			case part == partUnusableConfig || part == partChangedConfig:
+			case part == partUnusableConfig || part == partChangedConfig || part == partChangedFile:
 				unusable[p] = append(unusable[p], part)
 			case part == partMCPEntry && slices.Contains(res.CorruptMCP, p):
 				markers[p] = append(markers[p], part)
@@ -678,7 +678,8 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 
 	// Do not write even the local bootstrap hook until the complete remote
 	// manifest has passed its content and signature checks.
-	hookWarnings, hookDenied, err := ensureBootstrapDenials(targets, dir, opts.DryRun)
+	hookChanged := map[string]string{} // provider → file that changed twice
+	hookWarnings, hookDenied, err := ensureBootstrapDenials(targets, dir, opts.DryRun, hookChanged)
 	if err != nil {
 		return syncResult{}, err
 	}
@@ -821,6 +822,11 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	}
 	printInstructionsSizeWarnings(out, dir, results, opts.DryRun, unreadable)
 	printSyncRevisions(out, results, targets, opts.DryRun)
+	for p, file := range hookChanged {
+		r := results[p]
+		r.ChangedFile = file
+		results[p] = r
+	}
 	if opts.OnApplied != nil && !opts.DryRun && len(pullFailures) == 0 && len(providerFailures) == 0 &&
 		len(unreadable) == 0 && len(pruneDenied) == 0 && len(writeDenied) == 0 && len(skippedParts(refusedMCP, nil, results)) == 0 {
 		opts.OnApplied()
@@ -852,6 +858,19 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		firePluginEvent(cfg, eventSyncAfter, eventFields(eventSyncAfter, targets, lockedBefore, results, errs), errw)
 	}
 	refused := markUnusable(skippedParts(refusedMCP, nil, results), unusableMCP)
+	for p, r := range results {
+		ref := r.InvalidFile
+		if r.ChangedFile != "" {
+			ref = r.ChangedFile + changedSuffix
+		}
+		if ref == "" || unusableMCP[p] != "" {
+			continue
+		}
+		if unusableMCP == nil {
+			unusableMCP = map[string]string{}
+		}
+		unusableMCP[p] = ref
+	}
 	for p, parts := range refused {
 		if len(parts) == 0 {
 			delete(refused, p)

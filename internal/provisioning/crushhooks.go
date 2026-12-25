@@ -60,6 +60,12 @@ func crushMatcher(matcher string) string {
 // registerCrushHook upserts hookName's PreToolUse entry. Only PreToolUse
 // fires on Crush, so any other event installs the files and warns.
 func registerCrushHook(baseDir, hookName, fullDestDir string) (string, bool, error) {
+	return guarded(crushSettingsPath(baseDir, crushHookRel(baseDir, fullDestDir)), func() (string, bool, error) {
+		return registerCrushHookOnce(baseDir, hookName, fullDestDir)
+	})
+}
+
+func registerCrushHookOnce(baseDir, hookName, fullDestDir string) (string, bool, error) {
 	spec, specErr := loadHookSpec(fullDestDir)
 	if specErr != nil {
 		return hookSpecWarning(hookName, configurator.ProviderCrush, specErr), false, nil
@@ -100,6 +106,10 @@ func registerCrushHook(baseDir, hookName, fullDestDir string) (string, bool, err
 // configuration.
 func removeCrushHook(baseDir, hookName, hookRel string) error {
 	path := crushSettingsPath(baseDir, hookRel)
+	return configurator.GuardedEdit(path, func() error { return removeCrushHookFrom(baseDir, path, hookName) })
+}
+
+func removeCrushHookFrom(baseDir, path, hookName string) error {
 	if names, err := fileNamesHook(path, crushHookName(hookName)); err != nil || !names {
 		return err
 	}

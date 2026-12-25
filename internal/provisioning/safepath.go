@@ -25,6 +25,15 @@ func refuse(result *AppliedResult, a contract.Artifact, err error) bool {
 	if errors.Is(err, ErrInvalidArtifactFile) {
 		result.RefusedInvalid = append(result.RefusedInvalid, a)
 	}
+	changed := configurator.ConfigChanged(err)
+	if changed || a.Kind == "mcp" && errors.Is(err, configurator.ErrUnusableConfig) {
+		result.RefusedChanged = append(result.RefusedChanged, a)
+		if changed {
+			result.ChangedFile = configurator.UnusableConfigPath(err)
+		} else {
+			result.InvalidFile = configurator.UnusableConfigPath(err)
+		}
+	}
 	result.Warnings = append(result.Warnings, fmt.Sprintf("%s/%s not installed: %v", a.Kind, a.Name, err))
 	return true
 }
@@ -77,6 +86,9 @@ func mkdirAllNoFollow(baseDir, dir string, perm os.FileMode) error {
 // retries and reports again; one artifact is reported once however many of its
 // files were refused.
 func refusePrune(result *AppliedResult, mf ManagedFile, err error) {
+	if configurator.ConfigChanged(err) {
+		result.ChangedFile = configurator.UnusableConfigPath(err)
+	}
 	for _, a := range result.RefusedRemovals {
 		if a.Kind == mf.Kind && a.Name == mf.Name {
 			return

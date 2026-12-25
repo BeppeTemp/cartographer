@@ -342,6 +342,10 @@ func RemoveLeftHookEntries(records []HookRecord, lockFile LockFile, dir, provide
 
 // removeLeftFrom rewrites the settings file of e without its lines.
 func removeLeftFrom(e LeftHookEntry) error {
+	return configurator.GuardedEdit(e.File, func() error { return stripLeftFrom(e) })
+}
+
+func stripLeftFrom(e LeftHookEntry) error {
 	settings, layout, err := loadOrderedJSONObject(e.File)
 	if err != nil {
 		return err
@@ -351,7 +355,7 @@ func removeLeftFrom(e LeftHookEntry) error {
 		return nil
 	}
 	if len(settings) == 0 && configurator.WasCreated(e.base, e.rel) {
-		if err := safewrite.Remove(e.base, e.File); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := safewrite.RemoveIfUnchanged(e.base, e.File, layout.base); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		return configurator.ForgetCreated(e.base, e.rel)

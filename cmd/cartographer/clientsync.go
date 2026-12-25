@@ -1779,19 +1779,19 @@ func ensureBootstrapForProviders(providers []string, targetDir string, dryRun bo
 // ensureBootstrapDenials is ensureBootstrapForProviders for `sync`: a provider
 // whose hook cannot be written for lack of permission is returned as a denial
 // instead of failing the others (#2242).
-func ensureBootstrapDenials(providers []string, targetDir string, dryRun bool) ([]string, []writeDenial, error) {
+func ensureBootstrapDenials(providers []string, targetDir string, dryRun bool, changed map[string]string) ([]string, []writeDenial, error) {
 	var denied []writeDenial
-	warnings, _, err := ensureBootstrap(providers, targetDir, dryRun, &denied)
+	warnings, _, err := ensureBootstrap(providers, targetDir, dryRun, &denied, changed)
 	return warnings, denied, err
 }
 
 // ensureBootstrapRefusals is ensureBootstrapForProviders that also names, per
 // provider, the hooks the guard refused (#1693), for the connect summary.
 func ensureBootstrapRefusals(providers []string, targetDir string, dryRun bool) ([]string, map[string][]string, error) {
-	return ensureBootstrap(providers, targetDir, dryRun, nil)
+	return ensureBootstrap(providers, targetDir, dryRun, nil, map[string]string{})
 }
 
-func ensureBootstrap(providers []string, targetDir string, dryRun bool, denied *[]writeDenial) ([]string, map[string][]string, error) {
+func ensureBootstrap(providers []string, targetDir string, dryRun bool, denied *[]writeDenial, changed map[string]string) ([]string, map[string][]string, error) {
 	lockPath := lockFilePath(targetDir)
 	lockFile, err := provisioning.ReadLockFile(lockPath)
 	if err != nil {
@@ -1812,7 +1812,10 @@ func ensureBootstrap(providers []string, targetDir string, dryRun bool, denied *
 		newLock, err := provisioning.EnsureBootstrapHook(targetDir, configurator.Provider(p), lock, dryRun)
 		if provisioning.IsRefusal(err) {
 			warnings = append(warnings, fmt.Sprintf("%s: bootstrap hook not installed: %v", p, err))
-			refused[p] = append(refused[p], partBootstrapHook)
+			refused[p] = append(refused[p], hookPart(err, partBootstrapHook))
+			if configurator.ConfigChanged(err) {
+				changed[p] = configurator.UnusableConfigPath(err)
+			}
 			continue
 		}
 		if err != nil && denied != nil && isWriteDenied(err) {
@@ -1832,7 +1835,10 @@ func ensureBootstrap(providers []string, targetDir string, dryRun bool, denied *
 		}
 		if provisioning.IsRefusal(err) {
 			warnings = append(warnings, fmt.Sprintf("%s: write-findings hook not installed: %v", p, err))
-			refused[p] = append(refused[p], partFindingsHook)
+			refused[p] = append(refused[p], hookPart(err, partFindingsHook))
+			if configurator.ConfigChanged(err) {
+				changed[p] = configurator.UnusableConfigPath(err)
+			}
 		} else if err != nil && denied != nil && isWriteDenied(err) {
 			d := newWriteDenial(p, targetDir, err)
 			warnings = append(warnings, fmt.Sprintf("%s: write-findings hook not installed: %s", p, d))
@@ -2023,7 +2029,7 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 		for _, rf := range append(slices.Clone(r.Refused), r.RefusedRemovals...) {
 			// A refusal for the artifact's own content is no symlink one, whether or
 			// not its warning was kept (dropPullDuplicates).
-			if slices.ContainsFunc(r.RefusedInvalid, func(a contract.Artifact) bool { return a.Kind == rf.Kind && a.Name == rf.Name && a.Source == rf.Source }) || !refusedForSymlink(rf, r.Warnings) {
+			if containsArtifact(r.RefusedInvalid, rf) || containsArtifact(r.RefusedChanged, rf) || !refusedForSymlink(rf, r.Warnings) {
 				continue // the warning below names its own cause
 			}
 			fmt.Fprintf(wr, "[%s] %s: %s/%s [%s] — its destination is a symlink, so the write would land outside the client (list the link under providers.<provider>.allow_symlinks to follow it)\n",
