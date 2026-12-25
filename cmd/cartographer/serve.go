@@ -22,7 +22,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/BeppeTemp/cartographer/internal/artifactsig"
 	"github.com/BeppeTemp/cartographer/internal/audit"
 	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/buildid"
@@ -33,7 +32,6 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/kbregistry"
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 	"github.com/BeppeTemp/cartographer/internal/pluginserver"
-	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/repoindex"
 	"github.com/BeppeTemp/cartographer/internal/service"
 	"github.com/BeppeTemp/cartographer/internal/skillbundle"
@@ -543,108 +541,62 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 			log.Printf("warning: KB %q (%s) is the same directory as KB %q — mounting it once", m.Name, m.Path, first)
 			continue
 		}
-		// The foreign check runs BEFORE openMountedKB: kb.Open writes into
-		// .git/info/exclude of whatever it opens, which would touch the code
-		// repository this check exists to leave alone.
-		foreignVerdict := judgeMount(m)
-		if reason := foreignReasonFor(cfg, m, foreignVerdict); reason != "" {
-			if cfg.HTTP == "" {
-				log.Fatalf("KB %q (%s): %s", m.Name, m.Path, reason)
-			}
-			log.Printf("ERROR: KB %q (%s) is skipped: %s", m.Name, m.Path, reason)
-			skipped.Set(mcpserver.SkippedKB{Name: m.Name, Reason: reason})
-			continue
+		mounted, skip, fatal := mountOne(cfg, m, credDir, local, mountOptions{
+			// The checks against the rest of the set: the KB is opened and
+			// configured, nothing is indexed or signed for it yet.
+			admit: func() bool {
+				if m.Name == strings.TrimPrefix(mcpserver.RoutedMountPath, "/mcp/") {
+					// The routed endpoint's own path (D288): a KB with this name would
+					// be unreachable through /mcp/<name> and ambiguous next to it.
+					log.Printf("ERROR: KB %q (%s) collides with the routed endpoint %s — skipping it; rename the KB", m.Name, m.Path, mcpserver.RoutedMountPath)
+					skipped.Set(mcpserver.SkippedKB{Name: m.Name, Reason: reservedNameReason})
+					return false
+				}
+				if prev, ok := seenNames[m.Name]; ok {
+					log.Printf("warning: KB name collision %q (first: %s, duplicate: %s) — skipping duplicate", m.Name, prev, m.Path)
+					return false
+				}
+				return true
+			},
+			// The start indexes every KB afterwards, in its own "indexing" phase.
+			deferIndex: true,
+		})
+		if fatal != nil {
+			log.Fatal(fatal)
 		}
-		var k *kb.KB
-		var err error
-		k, err = openMountedKB(m.Path)
-		if err != nil {
+		switch {
+		case skip == nil:
+		case skip.refused:
+			log.Printf("ERROR: KB %q (%s) refuses to mount: %s", m.Name, m.Path, skip.reason)
+			refused = append(refused, mcpserver.SkippedKB{Name: m.Name, Reason: skip.reason})
+			continue
+		case skip.openErr != nil:
 			if cfg.HTTP == "" {
-				log.Fatal(err)
+				log.Fatal(skip.openErr)
 			}
 			// The others still serve (#1963): this one is reported, not hidden.
-			reason := "the path is not a KB: create it with `cartographer kb create`, or fix kbs[].path"
-			if _, statErr := os.Stat(m.Path); statErr != nil {
-				reason = "path missing: moved? update kbs[].path"
-			}
-			log.Printf("ERROR: KB %q (%s) is skipped: %s: %v", m.Name, m.Path, reason, err)
-			skipped.Set(mcpserver.SkippedKB{Name: m.Name, Reason: reason})
+			log.Printf("ERROR: KB %q (%s) is skipped: %s: %v", m.Name, m.Path, skip.reason, skip.openErr)
+			skipped.Set(mcpserver.SkippedKB{Name: m.Name, Reason: skip.reason})
 			if firstOpenErr == nil {
-				firstOpenErr = err
+				firstOpenErr = skip.openErr
 			}
 			continue
-		}
-		k.SetForeignTree(foreignVerdict, cfg.AllowForeign(m.Name))
-		k.SyncInWindow = kb.DefaultSyncInWindow
-		k.SyncOutDebounce = kb.SyncOutDebounceFor(os.Getenv)
-		k.GitEnv = gitEnvForKB(m.Name, credDir)
-		if n, e, ok := cfg.IdentityFor(m.Name); ok {
-			k.SetDefaultIdentity(n, e)
-		} else if local && !cfg.HasIdentityEntry(m.Name) {
-			// A personal install commits as the user who runs it, never as the
-			// technical local-admin identity (D1974); with none
-			// to derive, a write to a KB with a remote is refused.
-			k.SetIdentityRequired(true)
-			if n, e, ok := localIdentFn(m.Path); ok {
-				k.SetDefaultIdentity(n, e)
-				log.Printf("KB %q commits as %s <%s>, the git identity of the user running the server", m.Name, n, e)
-			} else if _, remote := k.HasRemote(); remote {
-				// Only a KB with a remote refuses a write for the missing identity
-				// (IdentityRefusal): for one without, the warning would be false.
-				log.Printf("warning: KB %q has no git identity: %s", m.Name, kb.IdentityMissingMessage)
+		default: // a foreign tree
+			if cfg.HTTP == "" {
+				log.Fatalf("KB %q (%s): %s", m.Name, m.Path, skip.reason)
 			}
-		}
-		k.SetBranchOverride(m.Spec.BranchOverride)
-		kbName := m.Name
-		k.SetSopsAgeKeyResolver(func() string { return resolveSopsAgeKeyFile(credDir, kbName) })
-		k.CredentialsDir = credDir
-		// The KB's settings.yaml is brought up to date first (D903): a retired
-		// key is dropped, in one commit of its own, and a KB that still asks for
-		// the server git profile does not mount at all.
-		if refusal := realignKBSettings(k, m.Name); refusal != "" {
-			log.Printf("ERROR: KB %q (%s) refuses to mount: %s", m.Name, m.Path, refusal)
-			refused = append(refused, mcpserver.SkippedKB{Name: m.Name, Reason: refusal})
+			log.Printf("ERROR: KB %q (%s) is skipped: %s", m.Name, m.Path, skip.reason)
+			skipped.Set(mcpserver.SkippedKB{Name: m.Name, Reason: skip.reason})
 			continue
 		}
-		// The KB's own settings.yaml wins over kbs[] (D746): resolve it first,
-		// then every policy read below sees the effective spec. A later pull
-		// or edit re-resolves through k.SettingsReload.
-		serverSpec, mountName := m.Spec, m.Name
-		m.Spec = applyKBPolicy(k, cfg, serverSpec, mountName, false)
-		k.SettingsReload = func(k *kb.KB) { applyKBPolicy(k, cfg, serverSpec, mountName, true) }
-		k.Discovered = m.Discovered
-		name := m.Name
-		if name == strings.TrimPrefix(mcpserver.RoutedMountPath, "/mcp/") {
-			// The routed endpoint's own path (D288): a KB with this name would
-			// be unreachable through /mcp/<name> and ambiguous next to it.
-			log.Printf("ERROR: KB %q (%s) collides with the routed endpoint %s — skipping it; rename the KB", name, m.Path, mcpserver.RoutedMountPath)
-			skipped.Set(mcpserver.SkippedKB{Name: name, Reason: reservedNameReason})
-			continue
+		if mounted.kb == nil {
+			continue // not admitted, already reported
 		}
-		if prev, ok := seenNames[name]; ok {
-			log.Printf("warning: KB name collision %q (first: %s, duplicate: %s) — skipping duplicate", name, prev, m.Path)
-			continue
-		}
-		if m.Spec.Remote != "" {
-			warnRemoteChanged(k, name, m.Spec.Remote)
-		}
-		seenNames[name] = m.Path
-		seenRoots[mountRootKey(m.Path)] = name
-		artifactSigner, signed, err := loadArtifactSigner(credDir, name)
-		if err != nil {
-			log.Fatalf("KB %q artifact signing seed invalid: %v", name, err)
-		}
-		if signed {
-			log.Printf("KB %q provisioning artifact signing enabled (key ID %s)", name, artifactsig.KeyID(artifactSigner.Public().(ed25519.PublicKey)))
-		}
-		if _, scanErr := contract.BuildManifest(nil, map[string]string{name: k.Root}, contract.BuildOptions{
-			SkillDiagnostic: func(message string) { log.Printf("warning: %s", message) },
-		}); scanErr != nil {
-			log.Printf("warning: KB %q MCP descriptor scan: %v", name, scanErr)
-		}
-		kbs = append(kbs, k)
-		kbNames = append(kbNames, name)
-		kbArtifactSigners = append(kbArtifactSigners, artifactSigner)
+		seenNames[m.Name] = m.Path
+		seenRoots[mountRootKey(m.Path)] = m.Name
+		kbs = append(kbs, mounted.kb)
+		kbNames = append(kbNames, m.Name)
+		kbArtifactSigners = append(kbArtifactSigners, mounted.signer)
 		// A KB discovered under data: is the documented default layout, so start-up
 		// says nothing about it. What D151 needed stays visible where it is looked
 		// for: `cartographer doctor` reports the capability as discovered, and its
@@ -673,20 +625,8 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 	// Open per-KB SQLite search index (best-effort; falls back to in-memory).
 	sqlIdxs := make(map[string]*sqlindex.Index, len(kbs))
 	for _, k := range kbs {
-		sqlPath := filepath.Join(k.Root, ".cartographer", "index.db")
-		ix, err := sqlindex.Open(sqlPath)
-		if err != nil {
-			log.Printf("sqlindex: open %s: %v (falling back to in-memory)", sqlPath, err)
-			continue
-		}
-		sqlIdxs[filepath.Clean(k.Root)] = ix
-		log.Printf("sqlindex: opened %s", sqlPath)
-
-		// Best-effort reconciliation with out-of-band changes.
-		if stats, err := mcpserver.EnsureSQLIndexFresh(k, ix); err != nil {
-			log.Printf("sqlindex: reconcile %s: %v", sqlPath, err)
-		} else if stats.Indexed > 0 || stats.Updated > 0 || stats.Removed > 0 {
-			log.Printf("sqlindex: reconciled at startup: indexed=%d updated=%d removed=%d", stats.Indexed, stats.Updated, stats.Removed)
+		if ix := openMountIndex(k); ix != nil {
+			sqlIdxs[filepath.Clean(k.Root)] = ix
 		}
 	}
 	endPhases(len(kbs))
