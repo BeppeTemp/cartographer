@@ -55,9 +55,9 @@ func TestRemedy_ClassifiedTextOnly(t *testing.T) {
 		"git push " + secret + ": Could not resolve host: git.example.com":                                                          "does not resolve",
 		// A push refused for its credentials, as SyncOut's ErrPushRefused words it: the
 		// three surfaces (/health, status, doctor) show the credentials remedy.
-		"the push to branch \"main\" cannot succeed by retrying and is not retried: the credentials were rejected: check the token. Git said: remote: Invalid username or password.\nfatal: Authentication failed for '" + secret + "'": "credentials were rejected",
-		"the push to branch \"main\" cannot succeed by retrying and is not retried: git had no credentials. Git said: fatal: could not read Username for 'https://git.example.com': terminal prompts disabled":                          "could not ask",
-		"the push to branch \"main\" cannot succeed by retrying and is not retried: the credentials were rejected. Git said: fatal: unable to access '" + secret + "': The requested URL returned error: 401":                           "credentials were rejected",
+		"the push to branch \"main\" fails until its cause is lifted, and the server asks again once an hour: the credentials were rejected: check the token. Git said: remote: Invalid username or password.\nfatal: Authentication failed for '" + secret + "'": "credentials were rejected",
+		"the push to branch \"main\" fails until its cause is lifted, and the server asks again once an hour: git had no credentials. Git said: fatal: could not read Username for 'https://git.example.com': terminal prompts disabled":                          "could not ask",
+		"the push to branch \"main\" fails until its cause is lifted, and the server asks again once an hour: the credentials were rejected. Git said: fatal: unable to access '" + secret + "': The requested URL returned error: 401":                           "credentials were rejected",
 		"fatal: something unknown happened with " + secret + "\nremote: private line": "the push failed",
 	}
 	for in, want := range cases {
@@ -81,7 +81,7 @@ func TestRemedy_ClassifiedTextOnly(t *testing.T) {
 // server's log", and none of the remote's own line.
 func TestRemedy_PermanentPushRefusals(t *testing.T) {
 	t.Parallel()
-	const prefix = "the push to branch \"main\" cannot succeed by retrying and is not retried: remedy (the remote said: \"line-from-remote\"). Git said: "
+	const prefix = "the push to branch \"main\" fails until its cause is lifted, and the server asks again once an hour: remedy (the remote said: \"line-from-remote\"). Git said: "
 	cases := map[string]struct{ git, want string }{
 		"write access":   {"remote: Permission to org/kb.git denied to user-7f3.\nfatal: unable to access 'https://git.example.com/org/kb.git/': The requested URL returned error: 403", "this credential cannot push"},
 		"read-only key":  {"ERROR: the deploy key is a read-only deploy key.\nfatal: Could not read from remote repository.", "this credential cannot push"},

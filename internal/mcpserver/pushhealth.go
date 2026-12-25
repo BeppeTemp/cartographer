@@ -84,6 +84,9 @@ func (m *MultiKBServer) refreshPushHealth(ctx context.Context) {
 			defer wg.Done()
 			defer func() { <-sem }()
 			m.pushHealth.refresh(name, k, time.Now())
+			// This pass covers every mounted KB, also one nobody reads or
+			// writes, so it is what pushes a commit left behind.
+			k.RetryPush(time.Now())
 		}(name, srv.kbRef)
 	}
 	wg.Wait()
@@ -121,6 +124,30 @@ func (m *MultiKBServer) startPushHealthRefresher(ctx context.Context) <-chan str
 		}
 	}()
 	return done
+}
+
+// StartPushRetry does for the one KB served over stdio, which has no
+// push-health refresher, what that refresher does for a mounted one: it calls
+// KB.RetryPush at once and then every period. stop returns when the loop has
+// ended, so a shutdown flushes what it scheduled.
+func StartPushRetry(k *kb.KB) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			k.RetryPush(time.Now())
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(pushHealthTTL):
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // pushHealthVisible is the scope rule: sync_status, which reports the same

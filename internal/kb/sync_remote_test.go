@@ -272,7 +272,9 @@ func TestGitStatusSnapshot_BehindAndLastPush(t *testing.T) {
 		t.Fatalf("behind = %v, want 1", s.BehindCommits)
 	}
 
-	// A failed push must not erase the last successful one.
+	// A failed push must not erase the last successful one. It has a commit to
+	// send: a failure with nothing left to push reads clean.
+	gitHere(t, k.Root, "commit", "-q", "--allow-empty", "-m", "waiting")
 	if err := os.RemoveAll(bare); err != nil {
 		t.Fatal(err)
 	}

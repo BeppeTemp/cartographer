@@ -225,7 +225,7 @@ func (d *directRuleCaller) Invoke(tool string, args any) (json.RawMessage, error
 	}
 	if after, _ := gitx.HeadSHA(k.Root); after != before || state != sops.RuleUnchanged {
 		// A failed push is not fatal: the rule is committed and the server
-		// pushes on its next write or sync.
+		// retries the push by itself.
 		if err := k.SyncOut(); err != nil {
 			fmt.Fprintf(d.errOut, "kb secrets init: the rule is committed but not pushed yet: %v\n", err)
 		}
