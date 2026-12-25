@@ -37,6 +37,10 @@ const (
 	backupOldSuffix = "~old"
 )
 
+// ErrBackupFailed is the refusal of a rewrite whose copy of the edited files
+// could not be written: the files stay as they are and the next sync retries.
+var ErrBackupFailed = errors.New("could not keep a copy of the edited files")
+
 // writeBackupFile is a test seam: a failure part-way through building a copy.
 var writeBackupFile = safewrite.WriteFileAtomicNoFollow
 
@@ -47,18 +51,22 @@ type EditedCopy struct {
 	Reason     string // "heal", "update"
 	Files      int
 	Skipped    []string // files not copied: links and files over the limits
+	Planned    bool     // a dry run: nothing was written, Dir is empty
 }
 
 // backupDirFor is the folder of one artifact's copy under root. scope is
 // "global" (or empty) or the workspace's canonical path, which is hashed: a
 // path is not a safe folder name.
 func backupDirFor(root string, provider configurator.Provider, scope, kind, name string) string {
-	key := "global"
-	if scope != "" && scope != "global" {
-		sum := sha256.Sum256([]byte(scope))
-		key = fmt.Sprintf("ws-%x", sum[:6])
+	return filepath.Join(root, backupSegment(string(provider)), backupScopeKey(scope), backupSegment(kind), backupSegment(name))
+}
+
+func backupScopeKey(scope string) string {
+	if scope == "" || scope == "global" {
+		return "global"
 	}
-	return filepath.Join(root, backupSegment(string(provider)), key, backupSegment(kind), backupSegment(name))
+	sum := sha256.Sum256([]byte(scope))
+	return fmt.Sprintf("ws-%x", sum[:6])
 }
 
 // backupSegment escapes s as one path component: bytes outside [A-Za-z0-9._-]
@@ -87,7 +95,8 @@ type backupFile struct {
 // into root (the client directory's BackupDirName) when they differ from what
 // was recorded. It replaces the artifact's previous copy as a whole. ok is
 // false when there is nothing to keep; on error the previous copy stands and
-// the caller must not rewrite the artifact. An empty root keeps nothing.
+// the caller must not rewrite the artifact. An empty root keeps nothing, and a
+// dry run only reads: the result is Planned.
 func keepEditedCopy(opts ApplyOptions, mf ManagedFile, root, scope, reason string) (EditedCopy, bool, error) {
 	none := EditedCopy{}
 	if root == "" || mf.MaterializedHash == "" || mf.Kind != "agent" && mf.Kind != "skill" && mf.Kind != "hook" {
@@ -170,7 +179,12 @@ func keepEditedCopy(opts ApplyOptions, mf ManagedFile, root, scope, reason strin
 	}
 	if len(files) == 0 {
 		// Nothing to write: the previous copy is worth more than an empty one.
+		cp.Planned = opts.DryRun
 		return cp, len(cp.Skipped) > 0, nil
+	}
+	if opts.DryRun {
+		cp.Planned, cp.Files = true, len(files)
+		return cp, true, nil
 	}
 
 	dir := backupDirFor(root, opts.Provider, scope, mf.Kind, mf.Name)
@@ -188,6 +202,82 @@ func keepEditedCopy(opts ApplyOptions, mf ManagedFile, root, scope, reason strin
 	}
 	cp.Dir, cp.Files = dir, len(files)
 	return cp, true, nil
+}
+
+// keepBeforeRewrite is Apply's call at a write site: it copies what a diverged
+// artifact has on disk before a rewrite and records it in result. An error
+// means the artifact must not be rewritten. A dry run never fails: status runs
+// one, and the copy changes nothing it computes.
+func keepBeforeRewrite(opts ApplyOptions, result *AppliedResult, a contract.Artifact, reason string) error {
+	i := slices.IndexFunc(opts.Lock.Managed, func(mf ManagedFile) bool { return mf.Kind == a.Kind && mf.Name == a.Name })
+	if i < 0 {
+		return nil // written for the first time: nothing to compare
+	}
+	cp, ok, err := keepEditedCopy(opts, opts.Lock.Managed[i], opts.BackupDir, opts.BackupScope, reason)
+	if err != nil {
+		if opts.DryRun {
+			return nil
+		}
+		return fmt.Errorf("%w: %w", ErrBackupFailed, err)
+	}
+	if ok {
+		result.EditedCopies = append(result.EditedCopies, cp)
+	}
+	return nil
+}
+
+// SweepBackups removes the copies of provider's projection in scope whose
+// artifact is not in keep. root is the client directory's BackupDirName folder.
+func SweepBackups(root, provider, scope string, keep []ManagedFile) error {
+	kept := map[string]bool{}
+	for _, mf := range keep {
+		kept[filepath.Join(backupSegment(mf.Kind), backupSegment(mf.Name))] = true
+	}
+	anchor := filepath.Dir(root)
+	providerDir := filepath.Join(root, backupSegment(provider))
+	scopeDir := filepath.Join(providerDir, backupScopeKey(scope))
+	kinds, err := readBackupDir(anchor, scopeDir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, kind := range kinds {
+		kindDir := filepath.Join(scopeDir, kind.Name())
+		names, err := readBackupDir(anchor, kindDir)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, e := range names {
+			// A sibling left by a crash may hold the only copy: it goes or
+			// stays with its artifact.
+			name := strings.TrimSuffix(strings.TrimSuffix(e.Name(), backupNewSuffix), backupOldSuffix)
+			if !kept[filepath.Join(kind.Name(), name)] {
+				errs = append(errs, removeBackupTree(anchor, filepath.Join(kindDir, e.Name())))
+			}
+		}
+		_ = safewrite.RemoveEmptyDir(kindDir) // fails while a copy is left
+	}
+	_ = safewrite.RemoveEmptyDir(scopeDir)
+	_ = safewrite.RemoveEmptyDir(providerDir)
+	return errors.Join(errs...)
+}
+
+// RemoveBackups removes every copy of provider's artifacts under root.
+func RemoveBackups(root, provider string) error {
+	return removeBackupTree(filepath.Dir(root), filepath.Join(root, backupSegment(provider)))
+}
+
+// readBackupDir lists a folder of ours, refusing a link on the way to it. A
+// missing one is empty.
+func readBackupDir(anchor, dir string) ([]os.DirEntry, error) {
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err := safewrite.CheckPath(anchor, dir); err != nil {
+		return nil, err
+	}
+	return os.ReadDir(dir)
 }
 
 // replaceBackup builds the new copy beside dir and swaps it in. A failure

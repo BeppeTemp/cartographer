@@ -2387,6 +2387,7 @@ func pruneOrphanProjections(st syncStreams, lockFile *provisioning.LockFile, dec
 			// unmounted volume, a moved clone) takes the ordinary path below:
 			// its files may still exist.
 			lockFile.RemoveProjection(key)
+			sweepProjectionBackups(st, clientBaseDir, key.Provider, key.Workspace)
 			pruned = append(pruned, key.String()) // the caller rewrites the lockfile
 			continue
 		}
@@ -2439,6 +2440,7 @@ func pruneOrphanProjections(st syncStreams, lockFile *provisioning.LockFile, dec
 		// The exclusions go with the files, but only this provider's: another
 		// provider still bound to the workspace keeps its paths excluded (#656).
 		lockFile.RemoveProjection(key)
+		sweepProjectionBackups(st, clientBaseDir, key.Provider, key.Workspace)
 		if err := writeWorkspaceExclusions(key.Workspace, workspaceProviders(*lockFile, declared, key.Workspace), workspaceOwnership(lockFile, declared, manifests, key.Workspace)); err != nil {
 			if !provisioning.ExcludeWarning(err) && !errors.Is(err, fs.ErrPermission) {
 				return nil, fmt.Errorf("prune %s: %w", key.String(), err)
@@ -2449,6 +2451,15 @@ func pruneOrphanProjections(st syncStreams, lockFile *provisioning.LockFile, dec
 		fmt.Fprintf(st.out(), "[%s] pruned the projection in %s\n", key.Provider, key.Workspace)
 	}
 	return pruned, nil
+}
+
+// sweepProjectionBackups removes the copies of edited artifacts of a
+// projection that left the lockfile. A failure is a warning.
+func sweepProjectionBackups(st syncStreams, clientBaseDir, provider, workspace string) {
+	root := filepath.Join(clientBaseDir, provisioning.BackupDirName)
+	if err := provisioning.SweepBackups(root, provider, workspace, nil); err != nil {
+		fmt.Fprintf(st.err(), "warning: stale copies not removed from %s: %v\n", escapeControl(root), err)
+	}
 }
 
 // codexUntrustedDetail is the status/doctor text for a Codex workspace that is

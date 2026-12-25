@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +40,25 @@ func copilotWorkspaceSync(t *testing.T, ws string) (*provisioning.LockFile, prov
 // play" and the unbound one is an orphan to prune.
 func otherWorkspace() []syncProjection {
 	return []syncProjection{{Provider: string(configurator.ProviderCopilot), Workspace: "/elsewhere", Scope: contract.ScopeProject}}
+}
+
+// The copies of a pruned projection's edited artifacts go with it.
+func TestUnbindSyncRemovesTheProjectionsCopies(t *testing.T) {
+	var out, errb bytes.Buffer
+	lf, key := copilotWorkspaceSync(t, t.TempDir())
+	client := t.TempDir()
+	root := filepath.Join(client, provisioning.BackupDirName)
+	sum := sha256.Sum256([]byte(key.Workspace))
+	scope := filepath.Join(root, key.Provider, fmt.Sprintf("ws-%x", sum[:6]))
+	if err := os.MkdirAll(filepath.Join(scope, "agent", "reviewer", "files"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pruneOrphanProjections(syncStreams{Out: &out, Err: &errb}, lf, otherWorkspace(), nil, client, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(scope); !os.IsNotExist(err) {
+		t.Errorf("the copies survived the prune: %v", err)
+	}
 }
 
 // AC-sdc-13: after `workspace unbind` the next sync prunes the projection: a
