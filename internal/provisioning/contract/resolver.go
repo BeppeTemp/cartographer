@@ -63,7 +63,7 @@ type resolveEntry struct {
 // maxCauseDepth caps the nesting of a rendered cause chain.
 const maxCauseDepth = 8
 
-// machineUnmet judges an `env:` or `os:` entry on m: ok is true when it holds,
+// machineUnmet judges an `env:`, `os:` or `bin:` entry on m: ok is true when it holds,
 // otherwise cause says why not. A nil m is unknown, so unmet.
 func machineUnmet(m *Machine, req string) (cause string, ok bool) {
 	switch {
@@ -80,6 +80,13 @@ func machineUnmet(m *Machine, req string) (cause string, ok bool) {
 		}
 		if m.GOOS != strings.TrimPrefix(req, requiresOSPrefix) {
 			return "this machine is " + m.GOOS, false
+		}
+	case strings.HasPrefix(req, requiresBinPrefix):
+		if m == nil || m.HasBin == nil {
+			return MachineUnknownCause, false
+		}
+		if !m.HasBin(strings.TrimPrefix(req, requiresBinPrefix)) {
+			return "it is not on this machine's PATH", false
 		}
 	}
 	return "", true

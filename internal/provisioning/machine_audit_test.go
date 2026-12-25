@@ -14,7 +14,7 @@ import (
 var projectOptionsLiteral = regexp.MustCompile(`ProjectOptions\{((?:[^{}]|\{[^{}]*\})*)\}`)
 
 // A ProjectOptions literal without Machine means "this side does not know the
-// machine" (AC-secrets-run-21) and leaves every `env:` and `os:` requirement unmet. Client code must say what
+// machine" (AC-secrets-run-21) and leaves every `env:`, `os:` and `bin:` requirement unmet. Client code must say what
 // the machine is (provisioning.LocalMachine); only the server's view
 // (internal/mcpserver) leaves it empty on purpose (AC-secrets-run-21).
 func TestClientNeverBuildsProjectOptionsWithoutMachine(t *testing.T) {

@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 )
 
 // AC-secrets-run-19: env: and os: entries.
+// AC-requires-bin-1: bin: entries.
 func TestValidateRequires(t *testing.T) {
 	many := make([]string, MaxRequires+1)
 	for i := range many {
@@ -48,6 +50,9 @@ func TestValidateRequires(t *testing.T) {
 		{"os capitalised", []string{"os:Linux"}, "unknown operating system"},
 		{"second os", []string{"os:linux", "os:darwin"}, `"os:darwin": only one os: entry`},
 		{"negated env", []string{"!env:A"}, "negated"},
+		{"bin", []string{"bin:python3", "bin:python3.12", "bin:g++", "bin:7z", "bin:clang-18", "bin:" + strings.Repeat("a", 64)}, ""},
+		{"bin duplicate", []string{"bin:jq", "bin:jq"}, "duplicated"},
+		{"unknown kind names bin", []string{"template:a"}, "env, os or bin"},
 	}
 	for _, c := range cases {
 		err := ValidateRequires("skill", "me", c.entries)
@@ -59,6 +64,13 @@ func TestValidateRequires(t *testing.T) {
 		}
 		if err == nil || !strings.Contains(err.Error(), c.wantErr) {
 			t.Errorf("%s: error %v, want %q", c.name, err, c.wantErr)
+		}
+	}
+	for _, n := range []string{"", "a/b", `a\b`, "C:x", "a b", "a\tb", "a\n", "../x", "..", "a..b", "-x", ".x", strings.Repeat("a", 65), "a|b"} {
+		e := "bin:" + n
+		err := ValidateRequires("skill", "me", []string{e})
+		if err == nil || !strings.Contains(err.Error(), strconv.Quote(e)) || !strings.Contains(err.Error(), "not a plain program name") {
+			t.Errorf("%q: error %v", e, err)
 		}
 	}
 	// A reference to another kind of the same name is not a self-reference.
@@ -95,6 +107,7 @@ func TestValidateFrontmatterRequires_Forms(t *testing.T) {
 		"name: a\nrequires: [skill:b, agent:c]",
 		"name: a\nrequires:\n  - skill:b\n  - agent.delegate",
 		"name: a\nrequires: []",
+		"name: a\nrequires:\n  - bin:python3\n  - bin:g++",
 		"name: a",
 	}
 	for _, raw := range ok {
@@ -132,6 +145,12 @@ func TestValidateHookRequires(t *testing.T) {
 		if err := ValidateHookRequires("me", []byte(bad)); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
+	}
+	if err := ValidateHookRequires("me", []byte(`{"event":"Stop","command":"x","requires":["bin:node"]}`)); err != nil {
+		t.Errorf("bin: %v", err)
+	}
+	if err := ValidateHookRequires("me", []byte(`{"event":"Stop","command":"x","requires":["bin:a/b"]}`)); err == nil {
+		t.Error("bin:a/b accepted in hook.json")
 	}
 	// An empty list is the spelling of "nothing"; null and a bare key are not.
 	if err := ValidateHookRequires("me", []byte(`{"event":"Stop","command":"x","requires":[]}`)); err != nil {

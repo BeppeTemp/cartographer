@@ -11,7 +11,7 @@ import (
 )
 
 // The write gate and lint answer one question with one call
-// (provisioning.ValidateRequires): every example, accepted or refused by
+// (provisioning.ValidateRequires, AC-requires-bin-5): every example, accepted or refused by
 // validateArtifactContent, must be accepted or reported as requires_invalid
 // by an unscoped lint of the same file arriving by git.
 func TestRequiresGateAndLintAgree(t *testing.T) {
@@ -39,6 +39,8 @@ func TestRequiresGateAndLintAgree(t *testing.T) {
 		{"skill negated", "skill", "skills/me/SKILL.md", skillFM("requires: [\"!agent:x\"]\n"), true},
 		{"skill duplicate", "skill", "skills/me/SKILL.md", skillFM("requires: [agent:x, agent:x]\n"), true},
 		{"skill unknown capability", "skill", "skills/me/SKILL.md", skillFM("requires: [nope.cap]\n"), true},
+		{"skill ok bin", "skill", "skills/me/SKILL.md", skillFM("requires: [bin:python3]\n"), false},
+		{"skill bad bin", "skill", "skills/me/SKILL.md", skillFM("requires: [bin:a/b]\n"), true},
 		{"agent ok", "agent", "agents/me.md", agentFM("requires: [skill:other]\n"), false},
 		{"agent self", "agent", "agents/me.md", agentFM("requires: [agent:me]\n"), true},
 		{"agent bad name", "agent", "agents/me.md", agentFM("requires: [skill:../x]\n"), true},
