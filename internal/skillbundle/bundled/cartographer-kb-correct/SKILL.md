@@ -1,7 +1,7 @@
 ---
 name: cartographer-kb-correct
 description: Use when someone says a Cartographer KB is wrong (a fact, a step, a date, an owner) or a page contradicts reality - find whether the error is the KB's (a bad distillation, placement or stale synthesis) or the source's, measure which other pages it reaches, record the person's correction as a Source, fix the pages it covers and propose a lesson so the same error does not return. For a new source that disagrees with the KB use cartographer-kb-ingest.
-version: "1.0"
+version: "1.1"
 ---
 # KB Correct - Skill
 
@@ -46,10 +46,13 @@ is an opinion, and it would outrank the sources the page cites.
 
 ### 3. Measure the reach
 Build the list of pages the error reaches, each with how:
-- **Same source.** `source_list` with `status: "*"` and `scope: <Source ID>` (without `scope` the list
-  stops at 50 Sources by default): the `cited_by_ids` of the Source at fault
-  (`source-error`, `source-outdated`) or of the one that was misread (`kb-error`, other pages written
-  in the same ingest).
+- **Same source.** `concept_list` with `where: ["provenance=<Source ID>"]`: the pages, with title
+  and type, that cite the Source at fault (`source-error`, `source-outdated`) or the one that was
+  misread (`kb-error`, other pages written in the same ingest). When `truncated`, continue from
+  `next_offset`. For the Source's own record (and its `cited_by_ids`), `source_list` with
+  `status: "*"` and `scope: <Source ID>`: `scope` is a prefix, so a longer ID may come with it (a token narrowed to maps or journals is
+  refused an ID there: pass the ledger's name, `sources` by default, with `limit: 500`: the default
+  keeps only the 50 oldest and does not say it cut; 500 entries back may be cut too).
 - **Same claim.** `search` for the claim's distinctive words (a value, a name, a version), with
   `record_miss: false`.
 - **Built on it.** `graph_neighbors` with `direction: in` from the page: pages that link to it and
@@ -121,7 +124,7 @@ writes: the commits, the pages left for later and why. Every write is a revertib
 
 ## Reference
 
-- Tools: `concept_read`, `concept_history`, `source_list`, `search`, `graph_neighbors`,
+- Tools: `concept_read`, `concept_history`, `concept_list`, `source_list`, `search`, `graph_neighbors`,
   `source_register`, `concept_patch`, `concept_batch`, `supersede`, `gate_check`, `log_append`.
 - Related skills: `cartographer-kb-ingest` (its `references/source-authority.md`),
   `cartographer-kb-ingest-plan` (extraction rules), `cartographer-kb-doctor`.

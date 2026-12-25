@@ -47,5 +47,9 @@ which the KB states in the same sentence of `instructions.md`.
 - **When answering**: say which level backs a claim when it matters, and flag a claim whose only
   sources are below `team` (or the KB's equivalent).
 - **When a source is found wrong**: lower its `authority`, or record the error in its body, once;
-  the pages that cite it are found with `source_list` with `status: "*"` and `scope: <Source ID>`
-  (`cited_by_ids`), not by searching. Without `scope` the list stops at 50 Sources by default.
+  the pages that cite it are found with `concept_list` with `where: ["provenance=<Source ID>"]`, not
+  by searching (`truncated`: continue from `next_offset`). The Source's own record, with its
+  `cited_by_ids`, is in `source_list` with `status: "*"` and `scope: <Source ID>`; `scope` is a
+  prefix, so a longer ID may come with it. A token narrowed to maps or journals is refused an ID
+  there: pass the ledger's name (`sources` by default), with `limit: 500`: the default keeps the 50
+  oldest and does not say it cut.
