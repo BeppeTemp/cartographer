@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -51,6 +52,17 @@ var (
 // them), derived from nothing that can change without the revision, never from
 // the title.
 func UnitID(unitMap, feedID, locator, revision, key string) string {
+	return hashID(unitMap, feedID+"|"+locator+"|"+revision, key)
+}
+
+// RevisitID is the ID of a document that went back to a revision that already has
+// a unit: the hash of UnitID with "|<seq>" added. Only a revisit has the counter:
+// a counter in every ID would ingest each known document again after an upgrade.
+func RevisitID(unitMap, feedID, locator, revision, key string, seq int) string {
+	return hashID(unitMap, feedID+"|"+locator+"|"+revision+"|"+strconv.Itoa(seq), key)
+}
+
+func hashID(unitMap, seed, key string) string {
 	slug := strings.Trim(slugRE.ReplaceAllString(strings.ToLower(key), "-"), "-")
 	if len(slug) > 40 {
 		slug = strings.Trim(slug[:40], "-")
@@ -58,7 +70,7 @@ func UnitID(unitMap, feedID, locator, revision, key string) string {
 	if slug == "" {
 		slug = "entry"
 	}
-	sum := sha256.Sum256([]byte(feedID + "|" + locator + "|" + revision))
+	sum := sha256.Sum256([]byte(seed))
 	return unitMap + "/" + slug + "-" + hex.EncodeToString(sum[:4])
 }
 

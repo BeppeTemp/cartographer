@@ -124,7 +124,8 @@ func (k *pkb) callTool(name string, args any) (client.ToolOutput, error) {
 		for _, pid := range ids {
 			f := map[string]any{}
 			e := map[string]any{"id": pid, "fields": f}
-			for _, key := range a["fields"].([]any) {
+			fields, _ := a["fields"].([]any) // closeSource asks for none
+			for _, key := range fields {
 				if key == "content_hash" {
 					e["content_hash"] = fmt.Sprint(k.pages[pid].ver)
 				} else if v, ok := k.pages[pid].fm[key.(string)]; ok {
