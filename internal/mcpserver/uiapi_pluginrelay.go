@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -32,6 +33,8 @@ const (
 	relayMaxBody   = 64 << 10 // the request body
 	relayMaxResult = 1 << 20  // the result text (starcore.MaxResultBytes, which mcpserver does not link)
 	relayMaxError  = 4 << 10  // the error text handed back
+
+	relayTooLarge = "the tool's result is too large"
 
 	codeOriginNotAllowed = "origin_not_allowed"
 	codeRelayHeader      = "relay_header_required"
@@ -155,16 +158,28 @@ func (m *MultiKBServer) uiPluginCall(w http.ResponseWriter, r *http.Request, plu
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
 	}
-	res := srv.callTool(r.Context(), served, args)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	var stream *relayStream
+	if acceptsRelayStream(r.Header) {
+		if stream = newRelayStream(w, cancel); stream != nil {
+			ctx = core.WithPageSink(ctx, stream)
+		}
+	}
+	res := srv.callTool(ctx, served, args)
 	var text strings.Builder
 	for _, b := range res.Content {
 		text.WriteString(b.Text)
+	}
+	if stream != nil && stream.close() {
+		stream.finish(res, text.String())
+		return
 	}
 	switch {
 	case res.IsError:
 		writeUIJSON(w, http.StatusOK, map[string]string{"error": cutUTF8(text.String(), relayMaxError)})
 	case text.Len() > relayMaxResult:
-		relayRefuse(w, http.StatusRequestEntityTooLarge, codeResultTooLarge, "the tool's result is too large")
+		relayRefuse(w, http.StatusRequestEntityTooLarge, codeResultTooLarge, relayTooLarge)
 	default:
 		writeUIJSON(w, http.StatusOK, map[string]string{"result": text.String()})
 	}
