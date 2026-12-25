@@ -65,7 +65,7 @@ func crossOutEdges(ctx context.Context, k *kb.KB, links []kb.CrossLink) []crossE
 // when the caller may not read that page (no grant on its KB, or the page is
 // outside its rights): it is then not told it exists, and is not counted.
 func crossInEdge(ctx context.Context, k *kb.KB, ref kb.CrossRef) (crossEdge, bool) {
-	src, canonical, mounted := crossMounted(k, ref.KB)
+	src, canonical, mounted := crossMounted(ctx, k, ref.KB)
 	if !mounted || !kbRosterVisible(ctx, canonical) || !Visible(ctx, src, string(ref.ID)) {
 		return crossEdge{}, false
 	}

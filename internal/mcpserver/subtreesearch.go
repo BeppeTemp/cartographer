@@ -51,7 +51,7 @@ func reachScope(ctx requestContext, k *kb.KB, names []string, depth func(i int) 
 			continue
 		}
 		t, ok := m.Lookup(n)
-		if !ok || searchStateFor(t) == nil {
+		if !ok || searchStateSeenBy(ctx, t) == nil {
 			continue // not mounted here, or never registered: absent
 		}
 		c.KBs = append(c.KBs, reachKB{Name: n, Depth: depth(i), Up: up, Down: !up})
@@ -66,7 +66,7 @@ func ancestorsReach(ctx requestContext, k *kb.KB) reachCandidates {
 		return c
 	}
 	ancestors, err := kb.Lineage(kb.RelationEnv{
-		Mounts:   k.Mounts(),
+		Mounts:   mountsSeenBy(ctx, k),
 		Readable: func(n string) bool { return kbRosterVisible(ctx, n) },
 		Expand:   wholeIn(ctx, k),
 	}, k)
@@ -105,7 +105,7 @@ func descendantsReach(ctx requestContext, k *kb.KB) reachCandidates {
 // the caller reads k only in part). A failed walk is an error, never "none";
 // its cause goes to the log.
 func descendantsWalk(ctx requestContext, k *kb.KB) ([]kb.Descendant, error) {
-	m := k.Mounts()
+	m := mountsSeenBy(ctx, k)
 	if m == nil || !WholeVisible(ctx, k, false) {
 		return nil, nil
 	}
@@ -258,7 +258,7 @@ func wideFor(ctx requestContext, k *kb.KB) (lineagePlan, error) {
 		if m == nil || !kbRosterVisible(ctx, n) {
 			continue
 		}
-		if t, ok := m.Lookup(n); !ok || searchStateFor(t) == nil {
+		if t, ok := m.Lookup(n); !ok || searchStateSeenBy(ctx, t) == nil {
 			continue
 		}
 		all = append(all, reachKB{Name: n})

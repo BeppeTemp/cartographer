@@ -113,7 +113,7 @@ func toolConceptTransfer(src *kb.KB, deps Deps) Tool {
 		dst, ok := deps.KBByName(p.TargetKB)
 		// D1096: a mounted KB the principal cannot read answers like one that
 		// is not mounted, on a routed connection or not.
-		if !ok || !kbRosterVisible(ctx, p.TargetKB) {
+		if !ok || unmountedSeenBy(ctx, dst) || !kbRosterVisible(ctx, p.TargetKB) {
 			return errorResult(fmt.Sprintf("unknown target_kb %q", p.TargetKB)), nil
 		}
 		srcName := kbName(src)

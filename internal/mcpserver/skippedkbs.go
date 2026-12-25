@@ -18,6 +18,9 @@ type SkippedKB struct {
 	Reason string `json:"reason"`
 	// Retrying is true for a clone that is attempted again with back-off.
 	Retrying bool `json:"retrying,omitempty"`
+	// LiveRetry is true when a retry that succeeds mounts the KB in the
+	// running server, with no restart.
+	LiveRetry bool `json:"-"`
 }
 
 // SkippedKBs is the registry of the KBs a start could not mount. The retry of a
@@ -38,6 +41,16 @@ func (s *SkippedKBs) Set(row SkippedKB) {
 	s.mu.Lock()
 	s.rows[row.Name] = row
 	s.mu.Unlock()
+}
+
+// Clear forgets a KB that is mounted now.
+func (s *SkippedKBs) Clear(name string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.rows, name)
 }
 
 // Lookup returns the skipped KB of that name.
@@ -80,7 +93,10 @@ func (m *MultiKBServer) notMountedText(ctx context.Context, name string) string 
 		return ""
 	}
 	text := "kb " + quoteJoin([]string{name}) + " is not mounted on this server: " + row.Reason
-	if row.Retrying {
+	switch {
+	case row.Retrying && row.LiveRetry:
+		text += " (the server retries the clone and mounts the KB when it succeeds)"
+	case row.Retrying:
 		text += " (the server retries the clone; a restart then mounts the KB)"
 	}
 	return text

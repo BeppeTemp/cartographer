@@ -68,7 +68,13 @@ func gitWrap(k *kb.KB, t Tool) Tool {
 		var syncInDur, handlerDur, commitDur, pushDur time.Duration
 		var pushAsync bool
 		start := time.Now()
-		k.WithGitLock(func() error { //nolint:errcheck // inner func always returns nil
+		lock := k.WithGitLock
+		if isUnattended(ctx) {
+			// An unmount cancels the background repair and waits for it: the
+			// repair must not sit behind a client's write meanwhile.
+			lock = func(fn func() error) error { return k.WithGitLockContext(ctx, fn) }
+		}
+		if err := lock(func() error {
 			// A preview (Tool.Previews) judges the clone as it is and restores
 			// it: it neither syncs nor commits external changes.
 			preview := orig.Previews != nil && orig.Previews(args)
@@ -224,7 +230,9 @@ func gitWrap(k *kb.KB, t Tool) Tool {
 				appendAuthorWarning(ctx, k, &res)
 			}
 			return nil
-		})
+		}); err != nil { // fn returns nil: only the wait was cancelled
+			return ToolResult{}, err
+		}
 		total := time.Since(start)
 		log.Print(formatTiming(commitMessage(orig.Name, args), syncInDur, handlerDur, commitDur, pushDur, pushAsync, total))
 		return res, handlerErr
@@ -676,8 +684,8 @@ type readRefresh struct {
 	wg      sync.WaitGroup
 }
 
-// readRefreshes maps *kb.KB to its *readRefresh. KBs live as long as the
-// server, so entries are never removed.
+// readRefreshes maps *kb.KB to its *readRefresh. An unmount removes the entry
+// (UnmountKB).
 var readRefreshes sync.Map
 
 func readRefreshFor(k *kb.KB) *readRefresh {

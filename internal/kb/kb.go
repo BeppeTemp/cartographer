@@ -127,6 +127,12 @@ type KB struct {
 	// serve start; read it through Mounts().
 	mounts mountsHolder
 
+	// attached is what the server keeps with this KB (Attach).
+	attached atomic.Value
+
+	// detached says the server unmounted this KB (SetDetached).
+	detached atomic.Bool
+
 	// crossDigest memoizes CrossInboundDigest (crosslink_resolve.go).
 	crossDigest crossDigestMemo
 

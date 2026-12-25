@@ -14,14 +14,14 @@ import (
 // is not part of Run (it depends on other KBs), and the finding's OtherKBs are
 // the KBs on the path, so a caller who does not read all of them is not shown
 // it.
-func ContainsFindings(k *kb.KB) ([]Finding, error) {
-	cycles, err := kb.ContainsCycles(kb.RelationEnv{Mounts: k.Mounts()}, k)
+func ContainsFindings(k *kb.KB, mounts kb.Mounts) ([]Finding, error) {
+	cycles, err := kb.ContainsCycles(kb.RelationEnv{Mounts: mounts}, k)
 	if err != nil {
 		return nil, err
 	}
 	current := func(name string) string {
-		if m := k.Mounts(); m != nil {
-			return m.Canonical(name)
+		if mounts != nil {
+			return mounts.Canonical(name)
 		}
 		return name
 	}

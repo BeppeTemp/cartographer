@@ -21,7 +21,7 @@ func chainFor(ctx context.Context, k *kb.KB) (kb.Chain, error) {
 		return kb.Chain{Self: k.MountName(), Ancestors: []kb.ChainEntry{}}, nil
 	}
 	chain, err := kb.AncestorChain(kb.ChainEnv{
-		Mounts:   k.Mounts(),
+		Mounts:   mountsSeenBy(ctx, k),
 		Readable: func(n string) bool { return kbRosterVisible(ctx, n) },
 		Whole:    wholeIn(ctx, k),
 	}, k)

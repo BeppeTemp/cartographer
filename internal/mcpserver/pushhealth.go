@@ -50,13 +50,24 @@ func (c *pushHealthCache) peek(name string) *KBPush {
 	return c.entries[name].val
 }
 
-// refresh reads k's push state and stores it. TRAP: git runs outside the lock,
-// or every /health would wait for the slowest KB.
-func (c *pushHealthCache) refresh(name string, k *kb.KB, now time.Time) {
+// drop forgets name, a KB that was unmounted.
+func (c *pushHealthCache) drop(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.entries, name)
+}
+
+// refresh reads k's push state and stores it if mounted still says k is served:
+// the refresher works on a list it took before. TRAP: git runs outside the
+// lock, or every /health would wait for the slowest KB.
+func (c *pushHealthCache) refresh(name string, k *kb.KB, now time.Time, mounted func() bool) {
 	val := pushHealthFor(k, now)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reads++
+	if !mounted() {
+		return
+	}
 	if c.entries == nil {
 		c.entries = map[string]pushHealthEntry{}
 	}
@@ -83,10 +94,16 @@ func (m *MultiKBServer) refreshPushHealth(ctx context.Context) {
 		go func(name string, k *kb.KB) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			m.pushHealth.refresh(name, k, time.Now())
+			mounted := func() bool {
+				srv := m.set().servers[name]
+				return srv != nil && srv.kbRef == k
+			}
+			m.pushHealth.refresh(name, k, time.Now(), mounted)
 			// This pass covers every mounted KB, also one nobody reads or
 			// writes, so it is what pushes a commit left behind.
-			k.RetryPush(time.Now())
+			if mounted() {
+				k.RetryPush(time.Now())
+			}
 		}(name, srv.kbRef)
 	}
 	wg.Wait()

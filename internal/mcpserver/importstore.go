@@ -142,12 +142,41 @@ func newImportStore(k *kb.KB) *importStore {
 var importStores sync.Map // KB root -> *importStore
 
 // importStoreFor is the KB's store for this process: one mutex and one timer.
+// TRAP: the key is the root and the store holds its *kb.KB, so a store of an
+// unmounted KB (a late request can create one) is replaced, never handed to
+// the KB mounted again from the same folder.
 func importStoreFor(k *kb.KB) *importStore {
-	if v, ok := importStores.Load(k.Root); ok {
-		return v.(*importStore)
+	for {
+		v, ok := importStores.Load(k.Root)
+		if !ok {
+			v, _ = importStores.LoadOrStore(k.Root, newImportStore(k))
+		}
+		st := v.(*importStore)
+		if st.k == k {
+			return st
+		}
+		if fresh := newImportStore(k); importStores.CompareAndSwap(k.Root, st, fresh) {
+			st.stopTimer()
+			return fresh
+		}
 	}
-	v, _ := importStores.LoadOrStore(k.Root, newImportStore(k))
-	return v.(*importStore)
+}
+
+// dropImportStore forgets the store of k, a KB that was unmounted.
+func dropImportStore(k *kb.KB) {
+	if v, ok := importStores.Load(k.Root); ok {
+		if st := v.(*importStore); st.k == k && importStores.CompareAndDelete(k.Root, st) {
+			st.stopTimer()
+		}
+	}
+}
+
+func (st *importStore) stopTimer() {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.timer != nil {
+		st.timer.Stop()
+	}
 }
 
 // sweepImports removes what expired (one ReadDir): at mount, before every write

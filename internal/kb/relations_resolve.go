@@ -129,6 +129,9 @@ func (env RelationEnv) edge(node *KB, rel Relation) (relationEdge, string, error
 	}
 	origin, ok, err := env.originOf(t)
 	if err != nil {
+		if t.detached.Load() { // unmounted, its folder may be gone (SetDetached)
+			return relationEdge{}, RelationNotMounted, nil
+		}
 		return relationEdge{}, "", &targetReadError{err}
 	}
 	if !ok {
@@ -169,7 +172,7 @@ func (env RelationEnv) walk(self *KB, start relationEdge, entered map[string]boo
 			return nil
 		}
 		rels, err := env.relationsOf(e.target)
-		if err != nil {
+		if err != nil && !e.target.detached.Load() {
 			return err
 		}
 		for _, r := range rels {

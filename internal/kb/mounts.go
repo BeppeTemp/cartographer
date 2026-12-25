@@ -126,6 +126,18 @@ func (k *KB) Mounts() Mounts {
 	return nil
 }
 
+// Attach keeps v with this KB, for as long as the KB itself is referenced.
+// The package does not read it; every call must pass the same concrete type.
+func (k *KB) Attach(v any) { k.attached.Store(v) }
+
+// Attached is what Attach kept, nil when nothing was.
+func (k *KB) Attached() any { return k.attached.Load() }
+
+// SetDetached says the server no longer serves this KB, which the Mounts of
+// other KBs may still hold. Its folder can then be removed: a cross-KB lookup
+// that cannot read it leaves it out instead of failing for every other KB.
+func (k *KB) SetDetached(v bool) { k.detached.Store(v) }
+
 // MountName is the name this KB is mounted under: the entry of Names() whose
 // Lookup is this very *KB (an alias never counts). Empty when Mounts() is nil
 // or the KB is not in the set.
