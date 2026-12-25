@@ -1870,7 +1870,7 @@ func TestPrintApplySummary_UnresolvedPlaceholderWarningKeepsItsLines(t *testing.
 	if strings.Contains(out, "\x1b") || !strings.Contains(out, `\x1b`) {
 		t.Errorf("output = %q, want the ESC escaped", out)
 	}
-	if !strings.Contains(out, "\n  fix: cartographer paths set") {
+	if !strings.Contains(out, "\n      run: cartographer paths set repo:x \"<folder>\"\n") {
 		t.Errorf("output = %q, want the fix line on its own line", out)
 	}
 }
@@ -1893,8 +1893,91 @@ func TestPrintApplySummary_MCPSkippedForUnresolvedPlaceholder(t *testing.T) {
 	if !strings.Contains(out, "mcp/srv") || !strings.Contains(out, "repo:srv") || !strings.Contains(out, "skipped until they resolve") {
 		t.Errorf("the skipped descriptor is not named with its key: %q", out)
 	}
+	// AC-missing-local-path-5
+	if !strings.Contains(out, "(cartographer paths list); run cartographer paths set repo:srv \"<folder>\", then cartographer sync") {
+		t.Errorf("the skipped line must carry the command: %q", out)
+	}
 	if strings.Contains(out, "unsupported") || strings.Contains(out, "left verbatim") {
 		t.Errorf("output = %q, want no unsupported line and no left verbatim", out)
+	}
+}
+
+// Past three keys the skipped line carries no command, only `paths list`.
+func TestPrintApplySummary_MCPSkippedWithFourKeys(t *testing.T) {
+	keys := []string{"path:a", "path:b", "path:c", "path:d"}
+	results := map[string]provisioning.AppliedResult{"claude": {
+		MCPSkipped: []provisioning.MCPSkip{{
+			Artifact: contract.Artifact{Kind: "mcp", Name: "srv", Source: "kb:kb-a"},
+			Keys:     keys,
+		}},
+		MCPOnlyUnresolved: keys,
+	}}
+	out := withStdout(t, func() { printApplySummary(os.Stdout, t.TempDir(), results, false, nil) })
+	// AC-missing-local-path-5
+	if !strings.Contains(out, "path:d; the entry is skipped until they resolve (cartographer paths list)\n") || strings.Contains(out, "paths set") {
+		t.Errorf("four keys: the line must name `paths list` and no command: %q", out)
+	}
+}
+
+// A key unresolved at the previous sync changes neither the exit code nor the
+// lock of the next one.
+func TestCmdSync_StillUnresolvedKeyKeepsExitCodeAndLock(t *testing.T) {
+	content := []byte("---\nname: cites\ndescription: test\n---\nRead {{path:x}}.\n")
+	payload, err := json.Marshal(map[string]any{"revision": "r", "artifacts": []map[string]any{{
+		"kind": "skill", "name": "cites", "source": "kb:alpha",
+		"content_hash": provisioning.ContentHashFiles([]contract.ArtifactFile{{Path: "SKILL.md", Content: content}}),
+		"files":        []map[string]any{{"path": "SKILL.md", "content_b64": base64.StdEncoding.EncodeToString(content)}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			_, _ = w.Write([]byte(`{"status":"ok","version":"9","kbs":[{"name":"alpha"}]}`))
+			return
+		}
+		var req struct {
+			ID int `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+			"content": []map[string]string{{"type": "text", "text": string(payload)}},
+		}})
+	}))
+	defer srv.Close()
+	home := t.TempDir()
+	setHome(t, home)
+	cfg := &clientconfig.Config{ServerURL: srv.URL + "/mcp", ServerName: "cartographer", Agents: []string{"claude"}, KnownKBs: []string{"alpha"}}
+	if err := clientconfig.Save(home, cfg); err != nil {
+		t.Fatal(err)
+	}
+	sync := func() (code int, out, lock string) {
+		out = withStdout(t, func() { withStderr(t, func() { code = cmdSync(nil) }) })
+		data, err := os.ReadFile(lockFilePath(home))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code, out, string(data)
+	}
+	firstCode, first, firstLock := sync()
+	secondCode, second, secondLock := sync()
+	if !strings.Contains(first, "cartographer paths set path:x \"<folder>\"") || strings.Contains(second, "paths set") || !strings.Contains(second, "1 placeholder(s) not resolved") {
+		t.Fatalf("want the detail once, then the summary line:\n%s\n%s", first, second)
+	}
+	// AC-missing-local-path-4
+	if firstCode != 0 || secondCode != firstCode {
+		t.Errorf("exit codes = %d, %d, want 0 both", firstCode, secondCode)
+	}
+	if secondLock != firstLock {
+		t.Errorf("the lock changed:\n%s\n%s", firstLock, secondLock)
+	}
+}
+
+// A key outside the grammar gets no `paths set`, which would refuse it.
+func TestSkippedKeysAdvice_InvalidKeyAsksToRename(t *testing.T) {
+	got := skippedKeysAdvice([]string{"path:a|b"})
+	if strings.Contains(got, "paths set") || !strings.Contains(got, `rename the key "path:a|b" in the KB`) {
+		t.Errorf("advice = %q", got)
 	}
 }
 
@@ -2054,5 +2137,22 @@ func TestDecodePulledArtifactIgnoresApprovalHashWhereThereIsNone(t *testing.T) {
 	art, err = decodePulledArtifact(instr, &issues)
 	if err != nil || art.ApprovalHash != "" {
 		t.Errorf("instructions: %q, %v", art.ApprovalHash, err)
+	}
+}
+
+// The declaration the lock holds for an unresolved key reaches the question of
+// the sync warning.
+func TestUnresolvedAcross_DeclarationReachesTheQuestion(t *testing.T) {
+	results := map[string]provisioning.AppliedResult{"claude": {NewLock: provisioning.Lock{
+		UnresolvedPlaceholders: map[string]string{"path:x": "no entry"},
+		PlaceholderDecls:       map[string]contract.PathDecl{"path:x": {Description: "Shared contracts"}},
+	}}}
+	unresolved, fresh, decls := unresolvedAcross(results, nil)
+	if decls["path:x"].Description != "Shared contracts" {
+		t.Errorf("decls = %v", decls)
+	}
+	w := provisioning.UnresolvedPlaceholdersWarningMCP(unresolved, fresh, nil, decls)
+	if !strings.Contains(w, `"Shared contracts"`) {
+		t.Errorf("warning lacks the description:\n%s", w)
 	}
 }

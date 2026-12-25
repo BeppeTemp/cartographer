@@ -8,10 +8,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+	"github.com/BeppeTemp/cartographer/internal/mcpexec"
+	"github.com/BeppeTemp/cartographer/internal/okf"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/repoindex"
@@ -53,10 +56,10 @@ func TestDoConnect_UnresolvedPlaceholderNonTTYPrintsFix(t *testing.T) {
 		t.Errorf("sources = %v, want [alpha]", got)
 	}
 	out := withStdout(t, func() { printConnectResult(dir, opts.Providers, opts, res) })
-	if !strings.Contains(out, "cartographer paths set <key> <path>") || !strings.Contains(out, "1 placeholder(s) not resolved") {
+	if !strings.Contains(out, "cartographer paths set path:x <folder>") || !strings.Contains(out, "1 placeholder(s) not resolved") {
 		t.Errorf("non-TTY connect must print the fix command:\n%s", out)
 	}
-	if strings.Count(out, "path:x") != 1 {
+	if strings.Count(out, "\n    path:x\n") != 1 {
 		t.Errorf("the key must be reported once:\n%s", out)
 	}
 }
@@ -359,9 +362,56 @@ func TestUnresolvedAcross_NewSinceLastSync(t *testing.T) {
 		NewLock:         provisioning.Lock{UnresolvedPlaceholders: map[string]string{"path:old": "r", "path:new": "r", "path:off": "r"}},
 		PriorUnresolved: []string{"path:old"},
 	}}
-	un, fresh := unresolvedAcross(results, []string{"path:off"})
+	un, fresh, _ := unresolvedAcross(results, []string{"path:off"})
 	if len(un) != 2 || !fresh["path:new"] || fresh["path:old"] || fresh["path:off"] {
 		t.Errorf("unresolved=%v fresh=%v", un, fresh)
+	}
+}
+
+// okf.PathsSetCommand repeats the plain-word rule of mcpexec.SafeKey, which it
+// cannot import: the two must agree.
+func TestPathsSetCommandAgreesWithSafeKey(t *testing.T) {
+	for _, key := range []string{"x", "org/x", "a.b_c-d", "-x", "a b", "a&calc", "a;b", "x\u2019", "$HOME", "a\nb", "a`b", "a|b", "{x}", "<k>"} {
+		id := "path:" + key
+		cmd, ok := okf.PathsSetCommand(id)
+		if want := mcpexec.SafeKey(id) && okf.ValidPlaceholderKey(key); ok != want {
+			t.Errorf("PathsSetCommand(%q) = %q, %v; want ok=%v", id, cmd, ok, want)
+		}
+	}
+}
+
+// AC-missing-local-path-6: the first line of a key and the stdout of `resolve`
+// are what scripts read; the advice is on lines of its own.
+func TestCmdPathsList_QuestionUnderUnresolvedKey(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	target := t.TempDir()
+	writeClientConfig(t, home, "paths:\n  ok: "+strconv.Quote(target)+"\n")
+	lf := provisioning.LockFile{Providers: map[string]provisioning.Lock{"claude": {
+		Provider:               "claude",
+		ResolvedPlaceholders:   map[string]string{"path:ok": target},
+		UnresolvedPlaceholders: map[string]string{"path:x": "no entry"},
+		PlaceholderDecls:       map[string]contract.PathDecl{"path:x": {Description: "Shared contracts"}},
+	}}}
+	if err := provisioning.WriteLockFile(lockFilePath(home), lf); err != nil {
+		t.Fatal(err)
+	}
+	out := withStdout(t, func() { cmdPathsList(nil) })
+	for _, want := range []string{
+		"path:ok\t-\t" + escapeControl(target) + "\n",
+		"path:x\t-\tUNRESOLVED: no entry\n\tShared contracts\n" +
+			"\tAsk the person where this folder is on this computer: \"Shared contracts\"; run: cartographer paths set path:x <folder>\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	var code int
+	if out := withStdout(t, func() { code = cmdResolve([]string{"path:ok"}) }); out != target+"\n" || code != 0 {
+		t.Errorf("resolved resolve: stdout = %q, exit %d", out, code)
+	}
+	if out := withStdout(t, func() { code = cmdResolve([]string{"path:x"}) }); out != "" || code != 1 {
+		t.Errorf("unresolved resolve: stdout = %q, exit %d", out, code)
 	}
 }
 

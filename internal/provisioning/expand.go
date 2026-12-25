@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -367,8 +368,8 @@ const placeholderParagraph = "### Local paths\n\n" +
 	"The server never expands them: only this machine knows where things are. " +
 	"The ones resolved here are listed in the table below, when there are any. " +
 	"For any other, run `cartographer resolve <kind>:<key>` (e.g. `cartographer resolve repo:name`); " +
-	"if that fails, ask the user for the path instead of guessing it, and record the answer with " +
-	"`cartographer paths set <kind>:<key> <path>`. " +
+	"if that fails, ask the user where that folder is (never guess), run " +
+	"`cartographer paths set <kind>:<key> <path>` and `cartographer sync`. " +
 	// D263: the KB declares its vocabulary; a key coined in one page is one
 	// more manual mapping on every machine.
 	"When writing to a KB, cite only the keys declared in its `paths.yaml` (read it with `artifact_read`), " +
@@ -449,13 +450,15 @@ func buildPathsTable(resolved map[string]string) string {
 // printed once. Callers aggregate across providers first: the same key
 // missing for three providers is one problem.
 func UnresolvedPlaceholdersWarning(unresolved map[string]string, fresh map[string]bool) string {
-	return UnresolvedPlaceholdersWarningMCP(unresolved, fresh, nil)
+	return UnresolvedPlaceholdersWarningMCP(unresolved, fresh, nil, nil)
 }
 
 // UnresolvedPlaceholdersWarningMCP is UnresolvedPlaceholdersWarning for a sync
 // where mcpOnly names the keys only skipped MCP descriptors cite: those are not
-// left verbatim anywhere, so the summary does not say they are.
-func UnresolvedPlaceholdersWarningMCP(unresolved map[string]string, fresh map[string]bool, mcpOnly map[string]bool) string {
+// left verbatim anywhere, so the summary does not say they are. decls holds the
+// paths.yaml declarations of the keys (may be nil), for the question of each
+// fresh one.
+func UnresolvedPlaceholdersWarningMCP(unresolved map[string]string, fresh map[string]bool, mcpOnly map[string]bool, decls map[string]contract.PathDecl) string {
 	if len(unresolved) == 0 {
 		return ""
 	}
@@ -468,11 +471,11 @@ func UnresolvedPlaceholdersWarningMCP(unresolved map[string]string, fresh map[st
 	var b strings.Builder
 	switch {
 	case verbatim == len(unresolved):
-		fmt.Fprintf(&b, "%d placeholder(s) not resolved on this machine (left verbatim) — cartographer paths list", len(unresolved))
+		fmt.Fprintf(&b, "%d placeholder(s) not resolved on this machine (left verbatim): cartographer paths list shows each with the command that fixes it", len(unresolved))
 	case verbatim == 0:
-		fmt.Fprintf(&b, "%d placeholder(s) not resolved on this machine (cited only by skipped MCP descriptors) — cartographer paths list", len(unresolved))
+		fmt.Fprintf(&b, "%d placeholder(s) not resolved on this machine (cited only by skipped MCP descriptors): cartographer paths list shows each with the command that fixes it", len(unresolved))
 	default:
-		fmt.Fprintf(&b, "%d placeholder(s) not resolved on this machine (%d left verbatim, %d cited only by skipped MCP descriptors) — cartographer paths list", len(unresolved), verbatim, len(unresolved)-verbatim)
+		fmt.Fprintf(&b, "%d placeholder(s) not resolved on this machine (%d left verbatim, %d cited only by skipped MCP descriptors): cartographer paths list shows each with the command that fixes it", len(unresolved), verbatim, len(unresolved)-verbatim)
 	}
 
 	var ids []string
@@ -502,12 +505,43 @@ func UnresolvedPlaceholdersWarningMCP(unresolved map[string]string, fresh map[st
 	fmt.Fprintf(&b, "\n  new since the last sync (%d):", len(ids))
 	for _, reason := range order {
 		for _, id := range groups[reason] {
-			fmt.Fprintf(&b, "\n    %s", id)
+			writeKeyAdvice(&b, id, decls[id].Description)
 		}
 		fmt.Fprintf(&b, "\n    because: %s", reason)
 	}
-	b.WriteString("\n  fix: cartographer paths set <key> <path>, or, if it never exists here: cartographer paths ignore <key>")
+	// One ignore line per key, or one for them all when there are many.
+	ignore := []string{"<key>"}
+	if len(ids) <= 3 {
+		ignore = nil
+		for _, id := range ids {
+			if _, ok := okf.PathsSetCommand(id); !ok {
+				id = "<key>"
+			}
+			if !slices.Contains(ignore, id) {
+				ignore = append(ignore, id)
+			}
+		}
+	}
+	for _, id := range ignore {
+		fmt.Fprintf(&b, "\n  if it never exists here: cartographer paths ignore %s", id)
+	}
 	return b.String()
+}
+
+// writeKeyAdvice is the detail of one fresh key: its question and its command.
+// A key outside the grammar gets neither: no answer could be recorded for it.
+func writeKeyAdvice(b *strings.Builder, id, description string) {
+	fmt.Fprintf(b, "\n    %s", okf.ShownPlaceholderID(id))
+	if _, key, ok := okf.SplitPlaceholderID(id); !ok || !okf.ValidPlaceholderKey(key) {
+		return
+	}
+	fmt.Fprintf(b, "\n      %s", okf.PathsQuestion(id, description))
+	if cmd, ok := okf.PathsSetCommand(id); ok {
+		fmt.Fprintf(b, "\n      run: %s", cmd)
+	} else {
+		b.WriteString("\n      run: cartographer paths set with this key and the folder")
+	}
+	b.WriteString("\n      then: cartographer sync")
 }
 
 func scopeLabel(scope string) string {

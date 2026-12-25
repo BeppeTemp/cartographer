@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
+	"github.com/BeppeTemp/cartographer/internal/okf"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
@@ -118,7 +119,18 @@ func expandPlaceholders(ctx context.Context, d Deps, kb, slug, ref string, spec 
 				why = fmt.Sprintf(" (the KB's paths.yaml could not be read from the server: %s)", client.Escape(err.Error()))
 			}
 		}
-		return spec, fmt.Errorf("mcp %s: placeholder(s) %s not resolved on this machine%s; run `cartographer paths list`", ref, client.Escape(strings.Join(unresolved, ", ")), why)
+		var fix, rename strings.Builder
+		for _, id := range unresolved[:min(len(unresolved), 3)] {
+			if cmd, ok := okf.PathsSetCommand(id); ok {
+				fmt.Fprintf(&fix, ", `%s`", cmd)
+			} else if _, key, _ := okf.SplitPlaceholderID(id); !okf.ValidPlaceholderKey(key) {
+				// `paths set` refuses it: only the KB can fix it.
+				fmt.Fprintf(&rename, "; rename the key %s in the KB that cites it", okf.ShownPlaceholderID(id))
+			} else {
+				fmt.Fprintf(&fix, ", `cartographer paths set` with the key %s", okf.ShownPlaceholderID(id))
+			}
+		}
+		return spec, fmt.Errorf("mcp %s: placeholder(s) %s not resolved on this machine%s; run `cartographer paths list`%s, then `cartographer sync`%s", ref, client.Escape(strings.Join(unresolved, ", ")), why, fix.String(), rename.String())
 	}
 	have, targets := pr.ApprovedPaths(kb, slug)
 	switch {

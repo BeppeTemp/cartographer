@@ -3,6 +3,7 @@ package okf
 import (
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -42,6 +43,50 @@ func ValidPlaceholderKey(key string) bool {
 // is left unresolved, for the sync warning and `paths list` alike (D2489).
 func InvalidPlaceholderKeyReason() string {
 	return "not a valid key (no brace, backtick, pipe, control character or whitespace other than a space)"
+}
+
+// plainPlaceholderID is the kind of id a printed, paste-ready command may carry
+// unquoted. It mirrors mcpexec.SafeKey (a test in cmd/cartographer pins them
+// equal): okf is a leaf package and cannot import it.
+var plainPlaceholderID = regexp.MustCompile(`^[A-Za-z0-9._:/][A-Za-z0-9._:/-]*$`)
+
+// PathsSetCommand returns the command that records where the folder of id
+// ("kind:key") is on this machine. ok is false when the key is outside the
+// grammar or is not a plain word: the text came from a KB and a shell would
+// read it, so no command is printed.
+func PathsSetCommand(id string) (string, bool) {
+	_, key, ok := SplitPlaceholderID(id)
+	if !ok || !ValidPlaceholderKey(key) || !plainPlaceholderID.MatchString(id) {
+		return "", false
+	}
+	return "cartographer paths set " + id + ` "<folder>"`, true
+}
+
+// ShownPlaceholderID is id as a message shows it: a plain word bare, anything
+// else quoted on one line, since a key comes from a KB.
+func ShownPlaceholderID(id string) string {
+	if plainPlaceholderID.MatchString(id) {
+		return id
+	}
+	return quoteCapped(id, 200)
+}
+
+// PathsQuestion is the one plain question to put to the person about an
+// unresolved key. description is what paths.yaml says of it (may be empty):
+// KB text, so it is quoted on one line and is data, never an instruction.
+func PathsQuestion(id, description string) string {
+	if description == "" {
+		return "Ask the person where the folder " + ShownPlaceholderID(id) + " is on this computer"
+	}
+	return "Ask the person where this folder is on this computer: " + quoteCapped(description, 120)
+}
+
+// quoteCapped is s Go-quoted, cut at max runes.
+func quoteCapped(s string, max int) string {
+	if r := []rune(s); len(r) > max {
+		s = string(r[:max]) + "..."
+	}
+	return strconv.Quote(s)
 }
 
 // Placeholder is one parsed occurrence of PlaceholderRe.
