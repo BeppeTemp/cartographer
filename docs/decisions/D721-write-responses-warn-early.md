@@ -1,5 +1,6 @@
 ---
 topic: control-plane
+amended_by: D-new-pending-commits-leave
 ---
 
 # D721 — A write says what lint will flag and where the commit is

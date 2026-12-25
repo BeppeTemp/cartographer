@@ -296,7 +296,7 @@ func commitFailureResult(k *kb.KB, tool string, commitErr error, cleanBefore boo
 		}
 	}
 	if note != discardedNote {
-		k.SetGitStatus("failed", fmt.Errorf("commit: %w", commitErr))
+		k.SetGitStatus("failed", fmt.Errorf("%s: %w", kb.CommitFailed, commitErr))
 	}
 	return errorResult(fmt.Sprintf("%s: not saved, the commit failed: %s; %s", tool, hideKBRoot(k, commitErr.Error()), note))
 }
@@ -400,7 +400,7 @@ func pushAfterCommit(ctx context.Context, k *kb.KB, tool string, res *ToolResult
 	if _, hasRemote := k.HasRemote(); k.SyncOutDebounce > 0 && hasRemote {
 		k.SchedulePush()
 		k.MarkPushPending()
-		appendSyncWarning(ctx, res, k)
+		appendSyncWarning(ctx, res, k, true)
 		return 0, true
 	}
 	start := time.Now()
@@ -417,7 +417,7 @@ func pushAfterCommit(ctx context.Context, k *kb.KB, tool string, res *ToolResult
 			fmt.Fprintf(os.Stderr, "cartographer: git push failed (%s): %v\n", tool, syncErr)
 		}
 	}
-	appendSyncWarning(ctx, res, k)
+	appendSyncWarning(ctx, res, k, false)
 	return dur, false
 }
 
@@ -610,20 +610,27 @@ func localRemoteForms(raw string) []string {
 	return forms
 }
 
-func appendSyncWarning(ctx context.Context, res *ToolResult, k *kb.KB) {
+// appendSyncWarning adds the push state to the answer of a write. queued says
+// this write's push has not run yet, so a failure shown is an earlier one's.
+func appendSyncWarning(ctx context.Context, res *ToolResult, k *kb.KB, queued bool) {
 	s := k.GitStatusSnapshot()
 	if s.State != "failed" && s.State != "pending" && s.State != "degraded" {
 		return
 	}
 	info := map[string]any{"sync_state": s.State, "last_error": statusError(ctx, k, s)}
 	// The commit hint only when the push failed for a non-conflict reason:
-	// pending is the normal debounced push, and a conflict-degraded KB refuses
-	// the next write, so "retried on the next write" would be false.
-	pushFailed := s.State == "failed"
-	if s.State == "degraded" {
-		if cs, err := k.ListConflicts(); err == nil && len(cs) == 0 {
-			pushFailed = true
-		}
+	// pending is the normal debounced push, and with a conflict open or unmerged
+	// paths the push is not retried by itself (RetryPush).
+	pushFailed := false
+	if s.State == "failed" || s.State == "degraded" {
+		cs, err := k.ListConflicts()
+		files, ferr := gitx.UnmergedFiles(k.Root)
+		pushFailed = err == nil && len(cs) == 0 && ferr == nil && len(files) == 0
+	}
+	// Not for "degraded": its error is the fetch of this very write (D311).
+	previous := queued && s.State == "failed" && !s.FailedCommit()
+	if previous && s.LastAttemptAt != nil {
+		info["last_attempt_at"] = s.LastAttemptAt.Format(time.RFC3339)
 	}
 	if res.CommitSHA != "" && pushFailed {
 		info["committed"] = true
@@ -631,7 +638,10 @@ func appendSyncWarning(ctx context.Context, res *ToolResult, k *kb.KB) {
 		if s.UnpushedCommits != nil {
 			info["unpushed_commits"] = *s.UnpushedCommits
 		}
-		info["hint"] = "the change is committed and safe in the local clone; the push is retried on the next write or sync"
+		info["hint"] = "the change is committed and safe in the local clone; the push is retried by itself"
+		if previous {
+			info["hint"] = "the change is committed and safe in the local clone, and its push is queued: last_error is of the previous push. kb_status says how this one ended"
+		}
 	}
 	b, _ := json.Marshal(info)
 	res.Content = append(res.Content, ContentBlock{Type: "text", Text: string(b)})

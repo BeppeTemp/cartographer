@@ -149,8 +149,8 @@ type KB struct {
 	// inline, taking the push off the critical path of a write response.
 	// The worker waits SyncOutDebounce after the last SchedulePush signal
 	// before actually pushing, coalescing a burst of writes into one push.
-	// Zero disables the worker entirely: gitWrap calls SyncOut inline — see
-	// pushworker.go. The server sets it to DefaultSyncOutDebounce, or to zero on
+	// With zero gitWrap calls SyncOut inline, and only a retry (RetryPush)
+	// starts the worker — see pushworker.go. The server sets it to DefaultSyncOutDebounce, or to zero on
 	// a platform that freezes an idle instance (SyncOutDebounceFor); it is not a
 	// setting (D903).
 	SyncOutDebounce time.Duration
@@ -270,8 +270,7 @@ type KB struct {
 	// pushStarted is true once the worker goroutine has been launched
 	// (lazily, on the first SchedulePush). FlushPush checks this without
 	// starting the worker, so it stays a no-op — and starts no goroutine —
-	// when SchedulePush was never called (always true if SyncOutDebounce
-	// == 0, the rollback flag).
+	// when SchedulePush was never called.
 	pushStarted bool
 	// pushWake nudges the worker to promptly re-read the state below
 	// instead of waiting out a timer or blocking; it carries no
@@ -313,6 +312,7 @@ type GitStatus struct {
 	// LastRemedy is Remedy decided from the whole output of the failed push, not
 	// from the bounded LastError. Never serialised.
 	LastRemedy      string     `json:"-"`
+	refused         bool       // only a person can settle the push: RetryPush waits longer
 	LastAttemptAt   *time.Time `json:"last_attempt_at,omitempty"`
 	HeadSHA         string     `json:"head_sha,omitempty"`
 	UnpushedCommits *int       `json:"unpushed_commits"`
@@ -352,6 +352,11 @@ func (k *KB) setGitStatus(state string, err error, attempts int) {
 		if errors.As(err, &neutral) {
 			s.LastErrorNeutral = neutral.NeutralText()
 		}
+		var protected *ErrProtectedBranch
+		var identity *ErrIdentityRejected
+		var refused *ErrPushRefused
+		var diverged *BranchDivergedError
+		s.refused = errors.As(err, &protected) || errors.As(err, &identity) || errors.As(err, &refused) || errors.As(err, &diverged)
 	}
 	if sha, shaErr := gitx.HeadSHA(k.Root); shaErr == nil {
 		s.HeadSHA = sha
@@ -401,6 +406,9 @@ func (k *KB) GitStatusSnapshot() GitStatus {
 	if branch, _ := gitx.Branch(k.Root); branch != "" {
 		if n, b, known, err := gitx.AheadBehind(k.Root, "origin", branch); err == nil && known {
 			s.UnpushedCommits, s.BehindCommits = &n, &b
+			if k.failureIsOver(s, n) {
+				s = s.withoutFailure()
+			}
 			if s.State == "clean" && n > 0 {
 				s.State = "pending"
 			}

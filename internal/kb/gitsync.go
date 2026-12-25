@@ -698,7 +698,7 @@ func (k *KB) SyncOut() error {
 
 		// A push that hit PushTimeout is not retried: five attempts would hold
 		// the KB's git lock for minutes against a remote that is not answering.
-		// The commit stays safe locally; the next write pushes it.
+		// The commit stays safe locally; RetryPush or the next write pushes it.
 		var rte *gitx.RemoteTimeoutError
 		if errors.As(pushErr, &rte) {
 			k.setGitStatus("failed", pushErr, attempt)
@@ -920,7 +920,7 @@ type ErrPushRefused struct {
 func (e *ErrPushRefused) RemoteText() string { return e.Error() + "\n" + e.Git }
 
 func (e *ErrPushRefused) Error() string {
-	return fmt.Sprintf("the push to branch %q cannot succeed by retrying and is not retried: %s. The change is committed and safe in the local clone. Git said: %s",
+	return fmt.Sprintf("the push to branch %q fails until its cause is lifted, and the server asks again once an hour: %s. The change is committed and safe in the local clone. Git said: %s",
 		e.Branch, e.Remedy, firstLines(e.Git, 3))
 }
 

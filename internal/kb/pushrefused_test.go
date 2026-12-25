@@ -27,7 +27,7 @@ func assertRefusedOnce(t *testing.T, k *KB, err error, wantRemedy string) {
 	if !errors.As(err, &pr) {
 		t.Fatalf("SyncOut err = %v, want *ErrPushRefused", err)
 	}
-	for _, want := range []string{wantRemedy, "not retried", "committed and safe"} {
+	for _, want := range []string{wantRemedy, "asks again once an hour", "committed and safe"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not say %q", err, want)
 		}
