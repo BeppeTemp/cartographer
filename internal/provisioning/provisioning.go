@@ -319,6 +319,12 @@ type ApplyOptions struct {
 	// workspace. Nothing else about Apply changes: the diff, the trust chain,
 	// the placeholder expansion and the safepath refusals are the same.
 	Scope contract.Scope
+	// BackupDir is the client directory's BackupDirName folder: a skill, agent
+	// or hook whose files differ from what was recorded is copied there before
+	// it is rewritten (D100040), and the copies of the
+	// artifacts that left the lock are removed. Empty keeps no copy.
+	// BackupScope is "global" or the workspace's canonical path.
+	BackupDir, BackupScope string
 	// CoOwnedPaths are managed paths (slash form) that another projection of
 	// the same workspace still records (LockFile.CoOwnedPaths, D364). Apply
 	// never prunes them: the file stays for the projection that owns it too.
@@ -591,6 +597,9 @@ type AppliedResult struct {
 	// Written: a restore means someone's local change was discarded, which
 	// must be visible rather than folded into "3 updated".
 	Healed []ManagedFile
+	// EditedCopies: the copies kept of edited artifacts before they were
+	// rewritten (Planned on a dry run).
+	EditedCopies []EditedCopy
 	// Reregistered: artifacts whose files were intact but whose registration in
 	// a shared file (a hook in settings.json, an entry in config.toml) was gone
 	// or could not run: Apply registered them again. Distinct from Healed:
@@ -1915,6 +1924,20 @@ func Apply(m contract.Manifest, opts ApplyOptions) (AppliedResult, error) {
 		return true
 	}
 
+	// keepCopy runs right before an artifact's files are rewritten. A relocated
+	// one has nothing at its new path to keep.
+	keepCopy := func(a contract.Artifact, incoming []contract.ArtifactFile) error {
+		key := a.Kind + "\x00" + a.Name
+		if relocated[key] {
+			return nil
+		}
+		reason := "update"
+		if healed[key] {
+			reason = "heal"
+		}
+		return keepBeforeRewrite(opts, &result, a, reason, incoming)
+	}
+
 	// Materialize the authorized artifacts.
 hookLoop:
 	for _, a := range toWrite {
@@ -2170,12 +2193,20 @@ hookLoop:
 				}
 				// After the translation: this is the byte sequence on disk.
 				materializedHash = contract.HashArtifactFiles([]contract.ArtifactFile{{Path: contract.AgentHashPath(a.Name), Content: content}})
+				if err := keepCopy(a, []contract.ArtifactFile{{Content: content}}); err != nil {
+					if refuseArtifact(a, err) {
+						continue
+					}
+					return AppliedResult{}, err
+				}
 				if err := writeFileNoFollow(fullDestPath, content, 0o644); err != nil {
 					if refuseArtifact(a, err) {
 						continue
 					}
 					return AppliedResult{}, fmt.Errorf("provisioning: write agent %s: %w", a.Name, err)
 				}
+			} else {
+				_ = keepCopy(a, nil) // never fails on a dry run
 			}
 			relPaths = []string{destRel}
 		} else {
@@ -2212,7 +2243,8 @@ hookLoop:
 				}
 				var err error
 				var stampWarning string
-				relPaths, execPaths, materializedHash, stampWarning, err = copyArtifactFiles(a, opts, fullDestDir, tracker)
+				relPaths, execPaths, materializedHash, stampWarning, err = copyArtifactFiles(a, opts, fullDestDir, tracker,
+					func(incoming []contract.ArtifactFile) error { return keepCopy(a, incoming) })
 				if stampWarning != "" {
 					result.Warnings = append(result.Warnings, stampWarning)
 				}
@@ -2282,6 +2314,7 @@ hookLoop:
 				}
 			} else {
 				// DryRun: simulate the main file's path without writing.
+				_ = keepCopy(a, nil) // never fails on a dry run
 				relPaths = []string{filepath.Join(destRel, principalFile(a.Kind))}
 				if a.Kind == "hook" {
 					for _, full := range hookRegistrationTargets(opts.BaseDir, opts.Provider, a.Name, destRel, opts.Scope) {
@@ -2499,6 +2532,22 @@ hookLoop:
 					result.NewLock.PlaceholderDeclaredBy[id] = slices.Clone(kbs)
 				}
 			}
+		}
+	}
+
+	// The copies of the artifacts that left the lock go with them, and those of
+	// the artifacts written are settled. Only here: a fatal error above loses
+	// the new lock. One refused or held (approval) keeps its old entry, so its
+	// copy stays pending.
+	if !opts.DryRun && opts.BackupDir != "" {
+		for _, mf := range result.Written {
+			dir := backupDirFor(opts.BackupDir, opts.Provider, opts.BackupScope, mf.Kind, mf.Name)
+			if err := settleBackup(opts.BackupDir, dir); err != nil {
+				result.Warnings = append(result.Warnings, fmt.Sprintf("copy not settled in %s: %v", dir, err))
+			}
+		}
+		if err := SweepLeftBackups(opts.BackupDir, string(opts.Provider), opts.BackupScope, opts.Lock.Managed, newManaged); err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("stale copies not removed from %s: %v", opts.BackupDir, err))
 		}
 	}
 
@@ -4308,7 +4357,7 @@ var ErrPruneDenied = errors.New("removal denied")
 // (a symlinked destination, D148, a corrupted marker block, or a provider that
 // is not registered) rather than a failure that stops it.
 func IsRefusal(err error) bool {
-	return errors.Is(err, ErrProviderNotRegistered) || errors.Is(err, ErrUnsafeManagedPath) || errors.Is(err, ErrSymlinkDestination) || errors.Is(err, ErrCorruptedBlock) || errors.Is(err, ErrInvalidArtifactFile) || errors.Is(err, ErrForeignFrontmatter) || errors.Is(err, ErrPruneDenied) || errors.Is(err, configurator.ErrUnusableConfig)
+	return errors.Is(err, ErrProviderNotRegistered) || errors.Is(err, ErrUnsafeManagedPath) || errors.Is(err, ErrSymlinkDestination) || errors.Is(err, ErrCorruptedBlock) || errors.Is(err, ErrInvalidArtifactFile) || errors.Is(err, ErrForeignFrontmatter) || errors.Is(err, ErrPruneDenied) || errors.Is(err, ErrBackupFailed) || errors.Is(err, configurator.ErrUnusableConfig)
 }
 
 // replaceBlock is replaceBetweenMarkers over an arbitrary marker pair: the
@@ -5348,7 +5397,7 @@ func removeEmptyDestDir(baseDir, fullDestDir string) {
 // not be stamped. The content source is a.Files if populated (remote client via
 // sync_pull, no filesystem shared with the server), otherwise BundleFS/KBRoots
 // (local stdio deployment, same filesystem).
-func copyArtifactFiles(a contract.Artifact, opts ApplyOptions, fullDestDir string, tracker *expansionTracker) (relPaths, execPaths []string, materializedHash, warning string, err error) {
+func copyArtifactFiles(a contract.Artifact, opts ApplyOptions, fullDestDir string, tracker *expansionTracker, beforeWrite func([]contract.ArtifactFile) error) (relPaths, execPaths []string, materializedHash, warning string, err error) {
 	files := a.Files
 	if len(files) == 0 {
 		var err error
@@ -5420,6 +5469,10 @@ func copyArtifactFiles(a contract.Artifact, opts ApplyOptions, fullDestDir strin
 			return nil, nil, "", "", err
 		}
 		dstPaths = append(dstPaths, dstPath)
+	}
+
+	if err := beforeWrite(expanded); err != nil {
+		return nil, nil, "", "", err
 	}
 
 	for i, f := range expanded {
