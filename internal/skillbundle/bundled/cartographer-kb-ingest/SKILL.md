@@ -1,7 +1,7 @@
 ---
 name: cartographer-kb-ingest
 description: Ingest ONE primary source of any kind (document, meeting transcript or notes, chat thread, ticket or issue, incident timeline, email, web page, dataset) into an existing Cartographer KB - register it, merge its content into the pages that own the subject, record unknowns and contradictions, and leave a trace of which pages came from which source.
-version: "1.8"
+version: "1.9"
 ---
 # KB Ingest — Skill
 

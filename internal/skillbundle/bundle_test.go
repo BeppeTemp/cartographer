@@ -540,7 +540,9 @@ func TestSourceAuthorityIsOnTheSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"authority:", "highest first", `"authority": [`, "Contradiction", "Favours:", "cited_by_ids"} {
+	for _, want := range []string{"authority:", "highest first", `"authority": [`, "Contradiction", "Favours:", "cited_by_ids",
+		// AC-source-by-id-4: the citing pages are found by the exact filter.
+		`where: ["provenance=<Source ID>"]`} {
 		if !strings.Contains(string(ref), want) {
 			t.Errorf("the source-authority reference lost %q", want)
 		}
@@ -570,6 +572,8 @@ func TestCorrectSkillMeasuresTheReachBeforeWriting(t *testing.T) {
 	for _, want := range []string{
 		"kb-error", "source-error", "source-outdated", "undecided",
 		"cited_by_ids", "direction: in", "record_miss: false",
+		// AC-source-by-id-4
+		`where: ["provenance=<Source ID>"]`,
 		"source_kind: correction", "## Errata", "never rewritten",
 		"Show and agree", "never write an\nartifact", "Stop and\nask",
 	} {
