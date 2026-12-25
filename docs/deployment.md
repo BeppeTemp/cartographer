@@ -872,7 +872,7 @@ the binary. The model sees a narrower allowlist than ingest and a Surveyor-side 
 write can only create the hypothesis at its computed id; every commit's reason is `synthesis: <id>`. The closing run
 record lists the hypotheses written; the candidates examined are an entry of their own on the log path
 `surveyor/<perimeter>/synthesis` (`synthesis examined: <keys>`, never cut), which the next run reads back with that path
-and skips the ones listed in the last 7 days (plus the keys the older closing entries of the root log carry, read once more so an upgrade examines nothing again). A candidate is listed only when the model answered; an unavailable model ends the run and the candidate is offered again. Closing a hypothesis is a reader's work (`resolution_outcome: confirmed | rejected`).
+and skips the ones listed in the last 7 days (plus the keys the older closing entries of the root log carry, read once more so an upgrade examines nothing again). A candidate is listed only when the model answered; an unavailable model ends the run and the candidate is offered again. Checking a hypothesis is a reader's work (`resolution_outcome`: `confirmed`, `rejected`, `partial`, `unverifiable`; `partial` leaves a new open gap and `unverifiable` leaves the gap open, see `docs/data-plane.md`).
 
 | Key (under `tasks[]`) | Default | Meaning |
 |---|---|---|
