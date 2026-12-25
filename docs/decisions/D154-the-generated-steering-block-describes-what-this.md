@@ -1,6 +1,7 @@
 ---
 topic: sync-provisioning
 amends: D65, D141
+amended_by: D100026
 ---
 
 # D154 — The generated steering block describes what this client received

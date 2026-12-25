@@ -48,7 +48,7 @@ only the pages relevant to your task.
 | [decisions.md](decisions.md) | How to refer to and add a decision, plus the generated list of every record under `docs/decisions/` (one file each); decisions explain why, while topic docs define current behavior |
 | [conventions.md](conventions.md) | Go conventions (language, style, errors, data-plane safety, tests, dependencies) |
 | [testing.md](testing.md) | Deterministic unit, smoke and end-to-end strategy plus release checks |
-| [search-gold.md](search-gold.md) | The ranking gold of `search` and `graph_context`: a KB generated in code, five phrasing types, recall@10 and MRR floors per tool and backend |
+| [search-gold.md](search-gold.md) | The ranking gold of `search` and `graph_context`: a KB generated in code, six phrasing types, recall@10 and MRR floors per tool and backend |
 | [references.md](references.md) | Bibliography (Karpathy, OKF, MCP spec, SOPS, agentskills.io) |
 | [brand/index.md](brand/index.md) | Mark, palette tokens, typography and voice; the brand assets live beside it in `docs/brand/` |
 

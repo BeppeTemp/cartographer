@@ -6,12 +6,15 @@ under floors. It runs in `go test ./...` with no flag, in seconds. The docs retr
 (`testing.md` §Documentation gates) is a different gate: there every question must pass, and the corpus is the product's pages.
 
 - The corpus (`searchgold_corpus_test.go`) is a pure function of a fixed seed: 60 pages of invented
-  words, in clusters of five that share words and link each other, and 300 cases, five per page.
+  words, in clusters of five that share words and link each other, and 360 cases, six per page.
   `TestSearchGold_CorpusIsDeterministic` and `TestSearchGold_CasesAreWellFormed` pin it.
-- The five phrasing types are lexical, search being keyword-only: `title` (the title words),
+- The six phrasing types are lexical, search being keyword-only: `title` (the title words),
   `body` (two words found only in the body), `alias` (a word that is only an `aliases` entry),
   `fold` (a title word with its diacritics and case changed), `partial` (one title word and a word
-  no page has: found only by the OR fallback, D343).
+  no page has: found only by the OR fallback, D343), `natural` (the `partial` words padded with
+  function words that every page body holds, as a question: the OR fallback drops them, D100026).
+  `natural` measured 1.00 without that filter too, the common words weighing next to nothing on
+  this corpus: it guards the fallback on natural phrasing, it does not measure the filter's gain.
 - It scores recall@10 (`graph_context`: the seeds, then its first five results) and MRR per
   `tool/backend/type`, on the in-memory index and on SQLite, and compares each to `goldFloors`.
   A failure names the key, the measured value and the floor, and lists up to five cases that did
