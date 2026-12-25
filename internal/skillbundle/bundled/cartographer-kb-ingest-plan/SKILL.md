@@ -1,7 +1,7 @@
 ---
 name: cartographer-kb-ingest-plan
 description: Use when the operator wants to ingest MANY sources (a documentation corpus, a ticket archive, a set of feeds) into a Cartographer KB as one campaign - plan it once (Maps, subject ownership, one self-contained unit per source), get the plan approved, then drive a pool of subagents over the unit queue and have every done unit checked by an independent reviewer. For one source use cartographer-kb-ingest.
-version: "1.2"
+version: "1.3"
 ---
 # KB Ingest Plan - Skill
 
@@ -37,6 +37,12 @@ name or client capability), confidentiality and ownership, its `authority` level
 propose `cartographer-kb-import` for it). Credentials are never asked for in chat or written
 anywhere: they stay in `secret_set` or the connector's own configuration. **Stop and ask** when the
 ownership or confidentiality of a source is unclear.
+
+Before any unit opens, resolve every `{{path:<key>}}` locator. With the Cartographer client installed, resolve each key and record a folder as the
+skill `cartographer-ops` says (its section on local paths). Ask the operator for the unresolved ones once, all together, in plain words (where each
+folder is on this computer), and record a KB's default only on their yes. Then show them every key with its folder, the ones already recorded too, and
+the KB's name: one yes for all of them that this KB may take content from those folders, before the first unit runs. The prompt of each unit carries the
+confirmed key and folder it needs. Without the client, or with nobody to ask, the unit is `blocked` with the key named.
 
 ### 2. Survey
 Read-only, on the sources and on the KB: `kb_status`, `atlas_overview`, `search`, `concept_list` on
@@ -83,7 +89,7 @@ the Agent tool with `model`; OpenCode: the subagent tool). A harness without sub
 loop sequentially.
 
 The mandate is a fixed short text: the KB id, the unit concept ID, "use the `cartographer-kb-ingest`
-skill in unit mode", and a digest cap (under 10 lines: pages touched, gaps, contradictions, gate
+skill in unit mode", the confirmed key and folder of step 1 that the unit needs, and a digest cap (under 10 lines: pages touched, gaps, contradictions, gate
 result). The subagent **claims the unit itself** with a `concept_patch` and `if_match`, even though
 you chose it: other agents or a Surveyor may run in parallel and the refusal is the arbiter.
 - Units that share a `targets` entry are dispatched one after the other, never together.

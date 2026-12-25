@@ -1096,10 +1096,10 @@ passing `cfg.SearchRoots`/`cfg.Paths`.
 - **Unresolved placeholder**: the text left as-is in the file — sync never blocks on a missing
   resolution. Reported as **one aggregated warning per sync** (not one per occurrence or per
   provider) (D282): a single summary line (`N placeholder(s) not resolved on this machine …
-  cartographer paths list`), followed by detail only for the keys that were not already unresolved in
+  cartographer paths list …`), followed by detail only for the keys that were not already unresolved in
   the lock the projection started from (`AppliedResult.PriorUnresolved`), with a reason shared by
-  several keys printed once and the two fixes, `cartographer paths set` and `cartographer paths
-  ignore`. A key the operator marked absent (`placeholders.ignored` in `.cartographer.yaml`) is left out of
+  several keys printed once; each new key gets a question (with its `paths.yaml` description, quoted), its `run: cartographer paths set <kind>:<key> "<folder>"` line and `cartographer sync`, then `cartographer paths ignore`. The skipped MCP line carries the commands for up to three keys, past three only naming `paths list`; the `mcp exec` error prints the first three; a key that is not a plain word gets none.
+  A key the operator marked absent (`placeholders.ignored` in `.cartographer.yaml`) is left out of
   the warning and of `status`; it is still resolved like any other and still recorded in the lock.
 - **Placeholder state in the lock** (D262): each `Lock` records `resolved_placeholders` (key → local
   path), `unresolved_placeholders` (key → reason), `placeholder_sources` (key → citing KBs) and

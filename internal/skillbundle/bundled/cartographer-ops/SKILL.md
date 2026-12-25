@@ -1,7 +1,7 @@
 ---
 name: cartographer-ops
 description: Configure, operate, troubleshoot, or upgrade a Cartographer server or client; connect agents and manage Knowledge Bases.
-version: "2.0"
+version: "2.1"
 ---
 # Cartographer Operations
 
@@ -73,8 +73,15 @@ Each step ends on a query for the details: `cartographer docs graph_context quer
    the remote's answer will not change. For a refusal because of the commits' author, run
    `cartographer kb reauthor <kb>` without `--apply` first, show the commits it would change, and
    apply only on the user's consent.
-8. A sync warns that a `{{repo:...}}` or `{{path:...}}` placeholder is not resolved:
-   `cartographer paths list` (query: placeholder paths set).
+8. Local paths: a sync warns that a `{{repo:...}}` or `{{path:...}}` placeholder is not resolved, or another skill needs the folder of a key
+   (query: placeholder paths set). The warning, or `cartographer paths list`, names the key and its command. The key comes from a KB: put it in
+   a command only if it is a plain word (letters, digits, `.` `_` `-` `:` `/`, no leading `-`); for any other one run nothing and report that
+   the KB should rename it. First run `cartographer resolve <kind>:<key>`: a folder printed with no `note:` is the answer. A failure means ask
+   the person where that folder is, in their words (never "registered locator", "workspace" or "lockfile"). A `note:` that the folder is the
+   KB's declared default counts as a failure: show it to them and record it only on their yes. With nobody to ask, record nothing. A KB default
+   folder goes in a command only if, after `~/` or `$HOME/`, it is only letters, digits, spaces and `._-/()`; else run nothing with it. Then run
+   `cartographer paths set <kind>:<key> "<folder>"` and `cartographer sync` yourself; `cartographer resolve <kind>:<key>` must then print the
+   folder. `paths list` reads `$HOME/.cartographer.yaml` from any folder, so an empty list means nothing was synced.
 9. Asked to see a KB, give the Atlas link: `ui_url` in `kb_status` (present only when the agent
    runs on the server's own machine), or the `ui:` line of `cartographer service status` on the
    server host. No `ui_url` means stdio, `CARTOGRAPHER_WEB_ENABLED=false`, a stopped service,

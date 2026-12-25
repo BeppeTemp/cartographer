@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
@@ -130,7 +131,7 @@ func assertNotFoundHint(t *testing.T, arg string) {
 	if stdout != "" {
 		t.Errorf("stdout = %q, want empty", stdout)
 	}
-	for _, want := range []string{"cartographer paths set " + arg + " <path>", "cartographer paths suggest"} {
+	for _, want := range []string{"cartographer paths set " + arg + " \"<folder>\"", "cartographer paths suggest"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr missing %q:\n%s", want, stderr)
 		}
@@ -270,5 +271,89 @@ func TestCmdResolve_InvalidKeyHintsARename(t *testing.T) {
 	stderr := withStderr(t, func() { code = cmdResolve([]string{"path:a|b"}) })
 	if code != 2 || !strings.Contains(stderr, "not a valid key") || !strings.Contains(stderr, "rename the key in the KB") || strings.Contains(stderr, "paths set <") {
 		t.Errorf("code %d, stderr %q", code, stderr)
+	}
+}
+
+// A folder the KB chose is said to be one: an entry of the person, even equal
+// to the default, is not.
+func TestCmdResolve_NotesTheDeclaredDefault(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	shared := filepath.Join(home, "shared")
+	if err := os.MkdirAll(shared, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := provisioning.WriteLockFile(lockFilePath(home), provisioning.LockFile{Providers: map[string]provisioning.Lock{
+		"claude": {PlaceholderDecls: map[string]contract.PathDecl{"path:shared_drive": {Default: "~/shared"}}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	const note = "note: this folder is the KB's declared default, not one recorded on this machine\n"
+	other := filepath.Join(home, "other")
+	for name, tc := range map[string]struct{ own, path, stderr string }{
+		"default":                  {"", shared, note},
+		"own entry equal to it":    {shared, shared, ""},
+		"own entry somewhere else": {other, other, ""},
+	} {
+		cfg := &clientconfig.Config{}
+		if tc.own != "" {
+			cfg.Paths = map[string]string{"shared_drive": tc.own}
+		}
+		if err := clientconfig.Save(home, cfg); err != nil {
+			t.Fatal(err)
+		}
+		var code int
+		var out string
+		errOut := withStderr(t, func() { out = withStdout(t, func() { code = cmdResolve([]string{"path:shared_drive"}) }) })
+		if code != 0 || out != tc.path+"\n" || errOut != tc.stderr {
+			t.Errorf("%s: code %d, stdout %q, stderr %q", name, code, out, errOut)
+		}
+	}
+}
+
+// The note is for a repo: key too, when only the KB's declared default found
+// it: a clone the person mapped, or the search found, is not the KB's choice.
+func TestCmdResolve_NotesTheDeclaredRepoDefault(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	outside := filepath.Join(home, "src", "tool")
+	searched := filepath.Join(home, "Documents", "scanned")
+	for _, clone := range []string{outside, searched} {
+		if err := os.MkdirAll(filepath.Join(clone, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The search knows a clone by its remote.
+	gitCfg := "[remote \"origin\"]\n\turl = https://example.com/team/scanned.git\n"
+	if err := os.WriteFile(filepath.Join(searched, ".git", "config"), []byte(gitCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := provisioning.WriteLockFile(lockFilePath(home), provisioning.LockFile{Providers: map[string]provisioning.Lock{
+		"claude": {PlaceholderDecls: map[string]contract.PathDecl{
+			"repo:tool":    {Default: "~/src/tool"},
+			"repo:scanned": {Default: "~/Documents/scanned"},
+		}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	const note = "note: this folder is the KB's declared default, not one recorded on this machine\n"
+	for _, tc := range []struct{ name, key, own, path, stderr string }{
+		{"default", "tool", "", outside, note},
+		{"paths: entry equal to it", "tool", outside, outside, ""},
+		{"found by the search", "scanned", "", searched, ""},
+	} {
+		cfg := clientconfig.Default()
+		if tc.own != "" {
+			cfg.Paths = map[string]string{tc.key: tc.own}
+		}
+		if err := clientconfig.Save(home, cfg); err != nil {
+			t.Fatal(err)
+		}
+		var code int
+		var out string
+		errOut := withStderr(t, func() { out = withStdout(t, func() { code = cmdResolve([]string{"repo:" + tc.key}) }) })
+		if code != 0 || out != tc.path+"\n" || errOut != tc.stderr {
+			t.Errorf("%s: code %d, stdout %q, stderr %q", tc.name, code, out, errOut)
+		}
 	}
 }

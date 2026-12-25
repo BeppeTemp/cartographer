@@ -291,6 +291,15 @@ func cmdPathsList(args []string) int {
 			}
 			fmt.Println(line)
 		}
+		// The question and the command of an unresolved key; one outside the
+		// grammar has neither (see the closing line).
+		if _, k, ok := okf.SplitPlaceholderID(r.Key); ok && !r.Resolved() && !r.Ignored && okf.ValidPlaceholderKey(k) {
+			run := "cartographer paths set with this key and the folder"
+			if cmd, ok := okf.PathsSetCommand(r.Key); ok {
+				run = cmd
+			}
+			fmt.Printf("\t%s; run: %s\n", okf.PathsQuestion(r.Key, r.Description), run)
+		}
 	}
 	if unresolved > 0 {
 		fmt.Printf("\n%d unresolved — record each with `cartographer paths set <key> <path>` (or `cartographer paths ignore <key>` if it never exists here), then run `cartographer sync`\n", unresolved)

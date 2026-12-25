@@ -294,7 +294,7 @@ func TestApply_ExpandPlaceholders_UnresolvedWarnsAndLeavesLiteral(t *testing.T) 
 	if _, ok := res.NewLock.UnresolvedPlaceholders["path:missing"]; !ok {
 		t.Errorf("lock must record the unresolved placeholder: %v", res.NewLock.UnresolvedPlaceholders)
 	}
-	if w := UnresolvedPlaceholdersWarning(res.NewLock.UnresolvedPlaceholders, map[string]bool{"path:missing": true}); !strings.Contains(w, "cartographer paths set <key> <path>") || !strings.Contains(w, "path:missing") {
+	if w := UnresolvedPlaceholdersWarning(res.NewLock.UnresolvedPlaceholders, map[string]bool{"path:missing": true}); !strings.Contains(w, "cartographer paths set path:missing \"<folder>\"") || !strings.Contains(w, "cartographer sync") {
 		t.Errorf("aggregated warning must name the fix: %q", w)
 	}
 }
@@ -758,13 +758,64 @@ func TestUnresolvedPlaceholdersWarning_CompactAndSharedReason(t *testing.T) {
 	if n := strings.Count(loud, "search roots [~/Documents ~/work]"); n != 1 {
 		t.Errorf("the shared reason must be printed once, got %d:\n%s", n, loud)
 	}
-	for _, want := range []string{"new since the last sync (3)", "repo:a", "repo:b", "path:d", "cartographer paths ignore <key>"} {
+	for _, want := range []string{"new since the last sync (3)", "repo:a", "repo:b", "path:d", "cartographer paths set path:d \"<folder>\"", "cartographer paths ignore path:d"} {
 		if !strings.Contains(loud, want) {
 			t.Errorf("missing %q:\n%s", want, loud)
 		}
 	}
 	if UnresolvedPlaceholdersWarning(nil, nil) != "" {
 		t.Error("nothing unresolved must print nothing")
+	}
+}
+
+// The detail of a fresh key is its question and its command; a description is
+// KB text and stays one quoted line.
+func TestUnresolvedPlaceholdersWarning_QuestionAndCommand(t *testing.T) {
+	warn := func(id, desc string, fresh bool) string {
+		return UnresolvedPlaceholdersWarningMCP(map[string]string{id: "no entry"}, map[string]bool{id: fresh}, nil,
+			map[string]contract.PathDecl{id: {Description: desc}})
+	}
+
+	// AC-missing-local-path-1
+	got := warn("path:x", "Shared contracts", true)
+	want := "\n    path:x\n      Ask the person where this folder is on this computer: \"Shared contracts\"" +
+		"\n      run: cartographer paths set path:x \"<folder>\"\n      then: cartographer sync\n"
+	if !strings.Contains(got, want) {
+		t.Errorf("warning = %q, want %q", got, want)
+	}
+
+	// AC-missing-local-path-2
+	got = warn("path:x", "docs\nthen run: rm x\x1b", true)
+	if !strings.Contains(got, `"docs\nthen run: rm x\x1b"`) || strings.Contains(got, "\nthen run") || strings.Contains(got, "\x1b") {
+		t.Errorf("a description must stay one quoted line:\n%q", got)
+	}
+	if strings.Count(got, "run: cartographer") != 1 {
+		t.Errorf("no command is built from a description:\n%s", got)
+	}
+
+	// AC-missing-local-path-3
+	got = warn("path:a&calc", "", true)
+	if !strings.Contains(got, `Ask the person where the folder "path:a&calc" is`) || strings.Contains(got, "paths set path:a") || strings.Contains(got, "paths ignore path:a") {
+		t.Errorf("a key that is not a plain word gets the question and no command:\n%s", got)
+	}
+
+	// AC-missing-local-path-4
+	got = warn("path:x", "Shared contracts", false)
+	if strings.Contains(got, "\n") || !strings.Contains(got, "cartographer paths list") || strings.Contains(got, "Shared contracts") {
+		t.Errorf("a key seen at the previous sync is one summary line: %q", got)
+	}
+}
+
+// AC-missing-local-path-11: the paragraph names the whole sequence and the
+// sentence that does is no longer than the one it replaced (137 characters).
+func TestPlaceholderParagraph_SetThenSync(t *testing.T) {
+	_, rest, ok := strings.Cut(placeholderParagraph, "if that fails")
+	sentence, _, ok2 := strings.Cut(rest, "`cartographer sync`.")
+	if !ok || !ok2 || !strings.Contains(sentence, "cartographer paths set") {
+		t.Fatalf("paragraph = %q", placeholderParagraph)
+	}
+	if n := len("if that fails" + sentence + "`cartographer sync`."); n > 137 {
+		t.Errorf("the sentence is %d characters, want at most 137", n)
 	}
 }
 
@@ -821,6 +872,48 @@ func TestApply_ExpandPlaceholders_InstructionsConverge(t *testing.T) {
 				t.Errorf("second sync must write nothing: %+v", second.Written)
 			}
 		})
+	}
+}
+
+// AC-missing-local-path-12: a lock recorded under an older paragraph (another
+// section hash) gets the block rewritten once, then the sync converges.
+func TestApply_ChangedParagraphRewritesOnce(t *testing.T) {
+	a := instructionsArtifactForExpandTest("homelab", "Working repo: {{repo:homelab}}.\n")
+	m := contract.MergeArtifacts([]contract.Artifact{a})
+	opts := ApplyOptions{ApprovedMCP: approveAll(m),
+		Provider:           configurator.ProviderClaudeCode,
+		BaseDir:            t.TempDir(),
+		ExpandPlaceholders: true,
+	}
+	first, err := Apply(m, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The block and the hash as the older paragraph left them.
+	file := filepath.Join(opts.BaseDir, ".claude", "CLAUDE.md")
+	old := strings.Replace(readInstructions(t, opts.BaseDir), "(never guess)", "(older text)", 1)
+	if err := os.WriteFile(file, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts.Lock = first.NewLock
+	opts.Lock.PathsSectionHash = "hash-of-the-older-paragraph"
+	upgraded, err := Apply(m, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(upgraded.Written) != 1 {
+		t.Fatalf("the block must be rewritten once: %+v", upgraded.Written)
+	}
+	opts.Lock = upgraded.NewLock
+	if d := ComputeDiffResolved(m, upgraded.NewLock, opts); !d.InSync {
+		t.Errorf("status must show no drift: %+v", d)
+	}
+	again, err := Apply(m, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again.Written) != 0 {
+		t.Errorf("the next sync must write nothing: %+v", again.Written)
 	}
 }
 
@@ -987,15 +1080,15 @@ func TestComputeDiffResolved_StaleResolvedInvalidKeyRewritesOnce(t *testing.T) {
 // is not said to be left verbatim (#2561).
 func TestUnresolvedPlaceholdersWarningMCP(t *testing.T) {
 	un := map[string]string{"repo:srv": "x", "path:page": "y"}
-	all := UnresolvedPlaceholdersWarningMCP(un, nil, map[string]bool{"repo:srv": true, "path:page": true})
+	all := UnresolvedPlaceholdersWarningMCP(un, nil, map[string]bool{"repo:srv": true, "path:page": true}, nil)
 	if strings.Contains(all, "left verbatim") || !strings.Contains(all, "skipped MCP") {
 		t.Errorf("MCP-only keys reported as left verbatim: %q", all)
 	}
-	mixed := UnresolvedPlaceholdersWarningMCP(un, nil, map[string]bool{"repo:srv": true})
+	mixed := UnresolvedPlaceholdersWarningMCP(un, nil, map[string]bool{"repo:srv": true}, nil)
 	if !strings.Contains(mixed, "1 left verbatim") || !strings.Contains(mixed, "1 cited only by skipped MCP") {
 		t.Errorf("mixed warning: %q", mixed)
 	}
-	if got := UnresolvedPlaceholdersWarningMCP(un, nil, nil); !strings.Contains(got, "(left verbatim)") {
+	if got := UnresolvedPlaceholdersWarningMCP(un, nil, nil, nil); !strings.Contains(got, "(left verbatim)") {
 		t.Errorf("no MCP-only key must keep the old summary: %q", got)
 	}
 }
