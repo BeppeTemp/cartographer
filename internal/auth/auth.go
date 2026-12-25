@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -302,6 +303,34 @@ func (p Policy) HoldsDraftsOnlyWrite(kbName string) (draftsOnly, otherWrite bool
 		}
 	}
 	return draftsOnly, otherWrite
+}
+
+// SelectedTypes are the types the role rules in force for kbName select by, of
+// a token or of a proxy group, sorted. Rules match the type byte for byte, so
+// rewriting the case of such a type changes who reaches the page. An unattended
+// repair holds back the value_case_variant fix of it, and only that one: the
+// case fix of unknown_type is still applied by check: "*" and by the Surveyor's
+// doctor.
+func (ts *TokenStore) SelectedTypes(kbName string) []string {
+	snap := ts.snap.Load()
+	var out []string
+	add := func(p Policy) {
+		for _, rule := range p.Permissions {
+			if rule.KB == kbName {
+				out = append(out, rule.Types...)
+			}
+		}
+	}
+	for _, e := range snap.hashes {
+		add(e.principal.Policy)
+	}
+	if snap.proxy != nil {
+		for _, p := range snap.proxy.GroupPolicies {
+			add(p)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func matchesSelector(values []string, value string) bool {

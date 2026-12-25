@@ -242,15 +242,26 @@ func TestKBRepairMultiLimitScopeRemovals(t *testing.T) {
 func TestSummarizeConformanceNamesTheRepairCall(t *testing.T) {
 	t.Parallel()
 	now := lint.Now()
-	with := summarizeConformance([]lint.Finding{{Check: "nonstandard_field", Fix: &lint.Fix{}}}, 0, "", 14, now)
+	with := summarizeConformance([]lint.Finding{{Check: "nonstandard_field", Fix: &lint.Fix{}}}, 0, 0, "", 14, now)
 	if with["repair"] != repairCallHint || !strings.Contains(repairCallHint, `kb_repair(check: "*")`) || strings.Contains(repairCallHint, "cartographer ") {
 		t.Errorf("repair = %v", with["repair"])
 	}
-	if without := summarizeConformance([]lint.Finding{{Check: "orphan"}}, 0, "", 14, now); without["repair"] != nil {
+	if without := summarizeConformance([]lint.Finding{{Check: "orphan"}}, 0, 0, "", 14, now); without["repair"] != nil {
 		t.Errorf("nothing repairable, yet repair = %v", without["repair"])
 	}
-	if _, ok := summarizeConformance(nil, 0, "", 14, now)["repair"]; ok {
+	if _, ok := summarizeConformance(nil, 0, 0, "", 14, now)["repair"]; ok {
 		t.Error("a clean KB must not carry repair")
+	}
+	// Held fixes are not applied by "*": alone they get no hint, and beside
+	// others the hint says they are left out.
+	held := lint.Finding{Check: "value_case_variant", Fix: &lint.Fix{}}
+	only := summarizeConformance([]lint.Finding{held}, 1, 0, "", 14, now)
+	if _, ok := only["repair"]; ok || only["repairable"].(map[string]int)["value_case_variant"] != 1 {
+		t.Errorf("held fixes only: %v", only)
+	}
+	mixed := summarizeConformance([]lint.Finding{held, {Check: "nonstandard_field", Fix: &lint.Fix{}}}, 1, 0, "", 14, now)
+	if mixed["repair"] != repairCallHint+repairHeldHint {
+		t.Errorf("held and others: repair = %v", mixed["repair"])
 	}
 }
 

@@ -196,7 +196,7 @@ func TestRelationFindingsStayOutOfHistoryAndNudge(t *testing.T) {
 			t.Fatal(err)
 		}
 		vis, _ := uiVisibleFindingsFrom(admin, c, "", all)
-		sum, _ := json.Marshal(summarizeConformance(vis, 0, "", 0, time.Unix(0, 0).UTC()))
+		sum, _ := json.Marshal(summarizeConformance(vis, 0, 0, "", 0, time.Unix(0, 0).UTC()))
 		out["nudge_summary"] = string(sum)
 		sample, _ := json.Marshal(newLintSample(c, all, time.Unix(0, 0)))
 		out["lint_sample"] = string(sample)

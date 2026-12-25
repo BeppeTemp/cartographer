@@ -1,6 +1,8 @@
 package lint
 
 import (
+	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -163,6 +165,7 @@ func TestUnknownType_OtherStrictMapsType(t *testing.T) {
 	}
 }
 
+// AC-type-spellings-5
 func TestValueCaseVariant(t *testing.T) {
 	t.Parallel()
 	page := func(status string) string {
@@ -186,6 +189,200 @@ func TestValueCaseVariant(t *testing.T) {
 	files["arch/_map.md"] = "---\ntype: Map\nkind: map\ntitle: A\nfield_values.status: [active, done]\n---\n# A\n"
 	if f = findingsOf(driftRun(t, files), "value_case_variant"); len(f) != 0 {
 		t.Fatalf("constrained: %+v", f)
+	}
+}
+
+// typedPages adds n pages of type typ under arch/, named after prefix.
+func typedPages(files map[string]string, prefix, typ string, n int) {
+	for i := range n {
+		files[fmt.Sprintf("arch/%s%d.md", prefix, i)] = "---\ntype: " + typ + "\ntitle: P\n---\n# P\n"
+	}
+}
+
+// wantTypeFix asserts that value_case_variant reports exactly n pages named
+// after prefix, each with a fix of type to "to".
+func wantTypeFix(t *testing.T, findings []Finding, prefix, to string, n int) {
+	t.Helper()
+	got := findingsOf(findings, "value_case_variant")
+	if len(got) != n {
+		t.Fatalf("want %d findings on %s pages: %+v", n, prefix, got)
+	}
+	for _, f := range got {
+		if !strings.HasPrefix(f.Path, "arch/"+prefix) || f.Fix == nil || f.Fix.Kind != FixSetValue || f.Fix.Field != "type" || f.Fix.To != to {
+			t.Fatalf("want type -> %q on %s pages: %+v", to, prefix, f)
+		}
+	}
+}
+
+func TestValueCaseVariant_Type(t *testing.T) {
+	t.Parallel()
+	// AC-type-spellings-1
+	files := map[string]string{}
+	typedPages(files, "upper", "Runbook", 2)
+	typedPages(files, "lower", "runbook", 1)
+	wantTypeFix(t, driftRun(t, files), "lower", "Runbook", 1)
+	// AC-type-spellings-2
+	typedPages(files, "lower", "runbook", 2)
+	f := findingsOf(driftRun(t, files), "value_case_variant")
+	if len(f) != 4 {
+		t.Fatalf("tie: %+v", f)
+	}
+	for _, x := range f {
+		if x.Fix != nil || !strings.Contains(x.Message, "pick one spelling") || !strings.HasPrefix(x.Message, "type ") {
+			t.Fatalf("tie: %+v", x)
+		}
+	}
+}
+
+// AC-type-spellings-4
+func TestValueCaseVariant_TypeKeyedWins(t *testing.T) {
+	t.Parallel()
+	for _, keyed := range []string{"Source", "IngestUnit"} {
+		files := map[string]string{}
+		typedPages(files, "lower", strings.ToLower(keyed), 4)
+		typedPages(files, "keyed", keyed, 1)
+		wantTypeFix(t, driftRun(t, files), "lower", keyed, 4)
+	}
+	// Service is recognised in any case: the majority decides.
+	files := map[string]string{}
+	typedPages(files, "lower", "service", 4)
+	typedPages(files, "upper", "Service", 1)
+	wantTypeFix(t, driftRun(t, files), "upper", "service", 1)
+}
+
+// AC-type-spellings-4
+func TestValueCaseVariant_TypeContractKeyWins(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"required_fields.Runbook: [title]", "field_values.Runbook.severity: [low]"} {
+		files := map[string]string{"arch/_map.md": "---\ntype: Map\nkind: map\ntitle: A\n" + key + "\n---\n# A\n"}
+		typedPages(files, "lower", "runbook", 3)
+		typedPages(files, "upper", "Runbook", 1)
+		wantTypeFix(t, driftRun(t, files), "lower", "Runbook", 3)
+	}
+}
+
+// AC-type-spellings-3
+func TestValueCaseVariant_TypeSilentWhenUnknownTypeReports(t *testing.T) {
+	t.Parallel()
+	k := tempKB(t)
+	writeFile(t, k.Root, "templates/runbook.md", "---\ntype: Runbook\ntitle: Runbook\n---\n# {{title}}\n")
+	writeFile(t, k.DataRoot(), "arch/_map.md", "---\ntype: Map\nkind: map\ntitle: A\ntemplates: [runbook]\n---\n# A\n")
+	files := map[string]string{}
+	typedPages(files, "lower", "runbook", 2)
+	typedPages(files, "upper", "Runbook", 1)
+	for rel, content := range files {
+		writeFile(t, k.DataRoot(), rel, content)
+	}
+	f, err := Run(k, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := findingsOf(f, "unknown_type"); len(got) != 2 {
+		t.Fatalf("unknown_type: %+v", got)
+	}
+	// The palette spelling wins over the majority: a fix to "runbook" would be
+	// undone by unknown_type.
+	if got := findingsOf(f, "value_case_variant"); len(got) != 0 {
+		t.Fatalf("value_case_variant: %+v", got)
+	}
+}
+
+// Two maps whose per-type keys name one type in two cases: no page is moved off
+// the spelling its own map's rules are looked up by.
+func TestValueCaseVariant_TypeOwnMapKeyKeeps(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"required_fields.%s: [title]", "field_values.%s.severity: [low]"} {
+		f := driftRun(t, map[string]string{
+			"a/_map.md": "---\ntype: Map\nkind: map\ntitle: A\n" + fmt.Sprintf(key, "Runbook") + "\n---\n# A\n",
+			"b/_map.md": "---\ntype: Map\nkind: map\ntitle: B\n" + fmt.Sprintf(key, "runbook") + "\n---\n# B\n",
+			"a/x.md":    "---\ntype: Runbook\ntitle: X\n---\n# X\n",
+			"a/y.md":    "---\ntype: Runbook\ntitle: Y\n---\n# Y\n",
+			"b/z.md":    "---\ntype: runbook\ntitle: Z\n---\n# Z\n",
+		})
+		if got := findingsOf(f, "value_case_variant"); len(got) != 0 {
+			t.Fatalf("%s: findings: %+v", key, got)
+		}
+	}
+}
+
+// Two strict maps that list one type in two cases each keep their own spelling.
+func TestValueCaseVariant_TypeOwnStrictMapKeeps(t *testing.T) {
+	t.Parallel()
+	f := driftRun(t, map[string]string{
+		"a/_map.md": "---\ntype: Map\nkind: map\ntitle: A\nconcept_types: [Runbook]\n---\n# A\n",
+		"b/_map.md": "---\ntype: Map\nkind: map\ntitle: B\nconcept_types: [runbook]\n---\n# B\n",
+		"a/x.md":    "---\ntype: Runbook\ntitle: X\n---\n# X\n",
+		"a/y.md":    "---\ntype: Runbook\ntitle: Y\n---\n# Y\n",
+		"b/z.md":    "---\ntype: runbook\ntitle: Z\n---\n# Z\n",
+	})
+	if got := findingsOf(f, "value_case_variant"); len(got) != 0 {
+		t.Fatalf("findings: %+v", got)
+	}
+}
+
+// The spelling a page's own map names wins over the KB-wide count, and a tie
+// lists only the spellings that tie.
+func TestValueCaseVariant_TypeOwnMapSpellingWins(t *testing.T) {
+	t.Parallel()
+	mapOf := func(typ string) string {
+		return "---\ntype: Map\nkind: map\ntitle: M\nrequired_fields." + typ + ": [title]\n---\n# M\n"
+	}
+	files := map[string]string{"a/_map.md": mapOf("Runbook"), "b/_map.md": mapOf("runbook")}
+	for rel, typ := range map[string]string{
+		"a/own": "Runbook", "a/other": "runbook",
+		"b/own": "runbook", "b/own2": "runbook", "b/other": "Runbook",
+		"c/upper": "Runbook", "c/lower": "runbook", "c/lower2": "RUNBOOK",
+	} {
+		files[rel+".md"] = "---\ntype: " + typ + "\ntitle: T\n---\n# T\n"
+	}
+	// Runbook 3, runbook 4: a/other leaves the majority for its map's spelling.
+	got := map[string]string{}
+	for _, f := range findingsOf(driftRun(t, files), "value_case_variant") {
+		if f.Fix != nil {
+			got[f.Path] = f.Fix.To
+		}
+	}
+	want := map[string]string{"a/other.md": "Runbook", "b/other.md": "runbook", "c/upper.md": "runbook", "c/lower2.md": "runbook"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("fixes: %v", got)
+	}
+	// Runbook 4, runbook 4, RUNBOOK 1: a tie for c, still a fix in a and b.
+	files["c/upper2.md"] = files["c/upper.md"]
+	for _, f := range findingsOf(driftRun(t, files), "value_case_variant") {
+		switch {
+		case !strings.HasPrefix(f.Path, "c/"):
+			if f.Fix == nil {
+				t.Fatalf("tie, named by its map: %+v", f)
+			}
+		case f.Fix != nil || strings.Contains(f.Message, `also spelled "RUNBOOK"`) || strings.Contains(f.Message, `, "RUNBOOK"`):
+			t.Fatalf("tie: %+v", f)
+		}
+	}
+}
+
+// A map's per-type key in another case never outranks a type the server matches
+// exactly: no fix moves a page off the keyed spelling.
+func TestValueCaseVariant_TypeKeyedBeatsOwnMapKey(t *testing.T) {
+	t.Parallel()
+	for _, keyed := range []string{"Source", "IngestPlan", "IngestUnit", "Contradiction"} {
+		lower := strings.ToLower(keyed)
+		files := map[string]string{"a/_map.md": "---\ntype: Map\nkind: map\ntitle: A\nrequired_fields." + lower + ": [title]\n---\n# A\n"}
+		for rel, typ := range map[string]string{
+			"a/keyed": keyed, "a/named": lower, "a/named2": lower, "a/named3": lower,
+			"a/shout": strings.ToUpper(keyed), "b/other": lower,
+		} {
+			files[rel+".md"] = "---\ntype: " + typ + "\ntitle: T\n---\n# T\n"
+		}
+		got := map[string]string{}
+		for _, f := range findingsOf(driftRun(t, files), "value_case_variant") {
+			if f.Fix == nil {
+				t.Fatalf("%s: %+v", keyed, f)
+			}
+			got[f.Path] = f.Fix.To
+		}
+		if want := map[string]string{"a/shout.md": keyed, "b/other.md": keyed}; !maps.Equal(got, want) {
+			t.Fatalf("%s: fixes: %v", keyed, got)
+		}
 	}
 }
 
@@ -370,5 +567,45 @@ func TestReservedNameFolderScopeAndDescriptor(t *testing.T) {
 	}
 	if n := count("arch"); n != 0 {
 		t.Fatalf("scope arch: %d findings, want 0", n)
+	}
+}
+
+// A finding on a type an access rule selects by, in any case, says so; it names
+// no rule, and a status finding says nothing.
+func TestValueCaseVariant_TypeSaysAnAccessRuleSelects(t *testing.T) {
+	t.Parallel()
+	k := tempKB(t)
+	for i, typ := range []string{"Runbook", "Runbook", "runbook", "Note", "note"} {
+		writeFile(t, k.DataRoot(), fmt.Sprintf("p%d.md", i), "---\ntype: "+typ+"\nstatus: active\ntitle: p\n---\n# p\n")
+	}
+	writeFile(t, k.DataRoot(), "s.md", "---\ntype: Other\nstatus: Active\ntitle: s\n---\n# s\n")
+	run := func() map[string]string {
+		findings, err := Run(k, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, f := range findings {
+			if f.Check == "value_case_variant" {
+				out[f.Path] = f.Message
+			}
+		}
+		return out
+	}
+	for path, msg := range run() {
+		if strings.Contains(msg, AccessRuleNote) {
+			t.Errorf("%s: no rules, yet %q", path, msg)
+		}
+	}
+	k.RoleTypes = func() []string { return []string{"RUNBOOK", "Note"} }
+	got := run()
+	if msg := got["p2.md"]; !strings.HasSuffix(msg, "; "+AccessRuleFixNote) {
+		t.Errorf("fix: %q", msg)
+	}
+	if msg := got["p3.md"]; !strings.HasSuffix(msg, "pick one spelling; "+AccessRuleNote) {
+		t.Errorf("tie: %q", msg)
+	}
+	if msg := got["s.md"]; msg == "" || strings.Contains(msg, AccessRuleNote) {
+		t.Errorf("status: %q", msg)
 	}
 }

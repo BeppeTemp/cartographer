@@ -1205,7 +1205,7 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 			if allFindings, lerr := cc.lintFindingsCtx(ctx, k); lerr == nil {
 				allFindings = appendRelationFindings(ctx, k, allFindings)
 				vis, _ := uiVisibleFindingsFrom(ctx, k, "", allFindings)
-				result["conformance"] = summarizeConformance(vis, reviewTotal, cc.cachedDoctorDate(k), kb.DoctorSuggestionDays, time.Now().UTC())
+				result["conformance"] = summarizeConformance(vis, countRoleHeld(k, vis), reviewTotal, cc.cachedDoctorDate(k), kb.DoctorSuggestionDays, time.Now().UTC())
 				// D370: the trend of the whole-KB totals, whole-KB callers only.
 				if WholeVisible(ctx, k, false) {
 					if tr := lintTrend(readLintHistory(k), time.Now().UTC()); tr != nil {

@@ -649,7 +649,7 @@ func uiLint(w http.ResponseWriter, r *http.Request, srv *Server) {
 			Concept: findingConcept(f),
 			Check:   f.Check,
 			Message: f.Message,
-			Handler: findingHandler(f, auto),
+			Handler: findingHandler(k, f, auto),
 		})
 	}
 	body := map[string]interface{}{
@@ -740,8 +740,8 @@ func uiChecks(w http.ResponseWriter, k *kb.KB) {
 	writeUIJSON(w, http.StatusOK, map[string]any{"categories": lint.Categories, "checks": rows})
 }
 
-func findingHandler(f lint.Finding, auto map[string]bool) string {
-	if f.Fix != nil && auto[f.Check] {
+func findingHandler(k *kb.KB, f lint.Finding, auto map[string]bool) string {
+	if f.Fix != nil && auto[f.Check] && !roleHeldFix(k, f) {
 		return findingHandlerAuto
 	}
 	return findingHandlerDoctor

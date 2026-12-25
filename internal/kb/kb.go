@@ -10,6 +10,7 @@ import (
 	"os"
 	gopath "path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -113,6 +114,10 @@ type KB struct {
 	// kb_status can say whether a key file for this KB appeared after the start
 	// (D1191). Empty when the KB is not served from one.
 	CredentialsDir string
+
+	// RoleTypes are the types the access rules of this KB select by, as they
+	// are now (tokens reload). Set once at serve start; nil means no rules.
+	RoleTypes func() []string
 
 	// policy is the KB's per-KB settings, one immutable snapshot replaced
 	// whole (D775): read it through Policy(), write it through SetPolicy().
@@ -300,6 +305,12 @@ type KB struct {
 	// taken from pushWaiters when it started, plus FlushPush callers that
 	// found nothing pending while it ran. Closed when that push completes.
 	pushRunWaiters []chan struct{}
+}
+
+// RoleSelectsType reports whether an access rule of this KB selects by the
+// type, in any case.
+func (k *KB) RoleSelectsType(typ string) bool {
+	return k.RoleTypes != nil && slices.ContainsFunc(k.RoleTypes(), func(t string) bool { return strings.EqualFold(t, typ) })
 }
 
 // GitStatus is the durable-in-process snapshot exposed by sync_status.

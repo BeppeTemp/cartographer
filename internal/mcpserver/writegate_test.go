@@ -14,6 +14,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/gitx/gitxtest"
 	"github.com/BeppeTemp/cartographer/internal/kb"
+	"github.com/BeppeTemp/cartographer/internal/lint"
 )
 
 // gateKB is a git KB: map "arch" generates its index and carries
@@ -471,6 +472,19 @@ func TestCallerView_IndexPathsAreWholeKBOnly(t *testing.T) {
 	}
 }
 
+// The message of a value_case_variant finding on a type quotes a spelling
+// counted over the whole KB: a narrowed caller gets neither it nor the fix.
+func TestCallerView_RedactsTypeCaseVariant(t *testing.T) {
+	t.Parallel()
+	f := lint.Finding{Check: "value_case_variant", Path: "arch/a.md",
+		Message: `type "runbook" is spelled "Runbook" by more concepts — fix: set it to "Runbook"`,
+		Fix:     &lint.Fix{Kind: lint.FixSetValue, Field: "type", To: "Runbook"}}
+	got := (&callerView{visible: func(string) bool { return true }}).redact(f)
+	if strings.Contains(got.Message, "Runbook") || got.Fix != nil {
+		t.Errorf("redacted = %+v", got)
+	}
+}
+
 // D1069: a wait with no date is refused at write; one call writing both keys
 // passes.
 func TestWriteGate_WaitUndatedRefused(t *testing.T) {
@@ -779,5 +793,19 @@ func TestIndexEntry_InvalidIDAnswersWithIDError(t *testing.T) {
 		if !isErr || !strings.Contains(text, wantBatch) || strings.Contains(text, "'index_entry'") {
 			t.Errorf("concept_new %s: %q (err=%v), want %q", r.id, text, isErr, wantBatch)
 		}
+	}
+}
+
+// A lint message says when an access rule selects by a type, and rules reload
+// with no file of the KB changing: the cached lint must not outlive them.
+func TestLintInputsStamp_FollowsRoleTypes(t *testing.T) {
+	t.Parallel()
+	k, _ := repairKB(t, 0)
+	types := []string{}
+	k.RoleTypes = func() []string { return types }
+	before := lintInputsStamp(k)
+	types = []string{"Runbook"}
+	if lintInputsStamp(k) == before {
+		t.Fatal("same stamp after the rules changed")
 	}
 }

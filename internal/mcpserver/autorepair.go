@@ -522,6 +522,7 @@ type stagedRepair struct {
 	applied map[string]int // concepts (or files) changed, per check
 	skipped map[string]int
 	errs    []string
+	held    int            // fixes left for a person (roleHeldFix)
 	renames []repairTarget // concepts whose renames the map contracts must follow
 }
 
@@ -535,6 +536,30 @@ func (r *stagedRepair) total() int {
 		n += v
 	}
 	return n
+}
+
+// roleHeldFix reports whether f rewrites the case of a type an access rule
+// selects by: the majority spelling is set by whoever writes the most pages, so
+// only a kb_repair that names the check, without unattended, applies it.
+func roleHeldFix(k *kb.KB, f lint.Finding) bool {
+	return f.Check == "value_case_variant" && f.Fix != nil && f.Fix.Field == "type" &&
+		k != nil && k.RoleSelectsType(f.Fix.To)
+}
+
+// countRoleHeld is how many of findings are such fixes.
+func countRoleHeld(k *kb.KB, findings []lint.Finding) int {
+	n := 0
+	for _, f := range findings {
+		if roleHeldFix(k, f) {
+			n++
+		}
+	}
+	return n
+}
+
+// heldBackNote is what a repair answers when it left n such fixes out.
+func heldBackNote(n int) string {
+	return fmt.Sprintf("held back: %d, %s; name value_case_variant without unattended to apply", n, lint.AccessRuleFixNote)
 }
 
 // fixpoint runs repairConceptFixpoint on one concept and records the outcome.
@@ -618,11 +643,16 @@ func stagedAutoRepairFrom(ctx context.Context, k *kb.KB, checks []string, quota 
 			return nil, nil, err
 		}
 		by := map[string][]lint.Finding{}
+		r.held = 0
 		for _, f := range findings {
 			// unattendedFix is the filter repairWritten and the fixpoint apply:
 			// a finding whose only fix is a removal never moves in the
 			// background, so it must not take a slot.
 			if f.Fix == nil || f.Artifact || !isLocal[f.Check] || !unattendedFix(f) {
+				continue
+			}
+			if roleHeldFix(k, f) {
+				r.held++
 				continue
 			}
 			if id := uiFindingConcept(f.Path); id != "" {
@@ -910,6 +940,9 @@ func stagedRepairSummary(checks []string, stats *stagedRepair) string {
 		"applied_total": stats.total(),
 		"skipped_total": skipped,
 		"checks_run":    len(checks),
+	}
+	if stats.held > 0 {
+		out["held_back"] = heldBackNote(stats.held)
 	}
 	if len(stats.errs) > 0 {
 		out["errors"] = stats.errs
