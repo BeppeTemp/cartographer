@@ -34,3 +34,10 @@ type selector; a person who needs more gets a role in `group_roles`. Any failure
 of a failed call. With the prefix `kb:`, a person in the groups `kb:kb-a:rw` and `kb:kb-b/runbooks:r` reads and writes
 `kb-a` and reads the `runbooks` map of `kb-b`, as far as the proxy token does; a group that does not parse is ignored.
 Whoever can create such a group in the IdP can grant that access, within the ceiling.
+
+The hook's answer is cached for `cache_ttl` (4096 entries) under a key made of the token id, the user and the groups,
+in any order; concurrent requests that miss the same key make one call. A timeout, a transport or protocol error, an
+open circuit or an invalid answer is not cached and leaves the static policy; none of them is a `503`. A `deny` is a
+`403` (`grants denied`) and is not cached either. The server logs `auth: grants for user "<user>" via hook <name>: ...`
+(KB, access, maps) when the set for a key changes. A `dry_run` hook is called on every request and its grants are
+logged the same way, marked as not applied.

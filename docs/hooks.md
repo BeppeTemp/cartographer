@@ -227,7 +227,11 @@ Says which KBs, with what access, a person behind a trusted proxy has: an extern
 groups, an IdP) instead of a role per group in the server config. At most one, and
 `auth.proxy_identity` must be set. A plain token has no external identity and keeps its scopes.
 `failure_policy` must be `fail_closed`, and here it means **no external grants**: the person keeps
-the `group_roles` policy, never a wider one. `cache_ttl` is at most 300 s (default 60 s). See
+the `group_roles` policy, never a wider one. A failure is a transport or protocol failure (§Failure
+policy), an open circuit, or an answer outside the limits below; none is a `503`. Only a valid
+answer that is not a `deny` is cached, for `cache_ttl` (at most 300 s, default 60 s), under the token
+id, the user and the groups: `peer` is not part of the key, so do not decide on it. In `mode:
+dry_run` the grants are logged and not applied. See
 [external-identity](external-identity.md) §Grants.
 
 | Request field | Meaning |
@@ -238,11 +242,12 @@ the `group_roles` policy, never a wider one. `cache_ttl` is at most 300 s (defau
 
 | Response field | Meaning |
 |---|---|
-| `grants` | an array of `{kb, access, maps?}`: `access` is `r` or `rw`, `maps` narrows to those maps; absent or empty, no external grant |
+| `grants` | an array of `{kb, access, maps?}`: `access` is `r` or `rw`, `maps` narrows to those maps (omit it for the whole KB); `grants` absent or empty, no external grant |
 | `decision` | `deny` refuses the person with a `403` (`grants denied`; a `reason` is not shown) |
 
 The answer is judged whole: at most 256 grants, a `kb` of letters, digits, `_` and `-`, at most 32
-`maps` of one path segment each. It has no admin, journal or type field.
+`maps` of one path segment each. An empty or `null` `maps` is a failure, never the whole KB: a
+bridge left with no map for a person drops the entry. It has no admin, journal or type field.
 
 <!-- hook-example: grants request -->
 ```json

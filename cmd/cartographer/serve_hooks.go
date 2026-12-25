@@ -28,6 +28,9 @@ var serverBlockingSinks []*hooks.Sink
 // serverIdentityHook is the identity point built from serverHooks (nil: none).
 var serverIdentityHook auth.IdentityHook
 
+// serverGrantsHook is the grants point built from serverHooks (nil: none).
+var serverGrantsHook auth.GrantsHook
+
 // buildServerHooks builds the registry or refuses the start, naming the hook.
 // A hook is active only when the operator's entry AND an approved plugin exist:
 // approved means pinned by digest in plugins and loaded for the server side.

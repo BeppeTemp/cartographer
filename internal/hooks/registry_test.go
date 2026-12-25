@@ -243,6 +243,18 @@ func TestDryRunHandsBackNoAnswer(t *testing.T) {
 	}
 }
 
+// Only the grants point hands a dry run's answer over, and only as Observed.
+func TestDryRunObservedIsForTheGrantsPointOnly(t *testing.T) {
+	s, _ := serve(t, answer(`{"version":1,"grants":[{"kb":"kb-a","access":"rw"}]}`))
+	for _, point := range []string{PointGrants, PointWriteVeto, PointIdentity} {
+		r, _, _ := reg(t, func(h *Hook) { h.Point, h.URL, h.Mode = point, s.URL, ModeDryRun }, Options{})
+		out := r.Decide(context.Background(), "acme/review", Request{})
+		if !out.DryRun || out.Answer.Raw != nil || out.Err != nil || (out.Observed.Raw != nil) != (point == PointGrants) {
+			t.Fatalf("%s: %+v", point, out)
+		}
+	}
+}
+
 func TestCancelledCallsNeverOpenTheBreaker(t *testing.T) {
 	for policy, wantDeny := range map[string]bool{FailClosed: true, FailOpen: false} {
 		t.Run(policy, func(t *testing.T) {
