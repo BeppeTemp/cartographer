@@ -173,6 +173,9 @@ type AuthConfig struct {
 	// a changed auth section (tokens, roles) and applies it without a restart.
 	// Zero stops the polling; SIGHUP reloads at any time, whatever this says.
 	ReloadInterval time.Duration `yaml:"-"`
+	// GrantsHook says hooks: declares a grants hook. Load sets it: ValidateAuthAt
+	// is reached with an AuthConfig alone (start, token rotation, plugin roles).
+	GrantsHook bool `yaml:"-"`
 	// RateLimit is auth.rate_limit: the brake on failed authentications. YAML
 	// only; Default fills it, so a zero field of a hand-built value reads as
 	// the default too (see auth.RateLimit users).
@@ -192,6 +195,14 @@ type ProxyIdentitySpec struct {
 	// RequireUser refuses with 401 a request on a proxy token that names no
 	// person the server believes; nil is on (RequiresUser).
 	RequireUser *bool `yaml:"require_user,omitempty"`
+	// GroupGrants turns on the group-name convention; nil: off.
+	GroupGrants *GroupGrantsSpec `yaml:"group_grants,omitempty"`
+}
+
+// GroupGrantsSpec is auth.proxy_identity.group_grants: a group named
+// "<prefix><kb>[/<map>]:<r|rw>" grants that KB without a role.
+type GroupGrantsSpec struct {
+	Prefix string `yaml:"prefix"`
 }
 
 // RequiresUser is require_user with its default: on unless set to false.
@@ -877,6 +888,11 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 	cfg.Hooks = hs
+	for _, h := range hs {
+		if h.Point == hooks.PointGrants {
+			cfg.Auth.GrantsHook = true
+		}
+	}
 
 	if raw.Web.Enabled != nil {
 		cfg.Web.Enabled = *raw.Web.Enabled

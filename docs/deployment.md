@@ -140,16 +140,18 @@ and leave every comment already in the file alone.
 **Hooks (`hooks:`).** The server calls external hooks over HTTP webhooks, protocol version 1 (the contract a hook
 author builds against, each point's request and response: [hooks](hooks.md)); with no `hooks:` entry it
 behaves as without hooks. Each entry has `name` (`<plugin>/<name>`), `point` (`write_veto`, `audit_sink`,
-`secret_resolver`, `identity`), `plugin` (the namespace of `name`, which must be pinned and enabled in `plugins`), `url`
+`secret_resolver`, `identity`, `grants`), `plugin` (the namespace of `name`, which must be pinned and enabled in `plugins`), `url`
 (`https`, or `http` only to a loopback host; no credentials in it), `credential` (the name of a file in `credentials_dir`
 holding the bearer sent as `Authorization`; a missing or empty file stops the start), `timeout` (default `2s`, at most
 `10s`, over the whole call), `failure_policy` (`fail_open` or `fail_closed`, **required**) and `mode` (`enforce`, the
 default, or `dry_run`). Per-point keys: `kbs` (`write_veto`), `batch_size` (1 to 1000, default 100) and `blocking` (`audit_sink`, see
 [transport-auth](transport-auth.md) §The audit sink), `cache_ttl`
-(`secret_resolver`, `identity`, at most `600s`) and `headers` (`identity`, at most 8 request header names handed to the
+(`secret_resolver`, `identity`, at most `600s`; `grants`, at most `300s`) and `headers` (`identity`, at most 8 request header names handed to the
 hook; `Authorization` and `Proxy-Authorization` are refused). A misspelled key, a duplicate name or a `hook:` list stops the load. The
 keys are YAML only and need a restart. A hook only supplies an input or denies: `allow` or any unknown answer is "no
-opinion", so a hook cannot widen what the core refused. A failure (timeout, connection error, non-2xx, unparsable or
+opinion", so a hook cannot widen what the core refused. The exception is a `grants` hook (at most one, with
+`auth.proxy_identity`; `fail_closed` only, meaning no external grants; no `kbs` or `headers`): it supplies a person's
+permissions, bounded by the proxy token's. A failure (timeout, connection error, non-2xx, unparsable or
 oversized body, a response `version` other than the request's) is applied per the entry's policy:
 
 | `failure_policy` | `mode: enforce` | `mode: dry_run` |
@@ -1572,7 +1574,11 @@ To have the server see the person instead of one shared bearer, declare
 token marked `proxy: true` (never admin: its scopes or roles are the ceiling of
 every person behind it, so a read-only bearer yields read-only people; whole-KB rules only, a selector is refused), sends
 the person in `user_header` and the groups in `groups_header`, and `group_roles`
-maps groups to roles. The header is believed only from `trusted_addresses` (CIDRs
+maps groups to roles. Two sources can grant more,
+under the same ceiling: `group_grants.prefix` (1 to 64 printable characters, no
+whitespace, `<` or `>`), which reads a group named `<prefix><kb>[/<map>]:<r|rw>`
+as a grant, and a `grants` hook; `group_roles` may be empty when either is set
+([external-identity](external-identity.md) §Grants). The header is believed only from `trusted_addresses` (CIDRs
 of the TCP peer, no `/0`, no implicit loopback; `X-Forwarded-For` is never used)
 and only on a `proxy: true` token. The proxy must overwrite both headers on every
 inbound request, and the server must not be reachable with the proxy token from

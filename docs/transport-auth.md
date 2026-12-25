@@ -716,10 +716,10 @@ a warning, and they never refuse the start.
 **Per-user identity from a trusted proxy (D1894).** Behind an SSO proxy the
 person can be the principal. With `auth.proxy_identity` declared
 (`trusted_addresses`, `user_header`, optional `groups_header` and
-`groups_separator`, `group_roles`, `require_user`), a request whose TCP peer is in
+`groups_separator`, `group_roles`, `group_grants`, `require_user`), a request whose TCP peer is in
 `trusted_addresses` AND whose bearer is a `proxy: true` token may carry the
 user header; the principal is then `user:<name>` (kind human, `Via` the proxy
-token id) with the union of the roles its groups map to, **clamped by the proxy
+token id) with the union of the roles its groups map to and of its grants (below), **clamped by the proxy
 token's policy** (`auth.Clamp`: a KB where the token has no whole-KB rule is
 dropped, `rw` becomes `r` where the token only reads, and its artifact and
 secrets restrictions carry over, so the person never sees or resolves secrets
@@ -730,28 +730,15 @@ ignored, never an error. With `require_user` (default `true`) a request on a
 `proxy: true` token must name a person the server believes, or it is a `401`:
 an absent or blank user header, or a peer outside `trusted_addresses`, and the
 token is never the principal itself (on a public path it brings no principal);
-`require_user: false` keeps such a request the proxy token's own. No mapped group is a `403`; an invalid value (user over 128 bytes,
+`require_user: false` keeps such a request the proxy token's own. No mapped group and no grant is a `403`; an invalid value (user over 128 bytes,
 non-printable, angle brackets, over 64 groups) is a `400`, never truncated.
 The proxy must overwrite both headers on every request. Everything keyed on the
 principal id (activity, usage, the author fallback, the `Cartographer-Token`
 trailer) then names the person. `auth.IdentityResolver` is the hook a plugin
 can fill in place of the header reader; trust and mapping apply either way.
 
-**Identity hook.** An `identity` hook (`hooks:` in `deployment.md`; one at most, and `auth.proxy_identity` must be set)
-lets an external system name the person. It is asked only for a request on a `proxy: true` token from a trusted peer
-whose user header carries an identity, never for an unauthenticated or public path. The body carries `peer`,
-`token_id`, `headers` (the names listed in the entry's `headers`) and `proxy_identity` (the user and groups the header
-named). It answers `{"user": ..., "groups": [...]}`, which replaces the header identity, or no opinion, which keeps it.
-The answer is only names: the group map and the clamp by the proxy token then run as for a header, so the hook can
-never exceed the token, and the same limits apply (a violation is a `400`). The answer is cached for `cache_ttl`
-(default `60s`, 4096 entries) under a key made of the token id, the header identity and the listed header values; a
-failed call is not cached and the hook's circuit breaker bounds a hook that is down. A failure (including an answer that
-does not parse) under `fail_open` keeps the header identity; under `fail_closed` it is a `503` with `Retry-After: 30`. A
-`deny` answer is a `403`; a `dry_run` hook is only observed. The `Retry-After` is the breaker's open window
-(`hooks.RetryAfterSeconds`). A `deny` answer and an answer that does not parse are never cached and do not count as a
-breaker failure: only a failed call does, so a hook that keeps denying is asked again on every request. Every listed
-header reaches the plugin as sent: a listed `Cookie` hands it the person's session cookie, so list only what the plugin
-needs. The header identity is checked against the limits before the hook sees it.
+**Identity hook and grants.** An external system can name the person, or grant KB access to them, always under the
+proxy token's ceiling: [external-identity](external-identity.md).
 
 Tokens are declared in the YAML `auth.tokens` list; the flat
 `CARTOGRAPHER_TOKENS` form cannot carry the fields of a

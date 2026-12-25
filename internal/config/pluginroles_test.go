@@ -96,6 +96,20 @@ func TestExpandPluginRolesAppliesTheProxyCeiling(t *testing.T) {
 	}
 }
 
+// AC-grants-hook-10: the check that runs after the plugin roles are expanded
+// sees the declared grants hook.
+func TestExpandPluginRolesKeepsTheGrantsHook(t *testing.T) {
+	a := AuthConfig{
+		GrantsHook:    true,
+		Tokens:        []TokenSpec{{Token: "abc", Proxy: true, Scopes: []string{"kb:docs:rw"}}},
+		ProxyIdentity: &ProxyIdentitySpec{TrustedAddresses: []string{"192.0.2.1"}, UserHeader: "X-User"},
+	}
+	p := pluginWithRole("reader", core.RoleRule{Access: "r"})
+	if _, err := ExpandPluginRoles(a, []*core.Plugin{p}, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A token whose expires_at passed while configured must not stop the start:
 // serve expands the plugin roles with the zero time (D-new-expired-token-at-start),
 // while a caller that passes a real instant still refuses a past expiry.
