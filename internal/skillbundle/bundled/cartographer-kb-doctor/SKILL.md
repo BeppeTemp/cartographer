@@ -1,7 +1,7 @@
 ---
 name: cartographer-kb-doctor
 description: Keep a Knowledge Base from rotting - a budgeted session that applies mechanical repairs and works through the server's ranked review list, always started by the operator, who decides each item or delegates the session. Use when the operator asks for a doctor session or to tidy or align a KB; when a tool result proposes one or kb_status reports conformance.doctor_suggested, propose it to the operator and wait.
-version: "3.9"
+version: "3.10"
 ---
 # KB Doctor - Skill
 
@@ -125,8 +125,11 @@ An alternative never weakens a rule: a delegated session never deletes a concept
    (`invalid_field_value` removals, `reciprocal_link_item`, `broken_link`, and `kb_text_cross_ref`, which rewrites a body), so apply by list: first the
    checks whose fix is safe to run unattended (`nonstandard_field`, `tool_param_field`,
    `duplicate_link`, `prose_value` and the like), as one `kb_repair` with
-   `check: [...]` and `dry_run: false` (the server orders them), deterministic and never
-   dropping a link (D323); report the counts. `invalid_field_value` joins that list only when its
+   `check: [...]`, `dry_run: false` and `unattended: true` (the server orders them), deterministic and never
+   dropping a link (D323); report the counts. `"*"` and `unattended` hold back (`held_back`) a `value_case_variant` fix of a
+   `type` that an access role rule selects by: it changes who reaches the page. Such a finding still open
+   afterwards is applied only on the operator's confirmation (that check named, without `unattended`);
+   a delegated session does not decide it and records it as a gap (step 5c). `invalid_field_value` joins that list only when its
    dry-run entry has no `removals` (D1197: a removal drops a value a person wrote); otherwise it is
    confirm-first. The server applies them
    by itself every day and on each write (D907), so they are usually already done: run them again
@@ -310,8 +313,9 @@ An alternative never weakens a rule: a delegated session never deletes a concept
    - **Drift** (D357): `stray_file` (a non-Markdown file in `data/`) and an `unknown_type` with no unique
      case match are judgement: delegated, decide from the KB and the palette the message
      lists (assisted: show the operator the file or the type); then move the file (`asset_write` under an expanded concept if it belongs to
-     one) or `concept_patch` the type; a file you cannot place is a gap (5c), never a deletion. A tie in `value_case_variant`: the spelling most
-     pages use wins (assisted: ask), then patch the minority.
+     one) or `concept_patch` the type; a file you cannot place is a gap (5c), never a deletion. A tie in `value_case_variant` (`status` or `type`): the spelling most
+     pages use wins (assisted: ask), then patch the minority; for a tie on a `type` that an access role rule selects by, in
+     either spelling, a delegated session records a gap instead of patching.
    - **Boilerplate** (D314, D317): a `repeated_fact` whose evidence line comes from a template is
      structural (a page's own status line is never one: its leading blockquote, e.g. the archival banner of 5b, and on a finished page its first paragraph line above the first H2, are skipped, and so is a list item that opens with an ISO date: a dated list item is never reported). The fix is in the template (`artifact_read` `templates/`), not in each concept:
      one decision, not one per copy.

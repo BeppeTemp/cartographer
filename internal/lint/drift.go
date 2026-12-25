@@ -15,8 +15,17 @@ import (
 
 // The drift audit's checks (D357): shapes a KB drifts into that nothing
 // reported. unknown_type and value_case_variant need KB-wide data (the type
-// palette, the spellings in use), computed once per run in newDriftData;
+// palette, the spellings of status and type in use), computed once per run in
+// newDriftData;
 // unmapped_folder and stray_file read the data/ tree.
+
+// An access rule that selects by a type makes rewriting its case an access
+// change. These are the words a finding and a repair say it in; they name no
+// rule, role or token.
+const (
+	AccessRuleNote    = "an access rule selects pages by this type"
+	AccessRuleFixNote = AccessRuleNote + " and the fix changes who reaches them"
+)
 
 // driftData is the KB-wide input of unknown_type and value_case_variant.
 type driftData struct {
@@ -26,14 +35,26 @@ type driftData struct {
 	palette map[string]bool
 	// statuses counts each spelling of the status field over every concept.
 	statuses map[string]int
+	// types counts each spelling of the type field over every concept.
+	types map[string]int
+	// declaredTypes are the types a map's per-type contract key names.
+	declaredTypes map[string]bool
+	// roleSelects reports whether an access rule selects by a type.
+	roleSelects func(string) bool
 }
 
 func newDriftData(k *kb.KB, concepts map[okf.ConceptID]string, contracts map[string]kb.MapContract) driftData {
-	d := driftData{palette: map[string]bool{}, statuses: map[string]int{}}
+	d := driftData{palette: map[string]bool{}, statuses: map[string]int{}, types: map[string]int{}, declaredTypes: map[string]bool{}, roleSelects: k.RoleSelectsType}
 	for _, t := range k.TemplateTypes() {
 		d.palette[t] = true
 	}
 	for _, c := range contracts {
+		for t := range c.RequiredFieldsByType {
+			d.declaredTypes[t] = true
+		}
+		for t := range c.FieldValuesByType {
+			d.declaredTypes[t] = true
+		}
 		if c.OntologyMode != "strict" {
 			continue
 		}
@@ -54,6 +75,9 @@ func newDriftData(k *kb.KB, concepts map[okf.ConceptID]string, contracts map[str
 		}
 		if s := statusSpelling(fm); s != "" {
 			d.statuses[s]++
+		}
+		if t := typeSpelling(fm); t != "" {
+			d.types[t]++
 		}
 	}
 	return d
@@ -80,6 +104,16 @@ func statusSpelling(fm *okf.Frontmatter) string {
 	v, _ := fm.Get("status")
 	s, _ := v.(string)
 	return strings.TrimSpace(s)
+}
+
+// typeSpelling is a concept's type as value_case_variant counts it, or "" when
+// it has none or it is a template placeholder.
+func typeSpelling(fm *okf.Frontmatter) string {
+	t := strings.TrimSpace(fm.Type())
+	if strings.HasPrefix(t, "{{") {
+		return ""
+	}
+	return t
 }
 
 // conceptFindings are the findings of the two per-concept checks.
@@ -138,6 +172,15 @@ func (d driftData) conceptFindings(relPath string, fm *okf.Frontmatter, contract
 	}
 
 	// --- value_case_variant (D357) ---
+	// type, unless unknown_type already reported this page (one finding per
+	// cause). A spelling the page's own map names stays: a strict map would
+	// refuse any other, and per-type rules are looked up by the exact type. A
+	// page on another spelling is fixed to the one its map names.
+	if t := typeSpelling(fm); t != "" && len(out) == 0 && !ownMapNames(contract, t) {
+		if f, ok := d.caseVariant("type", relPath, t, contract); ok {
+			out = append(out, f)
+		}
+	}
 	// status in a map whose contract does not constrain it: a constrained
 	// field belongs to invalid_field_value.
 	if s := statusSpelling(fm); s != "" {
@@ -146,18 +189,44 @@ func (d driftData) conceptFindings(relPath string, fm *okf.Frontmatter, contract
 				return out
 			}
 		}
-		if f, ok := d.caseVariant(relPath, s); ok {
+		if f, ok := d.caseVariant("status", relPath, s, contract); ok {
 			out = append(out, f)
 		}
 	}
 	return out
 }
 
-// caseVariant reports a status spelled differently, case-folded, from one more
-// concepts use. The fix goes to the majority spelling; a tie has none.
-func (d driftData) caseVariant(relPath, spelling string) (Finding, bool) {
+// ownMapNames reports whether the page's map names exactly the type t, in its
+// strict concept_types or a per-type contract key. declaredTypes is the union of
+// all maps, so without this a page could be fixed to another map's spelling and
+// silently leave its own map's required_fields and field_values.
+func ownMapNames(c *kb.MapContract, t string) bool {
+	if c == nil {
+		return false
+	}
+	_, required := c.RequiredFieldsByType[t]
+	_, values := c.FieldValuesByType[t]
+	return required || values || (c.OntologyMode == "strict" && slices.Contains(c.ConceptTypes, t))
+}
+
+// caseVariant reports a status or type (field) spelled differently,
+// case-folded, from one more concepts use. The fix goes to the majority
+// spelling; a tie has none. contract is the page's map, read for type only.
+//
+// For type, a spelling something else recognises beats the majority: fixing a
+// page away from it would take the page out of its rules. A palette spelling
+// comes first, because unknown_type rewrites any other one to it and the two
+// fixes would undo each other; then a type the server keys on, which no map key
+// outranks (the server would stop seeing the page); then the spelling the page's
+// own map names, whatever the KB-wide count says; then one any per-type map key
+// names.
+func (d driftData) caseVariant(field, relPath, spelling string, contract *kb.MapContract) (Finding, bool) {
+	counts := d.statuses
+	if field == "type" {
+		counts = d.types
+	}
 	var variants []string
-	for s := range d.statuses {
+	for s := range counts {
 		if strings.EqualFold(s, spelling) {
 			variants = append(variants, s)
 		}
@@ -166,9 +235,13 @@ func (d driftData) caseVariant(relPath, spelling string) (Finding, bool) {
 		return Finding{}, false
 	}
 	sort.Strings(variants)
+	candidates := variants
+	if field == "type" {
+		candidates = d.typeCandidates(variants, contract)
+	}
 	top, topN, tied := "", 0, false
-	for _, s := range variants {
-		switch n := d.statuses[s]; {
+	for _, s := range candidates {
+		switch n := counts[s]; {
 		case n > topN:
 			top, topN, tied = s, n, false
 		case n == topN:
@@ -180,12 +253,55 @@ func (d driftData) caseVariant(relPath, spelling string) (Finding, bool) {
 	}
 	f := Finding{Path: relPath}
 	if tied {
-		f.Message = fmt.Sprintf("status %q is also spelled %s elsewhere, equally often: pick one spelling", spelling, quoteList(without(variants, spelling)))
+		listed := variants
+		if field == "type" {
+			listed = slices.DeleteFunc(slices.Clone(candidates), func(s string) bool { return counts[s] != topN })
+		}
+		f.Message = fmt.Sprintf("%s %q is also spelled %s elsewhere, equally often: pick one spelling", field, spelling, quoteList(without(listed, spelling)))
 	} else {
-		f.Message = fmt.Sprintf("status %q is spelled %q by more concepts — fix: set it to %q", spelling, top, top)
-		f.Fix = &Fix{Kind: FixSetValue, Field: "status", To: top}
+		why := "by more concepts"
+		// A recognised spelling can win without being the majority.
+		if slices.ContainsFunc(variants, func(v string) bool { return v != top && counts[v] >= topN }) {
+			why = "where the server or a map recognises it"
+		}
+		f.Message = fmt.Sprintf("%s %q is spelled %q %s — fix: set it to %q", field, spelling, top, why, top)
+		f.Fix = &Fix{Kind: FixSetValue, Field: field, To: top}
+	}
+	if field == "type" && d.roleSelects(spelling) {
+		note := AccessRuleNote
+		if f.Fix != nil {
+			note = AccessRuleFixNote
+		}
+		f.Message += "; " + note
 	}
 	return newFinding("value_case_variant", f), true
+}
+
+// typeCandidates are the type spellings the majority is judged among: the
+// palette ones, else those the server keys on, else those a per-type map key
+// names, else all of them. A spelling the page's map names narrows the palette
+// or the keyed ones (Service and digest are keyed in any case).
+func (d driftData) typeCandidates(variants []string, contract *kb.MapContract) []string {
+	own := func(v string) bool { return ownMapNames(contract, v) }
+	for _, recognised := range []func(string) bool{
+		func(v string) bool { return d.palette[v] && own(v) },
+		func(v string) bool { return d.palette[v] },
+		func(v string) bool { return kb.IsKeyedType(v) && own(v) },
+		kb.IsKeyedType,
+		own,
+		func(v string) bool { return d.declaredTypes[v] },
+	} {
+		var out []string
+		for _, v := range variants {
+			if recognised(v) {
+				out = append(out, v)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return variants
 }
 
 func without(list []string, drop string) []string {
@@ -369,8 +485,8 @@ func strayFileFindings(k *kb.KB, scope string) []Finding {
 // CheckType is unknown_type for one written page: the part of the drift audit
 // that needs the type palette (templates and strict maps) but not a read of
 // every concept, so the write gate and gate_check with changed_ids report what
-// lint reports on that page (#2220). value_case_variant needs the status
-// spellings of the whole KB and stays with lint.
+// lint reports on that page (#2220). value_case_variant needs the status and
+// type spellings of the whole KB and stays with lint.
 func CheckType(k *kb.KB, id okf.ConceptID, content string) []Finding {
 	// A map's index is no concept for lint (its type is Index), and a write or
 	// gate_check can name it.

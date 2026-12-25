@@ -652,3 +652,16 @@ func TestIngestSkillPointsToTheUseCaseRecipes(t *testing.T) {
 		}
 	}
 }
+
+// The doctor's mechanical apply runs with nobody reading the plan, so it must
+// hold back the fixes the server keeps for a person (a type an access rule
+// selects by).
+func TestDoctorMechanicalRepairIsUnattended(t *testing.T) {
+	data, err := fs.ReadFile(FS, "bundled/cartographer-kb-doctor/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "`dry_run: false` and `unattended: true`") {
+		t.Error("the mechanical step of cartographer-kb-doctor applies without unattended: true")
+	}
+}

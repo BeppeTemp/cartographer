@@ -417,19 +417,19 @@ func TestSummarizeConformanceTruthTable(t *testing.T) {
 		{"debt, interval off", debt, 5, "", 0, false},
 	}
 	for _, c := range cases {
-		got := summarizeConformance(c.findings, c.review, c.last, c.interval, now)
+		got := summarizeConformance(c.findings, 0, c.review, c.last, c.interval, now)
 		if got["doctor_suggested"] != c.want {
 			t.Errorf("%s: doctor_suggested = %v, want %v", c.name, got["doctor_suggested"], c.want)
 		}
 	}
-	if got := summarizeConformance(debt, 0, "2026-09-20", 14, now); got["next_doctor"] != "2026-10-04" {
+	if got := summarizeConformance(debt, 0, 0, "2026-09-20", 14, now); got["next_doctor"] != "2026-10-04" {
 		t.Errorf("next_doctor = %v, want 2026-10-04", got["next_doctor"])
 	}
 	got := summarizeConformance([]lint.Finding{
 		f("nonstandard_field", true), f("nonstandard_field", false),
 		f("link_to_retired", false), f("orphan", false),
 		f("stringified_list", true), f("stringified_list", true),
-	}, 0, "2026-09-20", 14, now)
+	}, 0, 0, "2026-09-20", 14, now)
 	// findings counts the conformance checks only (nonstandard_field x2,
 	// link_to_retired); lint_findings counts every one.
 	if got["findings"] != 3 || got["lint_findings"] != 6 || got["fixable"] != 1 || got["last_doctor"] != "2026-09-20" {
@@ -566,7 +566,7 @@ func BenchmarkKBStatusConformance1000(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		_ = summarizeConformance(f, 0, lastDoctorDate(k), 14, time.Now())
+		_ = summarizeConformance(f, 0, 0, lastDoctorDate(k), 14, time.Now())
 	}
 }
 

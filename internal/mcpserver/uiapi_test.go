@@ -537,6 +537,39 @@ func TestUIAPI_LintHidesWholeGraphChecksFromANarrowedToken(t *testing.T) {
 	}
 }
 
+// AC-type-spellings-7: the spellings value_case_variant counts are KB-wide, so
+// a narrowed reader gets neither the finding nor a hidden page's spelling.
+func TestUIAPI_LintTypeVariantHiddenFromANarrowedToken(t *testing.T) {
+	t.Parallel()
+	k := uiFixtureKB(t, "docs")
+	for rel, body := range map[string]string{
+		"hidden/r1.md":  "---\ntype: Runbook\ntitle: R1\n---\nOne.\n",
+		"hidden/r2.md":  "---\ntype: Runbook\ntitle: R2\n---\nTwo.\n",
+		"visible/r3.md": "---\ntype: runbook\ntitle: R3\n---\nThree.\n",
+	} {
+		if err := os.WriteFile(filepath.Join(k.DataRoot(), filepath.FromSlash(rel)), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ts := auth.NewScopedTokenStore([]auth.ScopedToken{
+		{Token: "narrow", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "docs", Maps: []string{"visible"}}}}},
+		{Token: "whole", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "docs"}}}},
+	})
+	multi := NewMultiKBServer("test")
+	multi.MountKB("docs", func(s *Server) { RegisterKBTools(s, k, Deps{}) })
+	multi.EnableWeb(nil)
+	handler := ts.Middleware(multi.Handler())
+
+	whole := getUI(t, handler, UIAPIPrefix+"/kbs/docs/lint", "whole").Body.String()
+	if !strings.Contains(whole, `"value_case_variant"`) || !strings.Contains(whole, "Runbook") {
+		t.Fatalf("a whole-KB reader should see the type variant: %s", whole)
+	}
+	narrow := getUI(t, handler, UIAPIPrefix+"/kbs/docs/lint", "narrow").Body.String()
+	if strings.Contains(narrow, "value_case_variant") || strings.Contains(narrow, "Runbook") {
+		t.Fatalf("a narrowed reader learns about hidden spellings: %s", narrow)
+	}
+}
+
 // #2710: a hand-made folder with a reserved name is not a Map in the Atlas
 // either, as in map_list.
 func TestUIAPI_OverviewSkipsAReservedNameFolder(t *testing.T) {

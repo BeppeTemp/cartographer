@@ -53,7 +53,7 @@ func newLintSample(k *kb.KB, findings []lint.Finding, now time.Time) lintSample 
 			s.Total--
 			continue
 		}
-		s.ByHandler[findingHandler(f, auto)]++
+		s.ByHandler[findingHandler(k, f, auto)]++
 	}
 	return s
 }

@@ -136,7 +136,7 @@ func (s *Server) withDoctorNudge(ctx context.Context, tool string, res ToolResul
 	if items, rerr := visibleReview(ctx, k, cc); rerr == nil {
 		review = reviewDebt(items)
 	}
-	summary := summarizeConformance(vis, review, lastDoctor, intervalDays, now)
+	summary := summarizeConformance(vis, countRoleHeld(k, vis), review, lastDoctor, intervalDays, now)
 	if summary["doctor_suggested"] != true {
 		return res
 	}

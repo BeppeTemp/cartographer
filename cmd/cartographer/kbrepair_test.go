@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -229,5 +230,90 @@ func TestCLIAuthorIdentitiesDecideBeforeGit(t *testing.T) {
 				t.Fatalf("warning = %q", errOut.String())
 			}
 		})
+	}
+}
+
+type recordingCaller struct {
+	toolCaller
+	calls []map[string]any
+}
+
+func (r *recordingCaller) Invoke(tool string, args any) (json.RawMessage, error) {
+	if m, ok := args.(map[string]any); ok && tool == "kb_repair" {
+		r.calls = append(r.calls, m)
+	}
+	return r.toolCaller.Invoke(tool, args)
+}
+
+// --apply runs with nobody watching, so its writes are marked unattended and
+// the server holds back a type an access rule selects by; a plan is not.
+func TestKBRepairApplyCallsAreUnattended(t *testing.T) {
+	c, _ := repairTestKB(t)
+	rec := &recordingCaller{toolCaller: c}
+	runKBRepair(rec, true, true, &bytes.Buffer{}, &bytes.Buffer{})
+	applies := 0
+	for _, m := range rec.calls {
+		apply := m["dry_run"] == false
+		if apply {
+			applies++
+		}
+		if (m["unattended"] == true) != apply {
+			t.Errorf("kb_repair %v: unattended must be set on the apply calls only", m)
+		}
+	}
+	if applies == 0 {
+		t.Fatal("no apply call")
+	}
+}
+
+// olderServerCaller refuses `unattended` as a server whose kb_repair schema
+// does not declare it does.
+type olderServerCaller struct{ toolCaller }
+
+func (o olderServerCaller) Invoke(tool string, args any) (json.RawMessage, error) {
+	if m, ok := args.(map[string]any); ok {
+		if _, sent := m["unattended"]; sent {
+			return nil, errors.New("JSON-RPC error -32602: invalid params: unknown argument(s) unattended for tool kb_repair")
+		}
+	}
+	return o.toolCaller.Invoke(tool, args)
+}
+
+func TestKBRepairApplyAgainstAServerWithoutUnattended(t *testing.T) {
+	c, _ := repairTestKB(t)
+	var out, errOut bytes.Buffer
+	if code := runKBRepair(olderServerCaller{c}, true, true, &out, &errOut); code == kbRepairExitError {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	var rep kbRepairReport
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatal(err)
+	}
+	applied := 0
+	for _, dc := range rep.Checks {
+		applied += dc.Applied
+	}
+	if applied == 0 {
+		t.Fatal("nothing applied")
+	}
+}
+
+// heldCaller answers an apply as a server that held a fix back does.
+type heldCaller struct{ toolCaller }
+
+func (h heldCaller) Invoke(tool string, args any) (json.RawMessage, error) {
+	raw, err := h.toolCaller.Invoke(tool, args)
+	if m, ok := args.(map[string]any); !ok || err != nil || m["unattended"] != true {
+		return raw, err
+	}
+	return json.RawMessage(strings.Replace(string(raw), "{", `{"held_back":"held back: 1, why",`, 1)), nil
+}
+
+func TestKBRepairApplyPrintsWhatWasHeldBack(t *testing.T) {
+	c, _ := repairTestKB(t)
+	var out bytes.Buffer
+	runKBRepair(heldCaller{c}, true, false, &out, &bytes.Buffer{})
+	if !strings.Contains(out.String(), "held back: 1, why") {
+		t.Fatalf("output:\n%s", out.String())
 	}
 }

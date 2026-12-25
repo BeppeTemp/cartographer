@@ -62,6 +62,10 @@ type repairFindings struct {
 	// crossFindingVisible). fresh never reuses a cached pass (an apply run).
 	keep  func(lint.Finding) bool
 	fresh bool
+	// holdRole leaves out the fixes of roleHeldFix; held counts the ones the
+	// plan of value_case_variant left out.
+	holdRole bool
+	held     int
 }
 
 // callerRepairFindings is the repairFindings of one kb_repair call for the
@@ -106,8 +110,13 @@ func planRepair(k *kb.KB, check, scope string, fc *repairFindings) ([]repairTarg
 	}
 	byPath := map[string]*repairTarget{}
 	var items []repairItem
+	held := 0
 	for _, f := range findings {
 		if f.Check != check || f.Fix == nil || f.Artifact {
+			continue
+		}
+		if fc != nil && fc.holdRole && roleHeldFix(k, f) {
+			held++
 			continue
 		}
 		// A fix that edits other concepts than the finding's own (D366) is
@@ -136,6 +145,9 @@ func planRepair(k *kb.KB, check, scope string, fc *repairFindings) ([]repairTarg
 			t.Fixes = append(t.Fixes, f.Fix)
 			items = append(items, repairItem{Path: path, Fix: f.Fix})
 		}
+	}
+	if fc != nil && check == "value_case_variant" {
+		fc.held = held
 	}
 	targets := make([]repairTarget, 0, len(byPath))
 	for _, t := range byPath {
@@ -1545,6 +1557,17 @@ func parseRepairChecks(raw json.RawMessage) (checks []string, multi bool, err er
 	return checks, multi, nil
 }
 
+// namesCheck reports whether the check argument names check itself, alone or in
+// a list: "*" does not.
+func namesCheck(raw json.RawMessage, check string) bool {
+	var one string
+	if json.Unmarshal(raw, &one) == nil {
+		return one == check
+	}
+	var list []string
+	return json.Unmarshal(raw, &list) == nil && slices.Contains(list, check)
+}
+
 // fixableCheckList names the checks kb_repair accepts; one that "*" leaves out
 // is marked "only when named".
 func fixableCheckList() string {
@@ -1561,7 +1584,7 @@ func fixableCheckList() string {
 // repairMany runs several checks in the server's order, planning each against
 // the tree the previous ones left (the caller holds the KB lock, gitWrap), and
 // answers with one response, one log entry and one commit subject.
-func repairMany(ctx context.Context, k *kb.KB, checks []string, scope string, dryRun bool, limit int) (ToolResult, error) {
+func repairMany(ctx context.Context, k *kb.KB, checks []string, scope string, dryRun bool, limit int, holdRole bool) (ToolResult, error) {
 	var entries []map[string]interface{}
 	var lines, logLines []string
 	appliedTotal, plannedAll, changed := 0, 0, 0
@@ -1569,6 +1592,7 @@ func repairMany(ctx context.Context, k *kb.KB, checks []string, scope string, dr
 	// pass serves them all. An apply run re-lints, each check planning against
 	// what the previous ones wrote.
 	fc := callerRepairFindings(ctx, k, dryRun)
+	fc.holdRole = holdRole
 	for _, c := range checks {
 		run, err := repairOneCheck(k, c, scope, dryRun, limit, repairMultiPlannedCap, fc)
 		if err != nil {
@@ -1600,13 +1624,17 @@ func repairMany(ctx context.Context, k *kb.KB, checks []string, scope string, dr
 	if entries == nil {
 		entries = []map[string]interface{}{}
 	}
-	out, _ := json.Marshal(map[string]interface{}{
+	answer := map[string]interface{}{
 		"dry_run":           dryRun,
 		"checks":            entries,
 		"applied_total":     appliedTotal,
 		"planned_total_all": plannedAll,
 		"checks_run":        len(checks),
-	})
+	}
+	if fc.held > 0 {
+		answer["held_back"] = heldBackNote(fc.held)
+	}
+	out, _ := json.Marshal(answer)
 	res := ToolResult{Content: textResult(string(out)).Content}
 	if appliedTotal > 0 {
 		head := fmt.Sprintf("kb_repair: %d checks (%d applied)", changed, appliedTotal)
@@ -1699,10 +1727,10 @@ func toolKBRepair(k *kb.KB) Tool {
 		Name: "kb_repair",
 		// The fixable checks are not listed here: a finding carries its fix,
 		// and an unknown check is refused naming them (D301 budget).
-		Description: "Applies the mechanical fix a lint finding carries for one check, a list or * (all but escaped_newlines, named only), " +
+		Description: "Applies a lint finding's mechanical fix for one check, a list or * (all but escaped_newlines, named only), " +
 			"in one commit. dry_run defaults to true. " +
-			"Changed concepts are skipped. Judgement fixes: kb_review. " +
-			"check \"auto\" (dry_run false, no scope or limit) runs the server's background repair now.",
+			"Changed pages are skipped. Judgement fixes: kb_review. " +
+			"check \"auto\" (dry_run false, no scope or limit) runs the background repair now.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["check"],
@@ -1715,7 +1743,8 @@ func toolKBRepair(k *kb.KB) Tool {
 				},
 				"scope": {"type": "string"},
 				"dry_run": {"type": "boolean"},
-				"limit": {"type": "integer"}
+				"limit": {"type": "integer"},
+				"unattended": {"type": "boolean"}
 			}
 		}`),
 		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
@@ -1724,6 +1753,9 @@ func toolKBRepair(k *kb.KB) Tool {
 				Scope  string          `json:"scope"`
 				DryRun *bool           `json:"dry_run"`
 				Limit  int             `json:"limit"`
+				// Unattended is set by a caller nobody watches (kb repair
+				// --apply): the fixes held for a person are left out.
+				Unattended bool `json:"unattended"`
 			}
 			if err := json.Unmarshal(args, &params); err != nil {
 				return errorResult("invalid params: " + err.Error()), nil
@@ -1748,10 +1780,15 @@ func toolKBRepair(k *kb.KB) Tool {
 				return errorResult(err.Error()), nil
 			}
 			dryRun := params.DryRun == nil || *params.DryRun
+			// A fix that changes who reaches a page needs a call that names its
+			// check: "*" and an unattended caller leave it.
+			holdRole := params.Unattended || !namesCheck(params.Check, "value_case_variant")
 			if multi {
-				return repairMany(ctx, k, checks, params.Scope, dryRun, params.Limit)
+				return repairMany(ctx, k, checks, params.Scope, dryRun, params.Limit, holdRole)
 			}
-			run, err := repairOneCheck(k, checks[0], params.Scope, dryRun, params.Limit, repairPlannedCap, callerRepairFindings(ctx, k, false))
+			fc := callerRepairFindings(ctx, k, false)
+			fc.holdRole = holdRole
+			run, err := repairOneCheck(k, checks[0], params.Scope, dryRun, params.Limit, repairPlannedCap, fc)
 			if err != nil {
 				return errorResult(fmt.Sprintf("kb_repair: %v", relPathErr(err, k.Root))), nil
 			}
@@ -1759,6 +1796,9 @@ func toolKBRepair(k *kb.KB) Tool {
 			if run.LogEntry != "" {
 				_ = k.AppendLog(run.LogEntry, time.Now())
 				res.CommitSubject = run.Subject
+			}
+			if fc.held > 0 {
+				run.Result["held_back"] = heldBackNote(fc.held)
 			}
 			out, _ := json.Marshal(run.Result)
 			res.Content = textResult(string(out)).Content
