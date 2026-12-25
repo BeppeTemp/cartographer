@@ -37,7 +37,7 @@ func toolKBGuide(k *kb.KB, deps Deps, fb func() feedback.Destination) Tool {
 		Name: "kb_guide",
 		Description: "The operating guide, the procedures and the KB's skills. " +
 			"procedure (ingest, conflict-resolve, import) returns its steps; file, one of its references/ files. " +
-			"No arguments: the guide again, for a host that hides the initialize instructions. Read-only.",
+			"No arguments: the guide again plus what each Map is for. Read-only.",
 		ReadOnly:    true,
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"procedure":{"type":"string"},"file":{"type":"string"}}}`),
 		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
@@ -109,6 +109,9 @@ func renderKBGuide(ctx requestContext, k *kb.KB, bundle fs.FS, feedbackMode feed
 		if !isProvisioned(ctx) && sentInInitialize(ctx, k, name) {
 			sb.WriteString("This is the text already sent in the `initialize` instructions.\n\n")
 		}
+		// Here and never in GuideKB, which `initialize` shares: g.Archives is
+		// already what this caller may see.
+		g.ArchiveNotes = archiveNotes(k, g.Archives)
 		sb.WriteString(contract.RenderGuide([]contract.GuideKB{g}, contract.GuideOptions{
 			Routed: len(routedSetFrom(ctx)) >= 2,
 			// #2836: a KB this request reaches read-only (readonly=, reach=)
@@ -130,6 +133,19 @@ func renderKBGuide(ctx requestContext, k *kb.KB, bundle fs.FS, feedbackMode feed
 		}
 	}
 	return sb.String()
+}
+
+// archiveNotes are the description lines of the Maps in archives that have one.
+func archiveNotes(k *kb.KB, archives []string) map[string]string {
+	notes := map[string]string{}
+	for _, a := range archives {
+		if meta, err := k.ReadArchiveMeta(a); err == nil {
+			if line := mapDescriptionLine(meta); line != "" {
+				notes[a] = line
+			}
+		}
+	}
+	return notes
 }
 
 // sentInInitialize reports whether the guide of `initialize` carried this KB:

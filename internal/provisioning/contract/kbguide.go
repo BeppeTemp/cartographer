@@ -42,6 +42,21 @@ func archivesSentence(archives []string, noneVisible bool) string {
 	return fmt.Sprintf(" Maps: %s.\n\n", strings.Join(names, ", "))
 }
 
+// archiveNotesList is the list kb_guide adds after archivesSentence: one line
+// per Map of archives that has a note, in their order. Empty for no note.
+func archiveNotesList(archives []string, notes map[string]string) string {
+	var sb strings.Builder
+	for _, a := range archives {
+		if n := notes[a]; n != "" {
+			fmt.Fprintf(&sb, "- %s/: %s\n", a, n)
+		}
+	}
+	if sb.Len() == 0 {
+		return ""
+	}
+	return "What each Map is for:\n" + sb.String() + "\n"
+}
+
 // MaxGuideKBs is how many KBs the operating guide and the managed block name:
 // the first MaxGuideKBs by name, then one sentence for the rest (D2685).
 // Fixed, not a setting: the agent's start must not grow with the number of
@@ -207,7 +222,7 @@ const conflictBullet = "- a write blocked by a git conflict is settled with `con
 
 const // #1316: the last line of the guide. The managed block does not carry any of
 // it; kb_guide {} stays whole for a host that drops `initialize` (D1100).
-wholeGuideBullet = "- these instructions are the whole guide: `kb_guide` without arguments only repeats them for a host that does not show them;\n"
+wholeGuideBullet = "- these instructions are the whole guide: `kb_guide` without arguments repeats them, plus what each Map is for;\n"
 
 const readOnlyBullet = "- this connection is read-only: write tools are not listed and are refused.\n"
 
@@ -301,6 +316,11 @@ type GuideKB struct {
 	// ArchivesHidden is true when the KB has archives the caller may not see
 	// (so an empty Archives is not "none yet").
 	ArchivesHidden bool
+	// ArchiveNotes is what each Map is for, by name, listed after the Map names.
+	// Only kb_guide fills it (renderKBGuide): initialize and the managed block
+	// are paid at every session start and name the Maps alone. A note of a name
+	// that is not in Archives is not written.
+	ArchiveNotes map[string]string
 	// Curated is the body of the KB's instructions.md and SkipPreamble its
 	// first-line `preamble: none` opt-out (see KBCuratedInstructions).
 	Curated      string
@@ -434,6 +454,7 @@ func RenderGuide(kbs []GuideKB, opts GuideOptions) string {
 	for _, k := range kbs {
 		sb.WriteString(routingSentence(k.Name, opts.Routed))
 		sb.WriteString(archivesSentence(k.Archives, k.ArchivesHidden))
+		sb.WriteString(archiveNotesList(k.Archives, k.ArchiveNotes))
 		if len(k.Archives) == 0 && !k.ArchivesHidden && !opts.ReadOnly && !k.SkipPreamble {
 			sb.WriteString(coldStartSection())
 		}
