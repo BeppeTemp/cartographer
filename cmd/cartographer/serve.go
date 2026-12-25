@@ -780,11 +780,11 @@ func runServe(cfg *config.Config, reload *authReload) {
 		// Over stdio one KB is served: a pin naming a name that is no KB of the
 		// config stops the start as over HTTP, and one naming another KB of the
 		// config warns that its tools are not served here.
-		unknown, _ := config.UnmountedPluginKBs(cfg.Plugins, bs.names, bs.skipped.Names())
+		unknown, _ := config.UnmountedPluginKBs(cfg.Plugins, bs.names, bs.skipped.Names(), false)
 		if len(unknown) > 0 {
 			log.Fatalf("config: %s", strings.Join(unknown, "; "))
 		}
-		elsewhere, _ := config.UnmountedPluginKBs(cfg.Plugins, []string{bs.kbs[0].AuthName}, nil)
+		elsewhere, _ := config.UnmountedPluginKBs(cfg.Plugins, []string{bs.kbs[0].AuthName}, nil, false)
 		for _, l := range elsewhere {
 			log.Printf("WARN: %s (over stdio only %s is served)", l, bs.kbs[0].AuthName)
 		}
@@ -829,9 +829,10 @@ func serveStdio(k *kb.KB, artifactSigner ed25519.PrivateKey, sqlIdxs map[string]
 // names are the one mounted set the caller built), with the
 // kb_aliases of the server state so an old name keeps resolving after
 // `kb rename`. An unreadable alias list is logged and means no aliases, as at
-// the routed mount. The map is fixed at start ("a restart to apply", D772).
+// the routed mount. It is called again, over the new set, by each live mount and
+// unmount (liveMounter); the aliases are those of the server state (D772).
 // Single-KB stdio never calls it: its KB keeps nil mounts.
-func wireMounts(kbs []*kb.KB, byName map[string]*kb.KB, names []string, cfg *config.Config) {
+func wireMounts(kbs []*kb.KB, byName map[string]*kb.KB, names []string, cfg *config.Config, retired map[string]*kb.KB) {
 	aliasMap := map[string]string{}
 	if cfg != nil {
 		aliases, err := cfg.KBAliases()
@@ -842,7 +843,7 @@ func wireMounts(kbs []*kb.KB, byName map[string]*kb.KB, names []string, cfg *con
 			aliasMap[a.From] = a.To
 		}
 	}
-	m := kb.NewMounts(byName, names, aliasMap)
+	m := kb.NewMountsRetiring(byName, names, aliasMap, retired)
 	for _, k := range kbs {
 		k.SetMounts(m)
 		// Warm the memory a request reads a KB it cannot read whole from
@@ -1080,22 +1081,13 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		if !autoRepair {
 			log.Printf("background repair is off (maintenance.auto_repair: false): repair on write still runs")
 		}
-		byName := make(map[string]*kb.KB, len(kbs))
-		for i, k := range kbs {
-			byName[names[i]] = k
-		}
-		signerByName := make(map[string]ed25519.PrivateKey, len(kbs))
-		for i := range kbs {
-			signerByName[names[i]] = artifactSigners[i]
-		}
-		signerFor := func(n string) ed25519.PrivateKey { return signerByName[n] }
-		kbByName := func(n string) (*kb.KB, bool) { k, ok := byName[n]; return k, ok } // concept_transfer (D760)
 		// A plugin pin naming a KB that is no KB of this server stops the start:
 		// an operator who mistyped a KB would otherwise be served nothing in
 		// silence. One that is configured but skipped (a clone being retried)
-		// only warns: stopping would restart the server in a loop.
+		// only warns: stopping would restart the server in a loop. With a
+		// registry an unknown name only warns too: it may be mounted later.
 		if settingsCfg != nil {
-			unknown, pending := config.UnmountedPluginKBs(settingsCfg.Plugins, names, bs.skipped.Names())
+			unknown, pending := config.UnmountedPluginKBs(settingsCfg.Plugins, names, bs.skipped.Names(), settingsCfg.Registry.KB != "")
 			for _, l := range pending {
 				log.Printf("WARN: %s", l)
 			}
@@ -1103,36 +1095,9 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 				log.Fatalf("config: %s", strings.Join(unknown, "; "))
 			}
 		}
-		wireMounts(kbs, byName, names, settingsCfg) // cross-KB lookups (D772 aliases), before any KB serves
-		for i, k := range kbs {
-			k := k
-			name := names[i]
-			// The unattended repair leaves alone a type a role rule selects by.
-			k.RoleTypes = func() []string { return store.SelectedTypes(name) }
-			multi.MountKB(name, func(s *mcpserver.Server) {
-				if multiKB {
-					s.SetDisplayName("cartographer:" + name)
-				}
-				sqlIdx := sqlIdxs[filepath.Clean(k.Root)]
-				mcpserver.RegisterKBTools(s, k, mcpserver.Deps{SQLIndex: sqlIdx, BundleFS: skillbundle.FS, ArtifactSigner: artifactSigners[i], SignerFor: signerFor, RoutedMount: true, KBByName: kbByName, CallKB: multi.CallKB, Presets: serverPresets, PluginTools: pluginToolsFor(serverPluginTools, name)})
-				s.SetToolsProfile(toolsProfile)
-				s.SetAuditLog(auditLog)
-				s.SetHooks(serverHooks)
-				s.SetBlockingAuditSinks(serverBlockingSinks)
-				s.SetKBName(name)
-				s.SetTransport("http")
-				s.SetLatestVersionSource(latestVersion)
-				s.SetAutoRepairEnabled(autoRepair)
-				if autoRepair {
-					// A live Surveyor that repairs this KB owns it: the timer
-					// skips its runs meanwhile (D1892).
-					s.SetRepairDelegation(multi.RepairDelegation(name, s))
-					s.SetRepairLimiter(multi.RepairLimiter())
-					s.StartAutoRepair(repairCtx)
-				}
-			})
-			log.Printf("mounted KB %q at %s", name, k.Root)
-		}
+		// One setup for a KB mounted at start and one mounted live.
+		lm := newLiveMounter(repairCtx, &mounted, liveDeps{cfg: settingsCfg, multi: multi, store: store, auditLog: auditLog, latestVersion: latestVersion, autoRepair: autoRepair})
+		lm.start(kbs, names, artifactSigners, sqlIdxs, multiKB)
 
 		// The registry of expected components (components:). An entry naming a
 		// KB that is not mounted is said loudly and kept: a KB that failed to
@@ -1236,7 +1201,7 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 
 		// The handler is complete before the gate opens, so no request can
 		// reach a half-mounted server.
-		mounted.Store(&kbs)
+		lm.publish()
 		multiMounted.Store(multi)
 		gate.Open(handler)
 		log.Printf("bootstrap complete: %d KB(s) ready", len(kbs))

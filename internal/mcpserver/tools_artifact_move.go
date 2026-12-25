@@ -138,6 +138,11 @@ func toolArtifactMove(src *kb.KB, deps Deps) Tool {
 		if err := authorizeArtifactMoveTarget(ctx, src, p.TargetKB, p.Paths); err != nil {
 			return errorResult(err.Error()), nil
 		}
+		done, ok := dst.Use()
+		if !ok {
+			return errorResult(fmt.Sprintf("unknown target_kb %q", p.TargetKB)), nil
+		}
+		defer done()
 
 		return runArtifactMove(ctx, args, src, srcName, dst, p), nil
 	}

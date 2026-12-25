@@ -55,7 +55,7 @@ func TestEndToEndAPinnedPluginOnOneOfTwoKBs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := config.UnmountedPluginKBs(cfg.Plugins, []string{"docs", "wiki"}, nil); len(got) != 0 {
+	if got, _ := config.UnmountedPluginKBs(cfg.Plugins, []string{"docs", "wiki"}, nil, false); len(got) != 0 {
 		t.Fatalf("the pin names an unmounted KB: %v", got)
 	}
 

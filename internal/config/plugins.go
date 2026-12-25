@@ -214,8 +214,10 @@ func serverPinFields(n string, r rawPluginPin, pin *PluginPin) error {
 // skipped) is unknown and stops the start: a mistyped KB would be served
 // nothing in silence. A name that is a configured KB the bootstrap skipped (a
 // clone that failed and is retried) is pending: a restart must not loop on it,
-// so the server warns, and the tools are served once the KB mounts.
-func UnmountedPluginKBs(pins map[string]PluginPin, mounted, skipped []string) (unknown, pending []string) {
+// so the server warns, and the tools are served once the KB mounts. With live
+// true (a server with a registry, which mounts KBs after the start) a name the
+// server does not know may still appear: it is pending too, never unknown.
+func UnmountedPluginKBs(pins map[string]PluginPin, mounted, skipped []string, live bool) (unknown, pending []string) {
 	have := make(map[string]bool, len(mounted))
 	for _, m := range mounted {
 		have[m] = true
@@ -240,7 +242,12 @@ func UnmountedPluginKBs(pins map[string]PluginPin, mounted, skipped []string) (u
 			case skip[k]:
 				pending = append(pending, fmt.Sprintf("plugins.%s.kbs (line %d): names %q, a KB that is skipped at start; its tools are served once it mounts", n, p.Line, k))
 			default:
-				unknown = append(unknown, fmt.Sprintf("plugins.%s.kbs (line %d): names %q, which is not a mounted KB", n, p.Line, k))
+				line := fmt.Sprintf("plugins.%s.kbs (line %d): names %q, which is not a mounted KB", n, p.Line, k)
+				if live {
+					pending = append(pending, line)
+				} else {
+					unknown = append(unknown, line)
+				}
 			}
 		}
 	}

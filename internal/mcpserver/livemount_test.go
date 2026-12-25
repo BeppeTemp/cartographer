@@ -413,6 +413,35 @@ func TestUnmountKBLiveFindings(t *testing.T) {
 	}
 }
 
+// The server takes an unmounted KB out of the other KBs' Mounts while requests
+// are still running: what the shared lint said of its pages stays filtered by
+// the caller's rights on them.
+func TestUnmountKBLiveFindingsAfterRewire(t *testing.T) {
+	t.Parallel()
+	f := newViewFixture(t, nil, "kb-z")
+	a, b := setupNamedTestKB(t, "kb-a"), setupNamedTestKB(t, "kb-b")
+	aliases := map[string]string{"old-b": "kb-b"}
+	mounts := kb.NewMounts(map[string]*kb.KB{"kb-a": a, "kb-b": b}, []string{"kb-a", "kb-b"}, aliases)
+	a.SetMounts(mounts)
+	b.SetMounts(mounts)
+	mountLive(t, f.multi, "kb-a", a)
+	mountLive(t, f.multi, "kb-b", b)
+	partial := principal(auth.Permission{KB: "kb-a"}, auth.Permission{KB: "kb-b", Maps: []string{"manutenzione"}})
+	before := context.WithValue(partial, mountSetKey{}, f.multi.set())
+	if _, ok := f.multi.UnmountKB("kb-b"); !ok {
+		t.Fatal("UnmountKB(kb-b) = false")
+	}
+	a.SetMounts(kb.NewMountsRetiring(map[string]*kb.KB{"kb-a": a}, []string{"kb-a"}, aliases, map[string]*kb.KB{"kb-b": b}))
+	after := context.WithValue(partial, mountSetKey{}, f.multi.set())
+	for who, ctx := range map[string]context.Context{"in flight": before, "after": after} {
+		for _, name := range []string{"kb-b", "old-b"} {
+			if crossFindingVisible(ctx, a, lint.Finding{Check: "broken_cross_kb_link", OtherKBs: []string{name}}) {
+				t.Errorf("%s: told of a page of %s", who, name)
+			}
+		}
+	}
+}
+
 // An unmounted KB whose folder is removed does not make the inbound links of
 // the KBs still mounted unknown.
 func TestUnmountKBLiveRemovedFolder(t *testing.T) {
@@ -489,4 +518,36 @@ func testRemovedDependency(t *testing.T, originRead bool) {
 	if one, two := key(auth.Permission{KB: "kb-a"}), key(auth.Permission{KB: "kb-a"}, auth.Permission{KB: "kb-b"}); one == two {
 		t.Errorf("callers with different rights share the key %q", one)
 	}
+}
+
+// heldContext blocks the first read of a value until release is closed.
+type heldContext struct {
+	context.Context
+	once             sync.Once
+	entered, release chan struct{}
+}
+
+func (c *heldContext) Value(key any) any {
+	c.once.Do(func() { close(c.entered); <-c.release })
+	return c.Context.Value(key)
+}
+
+// The Atlas search calls its own closure, not the registered tool: an unmount
+// waits for it all the same, since it reads the same index.
+func TestWaitCallsCountsTheUISearch(t *testing.T) {
+	t.Parallel()
+	s := New("test")
+	RegisterKBTools(s, setupNamedTestKB(t, "kb-a"), Deps{})
+	ctx := &heldContext{Context: authLocalContext(), entered: make(chan struct{}), release: make(chan struct{})}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = s.uiSearch(ctx, json.RawMessage(`{"query":"needle"}`))
+	}()
+	<-ctx.entered
+	if s.WaitCalls(50 * time.Millisecond) {
+		t.Error("WaitCalls did not see the search in flight")
+	}
+	close(ctx.release)
+	<-done
 }
