@@ -28,7 +28,7 @@ type mcpNotReceived struct {
 // derived binding leaves alone because git tracks it, so the two never drift.
 func trackedMCPNote(files []string, provider, path string, kbs []string) string {
 	return fmt.Sprintf("not written: %s is tracked by git and a derived binding never edits a tracked file — the provider keeps its global entry; `cartographer workspace bind %s %s --kb %s` is the explicit alternative",
-		strings.Join(files, ", "), provider, path, strings.Join(kbs, ","))
+		strings.Join(files, ", "), provider, shellPath(path), strings.Join(kbs, ","))
 }
 
 // mcpNotReceivedReasons returns, per projection key, one reason for every MCP
