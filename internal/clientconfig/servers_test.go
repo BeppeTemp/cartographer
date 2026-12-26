@@ -1,0 +1,243 @@
+package clientconfig
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const twoServers = `# my machine
+servers:
+  # the team one
+  - name: work
+    url: https://work.example.com/mcp
+    auth: true
+    token: ${WORK_TOKEN} # from the shell
+    my_note: keep
+  - name: home
+    url: https://home.example.com/mcp
+    auth: true
+    token: s3cr3t-literal
+    allow_insecure_http: true
+    ca_file: ~/ca.pem
+`
+
+func loadString(t *testing.T, body string) (string, *Config, error) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(Path(dir), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(dir)
+	return dir, cfg, err
+}
+
+// AC-client-multi-server-1
+func TestServers_LoadTwoEntries(t *testing.T) {
+	_, cfg, err := loadString(t, twoServers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Server{
+		{URL: "https://work.example.com/mcp", Name: "work", Auth: true, Token: "${WORK_TOKEN}"},
+		{URL: "https://home.example.com/mcp", Name: "home", Auth: true, Token: "s3cr3t-literal", AllowInsecureHTTP: true, CAFile: "~/ca.pem"},
+	}
+	if !slices.Equal(cfg.Servers, want) {
+		t.Fatalf("Servers = %+v", cfg.Servers)
+	}
+	if cfg.ServerName != "work" || cfg.ServerURL != want[0].URL {
+		t.Errorf("scalars do not mirror the first server: %q %q", cfg.ServerName, cfg.ServerURL)
+	}
+}
+
+// AC-client-multi-server-1
+func TestForServer_ViewMirrorsEntry(t *testing.T) {
+	_, cfg, err := loadString(t, twoServers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.ServerNames(); !slices.Equal(got, []string{"work", "home"}) {
+		t.Fatalf("ServerNames = %v", got)
+	}
+	for _, s := range cfg.Servers {
+		v, err := cfg.ForServer(s.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := Server{URL: v.ServerURL, Name: v.ServerName, Auth: v.Auth, Token: v.Token, AllowInsecureHTTP: v.AllowInsecureHTTP, CAFile: v.CAFilePath}
+		if got != s {
+			t.Errorf("view of %s = %+v", s.Name, got)
+		}
+	}
+	if v, err := cfg.ForServer(""); err != nil || v.ServerName != "work" {
+		t.Errorf("ForServer(\"\") = %v, %v", v, err)
+	}
+	if _, err := cfg.ForServer("nope"); err == nil {
+		t.Error("an unknown server is no error")
+	}
+}
+
+// AC-client-multi-server-2
+func TestServers_DuplicateNameRefused(t *testing.T) {
+	for body, want := range map[string]string{
+		"servers:\n- {name: a, url: http://h1/mcp}\n- {name: a, url: http://h2/mcp}\n":  `"a"`,
+		"servers:\n- {name: a, url: http://h1/mcp}\n- {name: b, url: http://h1/mcp/}\n": `"b"`,
+		"servers:\n- {name: 'a/b', url: http://h1/mcp}\n":                               `"a/b"`,
+		"servers:\n- {name: a, url: http://h1/mcp}\n- {url: http://h2/mcp}\n":           "servers[1]",
+		"servers:\n- {name: a}\n":     `"a"`,
+		"servers:\n- http://h1/mcp\n": "servers[0] is not a mapping",
+		"servers: []\n":               "at least one",
+		"servers: http://h1/mcp\n":    "must be a list",
+	} {
+		if _, _, err := loadString(t, body); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: error = %v, want one naming %s", body, err, want)
+		}
+	}
+}
+
+// AC-client-multi-server-2
+func TestServers_SoleEntryNameDefaults(t *testing.T) {
+	dir, cfg, err := loadString(t, "servers:\n  - url: http://127.0.0.1:1/mcp\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ServerName != "cartographer" || cfg.Token != EnvRefToken(DefaultTokenEnv) {
+		t.Fatalf("defaults = %q %q", cfg.ServerName, cfg.Token)
+	}
+	if err := Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(Path(dir))
+	for _, key := range []string{"name:", "token:", "auth:", "server:", "server.url"} {
+		if strings.Contains(strings.SplitN(string(got), "\ndefaults:", 2)[0], "    "+key) || strings.Contains(string(got), "\nserver:") {
+			t.Errorf("a defaulted key was written (%s):\n%s", key, got)
+		}
+	}
+}
+
+func TestServers_ConflictWithServerGroupRefused(t *testing.T) {
+	list := "servers:\n- {name: a, url: http://h1/mcp}\n"
+	for _, old := range []string{"server: {url: http://h2/mcp}\n", "server_name: b\n"} {
+		if _, _, err := loadString(t, list+old); err == nil || !strings.Contains(err.Error(), "disagree") {
+			t.Errorf("%q: error = %v", old, err)
+		}
+	}
+	dir, cfg, err := loadString(t, list+"server: {url: http://h1/mcp, name: a}\n")
+	if err != nil {
+		t.Fatalf("the same content twice: %v", err)
+	}
+	if err := Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(Path(dir)); strings.Contains(string(got), "\nserver:") {
+		t.Errorf("server: survived beside servers:\n%s", got)
+	}
+}
+
+func TestSave_ServersKeepsCommentsAndUnknownKeys(t *testing.T) {
+	dir, cfg, err := loadString(t, twoServers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What a command that knows one server changes is the first one's.
+	cfg.ServerURL = "https://new.example.com/mcp"
+	if err := Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(Path(dir))
+	for _, want := range []string{"# my machine", "# the team one", "# from the shell", "my_note: keep", "https://new.example.com/mcp", "s3cr3t-literal", "ca_file: ~/ca.pem"} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("%q is gone:\n%s", want, got)
+		}
+	}
+	if strings.Contains(string(got), "server:") {
+		t.Errorf("a server: group, set or commented out, beside the list:\n%s", got)
+	}
+	again, err := Load(dir)
+	if err != nil || len(again.Servers) != 2 || again.Servers[1] != cfg.Servers[1] {
+		t.Fatalf("reload = %+v, %v", again, err)
+	}
+	if err := Save(dir, again); err != nil {
+		t.Fatal(err)
+	}
+	if twice, _ := os.ReadFile(Path(dir)); string(twice) != string(got) {
+		t.Errorf("a second save rewrote the file:\n%s", twice)
+	}
+	if _, _, err := RealignFile(dir, "0.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.ReadFile(Path(dir)); string(after) != string(got) {
+		t.Errorf("the realignment rewrote the file:\n%s", after)
+	}
+}
+
+func TestSave_SecondServerWritesTheList(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Default()
+	cfg.Servers = []Server{{}, {Name: "home", URL: "http://127.0.0.1:2/mcp"}}
+	if err := Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.ServerNames(); !slices.Equal(got, []string{"cartographer", "home"}) {
+		t.Errorf("ServerNames = %v", got)
+	}
+}
+
+func TestReport_ServersPaths(t *testing.T) {
+	dir, _, err := loadString(t, twoServers+"#  - token: old-literal\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Report(dir, "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]ReportEntry{}
+	for _, e := range r.Entries {
+		by[e.Key] = e
+	}
+	if _, ok := by["server.url"]; ok {
+		t.Error("server.url reported for a list")
+	}
+	if by["servers[].token"].Value != SecretSet || by["servers[].url"].Origin != "file" || r.ServerURL != "https://work.example.com/mcp" {
+		t.Errorf("token = %+v, url = %+v, ServerURL = %q", by["servers[].token"], by["servers[].url"], r.ServerURL)
+	}
+	for _, secret := range []string{"s3cr3t-literal", "old-literal", "WORK_TOKEN}"} {
+		if strings.Contains(r.YAML, secret) {
+			t.Errorf("%s is in the reported file:\n%s", secret, r.YAML)
+		}
+	}
+	for _, e := range Template().Entries {
+		if strings.HasPrefix(e.Key, "servers") {
+			t.Errorf("%s reported without a list", e.Key)
+		}
+	}
+}
+
+// AC-client-multi-server-5
+func TestServers_SingleServerFormUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	if err := Save(dir, Default()); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(Path(dir))
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(Path(dir))
+	if string(after) != string(before) || strings.Contains(string(after), "servers") {
+		t.Errorf("a single-server file changed or names the list:\n%s", after)
+	}
+	if len(cfg.Servers) != 1 || cfg.Servers[0].Name != cfg.ServerName {
+		t.Errorf("Servers = %+v", cfg.Servers)
+	}
+}

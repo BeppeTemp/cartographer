@@ -232,6 +232,9 @@ func EmitServer(name string, spec ServerSpec, provider Provider, opts ...EmitOpt
 	return d.emit(name, spec, emitOptions(opts))
 }
 
+// ValidServerName reports whether name is in the alphabet of a server name.
+func ValidServerName(name string) bool { return serverNamePattern.MatchString(name) }
+
 // serverNamePattern is what a server name may be, so that the JSON and TOML
 // emitters agree: a bare TOML key needs exactly this alphabet.
 var serverNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)

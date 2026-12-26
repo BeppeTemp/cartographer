@@ -1,0 +1,216 @@
+package clientconfig
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/BeppeTemp/cartographer/internal/configurator"
+	"github.com/BeppeTemp/cartographer/internal/defaults"
+	"github.com/BeppeTemp/cartographer/internal/settingschema"
+	"gopkg.in/yaml.v3"
+)
+
+// Server is one server of the client file: an entry of servers:, or the server:
+// group of a single-server file.
+type Server struct {
+	URL               string `yaml:"url"`
+	Name              string `yaml:"name"`
+	Auth              bool   `yaml:"auth"`
+	Token             string `yaml:"token"`
+	AllowInsecureHTTP bool   `yaml:"allow_insecure_http,omitempty"`
+	CAFile            string `yaml:"ca_file,omitempty"`
+}
+
+const defaultServerName = "cartographer"
+
+// entries is the servers of c, with the scalar fields, which a command may have
+// changed, written over the one c is the view of.
+func (c *Config) entries() []Server {
+	out := slices.Clone(c.Servers)
+	if len(out) == 0 {
+		out = []Server{{}}
+	}
+	out[c.view] = Server{URL: c.ServerURL, Name: c.ServerName, Auth: c.Auth, Token: c.Token,
+		AllowInsecureHTTP: c.AllowInsecureHTTP, CAFile: c.CAFilePath}
+	return out
+}
+
+// ServerNames are the names of the servers, in file order.
+func (c *Config) ServerNames() []string {
+	var names []string
+	for _, s := range c.entries() {
+		names = append(names, s.Name)
+	}
+	return names
+}
+
+// ForServer is a copy of c whose scalar server fields are those of the server
+// called name; "" is the first. The copy shares c's maps.
+func (c *Config) ForServer(name string) (*Config, error) {
+	all := c.entries()
+	i := 0
+	if name != "" {
+		i = slices.IndexFunc(all, func(s Server) bool { return s.Name == name })
+	}
+	if i < 0 {
+		return nil, fmt.Errorf("clientconfig: no server named %q (the servers are %s)", name, strings.Join(c.ServerNames(), ", "))
+	}
+	v, s := *c, all[i]
+	v.Servers, v.view, v.loadDefaulted = all, i, maps.Clone(c.loadDefaulted)
+	v.ServerURL, v.ServerName, v.Auth, v.Token = s.URL, s.Name, s.Auth, s.Token
+	v.AllowInsecureHTTP, v.CAFilePath = s.AllowInsecureHTTP, s.CAFile
+	return &v, nil
+}
+
+// holdsLiteralToken reports whether any server's token is written in the file.
+func (c *Config) holdsLiteralToken() bool {
+	return slices.ContainsFunc(c.entries(), func(s Server) bool { return (&Config{Token: s.Token}).LiteralToken() != "" })
+}
+
+// checkServerList refuses a servers: that is not a list of mappings, before the
+// decoder does with an error that names no entry.
+func checkServerList(doc *yaml.Node) error {
+	list := lookup(doc, "servers")
+	if list == nil {
+		return nil
+	}
+	if list.Kind != yaml.SequenceNode || len(list.Content) == 0 {
+		return fmt.Errorf("servers: must be a list with at least one entry")
+	}
+	for i, item := range list.Content {
+		if item.Kind == yaml.AliasNode {
+			item = item.Alias
+		}
+		if item.Kind != yaml.MappingNode {
+			return fmt.Errorf("servers[%d] is not a mapping", i)
+		}
+	}
+	return nil
+}
+
+// readServers validates the servers: list of doc and applies the defaults. old
+// is the server: group (or the flat keys): beside the list it must say what the
+// first entry says.
+func readServers(doc *yaml.Node, list []Server, old Server) ([]Server, error) {
+	out := slices.Clone(list)
+	names, urls := map[string]bool{}, map[string]bool{}
+	items := lookup(doc, "servers").Content
+	for i := range out {
+		s := &out[i]
+		if s.URL == "" {
+			return nil, fmt.Errorf("servers[%d] %q has no url", i, s.Name)
+		}
+		s.URL = defaults.MigrateLegacyMCPURL(s.URL)
+		if s.Name == "" {
+			if len(out) > 1 {
+				return nil, fmt.Errorf("servers[%d] (url %s) has no name: with two or more servers each needs one", i, s.URL)
+			}
+			s.Name = defaultServerName
+		}
+		if !configurator.ValidServerName(s.Name) {
+			return nil, fmt.Errorf("servers[%d]: name %q is not valid: only letters, digits, - and _", i, s.Name)
+		}
+		if names[s.Name] {
+			return nil, fmt.Errorf("servers[%d]: the name %q is already used by another entry", i, s.Name)
+		}
+		u := strings.TrimRight(s.URL, "/")
+		if urls[u] {
+			return nil, fmt.Errorf("servers[%d] %q: its url is already listed by another entry", i, s.Name)
+		}
+		names[s.Name], urls[u] = true, true
+		if lookup(items[i], "token") == nil {
+			s.Token = EnvRefToken(DefaultTokenEnv)
+		}
+	}
+	first := out[0]
+	for _, k := range []struct {
+		key, flat string
+		same      bool
+	}{
+		{"url", "server_url", defaults.MigrateLegacyMCPURL(old.URL) == first.URL},
+		{"name", "server_name", old.Name == first.Name},
+		{"auth", "auth", old.Auth == first.Auth},
+		{"token", "token", old.Token == first.Token},
+		{"allow_insecure_http", "allow_insecure_http", old.AllowInsecureHTTP == first.AllowInsecureHTTP},
+		{"ca_file", "", old.CAFile == first.CAFile},
+	} {
+		if !k.same && (lookup(doc, "server."+k.key) != nil || (k.flat != "" && lookup(doc, k.flat) != nil)) {
+			return nil, fmt.Errorf("servers: and the single-server keys disagree on %s: keep servers: and remove the other", k.key)
+		}
+	}
+	return out, nil
+}
+
+// mergeServers writes want into the servers: sequence seq, entry by entry, so
+// that comments and unknown keys stay with their server. An entry is matched by
+// name, else by url, else by position. A key an entry does not carry is not
+// added to hold its default.
+func mergeServers(doc, seq *yaml.Node, want []Server) error {
+	old := seq.Content
+	items := make([]*yaml.Node, len(want))
+	used := map[*yaml.Node]bool{}
+	value := func(item *yaml.Node, key string) string {
+		if n := lookup(item, key); n != nil {
+			return strings.TrimRight(n.Value, "/")
+		}
+		return ""
+	}
+	for _, match := range []func(i int, item *yaml.Node) bool{
+		func(i int, item *yaml.Node) bool { return value(item, "name") == want[i].Name },
+		func(i int, item *yaml.Node) bool { return value(item, "url") == strings.TrimRight(want[i].URL, "/") },
+		func(i int, item *yaml.Node) bool { return i < len(old) && item == old[i] },
+	} {
+		for i := range want {
+			for _, item := range old {
+				if items[i] == nil && !used[item] && item.Kind == yaml.MappingNode && match(i, item) {
+					items[i], used[item] = item, true
+				}
+			}
+		}
+	}
+	for i, s := range want {
+		item, fresh := items[i], items[i] == nil
+		if fresh {
+			item = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			items[i] = item
+		}
+		var typed yaml.Node
+		if err := typed.Encode(s); err != nil {
+			return fmt.Errorf("clientconfig: encode server: %w", err)
+		}
+		isDefault := map[string]bool{
+			"name":  len(want) == 1 && s.Name == defaultServerName,
+			"auth":  !s.Auth,
+			"token": s.Token == EnvRefToken(DefaultTokenEnv),
+		}
+		for _, key := range []string{"url", "name", "auth", "token", "allow_insecure_http", "ca_file"} {
+			j, t := pairIndex(item, key), pairIndex(&typed, key)
+			switch {
+			case j >= 0 && t >= 0:
+				mergeNode(item.Content[j+1], typed.Content[t+1])
+			case j >= 0:
+				// Left out of the encoding: empty. An explicit empty line stays.
+				if v := item.Content[j+1].Value; v != "" && v != "false" {
+					removePair(doc, item, j)
+				}
+			case t >= 0 && (fresh || !isDefault[key]):
+				item.Content = append(item.Content, scalarKey(key), typed.Content[t+1])
+			}
+		}
+	}
+	seq.Kind, seq.Tag, seq.Content = yaml.SequenceNode, "!!seq", items
+	return nil
+}
+
+// schemaFor is the table doc is documented with: a file holding servers: gets
+// no commented-out server: group, which would contradict the list.
+func schemaFor(doc *yaml.Node) settingschema.Schema {
+	if lookup(doc, "servers") == nil {
+		return Schema
+	}
+	return settingschema.Schema{Keys: slices.DeleteFunc(slices.Clone(Schema.Keys), func(k settingschema.Key) bool {
+		return strings.HasPrefix(k.Path, "server.")
+	})}
+}

@@ -114,6 +114,12 @@ type Config struct {
 	// emptiness test cannot tell apart.
 	Workspaces map[string][]WorkspaceBinding `yaml:"workspaces,omitempty"`
 
+	// Servers is the servers this machine follows, in file order; one for a
+	// file without servers:. The scalar server fields above mirror the first
+	// (another one in a ForServer view): read the others through ForServer.
+	Servers []Server `yaml:"-"`
+	view    int
+
 	// derived is the bindings the KBs' paths.yaml imply (D1019): recomputed by
 	// every sync, stored apart from this file (derived.go) and never written
 	// to it. Read it through WorkspaceBindings/ResolveWorkspace.
@@ -429,6 +435,7 @@ func (b ClientBinding) MarshalYAML() (interface{}, error) {
 // (D747, D906) and are read from the YAML solely through legacyCaches.
 type yamlConfig struct {
 	Server         serverGroup              `yaml:"server"`
+	Servers        []serverGroup            `yaml:"servers,omitempty"`
 	Defaults       defaultsGroup            `yaml:"defaults,omitempty"`
 	Providers      map[string]providerEntry `yaml:"providers,omitempty"`
 	KnowledgeBases map[string]kbEntry       `yaml:"knowledge_bases,omitempty"`
@@ -445,14 +452,7 @@ type yamlConfig struct {
 
 // serverGroup is the server: group of the file (D1731): what
 // the machine needs to reach the server.
-type serverGroup struct {
-	URL               string `yaml:"url"`
-	Name              string `yaml:"name"`
-	Auth              bool   `yaml:"auth"`
-	Token             string `yaml:"token"`
-	AllowInsecureHTTP bool   `yaml:"allow_insecure_http,omitempty"`
-	CAFile            string `yaml:"ca_file,omitempty"`
-}
+type serverGroup = Server
 
 // placeholderGroup is the placeholders: group: how {{repo:}} and {{path:}} resolve.
 type placeholderGroup struct {
@@ -638,7 +638,7 @@ func (c *Config) LiteralToken() string {
 func Default() *Config {
 	return &Config{
 		ServerURL:   defaultServerURL(),
-		ServerName:  "cartographer",
+		ServerName:  defaultServerName,
 		Auth:        false,
 		Token:       EnvRefToken(DefaultTokenEnv),
 		Agents:      []string{},
@@ -675,6 +675,12 @@ func Load(dir string) (*Config, error) {
 			return nil, err
 		}
 		return nil, fmt.Errorf("clientconfig: read %s: %w", Path(dir), err)
+	}
+	var shape yaml.Node
+	if yaml.Unmarshal(data, &shape) == nil {
+		if err := checkServerList(&shape); err != nil {
+			return nil, fmt.Errorf("clientconfig: %s: %w", Path(dir), err)
+		}
 	}
 	var y yamlConfig
 	if err := yaml.Unmarshal(data, &y); err != nil {
@@ -739,6 +745,15 @@ func Load(dir string) (*Config, error) {
 		Identities:   flat.Identities,
 		Extra:        extra,
 	}
+	list := lookup(&yamlDoc, "servers") != nil
+	if list {
+		if cfg.Servers, err = readServers(&yamlDoc, y.Servers, y.Server); err != nil {
+			return nil, fmt.Errorf("clientconfig: %s: %w", Path(dir), err)
+		}
+		s := cfg.Servers[0]
+		cfg.ServerURL, cfg.ServerName, cfg.Auth, cfg.Token = s.URL, s.Name, s.Auth, s.Token
+		cfg.AllowInsecureHTTP, cfg.CAFilePath = s.AllowInsecureHTTP, s.CAFile
+	}
 	if err := cfg.applyGroups(&y, Path(dir)); err != nil {
 		return nil, err
 	}
@@ -768,20 +783,22 @@ func Load(dir string) (*Config, error) {
 	// absent key: an explicit empty one is the operator's.
 	root := documentMapping(&yamlDoc)
 	absent := func(path string) bool { return root == nil || absentKey(&yamlDoc, path) }
+	// The entries of a list took their own defaults (readServers).
+	single := func(path string) bool { return !list && absent(path) }
 	cfg.loadDefaulted = map[string]string{}
-	if absent("server.url") {
+	if single("server.url") {
 		cfg.ServerURL = defaultServerURL()
 		cfg.loadDefaulted["server.url"] = cfg.ServerURL
 	}
-	if absent("server.name") {
-		cfg.ServerName = "cartographer"
+	if single("server.name") {
+		cfg.ServerName = defaultServerName
 		cfg.loadDefaulted["server.name"] = cfg.ServerName
 	}
-	if absent("server.token") && cfg.Token == "" {
+	if single("server.token") && cfg.Token == "" {
 		cfg.Token = EnvRefToken(DefaultTokenEnv)
 		cfg.loadDefaulted["server.token"] = cfg.Token
 	}
-	if cfg.LiteralToken() != "" && !fileIsPrivate(Path(dir)) {
+	if cfg.holdsLiteralToken() && !fileIsPrivate(Path(dir)) {
 		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s holds a literal token and is readable by other users: run `chmod 600 %s`", Path(dir), Path(dir)))
 	}
 	state, ok := loadState(dir)
@@ -843,6 +860,7 @@ func Load(dir string) (*Config, error) {
 	cfg.derived = LoadDerived(dir)
 	cfg.consent = LoadConsent(dir)
 	cfg.source = Path(dir)
+	cfg.Servers = cfg.entries()
 	if OnLoad != nil {
 		if err := OnLoad(&cfg); err != nil {
 			return nil, fmt.Errorf("clientconfig: %s: %w", Path(dir), err)
@@ -929,7 +947,7 @@ func Save(dir string, cfg *Config) error {
 	if err := writeState(dir, cfg); err != nil {
 		return err
 	}
-	return writeYAML(dir, doc, cfg.LiteralToken() != "")
+	return writeYAML(dir, doc, cfg.holdsLiteralToken())
 }
 
 // SaveWouldRewrite reports whether Save would change the bytes of the YAML file
@@ -940,7 +958,7 @@ func SaveWouldRewrite(dir string, cfg *Config) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	Schema.Render(doc)
+	schemaFor(doc).Render(doc)
 	data, err := settingschema.Encode(doc)
 	if err != nil {
 		return false, fmt.Errorf("clientconfig: marshal: %w", err)
@@ -979,6 +997,11 @@ func yamlDocument(dir string, cfg *Config) (*yaml.Node, error) {
 	}
 	if existing, err = migrateLayout(existing); err != nil {
 		return nil, fmt.Errorf("clientconfig: %s: %w", Path(dir), err)
+	}
+	// The list once the file has one or a second server exists; server: until then.
+	var had yaml.Node
+	if len(cfg.Servers) > 1 || (yaml.Unmarshal(existing, &had) == nil && lookup(&had, "servers") != nil) {
+		y.Servers = cfg.entries()
 	}
 	doc, err := buildDocument(existing, &y, cfg.Extra, cfg.keptLegacyKeys())
 	if errors.Is(err, ErrUnparsable) {

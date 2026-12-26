@@ -19,6 +19,10 @@ func structPaths(t reflect.Type, prefix string, out *[]string) {
 			structPaths(f.Type, prefix+tag+".", out)
 			continue
 		}
+		// The server list is a key, and each key of its entries is one too.
+		if f.Type.Kind() == reflect.Slice && f.Type.Elem() == reflect.TypeOf(Server{}) {
+			structPaths(f.Type.Elem(), prefix+tag+"[].", out)
+		}
 		*out = append(*out, prefix+tag)
 	}
 }

@@ -139,7 +139,7 @@ func migrateLayout(data []byte) ([]byte, error) {
 	if c := layoutConflicts(data); len(c) > 0 {
 		return nil, fmt.Errorf("%s", strings.Join(c, "; "))
 	}
-	out, _, err := Schema.Realign(data, settingschema.Registry{Moved: Retired.Moved, Order: layoutOrder, ReorderOnMove: true})
+	out, _, err := schemaFor(&doc).Realign(data, settingschema.Registry{Moved: Retired.Moved, Order: layoutOrder, ReorderOnMove: true})
 	return out, err
 }
 
@@ -210,7 +210,12 @@ func ReorderFile(dir, version string) (rep settingschema.Report, backup string, 
 func realignFile(dir, version string, reg settingschema.Registry) (rep settingschema.Report, backup string, err error) {
 	// The realignment copies the file's mode to the rewrite and to the backup:
 	// with a literal token in it, close the file first so neither is open.
+	table := Schema
 	if data, rerr := os.ReadFile(Path(dir)); rerr == nil {
+		var doc yaml.Node
+		if yaml.Unmarshal(data, &doc) == nil {
+			table = schemaFor(&doc)
+		}
 		var y struct {
 			Token  string `yaml:"token"`
 			Server struct {
@@ -223,7 +228,7 @@ func realignFile(dir, version string, reg settingschema.Registry) (rep settingsc
 			}
 		}
 	}
-	return Schema.RealignFileWith(Path(dir), reg, version, func(data []byte) ([]byte, []settingschema.Change, error) {
+	return table.RealignFileWith(Path(dir), reg, version, func(data []byte) ([]byte, []settingschema.Change, error) {
 		return prepareRealign(dir, data)
 	})
 }
