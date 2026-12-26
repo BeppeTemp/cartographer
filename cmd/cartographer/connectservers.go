@@ -1,0 +1,205 @@
+package main
+
+// connect on a client file with several servers, or one that gains its second:
+// it sets one entry of servers: and leaves the writing to sync, which already
+// merges the servers, holds the ones that do not answer and writes nothing
+// before every manifest is in hand.
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+	"github.com/BeppeTemp/cartographer/internal/defaults"
+	"github.com/BeppeTemp/cartographer/internal/provisioning"
+)
+
+// connectTarget is the server of existing that the flags of a connect mean: the
+// view whose settings they override (nil for a server to add). With no
+// --server-name it is the first, which a --server-url moves (D73) only while it
+// is the only one.
+func connectTarget(existing *clientconfig.Config, name, serverURL string, urlGiven bool) (view *clientconfig.Config, add bool, err error) {
+	names := existing.ServerNames()
+	switch {
+	case name == "":
+		same := func(u string) string { return strings.TrimRight(defaults.MigrateLegacyMCPURL(u), "/") }
+		if len(names) > 1 && urlGiven && same(serverURL) != same(existing.ServerURL) {
+			return nil, false, fmt.Errorf("the client file lists several servers (%s): add it with --server-name <name>, or name the one --server-url moves", strings.Join(names, ", "))
+		}
+		return existing, false, nil
+	case slices.Contains(names, name):
+		view, err = existing.ForServer(name)
+		return view, false, err
+	case !urlGiven:
+		return nil, false, fmt.Errorf("no server named %q (the servers are %s): pass --server-url to add it", name, strings.Join(names, ", "))
+	}
+	return nil, true, nil
+}
+
+// putConnectServer sets the server opts describes in cfg's list, validated, and
+// returns its view. Nothing is written.
+func putConnectServer(cfg *clientconfig.Config, opts connectOptions) (*clientconfig.Config, error) {
+	if !opts.AddServer && !slices.Contains(cfg.ServerNames(), opts.Name) {
+		return nil, fmt.Errorf("the client file lists several servers and none is named %q: add it with --server-name", opts.Name)
+	}
+	err := cfg.PutServer(clientconfig.Server{Name: opts.Name, URL: opts.ServerURL, Auth: opts.Auth, Token: opts.Token,
+		AllowInsecureHTTP: opts.AllowInsecureHTTP, CAFile: opts.CAFile})
+	if err != nil {
+		return nil, err
+	}
+	if err := registerServerCA(cfg); err != nil {
+		return nil, err
+	}
+	return cfg.ForServer(opts.Name)
+}
+
+// listedKBs is every server's KBs as this connect knows them (the cache, and for
+// server what it just answered), with where each merged name lives.
+func listedKBs(cfg *clientconfig.Config, server string, facts serverFacts) (perServer map[string][]string, names []string, home map[string]serverKB) {
+	perServer = cachedKBs(cfg)
+	if facts.Listed {
+		perServer[server] = facts.Names
+	}
+	names, home = kbHome(perServer, cachedAncestors(cfg))
+	return perServer, names, home
+}
+
+// otherServersKBs are the names of bound that are not server's. A bare name two
+// servers serve stays as typed: sync holds it, it is never re-pointed.
+func otherServersKBs(cfg *clientconfig.Config, server string, perServer map[string][]string, bound []string) []string {
+	var out []string
+	for _, n := range bound {
+		if s, _, err := cfg.Resolve(n, perServer); err != nil || s != server {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// spelledFor is kbs, bare names of server, as a binding stores them.
+func spelledFor(server string, home map[string]serverKB, kbs []string) []string {
+	var out []string
+	for _, kb := range kbs {
+		if _, _, ok := clientconfig.SplitQualified(kb); !ok {
+			if q := clientconfig.QualifiedName(server, kb); home[q].KB != "" {
+				kb = q
+			}
+		}
+		out = append(out, kb)
+	}
+	return out
+}
+
+// listedSelection turns a --kb choice, which is about server only, into the
+// provider's whole binding: what it received from the other servers stays.
+// follow says to record kbs: all.
+func listedSelection(cfg *clientconfig.Config, server, provider string, facts serverFacts, selected []string, all bool) (names []string, follow bool) {
+	perServer, merged, home := listedKBs(cfg, server, facts)
+	bound, explicit := cfg.BoundOwnKBs(provider)
+	if all {
+		if !explicit {
+			return nil, true
+		}
+		selected = perServer[server]
+	}
+	var keep []string
+	switch {
+	case explicit:
+		keep = otherServersKBs(cfg, server, perServer, bound)
+	case cfg.HasAgent(provider):
+		for _, n := range merged {
+			if home[n].Server != server {
+				keep = append(keep, n)
+			}
+		}
+	}
+	return appendUnique(keep, spelledFor(server, home, selected)...), false
+}
+
+// listedWorkspaceSelection is listedSelection for the binding of one folder.
+func listedWorkspaceSelection(cfg *clientconfig.Config, server, provider, path string, facts serverFacts, selected []string) []string {
+	perServer, _, home := listedKBs(cfg, server, facts)
+	var keep []string
+	if old, ok := cfg.StoredWorkspace(provider, path); ok {
+		keep = otherServersKBs(cfg, server, perServer, old.OwnKBs())
+	}
+	return appendUnique(keep, spelledFor(server, home, selected)...)
+}
+
+// connectListed saves the list and the bindings, then syncs.
+func connectListed(opts connectOptions, cfg *clientconfig.Config) (connectResult, error) {
+	res := connectResult{Providers: opts.Providers, Synced: true}
+	for _, p := range opts.Providers {
+		cfg.AddAgent(p)
+	}
+	if opts.Name == cfg.ServerName {
+		cfg.Assigned("server.url", "server.name", "server.token")
+	}
+	if opts.AddServer {
+		prefix := ""
+		if opts.DryRun {
+			prefix = "[dry-run] would have "
+		}
+		fmt.Fprintf(opts.out(), "%sadded server %s (%s)\n", prefix, opts.Name, escapeControl(opts.ServerURL))
+	}
+	run := syncOptions{DryRun: opts.DryRun, Locked: true, Streams: syncStreams{Out: opts.Out, Err: opts.Out}}
+	var before []byte
+	if !opts.DryRun {
+		// The single-server form is rewritten here, with its backup.
+		realignClientConfig(opts.Dir)
+		var err error
+		if before, err = os.ReadFile(clientconfig.Path(opts.Dir)); err != nil {
+			return res, err
+		}
+		if err := clientconfig.Save(opts.Dir, cfg); err != nil {
+			return res, err
+		}
+		if cfg, err = clientconfig.Load(opts.Dir); err != nil {
+			return res, err
+		}
+		view, err := cfg.ForServer(opts.Name)
+		if err != nil {
+			return res, err
+		}
+		if err := syncServerTokenFile(opts.Dir, view); err != nil {
+			return res, err
+		}
+	}
+	synced, err := runSync(opts.Dir, cfg, run)
+	if errors.Is(err, provisioning.ErrSignature) && before != nil {
+		// A wrong pin is not kept, as with one server (#1282).
+		if rerr := clientconfig.RestoreFile(opts.Dir, before); rerr != nil {
+			return res, errors.Join(err, rerr)
+		}
+		return res, err
+	}
+	if err != nil {
+		if opts.DryRun {
+			return res, err
+		}
+		return res, fmt.Errorf("%w\nthe server list is saved in %s: fix the cause and run `cartographer sync`", err, clientconfig.Path(opts.Dir))
+	}
+	res.Applied = synced.Applied
+	res.Skipped = markUnusable(synced.Refused, synced.UnusableConfig)
+	if !opts.DryRun {
+		res.SyncExit = syncUnreadableExit(os.Stderr, synced)
+	}
+	return res, nil
+}
+
+// syncServerTokenFile is syncTokenFile for the server view is the view of.
+func syncServerTokenFile(dir string, view *clientconfig.Config) error {
+	server := view.TokenServer()
+	if !view.Auth || view.Token == "" {
+		return clientconfig.RemoveServerToken(dir, server)
+	}
+	if view.LiteralToken() == "" {
+		if tok := os.Getenv(view.TokenEnv()); tok != "" {
+			return clientconfig.WriteServerToken(dir, server, tok)
+		}
+	}
+	return nil
+}

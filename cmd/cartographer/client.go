@@ -190,7 +190,7 @@ func clientKB(dir string, cfg *clientconfig.Config, args []string) int {
 			fmt.Fprintf(os.Stderr, "Error: invalid --artifacts %q (want true or false)\n", *artifacts)
 			return 2
 		}
-		if !slices.Contains(cfg.KnownKBs, kb) {
+		if !slices.Contains(knownSpellings(cfg), kb) {
 			fmt.Fprintf(os.Stderr, "warning: %q is not among the KBs the server last advertised; the setting is saved and applies if it is mounted\n", kb)
 		}
 		cfg.SetKBArtifacts(kb, v)
@@ -201,7 +201,7 @@ func clientKB(dir string, cfg *clientconfig.Config, args []string) int {
 			fmt.Fprintf(os.Stderr, "Error: invalid --access %q (want read or write)\n", *access)
 			return 2
 		}
-		if !slices.Contains(cfg.KnownKBs, kb) {
+		if !slices.Contains(knownSpellings(cfg), kb) {
 			fmt.Fprintf(os.Stderr, "warning: %q is not among the KBs the server last advertised; the setting is saved and applies if it is mounted\n", kb)
 		}
 		changed = true
@@ -212,7 +212,7 @@ func clientKB(dir string, cfg *clientconfig.Config, args []string) int {
 			fmt.Fprintf(os.Stderr, "Error: invalid --transversal %q (want true or false)\n", *transversal)
 			return 2
 		}
-		if !slices.Contains(cfg.KnownKBs, kb) {
+		if !slices.Contains(knownSpellings(cfg), kb) {
 			fmt.Fprintf(os.Stderr, "warning: %q is not among the KBs the server last advertised; the setting is saved and applies if it is mounted\n", kb)
 		}
 		if v && cfg.KBTrade(kb) {
@@ -232,7 +232,7 @@ func clientKB(dir string, cfg *clientconfig.Config, args []string) int {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return 2
 		}
-		if v && !slices.Contains(cfg.KnownKBs, kb) {
+		if v && !slices.Contains(knownSpellings(cfg), kb) {
 			fmt.Fprintf(os.Stderr, "warning: %q is not among the KBs the server last advertised; the setting is saved and applies if it is mounted\n", kb)
 		}
 		changed = true
@@ -549,8 +549,9 @@ func clientBind(dir string, cfg *clientconfig.Config, args []string) int {
 	// list from the last connect or sync decides the warning, and a name
 	// missing from it is not an error because it may be mounted later.
 	if listErr != nil || !facts.Listed {
-		known := make(map[string]bool, len(cfg.KnownKBs))
-		for _, kb := range cfg.KnownKBs {
+		spellings := knownSpellings(cfg)
+		known := make(map[string]bool, len(spellings))
+		for _, kb := range spellings {
 			known[kb] = true
 		}
 		suffix := ""
@@ -697,6 +698,9 @@ func parseBindArgs(cfg *clientconfig.Config, args []string) (provider string, kb
 // server does not mount is a typo that would silently exclude nothing, so it is
 // refused too, as "KB x in --exclude".
 func checkMountedKBs(cfg *clientconfig.Config, kbs, exclude []string) (facts serverFacts, listErr error, refused bool) {
+	if len(cfg.ServerNames()) > 1 {
+		return checkListedKBs(cfg, kbs, exclude)
+	}
 	facts, listErr = enumerateKBs(cfg.ServerURL, cfg.Auth, cfg.Token, cfg.InsecureHTTPAllowed())
 	if listErr != nil || !facts.Listed {
 		return facts, listErr, false
@@ -717,6 +721,66 @@ func checkMountedKBs(cfg *clientconfig.Config, kbs, exclude []string) (facts ser
 	}
 	fmt.Fprintf(os.Stderr, "Error: the server does not mount %s (mounted: %s)\n", strings.Join(missing, ", "), formatKBList(facts.Names))
 	return facts, nil, true
+}
+
+// checkListedKBs is checkMountedKBs on a list of several servers: a name is
+// <server>/<kb>, or bare when one server serves it. A server that does not
+// answer is judged on its cache, and makes the answer not listed.
+func checkListedKBs(cfg *clientconfig.Config, kbs, exclude []string) (facts serverFacts, listErr error, refused bool) {
+	perServer := cachedKBs(cfg)
+	facts.Listed = true
+	for _, name := range cfg.ServerNames() {
+		view, err := cfg.ForServer(name)
+		if err != nil {
+			return facts, err, false
+		}
+		got, err := factsFrom(serverClient(view))
+		switch {
+		case err != nil:
+			listErr, facts.Listed = fmt.Errorf("[%s] %w", name, err), false
+		case !got.Listed:
+			facts.Listed = false
+		default:
+			perServer[name] = got.Names
+		}
+	}
+	names, _ := kbHome(perServer, cachedAncestors(cfg))
+	facts.Names = names
+	var missing []string
+	for i, kb := range append(slices.Clone(kbs), exclude...) {
+		server, bare, err := cfg.Resolve(kb, perServer)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return facts, listErr, true
+		}
+		if server != "" && slices.Contains(perServer[server], bare) || !facts.Listed {
+			continue
+		}
+		if i >= len(kbs) {
+			kb = fmt.Sprintf("KB %q in --exclude", kb)
+		}
+		missing = append(missing, kb)
+	}
+	if len(missing) == 0 {
+		return facts, listErr, false
+	}
+	fmt.Fprintf(os.Stderr, "Error: no server mounts %s (mounted: %s)\n", strings.Join(missing, ", "), formatKBList(names))
+	return facts, listErr, true
+}
+
+// knownSpellings are the names of the cached KBs a command may be given: the
+// cache itself with one server, else the merged names and every <server>/<kb>.
+func knownSpellings(cfg *clientconfig.Config) []string {
+	if len(cfg.ServerNames()) < 2 {
+		return cfg.KnownKBs
+	}
+	out := mergedKnownKBs(cfg)
+	for server, kbs := range cachedKBs(cfg) {
+		for _, kb := range kbs {
+			out = append(out, clientconfig.QualifiedName(server, kb))
+		}
+	}
+	return out
 }
 
 // requireConnected rejects a provider that is unknown or not connected. A
