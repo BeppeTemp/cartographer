@@ -1454,7 +1454,7 @@ type portabilityOptions struct {
 // waiting for consent, the plugins and KBs that cannot be read this run, and the
 // transversal KBs held per provider (#2845).
 func portabilityFor(cfg *clientconfig.Config, streams syncStreams, held []heldKB, followers []string, heldTransversal map[string][]string) portabilityOptions {
-	return portabilityOptions{HeldDerived: cfg.HeldDerivedPaths(), SearchRoots: cfg.ScanRoots(), Paths: cfg.Paths, Streams: streams, HeldPlugins: heldPlugins(cfg), HeldKBs: heldSet(held, followers), HeldFolders: heldNames(held), HeldTransversal: heldTransversal, HeldFor: stringSet(followers), MCPTokenEnv: tokenEnvName(cfg), MCPTokenEnvs: serverTokenEnvs(cfg), MCPReservedNames: []string{cfg.ServerName}}
+	return portabilityOptions{HeldDerived: cfg.HeldDerivedPaths(), SearchRoots: cfg.ScanRoots(), Paths: cfg.Paths, Streams: streams, HeldPlugins: heldPlugins(cfg), HeldKBs: heldSet(held, followers), HeldFolders: heldNames(held), HeldTransversal: heldTransversal, HeldFor: stringSet(followers), MCPTokenEnv: tokenEnvName(cfg), MCPTokenEnvs: serverTokenEnvs(cfg), MCPReservedNames: cfg.ServerNames()}
 }
 
 // collecting makes a denied prune or write a collected denial instead of a

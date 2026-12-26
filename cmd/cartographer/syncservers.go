@@ -679,7 +679,8 @@ func syncFleetFacts(out, errw io.Writer, cfg *clientconfig.Config, dir string, t
 		f.perServer[name] = withRetainedKBs(s.answer.kbs, heldNames(s.answer.held))
 	}
 	if len(f.unreachable()) == len(f.servers) {
-		return nil, merged, fmt.Errorf("no server answered: %w (no configuration was modified)", firstErr)
+		// f is returned too: `status` shows each server's own cause.
+		return f, merged, fmt.Errorf("no server answered: %w (no configuration was modified)", firstErr)
 	}
 	for _, s := range f.servers {
 		if err := s.answer.healthErr; err != nil {

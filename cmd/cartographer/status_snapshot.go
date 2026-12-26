@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"net/http"
@@ -608,6 +609,117 @@ type statusSnapshot struct {
 	// omitted when empty): "KB kb-a: 3 commits not pushed, <remedy>". It never
 	// changes State: the server is up and the commits are safe locally.
 	PushLag []string `json:"push_lag,omitempty"`
+	// Servers is one entry per server, only when the client follows two or
+	// more (additive); the fields above are then the first answering one's,
+	// and kbs, skipped_kbs and push_lag those of all.
+	Servers []statusServer `json:"servers,omitempty"`
+}
+
+// statusServer is one of several servers. KBs carry the merged names.
+type statusServer struct {
+	Name                string             `json:"name"`
+	URL                 string             `json:"url"`
+	Version             string             `json:"server_version,omitempty"`
+	Reachable           bool               `json:"reachable"`
+	KBs                 []string           `json:"kbs,omitempty"`
+	MountMode           string             `json:"mount_mode,omitempty"`
+	ConfiguredMountMode string             `json:"configured_mount_mode,omitempty"`
+	SkippedKBs          []client.SkippedKB `json:"skipped_kbs,omitempty"`
+	PushLag             []string           `json:"push_lag,omitempty"`
+	ServerLatest        string             `json:"server_latest_version,omitempty"`
+	Error               *statusError       `json:"error,omitempty"`
+}
+
+// snapshotFleet is what each server of the fleet answered.
+func snapshotFleet(f *serverFleet) []statusServer {
+	var out []statusServer
+	for _, s := range f.servers {
+		srv := statusServer{Name: s.view.ServerName, URL: s.view.ServerURL, ConfiguredMountMode: s.cached.ServerMountMode}
+		// A cached name, for a server that did not answer.
+		for _, kb := range f.perServer[srv.Name] {
+			srv.KBs = append(srv.KBs, f.merged(srv.Name, kb))
+		}
+		if err := s.answer.healthErr; err != nil {
+			e := classifyNetworkError(srv.URL, err)
+			var held holdError
+			if errors.As(err, &held) || errors.Is(err, errUnlisted) {
+				e = statusError{Code: "held", Message: s.why, Cause: err.Error()}
+				srv.Reachable = true
+			}
+			srv.Error = &e
+			out = append(out, srv)
+			continue
+		}
+		srv.Reachable = true
+		if h := s.answer.facts.health; h != nil {
+			// Printed raw: a control character would reach the terminal.
+			if !hasControlRune(h.Version) {
+				srv.Version = h.Version
+			}
+			if !isLoopbackURL(srv.URL) && !hasControlRune(h.LatestVersion) {
+				srv.ServerLatest = h.LatestVersion
+			}
+			if h.Routed() {
+				srv.MountMode = "routed"
+			}
+			srv.SkippedKBs = h.SkippedKBs
+			for _, kb := range *h.KBs {
+				if kb.Push != nil {
+					srv.PushLag = append(srv.PushLag, pushLagLine(f.merged(srv.Name, kb.Name), *kb.Push))
+				}
+			}
+		}
+		out = append(out, srv)
+	}
+	return out
+}
+
+// firstHealth is the /health of the first server that answered.
+func (f *serverFleet) firstHealth() *client.Health {
+	for _, s := range f.servers {
+		if s.answer.healthErr == nil && s.answer.facts.health != nil {
+			return s.answer.facts.health
+		}
+	}
+	return &client.Health{}
+}
+
+func serverVersions(servers []statusServer) (out []string) {
+	for _, s := range servers {
+		out = append(out, s.Version)
+	}
+	return out
+}
+
+// heldKeys are the names held marks, sorted.
+func heldKeys(held map[string]bool) []string {
+	var out []string
+	for name, ok := range held {
+		if ok {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// snapshotFleetEntries is snapshotStaleBridge and snapshotMissingMCP over
+// several servers: the entries judged are the ones sync would write.
+func snapshotFleetEntries(f *serverFleet, provider, dir string) []statusArtifact {
+	entries, err := f.entries([]string{provider})
+	if err != nil {
+		return nil // sync says it
+	}
+	// The bridge entry is the first server's only.
+	first := f.servers[0]
+	out := snapshotStaleBridge(first.view, provider, dir, first.answer.routedPath)
+	for _, s := range f.servers {
+		if s.answer.healthErr == nil && slices.ContainsFunc(entries[provider], func(e mcpEntry) bool { return e.Name == s.view.ServerName }) {
+			// No mounted list: the entries above already follow the bindings.
+			out = append(out, snapshotMissingMCP(s.view, provider, dir, s.answer.routedPath, nil)...)
+		}
+	}
+	return out
 }
 
 // snapshotUnresolvedPlaceholders reads the lockfile's unresolved keys. A
@@ -721,17 +833,45 @@ func outputFlag(args []string) (string, []string, error) {
 }
 
 func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool) statusSnapshot {
-	// Only the first of several servers is asked here: the KBs, and the names
-	// bindings have, are the last sync's.
+	// With several servers the facts, the merged KB names and the holds come
+	// from the sync's own fleet, on a copy of cfg: status saves nothing.
 	several := len(cfg.ServerNames()) > 1
-	cfg = withMergedKnown(cfg)
+	var fleet *serverFleet
+	var facts serverFactsResult
+	var fleetErr error
+	if several {
+		view := *cfg
+		var targets []string
+		for _, p := range providerStatuses(withMergedKnown(cfg)) {
+			if p.Connected {
+				targets = append(targets, p.Name)
+			}
+		}
+		fleet, facts, fleetErr = syncFleetFacts(io.Discard, io.Discard, &view, dir, targets, true)
+		if fleetErr == nil {
+			cfg = &view
+		} else {
+			cfg = withMergedKnown(cfg)
+		}
+	}
 	s := statusSnapshot{Schema: statusSchema, Client: version, State: "in_sync", Providers: providerStatuses(cfg), ServerURL: cfg.ServerURL, Update: snapshotUpdate(), Plugins: snapshotPlugins(cfg), LastChange: lastChangeStillBound(cfg, cfg.Derived().LastChange), KBChange: cfg.KBChange, PendingDerived: snapshotPendingDerived(cfg)}
 	if includeService && isLoopbackURL(cfg.ServerURL) {
 		if st, err := statusServiceFn(); err == nil {
 			s.Service = newServiceSnapshot(st)
 		}
 	}
-	health, err := statusHealthFn(cfg)
+	var health *client.Health
+	var err error
+	if several {
+		if fleet != nil {
+			s.Servers = snapshotFleet(fleet)
+		}
+		if err = fleetErr; err == nil {
+			health = fleet.firstHealth()
+		}
+	} else {
+		health, err = statusHealthFn(cfg)
+	}
 	if err != nil {
 		s.State = "unavailable"
 		e := classifyNetworkError(cfg.ServerURL, err)
@@ -792,10 +932,20 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 	// projections are judged as sync applied them, or it would read as drift for as
 	// long as it is down. knownBefore keeps the last sync's list for the pending
 	// report.
-	if several {
-		s.KBs = cfg.KnownKBs
-	}
 	knownBefore := cfg.KnownKBs
+	// lockHeld are the held KBs under every name their lock entries may have.
+	var lockHeld []string
+	if several {
+		s.KBs, knownBefore = cfg.KnownKBs, fleet.previous
+		lockHeld = heldNames(fleet.lockHeld(facts.held))
+		s.SkippedKBs, s.PushLag = nil, nil
+		for _, srv := range s.Servers {
+			s.SkippedKBs = append(s.SkippedKBs, srv.SkippedKBs...)
+			s.PushLag = append(s.PushLag, srv.PushLag...)
+		}
+		s.KBsNotReceived = kbsNotReceived(cfg, s.KBs)
+		s.notReceived = notReceivedLine(cfg, s.KBsNotReceived)
+	}
 	if health.KBs != nil && !several {
 		var connected []string
 		for i := range s.Providers {
@@ -806,6 +956,7 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 		cfg.HeldKBs = heldNames(heldKBs(cfg.KnownKBs, s.KBs, health.SkippedKBs, declaredTransversal(cfg, connected)))
 		cfg.KnownKBs = slices.DeleteFunc(slices.Clone(cfg.KnownKBs), func(kb string) bool { return !slices.Contains(s.KBs, kb) })
 		defer func() { cfg.HeldKBs, cfg.KnownKBs = nil, knownBefore }()
+		lockHeld = cfg.HeldKBs
 		// Against what the server lists, not the last sync's list: a KB
 		// mounted since is one no named binding receives either.
 		s.KBsNotReceived = kbsNotReceived(cfg, s.KBs)
@@ -830,8 +981,15 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 	provProjections := map[string][]syncProjection{}
 	projectionErr := map[string]error{}
 	var allProjs []syncProjection
+	var waiting []providerFailure
+	if several {
+		_, waiting = fleet.holdAmbiguous(connectedProviders, nil, nil)
+	}
 	for _, name := range connectedProviders {
 		ps, perr := projectionsFor(cfg, name, dir)
+		if i := slices.IndexFunc(waiting, func(f providerFailure) bool { return f.Provider == name }); perr == nil && i >= 0 {
+			perr = waiting[i].Err
+		}
 		if perr != nil {
 			projectionErr[name] = perr
 			continue
@@ -841,7 +999,24 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 	}
 	var manifests map[string]contract.Manifest
 	var rels map[string]contract.Relations
-	if len(allProjs) > 0 || len(connectedProviders) == 0 {
+	switch {
+	case several:
+		// As sync: a KB that cannot be pulled costs the providers bound to it,
+		// not the report.
+		var failed []kbPullFailure
+		manifests, failed, rels, err = buildProjectionManifests(syncStreams{}, cfg, allProjs, true, nil)
+		if err == nil && len(failed) > 0 {
+			var causes []string
+			for _, f := range failed {
+				causes = append(causes, f.Err.Error())
+			}
+			var unbuilt []string
+			_, allProjs, unbuilt = dropUnbuiltProviders(connectedProviders, allProjs, manifests)
+			for _, name := range unbuilt {
+				projectionErr[name] = errors.New(strings.Join(causes, "; "))
+			}
+		}
+	case len(allProjs) > 0 || len(connectedProviders) == 0:
 		manifests, rels, err = statusManifestsFn(cfg, allProjs)
 	}
 	if err != nil {
@@ -909,7 +1084,7 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 			continue
 		}
 		if cfg.WorkspaceScope(p.Name) == clientconfig.ScopeWorkspace {
-			pm, d, wsDiverged, reasons = workspaceProviderDiff(cfg, provProjections[p.Name], manifests, resolved, lockFile, dir)
+			pm, d, wsDiverged, reasons = workspaceProviderDiffHeld(cfg, fleet, lockHeld, provProjections[p.Name], manifests, resolved, lockFile, dir)
 		} else {
 			if r, ok := resolved[p.Name]; ok {
 				pm = r.Manifest
@@ -919,8 +1094,9 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 			// The hold applies to a provider that follows the server, as in sync.
 			var heldHere []string
 			if _, explicit := cfg.BoundKBs(p.Name); !explicit {
-				heldHere = cfg.HeldKBs
+				heldHere = lockHeld
 			}
+			heldHere = heldKeys(fleet.inherited(stringSet(heldHere), lockFile.ForProvider(p.Name), manifests[p.Name].Artifacts))
 			diffLock := statusLock(lockFile.ForProvider(p.Name), cfg, pm, stringSet(heldHere))
 			ro := statusResolveOptions(cfg, p.Name, manifests[p.Name])
 			// The held regions of the block are judged where sync carries them.
@@ -985,8 +1161,12 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 			p.Workspaces[i].LineageUnresolved = markProjected(p.Workspaces[i].LineageUnresolved, countBySource(wl))
 		}
 		p.Diverged = snapshotDiverged(append(provisioning.VerifyManaged(lock, configurator.Provider(p.Name), provisioning.LockBaseDir(lock, dir)), wsDiverged...))
-		p.Diverged = append(p.Diverged, snapshotStaleBridge(cfg, p.Name, dir, routedPath)...)
-		p.Diverged = append(p.Diverged, snapshotMissingMCP(cfg, p.Name, dir, routedPath, withRetainedKBs(s.KBs, cfg.HeldKBs))...)
+		if several {
+			p.Diverged = append(p.Diverged, snapshotFleetEntries(fleet, p.Name, dir)...)
+		} else {
+			p.Diverged = append(p.Diverged, snapshotStaleBridge(cfg, p.Name, dir, routedPath)...)
+			p.Diverged = append(p.Diverged, snapshotMissingMCP(cfg, p.Name, dir, routedPath, withRetainedKBs(s.KBs, cfg.HeldKBs))...)
+		}
 		for _, sp := range provProjections[p.Name] {
 			p.PromptFileIssues = append(p.PromptFileIssues, provisioning.AgentPromptFileIssues(manifests[projectionKey(sp)], provisioning.ApplyOptions{
 				Provider: configurator.Provider(sp.Provider), BaseDir: sp.BaseDir, Scope: sp.Scope,
@@ -1027,8 +1207,10 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 	// A refused skill or hook is named by its provider's refused line, with the
 	// same reason and remedy: the pull issue behind it is not repeated here.
 	s.Issues = withoutRefusedIssues(s.Issues, s.Providers)
-	if s.Server != "" && s.Client != "" && s.Client != "dev" && s.Server != "dev" && s.Client != s.Server && s.State == "in_sync" {
-		s.State = "version_skew"
+	for _, v := range append([]string{s.Server}, serverVersions(s.Servers)...) {
+		if v != "" && s.Client != "" && s.Client != "dev" && v != "dev" && s.Client != v && s.State == "in_sync" {
+			s.State = "version_skew"
+		}
 	}
 	// Same version, another build: only the local service can be judged, since
 	// a remote server of this release is legitimately another binary. Whatever
@@ -1040,6 +1222,11 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 		if s.State == "in_sync" {
 			s.State = "version_skew"
 		}
+	}
+	// The providers are judged with a server's KBs held; the report as a whole
+	// still says that a server could not be asked.
+	if several && len(fleet.unreachable()) > 0 {
+		s.State = "unavailable"
 	}
 	return s
 }
@@ -1087,6 +1274,12 @@ func statusResolveOptions(cfg *clientconfig.Config, provider string, m contract.
 // the workspace locks, and the reason of each projection that is out of sync
 // with nothing itemized (the header shows only the global revisions, #2105).
 func workspaceProviderDiff(cfg *clientconfig.Config, ps []syncProjection, manifests map[string]contract.Manifest, resolved map[string]contract.ProjectionResult, lockFile provisioning.LockFile, dir string) (contract.Manifest, provisioning.Diff, []provisioning.DriftFinding, []string) {
+	return workspaceProviderDiffHeld(cfg, nil, cfg.HeldKBs, ps, manifests, resolved, lockFile, dir)
+}
+
+// workspaceProviderDiffHeld is workspaceProviderDiff with the holds of a sync
+// over several servers; fleet is nil with one.
+func workspaceProviderDiffHeld(cfg *clientconfig.Config, fleet *serverFleet, held []string, ps []syncProjection, manifests map[string]contract.Manifest, resolved map[string]contract.ProjectionResult, lockFile provisioning.LockFile, dir string) (contract.Manifest, provisioning.Diff, []provisioning.DriftFinding, []string) {
 	var global contract.Manifest
 	merged := provisioning.Diff{InSync: true}
 	var diverged []provisioning.DriftFinding
@@ -1119,15 +1312,23 @@ func workspaceProviderDiff(cfg *clientconfig.Config, ps []syncProjection, manife
 		// bundle-only projection as sync carried them: no drift while held.
 		var heldHere []string
 		if sp.BundleOnly {
-			heldHere = cfg.HeldTransversalKBs(sp.Provider)
+			heldHere = fleet.spellings(cfg.HeldTransversalKBs(sp.Provider))
 		} else if sp.Scope != contract.ScopeGlobal {
 			// A folder keeps the held KBs it carries, as sync does.
-			heldHere = sp.heldCarried(cfg.HeldKBs)
+			heldHere = fleet.spellings(sp.heldCarried(held))
 		}
+		heldHere = heldKeys(fleet.inherited(stringSet(heldHere), lock, manifests[projectionKey(sp)].Artifacts))
 		diffLock = statusLock(diffLock, cfg, pm, stringSet(heldHere))
 		ro := statusResolveOptions(cfg, sp.Provider, manifests[projectionKey(sp)])
 		if len(heldHere) > 0 {
 			ro.BaseDir, ro.HeldKBs = provisioning.LockBaseDir(lock, dir), heldWithInstructions(lock, heldHere)
+			// A folder's held region is in the file the lock records, not in
+			// the provider's global one: name it, as sync does.
+			for _, mf := range lock.Managed {
+				if kb, ok := strings.CutPrefix(mf.Source, "kb:"); ok && sp.Scope == contract.ScopeProject && mf.Kind == "instructions" && slices.Contains(heldHere, kb) {
+					ro.HeldBlockPaths = append(ro.HeldBlockPaths, mf.Path)
+				}
+			}
 		}
 		// The same answer sync gave the projection, or the paths-section hash
 		// status recomputes would differ from the recorded one for good (#1897).
