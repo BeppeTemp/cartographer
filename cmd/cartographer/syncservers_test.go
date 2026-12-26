@@ -819,16 +819,15 @@ func TestStatusAndApprove_KnowEveryServersKBs(t *testing.T) {
 	}
 }
 
-func TestConnectAndReconnect_RefuseSeveralServers(t *testing.T) {
+func TestReconnect_RefusesSeveralServers(t *testing.T) {
 	a, b := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b")
 	dir, run := fleetSync(t, a, b)
 	if out, err := run(); err != nil {
 		t.Fatal(err, out)
 	}
 	before := treeSnapshot(t, dir)
-	_, cerr := doConnect(connectOptions{Providers: []string{"claude"}, Dir: dir, ServerURL: a.url, Name: "s1"})
 	_, rerr := doReconnect(reconnectOptions{Dir: dir})
-	for command, err := range map[string]error{"connect": cerr, "reconnect": rerr} {
+	for command, err := range map[string]error{"reconnect": rerr} {
 		want := "the client file lists several servers: " + command + " does not edit that list yet; change servers: in " + clientconfig.Path(dir) + " and run cartographer sync"
 		if err == nil || err.Error() != want {
 			t.Errorf("%s: %v", command, err)

@@ -67,6 +67,35 @@ func (c *Config) ForServer(name string) (*Config, error) {
 	return &v, nil
 }
 
+// PutServer sets the entry called s.Name to s, appending it when none has that
+// name, and refuses a list that Load would not take back. Nothing is changed on
+// an error. c is the view of the first server.
+func (c *Config) PutServer(s Server) error {
+	all := c.entries()
+	i := slices.IndexFunc(all, func(e Server) bool { return e.Name == s.Name })
+	if i < 0 {
+		i, all = len(all), append(all, s)
+	}
+	all[i] = s
+	var doc yaml.Node
+	if err := doc.Encode(yamlConfig{Servers: all}); err != nil {
+		return fmt.Errorf("clientconfig: encode servers: %w", err)
+	}
+	checked, err := readServers(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{&doc}}, all, all[0])
+	if err != nil {
+		return err
+	}
+	c.Servers = checked
+	f := checked[c.view]
+	c.ServerURL, c.ServerName, c.Auth, c.Token = f.URL, f.Name, f.Auth, f.Token
+	c.AllowInsecureHTTP, c.CAFilePath = f.AllowInsecureHTTP, f.CAFile
+	return nil
+}
+
+// RestoreFile puts data, the bytes a command read before saving, back as the
+// client file of dir.
+func RestoreFile(dir string, data []byte) error { return writeAtomic(dir, FileName, data) }
+
 // ListsSeveralServers reports a client file in dir with two servers or more,
 // without loading it: a Load says what is wrong with the state, once is enough.
 func ListsSeveralServers(dir string) bool {

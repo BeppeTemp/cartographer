@@ -8,7 +8,7 @@ None of these hosts is documented to forward `initialize.instructions` to the mo
 
 ## Connect
 
-Streamable HTTP, a `POST` to `https://kb.example.com/mcp/routed`, with the header `Authorization: Bearer <token>`. `?kbs=kb-a,work-kb` narrows the KBs the connection uses; without it the connection uses every KB the token reads. HTTP is stateless: `initialize`, `tools/list` and `tools/call` are each one self-contained POST. The transports, the binding rules and what a 401 means are in [transport-auth.md](transport-auth.md) (§Transports, §One routed topology, §Enabling bearer authentication).
+Streamable HTTP, a `POST` to `https://kb.example.com/mcp/routed`, with the header `Authorization: Bearer <token>`. `?kbs=kb-a,work-kb` narrows the KBs the connection uses; without it the connection uses every KB the token reads. HTTP is stateless: `initialize`, `tools/list` and `tools/call` are each one self-contained POST. The transports, the binding rules and what a 401 means are in [transport-auth.md](transport-auth.md) (§Transports, §One routed topology, §Enabling bearer authentication). A provisioned client adds a second server with `cartographer connect --server-url <url> --server-name <name>`, not by hand; a hand-written entry still works and is left alone.
 
 ## One token per integration, with an `id`
 
