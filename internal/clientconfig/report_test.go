@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -226,5 +227,21 @@ func TestReportPluginsFieldIsAdditive(t *testing.T) {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("report lacks %s: %s", want, data)
 		}
+	}
+}
+
+func TestReport_ServersAdditive(t *testing.T) {
+	two := "servers:\n  - name: s1\n    url: https://example.com\n  - name: s2\n    url: https://gitlab.example.com\n"
+	r, err := report([]byte(two), "host", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ReportServer{{Name: "s1", URL: "https://example.com"}, {Name: "s2", URL: "https://gitlab.example.com"}}
+	if r.ServerURL != want[0].URL || !slices.Equal(r.Servers, want) {
+		t.Errorf("server_url %q, servers %+v", r.ServerURL, r.Servers)
+	}
+	one, err := report([]byte("servers:\n  - name: s1\n    url: https://example.com\n"), "host", "1")
+	if err != nil || one.Servers != nil {
+		t.Errorf("one server: %v %+v", err, one.Servers)
 	}
 }
