@@ -308,7 +308,7 @@ func (k *KB) realignCommitters(remote, branch string) {
 	}
 	defName, defEmail, _ := k.ConfiguredIdentity()
 	serverName, serverEmail := ServerIdentity()
-	if n, err := gitx.RealignCommitters(k.Root, remote+"/"+branch, serverName, serverEmail, defName, defEmail, k.GitEnv...); err != nil {
+	if n, err := gitx.RealignCommitters(k.Root, remote+"/"+branch, serverName, serverEmail, defName, defEmail, k.gitEnv()...); err != nil {
 		// A range with a merge stays so until it is published: say it once.
 		if _, again := realignNotLinear.LoadOrStore(k.Root, true); errors.Is(err, gitx.ErrNotLinear) && again {
 			return

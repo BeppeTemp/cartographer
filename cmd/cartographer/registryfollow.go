@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/config"
@@ -20,6 +21,102 @@ import (
 
 // The follower runs the plan of planRegistry against the live mount: the
 // registry KB drives the mounted set. It decides nothing about an entry itself.
+
+// What the last judgement of an entry leaves in its clone's local git config: a
+// restart reads it in discovery, before (or without) a pass.
+const (
+	registryBranchKey    = "cartographer.registrybranch"
+	registryWithdrawnKey = "cartographer.registrywithdrawn"
+)
+
+// registryPassWait is how long a pass, and so the start, waits for its clones.
+// One that takes longer goes on and is taken up by a later pass.
+var registryPassWait = 10 * time.Second
+
+// maxRegistryClones is high on purpose: a silent remote holds its slot.
+const maxRegistryClones = 16
+
+// registryJob is the git work of one entry, running beside the follower: its
+// clone, or the branch change of a mounted KB. Only the follower mounts, so an entry that changed meanwhile is judged again.
+type registryJob struct {
+	entry  kbregistry.Entry
+	key    string
+	done   chan struct{} // closed once the fields below are set
+	dest   string
+	reason string
+	err    error
+	moving *kb.KB // set for a branch change
+}
+
+// restoreRegistryMounts applies to discovered mounts what the registry last
+// said of them: a withdrawn clone is not mounted, and a clone keeps its entry's
+// branch, though the entry is now invalid or the registry cannot be read.
+func restoreRegistryMounts(cfg *config.Config, mounts []kbMount, skipped *mcpserver.SkippedKBs) []kbMount {
+	if cfg.Registry.KB == "" {
+		return mounts
+	}
+	return slices.DeleteFunc(mounts, func(m kbMount) bool {
+		if !m.Discovered || registryMark(m.Path) != cfg.Registry.KB {
+			return false
+		}
+		if lifecycle := registryCloneConfig(m.Path, registryWithdrawnKey); lifecycle != "" {
+			skipped.Set(mcpserver.SkippedKB{Name: m.Name, Reason: registryReason(lifecycle)})
+			return true
+		}
+		return false
+	})
+}
+
+// registryBranch is the entry's branch kept in a registry clone, "" otherwise.
+func registryBranch(cfg *config.Config, dir string) string {
+	if cfg.Registry.KB == "" || registryMark(dir) != cfg.Registry.KB {
+		return ""
+	}
+	return registryCloneConfig(dir, registryBranchKey)
+}
+
+func registryReason(lifecycle string) string {
+	if lifecycle == "revoked" {
+		return registryRevokedReason
+	}
+	return registryArchivedReason
+}
+
+func registryCloneConfig(dir, key string) string {
+	v, err := gitx.LocalConfig(dir, key)
+	if err != nil {
+		log.Printf("warning: registry: cannot read %s of a folder: %v", key, err)
+	}
+	return v
+}
+
+// remember keeps the judgement of e in its clone, if there is one.
+func (f *registryFollower) remember(e kbregistry.Entry) {
+	dir := filepath.Join(f.cfg.Data, e.Name)
+	k, mounted := f.lm.kbByName(e.Name)
+	if mounted {
+		dir = k.Root
+	}
+	if !isGitRepoDir(dir) {
+		return
+	}
+	withdrawn, branch := "", e.Branch
+	if e.Lifecycle != "active" {
+		// The branch stays: it is what a clone brought back by hand was on.
+		withdrawn, branch = e.Lifecycle, registryCloneConfig(dir, registryBranchKey)
+	} else if mounted && (f.jobs[e.Name] != nil || k.BranchOverride() != e.Branch) {
+		// Not on it (yet; a running change may still be undone): a restart must not ask for more than was done.
+		branch = registryCloneConfig(dir, registryBranchKey)
+	}
+	for _, kv := range [][2]string{{registryWithdrawnKey, withdrawn}, {registryBranchKey, branch}} {
+		if registryCloneConfig(dir, kv[0]) == kv[1] {
+			continue
+		}
+		if err := gitx.SetLocalConfig(dir, kv[0], kv[1]); err != nil {
+			log.Printf("ERROR: registry: KB %q: a restart will not know %s: %v", e.Name, kv[0], err)
+		}
+	}
+}
 
 // registryRetry is the back-off of an entry whose execution failed.
 type registryRetry struct {
@@ -47,6 +144,11 @@ type registryFollower struct {
 	// findings are those of the last pass, by entry name.
 	findings map[string][]kbregistry.Finding
 	syncErr  string
+
+	clone func(config.KBSpec, string, *config.Config) (string, bool, []string, error)
+	jobs  map[string]*registryJob // the clones in flight, by name
+	slots chan struct{}
+	wg    sync.WaitGroup
 }
 
 // newRegistryFollower returns the follower of cfg.Registry.KB once the KBs of
@@ -80,6 +182,7 @@ func newRegistryFollower(ctx context.Context, cfg *config.Config, lm *liveMounte
 	return &registryFollower{
 		ctx: ctx, cfg: cfg, lm: lm, skipped: skipped, source: source, remotes: remotes, now: time.Now,
 		configured: configured, retries: map[string]registryRetry{}, findings: map[string][]kbregistry.Finding{},
+		clone: cloneRegistryKB, jobs: map[string]*registryJob{}, slots: make(chan struct{}, maxRegistryClones),
 	}, nil
 }
 
@@ -97,6 +200,26 @@ func (f *registryFollower) run() {
 	}
 }
 
+// wait returns once no clone is running; the shutdown cancels their git.
+func (f *registryFollower) wait() { f.wg.Wait() }
+
+// harvest takes up the clones that outlived their pass: the entries are then
+// read again, and the next job finds the folder ready.
+func (f *registryFollower) harvest() {
+	for name, j := range f.jobs {
+		select {
+		case <-j.done:
+		default:
+			continue
+		}
+		delete(f.jobs, name)
+		f.head = ""
+		if j.err != nil {
+			f.fail(j.entry, j.key, j.reason, j.err)
+		}
+	}
+}
+
 // pass syncs the registry KB and, when its HEAD moved or a retry is due,
 // reconciles the mounted set with its entries.
 func (f *registryFollower) pass() {
@@ -104,10 +227,12 @@ func (f *registryFollower) pass() {
 	var entries []kbregistry.Entry
 	var findings []kbregistry.Finding
 	reconcile := false
+	f.harvest()
 	// One lock for the three: a write of the server is read whole or not at all.
 	err := f.source.WithGitLockContext(f.ctx, func() error {
 		// SyncInNow: SyncIn would skip an interval shorter than SyncInWindow.
 		syncErr := ""
+		defer f.source.CancelNetworkBy(f.ctx)()
 		if _, err := f.source.SyncInNow(); err != nil {
 			syncErr = err.Error()
 		}
@@ -155,13 +280,38 @@ func (f *registryFollower) pass() {
 			f.forget(name)
 		}
 	}
+	// Nothing here waits for a remote: an unmount is not held by a clone.
+	var started []*registryJob
 	for _, a := range plan.Actions {
 		if f.ctx.Err() != nil {
 			return
 		}
-		f.apply(a)
+		if j := f.apply(a); j != nil {
+			started = append(started, j)
+		}
 	}
 	f.head = head
+	deadline := time.NewTimer(registryPassWait)
+	defer deadline.Stop()
+	expired := false
+	for _, j := range started {
+		if !expired {
+			select {
+			case <-j.done:
+			case <-f.ctx.Done():
+				return
+			case <-deadline.C:
+				expired = true
+			}
+		}
+		// Past the bound, those that ended are still taken up: one slow clone
+		// listed first must not hold the others until the next pass.
+		select {
+		case <-j.done:
+			f.finish(j)
+		default:
+		}
+	}
 }
 
 func (f *registryFollower) roleExists(role string) bool {
@@ -193,6 +343,13 @@ func (f *registryFollower) state(entries []kbregistry.Entry, findings []kbregist
 		Entries: entries, Findings: findings, Remotes: f.remotes, Registry: f.cfg.Registry.KB,
 		Configured: f.configured, Previous: f.names,
 		Mounted: map[string]registryFolder{}, Folders: map[string]registryFolder{},
+	}
+	dirs, err := os.ReadDir(f.cfg.Data)
+	if err != nil && !os.IsNotExist(err) {
+		log.Print("warning: registry: cannot list the folders under data")
+	}
+	for _, d := range dirs {
+		in.Existing = append(in.Existing, d.Name())
 	}
 	for _, e := range entries {
 		if k, ok := f.lm.kbByName(e.Name); ok {
@@ -249,8 +406,9 @@ func (f *registryFollower) report(findings []kbregistry.Finding) {
 	f.findings = next
 }
 
-// apply runs one action. A failure never stops the other entries.
-func (f *registryFollower) apply(a registryAction) {
+// apply runs one action and returns the clone it started, if the action is a
+// mount. A failure never stops the other entries.
+func (f *registryFollower) apply(a registryAction) *registryJob {
 	name := a.Entry.Name
 	key := a.Entry.Remote + "\x00" + a.Entry.Branch
 	// An entry that is not active any more asks for no clone: the back-off of
@@ -263,7 +421,7 @@ func (f *registryFollower) apply(a registryAction) {
 		f.retries[name] = r
 	}
 	if r, ok := f.retries[name]; ok && r.entry == key && f.now().Before(r.due) {
-		return
+		return nil
 	}
 	if a.Adopt {
 		dir := filepath.Join(f.cfg.Data, name)
@@ -272,60 +430,120 @@ func (f *registryFollower) apply(a registryAction) {
 		}
 		if err := markRegistryKB(dir, f.cfg); err != nil {
 			f.fail(a.Entry, key, "the folder under data could not be adopted (the server log has the cause)", err)
-			return
+			return nil
 		}
 		log.Printf("registry: adopted KB %q", name)
 	}
+	// Before the unmount: a server stopped in between must not serve it again.
+	f.remember(a.Entry)
+	if a.Verb != registryMount && a.Verb != registryUnmount && a.Entry.Lifecycle == "active" {
+		if k, ok := f.lm.kbByName(name); ok && k.BranchOverride() != a.Entry.Branch {
+			return f.startSwitch(a.Entry, key, k)
+		}
+	}
 	switch a.Verb {
 	case registryMount:
-		if reason, err := f.mount(a.Entry); err != nil {
-			f.fail(a.Entry, key, reason, err)
-			return
-		}
-		f.skipped.Clear(name)
-		log.Printf("registry: mounted KB %q", name)
+		return f.startClone(a.Entry, key)
 	case registryUnmount:
 		f.lm.Unmount(name)
 		f.skipped.Set(mcpserver.SkippedKB{Name: name, Reason: a.Reason})
 		log.Printf("registry: unmounted KB %q (%s)", name, a.Entry.Lifecycle)
 	default:
-		// From archived to revoked, or back, nothing is mounted: only the
-		// reason changes.
-		row, ok := f.skipped.Lookup(name)
-		if ok && a.Entry.Lifecycle != "active" && (row.Reason == registryArchivedReason || row.Reason == registryRevokedReason) {
-			row.Reason = registryArchivedReason
-			if a.Entry.Lifecycle == "revoked" {
-				row.Reason = registryRevokedReason
-			}
-			f.skipped.Set(row)
+		// Withdrawn and not mounted: a clone on disk is still listed, with
+		// the entry's reason.
+		if a.Entry.Lifecycle != "active" && registryMark(filepath.Join(f.cfg.Data, name)) == f.cfg.Registry.KB {
+			f.skipped.Set(mcpserver.SkippedKB{Name: name, Reason: registryReason(a.Entry.Lifecycle)})
 		}
 	}
 	delete(f.retries, name)
+	return nil
 }
 
-// mount clones (or scaffolds) the entry's KB and mounts it. reason is what a
-// client is told of a failure.
-func (f *registryFollower) mount(e kbregistry.Entry) (reason string, err error) {
+// startClone clones (or scaffolds) the entry's KB, one job for a name at a time.
+func (f *registryFollower) startClone(e kbregistry.Entry, key string) *registryJob {
+	if _, running := f.jobs[e.Name]; running {
+		return nil
+	}
+	j := &registryJob{entry: e, key: key, done: make(chan struct{})}
+	f.jobs[e.Name] = j
+	f.wg.Add(1)
+	go func() {
+		defer f.wg.Done()
+		defer close(j.done)
+		f.slots <- struct{}{}
+		defer func() { <-f.slots }()
+		j.dest, j.reason, j.err = f.cloneEntry(j.entry)
+	}()
+	return j
+}
+
+// startSwitch moves a mounted KB to its entry's branch beside the follower: the
+// remote of one KB must hold up no other.
+func (f *registryFollower) startSwitch(e kbregistry.Entry, key string, k *kb.KB) *registryJob {
+	if _, running := f.jobs[e.Name]; running {
+		return nil
+	}
+	j := &registryJob{entry: e, key: key, moving: k, done: make(chan struct{})}
+	f.jobs[e.Name] = j
+	f.wg.Add(1)
+	go func() {
+		defer f.wg.Done()
+		defer close(j.done)
+		j.err = k.WithGitLockContext(f.ctx, func() error {
+			defer k.CancelNetworkBy(f.ctx)()
+			return k.ChangeBranchOverride(e.Branch)
+		})
+	}()
+	return j
+}
+
+// cloneEntry runs beside the follower: it reads only what never changes. reason
+// is what a client is told of a failure.
+func (f *registryFollower) cloneEntry(e kbregistry.Entry) (dest, reason string, err error) {
 	// The remote is content of the registry: asked before git sees it.
 	const refused = "the entry's remote is refused (the server log has the cause)"
+	if err := f.ctx.Err(); err != nil {
+		return "", refused, err
+	}
 	if err := gitx.ValidateRemote(e.Remote); err != nil {
-		return refused, err
+		return "", refused, err
 	}
 	if why := remoteCredentialRefusal(e.Remote); why != "" {
-		return refused, errors.New(why)
+		return "", refused, errors.New(why)
 	}
 	spec := config.KBSpec{Name: e.Name, Remote: e.Remote, BranchOverride: e.Branch}
-	dest, _, _, err := cloneRegistryKB(spec, e.Name, f.cfg)
+	dest, _, _, err = f.clone(spec, e.Name, f.cfg)
 	if err != nil {
 		if hint := credentialHint(e.Remote, e.Name, f.cfg.CredentialsPath()); hint != "" {
 			err = fmt.Errorf("%w\n%s", err, hint)
 		}
-		return skipReason(err), err
+		return "", skipReason(err), err
 	}
-	if err := f.lm.Mount(kbMount{Path: dest, Name: e.Name, Spec: spec, Judged: true}); err != nil {
-		return "the mount failed (the server log has the cause)", err
+	return dest, "", nil
+}
+
+// finish takes up a job that ended within its pass: a clone is mounted.
+func (f *registryFollower) finish(j *registryJob) {
+	name := j.entry.Name
+	delete(f.jobs, name)
+	if j.err != nil {
+		f.fail(j.entry, j.key, j.reason, j.err)
+		return
 	}
-	return "", nil
+	// A new clone has nothing remembered yet, a moved one its old branch.
+	f.remember(j.entry)
+	if j.moving != nil {
+		delete(f.retries, name)
+		return
+	}
+	spec := config.KBSpec{Name: name, Remote: j.entry.Remote, BranchOverride: j.entry.Branch}
+	if err := f.lm.Mount(kbMount{Path: j.dest, Name: name, Spec: spec, Judged: true}); err != nil {
+		f.fail(j.entry, j.key, "the mount failed (the server log has the cause)", err)
+		return
+	}
+	delete(f.retries, name)
+	f.skipped.Clear(name)
+	log.Printf("registry: mounted KB %q", name)
 }
 
 // fail lists the KB as skipped and schedules the next attempt.
@@ -346,5 +564,9 @@ func (f *registryFollower) fail(e kbregistry.Entry, key, reason string, err erro
 	if f.cfg.Data != "" {
 		text = strings.ReplaceAll(text, f.cfg.Data+string(os.PathSeparator), "")
 	}
-	log.Printf("ERROR: registry: KB %q is not mounted (next try in %s): %s", e.Name, delay, text)
+	state := "is not mounted"
+	if _, mounted := f.lm.kbByName(e.Name); mounted {
+		state = "stays as it was"
+	}
+	log.Printf("ERROR: registry: KB %q %s (next try in %s): %s", e.Name, state, delay, text)
 }

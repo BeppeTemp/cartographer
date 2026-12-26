@@ -152,13 +152,104 @@ func (k *KB) setCanonical(branch, source string) {
 
 // SetBranchOverride sets `kbs[].branch` of the server file for this KB (D1093):
 // the branch this server alone commits and pushes to. It wins over the KB's own
-// `branch`, which is then not read; "" removes it. The server calls it once,
-// when it mounts the KB, before any sync, so the branch is known before the
-// first one resolves anything.
+// `branch`, which is then not read; "" removes it. The server calls it when it
+// mounts the KB, before any sync, so the branch is known before the first one
+// resolves anything; a KB already in use changes it with ChangeBranchOverride.
 func (k *KB) SetBranchOverride(branch string) {
 	k.lastSyncInMu.Lock()
 	k.branchOverride = branch
 	k.lastSyncInMu.Unlock()
+}
+
+// BranchOverride is what SetBranchOverride last set.
+func (k *KB) BranchOverride() string {
+	k.lastSyncInMu.RLock()
+	defer k.lastSyncInMu.RUnlock()
+	return k.branchOverride
+}
+
+// ChangeBranchOverride moves a KB in use to another override: what the old
+// branch holds is pushed first, then the clone follows. When either cannot be
+// done the old override stays, so the KB does not end up refusing writes.
+// Callers must hold the git lock.
+func (k *KB) ChangeBranchOverride(branch string) error {
+	old := k.BranchOverride()
+	if branch == old {
+		return nil
+	}
+	// The push still pending would find the clone on another branch.
+	// NotPushed knows nothing of a branch the remote does not have. A clone
+	// already on the requested branch does not move, and the old override may
+	// refuse to push it: its commits go out under the new one.
+	if head, _ := gitx.Branch(k.Root); head != branch && (k.NotPushed() || k.hasLocalOnlyCommits()) {
+		if err := k.SyncOut(); err != nil {
+			return fmt.Errorf("push before the branch change: %w", err)
+		}
+	}
+	sync := func() error {
+		last := k.lastSyncInAt()
+		k.setLastSyncIn(time.Time{})
+		_, err := k.SyncIn()
+		// Only a complete sync sets the time: one that served the local base
+		// (the remote did not answer) has switched nothing.
+		if k.lastSyncInAt().IsZero() {
+			k.setLastSyncIn(last)
+			if err == nil {
+				err = errors.New("the remote did not answer")
+			}
+		}
+		return err
+	}
+	from, _ := gitx.Branch(k.Root)
+	k.leavingBranch = from
+	defer func() { k.leavingBranch = "" }()
+	k.SetBranchOverride(branch)
+	fetchFailed := k.lastFetchFailAt()
+	err := sync()
+	if err == nil {
+		// A sync of an empty remote succeeds without switching anything.
+		target := branch
+		if target == "" {
+			target = k.RemoteDefaultBranch()
+		}
+		if head, _ := gitx.Branch(k.Root); target != "" && head != target {
+			err = fmt.Errorf("the clone is still on %q: the remote has no branch to start %q from", head, target)
+		}
+	}
+	if err != nil {
+		k.SetBranchOverride(old)
+		// The sync may have switched and then failed to rebase: the branch
+		// it left is clean, and the sync below would refuse to leave the new
+		// one when that holds commits of its own.
+		if head, _ := gitx.Branch(k.Root); from != "" && head != from {
+			if cerr := gitx.Checkout(k.Root, from); cerr != nil {
+				err = errors.Join(err, cerr)
+			}
+		}
+		// A remote that did not answer switched nothing, and asking it again
+		// would only hold the git lock longer.
+		var silent *gitx.RemoteTimeoutError
+		if k.lastFetchFailAt().Equal(fetchFailed) && !errors.As(err, &silent) {
+			_ = sync() // clears the status the refused switch left
+		}
+		return fmt.Errorf("switch branch: %w", err)
+	}
+	return nil
+}
+
+// hasLocalOnlyCommits reports that HEAD holds commits no branch of the remote
+// has, as of the last fetch or push; false without a remote or a commit. A
+// count git cannot make is true: the caller must not take it for nothing.
+func (k *KB) hasLocalOnlyCommits() bool {
+	remote, ok := k.hasRemote()
+	if !ok {
+		return false
+	}
+	n, err := gitx.LocalOnlyCount(k.Root, remote)
+	if err != nil {
+		return !gitx.HeadUnborn(k.Root)
+	}
+	return n > 0
 }
 
 // ConfiguredBranch is the branch the operator chose for this KB, ok or not on
@@ -281,7 +372,9 @@ func (k *KB) switchToCanonical(remote, current, target, remoteDefault string) (s
 	switch {
 	case err != nil:
 		return false, err.Error()
-	case !known:
+	// The branch being left may never have reached the remote (a mistyped
+	// `branch`): holding nothing of its own, leaving it loses nothing.
+	case !known && (current != k.leavingBranch || k.hasLocalOnlyCommits()):
 		return false, fmt.Sprintf("branch %q was never pushed, so its commits exist only in %s", current, k.Root)
 	case ahead > 0:
 		return false, fmt.Sprintf("%d commits unpushed on %q", ahead, current)
@@ -290,9 +383,9 @@ func (k *KB) switchToCanonical(remote, current, target, remoteDefault string) (s
 	case gitx.BranchExists(k.Root, target):
 		err = gitx.Checkout(k.Root, target)
 	case gitx.RemoteBranchExists(k.Root, remote, target):
-		err = gitx.CheckoutNewBranch(k.Root, target, remote+"/"+target, k.GitEnv...)
+		err = gitx.CheckoutNewBranch(k.Root, target, remote+"/"+target, k.gitEnv()...)
 	case remoteDefault != "" && gitx.RemoteBranchExists(k.Root, remote, remoteDefault):
-		err = gitx.CheckoutNewBranch(k.Root, target, remote+"/"+remoteDefault, k.GitEnv...)
+		err = gitx.CheckoutNewBranch(k.Root, target, remote+"/"+remoteDefault, k.gitEnv()...)
 	default:
 		return false, fmt.Sprintf("%q exists neither here nor on the remote, and the remote has no default branch to create it from", target)
 	}
@@ -485,6 +578,12 @@ func (k *KB) syncInWithinWindow() bool {
 	return !last.IsZero() && time.Since(last) < k.SyncInWindow
 }
 
+func (k *KB) lastFetchFailAt() time.Time {
+	k.lastSyncInMu.RLock()
+	defer k.lastSyncInMu.RUnlock()
+	return k.lastFetchFail
+}
+
 func (k *KB) setLastSyncIn(now time.Time) {
 	k.lastSyncInMu.Lock()
 	k.lastSyncIn = now.UTC()
@@ -524,7 +623,7 @@ func (k *KB) SyncIn() (bool, error) {
 	branch, _ := gitx.Branch(k.Root)
 	headBefore, _ := gitx.HeadSHA(k.Root)
 	// Fetch first to update remote refs.
-	if err := gitx.Fetch(k.Root, remote, k.GitEnv...); err != nil {
+	if err := gitx.Fetch(k.Root, remote, k.gitEnv()...); err != nil {
 		k.lastSyncInMu.Lock()
 		k.lastFetchFail = time.Now().UTC()
 		k.lastSyncInMu.Unlock()
@@ -540,7 +639,7 @@ func (k *KB) SyncIn() (bool, error) {
 	}
 	// The KB's branch is the remote's default branch (D264), or the `branch`
 	// the settings.yaml committed on it names (D335, D903).
-	refs, err := gitx.LsRemote(k.Root, remote, k.GitEnv...)
+	refs, err := gitx.LsRemote(k.Root, remote, k.gitEnv()...)
 	if err != nil {
 		return true, fmt.Errorf("SyncIn remote default branch: %w", err)
 	}
@@ -753,7 +852,7 @@ func (k *KB) SyncOut() error {
 		}
 
 		// Non-fast-forward: fetch + pull --rebase, then retry push.
-		if fetchErr := gitx.Fetch(k.Root, remote, k.GitEnv...); fetchErr != nil {
+		if fetchErr := gitx.Fetch(k.Root, remote, k.gitEnv()...); fetchErr != nil {
 			if attempt == maxAttempts {
 				err := fmt.Errorf("SyncOut: push failed after %d attempts: %w", maxAttempts, pushErr)
 				k.setGitStatus("failed", err, attempt)
@@ -820,12 +919,12 @@ func (k *KB) pushLocal(remote, branch string) (pushErr error, diverged *BranchDi
 	// canonical branch is unresolved (right after a start, before the first
 	// sync) the remote is asked below.
 	if canonical != "" && gitx.RemoteBranchExists(k.Root, remote, branch) {
-		return gitx.Push(k.Root, remote, branch, k.GitEnv...), nil
+		return gitx.Push(k.Root, remote, branch, k.gitEnv()...), nil
 	}
 	// No remote-tracking ref, or nothing resolved yet: ask the remote itself,
 	// since the ref may just be stale (SyncIn skipped by the freshness window,
 	// or never run).
-	refs, err := gitx.LsRemote(k.Root, remote, k.GitEnv...)
+	refs, err := gitx.LsRemote(k.Root, remote, k.gitEnv()...)
 	if err != nil {
 		return err, nil
 	}
@@ -845,7 +944,7 @@ func (k *KB) pushLocal(remote, branch string) (pushErr error, diverged *BranchDi
 	case canonical != "" && branch != canonical:
 		return nil, &BranchDivergedError{Root: k.Root, Branch: branch, Default: canonical}
 	case refs.HasBranch(branch):
-		return gitx.Push(k.Root, remote, branch, k.GitEnv...), nil
+		return gitx.Push(k.Root, remote, branch, k.gitEnv()...), nil
 	default:
 		return nil, &BranchDivergedError{Root: k.Root, Branch: branch}
 	}
@@ -858,20 +957,20 @@ func (k *KB) pushConfigured(remote, branch, configured string) (pushErr error, d
 		return nil, &BranchDivergedError{Root: k.Root, Branch: branch, Default: configured, Source: k.BranchSource()}
 	}
 	if gitx.RemoteBranchExists(k.Root, remote, branch) {
-		return gitx.Push(k.Root, remote, branch, k.GitEnv...), nil
+		return gitx.Push(k.Root, remote, branch, k.gitEnv()...), nil
 	}
 	// No remote-tracking ref: it may just be stale, so ask the remote.
-	refs, err := gitx.LsRemote(k.Root, remote, k.GitEnv...)
+	refs, err := gitx.LsRemote(k.Root, remote, k.gitEnv()...)
 	if err != nil {
 		return err, nil
 	}
 	if refs.HasBranch(branch) {
-		return gitx.Push(k.Root, remote, branch, k.GitEnv...), nil
+		return gitx.Push(k.Root, remote, branch, k.gitEnv()...), nil
 	}
 	if !refs.HasRefs {
 		return k.pushFirst(remote, branch), nil
 	}
-	return gitx.PushSetUpstream(k.Root, remote, branch, k.GitEnv...), nil
+	return gitx.PushSetUpstream(k.Root, remote, branch, k.gitEnv()...), nil
 }
 
 // pushFirst is the first push to an empty remote: the branch it creates is the
@@ -879,10 +978,10 @@ func (k *KB) pushConfigured(remote, branch, configured string) (pushErr error, d
 // Without it a sibling KB's relations read answers no_origin_head until a later
 // sync's ls-remote.
 func (k *KB) pushFirst(remote, branch string) error {
-	if err := gitx.PushSetUpstream(k.Root, remote, branch, k.GitEnv...); err != nil {
+	if err := gitx.PushSetUpstream(k.Root, remote, branch, k.gitEnv()...); err != nil {
 		return err
 	}
-	if err := gitx.SetRemoteHead(k.Root, remote, branch, k.GitEnv...); err != nil {
+	if err := gitx.SetRemoteHead(k.Root, remote, branch, k.gitEnv()...); err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: warn: origin/HEAD of %s not set: %v\n", filepath.Base(k.Root), err)
 	}
 	return nil
