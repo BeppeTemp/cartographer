@@ -173,9 +173,12 @@ func tokenSpecValue(spec string) string {
 // KB metadata, or one asked before any KB name was known. No binding can name
 // it, so it is handled separately rather than filed under an invented key.
 type candidateSet struct {
-	Named   map[string][]contract.Artifact
-	Bare    []contract.Artifact
-	HasBare bool
+	Named map[string][]contract.Artifact
+	// Qualified says where each <server>/<kb> name of this set lives; nil
+	// for one server.
+	Qualified map[string]serverKB
+	Bare      []contract.Artifact
+	HasBare   bool
 	// Placeholders is, per KB, the placeholder keys its sync_pull listed
 	// (D262); BarePlaceholders the unnamed endpoint's. Selected per
 	// projection exactly like the artifacts, by placeholdersForProjection.
@@ -675,12 +678,22 @@ func fetchMergedManifest(cfg *clientconfig.Config) (contract.Manifest, error) {
 func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manifest, error) {
 	kbs := slices.Clone(cfg.KnownKBs)
 	lateCheck := false
-	perKB := client.PerKBName(cfg.ServerURL)
+	// A qualified name says its server, whose URL may be a per-KB endpoint.
+	owner := cfg
+	if server, _, err := cfg.Resolve(kb, nil); err == nil && slices.Contains(activeServers(cfg), server) {
+		if owner, err = serverView(cfg, server); err != nil {
+			return contract.Manifest{}, err
+		}
+	}
+	perKB := client.PerKBName(owner.ServerURL)
 	projections := approveProjections(cfg)
 	if perKB != "" {
 		// A per-KB endpoint serves its own KB only: the other KBs of the
 		// server are not this client's (#2172).
 		kbs = []string{perKB}
+		if _, bare, ok := clientconfig.SplitQualified(kb); ok && bare == perKB {
+			kbs = []string{kb}
+		}
 	} else {
 		// approve judges what sync will pull: the known KBs and the ones the
 		// projections are bound to, not yet synced (#2349). With kb set, only
@@ -751,7 +764,7 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 		if err != nil {
 			return contract.Manifest{}, err
 		}
-		return provisioning.VerifiedManifest(merged, pins)
+		return verifiedManifest(merged, pins, cs.Qualified)
 	}
 	var out contract.Manifest
 	seen := map[string]bool{}
@@ -761,7 +774,7 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 		if err != nil {
 			return err
 		}
-		m, err := provisioning.VerifiedManifest(merged, pins)
+		m, err := verifiedManifest(merged, pins, cs.Qualified)
 		if err != nil {
 			return err
 		}
@@ -905,13 +918,24 @@ func fetchCandidatesPartial(cfg *clientconfig.Config, kbNames []string) (candida
 // fetchCandidatesAsking is fetchCandidatesPartial that also asks the pulls of
 // the KBs in askDescendants for the KBs they group (`descendants: true`).
 func fetchCandidatesAsking(cfg *clientconfig.Config, kbNames []string, askDescendants map[string]bool) (candidateSet, []kbPullFailure, error) {
-	token := resolveToken(cfg)
-	tokenEnv := tokenEnvName(cfg)
-	health, err := client.New(cfg.ServerURL, token).WithInsecureHTTP(cfg.InsecureHTTPAllowed()).WithTokenEnv(tokenEnv).Health(probeTimeout)
+	if servers := activeServers(cfg); len(servers) > 1 {
+		return pullServers(cfg, servers, kbNames, askDescendants)
+	}
+	health, err := serverClient(cfg).Health(probeTimeout)
 	if err != nil {
 		return candidateSet{Named: make(map[string][]contract.Artifact), Placeholders: make(map[string][]string), PathRegistries: make(map[string]contract.PathRegistry)}, nil, fmt.Errorf("health: %w", err)
 	}
 	return pullCandidatesAsking(cfg, health, kbNames, askDescendants)
+}
+
+// serverClient is a client of cfg's server, carrying its token only.
+func serverClient(cfg *clientconfig.Config) *client.MCPClient {
+	return client.New(cfg.ServerURL, resolveToken(cfg)).WithInsecureHTTP(cfg.InsecureHTTPAllowed()).WithTokenEnv(tokenEnvName(cfg))
+}
+
+// newCandidateSet is an empty candidate set with the machine's plugins.
+func newCandidateSet(cfg *clientconfig.Config) candidateSet {
+	return candidateSet{Named: make(map[string][]contract.Artifact), Placeholders: make(map[string][]string), PathRegistries: make(map[string]contract.PathRegistry), Relations: make(map[string]contract.Relations), Chains: make(map[string]provisioning.Chain), Projected: make(map[string][]contract.Artifact), Issues: make(map[string][]string), FeedbackModes: make(map[string]string), Plugins: loadActivePlugins(cfg).Artifacts}
 }
 
 // pullCandidatesPartial is fetchCandidatesPartial after /health: a caller that
@@ -922,9 +946,9 @@ func pullCandidatesPartial(cfg *clientconfig.Config, health *client.Health, kbNa
 }
 
 // pullCandidatesAsking is pullCandidatesPartial with askDescendants (see
-// fetchCandidatesAsking).
+// fetchCandidatesAsking). It asks cfg's server only.
 func pullCandidatesAsking(cfg *clientconfig.Config, health *client.Health, kbNames []string, askDescendants map[string]bool) (candidateSet, []kbPullFailure, error) {
-	cs := candidateSet{Named: make(map[string][]contract.Artifact), Placeholders: make(map[string][]string), PathRegistries: make(map[string]contract.PathRegistry), Relations: make(map[string]contract.Relations), Chains: make(map[string]provisioning.Chain), Projected: make(map[string][]contract.Artifact), Issues: make(map[string][]string), FeedbackModes: make(map[string]string), Plugins: loadActivePlugins(cfg).Artifacts}
+	cs := newCandidateSet(cfg)
 	token := resolveToken(cfg)
 	tokenEnv := tokenEnvName(cfg)
 	// A selection the server no longer advertises costs only the providers that
