@@ -2,7 +2,7 @@
 
 A registry is a KB, named in Meridian's configuration, whose pages of type `kb-entry` each declare one served KB.
 Over HTTP, Meridian follows the registry KB and mounts and unmounts the KBs its entries declare, with no restart, next
-to those of `kbs[]` and discovery. An entry's `grants` are not applied to any token.
+to those of `kbs[]` and discovery. An entry's `grants` open its KB to the roles it names (§Access).
 
 The keys of the block, their defaults and the start errors are in [deployment.md](deployment.md) §Configuration.
 
@@ -125,6 +125,28 @@ Only those it **created or adopted**: their clone has the mark `cartographer.reg
 git config. A folder or mounted KB without it is **adopted** by an `active` entry whose remote is allowed and equals
 its origin (logged as `registry: adopted KB "<name>"`). An `archived` or `revoked` entry on it is `not_registry_kb`:
 it stays as it is. A KB to keep out of the registry goes in `kbs[]`.
+
+## Access
+
+`grants` is a list of `<role>:<r|rw>`. For each one, the server adds to that role of `auth.roles` the rule
+`{kb: <entry name>, access: <r|rw>, secrets: none}`, with no map, journal or type selector. No config edit and no
+restart: the follower forces an auth reload ([transport-auth.md](transport-auth.md) §Reloading tokens and roles without
+a restart) after a pass that changed the grants.
+
+- A token holds a grant only through a role the operator already gave it. Tokens are never changed and roles are never
+  created.
+- `secrets: none`: a grant never gives `secret_resolve` or `secret_set`.
+- A role that is not in `auth.roles` is the `unknown_role` warning and that grant is not applied. Adding the role later
+  applies it, and removing a role removes its grants, at the next pass after the reload.
+- Only a mounted KB the registry created or adopted gets grants. An entry that is `not_registry_kb`,
+  `shadowed_by_config`, `remote_mismatch` or `remote_not_allowed` adds no rule.
+- Archiving, revoking or deleting the entry withdraws its grants. An entry that becomes invalid or ignored keeps the
+  grants it had. They are held in memory: after a restart, such an entry gives none until it is fixed.
+- A reload that does not load the configuration keeps the previous set, and is tried again at the next pass.
+- With authentication off there is nothing to apply: `registry: grants are not applied: authentication is off` is
+  logged once.
+- The audit trail is the log lines `registry: granted role "<role>" <r|rw> on KB "<name>"` and
+  `registry: withdrew role …`, and the git history of the registry KB.
 
 ## Creating a KB
 

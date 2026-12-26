@@ -145,6 +145,16 @@ type registryFollower struct {
 	findings map[string][]kbregistry.Finding
 	syncErr  string
 
+	// The grants of the entries (registrygrants.go). overlay and reloader are
+	// nil when the server applies none: authentication is off.
+	overlay    *grantOverlay
+	reloader   *authReloader
+	granted    map[string][]kbregistry.Grant // by KB name
+	rolesSeen  []string                      // auth.roles the entries were last read with
+	unapplied  bool                          // the overlay is ahead of the store
+	logged     []string                      // the grants in force, as logged
+	grantsMoot bool
+
 	clone func(config.KBSpec, string, *config.Config) (string, bool, []string, error)
 	jobs  map[string]*registryJob // the clones in flight, by name
 	slots chan struct{}
@@ -181,7 +191,7 @@ func newRegistryFollower(ctx context.Context, cfg *config.Config, lm *liveMounte
 	}
 	return &registryFollower{
 		ctx: ctx, cfg: cfg, lm: lm, skipped: skipped, source: source, remotes: remotes, now: time.Now,
-		configured: configured, retries: map[string]registryRetry{}, findings: map[string][]kbregistry.Finding{},
+		configured: configured, retries: map[string]registryRetry{}, findings: map[string][]kbregistry.Finding{}, granted: map[string][]kbregistry.Grant{},
 		clone: cloneRegistryKB, jobs: map[string]*registryJob{}, slots: make(chan struct{}, maxRegistryClones),
 	}, nil
 }
@@ -220,9 +230,23 @@ func (f *registryFollower) harvest() {
 	}
 }
 
-// pass syncs the registry KB and, when its HEAD moved or a retry is due,
-// reconciles the mounted set with its entries.
+// pass brings the mounted set and the grants in line with the registry.
 func (f *registryFollower) pass() {
+	// A role added or removed by a reload changes what the entries grant.
+	if f.overlay != nil {
+		if roles := f.overlay.roleSet(); !slices.Equal(roles, f.rolesSeen) {
+			f.rolesSeen, f.head = roles, ""
+		}
+	}
+	f.reconcile()
+	if f.ctx.Err() == nil {
+		f.applyGrants()
+	}
+}
+
+// reconcile syncs the registry KB and, when its HEAD moved or a retry is due,
+// reconciles the mounted set with its entries.
+func (f *registryFollower) reconcile() {
 	var head string
 	var entries []kbregistry.Entry
 	var findings []kbregistry.Finding
@@ -291,6 +315,8 @@ func (f *registryFollower) pass() {
 		}
 	}
 	f.head = head
+	// Deferred: what a KB is granted depends on whether it got mounted.
+	defer f.setGrants(plan)
 	deadline := time.NewTimer(registryPassWait)
 	defer deadline.Stop()
 	expired := false
@@ -315,6 +341,9 @@ func (f *registryFollower) pass() {
 }
 
 func (f *registryFollower) roleExists(role string) bool {
+	if f.overlay != nil {
+		return slices.Contains(f.overlay.roleSet(), role)
+	}
 	return slices.ContainsFunc(f.cfg.Auth.Roles, func(r config.RoleSpec) bool { return r.Name == role })
 }
 
