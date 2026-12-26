@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -44,9 +45,10 @@ func serverView(cfg *clientconfig.Config, name string) (*clientconfig.Config, er
 }
 
 // kbHome maps the merged KB names of perServer (server name to the bare names
-// it serves) to where each lives, and returns those names.
-func kbHome(perServer map[string][]string) (names []string, home map[string]serverKB) {
-	names, qualified := clientconfig.KBNames(perServer)
+// it serves) to where each lives, and returns those names. ancestors count for
+// the naming only (clientconfig.KBNames).
+func kbHome(perServer, ancestors map[string][]string) (names []string, home map[string]serverKB) {
+	names, qualified := clientconfig.KBNames(perServer, ancestors)
 	home = make(map[string]serverKB, len(names))
 	for _, server := range slices.Sorted(maps.Keys(perServer)) {
 		for _, kb := range perServer[server] {
@@ -214,7 +216,8 @@ func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescend
 			perServer[s] = append(perServer[s], kb)
 		}
 	}
-	names, home := kbHome(perServer)
+	ancestors := cachedAncestors(cfg)
+	names, home := kbHome(perServer, ancestors)
 	if len(kbNames) == 0 {
 		kbNames = slices.DeleteFunc(names, func(n string) bool { return held[n] })
 	}
@@ -268,6 +271,23 @@ func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescend
 		if !ok {
 			continue
 		}
+		for kb := range mentioned[s] {
+			if !slices.Contains(perServer[s], kb) && configurator.ValidServerName(kb) {
+				cfg.NoteHandedDown(s, []string{kb})
+			}
+		}
+		// A KB another one's answer carried is its ancestor, listed or not.
+		for of, arts := range a.cs.Projected {
+			for _, art := range arts {
+				if kb, ok := strings.CutPrefix(art.Source, "kb:"); ok && kb != of && configurator.ValidServerName(kb) {
+					cfg.NoteHandedDown(s, []string{kb})
+				}
+			}
+		}
+		// A pull that failed says nothing of what it would have handed down.
+		if a.err != nil || len(a.failed) > 0 {
+			cfg.NoteHandedDown(s, ancestors[s])
+		}
 		// The merged name of a KB of this server. One it does not list (an
 		// ancestor) is this server's, qualified when another names it too.
 		display := func(kb string) string {
@@ -290,6 +310,10 @@ func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescend
 			elsewhere := bare && h.Server != s || servedElsewhere(home, kb)
 			for other, names := range mentioned {
 				elsewhere = elsewhere || other != s && names[kb]
+			}
+			// A held server hands it down too, by what it did last.
+			for other := range down {
+				elsewhere = elsewhere || slices.Contains(ancestors[other], kb)
 			}
 			if elsewhere {
 				home[qualified] = serverKB{Server: s, KB: kb}
@@ -613,6 +637,7 @@ func syncFleetFacts(out, errw io.Writer, cfg *clientconfig.Config, dir string, t
 	var merged serverFactsResult
 	var firstErr error
 	previous := map[string][]string{}
+	ancestors := cachedAncestors(cfg)
 	for i, name := range activeServers(cfg) {
 		view, err := cfg.ForServer(name)
 		if err != nil {
@@ -621,6 +646,7 @@ func syncFleetFacts(out, errw io.Writer, cfg *clientconfig.Config, dir string, t
 		// A cache written when this server was the only one is not trusted to
 		// hold plain names.
 		view.KnownKBs = slices.DeleteFunc(slices.Clone(view.KnownKBs), func(kb string) bool { return strings.Contains(kb, "/") })
+		view.Ancestors = slices.DeleteFunc(slices.Clone(view.Ancestors), func(kb string) bool { return strings.Contains(kb, "/") })
 		s := &fleetServer{view: view, previous: view.KnownKBs, cached: *view}
 		previous[name] = s.previous
 		tag := "[" + name + "] "
@@ -693,8 +719,8 @@ func syncFleetFacts(out, errw io.Writer, cfg *clientconfig.Config, dir string, t
 			fmt.Fprintf(out, "[%s] %s: its KBs are held as they were\n", escapeControl(s.view.ServerName), why)
 		}
 	}
-	f.previous, _ = kbHome(previous)
-	_, f.home = kbHome(f.perServer)
+	f.previous, _ = kbHome(previous, ancestors)
+	_, f.home = kbHome(f.perServer, ancestors)
 
 	var views []*clientconfig.Config
 	listed, answered := true, false
@@ -761,27 +787,53 @@ func (f *serverFleet) spellings(names []string) []string {
 }
 
 // inherited adds to held the KBs lock has and arts does not that a server which
-// is down knew, or no other did: its ancestors are unknown, so they stay.
+// is down had handed down, when held has a KB of that server: nothing else
+// says where an ancestor comes from. For a down server with no list of them
+// (one server's state file, or an older one) a name no answering server has, or
+// that a down one knew, stays. A bare name is not a listing server's when lock
+// has <server>/<name> too: it was written for another server's KB. An ancestor
+// that handed down nothing leaves no such entry, and another server's older bare
+// entries then stay until this one answers: lock and caches read as they do when
+// the bare entries are this ancestor's, which must stay.
 func (f *serverFleet) inherited(held map[string]bool, lock provisioning.Lock, arts []contract.Artifact) map[string]bool {
 	if f == nil || len(held) == 0 || len(f.unreachable()) == 0 {
 		return held
 	}
 	out := maps.Clone(held)
+	unlisted := slices.ContainsFunc(f.servers, func(s *fleetServer) bool { return s.answer.healthErr != nil && s.view.Ancestors == nil })
 	for _, mf := range lock.Managed {
 		name, ok := strings.CutPrefix(mf.Source, "kb:")
 		if !ok || slices.ContainsFunc(arts, func(a contract.Artifact) bool { return a.Source == mf.Source }) {
 			continue
 		}
-		up, down := false, false
+		// up, known and down: who has the name, among the servers that answered,
+		// the down ones with a list and the down ones without.
+		up, known, down := false, false, false
 		for _, s := range f.servers {
-			is := func(kb string) bool { return name == kb || name == clientconfig.QualifiedName(s.view.ServerName, kb) }
-			if s.answer.healthErr != nil {
-				down = down || slices.ContainsFunc(s.previous, is)
-			} else {
+			server := s.view.ServerName
+			is := func(kb string) bool { return name == kb || name == clientconfig.QualifiedName(server, kb) }
+			switch {
+			case s.answer.healthErr == nil:
 				up = up || slices.ContainsFunc(s.previous, is) || slices.ContainsFunc(s.answer.kbs, is)
+				continue
+			case s.view.Ancestors == nil:
+				down = down || slices.ContainsFunc(s.previous, is)
+				continue
+			}
+			known = known || slices.ContainsFunc(s.previous, is)
+			if !slices.ContainsFunc(s.previous, func(kb string) bool { return held[kb] || held[clientconfig.QualifiedName(server, kb)] }) {
+				continue
+			}
+			if slices.ContainsFunc(s.view.Ancestors, func(kb string) bool {
+				qualified := clientconfig.QualifiedName(server, kb)
+				return name == qualified || name == kb && !slices.ContainsFunc(lock.Managed, func(o provisioning.ManagedFile) bool { return o.Source == "kb:"+qualified })
+			}) {
+				out[name] = true
 			}
 		}
-		out[name] = out[name] || down || !up
+		if unlisted && (down || !up && !known) {
+			out[name] = true
+		}
 	}
 	return out
 }
@@ -904,8 +956,9 @@ func (f *serverFleet) tokenWarnings(warnings []string) []string {
 }
 
 // keepCaches records each answering server's cache for the save. limited is a
-// --client run, which keeps what the last sync knew (D2342).
-func (f *serverFleet) keepCaches(limited bool) {
+// --client run, which keeps what the last sync knew (D2342). partial says some
+// provider was left out, so its KBs were not all pulled.
+func (f *serverFleet) keepCaches(limited, partial bool) {
 	for _, s := range f.servers {
 		if s.answer.healthErr != nil {
 			continue
@@ -918,6 +971,18 @@ func (f *serverFleet) keepCaches(limited bool) {
 			known = withRetainedKBs(known, s.previous)
 		}
 		s.view.KnownKBs = known
+		// A KB not pulled (left out, or held) keeps the ancestors it had, and a
+		// list nobody had stays unknown until a whole pull.
+		ancestors, had := f.cfg.HandedDown(s.view.ServerName), s.view.Ancestors
+		switch {
+		case !limited && !partial && len(s.answer.held) == 0:
+			ancestors = append([]string{}, ancestors...)
+		case had != nil:
+			ancestors = append([]string{}, withRetainedKBs(ancestors, had)...)
+		default:
+			ancestors = nil
+		}
+		s.view.Ancestors = ancestors
 		f.cfg.KeepServerCache(s.view)
 	}
 }
@@ -966,29 +1031,46 @@ func (f *serverFleet) holdAmbiguous(targets []string, projections []syncProjecti
 // pending is why provider p waits: a bare name as typed that its lock entries (a
 // folder's own, for a folder) do not show it already has, while a server never
 // heard from, or one skipping it, may be the one meant. A KB with artifacts:
-// false leaves nothing in the lock, so it waits too.
+// false leaves nothing in the lock, so it waits too. The list of a provider in
+// workspace scope installs no KB, so it waits for none.
 func (f *serverFleet) pending(p string) error {
-	for _, b := range append([]clientconfig.WorkspaceBinding{{KBs: f.cfg.Clients[p].KBs}}, f.cfg.Workspaces[p]...) {
+	bindings := slices.Clone(f.cfg.Workspaces[p])
+	if f.cfg.WorkspaceScope(p) != clientconfig.ScopeWorkspace {
+		bindings = append([]clientconfig.WorkspaceBinding{{KBs: f.cfg.Clients[p].KBs}}, bindings...)
+	}
+	for _, b := range bindings {
 		for _, kb := range b.KBs {
-			var waiting, spellings []string
+			var unheard, skipping, spellings []string
 			for _, s := range f.servers {
-				waits := s.answer.healthErr != nil && len(s.previous) == 0 || s.answer.facts.health != nil &&
-					slices.ContainsFunc(s.answer.facts.health.SkippedKBs, func(k client.SkippedKB) bool { return k.Name == kb })
-				if waits {
-					waiting = append(waiting, s.view.ServerName)
+				waits := true
+				switch {
+				case s.answer.facts.health != nil && slices.ContainsFunc(s.answer.facts.health.SkippedKBs, func(k client.SkippedKB) bool { return k.Name == kb }):
+					skipping = append(skipping, s.view.ServerName)
+				case s.answer.healthErr != nil && len(s.previous) == 0:
+					unheard = append(unheard, s.view.ServerName)
+				default:
+					waits = false
 				}
 				if waits || slices.Contains(s.answer.kbs, kb) {
 					spellings = append(spellings, clientconfig.QualifiedName(s.view.ServerName, kb))
 				}
 			}
+			// The lock keys a folder by its clean path (effectiveWorkspaces).
 			has := slices.ContainsFunc(f.lock.Projections(), func(pr provisioning.Projection) bool {
-				return pr.Provider == p && (b.Path == "" || pr.Workspace == b.Path) && slices.ContainsFunc(f.lock.ForProjection(pr).Managed, func(mf provisioning.ManagedFile) bool {
+				return pr.Provider == p && (b.Path == "" || pr.Workspace == filepath.Clean(b.Path)) && slices.ContainsFunc(f.lock.ForProjection(pr).Managed, func(mf provisioning.ManagedFile) bool {
 					src, ok := strings.CutPrefix(mf.Source, "kb:")
-					return ok && f.cfg.RunName(src) == kb
+					return ok && f.cfg.RunName(src) == f.cfg.RunName(kb)
 				})
 			})
-			if len(waiting) > 0 && !has && !strings.Contains(kb, "/") {
-				return fmt.Errorf("KB %q is bound without its server, and %s has not answered yet: bind %s, or run sync again when it does", kb, strings.Join(waiting, " and "), strings.Join(spellings, " or "))
+			var why []string
+			if len(unheard) > 0 {
+				why = append(why, strings.Join(unheard, " and ")+" has not answered yet")
+			}
+			if len(skipping) > 0 {
+				why = append(why, strings.Join(skipping, " and ")+" lists it but could not mount it")
+			}
+			if len(why) > 0 && !has && !strings.Contains(kb, "/") {
+				return fmt.Errorf("KB %q is bound without its server, and %s: bind %s, or run sync again when it does", kb, strings.Join(why, " and "), strings.Join(spellings, " or "))
 			}
 		}
 	}
@@ -1006,12 +1088,21 @@ func cachedKBs(cfg *clientconfig.Config) map[string][]string {
 	return perServer
 }
 
+// cachedAncestors is the ancestors every server's cache holds.
+func cachedAncestors(cfg *clientconfig.Config) map[string][]string {
+	perServer := map[string][]string{}
+	for _, s := range cfg.ServerNames() {
+		perServer[s] = cfg.AncestorsOf(s)
+	}
+	return perServer
+}
+
 // mergedKnownKBs is the merged names of the KBs every server's cache holds.
 func mergedKnownKBs(cfg *clientconfig.Config) []string {
 	if len(cfg.ServerNames()) < 2 {
 		return cfg.KnownKBs
 	}
-	names, _ := kbHome(cachedKBs(cfg))
+	names, _ := kbHome(cachedKBs(cfg), cachedAncestors(cfg))
 	return names
 }
 

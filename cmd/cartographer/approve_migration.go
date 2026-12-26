@@ -35,7 +35,8 @@ func migratePreApprovalInstalls(w io.Writer, cfg *clientconfig.Config, lockFile 
 // returns the approval hashes that sync would apply with, so the dry run reports
 // needs_approval only for the rest. cfg, its marker included, is left untouched.
 func previewPreApprovalInstalls(w io.Writer, cfg *clientconfig.Config, lockFile provisioning.LockFile, manifests map[string]contract.Manifest, projections []syncProjection, complete bool) map[string]string {
-	scratch := clientconfig.Config{ApprovalsMigrated: cfg.ApprovalsMigrated, MCPApprovals: map[string]map[string]clientconfig.MCPApproval{}}
+	scratch := *cfg // the servers and their caches tell which names are one KB
+	scratch.MCPApprovals = map[string]map[string]clientconfig.MCPApproval{}
 	for source, entries := range cfg.MCPApprovals {
 		scratch.MCPApprovals[source] = maps.Clone(entries)
 	}
@@ -128,11 +129,11 @@ func fillApprovalHashes(cfg *clientconfig.Config, manifests map[string]contract.
 				continue
 			}
 			o, _ := a.Origin()
-			entry, has := cfg.MCPApprovals[source][provisioning.ApprovalName(a)]
+			stored, entry, has := cfg.ApprovalFor(source, provisioning.ApprovalName(a))
 			if !has || strings.HasPrefix(entry.ApprovalHash, contract.ApprovalSchemeCurrent+":") {
 				continue
 			}
-			key := source + "\x00" + provisioning.ApprovalName(a)
+			key := stored + "\x00" + provisioning.ApprovalName(a)
 			hash := ""
 			if provisioning.StoredApprovalStands(o, entry.ContentHash, entry.ApprovalHash) {
 				hash = recordedApprovalHash(o)

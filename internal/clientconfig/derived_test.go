@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -350,5 +351,204 @@ func TestRenameDerivedKBRewritesLineage(t *testing.T) {
 	l = cfg.Derived().Lineage
 	if len(l["kb-z"].Closure) != 0 || len(l["kb-z"].Unresolved) != 0 || !reflect.DeepEqual(l["kb-b"].Closure, []string{"kb-z"}) {
 		t.Errorf("after remove: %+v", l)
+	}
+}
+
+// With several servers paths are cleaned: an explicit binding typed uncleanly
+// still replaces the derived one, never leaves two bindings on one path.
+func TestWorkspaceBindings_UncleanExplicitPathReplacesDerived(t *testing.T) {
+	repo := canonDir(t, t.TempDir(), "repo")
+	withFakeRemote(t, nil)
+	cfg := workspaceCfg(t, DerivedBinding{Path: repo, KBs: []string{"kb-a"}})
+	cfg.Servers = []Server{{Name: "s1"}, {Name: "s2"}}
+	cfg.Workspaces = map[string][]WorkspaceBinding{"claude": {{Path: repo + string(filepath.Separator)}}}
+	got := cfg.WorkspaceBindings("claude")
+	if len(got) != 1 || got[0].Derived || got[0].Path != repo || len(got[0].KBs) != 0 {
+		t.Fatalf("bindings = %+v, want the explicit no-KB binding alone", got)
+	}
+}
+
+// With several servers a folder has one binding per clean path, with the KBs of
+// every explicit one there, and the derived one there is not awaiting consent.
+func TestWorkspaceBindings_UncleanExplicitDuplicates(t *testing.T) {
+	repo := canonDir(t, t.TempDir(), "repo")
+	withFakeRemote(t, nil)
+	cfg := workspaceCfg(t, DerivedBinding{Path: repo, KBs: []string{"kb-a"}})
+	cfg.Servers = []Server{{Name: "s1"}, {Name: "s2"}}
+	cfg.Workspaces = map[string][]WorkspaceBinding{"claude": {
+		{Path: repo + string(filepath.Separator), KBs: []string{"kb-b"}},
+		{Path: repo, KBs: []string{"kb-c"}},
+	}}
+	got := cfg.WorkspaceBindings("claude")
+	if len(got) != 1 || !slices.Equal(got[0].KBs, []string{"kb-b", "kb-c"}) {
+		t.Fatalf("bindings = %+v, want one binding with the KBs of both", got)
+	}
+	if w := cfg.Workspaces["claude"]; len(w) != 2 || w[0].Path != repo+string(filepath.Separator) {
+		t.Fatalf("stored bindings = %+v, want them as typed", w)
+	}
+	// Another repo, never accepted: not pending under the explicit binding.
+	other := canonDir(t, t.TempDir(), "other")
+	cfg.SetDerived(DerivedState{Bindings: map[string][]DerivedBinding{"claude": {{Path: other, KBs: []string{"kb-a"}}}}})
+	cfg.Workspaces["claude"] = []WorkspaceBinding{{Path: other + string(filepath.Separator)}}
+	if p := cfg.PendingDerived(); len(p) != 0 {
+		t.Fatalf("pending = %+v, want none under an explicit binding", p)
+	}
+}
+
+// A server that hands down a KB qualifies the closure of another server's KB:
+// the consent, recorded under the bare name, still covers it.
+func TestWorkspaceBindings_ConsentFollowsQualifiedAncestor(t *testing.T) {
+	repo := canonDir(t, t.TempDir(), "repo")
+	const remote = "example.com/owner/repo"
+	withFakeRemote(t, map[string]string{repo: remote})
+	cfg := workspaceCfg(t)
+	cfg.SetDerived(DerivedState{
+		Bindings: map[string][]DerivedBinding{"claude": {{Path: repo, Remote: remote, KBs: []string{"notes"}}}},
+		Lineage:  map[string]DerivedLineage{"notes": {Closure: []string{"base"}}},
+	})
+	cfg.AcceptAllPending()
+
+	cfg.Servers = []Server{{Name: "s1"}, {Name: "s2"}}
+	cfg.ServerName = "s1"
+	cfg.KnownKBs = []string{"notes", "base"}
+	cfg.caches = map[string]serverState{"s2": {Ancestors: []string{"base"}}}
+	cfg.MergeServers(nil, []string{"notes", "s1/base"}, nil)
+
+	got := cfg.WorkspaceBindings("claude")
+	if len(got) != 1 || !slices.Equal(got[0].KBs, []string{"notes", "s1/base"}) {
+		t.Fatalf("bindings = %+v, want notes and s1/base", got)
+	}
+	if p := cfg.PendingDerived(); len(p) != 0 {
+		t.Fatalf("pending = %+v, want none: base was accepted", p)
+	}
+}
+
+// A server that hands down an ancestor named like another server's declaring KB
+// qualifies it: the consent, recorded under the bare name, still covers it.
+func TestWorkspaceBindings_ConsentFollowsQualifiedDeclaringKB(t *testing.T) {
+	repo := canonDir(t, t.TempDir(), "repo")
+	const remote = "example.com/owner/repo"
+	withFakeRemote(t, map[string]string{repo: remote})
+	cfg := workspaceCfg(t)
+	bind := func(kb string) {
+		cfg.SetDerived(DerivedState{
+			Bindings: map[string][]DerivedBinding{"claude": {{Path: repo, Remote: remote, KBs: []string{kb}}}},
+		})
+	}
+	bind("notes")
+	cfg.AcceptAllPending()
+
+	cfg.Servers = []Server{{Name: "s1"}, {Name: "s2"}}
+	cfg.ServerName = "s1"
+	cfg.KnownKBs = []string{"notes"}
+	cfg.caches = map[string]serverState{"s2": {Ancestors: []string{"notes"}}}
+	cfg.MergeServers(nil, []string{"s1/notes"}, nil)
+	bind("s1/notes")
+
+	got := cfg.WorkspaceBindings("claude")
+	if len(got) != 1 || !slices.Equal(got[0].KBs, []string{"s1/notes"}) {
+		t.Fatalf("bindings = %+v, want s1/notes", got)
+	}
+	if p := cfg.PendingDerived(); len(p) != 0 {
+		t.Fatalf("pending = %+v, want none: notes was accepted", p)
+	}
+	cfg.record(PendingDerived{Path: repo, Remote: remote}, "s1/notes", nil)
+	if c := cfg.Consent(); len(c) != 1 {
+		t.Fatalf("consent = %+v, want the old spelling replaced", c)
+	}
+}
+
+// Two bindings of one folder are one when only their KB lists differ, a binding
+// with no list adding nothing; any other difference is a Conflict.
+func TestWorkspaceBindings_DuplicateOptions(t *testing.T) {
+	repo := canonDir(t, t.TempDir(), "repo")
+	withFakeRemote(t, nil)
+	for _, c := range []struct {
+		name     string
+		first    WorkspaceBinding
+		conflict bool
+	}{
+		{"same", WorkspaceBinding{KBs: []string{"kb-b"}}, false},
+		{"tracked is the default", WorkspaceBinding{KBs: []string{"kb-b"}, Instructions: InstructionsTracked}, false},
+		{"remote", WorkspaceBinding{KBs: []string{"kb-b"}, Remote: "example.com/owner/other"}, true},
+		{"isolated", WorkspaceBinding{KBs: []string{"kb-b"}, Isolated: true}, true},
+		{"exclude", WorkspaceBinding{KBs: []string{"kb-b"}, Exclude: []string{"base"}}, true},
+		{"no_lineage", WorkspaceBinding{KBs: []string{"kb-b"}, NoLineage: true}, true},
+		{"instructions", WorkspaceBinding{KBs: []string{"kb-b"}, Instructions: InstructionsNone}, true},
+		{"subtree", WorkspaceBinding{KBs: []string{"kb-b"}, Subtree: true}, true},
+		{"worktrees", WorkspaceBinding{KBs: []string{"kb-b"}, Worktrees: true}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := workspaceCfg(t)
+			cfg.Servers = []Server{{Name: "s1"}, {Name: "s2"}}
+			c.first.Path = repo + string(filepath.Separator)
+			// The plain one first and then last: neither order hides it.
+			for _, list := range [][]WorkspaceBinding{{c.first, {Path: repo}}, {{Path: repo}, c.first}} {
+				cfg.Workspaces = map[string][]WorkspaceBinding{"claude": list}
+				got := cfg.WorkspaceBindings("claude")
+				if len(got) != 1 || got[0].Conflict != c.conflict || !slices.Equal(got[0].KBs, []string{"kb-b"}) {
+					t.Fatalf("bindings = %+v, want one with kb-b, conflict %v", got, c.conflict)
+				}
+				if _, _, err := cfg.ResolveWorkspace("claude", repo); (err != nil) != c.conflict {
+					t.Errorf("ResolveWorkspace = %v, want an error: %v", err, c.conflict)
+				}
+			}
+		})
+	}
+}
+
+// The bridge loads the servers unmerged: two spellings of one excluded KB are
+// still the same options.
+func TestWorkspaceBindings_DuplicateExcludeSpellings(t *testing.T) {
+	repo := canonDir(t, t.TempDir(), "repo")
+	withFakeRemote(t, nil)
+	cfg := workspaceCfg(t)
+	cfg.ServerName, cfg.Servers = "s1", []Server{{Name: "s1"}, {Name: "s2"}}
+	cfg.KnownKBs = []string{"kb-b", "base"}
+	cfg.Workspaces = map[string][]WorkspaceBinding{"claude": {
+		{Path: repo + string(filepath.Separator), KBs: []string{"kb-b"}, Exclude: []string{"base"}},
+		{Path: repo, Exclude: []string{"s1/base"}},
+	}}
+	got := cfg.WorkspaceBindings("claude")
+	if len(got) != 1 || got[0].Conflict || !slices.Equal(got[0].Exclude, []string{"base"}) {
+		t.Fatalf("bindings = %+v, want one excluding base", got)
+	}
+}
+
+// bind replaces every entry that cleans to the folder and unbind removes them,
+// with one server as with several.
+func TestBindWorkspace_UncleanDuplicates(t *testing.T) {
+	repo := canonDir(t, t.TempDir(), "repo")
+	withFakeRemote(t, nil)
+	slashed := repo + string(filepath.Separator)
+	for _, servers := range [][]Server{nil, {{Name: "s1"}, {Name: "s2"}}} {
+		cfg := workspaceCfg(t)
+		cfg.Servers = servers
+		two := func() {
+			cfg.Workspaces = map[string][]WorkspaceBinding{"claude": {{Path: slashed, KBs: []string{"kb-a"}}, {Path: repo, KBs: []string{"kb-b"}}}}
+		}
+		two()
+		if w, ok := cfg.StoredWorkspace("claude", repo); !ok || !slices.Equal(w.KBs, []string{"kb-b"}) {
+			t.Errorf("StoredWorkspace = %+v, %v, want the one typed clean", w, ok)
+		}
+		if err := cfg.BindWorkspace("claude", repo, []string{"kb-c"}); err != nil {
+			t.Fatal(err)
+		}
+		if w := cfg.Workspaces["claude"]; len(w) != 1 || w[0].Path != repo || !slices.Equal(w[0].KBs, []string{"kb-c"}) {
+			t.Errorf("after bind = %+v, want the new binding alone", w)
+		}
+		for _, spelled := range []string{repo, slashed} {
+			two()
+			if err := cfg.UnbindWorkspace("claude", spelled); err != nil {
+				t.Fatal(err)
+			}
+			if w := cfg.Workspaces["claude"]; len(w) != 0 {
+				t.Errorf("after unbind %q = %+v, want none", spelled, w)
+			}
+		}
+		cfg.Workspaces = map[string][]WorkspaceBinding{"claude": {{Path: slashed}}}
+		if _, ok := cfg.StoredWorkspace("claude", repo); !ok {
+			t.Error("StoredWorkspace misses the entry typed with a slash")
+		}
 	}
 }

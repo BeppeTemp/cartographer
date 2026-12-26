@@ -53,6 +53,9 @@ type Config struct {
 	// UnnamedKBs are the KBs no sync somebody reads has seen yet (the state
 	// file's unnamed_kbs). Server-owned, like KnownKBs.
 	UnnamedKBs []string `yaml:"-"`
+	// Ancestors are the KBs the server's last pull handed down by lineage (the
+	// state file, with two servers or more); nil is unknown. Server-owned too.
+	Ancestors []string `yaml:"-"`
 	// UnnamedLoggedKBs are those of UnnamedKBs an unattended run has already
 	// gone over, so its log names each once (unnamed_logged_kbs).
 	UnnamedLoggedKBs []string `yaml:"-"`
@@ -125,6 +128,8 @@ type Config struct {
 	// merged says KnownKBs is the union of every server's (MergeServers).
 	merged bool
 	serves map[string][]string
+	// handed is what the pulls of a merged run got handed down, by server.
+	handed map[string][]string
 	// HeldServers are servers a sync holds though they answer: its pull skips them.
 	HeldServers map[string]error `yaml:"-"`
 
@@ -1099,6 +1104,10 @@ func (c *Config) ApproveBound(sourceKB, name, hash, approvalHash, content, bindi
 	if sourceKB == "" || name == "" || hash == "" {
 		return fmt.Errorf("clientconfig: invalid MCP approval")
 	}
+	// One entry per KB: the one under another of its names is replaced.
+	for _, other := range c.approvalSpellings(sourceKB) {
+		c.dropApproval(other, name)
+	}
 	if c.MCPApprovals == nil {
 		c.MCPApprovals = make(map[string]map[string]MCPApproval)
 	}
@@ -1114,30 +1123,23 @@ func (c *Config) ApproveBound(sourceKB, name, hash, approvalHash, content, bindi
 	return nil
 }
 
-// RevokeMCP removes an approval. Missing records are intentionally a no-op.
-func (c *Config) RevokeMCP(sourceKB, name string) {
-	if c.MCPApprovals == nil {
-		return
-	}
-	delete(c.MCPApprovals[sourceKB], name)
-	if len(c.MCPApprovals[sourceKB]) == 0 {
-		delete(c.MCPApprovals, sourceKB)
-	}
-}
-
 // ApprovedMCPHashes returns ApplyOptions' compact source/name → hash map.
 func (c *Config) ApprovedMCPHashes() map[string]string {
 	out := make(map[string]string)
-	for source, entries := range c.MCPApprovals {
-		for name, approval := range entries {
-			key := "kb:" + source + "\x00" + name
-			out[key] = approval.ContentHash
-			if approval.ApprovalHash != "" {
-				out[key+ApprovalHashKeySuffix] = approval.ApprovalHash
-			}
-			if approval.PathBinding != "" {
-				out[key+PathBindingKeySuffix] = approval.PathBinding
-				out[key+PathTargetsKeySuffix] = encodeTargets(approval.PathTargets)
+	for stored, entries := range c.MCPApprovals {
+		// Under every name the KB may have in a run.
+		for _, source := range c.approvalSpellings(stored) {
+			for name := range entries {
+				_, approval, _ := c.ApprovalFor(source, name)
+				key := "kb:" + source + "\x00" + name
+				out[key] = approval.ContentHash
+				if approval.ApprovalHash != "" {
+					out[key+ApprovalHashKeySuffix] = approval.ApprovalHash
+				}
+				if approval.PathBinding != "" {
+					out[key+PathBindingKeySuffix] = approval.PathBinding
+					out[key+PathTargetsKeySuffix] = encodeTargets(approval.PathTargets)
+				}
 			}
 		}
 	}

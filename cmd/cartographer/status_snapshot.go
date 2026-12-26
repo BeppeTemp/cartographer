@@ -1330,7 +1330,7 @@ func snapshotArtifacts(artifacts []contract.Artifact, cfg *clientconfig.Config) 
 			// executable file (D906, D1141): only the hash-bound approval does,
 			// so it is checked before Signed.
 			source := strings.TrimPrefix(a.Source, "kb:")
-			if approval, ok := cfg.MCPApprovals[source][provisioning.ApprovalName(o)]; ok {
+			if _, approval, ok := cfg.ApprovalFor(source, provisioning.ApprovalName(o)); ok {
 				if provisioning.StoredApprovalStands(o, approval.ContentHash, approval.ApprovalHash) {
 					trust = "approved"
 				} else {

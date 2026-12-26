@@ -31,15 +31,18 @@ func SplitQualified(name string) (server, kb string, ok bool) {
 // it serves). names holds a bare name served by one server as it is, and one
 // served by several once per server, qualified; qualified maps each of the
 // latter to its server. Servers are taken in name order, the names of each in
-// the order it lists them.
-func KBNames(perServer map[string][]string) (names []string, qualified map[string]string) {
+// the order it lists them. ancestors (server name to the KBs it hands down,
+// listed or not) count for who serves a name and are never among names.
+func KBNames(perServer, ancestors map[string][]string) (names []string, qualified map[string]string) {
 	servedBy := map[string]map[string]bool{}
-	for server, kbs := range perServer {
-		for _, kb := range kbs {
-			if servedBy[kb] == nil {
-				servedBy[kb] = map[string]bool{}
+	for _, of := range []map[string][]string{perServer, ancestors} {
+		for server, kbs := range of {
+			for _, kb := range kbs {
+				if servedBy[kb] == nil {
+					servedBy[kb] = map[string]bool{}
+				}
+				servedBy[kb][server] = true
 			}
-			servedBy[kb][server] = true
 		}
 	}
 	qualified = map[string]string{}
@@ -87,14 +90,41 @@ func (c *Config) Resolve(name string, perServer map[string][]string) (server, kb
 }
 
 // RunName is the name a bound KB has in this run, the file keeping it as typed:
-// with the servers merged, <server>/<kb> is <kb> when no other server serves it.
+// with the servers merged, <server>/<kb> is <kb> when no other server serves or
+// hands it down, and <kb> is <server>/<kb> when one server serves it and another
+// only hands it down (KBNames names it so: one KB, one name in a run).
 func (c *Config) RunName(name string) string {
-	if c != nil && c.merged {
-		if s, kb, ok := SplitQualified(name); ok {
-			if at := c.serversOf(kb); len(at) == 1 && at[0] == s {
-				return kb
-			}
+	if c == nil || !c.merged {
+		return name
+	}
+	return c.KBIdentity(name)
+}
+
+// KBIdentity is the one name of the KB that name means, whether or not the
+// servers are merged (from the caches then): two names of one KB have the same.
+// With one server left, its <server>/<kb> is <kb>.
+func (c *Config) KBIdentity(name string) string {
+	if at := c.ServerNames(); len(at) == 1 {
+		if s, kb, ok := SplitQualified(name); ok && s == at[0] {
+			return kb
 		}
+		return name
+	}
+	if s, kb, ok := SplitQualified(name); ok {
+		if at := c.serversOf(kb); len(at) == 1 && at[0] == s {
+			return kb
+		}
+		return name
+	}
+	var serving []string
+	for _, s := range c.ServerNames() {
+		if containsString(c.KnownOf(s), name) {
+			serving = append(serving, s)
+		}
+	}
+	// Several that serve it stay bare: Resolve asks which one is meant.
+	if len(serving) == 1 && len(c.serversOf(name)) > 1 {
+		return QualifiedName(serving[0], name)
 	}
 	return name
 }
