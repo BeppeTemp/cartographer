@@ -2,6 +2,7 @@ package feedback
 
 import (
 	"fmt"
+	"net/netip"
 	"regexp"
 	"sort"
 	"strings"
@@ -66,6 +67,15 @@ var (
 	queryRE = regexp.MustCompile(`(?i)\b([A-Za-z0-9_]*(?:token|key|secret|password|sig|signature|auth|code))=([^&\s#"')>\[\]]+)`)
 	urlRE   = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*)://((?:\[[0-9A-Za-z:.%]*\]|[^\s/?#"'<>()\[\]])*)[^\s"'<>()\[\]]*`)
 	ipv4RE  = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
+	// A candidate: a compressed form (with "::", an optional zone) or eight or more groups.
+	// Validated by netip, and bounded by the names around it (see ipv6).
+	ipv6RE = regexp.MustCompile(`[0-9A-Fa-f:.]*::[0-9A-Fa-f:.]*(?:%[0-9A-Za-z_.-]+)?|(?:[0-9A-Fa-f]{1,4}:){6}[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){7,}(?:%[0-9A-Za-z_.-]+)?`)
+	// The label before an address that is part of its text: "ipv6:", "ip6:", "inet6:".
+	ipv6LabelRE = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_])(?:ipv|ip|inet)6$`)
+	// The only compressed form that reads as code and stays: a letter, "::", a
+	// hex group ("a::b", "a::1"). Every other compressed address is replaced.
+	ipv6CodeRE = regexp.MustCompile(`^[A-Fa-f]::[0-9A-Fa-f]{1,4}$`)
+	ipv6Doc    = netip.MustParsePrefix("2001:db8::/32") // RFC 3849 documentation range
 	// The placeholder hosts; a host that is one is kept, so a second pass is a no-op.
 	placeholderIDRE   = regexp.MustCompile(`^area/page-\d+$`)
 	placeholderHostRE = regexp.MustCompile(`^example(?:-\d+)?\.(?:com|org|net)$`)
@@ -288,7 +298,84 @@ func (r *redactor) bareHosts(s string) string {
 	for _, n := range longestFirst(needles) {
 		s = r.token(s, n, true, "", func(string) string { r.sum.Hosts++; return r.host(hostOnly(n)) })
 	}
-	return ipv4RE.ReplaceAllStringFunc(s, func(m string) string { r.sum.Hosts++; return r.host(m) })
+	// IPv6 first: "::ffff:1.2.3.4" is one address, not an IPv4 address behind a prefix.
+	s = r.ipv6(s)
+	s = ipv4RE.ReplaceAllStringFunc(s, func(m string) string { r.sum.Hosts++; return r.host(m) })
+	return s
+}
+
+// ipv6 replaces a bare IPv6 address, with or without brackets, port or zone, as
+// an IPv4 one is. Loopback, the unspecified address and the documentation range
+// stay; so does the one compressed shape that reads as code, "a::b" or "a::1".
+func (r *redactor) ipv6(s string) string {
+	return replaceAt(ipv6RE, s, func(at int, m string) string {
+		lo, hi := 0, len(m)
+		for hi > lo && (m[hi-1] == '.' || m[hi-1] == ':') && !strings.HasSuffix(m[lo:hi], "::") {
+			hi--
+		}
+		for lo < hi && (m[lo] == '.' || m[lo] == ':') && !strings.HasPrefix(m[lo:hi], "::") {
+			lo++
+		}
+		// A label is not part of the address: in "ipv6:fd00::5" the candidate is
+		// "6:fd00::5", so the group before a single colon goes, but only after
+		// "ipv6", "ip6" or "inet6" and only when what is left is an address.
+		// Any other group belongs to the address ("ip_fd00:1::5").
+		if i := strings.IndexByte(m[lo:hi], ':'); i > 0 && !strings.HasPrefix(m[lo+i:hi], "::") && ipv6LabelRE.MatchString(s[:at+lo+i]) {
+			if _, _, ok := ipv6Core(m[lo+i+1 : hi]); ok {
+				lo += i + 1
+			}
+		}
+		// A name glued to the front: "ip6fd00::5" leaves "fd00::5" when the first
+		// group is longer than four digits.
+		if _, _, ok := ipv6Core(m[lo:hi]); !ok {
+			if i := strings.IndexByte(m[lo:hi], ':'); i > 4 {
+				lo += i - 4
+			}
+		}
+		addr, n, ok := ipv6Core(m[lo:hi])
+		if !ok || !addr.Is6() {
+			return m
+		}
+		hi = lo + n
+		core := m[lo:hi]
+		// A letter or a digit continues the candidate on the right: "cafe::Foo",
+		// "std::string". An underscore ends an address: "fd00::5_eth0".
+		if end := at + hi; end < len(s) && isAlnum(s[end]) {
+			return m
+		}
+		if ipv6CodeRE.MatchString(core) {
+			return m
+		}
+		plain := addr.WithZone("")
+		if plain.IsLoopback() || plain.IsUnspecified() || ipv6Doc.Contains(plain) {
+			return m
+		}
+		r.sum.Hosts++
+		return m[:lo] + r.host(core) + m[hi:]
+	})
+}
+
+// ipv6Core parses the address at the start of c: c itself, or c without a port
+// of up to five digits after its last colon. n is the length of the address.
+func ipv6Core(c string) (addr netip.Addr, n int, ok bool) {
+	if a, err := netip.ParseAddr(c); err == nil {
+		return a, len(c), true
+	}
+	if j := strings.LastIndexByte(c, ':'); j > 0 && len(c)-j-1 <= 5 && isDigits(c[j+1:]) {
+		if a, err := netip.ParseAddr(c[:j]); err == nil {
+			return a, j, true
+		}
+	}
+	return netip.Addr{}, 0, false
+}
+
+func isDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // paths turns each workspace into $HOME/project[-N], then the home into $HOME.

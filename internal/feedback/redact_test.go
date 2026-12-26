@@ -79,6 +79,57 @@ func TestRedactClasses(t *testing.T) {
 	}
 }
 
+// A bare IPv6 address is replaced as an IPv4 one is; loopback, the documentation
+// range, the times, MACs and the "a::b" shape of code stay.
+func TestRedactBareIPv6(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, in, want string }{
+		{"dial error", "dial tcp [fd00::5]:8080: connect: connection refused", "dial tcp [example.com]:8080: connect: connection refused"},
+		{"lookup", "lookup kb.example.com on fd00::53: no such host", "lookup example.org on example.com: no such host"},
+		{"zone", "peer fe80::1%eth0 seen", "peer example.com seen"},
+		{"zone with a dot", "peer fe80::1%en0.1 seen", "peer example.com seen"},
+		{"label ipv6:", "ipv6:fd00::5", "ipv6:example.com"},
+		{"label inet6:", "inet6:fd00::5", "inet6:example.com"},
+		{"label ip_", "ip_fd00::5", "example.org"},
+		{"label addr:", "addr:fd00::5", "addr:example.com"},
+		{"label ipv6: with eight groups", "ipv6:fd00:0:0:0:0:0:0:5", "ipv6:example.com"},
+		{"label with eight groups and a digit", "ipv6:fd00:1:2:3:4:5:6:7", "ipv6:example.com"},
+		{"all eight groups", "peer fd00:1:2:3:4:5:6:7 seen", "peer example.com seen"},
+		{"two groups", "peer cafe::babe seen", "peer example.com seen"},
+		{"leading ::", "peer ::dead:beef seen", "peer example.com seen"},
+		{"digit groups", "peer 1::1 seen", "peer example.com seen"},
+		{"three groups", "peer 3:4::5:6 seen", "peer example.com seen"},
+		{"face::bad is replaced", "peer face::bad seen", "peer example.com seen"},
+		{"dead::beef is replaced", "peer dead::beef seen", "peer example.com seen"},
+		{"zone then a full stop", "peer fe80::1%en0.1. seen", "peer example.com. seen"},
+		{"kept", "loopback ::1 and 2001:db8::7 stay", "loopback ::1 and 2001:db8::7 stay"},
+		{"not addresses", "at 12:34:56 mac 00:1a:2b:3c:4d:5e, a::b and std::string", "at 12:34:56 mac 00:1a:2b:3c:4d:5e, a::b and std::string"},
+		{"code word", "cafe::Foo in code", "cafe::Foo in code"},
+		{"mapped", "peer ::ffff:1.2.3.4 seen", "peer example.com seen"},
+		{"glued name keeps no group", "ip_fd00:1::5", "example.org"},
+		{"name glued to the left", "hostfd00:1::5", "example.org"},
+		{"name glued, long group", "ip6fd00::5", "example.org"},
+		{"underscore ends the address", "fd00::5_eth0", "example.com_eth0"},
+		{"port without brackets", "fd00::5:39273", "example.com:39273"},
+		{"label with port", "ipv6:fd00::5:39273", "ipv6:example.com:39273"},
+		{"eight groups and a port", "fd00:1:2:3:4:5:6:7:443", "example.com:443"},
+		{"zone with eight groups", "fe80:0:0:0:0:0:0:1%eth0", "example.com"},
+		{"six groups and an IPv4 tail", "fd00:0:0:0:0:0:10.0.0.7", "example.com"},
+		{"a letter after the address stays", "fd00::5x", "fd00::5x"},
+		{"digits and colons are not an address", "12:34:56 and 1:2:3", "12:34:56 and 1:2:3"},
+	} {
+		got, _ := Redact(c.in, known())
+		if got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
+		// A second pass changes nothing.
+		again, _ := Redact(got, known())
+		if again != got {
+			t.Errorf("%s: second pass changed %q to %q", c.name, got, again)
+		}
+	}
+}
+
 // A KB named like its own placeholder (kb-x shape) is skipped in any case: the
 // guard folds like the match, so a second pass still replaces nothing.
 func TestRedactPlaceholderShapedKBName(t *testing.T) {
