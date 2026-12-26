@@ -33,6 +33,9 @@ func newFeedbackEnv(t *testing.T, status map[string]any, ids []string, truncated
 		switch params["name"] {
 		case "kb_status":
 			res = map[string]any{"server_version": "1.2.3", "feedback": status}
+			if status["reduced"] == true {
+				res = map[string]any{"kb": "kb-a", "access": map[string]any{"read": []any{}}}
+			}
 		case "concept_list":
 			var cs []any
 			for _, id := range ids {
@@ -138,6 +141,16 @@ func TestFeedbackServerDownFallsBackToGitHub(t *testing.T) {
 	}
 	code, out, _ := runFeedback(t, "draft", "--provider", "claude", "--kind", "bug")
 	if code != 0 || !strings.Contains(out, "not collected: the server") || !strings.Contains(out, "server version: unknown") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+}
+
+// A kb_status reduced to the caller's rights is a success without the server
+// facts: the draft must say the destination setting was not read.
+func TestFeedbackReducedStatusSaysTheDestinationWasNotRead(t *testing.T) {
+	newFeedbackEnv(t, map[string]any{"reduced": true}, nil, false)
+	code, out, _ := runFeedback(t, "draft", "--provider", "claude", "--kind", "bug")
+	if code != 0 || !strings.Contains(out, "not collected: the server version and destination") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 }
