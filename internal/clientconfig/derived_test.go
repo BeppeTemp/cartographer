@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -350,5 +351,106 @@ func TestRenameDerivedKBRewritesLineage(t *testing.T) {
 	l = cfg.Derived().Lineage
 	if len(l["kb-z"].Closure) != 0 || len(l["kb-z"].Unresolved) != 0 || !reflect.DeepEqual(l["kb-b"].Closure, []string{"kb-z"}) {
 		t.Errorf("after remove: %+v", l)
+	}
+}
+
+// With several servers paths are cleaned: an explicit binding typed uncleanly
+// still replaces the derived one, never leaves two bindings on one path.
+func TestWorkspaceBindings_UncleanExplicitPathReplacesDerived(t *testing.T) {
+	repo := canonDir(t, t.TempDir(), "repo")
+	withFakeRemote(t, nil)
+	cfg := workspaceCfg(t, DerivedBinding{Path: repo, KBs: []string{"kb-a"}})
+	cfg.Servers = []Server{{Name: "s1"}, {Name: "s2"}}
+	cfg.Workspaces = map[string][]WorkspaceBinding{"claude": {{Path: repo + string(filepath.Separator)}}}
+	got := cfg.WorkspaceBindings("claude")
+	if len(got) != 1 || got[0].Derived || got[0].Path != repo || len(got[0].KBs) != 0 {
+		t.Fatalf("bindings = %+v, want the explicit no-KB binding alone", got)
+	}
+}
+
+// With several servers a folder has one binding per clean path: the later
+// explicit one wins, and the derived one there is not awaiting consent.
+func TestWorkspaceBindings_UncleanExplicitDuplicates(t *testing.T) {
+	repo := canonDir(t, t.TempDir(), "repo")
+	withFakeRemote(t, nil)
+	cfg := workspaceCfg(t, DerivedBinding{Path: repo, KBs: []string{"kb-a"}})
+	cfg.Servers = []Server{{Name: "s1"}, {Name: "s2"}}
+	cfg.Workspaces = map[string][]WorkspaceBinding{"claude": {
+		{Path: repo + string(filepath.Separator), KBs: []string{"kb-b"}},
+		{Path: repo, KBs: []string{"kb-c"}},
+	}}
+	got := cfg.WorkspaceBindings("claude")
+	if len(got) != 1 || !slices.Equal(got[0].KBs, []string{"kb-c"}) {
+		t.Fatalf("bindings = %+v, want the later explicit binding alone", got)
+	}
+	// Another repo, never accepted: not pending under the explicit binding.
+	other := canonDir(t, t.TempDir(), "other")
+	cfg.SetDerived(DerivedState{Bindings: map[string][]DerivedBinding{"claude": {{Path: other, KBs: []string{"kb-a"}}}}})
+	cfg.Workspaces["claude"] = []WorkspaceBinding{{Path: other + string(filepath.Separator)}}
+	if p := cfg.PendingDerived(); len(p) != 0 {
+		t.Fatalf("pending = %+v, want none under an explicit binding", p)
+	}
+}
+
+// A server that hands down a KB qualifies the closure of another server's KB:
+// the consent, recorded under the bare name, still covers it.
+func TestWorkspaceBindings_ConsentFollowsQualifiedAncestor(t *testing.T) {
+	repo := canonDir(t, t.TempDir(), "repo")
+	const remote = "example.com/owner/repo"
+	withFakeRemote(t, map[string]string{repo: remote})
+	cfg := workspaceCfg(t)
+	cfg.SetDerived(DerivedState{
+		Bindings: map[string][]DerivedBinding{"claude": {{Path: repo, Remote: remote, KBs: []string{"notes"}}}},
+		Lineage:  map[string]DerivedLineage{"notes": {Closure: []string{"base"}}},
+	})
+	cfg.AcceptAllPending()
+
+	cfg.Servers = []Server{{Name: "s1"}, {Name: "s2"}}
+	cfg.ServerName = "s1"
+	cfg.KnownKBs = []string{"notes", "base"}
+	cfg.caches = map[string]serverState{"s2": {Ancestors: []string{"base"}}}
+	cfg.MergeServers(nil, []string{"notes", "s1/base"}, nil)
+
+	got := cfg.WorkspaceBindings("claude")
+	if len(got) != 1 || !slices.Equal(got[0].KBs, []string{"notes", "s1/base"}) {
+		t.Fatalf("bindings = %+v, want notes and s1/base", got)
+	}
+	if p := cfg.PendingDerived(); len(p) != 0 {
+		t.Fatalf("pending = %+v, want none: base was accepted", p)
+	}
+}
+
+// A server that hands down an ancestor named like another server's declaring KB
+// qualifies it: the consent, recorded under the bare name, still covers it.
+func TestWorkspaceBindings_ConsentFollowsQualifiedDeclaringKB(t *testing.T) {
+	repo := canonDir(t, t.TempDir(), "repo")
+	const remote = "example.com/owner/repo"
+	withFakeRemote(t, map[string]string{repo: remote})
+	cfg := workspaceCfg(t)
+	bind := func(kb string) {
+		cfg.SetDerived(DerivedState{
+			Bindings: map[string][]DerivedBinding{"claude": {{Path: repo, Remote: remote, KBs: []string{kb}}}},
+		})
+	}
+	bind("notes")
+	cfg.AcceptAllPending()
+
+	cfg.Servers = []Server{{Name: "s1"}, {Name: "s2"}}
+	cfg.ServerName = "s1"
+	cfg.KnownKBs = []string{"notes"}
+	cfg.caches = map[string]serverState{"s2": {Ancestors: []string{"notes"}}}
+	cfg.MergeServers(nil, []string{"s1/notes"}, nil)
+	bind("s1/notes")
+
+	got := cfg.WorkspaceBindings("claude")
+	if len(got) != 1 || !slices.Equal(got[0].KBs, []string{"s1/notes"}) {
+		t.Fatalf("bindings = %+v, want s1/notes", got)
+	}
+	if p := cfg.PendingDerived(); len(p) != 0 {
+		t.Fatalf("pending = %+v, want none: notes was accepted", p)
+	}
+	cfg.record(PendingDerived{Path: repo, Remote: remote}, "s1/notes", nil)
+	if c := cfg.Consent(); len(c) != 1 {
+		t.Fatalf("consent = %+v, want the old spelling replaced", c)
 	}
 }

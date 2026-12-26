@@ -3,8 +3,10 @@ package clientconfig
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -461,6 +463,33 @@ func (c *Config) RenameDerivedKB(old, newName string) bool {
 	return changed
 }
 
+// renameSeedsToRun spells the stored lineage and subtrees with the names of
+// this run (RunName): an ancestor another server hands down can qualify a KB,
+// and what was stored under its old name has to be found while it is down.
+// The maps are replaced, never written: a withMergedKnown copy shares them.
+// An entry already under the run's name wins over another spelling of it.
+func (c *Config) renameSeedsToRun() {
+	c.derived.Lineage = rekeySeeds(c, c.derived.Lineage, func(l DerivedLineage) DerivedLineage {
+		l.Closure = c.RunNames(l.Closure)
+		return l
+	})
+	c.derived.Subtree = rekeySeeds(c, c.derived.Subtree, c.RunNames)
+}
+
+func rekeySeeds[V any](c *Config, in map[string]V, rename func(V) V) map[string]V {
+	if len(in) == 0 {
+		return in
+	}
+	out := make(map[string]V, len(in))
+	for _, seed := range slices.Sorted(maps.Keys(in)) {
+		name := c.RunName(seed)
+		if _, taken := out[name]; !taken || name == seed {
+			out[name] = rename(in[seed])
+		}
+	}
+	return out
+}
+
 // Lineage returns what the server last reported for the seed KB kb (the zero
 // value when nothing is stored). It reads stored state and never pulls: the
 // bridge and approve read it too, and a relation change reaches them with the
@@ -497,6 +526,21 @@ func (c *Config) DerivedUnresolved(provider string) []DerivedUnresolved {
 // never pull, so a relation change reaches them with the next sync.
 func (c *Config) effectiveWorkspaces(provider string) []WorkspaceBinding {
 	out := append([]WorkspaceBinding(nil), c.Workspaces[provider]...)
+	// With several servers the folder's lock is keyed by the clean path: an
+	// unclean key is dropped on read, and pending would wait again. Cleaned
+	// before withDerived, which matches an explicit binding by path.
+	if len(c.Servers) > 1 {
+		for i := range out {
+			out[i].Path = filepath.Clean(out[i].Path)
+		}
+		// Two explicit bindings can clean to one path (/x/ typed by hand, then
+		// `workspace bind` on /x): the later one wins.
+		for i := len(out) - 2; i >= 0; i-- {
+			if slices.ContainsFunc(out[i+1:], func(w WorkspaceBinding) bool { return w.Path == out[i].Path }) {
+				out = slices.Delete(out, i, i+1)
+			}
+		}
+	}
 	if c.DerivesBindings(provider) {
 		out = c.withDerived(provider, out)
 	}
@@ -588,7 +632,7 @@ func (c *Config) withDerived(provider string, out []WorkspaceBinding) []Workspac
 		}
 		w := WorkspaceBinding{Path: d.Path, Remote: d.Remote, KBs: kbs, Derived: true}
 		for _, kb := range kbs {
-			w.LineageAllow = append(w.LineageAllow, c.consentFor(kb, d.Path, d.Remote).lineage()...)
+			w.LineageAllow = append(w.LineageAllow, c.consentLineage(kb, d.Path, d.Remote)...)
 		}
 		for _, s := range d.Sources {
 			if containsString(kbs, s.KB) {

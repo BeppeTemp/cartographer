@@ -136,11 +136,11 @@ func (c *Config) KnownOf(server string) []string {
 	return c.serverCaches()[server].KnownKBs
 }
 
-// serversOf are the servers known to serve the bare name kb.
+// serversOf are the servers known to serve the bare name kb, or to hand it down.
 func (c *Config) serversOf(kb string) []string {
 	var out []string
 	for _, s := range c.ServerNames() {
-		if containsString(c.KnownOf(s), kb) {
+		if containsString(c.KnownOf(s), kb) || containsString(c.AncestorsOf(s), kb) {
 			out = append(out, s)
 		}
 	}
