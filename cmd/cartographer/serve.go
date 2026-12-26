@@ -48,6 +48,7 @@ const shutdownPushFlushTimeout = 10 * time.Second
 
 // pushFlusher is what the shutdown needs of a KB; *kb.KB satisfies it.
 type pushFlusher interface {
+	StopMaintenance()
 	FlushPush(timeout time.Duration) error
 }
 
@@ -62,7 +63,8 @@ type namedFlusher struct {
 // remote cost one budget, not N (a sequential loop could outlast the k8s grace
 // period or the service stop timeout and lose the very pushes D76/WP4 meant to
 // save). The timeout is computed once, before any goroutine starts, so a late
-// scheduled one never gets zero. It returns when every flusher has.
+// scheduled one never gets zero. Each KB's maintenance is stopped before its
+// flush. It returns when every flusher has.
 func flushPushes(flushers []namedFlusher, budget time.Duration) {
 	remaining := budget
 	var wg sync.WaitGroup
@@ -70,6 +72,7 @@ func flushPushes(flushers []namedFlusher, budget time.Duration) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			nf.f.StopMaintenance()
 			if err := nf.f.FlushPush(remaining); err != nil {
 				log.Printf("flush pending push for KB %s: %v", nf.name, err)
 			}
@@ -824,6 +827,7 @@ func serveStdio(k *kb.KB, artifactSigner ed25519.PrivateKey, sqlIdxs map[string]
 	runErr := s.Run(os.Stdin, os.Stdout)
 	stopPushRetry()
 	s.FlushReadAccess() // a session shorter than the log's flush interval would otherwise record nothing (D1529)
+	k.StopMaintenance()
 	if fErr := k.FlushPush(shutdownPushFlushTimeout); fErr != nil {
 		log.Printf("flush pending push at shutdown: %v", fErr)
 	}

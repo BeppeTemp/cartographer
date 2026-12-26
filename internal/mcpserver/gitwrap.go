@@ -425,6 +425,9 @@ func pushAfterCommit(ctx context.Context, k *kb.KB, tool string, res *ToolResult
 			fmt.Fprintf(os.Stderr, "cartographer: git push failed (%s): %v\n", tool, syncErr)
 		}
 	}
+	// The caller holds the git lock; without a worker this is where the
+	// clone's maintenance runs.
+	k.Maintain()
 	appendSyncWarning(ctx, res, k, false)
 	return dur, false
 }

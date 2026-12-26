@@ -56,7 +56,11 @@ func (e *GitlinkError) Unwrap() error { return ErrGitlink }
 //     do not depend on the user's commit-time configuration. A background
 //     service has no terminal for a pinentry prompt and must not fail every
 //     write on a hook written for the user's own commits. Signing is not
-//     supported.
+//     supported;
+//   - maintenance.auto=false: no git command of the server starts the detached
+//     maintenance that outlives it, outside the KB's git lock. Removing it
+//     brings back overlapping repacks, which break a rebase and can lose
+//     committed objects. The server runs it itself (Maintain).
 var serverConfig = []string{
 	"diff.ignoreSubmodules=all",
 	"submodule.recurse=false",
@@ -65,6 +69,7 @@ var serverConfig = []string{
 	"commit.gpgsign=false",
 	"push.gpgSign=false",
 	"core.hooksPath=",
+	"maintenance.auto=false",
 }
 
 // withServerConfig appends serverConfig to the GIT_CONFIG_PARAMETERS of env
