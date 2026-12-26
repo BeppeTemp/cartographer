@@ -468,8 +468,8 @@ func cmdConnect(args []string) int {
 
 	// Before the plugins step, which writes.
 	early, _ := clientconfig.TargetDir()
-	if cfg, err := clientconfig.Load(early); err == nil && len(cfg.ServerNames()) > 1 {
-		fmt.Fprintln(os.Stderr, "Error:", refuseSeveralServers(cfg, "connect", early))
+	if clientconfig.ListsSeveralServers(early) {
+		fmt.Fprintln(os.Stderr, "Error:", severalServersError("connect", early))
 		return 2
 	}
 

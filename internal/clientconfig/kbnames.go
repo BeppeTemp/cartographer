@@ -86,6 +86,33 @@ func (c *Config) Resolve(name string, perServer map[string][]string) (server, kb
 	return "", "", fmt.Errorf("KB %q is served by %s: use %s", name, joinLast(servers, "and"), joinLast(spellings, "or"))
 }
 
+// RunName is the name a bound KB has in this run, the file keeping it as typed:
+// with the servers merged, <server>/<kb> is <kb> when no other server serves it.
+func (c *Config) RunName(name string) string {
+	if c != nil && c.merged {
+		if s, kb, ok := SplitQualified(name); ok {
+			if at := c.serversOf(kb); len(at) == 1 && at[0] == s {
+				return kb
+			}
+		}
+	}
+	return name
+}
+
+// RunNames is RunName over a list, without repeats. nil stays nil.
+func (c *Config) RunNames(names []string) []string {
+	if c == nil || !c.merged {
+		return names
+	}
+	out := names[:0:0]
+	for _, n := range names {
+		if n = c.RunName(n); !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // joinLast is "a, b <conj> c"; items holds at least two.
 func joinLast(items []string, conj string) string {
 	n := len(items) - 1

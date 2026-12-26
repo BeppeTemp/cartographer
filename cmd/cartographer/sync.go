@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -512,7 +513,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		}
 	}
 	if fleet != nil {
-		skippedKBNames = heldNames(held)
+		skippedKBNames = fleet.spellings(heldNames(held))
 	}
 	pre, widened, commitDerived, err := deriveWorkspaceBindings(cfg, targets, dir, opts.DryRun, skippedKBNames, errw)
 	if err != nil {
@@ -780,7 +781,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	port := portabilityFor(cfg, opts.Streams, lockHeld, followers, heldTransversal).collecting(&pruneDenied, &writeDenied)
 	port.RemovalChanged = removalChanged
 	if fleet != nil {
-		port.MCPReservedNames = cfg.ServerNames()
+		port.MCPReservedNames, port.Fleet = cfg.ServerNames(), fleet
 	}
 	results, err := materializeForProviders(manifests, projections, dir, facts.Version, opts.DryRun, opts.NoHeal, port, kbOrderForProviders(cfg, targets), approvals)
 	if err != nil {
@@ -810,8 +811,9 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		results[p] = r
 	}
 	var unreachable []string
+	var why map[string]string
 	if fleet != nil {
-		unreachable = fleet.unreachable()
+		unreachable, why = fleet.unreachable(), fleet.whys()
 	}
 	if opts.OnApplied != nil && !opts.DryRun && len(unreachable) == 0 && len(pullFailures) == 0 && len(providerFailures) == 0 &&
 		len(unreadable) == 0 && len(pruneDenied) == 0 && len(writeDenied) == 0 && len(syncSkippedParts(refusedMCP, results)) == 0 {
@@ -866,7 +868,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		}
 	}
 	if len(pullFailures) > 0 || len(providerFailures) > 0 || len(unreachable) > 0 {
-		return syncResult{Revision: commonRevision(results, targets), Applied: results, Refused: refused, CorruptMCP: corruptMCP, UnusableConfig: unusableMCP, Unreadable: unreadable, PruneDenied: slices.Sorted(slices.Values(pruneDenied)), WriteDenied: denialLines(writeDenied)}, partialSyncError{Failures: pullFailures, Skipped: skipped, Providers: providerFailures, Unreachable: unreachable}
+		return syncResult{Revision: commonRevision(results, targets), Applied: results, Refused: refused, CorruptMCP: corruptMCP, UnusableConfig: unusableMCP, Unreadable: unreadable, PruneDenied: slices.Sorted(slices.Values(pruneDenied)), WriteDenied: denialLines(writeDenied)}, partialSyncError{Failures: pullFailures, Skipped: skipped, Providers: providerFailures, Unreachable: unreachable, Why: why}
 	}
 	return syncResult{Revision: commonRevision(results, targets), Applied: results, Refused: refused, CorruptMCP: corruptMCP, UnusableConfig: unusableMCP, Unreadable: unreadable, PruneDenied: slices.Sorted(slices.Values(pruneDenied)), WriteDenied: denialLines(writeDenied)}, nil
 }
@@ -881,8 +883,9 @@ type partialSyncError struct {
 	// Providers are the providers left untouched because their projections
 	// could not be resolved (#1502).
 	Providers []providerFailure
-	// Unreachable are the servers, of several, that did not answer.
+	// Unreachable are the held servers, of several; Why says why each is.
 	Unreachable []string
+	Why         map[string]string
 }
 
 func (e partialSyncError) Error() string {
@@ -912,7 +915,7 @@ func (e partialSyncError) Error() string {
 		if b.Len() > 0 {
 			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "[%s] unreachable: its KBs are held as they were", escapeControl(s))
+		fmt.Fprintf(&b, "[%s] %s: its KBs are held as they were", escapeControl(s), cmp.Or(e.Why[s], "unreachable"))
 	}
 	return b.String()
 }

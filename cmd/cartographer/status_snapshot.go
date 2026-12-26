@@ -721,6 +721,10 @@ func outputFlag(args []string) (string, []string, error) {
 }
 
 func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool) statusSnapshot {
+	// Only the first of several servers is asked here: the KBs, and the names
+	// bindings have, are the last sync's.
+	several := len(cfg.ServerNames()) > 1
+	cfg = withMergedKnown(cfg)
 	s := statusSnapshot{Schema: statusSchema, Client: version, State: "in_sync", Providers: providerStatuses(cfg), ServerURL: cfg.ServerURL, Update: snapshotUpdate(), Plugins: snapshotPlugins(cfg), LastChange: lastChangeStillBound(cfg, cfg.Derived().LastChange), KBChange: cfg.KBChange, PendingDerived: snapshotPendingDerived(cfg)}
 	if includeService && isLoopbackURL(cfg.ServerURL) {
 		if st, err := statusServiceFn(); err == nil {
@@ -788,10 +792,7 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 	// projections are judged as sync applied them, or it would read as drift for as
 	// long as it is down. knownBefore keeps the last sync's list for the pending
 	// report.
-	// Only the first of several servers was asked: take the last sync's KBs.
-	several := len(cfg.ServerNames()) > 1
 	if several {
-		cfg = withMergedKnown(cfg)
 		s.KBs = cfg.KnownKBs
 	}
 	knownBefore := cfg.KnownKBs

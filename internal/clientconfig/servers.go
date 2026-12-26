@@ -3,6 +3,7 @@ package clientconfig
 import (
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 
@@ -64,6 +65,16 @@ func (c *Config) ForServer(name string) (*Config, error) {
 	v.caches, v.merged = c.serverCaches(), false
 	v.setCache(v.caches[s.Name])
 	return &v, nil
+}
+
+// ListsSeveralServers reports a client file in dir with two servers or more,
+// without loading it: a Load says what is wrong with the state, once is enough.
+func ListsSeveralServers(dir string) bool {
+	var f struct {
+		Servers []any `yaml:"servers"`
+	}
+	data, err := os.ReadFile(Path(dir))
+	return err == nil && yaml.Unmarshal(data, &f) == nil && len(f.Servers) > 1
 }
 
 // TokenServer is the server argument of the token file functions for the server

@@ -126,6 +126,7 @@ func cmdApprove(args []string) int {
 		}
 		return then(0)
 	}
+	kbName = withMergedKnown(cfg).RunName(kbName)
 	m, err := approveManifest(cfg, kbName)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
@@ -542,6 +543,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 		fmt.Fprintln(os.Stderr, "Error:", describeClientConfigError(dir, err))
 		return 2, false
 	}
+	kbName = withMergedKnown(cfg).RunName(kbName)
 	m, err := approveManifest(cfg, kbName)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)

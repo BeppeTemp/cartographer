@@ -197,7 +197,7 @@ func derivationScope(cfg *clientconfig.Config, targets []string) (providers, can
 		}
 		for _, w := range cfg.Workspaces[p] {
 			if cfg.DerivesBindings(p) {
-				add(w.KBs)
+				add(cfg.RunNames(w.KBs))
 			}
 		}
 		// A cli provider derives whatever its scope: its bindings narrow the
@@ -238,14 +238,14 @@ func lineageSeedsOf(cfg *clientconfig.Config, derived map[string][]clientconfig.
 			continue
 		}
 		for _, w := range list {
-			for _, kb := range w.KBs {
+			for _, kb := range cfg.RunNames(w.KBs) {
 				seeds[kb] = true
 			}
 		}
 	}
 	for _, list := range derived {
 		for _, b := range list {
-			for _, kb := range b.KBs {
+			for _, kb := range cfg.RunNames(b.KBs) {
 				seeds[kb] = true
 			}
 		}
@@ -367,7 +367,7 @@ func subtreeSeedsOf(cfg *clientconfig.Config) map[string]bool {
 		}
 		for _, w := range list {
 			if w.Subtree && !w.Isolated && !w.Derived {
-				for _, kb := range w.KBs {
+				for _, kb := range cfg.RunNames(w.KBs) {
 					seeds[kb] = true
 				}
 			}
