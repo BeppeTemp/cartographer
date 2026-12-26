@@ -237,7 +237,10 @@ func (k *KB) pullRebase(remote, branch string) error {
 		k.setGitStatus("degraded", err, 0)
 		return err
 	}
+	// GitStatusSnapshot takes no git lock: the flag tells it this rebase is ours.
+	k.ownRebase.Store(true)
 	err := gitx.RebaseOntoAutostash(k.Root, remote, branch, k.GitCommandEnv()...)
+	k.ownRebase.Store(false)
 	var rce *gitx.RebaseConflictError
 	if err == nil {
 		k.realignCommitters(remote, branch)
