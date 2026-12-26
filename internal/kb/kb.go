@@ -205,8 +205,10 @@ type KB struct {
 	// relSnap is the last answer of git, readable without waiting (PeekRelations).
 	relSnap relationsSnap
 
-	// OnSyncIn, if set, runs after a successful SyncIn that changed HEAD.
-	// mcpserver uses it to reconcile derived indexes with pulled KB files.
+	// OnSyncIn, if set, runs under the git lock after a sync, a push retry or
+	// a conflict merge that brought commits (afterPull). One conflict
+	// resolution may run it twice. mcpserver uses it to reconcile derived
+	// indexes with pulled KB files.
 	OnSyncIn func()
 
 	mu sync.Mutex // serialises git operations (see gitsync.go)

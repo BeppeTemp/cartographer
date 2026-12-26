@@ -288,7 +288,8 @@ below are constants, not settings: a 30s freshness window and a 3s push debounce
    progress, unmerged paths or a failed commit as the last failure, which the next write settles
    (D100025).
 4. A rejected push retries through fetch + pull/rebase + push, with bounded
-   backoff; automatic force is never used. A push the remote refuses because the
+   backoff; automatic force is never used. What the retry pulls takes effect as
+   after a sync: a changed `settings.yaml` is re-read and `OnSyncIn` runs. A push the remote refuses because the
    branch is protected (GitHub `GH006`, GitLab "protected branches", or a
    `pre-receive hook declined`, matched on the wording, not tied to a provider) is
    not retried: `sync_status` is `failed`. It is reported as a protected branch

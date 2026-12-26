@@ -473,6 +473,15 @@ func (k *KB) WithGitLock(fn func() error) error {
 	return k.runLocked(fn)
 }
 
+// SetHooks runs set, which assigns the hooks afterPull reads (SettingsReload,
+// OnSyncIn), under the git mutex: at mount the push worker may already be
+// running. It must not be called with the git lock held.
+func (k *KB) SetHooks(set func()) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	set()
+}
+
 // WithGitLockContext is WithGitLock, except that the wait for the mutex ends
 // with ctx: it then returns ctx's error and fn does not run.
 func (k *KB) WithGitLockContext(ctx context.Context, fn func() error) error {
@@ -698,13 +707,21 @@ func (k *KB) SyncIn() (bool, error) {
 		fmt.Fprintf(os.Stderr, "cartographer: SyncIn: %v\n", err)
 	}
 	k.ensureGitAttributes()
+	k.afterPull(headBefore)
+	return true, nil
+}
+
+// afterPull is what every path that brings remote commits into the clone runs
+// once it has: when HEAD differs from headBefore it re-reads settings.yaml and
+// calls OnSyncIn. A path that skips it leaves the old settings in place, since
+// the next SyncIn finds HEAD already moved. Callers must hold the git lock.
+func (k *KB) afterPull(headBefore string) {
 	if headAfter, err := gitx.HeadSHA(k.Root); err == nil && headAfter != headBefore {
 		k.RefreshSettings() // D746: a pull may have changed settings.yaml
 		if k.OnSyncIn != nil {
 			k.OnSyncIn()
 		}
 	}
-	return true, nil
 }
 
 // SyncInNow is SyncIn whatever the freshness window says. A sync that did not
@@ -878,7 +895,9 @@ func (k *KB) SyncOut() error {
 			continue
 		}
 
-		if rebaseErr := k.pullRebase(remote, branch); rebaseErr != nil {
+		headBefore, _ := gitx.HeadSHA(k.Root)
+		rebaseErr := k.pullRebase(remote, branch)
+		if rebaseErr != nil {
 			if syncOutRebaseFatal(rebaseErr) {
 				k.setGitStatus("failed", rebaseErr, attempt)
 				return rebaseErr
@@ -892,6 +911,8 @@ func (k *KB) SyncOut() error {
 			backoff *= 2
 			continue
 		}
+		// The pulled commits are in the clone whether or not the next push works.
+		k.afterPull(headBefore)
 
 		syncOutSleep(backoff)
 		backoff *= 2

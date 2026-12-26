@@ -1225,6 +1225,7 @@ func (k *KB) FinalizeConflictsKeeping(before ...BeforeMergeCommit) (ids, kept []
 		return nil, nil, fmt.Errorf("FinalizeConflicts: uncommitted edit(s) on conflicted file(s) would be lost: %s; "+
 			"nothing was resolved, the operator commits or discards them in the clone, then call git_conflict_resolve again", strings.Join(edited, ", "))
 	}
+	headBefore, _ := gitx.HeadSHA(k.Root)
 	remoteSHA, err := k.dropStaleResolutions(conflicts)
 	if err != nil {
 		return nil, nil, fmt.Errorf("FinalizeConflicts: %w", err)
@@ -1435,6 +1436,8 @@ func (k *KB) FinalizeConflictsKeeping(before ...BeforeMergeCommit) (ids, kept []
 	for _, c := range conflicts {
 		_ = k.ClearConflict(c.ConceptID)
 	}
+	// Last, so that what OnSyncIn wakes finds no open conflict.
+	k.afterPull(headBefore)
 	return ids, kept, nil
 }
 
