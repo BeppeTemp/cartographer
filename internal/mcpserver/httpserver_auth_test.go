@@ -269,7 +269,8 @@ func TestHTTPGuard_ServiceGet_ResolveSecrets_RequiresRW(t *testing.T) {
 // TestHTTPGuard_GovernanceTools_WholeKBAuthorization exercises the resource
 // class shared by the four D123 descriptor-bound governance tools
 // (validate, lint, gate_check, kb_status): all four are resourceWhole, so a
-// whole-KB read grant (a legacy KBScope, Write:false) must allow them, and a
+// whole-KB read grant (a legacy KBScope, Write:false) must allow them, and,
+// kb_status apart (it answers with `access` only), a
 // fine-grained selector-scoped permission — even one that grants read on the
 // exact map these tools would inspect — must not, since resourceWhole has no
 // safe partial semantics (policy.go). D123 WP1 only changes tools/list
@@ -301,6 +302,13 @@ func TestHTTPGuard_GovernanceTools_WholeKBAuthorization(t *testing.T) {
 		// Map-scoped (not whole-KB) permission: forbidden, even though it
 		// grants read access to a real map in the KB.
 		rr = doMCP(handler, "kbx", "scoped-tok", writeToolCallBody(name))
+		if name == "kb_status" {
+			// Answered with the caller's own access only (D-new-kb-status-access).
+			if tr := decodeToolResult(t, unmarshalMCPResponse(t, rr)); tr.IsError || strings.Contains(tr.Content[0].Text, `"total"`) {
+				t.Fatalf("kb_status with a scoped token: %v", tr.Content)
+			}
+			continue
+		}
 		assertMCPForbidden(t, rr)
 	}
 }

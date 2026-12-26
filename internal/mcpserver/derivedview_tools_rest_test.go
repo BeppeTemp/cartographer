@@ -20,7 +20,7 @@ var derivedToolRestRows = []derivedViewRow{
 	{name: "validate", request: `{}`, refused: true},
 	{name: "gate_check", request: `{"changed_ids":["visible/alpha"]}`, refused: true},
 	{name: "gate_check", request: `{"changed_ids":["{hidden}"]}`, refused: true},
-	{name: "kb_status", request: `{}`, refused: true},
+	{name: "kb_status", request: `{}`, reads: `"access"`},
 	{name: "secret_list", request: `{}`, refused: true},
 	{name: "kb_review", request: `{}`, refused: true},
 	{name: "kb_review", request: `{"limit":1}`, refused: true},
@@ -46,6 +46,9 @@ var derivedToolRestRows = []derivedViewRow{
 	{name: "kb_guide", request: `{}`},
 }
 
+// AC-caller-access-6: the kb_status row, a scoped caller's answer is the same
+// with and without the pages it cannot read.
+//
 // AC-derived-view-confidentiality-9: each row answers the two callers with
 // bytes identical to the world without the hidden pages.
 func TestDerivedViews_RestToolsLeaveNoTrace(t *testing.T) {

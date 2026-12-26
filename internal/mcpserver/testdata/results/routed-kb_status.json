@@ -1,4 +1,10 @@
 {
+  "access": {
+    "read": true,
+    "write": true,
+    "secrets": true,
+    "artifacts": true
+  },
   "behind_commits": null,
   "branch": "main",
   "branch_source": "remote",

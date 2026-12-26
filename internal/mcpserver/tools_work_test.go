@@ -97,7 +97,7 @@ func TestWorkList(t *testing.T) {
 }
 
 // TestWorkListRestrictedCaller is the D302 trap: a hidden concept never
-// contributes to work_list's entries or counts, nor to kb_status.work.
+// contributes to work_list's entries or counts, and kb_status gives no work count.
 func TestWorkListRestrictedCaller(t *testing.T) {
 	t.Parallel()
 	s, _ := workServer(t)
@@ -116,12 +116,9 @@ func TestWorkListRestrictedCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var status struct {
-		Work map[string]int `json:"work"`
-	}
-	_ = json.Unmarshal([]byte(st.Content[0].Text), &status)
-	if status.Work["open_concepts"] != 2 || status.Work["open_items"] != 2 {
-		t.Fatalf("kb_status.work counts a hidden concept: %+v", status.Work)
+	// kb_status answers a scoped caller with its access only, no work count.
+	if strings.Contains(st.Content[0].Text, `"work"`) {
+		t.Fatalf("kb_status gives a scoped caller work counts: %s", st.Content[0].Text)
 	}
 }
 
