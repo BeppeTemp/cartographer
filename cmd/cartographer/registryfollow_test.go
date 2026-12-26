@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -244,6 +245,42 @@ func TestReconcileMountsActiveEntry(t *testing.T) {
 	}
 	if got := registryGit(t, "-C", remote, "rev-parse", "main"); got != head {
 		t.Errorf("a second scaffold was pushed")
+	}
+}
+
+// Entries on empty remotes are scaffolded side by side: each first commit has
+// the configured identity and the settings of its own entry.
+func TestReconcileScaffoldsManyEntriesInOnePass(t *testing.T) {
+	f := newFollowFixture(t)
+	f.cfg.GitIdentities = map[string]string{config.IdentityDefault: "Author Person <author@example.com>"}
+	f.start(t)
+	remotes, branches := map[string]string{}, map[string]string{}
+	for i := range 8 {
+		name := "kb-p" + strconv.Itoa(i)
+		remotes[name] = f.remote(t, name)
+		lines := []string{remoteLine(remotes[name])}
+		if i%2 == 0 {
+			branches[name] = "team-" + strconv.Itoa(i)
+			lines = append(lines, "branch: "+branches[name])
+		}
+		pushEntry(t, f.work, name, lines...)
+	}
+	f.follower.pass()
+	f.follower.wait()
+	want := "Author Person <author@example.com> Author Person <author@example.com>"
+	for name, remote := range remotes {
+		if !f.mounted(name) {
+			t.Errorf("%s: not mounted: %q", name, f.reason(name))
+			continue
+		}
+		first := registryGit(t, "-C", remote, "rev-list", "--max-parents=0", "main")
+		if got := registryGit(t, "-C", remote, "log", "-1", "--format=%an <%ae> %cn <%ce>", first); got != want {
+			t.Errorf("%s: identity = %q, want %q", name, got, want)
+		}
+		settings := registryGit(t, "-C", remote, "show", first+":"+kb.SettingsFile)
+		if got := strings.TrimSpace(string(newKBSettingsFile(branches[name]))); settings != got {
+			t.Errorf("%s: settings.yaml = %q, want %q", name, settings, got)
+		}
 	}
 }
 

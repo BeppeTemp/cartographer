@@ -158,6 +158,7 @@ func TestRefreshSettingsReloadsOnlyOnChange(t *testing.T) {
 }
 
 func TestInitWithSettingsWritesTheFileOnlyForANewKB(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "kb-a")
 	if _, err := InitWithSettings(root, "user", "user@example.com", []byte("# commented\n")); err != nil {
 		t.Fatal(err)
