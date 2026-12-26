@@ -62,6 +62,8 @@ type liveMounter struct {
 	leavingSigner ed25519.PrivateKey
 	// retired are the KBs unmounted and not mounted again; guarded by op.
 	retired map[string]*kb.KB
+	// registry is set once a registry follower exists (registryview.go).
+	registry atomic.Pointer[registryFollower]
 }
 
 func newLiveMounter(repairCtx context.Context, published *atomic.Pointer[[]*kb.KB], deps liveDeps) *liveMounter {
@@ -219,6 +221,9 @@ func (lm *liveMounter) setup(name string, e *liveKB, named bool, ready func()) f
 		s.SetHooks(serverHooks)
 		s.SetBlockingAuditSinks(serverBlockingSinks)
 		s.SetKBName(name)
+		if lm.cfg != nil && lm.cfg.Registry.KB != "" {
+			s.SetRegistryInfo(lm.registryInfo)
+		}
 		s.SetTransport("http")
 		s.SetLatestVersionSource(lm.latestVersion)
 		s.SetAutoRepairEnabled(lm.autoRepair)

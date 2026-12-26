@@ -217,6 +217,9 @@ type Server struct {
 	// kbName identifies the KB this server serves, recorded on every audit
 	// event. Set via SetKBName at mount time.
 	kbName string
+	// registryInfo is the source of kb_status' `registry` block
+	// (SetRegistryInfo); nil when no registry can speak of this KB.
+	registryInfo func(name string) (RegistryInfo, bool)
 	// transport is the fixed transport ("stdio" or "http") this Server
 	// instance dispatches over, recorded on every audit event. Set via
 	// SetTransport at mount time.

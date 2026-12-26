@@ -25,6 +25,9 @@ type Entry struct {
 	Parent, Visibility, Project string
 	Lifecycle                   string
 	Grants                      []Grant
+	// DeclaredGrants are the "<role>:<access>" strings as written, those of
+	// an unknown role included.
+	DeclaredGrants []string
 }
 
 type Severity string
@@ -38,6 +41,7 @@ const (
 type Finding struct {
 	Code, Entry, Detail string
 	Severity            Severity
+	Other               string // another entry Detail names, "" for none
 }
 
 func (f Finding) String() string {
@@ -192,6 +196,7 @@ func Read(k *kb.KB, registryName string, remotes Remotes, existing func(role str
 				key, _ = RemoteKey(e.Remote)
 				if first, dup := served[key]; dup {
 					fail("duplicate_remote", "%q already serves that remote", first)
+					findings[len(findings)-1].Other = first
 				}
 			}
 		}
@@ -199,6 +204,9 @@ func Read(k *kb.KB, registryName string, remotes Remotes, existing func(role str
 		grants, isList := declared.([]string)
 		if declared != nil && !isList {
 			fail("bad_grant", "%q is not <role>:<r|rw>", fmt.Sprint(declared))
+		}
+		if len(grants) > 0 {
+			e.DeclaredGrants = grants
 		}
 		var unknown []string
 		for _, g := range grants {
@@ -220,6 +228,7 @@ func Read(k *kb.KB, registryName string, remotes Remotes, existing func(role str
 		}
 		if e.Parent != "" && (!ok || e.Parent == p.name || !names[e.Parent]) {
 			report(SeverityWarning, "unknown_parent", "no entry %q", e.Parent)
+			findings[len(findings)-1].Other = e.Parent
 		}
 		for _, role := range unknown {
 			report(SeverityWarning, "unknown_role", "no role %q in auth.roles; the grant is not applied", role)

@@ -125,6 +125,7 @@ func planRegistry(in registryState) registryPlan {
 		lower := strings.ToLower(e.Name)
 		if other, ok := spelled[lower]; ok && other != e.Name && !slices.Contains(in.Existing, e.Name) {
 			report(e.Name, "not_registry_kb", fmt.Sprintf("the name %q differs only by case from %q; the entry is ignored", e.Name, other))
+			plan.Findings[len(plan.Findings)-1].Other = other
 			continue
 		}
 		spelled[lower] = e.Name

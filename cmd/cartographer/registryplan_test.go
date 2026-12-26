@@ -164,6 +164,10 @@ func TestPlanRegistry(t *testing.T) {
 		row{name: "in the order of the entries", in: two, actions: []string{"mount", "mount"}},
 	)
 
+	if got := planRegistry(variant("KB-P1", "kb-p1")).Findings; len(got) != 1 || got[0].Other != "kb-p1" {
+		t.Errorf("the case variant does not name the other spelling: %+v", got)
+	}
+
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
 			plan := planRegistry(r.in)
