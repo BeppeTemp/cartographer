@@ -399,10 +399,7 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 		// it disconnects every provider and connects them again, possibly from
 		// a shell without the variable.
 		if !opts.KeepToken {
-			for i, name := range cfg.ServerNames() {
-				if i == 0 {
-					name = ""
-				}
+			for _, name := range append([]string{""}, cfg.ServerNames()...) {
 				if err := clientconfig.RemoveServerToken(opts.Dir, name); err != nil {
 					return disconnectResult{}, err
 				}

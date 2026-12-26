@@ -1014,8 +1014,14 @@ func (f *serverFleet) holdAmbiguous(targets []string, projections []syncProjecti
 			continue
 		}
 		for _, kb := range names {
-			if _, _, err := f.cfg.Resolve(kb, f.perServer); err == nil {
+			_, _, err := f.cfg.Resolve(kb, f.perServer)
+			if err == nil {
 				continue
+			}
+			if moved := new(clientconfig.MovedError); errors.As(err, &moved) {
+				failed = append(failed, providerFailure{Provider: p, Err: moved})
+				projections = slices.DeleteFunc(slices.Clone(projections), func(pr syncProjection) bool { return pr.Provider == p })
+				break
 			}
 			var servers, spellings []string
 			for _, s := range f.servers {

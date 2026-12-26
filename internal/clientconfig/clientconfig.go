@@ -133,6 +133,8 @@ type Config struct {
 	// Departed are the servers that left the list and still have entries to
 	// remove (the state file keeps them).
 	Departed []DepartedServer `yaml:"-"`
+	// BoundAt is the server each bare bound name last resolved to (NoteBound).
+	BoundAt map[string]string `yaml:"-"`
 	// HeldServers are servers a sync holds though they answer: its pull skips them.
 	HeldServers map[string]error `yaml:"-"`
 
@@ -837,11 +839,20 @@ func Load(dir string) (*Config, error) {
 	}
 	state, ok := loadState(dir)
 	if ok {
-		if err := cfg.checkFirstServer(dir, state.ServerNames); err != nil {
+		if err := cfg.checkFirstServer(dir, state); err != nil {
 			return nil, fmt.Errorf("clientconfig: %s: %w", Path(dir), err)
 		}
+		cfg.Departed = state.departed(cfg.entries())
+		// A renamed server keeps its cache.
+		for _, d := range cfg.Departed {
+			if old, ok := state.Servers[d.Name]; ok && d.RenamedTo != "" {
+				if _, has := state.Servers[d.RenamedTo]; !has {
+					state.Servers[d.RenamedTo] = old
+				}
+			}
+		}
 		cfg.readCaches(state)
-		cfg.Departed = state.departed(cfg.ServerNames())
+		cfg.BoundAt = state.BoundAt
 		cfg.UnnamedKBs = state.UnnamedKBs
 		cfg.UnnamedLoggedKBs = state.UnnamedLoggedKBs
 		if state.Agents != nil {

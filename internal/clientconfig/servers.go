@@ -3,6 +3,7 @@ package clientconfig
 import (
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -24,6 +25,22 @@ type Server struct {
 }
 
 const defaultServerName = "cartographer"
+
+// PublicURL is raw without userinfo, query and fragment: what is stored beside
+// the client file and printed about a server of the list.
+func PublicURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	u.User, u.RawQuery, u.Fragment, u.ForceQuery = nil, "", "", false
+	return u.String()
+}
+
+// sameURL says whether two urls name one server.
+func sameURL(a, b string) bool {
+	return a != "" && b != "" && strings.TrimRight(PublicURL(a), "/") == strings.TrimRight(PublicURL(b), "/")
+}
 
 // entries is the servers of c, with the scalar fields, which a command may have
 // changed, written over the one c is the view of.
@@ -102,7 +119,7 @@ func (c *Config) RemoveServer(name string) error {
 		return fmt.Errorf("clientconfig: cannot remove server %q (the servers are %s)", name, strings.Join(c.ServerNames(), ", "))
 	}
 	caches := c.serverCaches()
-	gone := DepartedServer{Name: name, URL: all[i].URL, KBs: caches[name].KnownKBs}
+	gone := DepartedServer{Name: name, URL: PublicURL(all[i].URL), KBs: caches[name].KnownKBs, First: i == 0}
 	if i == 0 {
 		next, err := c.ForServer(all[1].Name)
 		if err != nil {

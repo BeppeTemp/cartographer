@@ -230,6 +230,12 @@ func doReconnect(opts reconnectOptions) (reconnectResult, error) {
 		return reconnectResult{}, nil
 	}
 
+	// The disconnect half would forget the server while bindings still name its
+	// KBs, and the connect half would then refuse: a sync settles them first.
+	if gone := boundDeparted(cfg); gone != "" {
+		return reconnectResult{}, fmt.Errorf("the rebuild cannot proceed, nothing was disconnected: the server %s is no longer in servers: and a binding still names its KBs: run `cartographer sync` first", escapeControl(gone))
+	}
+
 	res := reconnectResult{Providers: providers}
 	connected := make(map[string]bool, len(cfg.Agents))
 	for _, p := range cfg.Agents {
@@ -546,4 +552,26 @@ func redactURL(raw string) string {
 		return u.Redacted()
 	}
 	return raw
+}
+
+// boundDeparted is a server that left the list whose KBs a binding names.
+func boundDeparted(cfg *clientconfig.Config) string {
+	var names []string
+	for _, b := range cfg.Clients {
+		names = append(names, b.KBs...)
+	}
+	for _, ws := range cfg.Workspaces {
+		for _, w := range ws {
+			names = append(names, w.KBs...)
+		}
+	}
+	for _, d := range cfg.Departed {
+		if slices.ContainsFunc(names, func(n string) bool {
+			s, _, qualified := clientconfig.SplitQualified(n)
+			return qualified && s == d.Name || slices.Contains(d.KBs, n)
+		}) {
+			return d.Name
+		}
+	}
+	return ""
 }

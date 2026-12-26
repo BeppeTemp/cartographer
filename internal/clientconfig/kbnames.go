@@ -61,6 +61,14 @@ func KBNames(perServer, ancestors map[string][]string) (names []string, qualifie
 	return names, qualified
 }
 
+// MovedError refuses a bare bound name that its server no longer serves and
+// another does: it is never re-pointed on its own.
+type MovedError struct{ KB, Was, Now string }
+
+func (e *MovedError) Error() string {
+	return fmt.Sprintf("KB %q was served by %s and is now served by %s: use %s or %s", e.KB, e.Was, e.Now, QualifiedName(e.Was, e.KB), QualifiedName(e.Now, e.KB))
+}
+
 // Resolve says which server of c the KB called name belongs to, and its bare
 // name there. A qualified name belongs to the server it says, whether or not
 // that server lists the KB now. A bare name served by several servers is an
@@ -84,6 +92,9 @@ func (c *Config) Resolve(name string, perServer map[string][]string) (server, kb
 	case 0:
 		return "", name, nil
 	case 1:
+		if was := c.BoundAt[name]; was != "" && was != servers[0] && slices.Contains(c.ServerNames(), was) {
+			return "", "", &MovedError{name, was, servers[0]}
+		}
 		return servers[0], name, nil
 	}
 	return "", "", fmt.Errorf("KB %q is served by %s: use %s", name, joinLast(servers, "and"), joinLast(spellings, "or"))

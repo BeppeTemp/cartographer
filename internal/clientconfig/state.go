@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,6 +40,8 @@ type stateFile struct {
 	// Departed are the servers that left the list and whose entries are still to
 	// be removed.
 	Departed []DepartedServer `json:"departed_servers,omitempty"`
+	// BoundAt is the server each bare bound name last resolved to.
+	BoundAt map[string]string `json:"bound_at,omitempty"`
 	// KnownKBs is the KB names advertised at the last successful connect/sync.
 	KnownKBs []string `json:"known_kbs"`
 	// KBChange is the last sync that changed KnownKBs. Absent in a state file
@@ -71,32 +74,150 @@ type DepartedServer struct {
 	Name string   `json:"name"`
 	URL  string   `json:"url,omitempty"`
 	KBs  []string `json:"known_kbs,omitempty"`
+	// First says it was the first of the list: its token file has no suffix.
+	First bool `json:"first,omitempty"`
+	// RenamedTo is the newly listed name that has its url: it was renamed.
+	RenamedTo string `json:"renamed_to,omitempty"`
+	// Announced says a run has already said its entries are removed.
+	Announced bool `json:"announced,omitempty"`
 	// Pending says a bare binding of one of KBs waits for a server nothing is
 	// known of; it is set by the run that looked, never stored.
 	Pending bool `json:"-"`
 }
 
-// departed are the servers the file no longer lists, by names, of those the
-// state knows. A first server under a new name is a rename, as with one server,
-// not a departure.
-func (s stateFile) departed(names []string) []DepartedServer {
+// departed are the servers the file no longer lists, of those the state knows.
+// One whose url a newly listed name has was renamed (RenamedTo).
+func (s stateFile) departed(list []Server) []DepartedServer {
 	var out []DepartedServer
 	seen := map[string]bool{}
+	listed := func(name string) bool {
+		return slices.ContainsFunc(list, func(e Server) bool { return e.Name == name })
+	}
 	add := func(d DepartedServer) {
-		if !seen[d.Name] && !slices.Contains(names, d.Name) {
-			out, seen[d.Name] = append(out, d), true
+		if seen[d.Name] || listed(d.Name) {
+			return
 		}
+		if !listed(d.RenamedTo) {
+			d.RenamedTo = ""
+			for _, e := range list {
+				if !slices.Contains(s.ServerNames, e.Name) && sameURL(e.URL, d.URL) {
+					d.RenamedTo = e.Name
+				}
+			}
+		}
+		out, seen[d.Name] = append(out, d), true
 	}
 	for _, d := range s.Departed {
 		add(d)
 	}
 	for i, n := range s.ServerNames {
-		if i == 0 && !slices.Contains(s.ServerNames, names[0]) {
-			continue
-		}
-		add(DepartedServer{Name: n, URL: s.ServerURLs[n], KBs: s.Servers[n].KnownKBs})
+		add(DepartedServer{Name: n, URL: s.ServerURLs[n], KBs: s.Servers[n].KnownKBs, First: i == 0})
 	}
 	return out
+}
+
+// ApplyRenames spells with the new name everything the file keys by
+// <old>/<kb>, for each server that was renamed.
+func (c *Config) ApplyRenames() {
+	for _, d := range c.Departed {
+		if d.RenamedTo == "" {
+			continue
+		}
+		to := func(name string) string {
+			if s, kb, ok := SplitQualified(name); ok && s == d.Name {
+				return QualifiedName(d.RenamedTo, kb)
+			}
+			return name
+		}
+		list := func(in []string) []string {
+			out := slices.Clone(in)
+			for i, n := range out {
+				out[i] = to(n)
+			}
+			return out
+		}
+		for p, b := range c.Clients {
+			b.KBs, b.Exclude = list(b.KBs), list(b.Exclude)
+			c.Clients[p] = b
+		}
+		for _, ws := range c.Workspaces {
+			for i := range ws {
+				ws[i].KBs, ws[i].Exclude = list(ws[i].KBs), list(ws[i].Exclude)
+			}
+		}
+		rekey(c.KBOptions, to)
+		rekey(c.Identities, to)
+		rekey(c.SigningKeys, to)
+	}
+}
+
+func rekey[V any](m map[string]V, to func(string) string) {
+	for k, v := range maps.Clone(m) {
+		if n := to(k); n != k {
+			delete(m, k)
+			m[n] = v
+		}
+	}
+}
+
+// NoteBound remembers, with two servers or more, which one each bare bound name
+// resolves to (perServer, what each serves): Resolve refuses it on another
+// while that one is listed. A name no longer bound is forgotten.
+func (c *Config) NoteBound(perServer map[string][]string) {
+	var names []string
+	for _, b := range c.Clients {
+		names = append(names, b.KBs...)
+	}
+	for _, ws := range c.Workspaces {
+		for _, w := range ws {
+			names = append(names, w.KBs...)
+		}
+	}
+	bound := map[string]string{}
+	for _, n := range names {
+		if _, _, ok := SplitQualified(n); ok || len(c.ServerNames()) < 2 {
+			continue
+		}
+		s, _, err := c.Resolve(n, perServer)
+		if err != nil || s == "" {
+			s = c.BoundAt[n]
+		}
+		if s != "" {
+			bound[n] = s
+		}
+	}
+	c.BoundAt = bound
+}
+
+// checkFirstServer refuses a first entry that was not the first while the old
+// first's token file is there, or one that was a later one and would be sent
+// $CARTOGRAPHER_TOKENS. The file counts whatever the environment holds: the
+// save forgets the order, and a later run without the variable would read it.
+// A renamed server is told by its url.
+func (c *Config) checkFirstServer(dir string, state stateFile) error {
+	names := state.ServerNames
+	if len(names) < 2 {
+		return nil
+	}
+	was := c.ServerName
+	if !slices.Contains(names, was) {
+		was = ""
+		for _, n := range names {
+			if sameURL(state.ServerURLs[n], c.ServerURL) {
+				was = n
+			}
+		}
+	}
+	if was == names[0] {
+		return nil
+	}
+	if _, err := os.Lstat(TokenPath(dir)); err == nil {
+		return fmt.Errorf("[%s] is now the first of servers: and %s still holds the token of %s: remove that file, or put %s first again", c.ServerName, TokenPath(dir), names[0], names[0])
+	}
+	if was == "" || !c.Auth || c.TokenEnv() != DefaultTokenEnv || c.LiteralToken() != "" {
+		return nil
+	}
+	return fmt.Errorf("[%s] is now the first of servers: and would be sent the token of %s: put %s first again, or give %s its own token: ${NAME}", c.ServerName, names[0], names[0], c.ServerName)
 }
 
 // serverState is what the client remembers of one server.
@@ -160,23 +281,6 @@ func (c *Config) readCaches(state stateFile) {
 	c.setCache(first)
 }
 
-// checkFirstServer refuses a first entry that was a later one while the old
-// first's token file is there, or when it would be sent $CARTOGRAPHER_TOKENS.
-// The file counts whatever the environment holds: the save forgets the order,
-// and a later run without the variable would read it.
-func (c *Config) checkFirstServer(dir string, names []string) error {
-	if len(names) < 2 || !slices.Contains(names[1:], c.ServerName) {
-		return nil
-	}
-	if _, err := os.Lstat(TokenPath(dir)); err == nil {
-		return fmt.Errorf("[%s] is now the first of servers: and %s still holds the token of %s: remove that file, or put %s first again", c.ServerName, TokenPath(dir), names[0], names[0])
-	}
-	if !c.Auth || c.TokenEnv() != DefaultTokenEnv || c.LiteralToken() != "" {
-		return nil
-	}
-	return fmt.Errorf("[%s] is now the first of servers: and would be sent the token of %s: put %s first again, or give %s its own token: ${NAME}", c.ServerName, names[0], names[0], c.ServerName)
-}
-
 // KBChange records what the last sync that changed the KBs the server mounts
 // (known_kbs) added and removed. Server-owned, like KnownKBs: written by the sync
 // in the save that writes known_kbs, never by a person.
@@ -238,12 +342,16 @@ func writeStateChanged(dir string, cfg *Config) (bool, error) {
 	} else {
 		urls = map[string]string{}
 		for _, e := range cfg.entries() {
-			urls[e.Name] = e.URL
+			urls[e.Name] = PublicURL(e.URL)
 		}
 	}
 	// A server listed again has not left.
 	departed := slices.DeleteFunc(slices.Clone(cfg.Departed), func(d DepartedServer) bool { return slices.Contains(cfg.ServerNames(), d.Name) })
-	s := stateFile{Servers: caches, ServerNames: names, ServerURLs: urls, Departed: departed, KnownKBs: first.KnownKBs, KBChange: first.KBChange, UnnamedKBs: cfg.UnnamedKBs, UnnamedLoggedKBs: cfg.UnnamedLoggedKBs, ServerMountMode: first.ServerMountMode, ServerRoutedPath: first.ServerRoutedPath, SyncTimerOptOut: cfg.SyncTimerOptOut, TrayOptOut: cfg.TrayOptOut}
+	var boundAt map[string]string
+	if names != nil {
+		boundAt = cfg.BoundAt
+	}
+	s := stateFile{BoundAt: boundAt, Servers: caches, ServerNames: names, ServerURLs: urls, Departed: departed, KnownKBs: first.KnownKBs, KBChange: first.KBChange, UnnamedKBs: cfg.UnnamedKBs, UnnamedLoggedKBs: cfg.UnnamedLoggedKBs, ServerMountMode: first.ServerMountMode, ServerRoutedPath: first.ServerRoutedPath, SyncTimerOptOut: cfg.SyncTimerOptOut, TrayOptOut: cfg.TrayOptOut}
 	if cfg.Agents != nil {
 		agents := cfg.Agents
 		s.Agents = &agents

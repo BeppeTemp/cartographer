@@ -467,6 +467,13 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		fmt.Fprintf(out, "[dry-run] plan for %s only; other connected providers are untouched\n", strings.Join(targets, ", "))
 	}
 
+	cfg.ApplyRenames()
+	if !opts.DryRun {
+		if err := moveServerTokens(dir, cfg); err != nil {
+			return syncResult{}, err
+		}
+	}
+
 	// The KB list as it was persisted: what this client may own MCP entries
 	// for. Reconciliation compares it against what the server mounts now, so
 	// it must be read before cfg.KnownKBs is refreshed in memory.
@@ -506,7 +513,8 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	// provider in workspace scope. The derivation pulls the KBs once, the
 	// manifests below reuse the pulls, and the derived list is only persisted
 	// with the rest of the state, after the manifests are in hand.
-	unbindDeparted(out, cfg, servedNow(cfg, fleet, answer, previousKnownKBs), opts.DryRun) // before a binding is resolved
+	served := servedNow(cfg, fleet, answer, previousKnownKBs)
+	unbindDeparted(out, cfg, served, opts.DryRun) // before a binding is resolved
 	var skippedKBNames []string
 	if healthErr == nil && facts.health != nil {
 		for _, k := range facts.health.SkippedKBs {
@@ -540,6 +548,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	projections, providerFailures := allProjectionsPartial(cfg, targets, dir)
 	if fleet != nil {
 		projections, providerFailures = fleet.holdAmbiguous(targets, projections, providerFailures)
+		cfg.NoteBound(fleet.perServer)
 	}
 	if len(providerFailures) > 0 {
 		failedProviders := map[string]bool{}

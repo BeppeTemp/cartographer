@@ -2,6 +2,8 @@ package clientconfig
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -20,8 +22,10 @@ const IdentityDefault = "default"
 // identity reach a KB the entry was meant to keep apart.
 func (c *Config) Identity(kb string) (value string, found bool, problem string) {
 	v, ok := "", false
-	if kb != "" {
-		v, ok = c.Identities[kb]
+	for _, name := range c.spellingsOf(kb) {
+		if v, ok = c.Identities[name]; ok {
+			break
+		}
 	}
 	if !ok {
 		v, ok = c.Identities[IdentityDefault]
@@ -55,6 +59,50 @@ func (c *Config) identityWarnings() []string {
 		}
 		if _, _, problem := gitx.ParseIdent(v); problem != "" {
 			out = append(out, fmt.Sprintf("knowledge_bases.%s.identity: %s, so writes to it send no author", k, problem))
+		}
+	}
+	return out
+}
+
+// spellingsOf are the names a per-KB entry of kb may be under, the name itself
+// first: <server>/<kb> falls back to the bare name, and a bare name one server
+// serves to that server's <server>/<kb>. None for "".
+func (c *Config) spellingsOf(kb string) []string {
+	if kb == "" {
+		return nil
+	}
+	if _, bare, ok := SplitQualified(kb); ok {
+		return []string{kb, bare}
+	}
+	if q, ok := c.winner(kb); ok {
+		return []string{kb, q}
+	}
+	return []string{kb}
+}
+
+// PinsFor is SigningKeys as this run names the KBs: each name gets the pins of
+// the first of its spellings that has some, so a collision never drops a pin.
+func (c *Config) PinsFor() map[string][]string {
+	names := slices.Collect(maps.Keys(c.SigningKeys))
+	if len(c.Servers) > 1 {
+		for _, kb := range c.KnownKBs {
+			names = append(names, kb)
+		}
+		for name := range c.SigningKeys {
+			for _, s := range c.ServerNames() {
+				if _, _, ok := SplitQualified(name); !ok {
+					names = append(names, QualifiedName(s, name))
+				}
+			}
+		}
+	}
+	out := map[string][]string{}
+	for _, name := range names {
+		for _, n := range c.spellingsOf(name) {
+			if keys := c.SigningKeys[n]; len(keys) > 0 {
+				out[name] = keys
+				break
+			}
 		}
 	}
 	return out

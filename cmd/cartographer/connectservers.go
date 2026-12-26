@@ -143,7 +143,7 @@ func connectListed(opts connectOptions, cfg *clientconfig.Config) (connectResult
 		if opts.DryRun {
 			prefix = "[dry-run] would have "
 		}
-		fmt.Fprintf(opts.out(), "%sadded server %s (%s)\n", prefix, opts.Name, escapeControl(opts.ServerURL))
+		fmt.Fprintf(opts.out(), "%sadded server %s (%s)\n", prefix, opts.Name, escapeControl(clientconfig.PublicURL(opts.ServerURL)))
 	}
 	run := syncOptions{DryRun: opts.DryRun, Locked: true, Streams: syncStreams{Out: opts.Out, Err: opts.Out}}
 	var before []byte
@@ -202,4 +202,62 @@ func syncServerTokenFile(dir string, view *clientconfig.Config) error {
 		}
 	}
 	return nil
+}
+
+// laterView is the view of the server of the list opts connects to when that is
+// not the first: its token variable and file are its own, so it is never probed
+// with the settings as typed, which are read as the first server's. nil else.
+func laterView(opts connectOptions) (*clientconfig.Config, error) {
+	if opts.Dir == "" {
+		return nil, nil
+	}
+	cfg, err := loadConfigForWrite(opts.Dir)
+	if err != nil || !opts.AddServer && len(cfg.ServerNames()) < 2 {
+		return nil, err
+	}
+	view, err := putConnectServer(cfg, opts)
+	if err != nil || view.TokenServer() == "" {
+		return nil, err
+	}
+	return view, nil
+}
+
+// connectFacts is enumerateKBs for the server opts connects to.
+func connectFacts(opts connectOptions) (serverFacts, error) {
+	view, err := laterView(opts)
+	if err != nil {
+		return serverFacts{}, err
+	}
+	if view != nil {
+		return factsFrom(serverClient(view))
+	}
+	return enumerateKBs(opts.ServerURL, opts.Auth, opts.Token, opts.insecureHTTPAllowed())
+}
+
+// formTarget is connectTarget on what the form says, with several servers: the
+// first server's name, not given as a flag, means no --server-name, and its
+// token setting, left as prefilled, never goes to another.
+func formTarget(loaded *clientconfig.Config, opts connectOptions, named bool) (connectOptions, error) {
+	if loaded == nil || len(loaded.ServerNames()) < 2 {
+		return opts, nil
+	}
+	name := opts.Name
+	if name == loaded.ServerName && !named {
+		name = ""
+	}
+	view, add, err := connectTarget(loaded, name, opts.ServerURL, true)
+	if err != nil {
+		return opts, err
+	}
+	opts.AddServer = add
+	if name == "" {
+		opts.Name = loaded.ServerName
+	}
+	if opts.Name != loaded.ServerName && opts.Token == loaded.Token {
+		opts.Token = clientconfig.EnvRefToken(clientconfig.DefaultTokenEnv)
+		if view != nil {
+			opts.Token = view.Token
+		}
+	}
+	return opts, nil
 }

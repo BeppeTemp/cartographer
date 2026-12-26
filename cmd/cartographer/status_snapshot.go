@@ -634,7 +634,7 @@ type statusServer struct {
 func snapshotFleet(f *serverFleet) []statusServer {
 	var out []statusServer
 	for _, s := range f.servers {
-		srv := statusServer{Name: s.view.ServerName, URL: s.view.ServerURL, ConfiguredMountMode: s.cached.ServerMountMode}
+		srv := statusServer{Name: s.view.ServerName, URL: clientconfig.PublicURL(s.view.ServerURL), ConfiguredMountMode: s.cached.ServerMountMode}
 		// A cached name, for a server that did not answer.
 		for _, kb := range f.perServer[srv.Name] {
 			srv.KBs = append(srv.KBs, f.merged(srv.Name, kb))

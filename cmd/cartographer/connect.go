@@ -136,7 +136,15 @@ func probeServer(opts connectOptions) (probeState, error) {
 	if opts.Auth {
 		token = tokenSpecValue(opts.Token)
 	}
-	health, err := client.New(opts.ServerURL, token).WithInsecureHTTP(opts.insecureHTTPAllowed()).Health(probeTimeout)
+	view, err := laterView(opts)
+	if err != nil {
+		return probeUnreachable, err
+	}
+	c := client.New(opts.ServerURL, token).WithInsecureHTTP(opts.insecureHTTPAllowed())
+	if view != nil {
+		c = serverClient(view)
+	}
+	health, err := c.Health(probeTimeout)
 	if err != nil {
 		return probeUnreachable, err
 	}
@@ -513,7 +521,7 @@ func cmdConnect(args []string) int {
 	} else if _, statErr := os.Stat(clientconfig.Path(dir)); statErr == nil {
 		existing = c
 	}
-	added := false
+	added, loaded := false, existing
 	if existing != nil {
 		if existing, added, err = connectTarget(existing, *serverName, *serverURL, passed["server-url"]); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
@@ -593,6 +601,10 @@ func cmdConnect(args []string) int {
 				formPrefill, errMsg = formOpts, err.Error()
 				continue
 			}
+			if formOpts, err = formTarget(loaded, formOpts, passed["server-name"]); err != nil {
+				formPrefill, errMsg = formOpts, err.Error()
+				continue
+			}
 			state, perr := probeServer(formOpts)
 			if state != probeReady {
 				msg := probeErrorMessage(state, perr)
@@ -635,13 +647,16 @@ func cmdConnect(args []string) int {
 			providers = formOpts.Providers
 			opts.Providers, opts.ServerURL, opts.Name, opts.Auth, opts.Token =
 				providers, formOpts.ServerURL, formOpts.Name, formOpts.Auth, formOpts.Token
+			if loaded != nil && len(loaded.ServerNames()) > 1 {
+				opts.AddServer = formOpts.AddServer
+			}
 
 			// The KB choice (D190) comes after the probe, because that is when
 			// the names exist, and before doConnect, because that is when the
 			// first artifact would be written. Only asked when there is a
 			// choice to make and the operator has not already made it.
 			if len(opts.KBs) == 0 {
-				facts, ferr := enumerateKBs(opts.ServerURL, opts.Auth, opts.Token, opts.insecureHTTPAllowed())
+				facts, ferr := connectFacts(opts)
 				if ferr == nil && facts.Listed && len(facts.Names) > 1 && !allProvidersBound(existingOrDefault(dir), providers) {
 					selection, ok, err := runKBSelectForm(facts.Names)
 					if err != nil {
@@ -1389,6 +1404,12 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 			return connectResult{}, fmt.Errorf("server %s rejected the token read from $%s: export a valid one there, then run connect again: %w; nothing was written", opts.Name, view.TokenEnv(), healthErr)
 		}
 	}
+	// A name that could pass for another server's is never bound.
+	if view != nil && healthErr == nil && facts.health != nil {
+		if err := usableKBList(facts.health); err != nil && !errors.Is(err, errUnlisted) {
+			return connectResult{}, fmt.Errorf("server %s %w; nothing was written", opts.Name, err)
+		}
+	}
 	kbs := facts.Names
 	// A refused credential is said as such, before the KB selection can hide
 	// it behind "the KB list could not be read" (#2195).
@@ -1403,7 +1424,11 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 		// to a valid one: --kb all has no name to pull a manifest for, so the
 		// credential is tried on its own (#2217).
 		if opts.Auth && !facts.Listed && len(opts.KBs) == 1 && opts.KBs[0] == kbSelectionAll {
-			if perr := probeCredential(opts.ServerURL, opts.Token, opts.insecureHTTPAllowed()); isRejectedCredential(perr) {
+			probe := func() error { return probeCredential(opts.ServerURL, opts.Token, opts.insecureHTTPAllowed()) }
+			if view != nil && view.TokenServer() != "" {
+				probe = func() error { return serverClient(view).Ping(probeTimeout) }
+			}
+			if perr := probe(); isRejectedCredential(perr) {
 				return connectResult{}, rejectedTokenError(opts.Auth, opts.Token, perr)
 			}
 		}

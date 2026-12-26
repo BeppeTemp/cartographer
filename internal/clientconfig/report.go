@@ -367,6 +367,7 @@ func report(data []byte, machine, version string) (*SettingsReport, error) {
 			}
 			if n := lookup(item, "url"); n != nil {
 				_ = n.Decode(&srv.URL)
+				srv.URL = PublicURL(srv.URL)
 			}
 			r.Servers = append(r.Servers, srv)
 		}
