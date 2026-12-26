@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/config"
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/kbregistry"
@@ -45,7 +44,7 @@ type unmountPlan struct {
 	// Options is true when the client config holds knowledge_bases.<name>:
 	// it goes with the bindings, so a KB mounted later under the name does not
 	// inherit it (#2424).
-	Options bool
+	Options []optionMove
 
 	// Credentials are the KB's own files of the credentials directory. They
 	// are left in place (listed), as a clone's remote stays the source of truth:
@@ -84,7 +83,7 @@ func cmdKBUnmount(args []string) int {
 		fmt.Fprintln(os.Stderr, "Usage: cartographer kb unmount <name> [--delete-clone] [--force] [--dry-run] [--data <dir>] [--config <path>] [--restart]")
 		return 2
 	}
-	if code := checkLocalTarget("kb unmount", *dataFlag, *localFlag); code != 0 {
+	if code := checkLocalTarget("kb unmount", *dataFlag, *localFlag, name); code != 0 {
 		return code
 	}
 	dataDir := *dataFlag
@@ -134,8 +133,8 @@ func cmdKBUnmount(args []string) int {
 	}
 
 	fmt.Printf("KB %q unmounted\n", name)
-	if plan.Options {
-		fmt.Printf("removed knowledge_bases.%s from this machine's .cartographer.yaml\n", name)
+	for _, m := range plan.Options {
+		fmt.Printf("removed knowledge_bases.%s from this machine's .cartographer.yaml\n", m.From)
 	}
 	switch {
 	case plan.Delete:
@@ -198,7 +197,7 @@ func planKBUnmount(name, dataDir, configPath string, deleteClone bool) (*unmount
 	p.Aliases = aliasesPointingAt(aliases, name)
 	p.ClientKeys = clientRefs(name)
 	p.Bindings = bindingRefs(name)
-	p.Options = hasKBOptionRef(name)
+	p.Options = kbOptionMoves(name, "")
 	p.Credentials = kbCredentialFiles(kbCredentialDir(dataDir, credCfg), name)
 
 	// TRAP: a clone left in the data dir is mounted again by discovery at the
@@ -263,8 +262,8 @@ func printUnmountPreflight(w io.Writer, p *unmountPlan) {
 	for _, b := range p.Bindings {
 		fmt.Fprintf(w, "this machine's .cartographer.yaml: removing the KB from the %s binding\n", b)
 	}
-	if p.Options {
-		fmt.Fprintf(w, "this machine's .cartographer.yaml: removing knowledge_bases.%s\n", p.Name)
+	for _, m := range p.Options {
+		fmt.Fprintf(w, "this machine's .cartographer.yaml: removing knowledge_bases.%s\n", m.From)
 	}
 	switch {
 	case p.Delete:
@@ -332,7 +331,7 @@ func applyKBUnmount(p *unmountPlan, release func()) (backup string, err error) {
 			return backup, restore(fmt.Errorf("edit the server config: %w", err))
 		}
 	}
-	if len(p.Bindings) > 0 || p.Options {
+	if len(p.Bindings) > 0 || len(p.Options) > 0 {
 		if err := removeBindings(p.Name); err != nil {
 			return backup, restore(fmt.Errorf("remove the client bindings: %w", err))
 		}
@@ -394,53 +393,7 @@ func editConfigForUnmount(path string, index int) error {
 // removeBindings drops name from every client and workspace binding of this
 // machine's client config. A list it empties stays an explicit empty binding,
 // as `client unbind` of the last KB does.
-func removeBindings(name string) error {
-	dir, err := clientconfig.TargetDir()
-	if err != nil {
-		return err
-	}
-	return withClientConfig(dir, func(cfg *clientconfig.Config) error {
-		for p, b := range cfg.Clients {
-			if containsString(b.KBs, name) || containsString(b.Exclude, name) {
-				if containsString(b.KBs, name) {
-					b.KBs = removeFromList(b.KBs, name)
-					b.KBsSet = true
-				}
-				b.Exclude = removeFromList(b.Exclude, name)
-				cfg.Clients[p] = b
-			}
-		}
-		for p, ws := range cfg.Workspaces {
-			for i := range ws {
-				ws[i].KBs = removeFromList(ws[i].KBs, name)
-				ws[i].Exclude = removeFromList(ws[i].Exclude, name)
-			}
-			cfg.Workspaces[p] = ws
-		}
-		cfg.RenameKBOption(name, "")
-		if cfg.RenameConsentKB(name, "") {
-			if err := clientconfig.SaveConsent(dir, cfg.Consent()); err != nil {
-				return err
-			}
-		}
-		if cfg.RenameDerivedKB(name, "") {
-			if err := clientconfig.SaveDerived(dir, cfg.Derived()); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func removeFromList(list []string, name string) []string {
-	out := make([]string, 0, len(list))
-	for _, n := range list {
-		if n != name {
-			out = append(out, n)
-		}
-	}
-	return out
-}
+func removeBindings(name string) error { return rewriteBindings(name, "") }
 
 var printPostUnmountGuidanceFn = printPostUnmountGuidance
 

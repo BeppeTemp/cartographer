@@ -1277,7 +1277,7 @@ const defaultCloneTimeout = 120 * time.Second
 // error, so it is an error — with --local as the explicit opt-out, and no
 // opinion at all when --data was passed (the caller named the target) or when
 // there is no client config to contradict.
-func checkLocalTarget(command, dataFlag string, local bool) int {
+func checkLocalTarget(command, dataFlag string, local bool, kb ...string) int {
 	if local || dataFlag != "" {
 		return 0
 	}
@@ -1286,7 +1286,18 @@ func checkLocalTarget(command, dataFlag string, local bool) int {
 		return 0
 	}
 	cfg, err := clientconfig.Load(dir)
-	if err != nil || cfg.ServerURL == "" || isLoopbackURL(cfg.ServerURL) {
+	if err != nil {
+		return 0
+	}
+	// With several servers the one that serves the KB decides, else the first.
+	if len(kb) > 0 && len(cfg.ServerNames()) > 1 {
+		if view, _, rerr := kbServer(cfg, "", kb[0]); rerr == nil {
+			cfg = view
+		} else if view := loopbackView(cfg); view != nil {
+			cfg = view
+		}
+	}
+	if cfg.ServerURL == "" || isLoopbackURL(cfg.ServerURL) {
 		return 0
 	}
 	fmt.Fprintf(os.Stderr, "Error: `%s` acts on the LOCAL server's data dir, but this machine's client points at %s\n", command, cfg.ServerURL)

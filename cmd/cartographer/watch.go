@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
+	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 )
 
 const watchUsage = `usage: cartographer watch --kb <kb> [--scope <prefix>] [--since <cursor>] [--once] [--output text|json]
@@ -95,6 +96,7 @@ func cmdWatch(args []string) int {
 	// the target is resolved without it.
 	f := *direct
 	f.KBs = nil
+	f.PickServer, f.KBArg = true, kb
 	tgt, err := resolveTarget(&f, "", "")
 	if err != nil {
 		return fail("%v", err)
@@ -102,10 +104,14 @@ func cmdWatch(args []string) int {
 	if tgt.TokenErr != nil {
 		return fail("%v", tgt.TokenErr)
 	}
-	if err := client.CheckServerURL(tgt.Cfg.ServerURL, tgt.Cfg.AllowInsecureHTTP); err != nil {
+	// The server knows the KB by its bare name.
+	if s, bare, ok := clientconfig.SplitQualified(kb); ok && s == tgt.Server {
+		kb = bare
+	}
+	if err := client.CheckServerURL(tgt.View.ServerURL, tgt.View.AllowInsecureHTTP); err != nil {
 		return fail("%v", err)
 	}
-	base, err := client.ServerBase(tgt.Cfg.ServerURL)
+	base, err := client.ServerBase(tgt.View.ServerURL)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -116,7 +122,7 @@ func cmdWatch(args []string) int {
 	w := &watcher{
 		url: base.String(), token: tgt.Token, kb: kb, scope: *scope, cursor: cursor,
 		once: *once, json: *output == "json", out: os.Stdout, log: os.Stderr,
-		hc: client.HTTPClient(&http.Client{}, tgt.Cfg.AllowInsecureHTTP),
+		hc: client.HTTPClient(&http.Client{}, tgt.View.AllowInsecureHTTP),
 	}
 	return w.run(ctx)
 }
