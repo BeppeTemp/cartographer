@@ -1,8 +1,8 @@
 # KB registry
 
 A registry is a KB, named in Meridian's configuration, whose pages of type `kb-entry` each declare one served KB.
-Meridian reads and checks the `registry` block at start, and `internal/kbregistry` can parse the entries. **Nothing is
-mounted from them yet**: `kbs[]` and discovery alone decide what is served.
+Over HTTP, Meridian follows the registry KB and mounts and unmounts the KBs its entries declare, with no restart, next
+to those of `kbs[]` and discovery. An entry's `grants` are not applied to any token.
 
 The keys of the block, their defaults and the start errors are in [deployment.md](deployment.md) §Configuration.
 
@@ -74,13 +74,50 @@ A finding reads `registry entry "<name>": <code>: <detail>`. An **error** ignore
 | `bad_owner`, `bad_project` | error | over 200 characters, or a control character |
 | `bad_branch` | error | not a branch name |
 | `duplicate_remote` | error | an earlier entry, by name, already serves that remote (the second is ignored) |
+| `shadowed_by_config` | error | `kbs[]`, `--kb`, an alias or the registry KB already has that name |
+| `remote_mismatch` | error | the KB or folder of that name has another origin |
+| `not_registry_kb` | error | `archived` or `revoked` on a KB the registry did not create or adopt |
 | `unknown_parent` | warning | no other entry has that name |
 | `unknown_role` | warning | no such role in `auth.roles`; that grant is not applied |
+
+## Following the registry
+
+The registry KB must be one the server serves (`kbs[]`, `--kb` or a folder under `data`), or a `kbs[]` remote whose
+clone is still being retried: then a warning is logged and the registry starts with the restart that mounts it.
+Otherwise the start stops with `registry: KB "<name>" is not one of the KBs this server serves`.
+
+A **pass** syncs the registry KB with its remote, reads the entries and, when its HEAD moved or a failed entry is due,
+brings the mounted set in line. The first pass runs before `/ready` answers 200, so after a restart a KB found under
+`data` whose entry, as checked out, is valid and `archived` or `revoked` is not served. Then one pass runs every
+`registry.interval`: a commit pushed from another clone, or an entry written through the server, is followed within one
+interval. A failed sync is logged and the pass reads what is checked out.
+
+| Entry | Effect |
+|---|---|
+| `active`, KB not mounted | cloned or scaffolded (§Creating a KB) and mounted |
+| `active`, mounted, same origin | nothing |
+| `active`, another origin | `remote_mismatch`; the KB is not touched. Moving a KB is the operator's act |
+| `archived`, `revoked` | unmounted after its pending push; the clone stays under `data`; listed in `skipped_kbs` as `archived by its registry entry` or `revoked by its registry entry`. `active` mounts it again from that clone |
+| deleted | one `entry_removed` log line; a mounted KB stays mounted until a restart, which serves it only as far as discovery does |
+| with an error finding | nothing changes for that name |
+| naming a `kbs[]` or `--kb` KB, a renamed KB's old name, or the registry KB | `shadowed_by_config`; the entry is ignored |
+
+A mount that fails lists the KB in `skipped_kbs` with `retrying` and is tried again after 30 s, doubling up to 15 min,
+or at once when the entry's `remote` or `branch` changes. It does not delay the other entries. A finding is logged
+once each time the findings of its entry change.
+
+## Which KBs the registry acts on
+
+Only those it **created or adopted**: their clone has the mark `cartographer.registry=<registry KB name>` in its local
+git config. A folder or mounted KB without it is **adopted** by an `active` entry whose remote is allowed and equals
+its origin (logged as `registry: adopted KB "<name>"`). An `archived` or `revoked` entry on it is `not_registry_kb`:
+it stays as it is. A KB to keep out of the registry goes in `kbs[]`.
 
 ## Creating a KB
 
 The repository of a KB is created outside, on the forge. The server has the code that clones it to `<data>/<name>`
-with the KB's credentials and fills it; **no trigger calls it yet**. `branch` is the entry's.
+with the KB's credentials and fills it, when an `active` entry names a KB that is neither mounted nor under `data`
+(§Following the registry). `branch` is the entry's.
 
 | Remote | Result |
 |---|---|
@@ -107,7 +144,7 @@ with the KB's credentials and fills it; **no trigger calls it yet**. `branch` is
 
 ## Live mount
 
-`serve` over HTTP can mount a KB into, and unmount it from, the running server. No trigger calls it yet.
+`serve` over HTTP can mount a KB into, and unmount it from, the running server; the registry is what asks for it.
 
 A KB mounted live goes through the same checks and setup as a KB of the start: tools, search index, signing seed,
 repair timer, cross-KB lookups (`concept_transfer`, `[[kb:…]]` links) from and to every mounted KB, and the push flush at

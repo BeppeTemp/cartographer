@@ -1,5 +1,6 @@
 ---
 topic: deployment-release
+amended_by: D100042
 ---
 
 # D1972 — a KB that cannot be mounted at start is skipped and reported, and a failed clone restarts the server once it works

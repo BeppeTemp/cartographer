@@ -1137,6 +1137,21 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 				mcpserver.RoutedMountPath, len(names))
 		}
 
+		// The first pass of the registry runs before the gate opens: a restart
+		// never serves an archived or revoked KB that discovery found (D100042).
+		var registry *registryFollower
+		if settingsCfg != nil && settingsCfg.Registry.KB != "" {
+			// A clone of a pass, and of retryClones, ends with the server.
+			bootstrapContext = repairCtx
+			f, err := newRegistryFollower(repairCtx, settingsCfg, lm, bs.skipped)
+			if err != nil {
+				log.Fatal(err)
+			}
+			if registry = f; registry != nil {
+				registry.pass()
+			}
+		}
+
 		// The first open of a KB in the Atlas answers from a cache filled now,
 		// in the background (D2077).
 		if repairCtx.Err() != nil {
@@ -1204,8 +1219,13 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		lm.publish()
 		multiMounted.Store(multi)
 		gate.Open(handler)
-		log.Printf("bootstrap complete: %d KB(s) ready", len(kbs))
+		log.Printf("bootstrap complete: %d KB(s) ready", len(*mounted.Load()))
 		go retryClones(repairCtx, settingsCfg, bs.retries, bs.skipped, func(name string) { requestRestartToMount(name, supervisedProcess(os.Getenv), restartCh) })
+		// On this goroutine: the shutdown waits for a pass as for the
+		// bootstrap, before it flushes the pushes.
+		if registry != nil {
+			registry.run()
+		}
 	}()
 
 	// One shutdown path, whatever asked for it: a second copy is how the drain
