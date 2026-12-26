@@ -53,6 +53,9 @@ type Config struct {
 	// UnnamedKBs are the KBs no sync somebody reads has seen yet (the state
 	// file's unnamed_kbs). Server-owned, like KnownKBs.
 	UnnamedKBs []string `yaml:"-"`
+	// Ancestors are the KBs the server's last pull handed down and it does not
+	// list (the state file, with two servers or more). Server-owned too.
+	Ancestors []string `yaml:"-"`
 	// UnnamedLoggedKBs are those of UnnamedKBs an unattended run has already
 	// gone over, so its log names each once (unnamed_logged_kbs).
 	UnnamedLoggedKBs []string `yaml:"-"`
@@ -125,6 +128,8 @@ type Config struct {
 	// merged says KnownKBs is the union of every server's (MergeServers).
 	merged bool
 	serves map[string][]string
+	// handed is what the pulls of a merged run got handed down, by server.
+	handed map[string][]string
 	// HeldServers are servers a sync holds though they answer: its pull skips them.
 	HeldServers map[string]error `yaml:"-"`
 

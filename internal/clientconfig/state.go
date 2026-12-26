@@ -66,19 +66,23 @@ type serverState struct {
 	KBChange         *KBChange `json:"kb_change,omitempty"`
 	ServerMountMode  string    `json:"server_mount_mode,omitempty"`
 	ServerRoutedPath string    `json:"server_routed_path,omitempty"`
+	// Ancestors are the bare names of the KBs the last pull handed down by
+	// lineage and the server does not list: they are in no other cache.
+	Ancestors []string `json:"ancestors,omitempty"`
 }
 
 func (s serverState) empty() bool {
-	return len(s.KnownKBs) == 0 && s.KBChange == nil && s.ServerMountMode == "" && s.ServerRoutedPath == ""
+	return len(s.KnownKBs) == 0 && s.KBChange == nil && s.ServerMountMode == "" && s.ServerRoutedPath == "" && len(s.Ancestors) == 0
 }
 
 // cache is the scalar cache fields of c: those of the server c is the view of.
 func (c *Config) cache() serverState {
-	return serverState{c.KnownKBs, c.KBChange, c.ServerMountMode, c.ServerRoutedPath}
+	return serverState{c.KnownKBs, c.KBChange, c.ServerMountMode, c.ServerRoutedPath, c.Ancestors}
 }
 
 func (c *Config) setCache(s serverState) {
 	c.KnownKBs, c.KBChange, c.ServerMountMode, c.ServerRoutedPath = s.KnownKBs, s.KBChange, s.ServerMountMode, s.ServerRoutedPath
+	c.Ancestors = s.Ancestors
 }
 
 // serverCaches is the cache of every listed server, by name: the scalar fields
@@ -111,7 +115,7 @@ func (c *Config) readCaches(state stateFile) {
 	}
 	first, ok := c.caches[c.ServerName]
 	if !ok && len(c.caches) == 0 {
-		first = serverState{state.KnownKBs, state.KBChange, state.ServerMountMode, state.ServerRoutedPath}
+		first = serverState{KnownKBs: state.KnownKBs, KBChange: state.KBChange, ServerMountMode: state.ServerMountMode, ServerRoutedPath: state.ServerRoutedPath}
 	}
 	c.setCache(first)
 }
@@ -290,11 +294,32 @@ func writeAtomicMode(dir, name string, data []byte, newMode os.FileMode, private
 // server's bare names in this run, held ones included, for the KB options.
 func (c *Config) MergeServers(views []*Config, known []string, serves map[string][]string) {
 	c.caches = c.serverCaches()
-	c.merged, c.serves = true, serves
+	c.merged, c.serves, c.handed = true, serves, map[string][]string{}
 	for _, v := range views {
 		c.KeepServerCache(v)
 	}
 	c.KnownKBs = known
+}
+
+// AncestorsOf are the ancestors the cache holds for server.
+func (c *Config) AncestorsOf(server string) []string { return c.serverCaches()[server].Ancestors }
+
+// NoteHandedDown records ancestors a pull of this run got from server, and
+// HandedDown is every one noted. Only MergeServers makes room for them.
+func (c *Config) NoteHandedDown(server string, names []string) {
+	if c.handed == nil {
+		return
+	}
+	for _, n := range names {
+		if !slices.Contains(c.handed[server], n) {
+			c.handed[server] = append(c.handed[server], n)
+		}
+	}
+}
+
+// HandedDown is the ancestors server's pulls handed down in this run.
+func (c *Config) HandedDown(server string) []string {
+	return slices.Sorted(slices.Values(c.handed[server]))
 }
 
 // KeepServerCache records the cache of view, a ForServer view, in c, which

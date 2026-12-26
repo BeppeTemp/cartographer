@@ -352,3 +352,17 @@ func TestRenameDerivedKBRewritesLineage(t *testing.T) {
 		t.Errorf("after remove: %+v", l)
 	}
 }
+
+// With several servers paths are cleaned: an explicit binding typed uncleanly
+// still replaces the derived one, never leaves two bindings on one path.
+func TestWorkspaceBindings_UncleanExplicitPathReplacesDerived(t *testing.T) {
+	repo := canonDir(t, t.TempDir(), "repo")
+	withFakeRemote(t, nil)
+	cfg := workspaceCfg(t, DerivedBinding{Path: repo, KBs: []string{"kb-a"}})
+	cfg.Servers = []Server{{Name: "s1"}, {Name: "s2"}}
+	cfg.Workspaces = map[string][]WorkspaceBinding{"claude": {{Path: repo + string(filepath.Separator)}}}
+	got := cfg.WorkspaceBindings("claude")
+	if len(got) != 1 || got[0].Derived || got[0].Path != repo || len(got[0].KBs) != 0 {
+		t.Fatalf("bindings = %+v, want the explicit no-KB binding alone", got)
+	}
+}

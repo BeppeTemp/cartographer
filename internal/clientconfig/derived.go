@@ -497,6 +497,14 @@ func (c *Config) DerivedUnresolved(provider string) []DerivedUnresolved {
 // never pull, so a relation change reaches them with the next sync.
 func (c *Config) effectiveWorkspaces(provider string) []WorkspaceBinding {
 	out := append([]WorkspaceBinding(nil), c.Workspaces[provider]...)
+	// With several servers the folder's lock is keyed by the clean path: an
+	// unclean key is dropped on read, and pending would wait again. Cleaned
+	// before withDerived, which matches an explicit binding by path.
+	if len(c.Servers) > 1 {
+		for i := range out {
+			out[i].Path = filepath.Clean(out[i].Path)
+		}
+	}
 	if c.DerivesBindings(provider) {
 		out = c.withDerived(provider, out)
 	}
