@@ -19,6 +19,12 @@ write, so its content is bounded:
 - Deleting an entry is not a verb: a wiped or partial checkout must never unmount every KB.
 - An invalid entry changes nothing (fail static).
 
+- A restart must not undo a judgement: the clone's git config keeps the entry's branch and its withdrawal, read by
+  discovery, since the first pass may not judge the entry (invalid) or may not run (registry KB not there yet).
+- Clones run beside the follower and only the follower mounts, so a silent remote delays no other entry.
+- A branch edit on a mounted KB runs under its git lock, after its push, and is undone when the clone cannot follow: a
+  bare override change would leave a KB with pending commits refusing writes.
+
 **Alternatives rejected.**
 
 - Archived stays readable: no server-side read-only mount exists, and one touches every write path.

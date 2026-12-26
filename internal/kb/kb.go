@@ -3,6 +3,7 @@
 package kb
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -95,6 +96,8 @@ type KB struct {
 	// "run with the process environment". It carries no identity: GitCommandEnv
 	// adds the KB's default one (D950).
 	GitEnv []string
+	// netCancel is what CancelNetworkBy set.
+	netCancel atomic.Pointer[context.Context]
 
 	// identityRequired: a write to this KB needs a real git identity when it has
 	// a remote (a local server; SetIdentityRequired).
@@ -247,6 +250,9 @@ type KB struct {
 	// branchOverride is `kbs[].branch` of the server file (SetBranchOverride,
 	// D1093); "" when the server does not override. Same lock.
 	branchOverride string
+	// leavingBranch is the override ChangeBranchOverride is moving off; under
+	// the git lock.
+	leavingBranch string
 	// gitattrsChecked records that ensureGitAttributes ran in this process
 	// (D311). Guarded by mu, the git-operation lock.
 	gitattrsChecked bool

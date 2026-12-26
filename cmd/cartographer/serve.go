@@ -501,8 +501,10 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 			if mounted[mountRootKey(p)] {
 				continue
 			}
-			mounts = append(mounts, kbMount{Path: p, Name: filepath.Base(p), Discovered: true, Judged: true})
+			mounts = append(mounts, kbMount{Path: p, Name: filepath.Base(p), Discovered: true, Judged: true,
+				Spec: config.KBSpec{BranchOverride: registryBranch(cfg, p)}})
 		}
+		mounts = restoreRegistryMounts(cfg, mounts, skipped)
 	}
 
 	if len(mounts) == 0 {
@@ -1148,6 +1150,7 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 				log.Fatal(err)
 			}
 			if registry = f; registry != nil {
+				defer registry.wait()
 				registry.pass()
 			}
 		}

@@ -310,3 +310,181 @@ func TestSwitchToCanonical_NothingToCreateItFrom(t *testing.T) {
 		t.Fatalf("branch = %q", got)
 	}
 }
+
+// A branch the remote lacks, moved to by mistake, can be moved off again.
+func TestChangeBranchOverride_OffAnUnpushedBranch(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, _ := setupKBWithRemote(t)
+	if err := k.SyncOut(); err != nil {
+		t.Fatalf("SyncOut: %v", err)
+	}
+	for _, branch := range []string{"typo", "mine"} {
+		if err := k.ChangeBranchOverride(branch); err != nil {
+			t.Fatalf("ChangeBranchOverride(%q): %v", branch, err)
+		}
+		if head := gitHere(t, k.Root, "branch", "--show-current"); head != branch {
+			t.Fatalf("HEAD = %q, want %q", head, branch)
+		}
+	}
+}
+
+// On an empty remote the pending commits are pushed before the clone switches.
+func TestChangeBranchOverride_EmptyRemote(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, bare := setupKBWithRemote(t)
+	writeAndCommit(t, k, "data/a.md")
+	if err := k.ChangeBranchOverride("mine"); err != nil {
+		t.Fatalf("ChangeBranchOverride: %v", err)
+	}
+	if head := gitHere(t, k.Root, "branch", "--show-current"); head != "mine" {
+		t.Fatalf("HEAD = %q, want mine", head)
+	}
+	if heads := remoteHeads(t, bare); heads != "refs/heads/main" {
+		t.Fatalf("remote heads = %q, want the pending commits on main", heads)
+	}
+	pushWrite(t, k, "data/b.md")
+}
+
+// A sync that switched nothing does not count as a branch change.
+func TestChangeBranchOverride_NothingToSwitchFrom(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, _ := setupKBWithRemote(t)
+	gitHere(t, k.Root, "checkout", "-q", "--orphan", "unborn")
+	if err := k.ChangeBranchOverride("mine"); err == nil {
+		t.Fatal("ChangeBranchOverride: no error, the clone did not switch")
+	}
+	if got := k.BranchOverride(); got != "" {
+		t.Fatalf("override = %q, want the old one", got)
+	}
+}
+
+// Naming the never-pushed branch the clone is already on moves nothing: the old
+// override, which cannot push it, is not asked to.
+func TestChangeBranchOverride_ToTheCurrentUnpushedBranch(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	for name, tc := range map[string]struct {
+		pushMain bool
+		branch   string
+	}{
+		"empty remote":     {false, "master"},
+		"non-empty remote": {true, "dev"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			k, bare := setupKBWithRemote(t)
+			if tc.pushMain {
+				if err := k.SyncOut(); err != nil {
+					t.Fatalf("SyncOut: %v", err)
+				}
+			}
+			gitHere(t, k.Root, "checkout", "-q", "-B", tc.branch)
+			writeAndCommit(t, k, "data/a.md")
+			if err := k.ChangeBranchOverride(tc.branch); err != nil {
+				t.Fatalf("ChangeBranchOverride: %v", err)
+			}
+			if got := k.BranchOverride(); got != tc.branch {
+				t.Fatalf("override = %q, want %q", got, tc.branch)
+			}
+			pushWrite(t, k, "data/b.md")
+			if heads := remoteHeads(t, bare); !strings.Contains(heads, "refs/heads/"+tc.branch) {
+				t.Fatalf("remote heads = %q, want %q", heads, tc.branch)
+			}
+		})
+	}
+}
+
+// A rebase that fails on the target leaves the clone on the branch it came from.
+func TestChangeBranchOverride_RollbackAfterAFailedRebase(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, bare := cleanRemoteKB(t)
+	pushCommitToBareNew(t, bare, "work")
+	// A local "work" that conflicts with the remote's.
+	gitHere(t, k.Root, "checkout", "-q", "-b", "work", "main")
+	if err := os.WriteFile(filepath.Join(k.Root, "from-remote.md"), []byte("local\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitHere(t, k.Root, "add", "from-remote.md")
+	gitHere(t, k.Root, "-c", "user.name=user", "-c", "user.email=user@example.com", "commit", "-q", "-m", "local")
+	gitHere(t, k.Root, "checkout", "-q", "main")
+	if err := k.ChangeBranchOverride("work"); err == nil {
+		t.Fatal("no error")
+	}
+	if got := currentBranch(t, k); got != "main" || k.BranchOverride() != "" {
+		t.Fatalf("on %q with override %q", got, k.BranchOverride())
+	}
+}
+
+// A remote that does not answer is asked once.
+func TestChangeBranchOverride_SilentRemoteIsFetchedOnce(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, bare := cleanRemoteKB(t)
+	if err := os.Rename(bare, bare+".away"); err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(t.TempDir(), "trace")
+	k.GitEnv = append(k.GitEnv, "GIT_TRACE="+trace)
+	if err := k.ChangeBranchOverride("work"); err == nil {
+		t.Fatal("no error")
+	}
+	log, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(log), "built-in: git fetch "); n != 1 {
+		t.Fatalf("%d fetches:\n%s", n, log)
+	}
+}
+
+// The branch being left was never pushed and holds nothing: it is left, whether
+// or not an override named it.
+func TestChangeBranchOverride_OffAnUnpushedSettingsBranch(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, bare := cleanRemoteKB(t)
+	commitBranchSetting(t, bare, "main", "team-kb")
+	if _, err := k.SyncIn(); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.ChangeBranchOverride("mine"); err != nil {
+		t.Fatalf("ChangeBranchOverride: %v", err)
+	}
+	if got := currentBranch(t, k); got != "mine" {
+		t.Fatalf("on %q, want mine", got)
+	}
+}
+
+// A count git cannot make is not "nothing unpushed".
+func TestHasLocalOnlyCommits_CountFails(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, _ := cleanRemoteKB(t)
+	ref := filepath.Join(k.Root, ".git", "refs", "remotes", "origin", "broken")
+	if err := os.WriteFile(ref, []byte(strings.Repeat("1", 40)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !k.hasLocalOnlyCommits() {
+		t.Fatal("a failed count read as nothing unpushed")
+	}
+}
