@@ -71,6 +71,9 @@ func (c *Config) spellingsOf(kb string) []string {
 	if kb == "" {
 		return nil
 	}
+	if bare, qualified, ok := c.twin(kb); ok {
+		return []string{bare, qualified}
+	}
 	if _, bare, ok := SplitQualified(kb); ok {
 		return []string{kb, bare}
 	}
@@ -94,6 +97,11 @@ func (c *Config) PinsFor() map[string][]string {
 					names = append(names, QualifiedName(s, name))
 				}
 			}
+		}
+	}
+	for name := range c.SigningKeys {
+		if bare, qualified, ok := c.twin(name); ok && name == qualified {
+			names = append(names, bare)
 		}
 	}
 	out := map[string][]string{}

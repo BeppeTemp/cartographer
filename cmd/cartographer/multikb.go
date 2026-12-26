@@ -191,6 +191,8 @@ type serverFacts struct {
 	// health is the /health response these facts came from, kept so a caller
 	// that goes on to pull (doctor) does not probe the server a second time.
 	health *client.Health
+	// byServer is what each server of a list of several was heard to serve.
+	byServer map[string][]string
 }
 
 // probeCredential makes one authenticated call, to tell a refused token from a
@@ -832,7 +834,7 @@ func setEntryAuthors(cfg *clientconfig.Config, byProvider map[string][]mcpEntry,
 	var named []string
 	for kb := range cfg.Identities {
 		if kb != clientconfig.IdentityDefault {
-			named = append(named, kb)
+			named = append(named, cfg.RunName(kb))
 		}
 	}
 	sort.Strings(named)

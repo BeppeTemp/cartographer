@@ -921,6 +921,9 @@ func Load(dir string) (*Config, error) {
 	cfg.consent = LoadConsent(dir)
 	cfg.source = Path(dir)
 	cfg.Servers = cfg.entries()
+	if len(cfg.Servers) == 1 {
+		cfg.renameSeedsToRun() // what was derived as <server>/<kb> is <kb>'s
+	}
 	if OnLoad != nil {
 		if err := OnLoad(&cfg); err != nil {
 			return nil, fmt.Errorf("clientconfig: %s: %w", Path(dir), err)
@@ -1218,6 +1221,12 @@ func (c *Config) AddSigningKey(kbName, key string) error {
 	if c.SigningKeys == nil {
 		c.SigningKeys = make(map[string][]string)
 	}
+	if bare, qualified, ok := c.twin(kbName); ok {
+		kbName = bare
+		if len(c.SigningKeys[bare]) == 0 && len(c.SigningKeys[qualified]) > 0 {
+			c.SigningKeys[bare] = slices.Clone(c.SigningKeys[qualified])
+		}
+	}
 	for _, existing := range c.SigningKeys[kbName] {
 		if existing == key {
 			return nil
@@ -1386,8 +1395,6 @@ func (c *Config) Bind(provider, kb string) error {
 	if c.Clients == nil {
 		c.Clients = make(map[string]ClientBinding)
 	}
-	// Binding a name again accepts the server that has it now (Moved).
-	delete(c.BoundAt, kb)
 	binding := c.Clients[provider]
 	// The marker is replaced by the list [kb], with no lineage keys: it had none.
 	binding.FollowsServer = false
@@ -1420,7 +1427,7 @@ func (c *Config) Unbind(provider, kb string) error {
 	}
 	kept := make([]string, 0, len(binding.KBs))
 	for _, existing := range binding.KBs {
-		if existing != kb {
+		if c.RunName(existing) != c.RunName(kb) {
 			kept = append(kept, existing)
 		}
 	}

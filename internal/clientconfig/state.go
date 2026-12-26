@@ -312,7 +312,7 @@ func (c *Config) checkFirstServer(dir string, state stateFile) error {
 		names, urls = []string{s.Name}, map[string]string{s.Name: s.URL}
 	}
 	if len(names) == 0 {
-		return nil
+		return c.checkUnnamedToken(dir)
 	}
 	was := c.ServerName
 	if !slices.Contains(names, was) {
@@ -325,9 +325,11 @@ func (c *Config) checkFirstServer(dir string, state stateFile) error {
 	}
 	if was != names[0] {
 		if _, err := os.Lstat(TokenPath(dir)); err == nil {
-			return fmt.Errorf("[%s] is now the first of servers: and %s still holds the token of %s: remove that file, or put %s first again", c.ServerName, TokenPath(dir), names[0], names[0])
+			return fmt.Errorf("[%s] is now the first of servers: and %s still holds the token of %s: remove that file, or put %s first again (without the file, give %s its own token: ${NAME})", c.ServerName, TokenPath(dir), names[0], names[0], c.ServerName)
 		}
-		if was != "" && c.Auth && c.TokenEnv() == DefaultTokenEnv && c.LiteralToken() == "" {
+		// An unknown new first takes the variable too, while the old one stays.
+		listed := slices.ContainsFunc(c.entries()[1:], func(e Server) bool { return e.Name == names[0] || sameURL(e.URL, urls[names[0]]) })
+		if (was != "" || listed) && c.readsTokenVariable() {
 			return fmt.Errorf("[%s] is now the first of servers: and would be sent the token of %s: put %s first again, or give %s its own token: ${NAME}", c.ServerName, names[0], names[0], c.ServerName)
 		}
 	}
@@ -343,6 +345,27 @@ func (c *Config) checkFirstServer(dir string, state stateFile) error {
 		if _, err := os.Lstat(path); moved && err == nil {
 			return fmt.Errorf("[%s] has the url of another name and %s still holds the token of %s: remove that file, or put the names back", e.Name, path, PublicURL(old))
 		}
+	}
+	return nil
+}
+
+// readsTokenVariable says that c is sent $CARTOGRAPHER_TOKENS.
+func (c *Config) readsTokenVariable() bool {
+	return c.Auth && c.TokenEnv() == DefaultTokenEnv && c.LiteralToken() == ""
+}
+
+// checkUnnamedToken refuses several servers when the state names none (a sole
+// server with auth: false, or an older state) and there is a token whose server
+// is unknown: the first would be sent it.
+func (c *Config) checkUnnamedToken(dir string) error {
+	if len(c.entries()) < 2 {
+		return nil
+	}
+	if _, err := os.Lstat(TokenPath(dir)); err == nil {
+		return fmt.Errorf("servers: lists several and the client does not know whose token %s holds: remove that file, or list only its server and run `cartographer sync` first", TokenPath(dir))
+	}
+	if c.readsTokenVariable() && os.Getenv(DefaultTokenEnv) != "" {
+		return fmt.Errorf("servers: lists several and the client does not know whose token $%s holds: give %s its own token: ${NAME}, or list only its server and run `cartographer sync` first", DefaultTokenEnv, c.ServerName)
 	}
 	return nil
 }
@@ -394,7 +417,13 @@ func (c *Config) serverCaches() map[string]serverState {
 func (c *Config) readCaches(state stateFile) {
 	c.caches = nil
 	for _, name := range c.ServerNames() {
-		if s, ok := state.Servers[name]; ok {
+		s, ok := state.Servers[name]
+		// Departed and listed still: a save that failed after the state file. Its
+		// KBs are what the retried removal unbinds.
+		if i := slices.IndexFunc(state.Departed, func(d DepartedServer) bool { return d.Name == name }); !ok && i >= 0 {
+			s, ok = serverState{KnownKBs: state.Departed[i].KBs}, len(state.Departed[i].KBs) > 0
+		}
+		if ok {
 			if c.caches == nil {
 				c.caches = map[string]serverState{}
 			}

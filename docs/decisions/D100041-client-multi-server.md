@@ -27,6 +27,9 @@ does not read `servers:`.
   The state file remembers the server each one resolved to, the sole one included, and follows a rename: when
   another takes the name over, or the owner leaves while another serves it, the provider is held until the name is
   bound again. Only its own bare names hold a provider.
+- With one server listed `<server>/<kb>` and `<kb>` are one KB for every lookup, the stricter value winning. It is
+  a lookup rule, not a rewrite: it holds before the next sync, after a failed one and on a file edited by hand, and
+  keeps the two entries apart if a second server comes back.
 - A write never takes the first of several servers: `call` refuses a bare name two of them serve, as the bridge
   does, and one naming no KB; a read takes the first and says `server: <name>`.
 - A server that left the list whose url a newly listed name has was renamed; any other left.
@@ -42,6 +45,6 @@ does not read `servers:`.
   an entry that is not under that url is not ours to remove.
 - The state file keeps the list's order: a later server that becomes first is refused while the old first's
   token file is there, or when it would be sent `$CARTOGRAPHER_TOKENS`. A sole server that takes a token has its
-  name and url kept for the same check.
+  name and url kept for the same check; several servers over a token whose server is not known are refused.
 - A token file moves only after the config is saved; until then it is read under its old name.
 - **Downgrade:** restore `.cartographer.yaml.bak-<version>` before running the older client.

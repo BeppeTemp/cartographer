@@ -267,8 +267,8 @@ func resolveConfigTarget(f *directFlags, kbs []string, provider, dir string) (*t
 				}
 			}
 		}
-		kbs = all.RunNames(kbs)
 	}
+	kbs = scoped.RunNames(kbs)
 	// In memory only: nothing below saves the config.
 	if t.View, err = serverView(cfg, t.Server); err != nil {
 		return nil, err

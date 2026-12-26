@@ -1,6 +1,7 @@
 package clientconfig
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -107,10 +108,46 @@ func (c *Config) Moved(name string, perServer map[string][]string) error {
 	if was == "" || err != nil || now == "" || now == was {
 		return nil
 	}
-	if !slices.Contains(c.ServerNames(), was) && !slices.ContainsFunc(c.Departed, func(d DepartedServer) bool { return d.Name == was }) {
-		return nil
+	if !slices.Contains(c.ServerNames(), was) {
+		// Renamed by hand and not synced yet: the same server under its new name.
+		i := slices.IndexFunc(c.Departed, func(d DepartedServer) bool { return d.Name == was })
+		if i < 0 || c.Departed[i].RenamedTo == now {
+			return nil
+		}
 	}
 	return &MovedError{name, was, now}
+}
+
+// AcceptMoves forgets the owner of the bare names a person typed in a bind, so
+// that the server that has each one now is taken. It returns the ones that had
+// moved.
+func (c *Config) AcceptMoves(perServer map[string][]string, typed []string) []*MovedError {
+	var out []*MovedError
+	for _, kb := range typed {
+		var moved *MovedError
+		if errors.As(c.Moved(kb, perServer), &moved) {
+			out = append(out, moved)
+		}
+		delete(c.BoundAt, kb)
+	}
+	return out
+}
+
+// twin is the two spellings of the KB kb names when one server is listed: then
+// <server>/<kb> and <kb> are one KB for every lookup. It holds on the file as it
+// is, before any sync, so nothing has to be rewritten.
+func (c *Config) twin(kb string) (bare, qualified string, ok bool) {
+	at := c.ServerNames()
+	if len(at) != 1 {
+		return "", "", false
+	}
+	if s, k, q := SplitQualified(kb); q {
+		if s != at[0] {
+			return "", "", false
+		}
+		kb = k
+	}
+	return kb, QualifiedName(at[0], kb), true
 }
 
 // ResolveTyped is Resolve for a name a person typed, refused when it moved.
@@ -124,9 +161,10 @@ func (c *Config) ResolveTyped(name string, perServer map[string][]string) (serve
 // RunName is the name a bound KB has in this run, the file keeping it as typed:
 // with the servers merged, <server>/<kb> is <kb> when no other server serves or
 // hands it down, and <kb> is <server>/<kb> when one server serves it and another
-// only hands it down (KBNames names it so: one KB, one name in a run).
+// only hands it down (KBNames names it so: one KB, one name in a run). With
+// one server listed, <server>/<kb> is <kb>.
 func (c *Config) RunName(name string) string {
-	if c == nil || !c.merged {
+	if c == nil || !c.merged && len(c.ServerNames()) != 1 {
 		return name
 	}
 	return c.KBIdentity(name)
@@ -163,7 +201,7 @@ func (c *Config) KBIdentity(name string) string {
 
 // RunNames is RunName over a list, without repeats. nil stays nil.
 func (c *Config) RunNames(names []string) []string {
-	if c == nil || !c.merged {
+	if c == nil || !c.merged && len(c.ServerNames()) != 1 {
 		return names
 	}
 	out := names[:0:0]

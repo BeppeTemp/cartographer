@@ -1360,6 +1360,12 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 	if err != nil {
 		return connectResult{}, err
 	}
+	// A token file a kill left under a name is not for a server added under it.
+	if opts.AddServer && !opts.DryRun && !slices.Contains(existing.ServerNames(), opts.Name) {
+		if err := clientconfig.RemoveServerToken(opts.Dir, opts.Name); err != nil {
+			return connectResult{}, err
+		}
+	}
 	// With several servers connect sets one entry of the list, in memory until
 	// the sync below; view is that server.
 	var view *clientconfig.Config
@@ -1445,6 +1451,9 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 		return connectResult{}, err
 	}
 	all := isAllSelection(opts.KBs)
+	if !all {
+		existing.AcceptMoves(nil, opts.KBs) // a name typed here is taken from who has it
+	}
 	if selected != nil || all {
 		// In memory in every mode, including --dry-run: the projection the run
 		// reports must be the one the selection produces. The write itself is
@@ -1588,6 +1597,10 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 	}
 	// A provider whose projections cannot be resolved (an explicit workspace
 	// that is gone) costs only itself, as in sync (#1502).
+	// A bare name another server had holds its provider, as in sync.
+	if _, moved := holdBare(pullCfg, map[string][]string{opts.Name: pullKBs}, opts.Providers, nil, nil); len(moved) > 0 {
+		return connectResult{}, fmt.Errorf("%s: %w; nothing was written", moved[0].Provider, moved[0].Err)
+	}
 	projections, providerFailures := allProjectionsPartial(pullCfg, opts.Providers, opts.Dir)
 	var holdWarnings []string
 	for _, f := range providerFailures {
@@ -1624,6 +1637,9 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 		}
 		for _, p := range opts.Providers {
 			existing.AddAgent(p)
+		}
+		if healthErr == nil && !early { // the first connect records each owner
+			existing.NoteBound(map[string][]string{opts.Name: kbs})
 		}
 		if opts.DryRun {
 			return nil

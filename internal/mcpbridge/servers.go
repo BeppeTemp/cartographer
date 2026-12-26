@@ -6,6 +6,7 @@ package mcpbridge
 // KB. A token is only ever on the Bridge of its server.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -152,6 +153,68 @@ func (p parentOut) Write(raw []byte) (int, error) {
 	p.b.outMu.Lock()
 	defer p.b.outMu.Unlock()
 	return p.b.Out.Write(raw)
+}
+
+// soleCall is a tools/call with one server listed: <server>/<kb> is <kb> to it,
+// and a bare name another server had is refused as with several (Moved). It
+// returns raw and params as they are when no name changes.
+func (b *Bridge) soleCall(scope Scope, raw []byte, params json.RawMessage) ([]byte, json.RawMessage, error) {
+	var msg, p, args map[string]json.RawMessage
+	if json.Unmarshal(raw, &msg) != nil || json.Unmarshal(params, &p) != nil {
+		return raw, params, nil
+	}
+	_ = json.Unmarshal(p["arguments"], &args)
+	var tool string
+	_ = json.Unmarshal(p["name"], &tool)
+	write := client.ToolRequiresWrite(tool)
+	named, changed := false, false
+	var refused error
+	bare := func(name string) string {
+		named = true
+		out := b.Cfg.RunName(name)
+		changed = changed || out != name
+		// A call picks the server of a read itself, as with several.
+		if write || b.Picked == nil {
+			// The name as typed: <server>/<kb> says which server, and never moves.
+			// The call goes to the one server whatever its cache lists, which a
+			// sync that held every provider did not save.
+			refused = cmp.Or(refused, b.Cfg.Moved(name, map[string][]string{b.Cfg.ServerName: {name}}))
+		}
+		return out
+	}
+	for _, key := range kbArgKeys {
+		var one string
+		var many []string
+		var out any
+		switch {
+		case json.Unmarshal(args[key], &one) == nil && strings.TrimSpace(one) != "":
+			out = bare(strings.TrimSpace(one))
+		case json.Unmarshal(args[key], &many) == nil && len(many) > 0:
+			for i := range many {
+				many[i] = bare(many[i])
+			}
+			out = many
+		default:
+			continue
+		}
+		args[key], _ = json.Marshal(out)
+	}
+	// A write that names no KB goes to the one the session has.
+	in := scope.KBs
+	if scope.All {
+		in = b.Cfg.KnownKBs
+	}
+	if !named && write && len(in) == 1 {
+		bare(in[0])
+	}
+	if refused != nil || !changed {
+		return raw, params, refused
+	}
+	p["arguments"], _ = json.Marshal(args)
+	params, _ = json.Marshal(p)
+	msg["params"] = params
+	raw, _ = json.Marshal(msg)
+	return raw, params, nil
 }
 
 // kbArgKeys are the tool arguments that name a KB.

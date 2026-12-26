@@ -800,8 +800,10 @@ func cmdWorkspaceBind(args []string) int {
 		fmt.Fprintf(os.Stderr, "Error: %s has the read-only profile (providers.%s.access with providers.%s.tools), which the workspace bridge does not carry: remove both keys from .cartographer.yaml to bind workspaces, or keep the profile and skip the binding.\n", provider, provider, provider)
 		return 2
 	}
+	var heard serverFacts
 	if named := append(slices.Clone(kbs), exclude...); len(named) > 0 {
 		facts, listErr, refused := checkMountedKBs(cfg, kbs, exclude)
+		heard = facts
 		if refused {
 			return 2
 		}
@@ -823,9 +825,13 @@ func cmdWorkspaceBind(args []string) int {
 			return 2
 		}
 	}
+	moved := cfg.AcceptMoves(heardNow(cfg, heard), kbs)
 	if err := clientconfig.Save(dir, cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
+	}
+	if len(moved) > 0 {
+		fmt.Println(takenFrom(moved))
 	}
 
 	canonical, _ := clientconfig.CanonicalWorkspacePath(path)

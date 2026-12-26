@@ -453,6 +453,13 @@ func (b *Bridge) dispatch(ctx context.Context, wg *sync.WaitGroup, raw []byte, m
 		b.answerLocally(scope, m)
 		return
 	}
+	if !b.multi() && b.Fixed == nil && b.Cfg != nil && m.Method == "tools/call" {
+		var err error
+		if raw, m.Params, err = b.soleCall(scope, raw, m.Params); err != nil {
+			b.writeError(m.ID, -32000, err.Error())
+			return
+		}
+	}
 	if b.isPluginCall(m) {
 		b.dispatchPluginCall(ctx, wg, scope, raw, m)
 		return
@@ -1200,8 +1207,17 @@ func sameID(a, b json.RawMessage) bool {
 		return v
 	}
 	switch v := value(a).(type) {
-	case string, json.Number:
+	case string:
 		return v == value(b)
+	case json.Number:
+		w, ok := value(b).(json.Number)
+		if !ok || v == w {
+			return ok
+		}
+		// A server echoes 1.0 as 1 and 2^63+1 as a float.
+		x, errX := v.Float64()
+		y, errY := w.Float64()
+		return errX == nil && errY == nil && x == y
 	}
 	return false
 }
