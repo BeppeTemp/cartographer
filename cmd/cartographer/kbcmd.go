@@ -503,14 +503,16 @@ func attachOrigin(path, authorName, authorEmail string, fallbackIdentity bool, o
 		}
 		if strings.Contains(err.Error(), "src refspec") {
 			// Not an authentication problem: the branch has no commit yet.
-			if hintable(runtime.GOOS, path) {
+			if opts.nothingKept {
+				fmt.Fprintln(w, "Hint: the KB has no commit to push — git could not make the initial commit (often: committer identity unknown)")
+			} else if hintable(runtime.GOOS, path) {
 				fmt.Fprintf(w, "Hint: the KB has no commit to push — git could not make the initial commit (often: committer identity unknown). Commit it, which also shows why it failed: git -C %s commit -m %q\n", hintQuote(runtime.GOOS, path), "init: KB initialized")
 			} else {
 				fmt.Fprintln(w, "Hint: the KB has no commit to push — git could not make the initial commit (often: committer identity unknown). Commit it with git in the KB folder, which also shows why it failed")
 			}
 			return originResult{err: err, branch: branch}
 		}
-		writePushRefusalHintsFor(w, err, remote, authorName, authorEmail, fallbackIdentity)
+		writeScaffoldRefusalHints(w, gitx.RemoteText(err), remote, authorName, authorEmail, fallbackIdentity, opts.nothingKept)
 		return originResult{err: err, branch: branch, protected: refusalNamesProtectedBranch(gitx.RemoteText(err), fallbackIdentity)}
 	}
 	// origin/HEAD is set now so a sibling's relations read is available on its
@@ -552,10 +554,20 @@ func writePushRefusalHintsFor(w io.Writer, err error, remote, authorName, author
 // because a membership rule and a branch protection both end with
 // "pre-receive hook declined" (D1063); authentication only when neither fits.
 func writePushRefusalHints(w io.Writer, gitOut, remote, authorName, authorEmail string, fallbackIdentity bool) {
+	writeScaffoldRefusalHints(w, gitOut, remote, authorName, authorEmail, fallbackIdentity, false)
+}
+
+// writeScaffoldRefusalHints is writePushRefusalHints for a scaffold.
+// nothingKept (scaffoldOptions) leaves no commit to re-author, and its author
+// comes from the server's configuration, never from git's.
+func writeScaffoldRefusalHints(w io.Writer, gitOut, remote, authorName, authorEmail string, fallbackIdentity, nothingKept bool) {
+	const setIdentity = "set an identity the forge knows in git.identities (the KB's entry, or default) in the server's configuration: the next attempt authors with it."
 	switch {
 	case gitx.IsIdentityRejection(gitOut):
 		fmt.Fprintf(w, "Hint: the remote refused the commit's author, %s <%s>; authentication worked.\n", authorName, authorEmail)
-		if fallbackIdentity {
+		if nothingKept {
+			fmt.Fprintln(w, "Hint: "+setIdentity)
+		} else if fallbackIdentity {
 			fmt.Fprintln(w, "Hint: git has no identity of yours, so the server identity was used. Set a git identity the forge knows (git config --global user.email \"<an email of your forge account>\", or a per-folder identity), then re-author the commit as printed below.")
 		} else {
 			fmt.Fprintln(w, "Hint: that is the identity git resolves for this folder. Use an email of your forge account (git config --global user.email, or a per-folder identity), then re-author the commit: git commit --amend --reset-author --no-edit in the KB.")
@@ -566,12 +578,20 @@ func writePushRefusalHints(w io.Writer, gitOut, remote, authorName, authorEmail 
 		// configured, is an inferred identity refusal; a decline that quotes a
 		// reason stays a protected branch below.
 		fmt.Fprintf(w, "Hint: the remote gave no reason for declining the push (only the generic \"hook declined\"); the commits carry the server's fallback identity, %s <%s>, and git has no identity of yours, so an author rule is the likely cause (inferred).\n", authorName, authorEmail)
-		fmt.Fprintln(w, "Hint: set a git identity the forge knows (git config --global user.email \"<an email of your forge account>\", or a per-folder identity), then re-author the commit as printed below. A protected branch or another hook would give the same output: if the identity is already right, check the branch protection too.")
+		if nothingKept {
+			fmt.Fprintln(w, "Hint: "+setIdentity+" A protected branch or another hook would give the same output: if the identity is already right, check the branch protection too.")
+		} else {
+			fmt.Fprintln(w, "Hint: set a git identity the forge knows (git config --global user.email \"<an email of your forge account>\", or a per-folder identity), then re-author the commit as printed below. A protected branch or another hook would give the same output: if the identity is already right, check the branch protection too.")
+		}
 	case gitx.IsProtectedBranchRejection(gitOut) && !gitx.NamesProtectedBranch(gitOut):
 		// A decline that does not say it is a branch protection (#2875): the
 		// remote's rule may be about the author or about the branch.
 		fmt.Fprintln(w, "Hint: the remote refused the push by one of its own rules (its reason is quoted above) and did not say it is a branch protection.")
-		fmt.Fprintf(w, "Hint: if the rule is about the author (%s <%s>), re-author the commit with an identity the forge knows: git config --global user.email \"<an email of your forge account>\", then git commit --amend --reset-author --no-edit in the KB (or, once the KB is mounted, cartographer kb reauthor <kb>).\n", authorName, authorEmail)
+		if nothingKept {
+			fmt.Fprintf(w, "Hint: if the rule is about the author (%s <%s>), %s\n", authorName, authorEmail, setIdentity)
+		} else {
+			fmt.Fprintf(w, "Hint: if the rule is about the author (%s <%s>), re-author the commit with an identity the forge knows: git config --global user.email \"<an email of your forge account>\", then git commit --amend --reset-author --no-edit in the KB (or, once the KB is mounted, cartographer kb reauthor <kb>).\n", authorName, authorEmail)
+		}
 		fmt.Fprintln(w, "Hint: otherwise it is the branch protection: push with an account allowed to, or ask for the rule to be lifted on this branch.")
 	case gitx.IsProtectedBranchRejection(gitOut):
 		fmt.Fprintln(w, "Hint: the branch is protected for this account: the remote refuses a direct push to it. Push with an account allowed to, or ask for the protection to be lifted on this branch.")
