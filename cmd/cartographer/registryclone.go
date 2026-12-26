@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"os"
@@ -15,24 +14,13 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/kbregistry"
 )
 
-const (
-	// registryMarkKey, in a clone's local git config, names the registry KB
-	// that created or adopted the folder.
-	registryMarkKey = "cartographer.registry"
-	// registryUnpushedKey marks a scaffold whose push failed: the next call
-	// pushes it instead of creating it again.
-	registryUnpushedKey = "cartographer.registryunpushed"
-	// The commit of a kept scaffold and its author: only a folder still at that
-	// commit, with nothing changed, may be dropped.
-	registryScaffoldKey    = "cartographer.registryscaffold"
-	registryAuthorNameKey  = "cartographer.registryauthorname"
-	registryAuthorEmailKey = "cartographer.registryauthoremail"
-)
+// registryMarkKey, in a clone's local git config, names the registry KB that
+// created or adopted the folder.
+const registryMarkKey = "cartographer.registry"
 
 var (
 	errRemoteNotAllowed = errors.New("the remote is not under any prefix of registry.remotes in the server's configuration")
 	errRemoteNotKB      = errors.New("the remote holds content that is not a KB: it is not scaffolded")
-	errScaffoldChanged  = errors.New("the remote has other commits and the folder under data holds changes beyond its unpushed scaffold: it is kept, move it aside by hand")
 	errRemoteMismatch   = errors.New("remote_mismatch: the folder under data has another origin than the entry's remote")
 )
 
@@ -45,8 +33,10 @@ var (
 // remote. On success the folder carries the registry's mark.
 //
 // A new folder is built under registryScratch and renamed into place with its
-// keys set: a server stopped at any point leaves no folder that a later call
-// would take for a finished one, or refuse.
+// keys set: a server stopped at any point, or a refused push, leaves no folder
+// that a later call would take for a finished one, or refuse. The next call
+// makes the scaffold again. Nothing but an empty directory at <data>/<name> is
+// ever removed.
 func cloneRegistryKB(spec config.KBSpec, name string, cfg *config.Config) (dest string, scaffolded bool, adopted []string, err error) {
 	// Before any git process: kbregistry.Read has asked already.
 	remotes, err := kbregistry.ParseRemotes(cfg.Registry.Remotes)
@@ -67,15 +57,10 @@ func cloneRegistryKB(spec config.KBSpec, name string, cfg *config.Config) (dest 
 		}
 	}
 	if existed {
+		// A folder this call did not clone is never removed.
 		if err := checkRegistryOrigin(dest, spec.Remote); err != nil {
 			return "", false, nil, err
 		}
-		if gitx.ConfigTrue(dest, registryUnpushedKey) {
-			return pushRegistryScaffold(spec, name, cfg, env)
-		}
-	}
-	if existed {
-		// A folder this call did not clone is never removed.
 		if !isKBDir(dest) {
 			return "", false, nil, errors.New("the folder under data is not a KB: it is not scaffolded")
 		}
@@ -109,28 +94,20 @@ func cloneRegistryKB(spec config.KBSpec, name string, cfg *config.Config) (dest 
 
 	res, err := scaffoldKBOnRemote(scaffoldOptions{
 		dataDir: scratch, name: name, remote: spec.Remote, branch: spec.BranchOverride,
-		noOrphan: true, env: env,
+		noOrphan: true, nothingKept: true, env: env,
 		w:      registryLog{name: name, remote: spec.Remote, scratch: scratch, data: cfg.Data},
 		author: func(string) (string, string, bool) { return registryAuthor(cfg, name) },
 	})
 	if err != nil {
-		if _, ok, _ := gitx.RemoteURLIfConfigured(built, "origin"); ok {
-			// Only the push failed (D156).
-			if lostRegistryRace(built, env) {
-				return cloneWinner(spec, name, cfg, env, err)
-			}
-			if merr := keepRegistryScaffold(built, cfg, name); merr != nil {
-				return "", false, nil, errors.Join(err, merr)
-			}
-			_, _, _, merr := placeRegistryKB(built, dest, cfg, false, nil)
-			return "", false, nil, errors.Join(err, merr)
-		}
-		// Nothing was pushed: whatever is left is a partial scaffold.
-		if rerr := os.RemoveAll(built); rerr != nil {
-			return "", false, nil, errors.Join(err, rerr)
-		}
 		// Another server may have published between the clone and the push.
-		return cloneWinner(spec, name, cfg, env, err)
+		// A push refused for another reason fails this call, also when it
+		// left the default branch on the remote. The scratch is removed on
+		// return.
+		_, attached, _ := gitx.RemoteURLIfConfigured(built, "origin")
+		if !attached || lostRegistryRace(built, env) {
+			return cloneWinner(spec, name, cfg, env, err)
+		}
+		return "", false, nil, err
 	}
 	logRegistryScaffold(name, spec.Remote)
 	if len(res.adopted) > 0 {
@@ -138,7 +115,7 @@ func cloneRegistryKB(spec config.KBSpec, name string, cfg *config.Config) (dest 
 		if res.replacedReadme {
 			replaced = "; replaced README.md"
 		}
-		log.Printf("registry: KB %q adopted the forge's initial commit on %s: %s%s", name, res.originBranch, strings.Join(res.adopted, ", "), replaced)
+		log.Printf("registry: KB %q adopted the forge's initial commit on %s: %s%s", name, res.originBranch, escapeControl(strings.Join(res.adopted, ", ")), replaced)
 	}
 	return placeRegistryKB(built, dest, cfg, true, res.adopted)
 }
@@ -151,60 +128,6 @@ func registryAuthor(cfg *config.Config, name string) (author, email string, fall
 	}
 	n, e := kb.ServerIdentity()
 	return n, e, true
-}
-
-// keepRegistryScaffold records what a scaffold whose push failed holds.
-func keepRegistryScaffold(dir string, cfg *config.Config, name string) error {
-	head, err := gitx.HeadSHA(dir)
-	if err != nil {
-		return err
-	}
-	author, email, _ := registryAuthor(cfg, name)
-	for _, kv := range [][2]string{
-		{registryScaffoldKey, head},
-		{registryAuthorNameKey, author},
-		{registryAuthorEmailKey, email},
-		{registryUnpushedKey, "true"},
-	} {
-		if err := gitx.SetLocalConfig(dir, kv[0], kv[1]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// untouchedScaffold reports that the kept folder holds the scaffold and nothing
-// else: a server may have mounted it and written to it since.
-func untouchedScaffold(dir string) bool {
-	head, err := gitx.HeadSHA(dir)
-	if err != nil || head != gitx.ConfigValue(dir, registryScaffoldKey) {
-		return false
-	}
-	status, err := gitx.Status(dir)
-	return err == nil && strings.TrimSpace(status) == ""
-}
-
-// scaffoldPublished reports that a fetched branch of origin holds the kept
-// scaffold: it was pushed, by hand or by a sync, or in part. The scaffold is the
-// recorded commit, or the HEAD of a folder that still is a KB: the guidance of a
-// refused push says to re-author the commit, which changes its id.
-func scaffoldPublished(dir string) bool {
-	commits := []string{gitx.ConfigValue(dir, registryScaffoldKey)}
-	if isKBDir(dir) {
-		commits = append(commits, "HEAD")
-	}
-	branches, err := gitx.RemoteTrackingBranches(dir, "origin")
-	if err != nil {
-		return false
-	}
-	for _, b := range branches {
-		for _, c := range commits {
-			if ok, err := gitx.IsAncestor(dir, c, "origin/"+b); c != "" && err == nil && ok {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // isKBDir reports whether dir has the file kb.Open asks for, without the writes
@@ -345,84 +268,13 @@ func cloneWinner(spec config.KBSpec, name string, cfg *config.Config, env []stri
 	return placeRegistryKB(built, dest, cfg, false, nil)
 }
 
-// pushRegistryScaffold finishes a scaffold kept after a refused push: the
-// branch it is on, then the entry's branch when that is another one. An
-// untouched, unpublished scaffold whose author git.identities no longer names
-// is made again, so that a corrected identity reaches the forge. A folder with
-// anything beyond the scaffold is never removed.
-func pushRegistryScaffold(spec config.KBSpec, name string, cfg *config.Config, env []string) (string, bool, []string, error) {
-	dest := filepath.Join(cfg.Data, name)
-	current, err := gitx.Branch(dest)
-	if err != nil {
-		return "", false, nil, err
-	}
-	author, email, _ := registryAuthor(cfg, name)
-	stale := author != gitx.ConfigValue(dest, registryAuthorNameKey) || email != gitx.ConfigValue(dest, registryAuthorEmailKey)
-	if stale && untouchedScaffold(dest) && gitx.Fetch(dest, "origin", env...) == nil && !scaffoldPublished(dest) {
-		if err := os.RemoveAll(dest); err != nil {
-			return "", false, nil, err
-		}
-		return cloneRegistryKB(spec, name, cfg)
-	}
-	if err := gitx.PushSetUpstream(dest, "origin", current, env...); err != nil {
-		if lostRegistryRace(dest, env) {
-			if scaffoldPublished(dest) {
-				// Others have built on it: it is a KB's clone like any other.
-				if err := gitx.SetLocalConfig(dest, registryUnpushedKey, "false"); err != nil {
-					return "", false, nil, err
-				}
-				if err := markRegistryKB(dest, cfg); err != nil {
-					return "", false, nil, err
-				}
-				return dest, false, nil, nil
-			}
-			if !untouchedScaffold(dest) {
-				return "", false, nil, errors.Join(errScaffoldChanged, err)
-			}
-			if rerr := os.RemoveAll(dest); rerr != nil {
-				return "", false, nil, errors.Join(err, rerr)
-			}
-			return cloneWinner(spec, name, cfg, env, err)
-		}
-		writePushRefusalHintsForRegistry(name, spec.Remote, dest, err)
-		return "", false, nil, err
-	}
-	if want := spec.BranchOverride; want != "" && want != current {
-		if err := pushKBBranch(dest, want, env...); err != nil {
-			writePushRefusalHintsForRegistry(name, spec.Remote, dest, err)
-			return "", false, nil, err
-		}
-	}
-	if err := gitx.SetRemoteHeadAuto(dest, "origin", current, env...); err != nil {
-		log.Printf("registry: KB %q: origin/HEAD not set: %v", name, err)
-	}
-	if err := gitx.SetLocalConfig(dest, registryUnpushedKey, "false"); err != nil {
-		return "", false, nil, err
-	}
-	if err := markRegistryKB(dest, cfg); err != nil {
-		return "", false, nil, err
-	}
-	logRegistryScaffold(name, spec.Remote)
-	return dest, true, nil, nil
-}
-
-// writePushRefusalHintsForRegistry logs the hints of `kb create` for a retried
-// push. They name the author of the kept commit, the one the forge was sent.
-func writePushRefusalHintsForRegistry(name, remote, dest string, cause error) {
-	author, email := gitx.ConfigValue(dest, registryAuthorNameKey), gitx.ConfigValue(dest, registryAuthorEmailKey)
-	_, serverEmail := kb.ServerIdentity()
-	w := registryLog{name: name, remote: remote}
-	fmt.Fprintln(w, "Error:", cause)
-	writePushRefusalHintsFor(w, cause, remote, author, email, email == serverEmail)
-}
-
 func logRegistryScaffold(name, remote string) {
 	log.Printf("registry: scaffolded KB %q on %s", name, gitx.RedactRemoteURL(remote))
 }
 
 // registryLog is the diagnostics writer of the server: one redacted log line
 // per line written. A path under scratch is shown where the folder ends up,
-// under data: the hints of `kb create` name it.
+// under data: the identity warning of `kb create` names it.
 type registryLog struct{ name, remote, scratch, data string }
 
 var _ io.Writer = registryLog{}

@@ -165,16 +165,6 @@ func ConfigTrue(dir, key string) bool {
 	return err == nil && strings.TrimSpace(out) == "true"
 }
 
-// ConfigValue is the value the git configuration in effect in dir gives key,
-// "" when it is unset or git does not answer.
-func ConfigValue(dir, key string) string {
-	out, err := runGit(dir, "config", "--get", key)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimRight(out, "\r\n")
-}
-
 // SetLocalConfig sets key to value in the own config file of the repository at
 // dir ("git config --local"), which is never committed or pushed and goes away
 // with the folder.
