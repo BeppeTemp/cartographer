@@ -45,8 +45,8 @@ func checkBranchFlag(fs *flag.FlagSet, value string) (string, int) {
 // the remote's default branch when it already has refs (a forge's initial
 // commit is adopted on it, D264), gitx.DefaultBranch for an empty one. An
 // unreachable remote reads as empty: the push that follows reports the failure.
-func remoteTargetBranch(remote string) string {
-	refs, err := gitx.LsRemote(os.TempDir(), remote)
+func remoteTargetBranch(remote string, env ...string) string {
+	refs, err := gitx.LsRemote(os.TempDir(), remote, env...)
 	if err != nil || !refs.HasRefs {
 		return gitx.DefaultBranch
 	}
@@ -75,11 +75,11 @@ func canonicalOf(refs gitx.RemoteRefs) string {
 // it with upstream tracking and leaves the clone on it (D1093): the second step
 // of `kb create --branch`, after the default branch carrying the settings.yaml
 // is on the remote. Nothing on the remote is deleted or rewritten.
-func pushKBBranch(path, branch string) error {
+func pushKBBranch(path, branch string, env ...string) error {
 	if err := gitx.CheckoutNewBranch(path, branch, "HEAD"); err != nil {
 		return err
 	}
-	return gitx.PushSetUpstream(path, "origin", branch)
+	return gitx.PushSetUpstream(path, "origin", branch, env...)
 }
 
 // serverConfigFile is the server YAML `kb clone --branch` edits: --config, or
