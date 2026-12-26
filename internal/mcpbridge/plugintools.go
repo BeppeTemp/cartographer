@@ -528,6 +528,9 @@ func (c *sessionClient) listTools(ctx context.Context, scope Scope) ([]client.To
 // newRequest, endpoint and access check as forward; a JSON-RPC error comes back
 // as an error.
 func (b *Bridge) exchange(ctx context.Context, scope Scope, method string, params json.RawMessage) (json.RawMessage, error) {
+	if b.multi() {
+		return b.routedExchange(ctx, scope, method, params)
+	}
 	id := json.RawMessage(fmt.Sprintf(`"cartographer-plugin-%d"`, b.pl.seq.Add(1)))
 	m := message{ID: id, Method: method, Params: params}
 	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
@@ -538,6 +541,20 @@ func (b *Bridge) exchange(ctx context.Context, scope Scope, method string, param
 	req, err := b.newRequest(ctx, scope, reqURL, raw, m)
 	if err != nil {
 		return nil, err
+	}
+	// The same one-at-a-time rule as dispatch, up to checkAccess below. A single
+	// server's Bridge does not take it: its read loop would wait on a plugin.
+	release := func() {}
+	if b.perServer && b.awaitingAccess(scope) {
+		b.accessGate.Lock()
+		release = sync.OnceFunc(b.accessGate.Unlock)
+		defer release()
+		if b.isServerTooOld() {
+			return nil, errServerTooOld
+		}
+		if !b.awaitingAccess(scope) {
+			release()
+		}
 	}
 	resp, err := client.HTTPClient(b.HTTP, b.Cfg.InsecureHTTPAllowed()).Do(req)
 	if err != nil {
@@ -560,6 +577,12 @@ func (b *Bridge) exchange(ctx context.Context, scope Scope, method string, param
 	}
 	if !b.checkAccess(scope, resp) {
 		return nil, errServerTooOld
+	}
+	b.mu.Lock()
+	confirmed := b.confirmedLocked(scope)
+	b.mu.Unlock()
+	if confirmed {
+		release()
 	}
 	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" {
 		b.mu.Lock()

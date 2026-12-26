@@ -51,6 +51,9 @@ type mcpEntry struct {
 	// own is the authentication of the entry's server when a sync follows
 	// several; nil takes the caller's.
 	own *entryAuth
+	// passEnv are, on a bridge entry over several servers, the token variables
+	// of all of them.
+	passEnv []string
 }
 
 type entryAuth struct {
@@ -958,7 +961,7 @@ func appendUnique(list []string, extra ...string) []string {
 func emitMCPEntry(provider string, entry mcpEntry, auth bool, tokenEnv string) (*configurator.EmitResult, string, error) {
 	opts := configurator.ForOpenCodeMajor(openCodeMajorFor(provider))
 	if entry.Bridge {
-		spec, err := bridgeServerSpec(provider, auth, tokenEnv)
+		spec, err := bridgeServerSpec(provider, auth, tokenEnv, entry.passEnv...)
 		if err == nil {
 			r, err := configurator.EmitServer(entry.Name, spec, configurator.Provider(provider), opts)
 			return r, "", err
@@ -1396,8 +1399,9 @@ func evalOrSelf(p string) string {
 // bridgeServerSpec is the stdio entry of the bridge for one provider. The token
 // is not written anywhere: the bridge reads it from its own environment (or the
 // private token file, D699); only Codex, which filters the environment of an
-// MCP server, has to be told to pass the variable on.
-func bridgeServerSpec(provider string, auth bool, tokenEnv string) (configurator.ServerSpec, error) {
+// MCP server, has to be told to pass the variable on. servers are the token
+// variables of every server, which the bridge reaches too.
+func bridgeServerSpec(provider string, auth bool, tokenEnv string, servers ...string) (configurator.ServerSpec, error) {
 	command, err := bridgeCommand()
 	if err != nil {
 		return configurator.ServerSpec{}, err
@@ -1406,6 +1410,7 @@ func bridgeServerSpec(provider string, auth bool, tokenEnv string) (configurator
 	if auth && tokenEnv != "" {
 		spec.PassEnv = []string{tokenEnv}
 	}
+	spec.PassEnv = appendUnique(spec.PassEnv, servers...)
 	return spec, nil
 }
 

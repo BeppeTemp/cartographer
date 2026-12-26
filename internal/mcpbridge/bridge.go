@@ -86,6 +86,13 @@ type Bridge struct {
 	// Narrow is the --kb of a run with a client config: the resolved scope is
 	// restricted to these names (Scope.Narrow), after Resolve and after roots.
 	Narrow []string
+	// Tokens is the bearer token of each server, by name (empty with auth
+	// off). With several the session is routed by KB (servers.go).
+	Tokens map[string]string
+
+	servers serverSet
+	// kbName is, on the Bridge of one server, the session's name of its KB.
+	kbName func(string) string
 
 	outMu sync.Mutex
 	logMu sync.Mutex // logf is called from the read loop and from plugin calls
@@ -189,6 +196,7 @@ func (b *Bridge) Run(ctx context.Context) error {
 		// has no write deadline. A call is bounded by the session context.
 		b.HTTP = &http.Client{}
 	}
+	b.mergeServers()
 	lines := make(chan line)
 	// send hands one item to Run, or gives up when the session is over: a send
 	// that ignored ctx would block this goroutine forever once Run returned.
@@ -434,7 +442,7 @@ func (b *Bridge) dispatch(ctx context.Context, wg *sync.WaitGroup, raw []byte, m
 		b.dispatchPluginCall(ctx, wg, scope, raw, m)
 		return
 	}
-	if b.awaitingAccess(scope) {
+	if !b.multi() && b.awaitingAccess(scope) {
 		// TRAP: until the server has confirmed read-only mode, forward one
 		// message at a time and wait for its confirmation. Concurrent forwards
 		// would put the next requests on an old server that ignores
@@ -830,6 +838,10 @@ func (b *Bridge) authorize(req *http.Request) error {
 // release is called once the access check of a response that opens an event
 // stream has passed, before the stream is relayed.
 func (b *Bridge) forward(ctx context.Context, scope Scope, raw []byte, m message, release func()) {
+	if b.multi() {
+		b.route(ctx, scope, raw, m)
+		return
+	}
 	reqURL, err := b.endpoint(scope)
 	if err != nil {
 		b.writeError(m.ID, -32000, err.Error())

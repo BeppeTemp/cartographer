@@ -46,7 +46,11 @@ func (b *Bridge) author(scope Scope, params json.RawMessage) string {
 // decides, else what git resolves in the repository the KB was bound from.
 // Several such repositories must agree.
 func (b *Bridge) identity(scope Scope, kb string) string {
-	if v, found, problem := b.Cfg.Identity(kb); found {
+	name := kb // as the client file knows it
+	if b.kbName != nil {
+		name = b.kbName(kb)
+	}
+	if v, found, problem := b.Cfg.Identity(name); found {
 		if problem != "" {
 			b.warnIdentity(kb, problem)
 		}
