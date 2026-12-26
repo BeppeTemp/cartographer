@@ -3,6 +3,7 @@ package clientconfig_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -616,13 +617,13 @@ func TestEveryYamlFieldIsWrittenBySave(t *testing.T) {
 		t.Fatalf("read back: %v", err)
 	}
 	raw := string(data)
-	for _, key := range []string{"server", "providers", "placeholders", "knowledge_bases"} {
+	for _, key := range []string{"servers", "providers", "placeholders", "knowledge_bases"} {
 		if !hasKey(raw, key) {
 			t.Errorf("Save omitted %q:\n%s", key, raw)
 		}
 	}
 	for _, key := range []string{"url", "name", "auth", "token", "search_roots", "paths"} {
-		if !strings.Contains(raw, "\n  "+key+":") {
+		if !regexp.MustCompile(`(?m)^ +(- )?` + key + `:`).MatchString(raw) {
 			t.Errorf("Save omitted the grouped %q:\n%s", key, raw)
 		}
 	}

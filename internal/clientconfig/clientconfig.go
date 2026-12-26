@@ -437,7 +437,6 @@ func (b ClientBinding) MarshalYAML() (interface{}, error) {
 // machine-written lists (agents, sync_timer_opt_out) live in the state file
 // (D747, D906) and are read from the YAML solely through legacyCaches.
 type yamlConfig struct {
-	Server         serverGroup              `yaml:"server"`
 	Servers        []serverGroup            `yaml:"servers,omitempty"`
 	Defaults       defaultsGroup            `yaml:"defaults,omitempty"`
 	Providers      map[string]providerEntry `yaml:"providers,omitempty"`
@@ -468,6 +467,7 @@ type placeholderGroup struct {
 // for as long as a file holds it, so one on a read-only mount keeps working. A
 // key set at both places with different values is refused (layoutConflicts).
 type flatLayout struct {
+	Server            serverGroup       `yaml:"server"`
 	ServerURL         string            `yaml:"server_url"`
 	ServerName        string            `yaml:"server_name"`
 	Auth              bool              `yaml:"auth"`
@@ -488,23 +488,24 @@ type flatLayout struct {
 	Identities   map[string]string             `yaml:"identities"`
 }
 
-// readFlat fills what the grouped layout does not set from the flat keys.
-func (y *yamlConfig) readFlat(doc *yaml.Node, f flatLayout) {
+// readFlat fills what the grouped layout does not set from the flat keys: the
+// server ones go into f.Server, the single-server form Load falls back to.
+func (y *yamlConfig) readFlat(doc *yaml.Node, f *flatLayout) {
 	has := func(path string) bool { return lookup(doc, path) != nil }
 	if !has("server.url") {
-		y.Server.URL = f.ServerURL
+		f.Server.URL = f.ServerURL
 	}
 	if !has("server.name") {
-		y.Server.Name = f.ServerName
+		f.Server.Name = f.ServerName
 	}
 	if !has("server.auth") {
-		y.Server.Auth = f.Auth
+		f.Server.Auth = f.Auth
 	}
 	if !has("server.token") {
-		y.Server.Token = f.Token
+		f.Server.Token = f.Token
 	}
 	if !has("server.allow_insecure_http") {
-		y.Server.AllowInsecureHTTP = f.AllowInsecureHTTP
+		f.Server.AllowInsecureHTTP = f.AllowInsecureHTTP
 	}
 	if !has("placeholders.search_roots") {
 		y.Placeholders.SearchRoots = f.SearchRoots
@@ -523,7 +524,7 @@ func absentKey(doc *yaml.Node, path string) bool {
 	if lookup(doc, path) != nil {
 		return false
 	}
-	for _, m := range Retired.Moved {
+	for _, m := range slices.Concat(Retired.Moved, legacyServerKeys) {
 		if m.To == path {
 			return lookup(doc, m.From) == nil
 		}
@@ -719,7 +720,7 @@ func Load(dir string) (*Config, error) {
 	}
 	var yamlDoc yaml.Node
 	_ = yaml.Unmarshal(data, &yamlDoc) // parsed above: it cannot fail here
-	y.readFlat(&yamlDoc, flat)
+	y.readFlat(&yamlDoc, &flat)
 	var legacy legacyCaches
 	if err := yaml.Unmarshal(data, &legacy); err != nil {
 		return nil, fmt.Errorf("clientconfig: parse caches %s: %w", Path(dir), err)
@@ -727,18 +728,18 @@ func Load(dir string) (*Config, error) {
 	cfg := Config{
 		// The pre-#329 default is migrated on read, so the next connect or
 		// sync writes the working URL into every client's MCP config.
-		ServerURL:         defaults.MigrateLegacyMCPURL(y.Server.URL),
-		ServerName:        y.Server.Name,
-		Auth:              y.Server.Auth,
-		Token:             y.Server.Token,
+		ServerURL:         defaults.MigrateLegacyMCPURL(flat.Server.URL),
+		ServerName:        flat.Server.Name,
+		Auth:              flat.Server.Auth,
+		Token:             flat.Server.Token,
 		Clients:           flat.Clients,
 		Scopes:            flat.Scopes,
 		UnboundModes:      flat.UnboundModes,
 		KBOptions:         flat.KBOptions,
 		Workspaces:        flat.Workspaces,
 		Plugins:           y.Plugins,
-		AllowInsecureHTTP: y.Server.AllowInsecureHTTP,
-		CAFilePath:        y.Server.CAFile,
+		AllowInsecureHTTP: flat.Server.AllowInsecureHTTP,
+		CAFilePath:        flat.Server.CAFile,
 		UsageScan:         true, // absent `usage_scan` key defaults to true
 
 		SearchRoots:  y.Placeholders.SearchRoots,
@@ -750,7 +751,7 @@ func Load(dir string) (*Config, error) {
 	}
 	list := lookup(&yamlDoc, "servers") != nil
 	if list {
-		if cfg.Servers, err = readServers(&yamlDoc, y.Servers, y.Server); err != nil {
+		if cfg.Servers, err = readServers(&yamlDoc, y.Servers, flat.Server); err != nil {
 			return nil, fmt.Errorf("clientconfig: %s: %w", Path(dir), err)
 		}
 		s := cfg.Servers[0]
@@ -786,8 +787,15 @@ func Load(dir string) (*Config, error) {
 	// absent key: an explicit empty one is the operator's.
 	root := documentMapping(&yamlDoc)
 	absent := func(path string) bool { return root == nil || absentKey(&yamlDoc, path) }
-	// The entries of a list took their own defaults (readServers).
-	single := func(path string) bool { return !list && absent(path) }
+	// The defaults of server.<key> are those of the first entry: a sole entry of
+	// a list is defaulted like the server: group it replaced.
+	single := func(path string) bool {
+		if !list {
+			return absent(path)
+		}
+		items := lookup(&yamlDoc, "servers").Content
+		return len(items) == 1 && lookup(items[0], strings.TrimPrefix(path, "server.")) == nil
+	}
 	cfg.loadDefaulted = map[string]string{}
 	if single("server.url") {
 		cfg.ServerURL = defaultServerURL()
@@ -797,7 +805,7 @@ func Load(dir string) (*Config, error) {
 		cfg.ServerName = defaultServerName
 		cfg.loadDefaulted["server.name"] = cfg.ServerName
 	}
-	if single("server.token") && cfg.Token == "" {
+	if single("server.token") && (list || cfg.Token == "") {
 		cfg.Token = EnvRefToken(DefaultTokenEnv)
 		cfg.loadDefaulted["server.token"] = cfg.Token
 	}
@@ -842,7 +850,12 @@ func Load(dir string) (*Config, error) {
 	}
 	cfg.dropUnsupportedProviders(nil)
 	for _, h := range Retired.Find(&yamlDoc) {
-		cfg.Warnings = append(cfg.Warnings, h.Message())
+		if !legacyServerPath(h.Path) {
+			cfg.Warnings = append(cfg.Warnings, h.Message())
+		}
+	}
+	if !list && root != nil && hasServerForm(root) {
+		cfg.Warnings = append(cfg.Warnings, Path(dir)+" still has the single-server form; the next sync rewrites it into servers:")
 	}
 	cfg.Warnings = append(cfg.Warnings, cfg.identityWarnings()...)
 	warnLegacyOnce(Path(dir), legacyTransversalWarnings(data))
@@ -958,7 +971,7 @@ func SaveWouldRewrite(dir string, cfg *Config) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	schemaFor(doc).Render(doc)
+	Schema.Render(doc)
 	data, err := settingschema.Encode(doc)
 	if err != nil {
 		return false, fmt.Errorf("clientconfig: marshal: %w", err)
@@ -970,7 +983,7 @@ func SaveWouldRewrite(dir string, cfg *Config) (bool, error) {
 // yamlDocument is the document Save writes for cfg over what dir holds now.
 func yamlDocument(dir string, cfg *Config) (*yaml.Node, error) {
 	y := yamlConfig{
-		Server:       serverGroup{URL: cfg.ServerURL, Name: cfg.ServerName, Auth: cfg.Auth, Token: cfg.Token, AllowInsecureHTTP: cfg.AllowInsecureHTTP, CAFile: cfg.CAFilePath},
+		Servers:      cfg.entries(),
 		Placeholders: placeholderGroup{Paths: cfg.Paths, Ignored: cfg.IgnoredPaths},
 		Plugins:      cfg.Plugins,
 
@@ -998,11 +1011,6 @@ func yamlDocument(dir string, cfg *Config) (*yaml.Node, error) {
 	if existing, err = migrateLayout(existing); err != nil {
 		return nil, fmt.Errorf("clientconfig: %s: %w", Path(dir), err)
 	}
-	// The list once the file has one or a second server exists; server: until then.
-	var had yaml.Node
-	if len(cfg.Servers) > 1 || (yaml.Unmarshal(existing, &had) == nil && lookup(&had, "servers") != nil) {
-		y.Servers = cfg.entries()
-	}
 	doc, err := buildDocument(existing, &y, cfg.Extra, cfg.keptLegacyKeys())
 	if errors.Is(err, ErrUnparsable) {
 		return nil, fmt.Errorf("clientconfig: %s: %w (fix it, or move it aside)", Path(dir), err)
@@ -1016,15 +1024,23 @@ func yamlDocument(dir string, cfg *Config) (*yaml.Node, error) {
 		oldRoot := documentMapping(&old)
 		root := documentMapping(doc)
 		current := map[string]string{"server.url": cfg.ServerURL, "server.name": cfg.ServerName, "server.token": cfg.Token}
+		first := func(d *yaml.Node) *yaml.Node {
+			if l := lookup(d, "servers"); l != nil && l.Kind == yaml.SequenceNode && len(l.Content) > 0 {
+				return l.Content[0]
+			}
+			return nil
+		}
 		for key, def := range cfg.loadDefaulted {
-			if current[key] != def || root == nil || (oldRoot != nil && lookup(&old, key) != nil) {
+			leaf := strings.TrimPrefix(key, "server.")
+			item := first(doc)
+			if current[key] != def || root == nil || item == nil {
 				continue
 			}
-			group, leaf, _ := strings.Cut(key, ".")
-			if g := lookup(doc, group); g != nil && g.Kind == yaml.MappingNode {
-				if idx := pairIndex(g, leaf); idx >= 0 {
-					removePair(doc, g, idx)
-				}
+			if was := first(&old); oldRoot != nil && was != nil && lookup(was, leaf) != nil {
+				continue
+			}
+			if idx := pairIndex(item, leaf); idx >= 0 {
+				removePair(doc, item, idx)
 			}
 		}
 	}

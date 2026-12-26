@@ -158,11 +158,14 @@ func clientEntries(dir string) []config.Entry {
 		e := config.Entry{Key: k.Path, Value: k.Default, Origin: config.OriginDefault,
 			Description: k.Description, Default: k.Default, Env: k.Env, Flag: k.Flag, Restart: k.Restart, Secret: k.Secret}
 		v, ok := lookupPath(doc, k.Path)
+		if leaf, inList := strings.CutPrefix(k.Path, "servers[]."); inList {
+			v, ok = serverValues(doc, leaf, k.Secret)
+		}
 		if ok {
 			e.Value, e.Origin = v, config.OriginFile
 			// A literal secret is never printed; a ${NAME} reference names a
 			// variable, not a secret, and is shown as written.
-			if k.Secret {
+			if k.Secret && !strings.HasPrefix(k.Path, "servers[].") {
 				if str, isStr := v.(string); !isStr || !clientconfig.IsEnvRef(str) {
 					e.Value = config.SecretSet
 				}
@@ -171,6 +174,29 @@ func clientEntries(dir string) []config.Entry {
 		out = append(out, e)
 	}
 	return out
+}
+
+// serverValues is the value of a key of the servers: list: the one a sole server
+// sets, or one per server in file order. A literal secret is masked here.
+func serverValues(doc map[string]any, leaf string, secret bool) (any, bool) {
+	list, _ := doc["servers"].([]any)
+	var all []any
+	set := false
+	for _, item := range list {
+		m, _ := item.(map[string]any)
+		v, ok := m[leaf]
+		if ok && secret {
+			if str, isStr := v.(string); !isStr || !clientconfig.IsEnvRef(str) {
+				v = config.SecretSet
+			}
+		}
+		set = set || ok
+		all = append(all, v)
+	}
+	if len(all) == 1 {
+		return all[0], set
+	}
+	return all, set
 }
 
 func lookupPath(doc map[string]any, path string) (any, bool) {

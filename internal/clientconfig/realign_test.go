@@ -68,7 +68,7 @@ func TestRealignFileDropsRemovedResetsOffKeepsCustom(t *testing.T) {
 	if !strings.Contains(raw, "# usage_scan: true") {
 		t.Errorf("the reset key is not back in the block of unset settings:\n%s", raw)
 	}
-	for _, kept := range []string{"tools: /opt/tools", "- claude", "# Name under which the server is registered"} {
+	for _, kept := range []string{"tools: /opt/tools", "- claude", "# Name under which this server is registered"} {
 		if !strings.Contains(raw, kept) {
 			t.Errorf("%q was lost:\n%s", kept, raw)
 		}
@@ -133,7 +133,9 @@ func TestLoadWarnsOfARemovedKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a removed key is not an error: %v", err)
 	}
-	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "legacy_mode") || !strings.Contains(cfg.Warnings[0], "use update_check") {
+	// The second is the single-server form of the file, one line in all.
+	if len(cfg.Warnings) != 2 || !strings.Contains(cfg.Warnings[0], "legacy_mode") || !strings.Contains(cfg.Warnings[0], "use update_check") ||
+		!strings.Contains(cfg.Warnings[1], "single-server form") {
 		t.Errorf("warnings = %q", cfg.Warnings)
 	}
 }
@@ -169,7 +171,7 @@ func TestRealignFileD906(t *testing.T) {
 		t.Errorf("the backup is not the original")
 	}
 	raw := readFile(t, clientconfig.Path(dir))
-	if !regexp.MustCompile(`(?m)^  token: \$\{MY_CARTO_TOKEN\}`).MatchString(raw) {
+	if !regexp.MustCompile(`(?m)^    token: \$\{MY_CARTO_TOKEN\}`).MatchString(raw) {
 		t.Errorf("token_env was not rewritten as token: ${MY_CARTO_TOKEN}:\n%s", raw)
 	}
 	if !strings.Contains(raw, "# my token variable") {

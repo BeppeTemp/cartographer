@@ -38,7 +38,7 @@ func TestSaveFollowsASymlinkedConfig(t *testing.T) {
 	if fi, err := os.Lstat(Path(home)); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("the link was replaced by a regular file (err %v)", err)
 	}
-	if got, _ := os.ReadFile(target); !strings.Contains(string(got), "  name: renamed") {
+	if got, _ := os.ReadFile(target); !strings.Contains(string(got), "- name: renamed") {
 		t.Errorf("the target was not updated:\n%s", got)
 	}
 }
@@ -151,10 +151,10 @@ func TestAssignedDefaultsArePersisted(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(Path(home))
-	if !strings.Contains(string(got), "\n  url: "+url) {
+	if !strings.Contains(string(got), "\n    url: "+url) {
 		t.Errorf("explicit server_url not persisted:\n%s", got)
 	}
-	if strings.Contains(string(got), "\n  name:") || strings.Contains(string(got), "\n  token:") {
+	if strings.Contains(string(got), "\n    name:") || strings.Contains(string(got), "\n    token:") {
 		t.Errorf("untouched defaults were written:\n%s", got)
 	}
 	// Changed and changed back, without Assigned: the value moved, so it is kept.
@@ -172,7 +172,7 @@ func TestAssignedDefaultsArePersisted(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = os.ReadFile(Path(home2))
-	if !strings.Contains(string(got), "\n  name: cartographer") {
+	if !strings.Contains(string(got), "- name: cartographer") {
 		t.Errorf("change and change-back not persisted:\n%s", got)
 	}
 }
