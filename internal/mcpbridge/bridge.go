@@ -60,7 +60,10 @@ type Bridge struct {
 	// Dir is the folder the session runs in: the process working directory.
 	Dir string
 	// Token is the bearer token (from cfg.TokenEnv), empty when auth is off.
-	Token   string
+	Token string
+	// Only, in a run over several servers, keeps the session to that one: a
+	// bare name it serves is its own, and a call naming no KB goes to it.
+	Only    string
 	Version string
 	HTTP    *http.Client
 	In      io.Reader
@@ -99,6 +102,12 @@ type Bridge struct {
 	pl    pluginState
 
 	serverVerified int32 // atomic: /health identified the server (authorize)
+
+	// accessGate lets one request at a time out while the server has not
+	// confirmed the session's mode (see dispatch). perServer marks the Bridge
+	// of one server of several, which is called from several goroutines.
+	accessGate sync.Mutex
+	perServer  bool
 
 	mu         sync.Mutex // guards the fields below
 	scope      *Scope
@@ -450,6 +459,22 @@ func (b *Bridge) dispatch(ctx context.Context, wg *sync.WaitGroup, raw []byte, m
 		// forward has checked the response headers, not when the body is done:
 		// a long-lived event stream (subscriptions/listen) must not hold the
 		// read loop, and a stream's headers already carry the verdict.
+		// The gate and the second look are for several servers, where each
+		// message dispatches from a goroutine of its own.
+		b.accessGate.Lock()
+		defer b.accessGate.Unlock()
+		if b.isServerTooOld() {
+			b.answerLocally(serverTooOldScope(scope), m)
+			return
+		}
+		if !b.awaitingAccess(scope) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				b.forward(ctx, scope, raw, m, func() {})
+			}()
+			return
+		}
 		released := make(chan struct{})
 		var once sync.Once
 		release := func() { once.Do(func() { close(released) }) }

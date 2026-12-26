@@ -63,6 +63,10 @@ type renamePlan struct {
 	// directory: they are looked up by KB name, so left behind the renamed KB
 	// would lose its key, its decryption and the signature of its manifest.
 	Credentials []credMove
+
+	// Theirs are the <server>/<new> names the bare knowledge_bases.<new> entry
+	// of another server moves to; empty with one server.
+	Theirs []string
 }
 
 // credMove is one credential file to rename.
@@ -135,7 +139,7 @@ func cmdKBRename(args []string) int {
 		fmt.Fprintln(os.Stderr, "Usage: cartographer kb rename <old> <new> [--data <dir>] [--config <path>] [--restart]")
 		return 2
 	}
-	if code := checkLocalTarget("kb rename", *dataFlag, *localFlag); code != 0 {
+	if code := checkLocalTarget("kb rename", *dataFlag, *localFlag, old); code != 0 {
 		return code
 	}
 	dataDir := *dataFlag
@@ -167,7 +171,7 @@ func cmdKBRename(args []string) int {
 		fmt.Printf("updated the kbs[] entry in %s\n", plan.ConfigPath)
 	}
 	fmt.Printf("recorded the alias %s → %s in %s (restart the server to apply it)\n", plan.Old, plan.New, config.ServerStatePath(plan.DataDir))
-	if len(plan.Bindings) > 0 || plan.Options {
+	if len(plan.Bindings) > 0 || plan.Options || len(plan.Theirs) > 0 {
 		if err := rewriteBindings(plan.Old, plan.New); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: the KB is renamed, but this machine's client bindings still name %q: %v\n", plan.Old, err)
 			// Fixed text: it prints when the config could not be rewritten, so the
@@ -181,6 +185,9 @@ func cmdKBRename(args []string) int {
 		}
 		if plan.Options {
 			fmt.Printf("moved knowledge_bases.%s to knowledge_bases.%s in this machine's .cartographer.yaml\n", plan.Old, plan.New)
+		}
+		for _, q := range plan.Theirs {
+			fmt.Printf("moved knowledge_bases.%s, another server's, to knowledge_bases.%s in this machine's .cartographer.yaml\n", plan.New, q)
 		}
 	}
 	fmt.Println("every connected client realigns its MCP entries on its next `cartographer sync`.")
@@ -238,7 +245,8 @@ func planKBRename(old, newName, dataDir, configPath string) (*renamePlan, error)
 	}
 	p.ClientKeys = clientRefs(old)
 	p.Bindings = bindingRefs(old)
-	p.Options = hasKBOptionRef(old)
+	p.Options = hasKBOptionRef(old, true)
+	p.Theirs = theirKBOptionRefs(newName)
 	return p, nil
 }
 
@@ -383,6 +391,55 @@ func clientRefs(old string) []string {
 	return refs
 }
 
+// localSpellings is how the client file may name the KB old of the local
+// server: bare unless another server serves that name too, and qualified. With
+// one server it is old.
+func localSpellings(cfg *clientconfig.Config, old string) []string {
+	if len(cfg.ServerNames()) < 2 {
+		return []string{old}
+	}
+	local := loopbackView(cfg)
+	if local == nil {
+		return nil
+	}
+	out := []string{clientconfig.QualifiedName(local.ServerName, old)}
+	if len(otherServersOf(cfg, old)) > 0 {
+		return out
+	}
+	return append(out, old)
+}
+
+// otherServersOf are the servers but the local one known to serve kb.
+func otherServersOf(cfg *clientconfig.Config, kb string) []string {
+	local := loopbackView(cfg)
+	if len(cfg.ServerNames()) < 2 || local == nil {
+		return nil
+	}
+	var out []string
+	for server, kbs := range cachedKBs(cfg) {
+		if server != local.ServerName && slices.Contains(kbs, kb) {
+			out = append(out, server)
+		}
+	}
+	return out
+}
+
+// renamedSpelling is what the spelling was of a local KB becomes when it is
+// renamed to newName: qualified when was is, or when another server serves
+// newName, whose KB the bare name would also mean. Empty newName stays empty.
+func renamedSpelling(cfg *clientconfig.Config, was, newName string) string {
+	if newName == "" {
+		return ""
+	}
+	if s, _, ok := clientconfig.SplitQualified(was); ok {
+		return clientconfig.QualifiedName(s, newName)
+	}
+	if len(otherServersOf(cfg, newName)) > 0 {
+		return clientconfig.QualifiedName(loopbackView(cfg).ServerName, newName)
+	}
+	return newName
+}
+
 // bindingRefs lists this machine's client bindings that name the old KB, as
 // "providers.<p>" and "providers.<p>.workspaces <path>" (a KB named only in an
 // exclude list counts: rewriteBindings and removeBindings handle it). None when the client points at a
@@ -394,18 +451,22 @@ func bindingRefs(old string) []string {
 		return nil
 	}
 	cfg, err := clientconfig.Load(dir)
-	if err != nil || (cfg.ServerURL != "" && !isLoopbackURL(cfg.ServerURL)) {
+	if err != nil || (cfg.ServerURL != "" && !isLoopbackURL(cfg.ServerURL) && loopbackView(cfg) == nil) {
 		return nil
+	}
+	spellings := localSpellings(cfg, old)
+	named := func(list []string) bool {
+		return slices.ContainsFunc(spellings, func(n string) bool { return containsString(list, n) })
 	}
 	var refs []string
 	for _, p := range slices.Sorted(maps.Keys(cfg.Clients)) {
-		if b := cfg.Clients[p]; containsString(b.KBs, old) || containsString(b.Exclude, old) {
+		if b := cfg.Clients[p]; named(b.KBs) || named(b.Exclude) {
 			refs = append(refs, "providers."+p)
 		}
 	}
 	for _, p := range slices.Sorted(maps.Keys(cfg.Workspaces)) {
 		for _, w := range cfg.Workspaces[p] {
-			if containsString(w.KBs, old) || containsString(w.Exclude, old) {
+			if named(w.KBs) || named(w.Exclude) {
 				refs = append(refs, "providers."+p+".workspaces "+w.Path)
 			}
 		}
@@ -417,17 +478,88 @@ func bindingRefs(old string) []string {
 // options (knowledge_bases.<old>) for the KB. Like bindingRefs it is false when
 // the client points at a non-loopback server: the options name that server's
 // KBs.
-func hasKBOptionRef(old string) bool {
+func hasKBOptionRef(old string, rename bool) bool {
 	dir, err := clientconfig.TargetDir()
 	if err != nil {
 		return false
 	}
 	cfg, err := clientconfig.Load(dir)
-	if err != nil || (cfg.ServerURL != "" && !isLoopbackURL(cfg.ServerURL)) {
+	if err != nil {
 		return false
 	}
-	_, ok := cfg.KBOptions[old]
-	return ok
+	if cfg.ServerURL != "" && !isLoopbackURL(cfg.ServerURL) {
+		if cfg = loopbackView(cfg); cfg == nil {
+			return false
+		}
+	}
+	spellings := localSpellings(cfg, old)
+	// A rename copies a bare entry another server shares; an unmount leaves it.
+	if rename && len(spellings) > 0 && !slices.Contains(spellings, old) {
+		spellings = append(spellings, old)
+	}
+	return slices.ContainsFunc(spellings, func(n string) bool {
+		_, ok := cfg.KBOptions[n]
+		return ok
+	})
+}
+
+// theirKBOptionRefs are the spellings the bare knowledge_bases.<newName> entry
+// moves to because it is another server's KB: a rename onto newName has to
+// rewrite the client file for it even when nothing there names the old KB.
+func theirKBOptionRefs(newName string) []string {
+	dir, err := clientconfig.TargetDir()
+	if err != nil {
+		return nil
+	}
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		return nil
+	}
+	if _, ok := cfg.KBOptions[newName]; !ok {
+		return nil
+	}
+	var out []string
+	for _, s := range otherServersOf(cfg, newName) {
+		out = append(out, clientconfig.QualifiedName(s, newName))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// renameKBOptions moves the options of every local spelling of old to the
+// renamedSpelling of newName, or drops them when newName is empty. A bare entry
+// that another server's KB shares stays, and newName gets a copy of it. A bare
+// entry of newName that is another server's moves to that server's spelling, so
+// neither KB takes the other's options.
+func renameKBOptions(cfg *clientconfig.Config, old, newName string) {
+	spellings := localSpellings(cfg, old)
+	if len(spellings) == 0 {
+		return
+	}
+	others := otherServersOf(cfg, newName)
+	if o, ok := cfg.KBOptions[newName]; ok && len(others) > 0 {
+		for _, s := range others {
+			q := clientconfig.QualifiedName(s, newName)
+			if _, set := cfg.KBOptions[q]; set {
+				cfg.CopyKBOption(newName, q)
+			} else {
+				cfg.KBOptions[q] = o
+			}
+		}
+		delete(cfg.KBOptions, newName)
+	}
+	for _, was := range spellings {
+		now := renamedSpelling(cfg, was, newName)
+		// Both local spellings may end on one entry: the qualified one, first,
+		// wins and the bare one fills what it leaves unset.
+		if _, taken := cfg.KBOptions[now]; taken && len(others) > 0 {
+			cfg.CopyKBOption(was, now)
+		}
+		cfg.RenameKBOption(was, now)
+		if newName != "" && !slices.Contains(spellings, old) {
+			cfg.CopyKBOption(old, now)
+		}
+	}
 }
 
 // rewriteBindings replaces old with new in every client and workspace binding
@@ -439,23 +571,39 @@ func rewriteBindings(old, newName string) error {
 		return err
 	}
 	return withClientConfig(dir, func(cfg *clientconfig.Config) error {
-		for p, b := range cfg.Clients {
-			b.KBs, b.Exclude = renameInBinding(b.KBs, b.Exclude, old, newName)
-			cfg.Clients[p] = b
-		}
-		for p, ws := range cfg.Workspaces {
-			for i := range ws {
-				ws[i].KBs, ws[i].Exclude = renameInBinding(ws[i].KBs, ws[i].Exclude, old, newName)
+		for _, was := range localSpellings(cfg, old) {
+			now := renamedSpelling(cfg, was, newName)
+			for p, b := range cfg.Clients {
+				b.KBs, b.Exclude = renameInBinding(b.KBs, b.Exclude, was, now)
+				cfg.Clients[p] = b
 			}
-			cfg.Workspaces[p] = ws
+			for p, ws := range cfg.Workspaces {
+				for i := range ws {
+					ws[i].KBs, ws[i].Exclude = renameInBinding(ws[i].KBs, ws[i].Exclude, was, now)
+				}
+				cfg.Workspaces[p] = ws
+			}
 		}
-		cfg.RenameKBOption(old, newName)
-		if cfg.RenameConsentKB(old, newName) {
+		renameKBOptions(cfg, old, newName)
+		// The derived state holds run names, not typed ones: the new one is
+		// qualified only when another server serves it, else the consent would
+		// go to that server's KB.
+		now := newName
+		if len(otherServersOf(cfg, newName)) > 0 {
+			now = clientconfig.QualifiedName(loopbackView(cfg).ServerName, newName)
+		}
+		consent, derived := false, false
+		for _, was := range localSpellings(cfg, old) {
+			// Consent first: it reads the derived bindings still naming was.
+			consent = cfg.RenameConsentKB(was, now) || consent
+			derived = cfg.RenameDerivedKB(was, now) || derived
+		}
+		if consent {
 			if err := clientconfig.SaveConsent(dir, cfg.Consent()); err != nil {
 				return err
 			}
 		}
-		if cfg.RenameDerivedKB(old, newName) {
+		if derived {
 			if err := clientconfig.SaveDerived(dir, cfg.Derived()); err != nil {
 				return err
 			}

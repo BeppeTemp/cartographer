@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,10 @@ type directFlags struct {
 	CAFile        string
 	AllowInsecure bool
 	KBs           repeatedString
+	// PickServer is set by call and watch: with several servers the run reaches
+	// the one that serves the KB named (KBArg, else the first --kb).
+	PickServer bool
+	KBArg      string
 }
 
 // addDirectFlags registers --url, --token-env, --kb, --ca-file and
@@ -83,6 +88,10 @@ type target struct {
 	// TokenErr is why the token file of a config run was not usable (unsafe
 	// mode, symlink): call refuses it, mcp ignores it, as before.
 	TokenErr error
+	// View is Cfg seen as the server the run reaches.
+	View *clientconfig.Config
+	// Server is that server, when it was picked from several.
+	Server string
 }
 
 const directInsecureHint = " (for call and mcp: pass --allow-insecure-http or set CARTOGRAPHER_ALLOW_INSECURE_HTTP=1)"
@@ -183,7 +192,7 @@ func resolveFixedTarget(f *directFlags, kbs []string) (*target, error) {
 		AllowInsecureHTTP: f.AllowInsecure,
 		CAFilePath:        f.CAFile,
 	}
-	t := &target{Cfg: cfg}
+	t := &target{Cfg: cfg, View: cfg}
 	if f.TokenEnv != "" {
 		tok, err := tokenFromEnv(f.TokenEnv)
 		if err != nil {
@@ -211,29 +220,59 @@ func resolveConfigTarget(f *directFlags, kbs []string, provider, dir string) (*t
 	if err != nil {
 		return nil, &configLoadError{err}
 	}
+	t := &target{Cfg: cfg, View: cfg, Plugins: true}
+	// scoped is cfg as the bridge scopes the folder: every server's KBs.
+	scoped := cfg
+	if f.PickServer && len(cfg.ServerNames()) > 1 {
+		perServer := cachedKBs(cfg)
+		name := f.KBArg
+		if name == "" && len(kbs) > 0 {
+			name = kbs[0]
+		}
+		t.Server = pickServer(cfg, perServer, name)
+		merged, qualified := clientconfig.KBNames(perServer)
+		all := *cfg
+		all.MergeServers(nil, merged, perServer)
+		scoped = &all
+		// A bare --kb that several servers serve is the picked server's.
+		for i, kb := range kbs {
+			if q := clientconfig.QualifiedName(t.Server, kb); qualified[q] != "" {
+				kbs[i] = q
+			}
+		}
+		fmt.Fprintf(os.Stderr, "server: %s\n", t.Server)
+	}
 	// In memory only: nothing below saves the config.
+	if t.View, err = serverView(cfg, t.Server); err != nil {
+		return nil, err
+	}
 	if f.AllowInsecure {
-		cfg.AllowInsecureHTTP = true
+		t.View.AllowInsecureHTTP = true
 	}
 	if f.CAFile != "" {
-		cfg.CAFilePath = f.CAFile
+		t.View.CAFilePath = f.CAFile
 	}
-	t := &target{Cfg: cfg, Plugins: true}
+	// The bridge builds its own views from the list.
+	for i := range cfg.Servers {
+		if cfg.Servers[i].Name == t.Server {
+			cfg.Servers[i].AllowInsecureHTTP, cfg.Servers[i].CAFile = t.View.AllowInsecureHTTP, t.View.CAFilePath
+		}
+	}
 	if f.TokenEnv != "" {
 		tok, err := tokenFromEnv(f.TokenEnv)
 		if err != nil {
 			return nil, err
 		}
-		cfg.Auth, cfg.Token, t.Token = true, clientconfig.EnvRefToken(f.TokenEnv), tok
+		t.View.Auth, t.View.Token, t.Token = true, clientconfig.EnvRefToken(f.TokenEnv), tok
 	} else {
 		// As before: call refuses an unusable token file (TokenErr), mcp ignores
 		// it and lets each request report the missing token.
-		t.Token, t.TokenErr = resolveTokenErr(cfg)
+		t.Token, t.TokenErr = resolveTokenErr(t.View)
 	}
 	if len(kbs) > 0 {
 		// --kb only narrows: the resolved scope keeps its read-only KBs, its
 		// binding and everything a sibling adds (Scope.Narrow).
-		if _, err := mcpbridge.Resolve(cfg, provider, dir).Narrow(kbs, cfg.KnownKBs); err != nil {
+		if _, err := mcpbridge.Resolve(scoped, provider, dir).Narrow(kbs, scoped.KnownKBs); err != nil {
 			return nil, err
 		}
 		t.Narrow = kbs
@@ -242,14 +281,68 @@ func resolveConfigTarget(f *directFlags, kbs []string, provider, dir string) (*t
 	// refused by the transport gate is reported by each request, not at start-up
 	// (strict false). Only an explicit --ca-file that cannot be read is fatal.
 	if f.CAFile != "" {
-		if err := registerServerCA(cfg); err != nil {
-			return nil, caFlagError(cfg, err)
+		if err := registerServerCA(t.View); err != nil {
+			return nil, caFlagError(t.View, err)
 		}
 	}
-	if err := finishTarget(cfg, t.Token, false); err != nil {
+	if err := finishTarget(t.View, t.Token, false); err != nil {
 		return nil, err
 	}
 	return t, nil
+}
+
+// pickServer is the server call and watch reach for name: the one a qualified
+// name says, else the first of the list that serves it, else the first. Here a
+// name several servers serve is not an error.
+func pickServer(cfg *clientconfig.Config, perServer map[string][]string, name string) string {
+	names := cfg.ServerNames()
+	if s, _, ok := clientconfig.SplitQualified(name); ok && slices.Contains(names, s) {
+		return s
+	}
+	for _, s := range names {
+		if slices.Contains(perServer[s], name) {
+			return s
+		}
+	}
+	return names[0]
+}
+
+// kbServer is the view of the server that serves the KB a command names, and
+// the KB's name there. server is --server and decides when given; without a
+// name, or for one no server lists, it is the first server.
+func kbServer(cfg *clientconfig.Config, server, name string) (*clientconfig.Config, string, error) {
+	if s, kb, ok := clientconfig.SplitQualified(name); ok && slices.Contains(cfg.ServerNames(), s) {
+		if server != "" && server != s {
+			return nil, "", fmt.Errorf("%s is a KB of the server %s, not of --server %s", name, s, server)
+		}
+		server, name = s, kb
+	} else if server == "" && name != "" && len(cfg.ServerNames()) > 1 {
+		s, _, err := cfg.Resolve(name, cachedKBs(cfg))
+		if err != nil {
+			return nil, "", err
+		}
+		server = s
+	}
+	view, err := serverView(cfg, server)
+	if err != nil {
+		return nil, "", err
+	}
+	if view != cfg {
+		if err := registerServerCA(view); err != nil {
+			return nil, "", err
+		}
+	}
+	return view, name, nil
+}
+
+// loopbackView is the first server of the list on this machine, nil if none is.
+func loopbackView(cfg *clientconfig.Config) *clientconfig.Config {
+	for _, s := range cfg.ServerNames() {
+		if view, err := serverView(cfg, s); err == nil && isLoopbackURL(view.ServerURL) {
+			return view
+		}
+	}
+	return nil
 }
 
 // finishTarget is what both runs share: the CA for the host, the transport

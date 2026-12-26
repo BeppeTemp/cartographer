@@ -391,7 +391,7 @@ object (`-` reads stdin, 16 MiB) and stays verbatim; a key given twice, in pairs
 usage error. No other client-side validation: Meridian's own error is what the agent reads. An unknown
 `--provider` and a `--dir` that is not a directory are refused before the bridge starts (exit 2).
 Flags: `--output text|json` (`json` is the raw MCP result),
-`--timeout` (default 5m, bounds the whole invocation), `--verbose` (print the bridge log on success too).
+`--timeout` (default 5m, bounds the whole invocation), `--verbose` (print the bridge log on success too). With several servers in the file, `call` and `watch` use the one that serves the named KB (`<server>/<kb>` names it; with no KB, or a bare name several serve, the first that fits), with its token only, and say `server: <name>` on stderr. `kb repair`, `kb secrets init` and `reindex` take `--server <name>` and otherwise follow the KB they name.
 
 **With no client config.** `call` also runs with no `.cartographer.yaml` and no `--provider`, for a CI
 job or a script: `cartographer call --url <url> [--token-env <VAR>] [--kb <kb>[,<kb>…]] <tool> …`. The
@@ -850,7 +850,7 @@ unreachable server) and a local `dev` build say nothing.
 
 Rebuilds a provider's configuration from scratch: a full `disconnect` followed by a full `connect`,
 in one invocation, reusing both rather than being a third implementation of either
-([D142](decisions/D142-reconnect-rebuild-a-client-configuration-never.md)). With several servers, `--server <name>` (default the first) is the one the connect half runs for and whose token file is written; its sync restores every server, so all of them must answer or nothing is disconnected. A skill, agent or hook edited by hand is copied to `.cartographer-backups/` before anything is removed, one `kept a copy …` line each (`--dry-run`: `would keep …`, nothing written); a copy that cannot be written stops the command with exit 2, naming the artifact and the cause, and `nothing was changed`.
+([D142](decisions/D142-reconnect-rebuild-a-client-configuration-never.md)). With several servers, `--server <name>` (default the first) is the one the connect half runs for and whose token file is written; its sync restores every server, so all of them must answer (each other one with a valid token and its KB list) or nothing is disconnected. A skill, agent or hook edited by hand is copied to `.cartographer-backups/` before anything is removed, one `kept a copy …` line each (`--dry-run`: `would keep …`, nothing written); a copy that cannot be written stops the command with exit 2, naming the artifact and the cause, and `nothing was changed`.
 
 ```bash
 cartographer reconnect                 # every connected provider
@@ -993,7 +993,7 @@ Exit codes: `0` verified, `1` chain broken, unreadable or a signature wrong, `2`
 
 ### `cartographer kb rename <old> <new> [--data <dir>] [--config <path>] [--local] [--restart]`
 
-Renames a KB's **mount point** offline and local (D177, D754): the directory, the matching `kbs[]` entry when there is one, the KB's credential files, an alias `{from: <old>, to: <new>}` in the server state file, and this machine's client bindings and per-KB options (`knowledge_bases.<old>`: transversal, access, artifacts; an entry the new name already has wins), together or neither. It never contacts a server, a client or a git remote, and the git `origin` is untouched; a cross-filesystem move fails rather than copying. `--local` acts on the local data directory even though the client points at a remote server (without it `kb rename` refuses there, D177). Details, the alias rules and `--restart` are in [deployment.md](deployment.md); `kb unmount` is its inverse.
+Renames a KB's **mount point** offline and local (D177, D754): the directory, the matching `kbs[]` entry when there is one, the KB's credential files, an alias `{from: <old>, to: <new>}` in the server state file, and this machine's client bindings and per-KB options (`knowledge_bases.<old>`: transversal, access, artifacts; an entry the new name already has wins), together or neither. With several servers and `<new>` served by another one too, bindings and options are written as `<server>/<new>`, and that server's `knowledge_bases.<new>` moves to its own `<server>/<new>`. It never contacts a server, a client or a git remote, and the git `origin` is untouched; a cross-filesystem move fails rather than copying. `--local` acts on the local data directory even though the client points at a remote server (without it `kb rename` refuses there, D177). Details, the alias rules and `--restart` are in [deployment.md](deployment.md); `kb unmount` is its inverse.
 
 ### `cartographer kb repair <kb> [--apply] [--json | --revert <sha> [--reason <text>]]`
 

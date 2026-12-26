@@ -56,6 +56,9 @@ func (b *Bridge) mergeServers() {
 func (b *Bridge) routes(scope Scope) ([]route, error) {
 	b.servers.once.Do(func() {
 		for _, name := range b.Cfg.ServerNames() {
+			if b.Only != "" && name != b.Only {
+				continue
+			}
 			view, err := b.Cfg.ForServer(name)
 			if err != nil {
 				b.servers.err = err
@@ -98,7 +101,8 @@ func (b *Bridge) routes(scope Scope) ([]route, error) {
 				}
 			}
 			b.servers.routes = append(b.servers.routes, route{server: name, kbs: kbs, b: &Bridge{
-				Cfg: view, Provider: b.Provider, Dir: b.Dir, Fixed: &sub,
+				perServer: true,
+				Cfg:       view, Provider: b.Provider, Dir: b.Dir, Fixed: &sub,
 				Token: b.Tokens[name], Version: b.Version, HTTP: b.HTTP,
 				Out: parentOut{b}, Log: b.Log, OneShot: b.OneShot, Guide: b.Guide,
 				kbName: func(kb string) string {
@@ -142,6 +146,9 @@ func (b *Bridge) routeCall(routes []route, params json.RawMessage) (route, json.
 	server := ""
 	bare := func(name string) (string, error) {
 		s, kb, err := b.Cfg.Resolve(name, b.servers.perServer)
+		if b.Only != "" && slices.Contains(b.servers.perServer[b.Only], name) {
+			s, kb, err = b.Only, name, nil
+		}
 		switch {
 		case err != nil:
 			return "", err

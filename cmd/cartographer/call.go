@@ -144,6 +144,13 @@ func cmdCall(args []string) int {
 	} else if st, serr := os.Stat(*dir); serr != nil || !st.IsDir() {
 		return fail("--dir %q is not an existing directory", *dir)
 	}
+	direct.PickServer = true
+	for _, key := range []string{"kb", "target_kb", "from_kb"} {
+		if v, ok := callArgs[key].(string); ok && v != "" {
+			direct.KBArg = v
+			break
+		}
+	}
 	tgt, err := resolveTarget(direct, *provider, *dir)
 	if err != nil {
 		return fail("%v", err)
@@ -604,6 +611,10 @@ func newCallSession(ctx context.Context, t *target, provider, dir string, guide 
 		Cfg: t.Cfg, Provider: provider, Dir: dir, Token: t.Token, Version: version, OneShot: true, Guide: guide,
 		Fixed: t.Fixed, Narrow: t.Narrow,
 		In: pr, Out: s.out, Log: s.log,
+	}
+	if t.Server != "" {
+		b.Tokens, b.Only = serverTokens(t.Cfg), t.Server
+		b.Tokens[t.Server] = t.Token
 	}
 	if t.Plugins {
 		b.Plugins = bridgePluginTools(t.Cfg, s.log)

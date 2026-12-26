@@ -79,15 +79,21 @@ func cmdKBRepair(args []string) int {
 	jsonFlag := fs.Bool("json", false, "Print the report as JSON")
 	revertFlag := fs.String("revert", "", "Revert one auto-repair or kb_repair commit by SHA (as a new commit) instead of repairing")
 	reasonFlag := fs.String("reason", "", "With --revert: why (recorded in the commit)")
+	serverFlag := fs.String("server", "", "The server to act on, when the client file lists several")
 	if code := bindPositionals("kb repair", parseFlagsAnywhere(fs, args), &name); code != 0 {
 		return code
 	}
 	if name == "" || (*revertFlag != "" && *applyFlag) {
-		fmt.Fprintln(os.Stderr, "Usage: cartographer kb repair <kb> [--apply] [--json]\n       cartographer kb repair <kb> --revert <sha> [--reason <text>]")
+		fmt.Fprintln(os.Stderr, "Usage: cartographer kb repair <kb> [--server <name>] [--apply] [--json]\n       cartographer kb repair <kb> --revert <sha> [--reason <text>]")
 		return kbRepairExitError
 	}
 
 	cfg, err := loadClientConfigOrDefault()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "kb repair:", err)
+		return kbRepairExitError
+	}
+	cfg, name, err = kbServer(cfg, *serverFlag, name)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "kb repair:", err)
 		return kbRepairExitError

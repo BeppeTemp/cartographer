@@ -84,7 +84,7 @@ func cmdKBUnmount(args []string) int {
 		fmt.Fprintln(os.Stderr, "Usage: cartographer kb unmount <name> [--delete-clone] [--force] [--dry-run] [--data <dir>] [--config <path>] [--restart]")
 		return 2
 	}
-	if code := checkLocalTarget("kb unmount", *dataFlag, *localFlag); code != 0 {
+	if code := checkLocalTarget("kb unmount", *dataFlag, *localFlag, name); code != 0 {
 		return code
 	}
 	dataDir := *dataFlag
@@ -198,7 +198,7 @@ func planKBUnmount(name, dataDir, configPath string, deleteClone bool) (*unmount
 	p.Aliases = aliasesPointingAt(aliases, name)
 	p.ClientKeys = clientRefs(name)
 	p.Bindings = bindingRefs(name)
-	p.Options = hasKBOptionRef(name)
+	p.Options = hasKBOptionRef(name, false)
 	p.Credentials = kbCredentialFiles(kbCredentialDir(dataDir, credCfg), name)
 
 	// TRAP: a clone left in the data dir is mounted again by discovery at the
@@ -400,24 +400,26 @@ func removeBindings(name string) error {
 		return err
 	}
 	return withClientConfig(dir, func(cfg *clientconfig.Config) error {
-		for p, b := range cfg.Clients {
-			if containsString(b.KBs, name) || containsString(b.Exclude, name) {
-				if containsString(b.KBs, name) {
-					b.KBs = removeFromList(b.KBs, name)
-					b.KBsSet = true
+		for _, name := range localSpellings(cfg, name) {
+			for p, b := range cfg.Clients {
+				if containsString(b.KBs, name) || containsString(b.Exclude, name) {
+					if containsString(b.KBs, name) {
+						b.KBs = removeFromList(b.KBs, name)
+						b.KBsSet = true
+					}
+					b.Exclude = removeFromList(b.Exclude, name)
+					cfg.Clients[p] = b
 				}
-				b.Exclude = removeFromList(b.Exclude, name)
-				cfg.Clients[p] = b
+			}
+			for p, ws := range cfg.Workspaces {
+				for i := range ws {
+					ws[i].KBs = removeFromList(ws[i].KBs, name)
+					ws[i].Exclude = removeFromList(ws[i].Exclude, name)
+				}
+				cfg.Workspaces[p] = ws
 			}
 		}
-		for p, ws := range cfg.Workspaces {
-			for i := range ws {
-				ws[i].KBs = removeFromList(ws[i].KBs, name)
-				ws[i].Exclude = removeFromList(ws[i].Exclude, name)
-			}
-			cfg.Workspaces[p] = ws
-		}
-		cfg.RenameKBOption(name, "")
+		renameKBOptions(cfg, name, "")
 		if cfg.RenameConsentKB(name, "") {
 			if err := clientconfig.SaveConsent(dir, cfg.Consent()); err != nil {
 				return err
