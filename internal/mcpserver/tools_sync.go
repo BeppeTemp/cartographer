@@ -404,8 +404,8 @@ func pulledPlaceholders(ctx requestContext, k *kb.KB, artifactKeys []string) ([]
 
 // pulledPathRegistry is the KB's declared placeholder vocabulary for the
 // sync_pull response (D263): nil when the KB has no paths.yaml, otherwise the
-// parsed registry without its malformed entries, whose reasons are returned
-// for the response's issue list. Like placeholders it is outside revision and
+// parsed registry without its malformed entries (a Kept one stays), whose
+// reasons are returned for the response's issue list. Like placeholders it is outside revision and
 // every signature — a declaration is data a client resolves with, not an
 // artifact it installs. A registry that cannot be read at all (a symlink, not
 // YAML) is an issue, not a failed pull: resolution must never block a sync.
@@ -419,7 +419,11 @@ func pulledPathRegistry(k *kb.KB) (*kb.PathRegistry, []string) {
 	}
 	var issues []string
 	for _, m := range st.Malformed {
-		issues = append(issues, m.String()+" (left out of path_registry)")
+		issue := m.String()
+		if !m.Kept {
+			issue += " (left out of path_registry)"
+		}
+		issues = append(issues, issue)
 	}
 	if st.Unparseable {
 		return nil, issues

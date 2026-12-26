@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 const validRegistry = `paths:
@@ -79,6 +80,11 @@ func TestParsePathRegistry_Malformed(t *testing.T) {
 		{"not a mapping", "paths:\n  claude-home: ~/.claude\n", "paths.claude-home", "must be a mapping"},
 		{"non-string field", "paths:\n  claude-home: {description: [a, b]}\n", "paths.claude-home", `field "description" must be a string`},
 		{"duplicate key", "paths:\n  a: {description: d}\n  a: {description: e}\n", "paths.a", "declared twice"},
+		{"duplicate of a repaired key", "paths:\n  a: {description: \"d\\ne\"}\n  a: {description: e}\n", "paths.a", "declared twice"},
+		// AC-paths-text-escaped-7
+		{"newline in default", "paths:\n  claude-home: {description: d, default: \"~/a\\nb\"}\n", "paths.claude-home", "default must not hold a control character or a line break"},
+		{"escape in default", "paths:\n  claude-home: {description: d, default: \"/a\\eb\"}\n", "paths.claude-home", "default must not hold a control character or a line break"},
+		{"control-only description", "paths:\n  claude-home: {description: \"\\e\\x7f\"}\n", "paths.claude-home", "description is required"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -99,11 +105,36 @@ func TestParsePathRegistry_Malformed(t *testing.T) {
 			if _, ok := reg.Paths["ok-key"]; !ok {
 				t.Errorf("valid sibling dropped: %+v", reg)
 			}
+			if strings.ContainsFunc(bad[0].String(), unicode.IsControl) {
+				t.Errorf("message holds a control character: %q", bad[0].String())
+			}
 			err = ValidatePathRegistry([]byte(in))
 			if err == nil || !strings.Contains(err.Error(), tc.entry) || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("strict: %v, want it to name %q and %q", err, tc.entry, tc.want)
 			}
 		})
+	}
+}
+
+// AC-paths-text-escaped-8
+func TestParsePathRegistry_DescriptionOnOneLine(t *testing.T) {
+	t.Parallel()
+	for _, desc := range []string{"|\n      line one\n      line two", `"line one\n\eline two"`} {
+		in := "repos:\n  kb-tools:\n    description: " + desc + "\n    default: ~/src\n    remote: example.com/o/n\n"
+		reg, bad, err := ParsePathRegistry([]byte(in))
+		if err != nil || len(bad) != 1 || !bad[0].Kept || bad[0].Entry != "repos.kb-tools" {
+			t.Fatalf("%q: bad = %+v, err = %v", desc, bad, err)
+		}
+		want := PathDecl{Description: "line one line two", Default: "~/src", Remote: "example.com/o/n"}
+		if got := reg.Repos["kb-tools"]; got != want {
+			t.Errorf("%q: decl = %+v, want %+v", desc, got, want)
+		}
+	}
+	for _, desc := range []string{">\n      one\n      paragraph", "|\n      one line"} {
+		_, bad, err := ParsePathRegistry([]byte("paths:\n  a:\n    description: " + desc + "\n"))
+		if err != nil || len(bad) != 0 {
+			t.Errorf("%q: bad = %+v, err = %v", desc, bad, err)
+		}
 	}
 }
 

@@ -374,14 +374,14 @@ repos:
   kb-tools: {description: the tooling repository, remote: gitlab.example.com/team/kb-tools, default: ~/src/kb-tools}
 ```
 
-A key is any non-empty text without `{`, `}`, a backtick or `|`, and without a control character or whitespace other than a space (the grammar `cartographer paths set` shares; the parser reads any key without braces, D2489) (`claude-home`, `shared_drive`, a repo's `host/owner/name`); `description` is required; `default` is optional and must be
+A key is any non-empty text without `{`, `}`, a backtick or `|`, and without a control character or whitespace other than a space (the grammar `cartographer paths set` shares; the parser reads any key without braces, D2489) (`claude-home`, `shared_drive`, a repo's `host/owner/name`); `description` is required; neither `description` nor `default` holds a control character or a line break (tab included); `default` is optional and must be
 `~`/`$HOME`-anchored (an absolute or relative path, or a `..` segment, is refused); `remote` is
 optional on repo keys only, a clone URL or `host/owner/name`, stored normalized; `bind` is optional
 on repo keys only, a boolean: a repository a KB declares is bound to that KB for every provider in
 workspace scope (only with a `remote:`, which the clone's origin must match: the file is unsigned), and `bind: false` keeps the placeholder without binding it (D1019, `sync.md`
 §Workspace scope), for a repository the KB only cites. It is written with
 git or `artifact_write` (validated strictly: any malformed entry refuses the write, naming it) and
-read tolerantly (a malformed entry is left out). It is not a concept and is never materialized on a
+read tolerantly (a malformed entry is left out). A `default` with a control character is such an entry. A `description` with one, as a file already on disk may have (a `|` block of several lines), keeps its entry: it is served on one line, each run of control characters and spaces turned into one space, and it is reported (`artifact_write` refuses the file until it is fixed). It is not a concept and is never materialized on a
 client: `sync_pull` serves it as data, and the client uses it to resolve keys
 (`docs/sync.md` §The KB's placeholder registry).
 
@@ -397,7 +397,8 @@ client: `sync_pull` serves it as data, and the client uses it to resolve keys
 - `hook_invalid` (on `hooks/<name>/hook.json`, whole-KB lint only): a hook whose `hook.json` `artifact_write` would now refuse (invalid JSON, missing `event`/`command`, a command outside the hook's directory) or warn about (an event outside the declared vocabulary, which never fires if misspelled), so hooks written before that validation surface. Independent of `paths.yaml`: it applies to every KB with a `hooks/` directory ([D284](decisions/D284-hook-json-is-validated-against-one-declared-event-vocabulary.md)).
 - `mcp_invalid` (on `mcp/<name>.json`, whole-KB lint only): a descriptor `artifact_write` would now refuse (no or unsupported `type`, a missing url, a literal secret, invalid JSON), so a descriptor written before that validation or edited by git surfaces. `sync_pull` leaves it out with an issue naming it and serves the rest of the KB (#2219). Independent of `paths.yaml`.
 - `contract_malformed` (on `paths.yaml`): a malformed entry, or a file that is not a YAML
-  mapping at all — in which case no key is reported undeclared.
+  mapping at all — in which case no key is reported undeclared. An entry whose only fault is a
+  control character in its `description` is reported and stays, on one line: its key is declared.
 
 `machine_path` also names the declared key whose `default` is a prefix of the flagged path, e.g.
 `~/.claude/settings.json` → "use `{{path:claude-home}}/settings.json`". It stays one finding per

@@ -1026,7 +1026,7 @@ Shared content (concepts and provisioning artifacts) must never contain machine-
 A KB declares the keys it may cite in `paths.yaml` at its root (`docs/data-plane.md`): per key a
 `description`, an optional `default` that must start with `~/` or `$HOME/`, and — for a repo — an
 optional `remote`. `sync_pull` serves it parsed as `path_registry` (malformed entries left out and
-named in `issues`); it is never materialized. Compass keeps it per KB, gives each projection
+named in `issues`; one whose only fault is a control character in its `description` is served, on one line); it is never materialized. Compass keeps it per KB, gives each projection
 the registries of its bound KBs (`ApplyOptions.PathRegistries`), and `Apply` merges them in the
 provider's KB order: when two KBs declare one key with a different default or remote, the first
 wins and one warning per sync names both.

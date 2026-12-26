@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -79,12 +80,14 @@ func (r PathRegistry) IDs() []string {
 // IsEmpty reports whether the registry declares nothing.
 func (r PathRegistry) IsEmpty() bool { return len(r.Paths) == 0 && len(r.Repos) == 0 }
 
-// PathRegistryMalformed is one entry of paths.yaml that was left out of the
-// parsed registry, and why. Entry is "paths.<key>", "repos.<key>", a
-// top-level key, or "" for the file as a whole.
+// PathRegistryMalformed is one fault of paths.yaml, and why. Entry is
+// "paths.<key>", "repos.<key>", a top-level key, or "" for the file as a
+// whole. The entry is left out of the parsed registry unless Kept.
 type PathRegistryMalformed struct {
 	Entry  string
 	Reason string
+	// Kept: the entry is in the registry all the same, with its text repaired.
+	Kept bool
 }
 
 func (m PathRegistryMalformed) String() string {
@@ -103,7 +106,8 @@ var pathRegistryFields = map[string]map[string]bool{
 }
 
 // ParsePathRegistry parses paths.yaml tolerantly: every well-formed entry is
-// returned, every malformed one is left out and listed — the same stance as
+// returned, every malformed one is left out and listed (or, when only its
+// description holds a control character, kept on one line and listed) — the same stance as
 // MapContract.Malformed, because a read path (sync_pull, lint) must not lose a
 // whole vocabulary to one bad line. err is non-nil only when the file is not
 // a YAML mapping at all; ValidatePathRegistry is the strict write-path form.
@@ -156,13 +160,18 @@ func ParsePathRegistry(data []byte) (PathRegistry, []PathRegistryMalformed, erro
 			}
 			if _, dup := out[key]; dup {
 				delete(out, key)
+				// the entry no longer stands, so neither does "served on one line"
+				bad = slices.DeleteFunc(bad, func(m PathRegistryMalformed) bool { return m.Kept && m.Entry == name })
 				bad = append(bad, PathRegistryMalformed{Entry: name, Reason: "declared twice"})
 				continue
 			}
-			decl, reason := parsePathDecl(section, key, entry, fields)
+			decl, repaired, reason := parsePathDecl(section, key, entry, fields)
 			if reason != "" {
 				bad = append(bad, PathRegistryMalformed{Entry: name, Reason: reason})
 				continue
+			}
+			if repaired != "" {
+				bad = append(bad, PathRegistryMalformed{Entry: name, Reason: repaired, Kept: true})
 			}
 			out[key] = decl
 		}
@@ -178,35 +187,35 @@ func ParsePathRegistry(data []byte) (PathRegistry, []PathRegistryMalformed, erro
 	return reg, bad, nil
 }
 
-// parsePathDecl validates one entry; a non-empty reason means it is malformed.
-func parsePathDecl(section, key string, entry *yaml.Node, fields map[string]bool) (PathDecl, string) {
+// parsePathDecl validates one entry; a non-empty reason means it is malformed
+// and left out, a non-empty repaired that it is kept with its text changed.
+func parsePathDecl(section, key string, entry *yaml.Node, fields map[string]bool) (d PathDecl, repaired, reason string) {
 	if !okf.ValidPlaceholderKey(key) {
-		return PathDecl{}, "key must be non-empty and hold no brace, backtick, pipe, control character or whitespace other than a space (the placeholder key grammar)"
+		return PathDecl{}, "", "key must be non-empty and hold no brace, backtick, pipe, control character or whitespace other than a space (the placeholder key grammar)"
 	}
 	if entry.Kind != yaml.MappingNode {
-		return PathDecl{}, "must be a mapping with at least description:"
+		return PathDecl{}, "", "must be a mapping with at least description:"
 	}
-	var d PathDecl
 	seen := map[string]bool{}
 	for i := 0; i+1 < len(entry.Content); i += 2 {
 		f, v := entry.Content[i].Value, entry.Content[i+1]
 		if !fields[f] {
-			return PathDecl{}, fmt.Sprintf("unknown field %q", f)
+			return PathDecl{}, "", fmt.Sprintf("unknown field %q", f)
 		}
 		if seen[f] {
-			return PathDecl{}, fmt.Sprintf("field %q declared twice", f)
+			return PathDecl{}, "", fmt.Sprintf("field %q declared twice", f)
 		}
 		seen[f] = true
 		if f == "bind" {
 			if v.Kind != yaml.ScalarNode || v.Tag != "!!bool" {
-				return PathDecl{}, `field "bind" must be true or false`
+				return PathDecl{}, "", `field "bind" must be true or false`
 			}
 			b := v.Value == "true" || v.Value == "True" || v.Value == "TRUE"
 			d.Bind = &b
 			continue
 		}
 		if v.Kind != yaml.ScalarNode || (v.Tag != "!!str" && v.Tag != "!!null") {
-			return PathDecl{}, fmt.Sprintf("field %q must be a string", f)
+			return PathDecl{}, "", fmt.Sprintf("field %q must be a string", f)
 		}
 		val := strings.TrimSpace(v.Value)
 		switch f {
@@ -218,22 +227,33 @@ func parsePathDecl(section, key string, entry *yaml.Node, fields map[string]bool
 			d.Remote = val
 		}
 	}
+	// A description on several lines was valid on disk: its entry stays, on one
+	// line, so that its key still resolves and its repository stays bound.
+	if strings.ContainsFunc(d.Description, unicode.IsControl) {
+		d.Description = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return ' '
+			}
+			return r
+		}, d.Description)), " ")
+		repaired = "description holds a control character or a line break: it is served on one line"
+	}
 	if d.Description == "" {
-		return PathDecl{}, "description is required"
+		return PathDecl{}, "", "description is required"
 	}
 	if seen["default"] {
 		if reason := checkRegistryDefault(d.Default); reason != "" {
-			return PathDecl{}, reason
+			return PathDecl{}, "", reason
 		}
 	}
 	if seen["remote"] {
 		norm, err := NormalizeDeclaredRemote(d.Remote)
 		if err != nil {
-			return PathDecl{}, err.Error()
+			return PathDecl{}, "", err.Error()
 		}
 		d.Remote = norm
 	}
-	return d, ""
+	return d, repaired, ""
 }
 
 // checkRegistryDefault accepts only a home-anchored default: "~", "$HOME", or
@@ -242,6 +262,10 @@ func parsePathDecl(section, key string, entry *yaml.Node, fields map[string]bool
 // everybody's — the exact problem placeholders remove (D75) — and a relative
 // one has no anchor at all. "~user/…" is someone else's home.
 func checkRegistryDefault(p string) string {
+	// first: the messages below quote the value
+	if strings.ContainsFunc(p, unicode.IsControl) {
+		return "default must not hold a control character or a line break"
+	}
 	if p == "" {
 		return "default must not be empty (omit it instead)"
 	}
