@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/config"
@@ -159,6 +160,10 @@ type registryFollower struct {
 	jobs  map[string]*registryJob // the clones in flight, by name
 	slots chan struct{}
 	wg    sync.WaitGroup
+
+	// What kb_status reads, beside the passes (registryview.go).
+	view     atomic.Pointer[registryView]
+	lastPass atomic.Pointer[time.Time]
 }
 
 // newRegistryFollower returns the follower of cfg.Registry.KB once the KBs of
@@ -189,11 +194,13 @@ func newRegistryFollower(ctx context.Context, cfg *config.Config, lm *liveMounte
 	for _, a := range aliases {
 		configured[a.From] = true
 	}
-	return &registryFollower{
+	f := &registryFollower{
 		ctx: ctx, cfg: cfg, lm: lm, skipped: skipped, source: source, remotes: remotes, now: time.Now,
 		configured: configured, retries: map[string]registryRetry{}, findings: map[string][]kbregistry.Finding{}, granted: map[string][]kbregistry.Grant{},
 		clone: cloneRegistryKB, jobs: map[string]*registryJob{}, slots: make(chan struct{}, maxRegistryClones),
-	}, nil
+	}
+	lm.registry.Store(f)
+	return f, nil
 }
 
 // run passes every registry.interval until the server shuts down.
@@ -281,6 +288,7 @@ func (f *registryFollower) reconcile() {
 		return
 	}
 	if !reconcile {
+		f.passed()
 		return
 	}
 	plan := planRegistry(f.state(entries, findings))
@@ -315,6 +323,8 @@ func (f *registryFollower) reconcile() {
 		}
 	}
 	f.head = head
+	f.publishView(head, entries, plan)
+	f.passed()
 	// Deferred: what a KB is granted depends on whether it got mounted.
 	defer f.setGrants(plan)
 	deadline := time.NewTimer(registryPassWait)

@@ -71,7 +71,7 @@ func TestReadEntries(t *testing.T) {
 	})
 	want := []Entry{
 		{Name: "kb-p1", Remote: base + "kb-p1", Branch: "work", Owner: "user", Parent: "kb-p2", Visibility: "internal",
-			Project: "R25", Lifecycle: "active", Grants: []Grant{{Role: "app", Access: "rw"}}},
+			Project: "R25", Lifecycle: "active", Grants: []Grant{{Role: "app", Access: "rw"}}, DeclaredGrants: []string{"app:rw"}},
 		{Name: "kb-p2", Visibility: "private", Lifecycle: "archived"},
 		{Name: "kb-p3", Remote: base + "kb-p3", Visibility: "private", Lifecycle: "active"},
 	}
@@ -165,5 +165,28 @@ func TestIgnoresOtherTypes(t *testing.T) {
 	})
 	if len(entries) != 0 || len(got) != 0 {
 		t.Errorf("entries %+v, findings %q", entries, got)
+	}
+}
+
+// Finding.Other is what hides another KB's name from who cannot read it.
+func TestFindingsNameTheOtherEntry(t *testing.T) {
+	rs, err := ParseRemotes([]string{base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, findings, err := Read(registry(t, map[string]string{
+		"kbs/kb-p1": page("remote: "+base+"one", "parent: nobody"),
+		"kbs/kb-p2": page("remote: " + base + "one"),
+	}), "kb-a", rs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, f := range findings {
+		got[f.Code] = f.Other
+	}
+	want := map[string]string{"unknown_parent": "nobody", "duplicate_remote": "kb-p1"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("other = %v", got)
 	}
 }
