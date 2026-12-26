@@ -677,7 +677,7 @@ func fetchMergedManifest(cfg *clientconfig.Config) (contract.Manifest, error) {
 // A KB no projection receives is merged alone: approve and mcp probe still see
 // what it advertises.
 func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manifest, error) {
-	kbs := slices.Clone(cfg.KnownKBs)
+	kbs := slices.Clone(mergedKnownKBs(cfg))
 	lateCheck := false
 	// A qualified name says its server, whose URL may be a per-KB endpoint.
 	owner := cfg
