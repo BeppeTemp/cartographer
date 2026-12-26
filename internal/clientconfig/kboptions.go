@@ -464,6 +464,15 @@ func (c *Config) RenameKBOption(old, newName string) bool {
 	return true
 }
 
+// CopyKBOption gives to what from's entry sets and to's leaves unset.
+func (c *Config) CopyKBOption(from, to string) {
+	if o, ok := c.KBOptions[from]; ok {
+		n := c.KBOptions[to]
+		n.fill(o)
+		c.setKBOption(to, n)
+	}
+}
+
 // ReadOnlyKBs returns, sorted, the KBs whose access is "read".
 func (c *Config) ReadOnlyKBs() []string {
 	if c == nil {

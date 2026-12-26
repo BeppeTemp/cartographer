@@ -52,6 +52,7 @@ func cmdKBSecretsInit(args []string) int {
 	recipient := fs.String("recipient", "", "age public key (age1...) of the operator who may decrypt")
 	keyFile := fs.String("key-file", "", "age identity file to install as <kb>.age in the credentials directory")
 	force := fs.Bool("force", false, "Replace a different existing rule or key")
+	serverFlag := fs.String("server", "", "The server whose token to use, when the client file lists several")
 	dataFlag := fs.String("data", "", "KB data directory (default: the server config's data:, or "+defaultDataDir()+")")
 	configFlag := fs.String("config", "", "Server config YAML (default: the standard path)")
 	localFlag := fs.Bool("local", false, "Act on the local data dir even though the client points at a remote server")
@@ -62,7 +63,11 @@ func cmdKBSecretsInit(args []string) int {
 		fmt.Fprintln(os.Stderr, kbSecretsUsage)
 		return 2
 	}
-	if code := checkLocalTarget("kb secrets init", *dataFlag, *localFlag); code != 0 {
+	typed := name
+	if _, bare, ok := clientconfig.SplitQualified(name); ok {
+		name = bare
+	}
+	if code := checkLocalTarget("kb secrets init", *dataFlag, *localFlag, typed); code != 0 {
 		return code
 	}
 	dataDir := *dataFlag
@@ -92,7 +97,15 @@ func cmdKBSecretsInit(args []string) int {
 		fmt.Fprintln(os.Stderr, "kb secrets init: talks to the local server in clear and tls.enabled is set; run it where the server answers over a client connection with a certificate it trusts, or `connect` and use the tool (the health listener serves /health and /ready only)")
 		return 1
 	}
-	localCfg := *cfg
+	view, _, err := kbServer(cfg, *serverFlag, typed)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "kb secrets init:", err)
+		return 1
+	}
+	if local := loopbackView(cfg); *serverFlag == "" && local != nil && !isLoopbackURL(view.ServerURL) {
+		view = local
+	}
+	localCfg := *view
 	localCfg.ServerURL = serverBaseURL(*configFlag) + "/mcp"
 	cfg = &localCfg
 	token := resolveToken(cfg)

@@ -168,11 +168,23 @@ var reindexAfterImportFn = func(kbRoot string) bool {
 			svc = loaded
 		}
 	}
-	name, ok := importReindexTarget(kbRoot, cfg.ServerURL, svc)
-	if !ok {
-		return false
+	// The local server of the list mounts it, whichever its position.
+	for i, server := range cfg.ServerNames() {
+		view, err := serverView(cfg, server)
+		if err != nil {
+			continue
+		}
+		name, ok := importReindexTarget(kbRoot, view.ServerURL, svc)
+		if !ok {
+			continue
+		}
+		reindex := []string{"--kb", name}
+		if i > 0 || len(cfg.ServerNames()) > 1 {
+			reindex = append(reindex, "--server", server)
+		}
+		return cmdReindex(reindex) == 0
 	}
-	return cmdReindex([]string{"--kb", name}) == 0
+	return false
 }
 
 // importReindexTarget names the KB a reindex after an import should target: the

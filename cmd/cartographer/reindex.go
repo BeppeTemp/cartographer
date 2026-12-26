@@ -32,13 +32,19 @@ func cmdReindex(args []string) int {
 	fs := flag.NewFlagSet("reindex", flag.ExitOnError)
 	kbFlag := fs.String("kb", "", "Reindex only this configured KB name")
 	fullFlag := fs.Bool("full", false, "Rebuild the whole index from every concept instead of reconciling only what changed")
+	serverFlag := fs.String("server", "", "The server to act on, when the client file lists several")
 	fs.Parse(args)
 	if fs.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "Usage: cartographer reindex [--kb <name>] [--full]")
+		fmt.Fprintln(os.Stderr, "Usage: cartographer reindex [--kb <name>] [--server <name>] [--full]")
 		return 2
 	}
 
 	cfg, err := loadClientConfigOrDefault()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "reindex:", err)
+		return 1
+	}
+	cfg, *kbFlag, err = kbServer(cfg, *serverFlag, *kbFlag)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "reindex:", err)
 		return 1

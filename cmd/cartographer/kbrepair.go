@@ -79,15 +79,21 @@ func cmdKBRepair(args []string) int {
 	jsonFlag := fs.Bool("json", false, "Print the report as JSON")
 	revertFlag := fs.String("revert", "", "Revert one auto-repair or kb_repair commit by SHA (as a new commit) instead of repairing")
 	reasonFlag := fs.String("reason", "", "With --revert: why (recorded in the commit)")
+	serverFlag := fs.String("server", "", "The server to act on, when the client file lists several")
 	if code := bindPositionals("kb repair", parseFlagsAnywhere(fs, args), &name); code != 0 {
 		return code
 	}
 	if name == "" || (*revertFlag != "" && *applyFlag) {
-		fmt.Fprintln(os.Stderr, "Usage: cartographer kb repair <kb> [--apply] [--json]\n       cartographer kb repair <kb> --revert <sha> [--reason <text>]")
+		fmt.Fprintln(os.Stderr, "Usage: cartographer kb repair <kb> [--server <name>] [--apply] [--json]\n       cartographer kb repair <kb> --revert <sha> [--reason <text>]")
 		return kbRepairExitError
 	}
 
 	cfg, err := loadClientConfigOrDefault()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "kb repair:", err)
+		return kbRepairExitError
+	}
+	cfg, name, err = kbServer(cfg, *serverFlag, name)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "kb repair:", err)
 		return kbRepairExitError
@@ -118,12 +124,25 @@ func repairCaller(cfg *clientconfig.Config, token string, target kbTarget, dir s
 	return targetCaller{c: c, target: target}
 }
 
+// clientKBName is the client file's name of the KB that cfg's server serves as
+// kb, as the bridge's: <server>/<kb> when another server serves that name too.
+func clientKBName(cfg *clientconfig.Config, kb string) string {
+	if len(cfg.ServerNames()) < 2 {
+		return kb
+	}
+	_, qualified := clientconfig.KBNames(cachedKBs(cfg), cachedAncestors(cfg))
+	if q := clientconfig.QualifiedName(cfg.ServerName, kb); qualified[q] != "" {
+		return q
+	}
+	return kb
+}
+
 // cliAuthor is who a command writes to kb as, by the bridge's rule: the KB's
 // identities entry, else the default one, else what git resolves in dir, the
 // folder the command runs in. A present entry always decides: an empty one sends
 // no author, and an invalid one sends none with a warning.
 func cliAuthor(cfg *clientconfig.Config, kb, dir string, errOut io.Writer) string {
-	if v, found, problem := cfg.Identity(kb); found {
+	if v, found, problem := cfg.Identity(clientKBName(cfg, kb)); found {
 		if problem != "" {
 			fmt.Fprintf(errOut, "warning: the identity that applies to %s (knowledge_bases.<kb>.identity, else knowledge_bases.default.identity) is not a valid Name <email> (%s): the write is authored as the token\n", kb, problem)
 		}

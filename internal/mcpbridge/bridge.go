@@ -60,7 +60,11 @@ type Bridge struct {
 	// Dir is the folder the session runs in: the process working directory.
 	Dir string
 	// Token is the bearer token (from cfg.TokenEnv), empty when auth is off.
-	Token   string
+	Token string
+	// Only keeps a run over several servers to that one.
+	Only string
+	// Picked (call --batch) lets each call go to the server of its KB, and is told which.
+	Picked  func(server string)
 	Version string
 	HTTP    *http.Client
 	In      io.Reader

@@ -32,7 +32,7 @@ func cmdKBAttach(args []string) int {
 		fmt.Fprintln(os.Stderr, "Usage: cartographer kb attach <kb> --remote <url> [--data <dir>] [--config <path>]")
 		return 2
 	}
-	if code := checkLocalTarget("kb attach", *dataFlag, *localFlag); code != 0 {
+	if code := checkLocalTarget("kb attach", *dataFlag, *localFlag, name); code != 0 {
 		return code
 	}
 	dataDir := *dataFlag
