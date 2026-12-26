@@ -83,7 +83,7 @@ func (c *Config) setCache(s serverState) {
 func (c *Config) serverCaches() map[string]serverState {
 	out := map[string]serverState{}
 	for i, s := range c.entries() {
-		if i == c.view {
+		if i == c.view && !c.merged {
 			out[s.Name] = c.cache()
 		} else {
 			out[s.Name] = c.caches[s.Name]
@@ -262,3 +262,19 @@ func writeAtomicMode(dir, name string, data []byte, newMode os.FileMode, private
 	}
 	return nil
 }
+
+// MergeServers gives c, the view of the first server, the merged KB names of
+// every server as its KnownKBs. Each server's own cache, taken from its view,
+// is what a save writes from then on: the union is never stored.
+func (c *Config) MergeServers(views []*Config, known []string) {
+	c.caches = c.serverCaches()
+	c.merged = true
+	for _, v := range views {
+		c.KeepServerCache(v)
+	}
+	c.KnownKBs = known
+}
+
+// KeepServerCache records the cache of view, a ForServer view, in c, which
+// MergeServers has merged.
+func (c *Config) KeepServerCache(view *Config) { c.caches[view.ServerName] = view.cache() }

@@ -137,7 +137,8 @@ func resolveTokenErr(cfg *clientconfig.Config) (string, error) {
 	if err != nil {
 		return "", nil
 	}
-	return clientconfig.ReadToken(dir)
+	// The file of this server only: the first server's token goes to no other.
+	return clientconfig.ReadServerToken(dir, cfg.TokenServer())
 }
 
 // tokenEnvName returns the environment variable resolveToken reads for cfg, or

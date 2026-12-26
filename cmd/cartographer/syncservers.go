@@ -8,6 +8,7 @@ package main
 
 import (
 	"crypto/ed25519"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -68,9 +69,16 @@ type serverFactsResult struct {
 // syncOneServerFacts asks view's server what it mounts, prints what a sync says
 // about the answer, and updates view's in-memory cache of it. It writes no
 // file. It sets view.HeldKBs, which the caller clears when the run ends.
-func syncOneServerFacts(out, errw io.Writer, view *clientconfig.Config, dir string, targets []string, dryRun bool) serverFactsResult {
+func syncOneServerFacts(out, errw io.Writer, view *clientconfig.Config, dir string, targets []string, dryRun, noticeChange bool) serverFactsResult {
 	previousKnownKBs := view.KnownKBs
-	facts, healthErr := enumerateKBs(view.ServerURL, view.Auth, view.Token, view.InsecureHTTPAllowed())
+	var facts serverFacts
+	var healthErr error
+	if view.TokenServer() == "" {
+		facts, healthErr = enumerateKBs(view.ServerURL, view.Auth, view.Token, view.InsecureHTTPAllowed())
+	} else {
+		// A later server: its own variable and token file.
+		facts, healthErr = factsFrom(serverClient(view))
+	}
 	res := serverFactsResult{facts: facts, healthErr: healthErr, kbs: facts.Names}
 	if healthErr != nil {
 		fmt.Fprint(errw, slowSyncWarning(healthErr))
@@ -80,7 +88,7 @@ func syncOneServerFacts(out, errw io.Writer, view *clientconfig.Config, dir stri
 	// was materialized against (D142): say so once, then sync normally.
 	// The sync wording, not the status/doctor one: this run is the repair
 	// (D220).
-	if notice := syncServerChangeNotice(dir, targets, facts.Version); notice != "" {
+	if notice := syncServerChangeNotice(dir, targets, facts.Version); noticeChange && notice != "" {
 		fmt.Fprintln(out, notice)
 	}
 	if facts.Listed {
@@ -104,7 +112,13 @@ func syncOneServerFacts(out, errw io.Writer, view *clientconfig.Config, dir stri
 		// skipped_kbs, even if the last sync did not know it: the failed
 		// pull would otherwise stop the whole bundle-only projection of
 		// its provider. heldKBs is the one function that decides it.
-		res.held = heldKBs(previousKnownKBs, res.kbs, facts.health.SkippedKBs, declaredTransversal(view, targets))
+		transversal := declaredTransversal(view, targets)
+		for _, name := range transversal {
+			if server, kb, ok := clientconfig.SplitQualified(name); ok && server == view.ServerName {
+				transversal = append(transversal, kb)
+			}
+		}
+		res.held = heldKBs(previousKnownKBs, res.kbs, facts.health.SkippedKBs, transversal)
 		// Runtime only: Config.TransversalKBs leaves the held ones out of
 		// the pull set, the projection and the derivation candidates.
 		view.HeldKBs = heldNames(res.held)
@@ -143,33 +157,49 @@ func syncOneServerFacts(out, errw io.Writer, view *clientconfig.Config, dir stri
 // pullServers is fetchCandidatesAsking over several servers: each is probed on
 // /health and pulled with its own client and token, by bare name, and the
 // answers are merged under the names kbHome gives them. kbNames are merged
-// names (none means every KB of every server). Any server that does not answer
-// is an error.
+// names (none means every KB of every server). The KBs of a server that does not
+// answer, or does not name its KBs, fail with its error. A KB held under a
+// qualified name still counts for the naming, so the others stay qualified.
 func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescendants map[string]bool) (candidateSet, []kbPullFailure, error) {
 	out := newCandidateSet(cfg)
 	views := map[string]*clientconfig.Config{}
 	healths := map[string]*client.Health{}
 	perServer := map[string][]string{}
+	down := map[string]error{}
 	for _, s := range servers {
 		view, err := serverView(cfg, s)
 		if err != nil {
 			return out, nil, err
 		}
 		health, err := serverClient(view).Health(probeTimeout)
-		if err != nil {
-			return out, nil, fmt.Errorf("[%s] health: %w", s, err)
+		if err == nil && health.KBs == nil {
+			err = errUnlisted
 		}
-		if health.KBs == nil {
-			return out, nil, fmt.Errorf("[%s] the server does not name its KBs (is its token set and valid?): several servers cannot be merged", s)
+		if err != nil {
+			// Held: its cached names still take part in the naming, and
+			// whatever asks for one of its KBs gets a failure.
+			cached, cerr := cfg.ForServer(s)
+			if cerr != nil {
+				return out, nil, cerr
+			}
+			perServer[s], down[s] = cached.KnownKBs, fmt.Errorf("[%s] health: %w", s, err)
+			continue
 		}
 		views[s], healths[s], perServer[s] = view, health, []string{}
 		for _, kb := range *health.KBs {
 			perServer[s] = append(perServer[s], kb.Name)
 		}
 	}
+	held := map[string]bool{}
+	for _, name := range cfg.HeldKBs {
+		held[name] = true
+		if s, kb, ok := clientconfig.SplitQualified(name); ok && views[s] != nil && !slices.Contains(perServer[s], kb) {
+			perServer[s] = append(perServer[s], kb)
+		}
+	}
 	names, home := kbHome(perServer)
 	if len(kbNames) == 0 {
-		kbNames = names
+		kbNames = slices.DeleteFunc(names, func(n string) bool { return held[n] })
 	}
 
 	var failed []kbPullFailure
@@ -180,6 +210,8 @@ func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescend
 		switch {
 		case err != nil:
 			failed = append(failed, kbPullFailure{KB: name, Err: err})
+		case down[server] != nil:
+			failed = append(failed, kbPullFailure{KB: name, Err: down[server]})
 		case views[server] == nil:
 			failed = append(failed, kbPullFailure{KB: name, Err: staleSelectionError(escapeControl(name))})
 		default:
@@ -217,12 +249,7 @@ func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescend
 			failed = append(failed, kbPullFailure{KB: display(f.KB), Err: fmt.Errorf("[%s] %w", s, f.Err)})
 		}
 	}
-	out.Qualified = map[string]serverKB{}
-	for name, h := range home {
-		if name != h.KB {
-			out.Qualified[name] = h
-		}
-	}
+	out.Qualified = home
 	return out, failed, nil
 }
 
@@ -255,6 +282,10 @@ func mergeCandidates(dst *candidateSet, src candidateSet, display func(string) s
 		for i, a := range out {
 			if kb, ok := strings.CutPrefix(a.Source, "kb:"); ok {
 				out[i].Source = "kb:" + display(kb)
+				// A KB's instructions section is named after the KB.
+				if a.Kind == "instructions" && a.Name == kb {
+					out[i].Name = display(kb)
+				}
 			}
 		}
 		return out
@@ -310,26 +341,35 @@ func mergeCandidates(dst *candidateSet, src candidateSet, display func(string) s
 	dst.DescendantsRefused = dst.DescendantsRefused || src.DescendantsRefused
 }
 
-// verifiedManifest is provisioning.VerifiedManifest for a manifest that may
-// hold artifacts of qualified KBs. Such an artifact is verified under its bare
-// name, with the pins of knowledge_bases.<server>/<kb> if there are any and
-// the bare KB's otherwise, and is stamped with the qualified name and rehashed
-// afterwards. Only a name in qualified is treated so: that map is built here,
-// never taken from a server.
-func verifiedManifest(m contract.Manifest, pins map[string][]ed25519.PublicKey, qualified map[string]serverKB) (contract.Manifest, error) {
-	if len(qualified) == 0 {
+// verifiedManifest is provisioning.VerifiedManifest for a manifest of several
+// servers. homes says where each KB lives. An artifact is verified under its
+// bare name, with the pins of knowledge_bases.<server>/<kb> if there are any and
+// the bare KB's otherwise; one of a qualified KB is then stamped with the
+// qualified name and rehashed. homes is built here, never taken from a server.
+func verifiedManifest(m contract.Manifest, pins map[string][]ed25519.PublicKey, homes map[string]serverKB) (contract.Manifest, error) {
+	// lookup is the merged KB name of a, its home, and whether it needs more
+	// than the plain verification.
+	lookup := func(a contract.Artifact) (name string, home serverKB, treated bool) {
+		name, ok := strings.CutPrefix(a.Source, "kb:")
+		home, known := homes[name]
+		treated = ok && known && (name != home.KB || len(pins[clientconfig.QualifiedName(home.Server, home.KB)]) > 0)
+		return name, home, treated
+	}
+	if !slices.ContainsFunc(m.Artifacts, func(a contract.Artifact) bool { _, _, treated := lookup(a); return treated }) {
 		return provisioning.VerifiedManifest(m, pins)
 	}
 	out := m
 	out.Artifacts, out.Skipped = nil, nil
 	for _, a := range m.Artifacts {
-		name := strings.TrimPrefix(a.Source, "kb:")
-		home, isQualified := qualified[name]
-		isQualified = isQualified && name != a.Source
+		name, home, isTreated := lookup(a)
+		isQualified := isTreated && name != home.KB
 		own := pins
-		if isQualified {
+		if isTreated {
 			a.Source = "kb:" + home.KB
-			if p := pins[name]; len(p) > 0 {
+			if a.Kind == "instructions" && a.Name == name {
+				a.Name = home.KB
+			}
+			if p := pins[clientconfig.QualifiedName(home.Server, home.KB)]; len(p) > 0 {
 				own = map[string][]ed25519.PublicKey{home.KB: p}
 			}
 		}
@@ -337,7 +377,7 @@ func verifiedManifest(m contract.Manifest, pins map[string][]ed25519.PublicKey, 
 		one.Artifacts = []contract.Artifact{a}
 		verified, err := provisioning.VerifiedManifest(one, own)
 		if err != nil {
-			if isQualified {
+			if isTreated {
 				err = fmt.Errorf("[%s] %w", home.Server, err)
 			}
 			return contract.Manifest{}, err
@@ -346,6 +386,9 @@ func verifiedManifest(m contract.Manifest, pins map[string][]ed25519.PublicKey, 
 			for i := range verified.Artifacts {
 				v := &verified.Artifacts[i]
 				v.Source = "kb:" + name
+				if v.Kind == "instructions" && v.Name == home.KB {
+					v.Name = name
+				}
 				v.ContentHash = provisioning.ContentHashFiles(v.Files)
 				if v.ApprovalHash != "" {
 					v.ApprovalHash = contract.ApprovalHashFiles(v.Kind, v.Files)
@@ -357,3 +400,6 @@ func verifiedManifest(m contract.Manifest, pins map[string][]ed25519.PublicKey, 
 	}
 	return out, nil
 }
+
+// errUnlisted is a /health answer without kbs: nothing to merge.
+var errUnlisted = errors.New("the server does not name its KBs (is its token set and valid?)")

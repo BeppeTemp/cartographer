@@ -61,7 +61,7 @@ func (c *Config) ForServer(name string) (*Config, error) {
 	v.Servers, v.view, v.loadDefaulted = all, i, maps.Clone(c.loadDefaulted)
 	v.ServerURL, v.ServerName, v.Auth, v.Token = s.URL, s.Name, s.Auth, s.Token
 	v.AllowInsecureHTTP, v.CAFilePath = s.AllowInsecureHTTP, s.CAFile
-	v.caches = c.serverCaches()
+	v.caches, v.merged = c.serverCaches(), false
 	v.setCache(v.caches[s.Name])
 	return &v, nil
 }
@@ -106,7 +106,7 @@ func checkServerList(doc *yaml.Node) error {
 // first entry says.
 func readServers(doc *yaml.Node, list []Server, old Server) ([]Server, error) {
 	out := slices.Clone(list)
-	names, urls := map[string]bool{}, map[string]bool{}
+	names, urls, vars := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	items := lookup(doc, "servers").Content
 	for i := range out {
 		s := &out[i]
@@ -129,6 +129,10 @@ func readServers(doc *yaml.Node, list []Server, old Server) ([]Server, error) {
 		if names[s.Name] {
 			return nil, fmt.Errorf("servers[%d]: the name %q is already used by another entry", i, s.Name)
 		}
+		if vars[envSuffix(s.Name)] {
+			return nil, fmt.Errorf("servers[%d]: the name %q differs from another only in case or in - and _, so they would share a token variable", i, s.Name)
+		}
+		vars[envSuffix(s.Name)] = true
 		u := strings.TrimRight(s.URL, "/")
 		if urls[u] {
 			return nil, fmt.Errorf("servers[%d] %q: its url is already listed by another entry", i, s.Name)

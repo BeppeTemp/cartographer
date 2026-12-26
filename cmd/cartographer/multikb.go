@@ -48,6 +48,21 @@ type mcpEntry struct {
 	// Author is the writer identity the entry sends as Cartographer-Author,
 	// "" for none; set by setEntryAuthors.
 	Author string
+	// own is the authentication of the entry's server when a sync follows
+	// several; nil takes the caller's.
+	own *entryAuth
+}
+
+type entryAuth struct {
+	auth     bool
+	tokenEnv string
+}
+
+func (e mcpEntry) authOr(auth bool, tokenEnv string) (bool, string) {
+	if e.own != nil {
+		return e.own.auth, e.own.tokenEnv
+	}
+	return auth, tokenEnv
 }
 
 // kbTarget is one resolved remote-KB target for a top-level administrative
@@ -199,7 +214,12 @@ func enumerateKBsOverHTTP(serverURL string, auth bool, tokenSpec string, allowIn
 		token = resolveToken(c)
 		name = tokenEnvName(c)
 	}
-	health, err := client.New(serverURL, token).WithInsecureHTTP(allowInsecure).WithTokenEnv(name).Health(probeTimeout)
+	return factsFrom(client.New(serverURL, token).WithInsecureHTTP(allowInsecure).WithTokenEnv(name))
+}
+
+// factsFrom reads the facts of the server c talks to.
+func factsFrom(c *client.MCPClient) (serverFacts, error) {
+	health, err := c.Health(probeTimeout)
 	if err != nil {
 		return serverFacts{}, err
 	}
@@ -689,6 +709,12 @@ func withRetainedKBs(current, retained []string) []string {
 // (D170). A provider explicitly bound to NO KBs gets no entry at all — that is
 // the one case where an empty list is a declaration rather than an absence.
 func entriesByProviderForKBs(cfg *clientconfig.Config, providers []string, baseName, serverURL string, mounted []string, routedPath string) (map[string][]mcpEntry, error) {
+	return entriesByProviderForBinding(cfg, providers, baseName, serverURL, mounted, routedPath, cfg.BoundKBs, cfg.ReadOnlyKBs())
+}
+
+// entriesByProviderForBinding is entriesByProviderForKBs with the KB names of
+// the bindings and of the read-only KBs given as the server knows them.
+func entriesByProviderForBinding(cfg *clientconfig.Config, providers []string, baseName, serverURL string, mounted []string, routedPath string, boundKBs func(string) ([]string, bool), readOnly []string) (map[string][]mcpEntry, error) {
 	out := make(map[string][]mcpEntry, len(providers))
 	for _, p := range providers {
 		if skipsMCPEntry(p) {
@@ -709,12 +735,12 @@ func entriesByProviderForKBs(cfg *clientconfig.Config, providers []string, baseN
 			// said "no KB" or named only unmounted KBs: no entry is better than
 			// one that widens.
 			e := mcpEntry{Name: baseName, Bridge: true}
-			bound, explicit := cfg.BoundKBs(p)
+			bound, explicit := boundKBs(p)
 			if !explicit {
 				bound = mounted
 			}
 			if !explicit || len(routedBinding(mounted, bound)) > 0 || len(mounted) == 0 {
-				fallback, err := entriesForKBsAccess(baseName, serverURL, mounted, bound, routedPath, explicit, "", cfg.ReadOnlyKBs()) // UsesBridge is false when access is set (D1184)
+				fallback, err := entriesForKBsAccess(baseName, serverURL, mounted, bound, routedPath, explicit, "", readOnly) // UsesBridge is false when access is set (D1184)
 				if err != nil {
 					return nil, err
 				}
@@ -725,7 +751,7 @@ func entriesByProviderForKBs(cfg *clientconfig.Config, providers []string, baseN
 			out[p] = []mcpEntry{e}
 			continue
 		}
-		bound, explicit := cfg.BoundKBs(p)
+		bound, explicit := boundKBs(p)
 		if routedPath == "" {
 			// #1409: a per-KB entry has no readonly parameter, so a KB set read-only
 			// would be served read-write without a word: refuse, naming the fix,
@@ -734,7 +760,7 @@ func entriesByProviderForKBs(cfg *clientconfig.Config, providers []string, baseN
 			if !explicit {
 				recv = mounted
 			}
-			for _, n := range cfg.ReadOnlyKBs() {
+			for _, n := range readOnly {
 				if slices.Contains(recv, n) {
 					return nil, fmt.Errorf("knowledge_bases.%s.access is read, but this server has no routed endpoint, which is the only one that can connect a KB read-only (%s would be read-write): use a server with the routed endpoint, or remove the key with `cartographer client kb %s --access write`", n, p, n)
 				}
@@ -759,7 +785,7 @@ func entriesByProviderForKBs(cfg *clientconfig.Config, providers []string, baseN
 			out[p] = nil
 			continue
 		}
-		entries, err := entriesForKBsAccess(baseName, serverURL, mounted, bound, routedPath, explicit, cfg.Clients[p].Access, cfg.ReadOnlyKBs())
+		entries, err := entriesForKBsAccess(baseName, serverURL, mounted, bound, routedPath, explicit, cfg.Clients[p].Access, readOnly)
 		if err != nil {
 			return nil, err
 		}
@@ -1030,7 +1056,8 @@ func isEntryUnchangedIn(provider string, d configurator.Descriptor, entries []mc
 	if d.MCPFormat == configurator.FormatTOMLBlock {
 		var parts []string
 		for _, ent := range entries {
-			if r, _, err := emitMCPEntry(provider, ent, auth, tokenEnv); err == nil && r != nil {
+			a, env := ent.authOr(auth, tokenEnv)
+			if r, _, err := emitMCPEntry(provider, ent, a, env); err == nil && r != nil {
 				parts = append(parts, string(r.Content))
 			}
 		}
@@ -1039,7 +1066,8 @@ func isEntryUnchangedIn(provider string, d configurator.Descriptor, entries []mc
 		rep, outcome := blocktext.ReplaceBlock(string(data), configurator.CodexMCPBlockBegin, configurator.CodexMCPBlockEnd, block)
 		return outcome == blocktext.Found && rep == string(data)
 	}
-	r, _, err := emitMCPEntry(provider, e, auth, tokenEnv)
+	a, env := e.authOr(auth, tokenEnv)
+	r, _, err := emitMCPEntry(provider, e, a, env)
 	if err != nil || r == nil {
 		return false
 	}
@@ -1085,7 +1113,8 @@ func applyMCPEntriesRefusals(entriesByProvider map[string][]mcpEntry, providers 
 		entries := entriesByProvider[provider]
 		results := make([]*configurator.EmitResult, 0, len(entries))
 		for _, entry := range entries {
-			r, w, err := emitMCPEntry(provider, entry, auth, tokenEnv)
+			a, env := entry.authOr(auth, tokenEnv)
+			r, w, err := emitMCPEntry(provider, entry, a, env)
 			if w != "" {
 				warnings = append(warnings, w)
 			}

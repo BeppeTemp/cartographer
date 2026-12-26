@@ -481,7 +481,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		if err != nil {
 			return syncResult{}, err
 		}
-		answer = syncOneServerFacts(out, errw, view, dir, targets, opts.DryRun)
+		answer = syncOneServerFacts(out, errw, view, dir, targets, opts.DryRun, true)
 	}
 	defer func() { cfg.HeldKBs = nil }()
 	facts, healthErr, kbs, held := answer.facts, answer.healthErr, answer.kbs, answer.held

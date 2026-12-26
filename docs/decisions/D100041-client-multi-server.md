@@ -24,5 +24,7 @@ does not read `servers:`.
 - Old keys beside `servers:` are never merged: the rewrite refuses and writes nothing.
 - A KB name is `<server>/<kb>` only when two servers serve the same name; a stored bare binding is kept as
   typed, never silently re-pointed.
+- `CARTOGRAPHER_TOKENS` and `.cartographer-token` are the first server's alone; a later server without its own
+  `${NAME}` reads `CARTOGRAPHER_TOKENS_<NAME>`, so no token reaches another server.
 - `@<server>` cross-KB links stay unresolved.
 - **Downgrade:** restore `.cartographer.yaml.bak-<version>` before running the older client.
