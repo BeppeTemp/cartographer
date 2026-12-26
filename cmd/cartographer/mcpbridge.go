@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/mcpbridge"
 )
 
@@ -88,6 +89,9 @@ func cmdMCP(args []string) int {
 		Guide: tgt.Fixed != nil,
 		In:    mcpStdin, Out: mcpStdout, Log: os.Stderr,
 	}
+	if tgt.Fixed == nil {
+		b.Tokens = serverTokens(tgt.Cfg)
+	}
 	if tgt.Plugins {
 		b.Plugins = bridgePluginTools(tgt.Cfg, os.Stderr)
 	}
@@ -98,4 +102,25 @@ func cmdMCP(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// serverTokens is each server's own token and the registration of its CA; nil
+// with one server, which the bridge's Token serves.
+func serverTokens(cfg *clientconfig.Config) map[string]string {
+	if len(cfg.ServerNames()) < 2 {
+		return nil
+	}
+	tokens := map[string]string{}
+	for _, name := range cfg.ServerNames() {
+		view, err := cfg.ForServer(name)
+		if err != nil {
+			continue
+		}
+		// As for one server: an unusable token file or CA shows on each request.
+		tokens[name] = resolveToken(view)
+		if err := registerServerCA(view); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: [%s] %v\n", name, err)
+		}
+	}
+	return tokens
 }
