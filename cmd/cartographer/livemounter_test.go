@@ -4,10 +4,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,6 +19,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/config"
+	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/kbtest"
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
@@ -144,6 +149,7 @@ func TestLiveMounterUnmountFlushesPush(t *testing.T) {
 	if onRemote() {
 		t.Fatal("the push is not pending: the test proves nothing")
 	}
+	logged := captureLog(t)
 
 	// Hold a search open across the unmount.
 	search := e.server.Tools()["search"]
@@ -172,6 +178,9 @@ func TestLiveMounterUnmountFlushesPush(t *testing.T) {
 	}
 	if !onRemote() {
 		t.Error("the pending push was not flushed")
+	}
+	if strings.Contains(logged.String(), "not on its remote") {
+		t.Errorf("warning with everything pushed: %s", logged)
 	}
 }
 
@@ -277,5 +286,248 @@ func TestLiveMounterSameSetupBothWays(t *testing.T) {
 			}
 		}
 		t.Errorf("tools differ: started %d, live %d", len(started), len(live))
+	}
+}
+
+// A sync_pull of a descendant that began before the unmount of its ancestor,
+// and runs while it drains, gets the ancestor's artifacts signed.
+func TestLiveMounterSignsWhileDraining(t *testing.T) {
+	f := newLiveFixture(t)
+	const host = "kb.invalid/org/" // never resolves
+	write := func(root, rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mount := func(name, settings string, files map[string]string) *kb.KB {
+		root := kbtest.New(t).Root
+		write(root, kb.SettingsFile, settings)
+		for rel, content := range files {
+			write(root, rel, content)
+		}
+		mustRunGit(t, root, "add", "-A")
+		mustRunGit(t, root, "-c", "user.name=user", "-c", "user.email=user@example.com", "commit", "-q", "-m", "setup")
+		mustRunGit(t, root, "remote", "add", "origin", "https://"+host+name+".git")
+		mustRunGit(t, root, "update-ref", "refs/remotes/origin/main", "HEAD")
+		mustRunGit(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+		return f.startMount(t, name, root, false)
+	}
+	a := mount("kb-a", "descent: projected\n", map[string]string{"skills/shared/SKILL.md": "---\nname: shared\ndescription: Handed down.\ninherit: true\n---\nBody.\n"})
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.lm.byName["kb-a"].signer = key
+	b := mount("kb-b", "depends_on:\n  - {name: kb-a, remote: "+host+"kb-a}\n", nil)
+	a.WarmRelations()
+	b.WarmRelations()
+
+	server := f.lm.byName["kb-b"].server
+	pull := server.Tools()["sync_pull"]
+	handler := pull.Handler
+	entered, release := make(chan struct{}), make(chan struct{})
+	pull.Handler = func(ctx context.Context, args json.RawMessage) (mcpserver.ToolResult, error) {
+		close(entered)
+		<-release
+		return handler(ctx, args)
+	}
+	server.RegisterTool(pull)
+	pulled := make(chan string, 1)
+	// Over HTTP: dispatch is what pins the request's mount set.
+	go func() {
+		req := httptest.NewRequest(http.MethodPost, "/mcp/kb-b", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"sync_pull","arguments":{}}}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		rr := httptest.NewRecorder()
+		f.lm.multi.Handler().ServeHTTP(rr, req.WithContext(auth.ContextWithPrincipal(req.Context(), auth.Principal{ID: "u", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kb-b"}}}})))
+		pulled <- rr.Body.String()
+	}()
+	<-entered
+
+	done, ok := a.Use() // holds the drain open
+	if !ok {
+		t.Fatal("kb-a is sealed")
+	}
+	unmounted := make(chan struct{})
+	go func() { f.lm.Unmount("kb-a"); close(unmounted) }()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if _, ok := f.lm.kbByName("kb-a"); !ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the unmount did not start")
+		}
+	}
+	close(release)
+	res := <-pulled
+	done()
+	<-unmounted
+	// The pull's text is JSON inside the JSON-RPC answer.
+	if !strings.Contains(res, `\"source\":\"kb:kb-a\"`) || !strings.Contains(res, `\"signature\":{`) {
+		t.Errorf("sync_pull during the drain: %s", res)
+	}
+	if f.lm.signerFor("kb-a") != nil {
+		t.Error("signerFor still answers for an unmounted KB")
+	}
+}
+
+// An unmount that gave up on a background sync still lets the KB go once the
+// sync ends.
+func TestLiveMounterReleasesAfterSlowSync(t *testing.T) {
+	f := newLiveFixture(t)
+	a := f.startMount(t, "kb-a", kbtest.New(t).Root, false)
+	if err := f.lm.Mount(kbMount{Name: "kb-b", Path: kbtest.New(t).Root}); err != nil {
+		t.Fatal(err)
+	}
+	b := f.lm.byName["kb-b"].kb
+	bound := unmountCallTimeout
+	unmountCallTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { unmountCallTimeout = bound })
+
+	// What a read sync holds: the KB in use and its git lock.
+	done, ok := b.Use()
+	if !ok {
+		t.Fatal("kb-b is sealed")
+	}
+	locked, release := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer done()
+		_ = b.WithGitLock(func() error { close(locked); <-release; return nil })
+	}()
+	<-locked
+	f.lm.Unmount("kb-b")
+	if got, ok := a.Mounts().Retired("kb-b"); !ok || got != b {
+		t.Errorf("while the sync runs: retired = %+v, %v", got, ok)
+	}
+	close(release)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if got, ok := a.Mounts().Retired("kb-b"); ok && got != b {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the KB was not let go after the sync ended")
+		}
+	}
+}
+
+// The old KB of an unmount that timed out loses its push worker also when the
+// name was mounted again before its last call ended.
+func TestLiveMounterStopsOldWorkerAfterRemount(t *testing.T) {
+	f := newLiveFixture(t)
+	f.startMount(t, "kb-a", kbtest.New(t).Root, false)
+	root := kbtest.New(t).Root
+	if err := f.lm.Mount(kbMount{Name: "kb-b", Path: root}); err != nil {
+		t.Fatal(err)
+	}
+	e := f.lm.byName["kb-b"]
+	old := e.kb
+	bound := unmountCallTimeout
+	unmountCallTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { unmountCallTimeout = bound })
+
+	search := e.server.Tools()["search"]
+	entered, release, answered := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	search.Handler = func(context.Context, json.RawMessage) (mcpserver.ToolResult, error) {
+		close(entered)
+		<-release
+		return mcpserver.ToolResult{}, nil
+	}
+	e.server.RegisterTool(search)
+	go func() { f.call(t, "kb-b", "search", map[string]any{"query": "needle"}); close(answered) }()
+	<-entered
+	old.SchedulePush()
+	f.lm.Unmount("kb-b")
+	if err := f.lm.Mount(kbMount{Name: "kb-b", Path: root}); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	fresh := f.lm.byName["kb-b"].kb
+	fresh.SchedulePush()
+	if !old.PushWorkerRunning() {
+		t.Error("the old KB has no worker while its call runs: the test proves nothing")
+	}
+	close(release)
+	<-answered
+	for deadline := time.Now().Add(5 * time.Second); old.PushWorkerRunning(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the old push worker did not end")
+		}
+	}
+	f.lm.op.Lock() // the goroutine of the unmount may still hold it
+	defer f.lm.op.Unlock()
+	if got, ok := f.lm.kbByName("kb-b"); !ok || got != fresh || !fresh.PushWorkerRunning() {
+		t.Error("the KB mounted again was touched")
+	}
+	if _, ok := f.lm.retired["kb-b"]; ok {
+		t.Error("the KB mounted again is listed as retired")
+	}
+}
+
+// A final push the remote refuses is said, with the commits left in the clone.
+func TestLiveMounterUnmountSaysWhatWasNotPushed(t *testing.T) {
+	t.Run("branch on the remote", func(t *testing.T) { testUnmountSaysWhatWasNotPushed(t, false) })
+	// No tracking ref to compare with: every commit is only in the clone.
+	t.Run("empty remote", func(t *testing.T) { testUnmountSaysWhatWasNotPushed(t, true) })
+}
+
+func testUnmountSaysWhatWasNotPushed(t *testing.T, emptyRemote bool) {
+	f := newLiveFixture(t)
+	f.startMount(t, "kb-a", kbtest.New(t).Root, false)
+	tmp := t.TempDir()
+	bare, clone := filepath.Join(tmp, "wiki-kb.git"), filepath.Join(tmp, "kb-b")
+	if emptyRemote {
+		clone = kbtest.New(t).Root
+		mustRunGit(t, "", "init", "--bare", bare)
+		mustRunGit(t, clone, "remote", "add", "origin", bare)
+	} else {
+		mustRunGit(t, "", "clone", bareRemoteWithKB(t, tmp), clone)
+	}
+	if err := f.lm.Mount(kbMount{Name: "kb-b", Path: clone}); err != nil {
+		t.Fatal(err)
+	}
+	k := f.lm.byName["kb-b"].kb
+	k.SyncOutDebounce = time.Hour
+	k.SetDefaultIdentity("user", "user@example.com")
+	hook := filepath.Join(bare, "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := f.call(t, "kb-b", "concept_write", map[string]any{"id": "notes/kept", "frontmatter": map[string]any{"type": "note", "title": "Kept"}, "body": "Body.\n"})
+	if write.IsError {
+		t.Fatalf("concept_write: %+v", write.Content)
+	}
+	logged := captureLog(t)
+	stderr, err := os.Create(filepath.Join(tmp, "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+	saved := os.Stderr
+	os.Stderr = stderr
+	f.lm.Unmount("kb-b")
+	os.Stderr = saved
+
+	unsent := "1"
+	if emptyRemote {
+		n, err := gitx.LocalOnlyCount(clone, "origin") // the empty remote has no ref: all of HEAD
+		if err != nil {
+			t.Fatal(err)
+		}
+		unsent = strconv.Itoa(n)
+	}
+	want := `warning: KB "kb-b": unmounted with ` + unsent + ` commits not on its remote: they stay in ` + k.Root
+	if !strings.Contains(logged.String(), want) {
+		t.Errorf("log = %s", logged)
+	}
+	out, err := os.ReadFile(stderr.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `KB "kb-b": async git push failed`) {
+		t.Errorf("stderr = %s", out)
 	}
 }

@@ -168,7 +168,9 @@ shutdown. Two things differ:
   whole set at once.
 
 An unmount waits, at most 10 seconds, for the calls running on the KB, those of other KBs that write into it or
-search it included, then pushes its pending commits and closes its search index.
+search it included, and for a background sync a read started, then pushes its pending commits and closes its search
+index; commits the push could not deliver stay in the clone, are named in a warning with their count, and go out when
+the KB is mounted again. What still runs after the 10 seconds goes on alone, and the KB is dropped from memory once it ends.
 
 With `registry` set, a `plugins.<name>.kbs` entry naming a KB the server does not have is a warning at start, not an
 error: the registry may name it.

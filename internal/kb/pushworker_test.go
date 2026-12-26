@@ -388,3 +388,31 @@ func TestStopPushWorker(t *testing.T) {
 		}
 	}
 }
+
+// A push scheduled while the worker is being stopped is never left without one.
+func TestSchedulePushRacingStopPushWorker(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for i := range 300 {
+		k := &KB{Root: root}
+		k.SchedulePush() // the worker runs, so the stop finds it awake
+		var wg sync.WaitGroup
+		wg.Add(9)
+		start := make(chan struct{})
+		go func() { defer wg.Done(); <-start; k.StopPushWorker() }()
+		for range 8 {
+			go func() { defer wg.Done(); <-start; k.SchedulePush() }()
+		}
+		close(start)
+		wg.Wait()
+		if err := k.FlushPush(10 * time.Second); err != nil {
+			t.Fatal(err)
+		}
+		k.pushMu.Lock()
+		pending := k.pushPending
+		k.pushMu.Unlock()
+		if pending {
+			t.Fatalf("round %d: the push is pending with no worker to run it", i)
+		}
+	}
+}

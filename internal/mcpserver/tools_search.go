@@ -324,14 +324,14 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 	// excluded by include_archived: false) found no gap of the KB, and the
 	// re-check, which has neither filter, could not reproduce it.
 	wholeKB := params.Scope == "" && (params.IncludeArchived == nil || *params.IncludeArchived)
-	if len(hits) == 0 && wholeKB && (params.RecordMiss == nil || *params.RecordMiss) && WholeVisible(ctx, k, false) && (lin == nil || lineageAllWhole(ctx, k, lin.Lineage.Searched)) {
+	if len(hits) == 0 && wholeKB && (params.RecordMiss == nil || *params.RecordMiss) && WholeVisible(ctx, k, false) && (lin == nil || (!lin.Skipped && lineageAllWhole(ctx, k, lin.Lineage.Searched))) {
 		misses.record(params.Query)
 	}
 	// A hit is surfaced, not read (D778): most hits are never opened, so only
 	// concept_read stamps a read.
 	// A lineage search stamps, in each KB, only the hits the merge kept (D778).
 	if lin != nil {
-		stampLineageSurfaced(k, reads, lin)
+		stampLineageSurfaced(ctx, k, reads, lin)
 	} else if len(hits) > 0 {
 		ids := make([]string, len(hits))
 		for i, h := range hits {
@@ -425,8 +425,8 @@ func handleSearch(ctx requestContext, k *kb.KB, rec *searchReconciler, misses *s
 // stampLineageSurfaced stamps as surfaced, in each KB, the ids of its hits the
 // merge kept, and starts the background refresh of an ancestor whose sync is
 // due, as readSyncWrap does for the KB a read lands on. The named KB's own
-// refresh is the wrapper's.
-func stampLineageSurfaced(k *kb.KB, namedReads *readAccessLog, lin *lineageAnswer) {
+// refresh is the wrapper's. A KB the request sees as unmounted gets none.
+func stampLineageSurfaced(ctx requestContext, k *kb.KB, namedReads *readAccessLog, lin *lineageAnswer) {
 	m := k.Mounts()
 	for i, name := range lin.Lineage.Searched {
 		if i == 0 {
@@ -441,7 +441,7 @@ func stampLineageSurfaced(k *kb.KB, namedReads *readAccessLog, lin *lineageAnswe
 			// A nil log (the UI path) records nothing, for ancestors too.
 			st.reads.recordSurfaced(lin.Kept[name]...)
 		}
-		if t.SyncInDue() && !t.ReadFetchBackingOff() {
+		if !unmountedSeenBy(ctx, t) && t.SyncInDue() && !t.ReadFetchBackingOff() {
 			startReadRefresh(t, "search")
 		}
 	}
