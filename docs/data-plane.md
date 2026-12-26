@@ -461,8 +461,8 @@ The parser is tolerant, like `paths.yaml`'s: invalid YAML ignores the whole file
 an unknown key, a server-only key or an invalid value ignores that entry (one finding each,
 `contract_malformed` on `settings.yaml`, and `kb_status` `settings_findings`).
 
-The server re-reads the file when it changes: after a pull that moves HEAD and before a write
-(`KB.RefreshSettings`). The per-KB policy is one immutable `kb.Policy` snapshot replaced whole (`KB.SetPolicy`) and read through `KB.Policy()`, so a refresh never races a reader and a tool call that takes one snapshot never mixes two policies (D775).
+The server re-reads the file when it changes: after any pull that moves HEAD (a sync, the retry of
+a refused push, the merge that ends a conflict) and before a write (`KB.RefreshSettings`). The per-KB policy is one immutable `kb.Policy` snapshot replaced whole (`KB.SetPolicy`) and read through `KB.Policy()`, so a refresh never races a reader and a tool call that takes one snapshot never mixes two policies (D775).
 
 No MCP tool writes `settings.yaml` (`artifact_write` does not whitelist it): it changes the
 behaviour of every mount, so it goes through git review like a Map contract. `kb create` writes

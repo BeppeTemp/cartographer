@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -341,5 +342,95 @@ func TestSyncInNow_FailureKeepsTheLastSyncTime(t *testing.T) {
 	ran, _ := k.SyncInNow()
 	if got := k.lastSyncInAt(); !ran || !got.Equal(last) {
 		t.Fatalf("ran = %v, last sync = %v, want %v", ran, got, last)
+	}
+}
+
+// countPullHooks counts the settings reloads and OnSyncIn calls of k.
+func countPullHooks(k *KB) (reloads, hooks *int) {
+	reloads, hooks = new(int), new(int)
+	k.SettingsReload = func(*KB) { *reloads++ }
+	k.OnSyncIn = func() { *hooks++ }
+	k.MarkSettingsSeen()
+	return reloads, hooks
+}
+
+// AC-pulled-settings-apply-1
+func TestSyncOut_PullOnRefusedPushRefreshes(t *testing.T) {
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, bare := setupKBWithRemote(t)
+	if err := k.SyncOut(); err != nil {
+		t.Fatalf("seed SyncOut: %v", err)
+	}
+	branch, _ := gitx.Branch(k.Root)
+	oldSleep := syncOutSleep
+	syncOutSleep = func(time.Duration) {}
+	t.Cleanup(func() { syncOutSleep = oldSleep })
+	reloads, hooks := countPullHooks(k)
+
+	if err := os.WriteFile(filepath.Join(k.Root, "local.txt"), []byte("local\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tgit(t, k.Root, "add", "local.txt")
+	tgit(t, k.Root, "commit", "-m", "local change")
+	pushCommitToBare(t, bare, branch, SettingsFile)
+
+	if err := k.SyncOut(); err != nil {
+		t.Fatalf("SyncOut: %v", err)
+	}
+	if *reloads != 1 || *hooks != 1 {
+		t.Fatalf("reloads = %d, OnSyncIn = %d, want 1 and 1", *reloads, *hooks)
+	}
+	if got, want := gitHere(t, bare, "rev-parse", branch), gitHere(t, k.Root, "rev-parse", "HEAD"); got != want {
+		t.Fatalf("remote is at %s, want the local HEAD %s", got, want)
+	}
+}
+
+// AC-pulled-settings-apply-3
+func TestSyncOut_NoPulledCommitsSkipsRefresh(t *testing.T) {
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, bare := setupKBWithRemote(t)
+	if err := k.SyncOut(); err != nil {
+		t.Fatalf("seed SyncOut: %v", err)
+	}
+	branch, _ := gitx.Branch(k.Root)
+	oldSleep := syncOutSleep
+	syncOutSleep = func(time.Duration) {}
+	t.Cleanup(func() { syncOutSleep = oldSleep })
+	reloads, hooks := countPullHooks(k)
+	commit := func() {
+		t.Helper()
+		tgit(t, k.Root, "add", SettingsFile)
+		tgit(t, k.Root, "commit", "-m", "local change")
+	}
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(k.Root, SettingsFile), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A push that succeeds at once pulls nothing.
+	write("language: it\n")
+	commit()
+	if err := k.SyncOut(); err != nil {
+		t.Fatalf("SyncOut: %v", err)
+	}
+	if *reloads != 0 || *hooks != 0 {
+		t.Fatalf("after a plain push: reloads = %d, OnSyncIn = %d", *reloads, *hooks)
+	}
+
+	// A pull that ends in a conflict brings nothing into the clone.
+	pushCommitToBare(t, bare, branch, SettingsFile)
+	write("language: es\n")
+	commit()
+	if err := k.SyncOut(); !errors.Is(err, gitx.ErrRebaseConflict) {
+		t.Fatalf("SyncOut = %v, want a rebase conflict", err)
+	}
+	if *reloads != 0 || *hooks != 0 {
+		t.Fatalf("after a conflict: reloads = %d, OnSyncIn = %d", *reloads, *hooks)
 	}
 }

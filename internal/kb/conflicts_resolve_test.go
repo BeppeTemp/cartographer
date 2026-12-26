@@ -399,3 +399,40 @@ func TestFinalizeConflicts_NeverDropsAForeignStashEntry(t *testing.T) {
 		t.Fatalf("the foreign entry was applied: l.md = %q", got)
 	}
 }
+
+// AC-pulled-settings-apply-2
+func TestFinalizeConflictsRefreshesSettings(t *testing.T) {
+	t.Parallel()
+	k, localSHA, _, branch, _ := setupDivergedKB(t)
+	tgit(t, k.Root, "checkout", "remoteline")
+	if err := os.WriteFile(filepath.Join(k.Root, SettingsFile), []byte("language: it\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tgit(t, k.Root, "add", SettingsFile)
+	tgit(t, k.Root, "commit", "-m", "remote settings")
+	remoteSHA := tgit(t, k.Root, "rev-parse", "HEAD")
+	tgit(t, k.Root, "checkout", branch)
+	mustRegisterFoo(t, k, localSHA, remoteSHA, branch)
+	if err := k.RecordResolution("foo", "theirs", ""); err != nil {
+		t.Fatalf("RecordResolution: %v", err)
+	}
+
+	reloads, hooks, open := 0, 0, -1
+	k.SettingsReload = func(*KB) { reloads++ }
+	k.OnSyncIn = func() {
+		hooks++
+		conflicts, err := k.ListConflicts()
+		if err != nil {
+			t.Errorf("ListConflicts: %v", err)
+		}
+		open = len(conflicts)
+	}
+	k.MarkSettingsSeen()
+
+	if _, err := k.FinalizeConflicts(); err != nil {
+		t.Fatalf("FinalizeConflicts: %v", err)
+	}
+	if reloads != 1 || hooks != 1 || open != 0 {
+		t.Fatalf("reloads = %d, OnSyncIn = %d, open conflicts at the hook = %d, want 1, 1, 0", reloads, hooks, open)
+	}
+}

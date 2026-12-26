@@ -124,16 +124,18 @@ func RegisterKBTools(s *Server, k *kb.KB, deps Deps) {
 	if _, err := rec.reconcile(); err != nil {
 		fmt.Fprintf(os.Stderr, "cartographer: build search index: %v\n", err)
 	}
-	k.OnSyncIn = func() {
-		stats, err := rec.reconcile()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "cartographer: reconcile after git sync: %v\n", err)
-			return
+	k.SetHooks(func() {
+		k.OnSyncIn = func() {
+			stats, err := rec.reconcile()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "cartographer: reconcile after git sync: %v\n", err)
+				return
+			}
+			if stats.Indexed > 0 || stats.Updated > 0 || stats.Removed > 0 {
+				fmt.Fprintf(os.Stderr, "cartographer: reconciled index after git sync: indexed=%d updated=%d removed=%d\n", stats.Indexed, stats.Updated, stats.Removed)
+			}
 		}
-		if stats.Indexed > 0 || stats.Updated > 0 || stats.Removed > 0 {
-			fmt.Fprintf(os.Stderr, "cartographer: reconciled index after git sync: indexed=%d updated=%d removed=%d\n", stats.Indexed, stats.Updated, stats.Removed)
-		}
-	}
+	})
 
 	register(toolAtlasOverview(k))
 	register(toolIndexGet(k))
