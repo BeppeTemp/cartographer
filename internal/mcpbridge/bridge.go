@@ -986,6 +986,12 @@ func (b *Bridge) forward(ctx context.Context, scope Scope, raw []byte, m message
 			if m.Method == "initialize" && resp.StatusCode == http.StatusOK {
 				b.noteInitializeResult(body)
 			}
+			if !b.relayable(body, m) {
+				if m.isRequest() {
+					b.writeError(m.ID, -32000, reqURL+" answered another request")
+				}
+				return
+			}
 			if fix != nil {
 				body = fix(body)
 			}
@@ -1033,6 +1039,12 @@ func (b *Bridge) relayEvents(r io.Reader, fix func([]byte) []byte, m message) {
 				unmatched = client.Escape(client.Unmatched(ev))
 				return
 			}
+			if !b.relayable(ev, m) {
+				if client.Classify(ev) == client.Response {
+					unmatched = "a response to another request"
+				}
+				return
+			}
 			var em message
 			if json.Unmarshal(ev, &em) == nil && em.isResponse() && string(em.ID) == string(m.ID) {
 				answered = true
@@ -1069,6 +1081,24 @@ func (b *Bridge) relayEvents(r io.Reader, fix func([]byte) []byte, m message) {
 		}
 		b.writeError(m.ID, -32000, reason)
 	}
+}
+
+// relayable says what a server's answer to m may put on the session's stdout.
+// With several servers it is the response to m and notifications: a server
+// never answers a call sent to another, nor asks the client anything.
+func (b *Bridge) relayable(raw []byte, m message) bool {
+	if !b.perServer {
+		return true
+	}
+	var r message
+	if json.Unmarshal(raw, &r) != nil {
+		return false
+	}
+	if r.Method != "" {
+		return len(r.ID) == 0
+	}
+	var want, got bytes.Buffer
+	return m.isRequest() && json.Compact(&want, m.ID) == nil && json.Compact(&got, r.ID) == nil && want.String() == got.String()
 }
 
 // metaProtocol reads the 2026-07-28 revision's per-request protocol version.

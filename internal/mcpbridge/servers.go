@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 )
@@ -25,10 +26,17 @@ type route struct {
 
 type serverSet struct {
 	perServer map[string][]string // bare names, from each server's cache
-	once      sync.Once
-	routes    []route
-	err       error
+
+	mu     sync.Mutex // guards the fields below
+	scope  string     // the scope routes were built for
+	routes []route
+	err    error
 }
+
+// serverDeadline bounds what the session asks every server before it can
+// answer (the handshake, the tool list): one that hangs must not hold the
+// others' answer, and clients give up on a server after some tens of seconds.
+const serverDeadline = 5 * time.Second
 
 // multi is true for a run over several servers. Tokens, set by the caller, has
 // one entry per server: without it the bridge follows the first server only.
@@ -55,73 +63,81 @@ func (b *Bridge) mergeServers() {
 	b.Cfg = &cfg
 }
 
-// routes are the servers this session reaches, built on first use: by then the
-// scope is final (roots are asked before any message is routed).
+// routes are the servers scope reaches. They follow the scope in force at each
+// message: routes built before the roots were known must not outlive them.
 func (b *Bridge) routes(scope Scope) ([]route, error) {
-	b.servers.once.Do(func() {
-		for _, name := range b.Cfg.ServerNames() {
-			if b.Only != "" && name != b.Only {
-				continue
-			}
-			view, err := b.Cfg.ForServer(name)
-			if err != nil {
-				b.servers.err = err
-				return
-			}
-			merged := map[string]string{} // bare -> merged
-			pick := func(list []string) (out []string) {
-				for _, n := range list {
-					if s, kb, err := b.Cfg.Resolve(n, b.servers.perServer); err == nil && s == name {
-						merged[kb] = n
-						out = append(out, kb)
-					}
-				}
-				return out
-			}
-			sub := scope
-			sub.KBs, sub.ReadOnlyKBs, sub.Reach = pick(scope.KBs), pick(scope.ReadOnlyKBs), pick(scope.Reach)
-			sub.Transversal, sub.Subtree = pick(scope.Transversal), pick(scope.Subtree)
-			if scope.Dirs != nil {
-				sub.Dirs = map[string][]string{}
-				for n, dirs := range scope.Dirs {
-					for _, kb := range pick([]string{n}) {
-						sub.Dirs[kb] = dirs
-					}
-				}
-			}
-			// Never an empty kbs=, which means every KB of the server.
-			if sub.None() {
-				continue
-			}
-			var kbs []string
-			for _, kb := range view.KnownKBs {
-				n := b.Cfg.KBIdentity(clientconfig.QualifiedName(name, kb))
-				if sub.All || slices.Contains(sub.KBs, kb) {
-					kbs = append(kbs, n)
-					merged[kb] = n
-				}
-			}
-			b.servers.routes = append(b.servers.routes, route{server: name, kbs: kbs, b: &Bridge{
-				perServer: true,
-				Cfg:       view, Provider: b.Provider, Dir: b.Dir, Fixed: &sub,
-				Token: b.Tokens[name], Version: b.Version, HTTP: b.HTTP,
-				Out: parentOut{b}, Log: b.Log, OneShot: b.OneShot, Guide: b.Guide,
-				kbName: func(kb string) string {
-					if n := merged[kb]; n != "" {
-						return n
-					}
-					return kb
-				},
-			}})
-		}
-	})
+	b.servers.mu.Lock()
+	if key := fmt.Sprintf("%+v", scope); key != b.servers.scope {
+		b.servers.scope = key
+		b.servers.routes, b.servers.err = b.buildRoutes(scope)
+	}
+	routes, err := b.servers.routes, b.servers.err
+	b.servers.mu.Unlock()
 	b.mu.Lock()
 	proto := b.protocol
 	b.mu.Unlock()
-	for _, r := range b.servers.routes {
+	for _, r := range routes {
 		r.b.noteNegotiated(proto)
 	}
-	return b.servers.routes, b.servers.err
+	return routes, err
+}
+
+func (b *Bridge) buildRoutes(scope Scope) (out []route, err error) {
+	for _, name := range b.Cfg.ServerNames() {
+		if b.Only != "" && name != b.Only {
+			continue
+		}
+		view, err := b.Cfg.ForServer(name)
+		if err != nil {
+			return nil, err
+		}
+		merged := map[string]string{} // bare -> merged
+		pick := func(list []string) (out []string) {
+			for _, n := range list {
+				if s, kb, err := b.Cfg.Resolve(n, b.servers.perServer); err == nil && s == name {
+					merged[kb] = n
+					out = append(out, kb)
+				}
+			}
+			return out
+		}
+		sub := scope
+		sub.KBs, sub.ReadOnlyKBs, sub.Reach = pick(scope.KBs), pick(scope.ReadOnlyKBs), pick(scope.Reach)
+		sub.Transversal, sub.Subtree = pick(scope.Transversal), pick(scope.Subtree)
+		if scope.Dirs != nil {
+			sub.Dirs = map[string][]string{}
+			for n, dirs := range scope.Dirs {
+				for _, kb := range pick([]string{n}) {
+					sub.Dirs[kb] = dirs
+				}
+			}
+		}
+		// Never an empty kbs=, which means every KB of the server.
+		if sub.None() {
+			continue
+		}
+		var kbs []string
+		for _, kb := range view.KnownKBs {
+			n := b.Cfg.KBIdentity(clientconfig.QualifiedName(name, kb))
+			if sub.All || slices.Contains(sub.KBs, kb) {
+				kbs = append(kbs, n)
+				merged[kb] = n
+			}
+		}
+		out = append(out, route{server: name, kbs: kbs, b: &Bridge{
+			perServer: true,
+			Cfg:       view, Provider: b.Provider, Dir: b.Dir, Fixed: &sub,
+			Token: b.Tokens[name], Version: b.Version, HTTP: b.HTTP,
+			Out: parentOut{b}, Log: b.Log, OneShot: b.OneShot, Guide: b.Guide,
+			kbName: func(kb string) string {
+				if n := merged[kb]; n != "" {
+					return n
+				}
+				return kb
+			},
+		}})
+	}
+	return out, nil
 }
 
 // parentOut writes what a server's Bridge answers on the session's stdout.
@@ -217,6 +233,15 @@ func (b *Bridge) routeCall(routes []route, params json.RawMessage) (route, json.
 
 // route answers one message of a session over several servers.
 func (b *Bridge) route(ctx context.Context, scope Scope, raw []byte, m message) {
+	// Answered before any server is involved.
+	switch {
+	case m.Method == "" && len(m.ID) == 0:
+		b.routeUnparsed(ctx, raw)
+		return
+	case m.Method == "ping" && m.isRequest():
+		b.writeResult(m.ID, map[string]any{})
+		return
+	}
 	routes, err := b.routes(scope)
 	if err != nil {
 		b.writeError(m.ID, -32000, err.Error())
@@ -228,18 +253,31 @@ func (b *Bridge) route(ctx context.Context, scope Scope, raw []byte, m message) 
 		wg.Wait()
 	}
 	switch {
-	case m.Method == "" && len(m.ID) == 0:
-		b.logf("a batch cannot be routed to several servers: dropped")
 	case m.Method == "":
 		// A client response: no server of the list asks anything.
 	case !m.isRequest():
+		var all sync.WaitGroup
 		for _, r := range routes {
-			send(r, raw, m)
+			all.Go(func() { send(r, raw, m) })
 		}
-	case m.Method == "ping":
-		b.writeResult(m.ID, map[string]any{})
+		all.Wait()
 	case m.Method == "initialize":
-		b.routeInitialize(ctx, scope, routes, m)
+		b.noteNegotiated(negotiatedFrom(m.Params))
+		b.answerInitialize(m, b.routedInstructions(ctx, scope, routes, m))
+	case m.Method == "server/discover":
+		b.writeResult(m.ID, map[string]any{
+			"resultType":        "complete",
+			"supportedVersions": knownProtocols,
+			"capabilities":      map[string]any{"tools": map[string]any{}},
+			"serverInfo":        map[string]any{"name": "cartographer", "version": orUnknown(b.Version)},
+			"instructions":      b.routedInstructions(ctx, scope, routes, m),
+			"ttlMs":             0,
+			"cacheScope":        "private",
+		})
+	case m.Method == "resources/list":
+		b.writeResult(m.ID, map[string]any{"resources": []any{}})
+	case m.Method == "prompts/list":
+		b.writeResult(m.ID, map[string]any{"prompts": []any{}})
 	case m.Method == "tools/list":
 		tools, err := b.routeTools(ctx, routes, m.Params)
 		if err != nil {
@@ -270,27 +308,60 @@ func (b *Bridge) route(ctx context.Context, scope Scope, raw []byte, m message) 
 	}
 }
 
-// routeInitialize answers the handshake with what every server says.
-func (b *Bridge) routeInitialize(ctx context.Context, scope Scope, routes []route, m message) {
-	b.noteNegotiated(negotiatedFrom(m.Params))
-	parts := []string{"The KBs of this session are on several Cartographer servers. A KB name served by two of them is written <server>/<kb>."}
-	for _, r := range routes {
-		var res struct {
-			Instructions string `json:"instructions"`
-		}
-		raw, err := r.b.exchange(ctx, r.b.currentScope(), "initialize", m.Params)
-		if err == nil {
-			err = json.Unmarshal(raw, &res)
-		}
-		if err != nil {
-			res.Instructions = "not available: " + err.Error()
-		}
-		parts = append(parts, fmt.Sprintf("Server %s (KBs: %s): %s", r.server, strings.Join(r.kbs, ", "), res.Instructions))
+// routeUnparsed takes a line that is no single message: a batch goes element
+// by element, anything else is told so.
+func (b *Bridge) routeUnparsed(ctx context.Context, raw []byte) {
+	null := json.RawMessage("null")
+	var batch []json.RawMessage
+	switch err := json.Unmarshal(raw, &batch); {
+	case !json.Valid(raw):
+		b.writeError(null, -32700, "parse error")
+		return
+	case err != nil || len(batch) == 0:
+		b.writeError(null, -32600, "invalid request")
+		return
 	}
+	var wg sync.WaitGroup
+	for _, one := range batch {
+		var m message
+		if json.Unmarshal(one, &m) != nil || m.Method == "" && len(m.ID) == 0 {
+			b.writeError(null, -32600, "invalid request")
+			continue
+		}
+		b.dispatch(ctx, &wg, one, m)
+	}
+	wg.Wait()
+}
+
+// routedInstructions is what the handshake (initialize or server/discover)
+// says with what every server answers to it.
+func (b *Bridge) routedInstructions(ctx context.Context, scope Scope, routes []route, m message) string {
+	ctx, cancel := context.WithTimeout(ctx, serverDeadline)
+	defer cancel()
+	said := make([]string, len(routes))
+	var wg sync.WaitGroup
+	for i, r := range routes {
+		wg.Go(func() {
+			var res struct {
+				Instructions string `json:"instructions"`
+			}
+			raw, err := r.b.exchange(ctx, r.b.currentScope(), m.Method, m.Params)
+			if err == nil {
+				err = json.Unmarshal(raw, &res)
+			}
+			if err != nil {
+				b.logf("[%s] %v", r.server, err)
+				res.Instructions = "not available: " + err.Error()
+			}
+			said[i] = fmt.Sprintf("Server %s (KBs: %s): %s", r.server, strings.Join(r.kbs, ", "), res.Instructions)
+		})
+	}
+	wg.Wait()
+	parts := append([]string{"The KBs of this session are on several Cartographer servers. A KB name served by two of them is written <server>/<kb>."}, said...)
 	if scope.Unbound && !scope.ReadOnly {
 		parts = append(parts, "This is an unbound session: "+unboundWriteNote)
 	}
-	b.answerInitialize(m, strings.Join(parts, "\n\n"))
+	return strings.Join(parts, "\n\n")
 }
 
 func negotiatedFrom(params json.RawMessage) string {
@@ -308,55 +379,75 @@ func (b *Bridge) routeTools(ctx context.Context, routes []route, params json.Raw
 	for _, r := range routes {
 		names = append(names, r.kbs...)
 	}
+	lists := make([][]map[string]any, len(routes))
+	errs := make([]error, len(routes))
+	var wg sync.WaitGroup
+	for i, r := range routes {
+		wg.Go(func() { lists[i], errs[i] = r.tools(ctx, params) })
+	}
+	wg.Wait()
 	tools := []map[string]any{}
 	var failed error
 	answered := false
-	for _, r := range routes {
-		next := params
-		for {
-			var page struct {
-				Tools      []map[string]any `json:"tools"`
-				NextCursor string           `json:"nextCursor"`
+	for i, r := range routes {
+		if errs[i] != nil {
+			failed = fmt.Errorf("[%s] %w", r.server, errs[i])
+			b.logf("%s", failed)
+			continue
+		}
+		answered = true
+		for _, t := range lists[i] {
+			name, _ := t["name"].(string)
+			if slices.Contains(seen, name) {
+				continue
 			}
-			raw, err := r.b.exchange(ctx, r.b.currentScope(), "tools/list", next)
-			if err == nil {
-				err = json.Unmarshal(raw, &page)
-			}
-			if err != nil {
-				failed = fmt.Errorf("[%s] %w", r.server, err)
-				b.logf("%s", failed)
-				break
-			}
-			answered = true
-			for _, t := range page.Tools {
-				name, _ := t["name"].(string)
-				if slices.Contains(seen, name) {
-					continue
+			seen = append(seen, name)
+			// A server with one KB drops kb from its schemas; over several
+			// servers it is what picks one, so every tool takes it.
+			schema, _ := t["inputSchema"].(map[string]any)
+			if schema != nil {
+				props, _ := schema["properties"].(map[string]any)
+				if props == nil {
+					props = map[string]any{}
+					schema["properties"] = props
 				}
-				seen = append(seen, name)
-				// A server with one KB drops kb from its schemas; over several
-				// servers it is what picks one, so every tool takes it.
-				schema, _ := t["inputSchema"].(map[string]any)
-				if schema != nil {
-					props, _ := schema["properties"].(map[string]any)
-					if props == nil {
-						props = map[string]any{}
-						schema["properties"] = props
-					}
-					props["kb"] = map[string]any{"type": "string", "enum": names, "description": "The KB this call is for."}
-				}
-				tools = append(tools, t)
+				props["kb"] = map[string]any{"type": "string", "enum": names, "description": "The KB this call is for."}
 			}
-			if page.NextCursor == "" {
-				break
-			}
-			next, _ = json.Marshal(map[string]any{"cursor": page.NextCursor})
+			tools = append(tools, t)
 		}
 	}
 	if !answered && failed != nil {
 		return nil, failed
 	}
 	return tools, nil
+}
+
+// tools is one server's whole tool list, from the page params ask for.
+func (r route) tools(ctx context.Context, params json.RawMessage) ([]map[string]any, error) {
+	ctx, cancel := context.WithTimeout(ctx, serverDeadline)
+	defer cancel()
+	var out []map[string]any
+	seen := map[string]bool{}
+	for range 100 {
+		var page struct {
+			Tools      []map[string]any `json:"tools"`
+			NextCursor string           `json:"nextCursor"`
+		}
+		raw, err := r.b.exchange(ctx, r.b.currentScope(), "tools/list", params)
+		if err == nil {
+			err = json.Unmarshal(raw, &page)
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page.Tools...)
+		if page.NextCursor == "" || seen[page.NextCursor] {
+			return out, nil
+		}
+		seen[page.NextCursor] = true
+		params, _ = json.Marshal(map[string]any{"cursor": page.NextCursor})
+	}
+	return nil, errors.New("the tool list never ends")
 }
 
 // routedExchange is exchange over several servers, for the plugin calls.
