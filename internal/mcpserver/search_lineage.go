@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -61,6 +62,8 @@ type lineageAnswer struct {
 	// is another fact: KBs not searched.
 	Cut  bool
 	Held int
+	// Skipped: a KB of the plan could not be read, and Lineage does not name it.
+	Skipped bool
 	// ArchivedFallback: nothing live matched in the whole lineage, these are
 	// archived entries (D322), decided once for the lineage.
 	ArchivedFallback bool
@@ -109,6 +112,7 @@ func searchLineage(ctx requestContext, k *kb.KB, plan lineagePlan, q searchQuery
 		pass *searchPass // one per KB for the whole request, never shared across KBs
 	}
 	var sources []source
+	skipped := map[string]bool{}
 	for i, n := range plan.Searched {
 		var st *kbSearchState
 		if i == 0 {
@@ -119,17 +123,26 @@ func searchLineage(ctx requestContext, k *kb.KB, plan lineagePlan, q searchQuery
 			}
 		}
 		if st == nil {
+			skipped[n] = i > 0 // the named KB stays
 			continue
 		}
 		if i > 0 {
 			done, ok := st.k.Use() // its index stays open until the search ends
 			if !ok {
+				skipped[n] = true
 				continue
 			}
 			defer done()
 		}
 		sources = append(sources, source{name: n, st: st, pass: &searchPass{}})
 	}
+	// Only what was read is told as searched, to the caller and to the audit.
+	unread := func(n string) bool { return skipped[n] }
+	ans.Lineage.Searched = slices.DeleteFunc(ans.Lineage.Searched, unread)
+	if ans.Lineage.Subtree != nil {
+		*ans.Lineage.Subtree = slices.DeleteFunc(*ans.Lineage.Subtree, unread)
+	}
+	ans.Skipped = len(ans.Lineage.Searched) < len(plan.Searched)
 
 	round := func(skipArchived bool) ([]rankedHit, error) {
 		var all []rankedHit

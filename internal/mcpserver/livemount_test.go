@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
+	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/lint"
 )
@@ -550,4 +552,107 @@ func TestWaitCallsCountsTheUISearch(t *testing.T) {
 	}
 	close(ctx.release)
 	<-done
+}
+
+// The background sync of a read holds its KB: WaitCalls waits for it, within
+// its bound.
+func TestWaitCallsCountsTheReadRefresh(t *testing.T) {
+	t.Parallel()
+	for _, ends := range []bool{false, true} {
+		k := setupNamedTestKB(t, "kb-a")
+		s := New("test")
+		RegisterKBTools(s, k, Deps{})
+		locked, release, held := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(held)
+			_ = k.WithGitLock(func() error { close(locked); <-release; return nil })
+		}()
+		<-locked
+		startReadRefresh(k, "test") // blocked on the lock
+		r := readRefreshFor(k)
+		if ends {
+			close(release)
+			if !s.WaitCalls(10 * time.Second) {
+				t.Error("WaitCalls did not return after the refresh ended")
+			}
+		} else if s.WaitCalls(50 * time.Millisecond) {
+			t.Error("WaitCalls did not see the refresh in flight")
+		}
+		if !ends {
+			close(release)
+		}
+		r.wg.Wait()
+		<-held
+	}
+}
+
+func TestStartReadRefreshOnSealedKB(t *testing.T) {
+	t.Parallel()
+	k := setupNamedTestKB(t, "kb-a")
+	k.Seal(true)
+	startReadRefresh(k, "test")
+	if _, ok := readRefreshes.Load(k); ok {
+		t.Error("a sealed KB has a read refresh")
+	}
+}
+
+// A KB of the lineage that could not be searched is not told as searched, in
+// the answer or in the audit record.
+func TestSearchLineageLeavesOutSealedKB(t *testing.T) {
+	t.Parallel()
+	lsBackends(t, func(t *testing.T, mk func(*testing.T) Deps) {
+		f := newLSRig(t, mk, lsChain, lsWith(map[string][]lsPage{"kb-b": {{"ops/b-one", "quokka wombat beta"}}}))
+		f.byName["kb-b"].Seal(true)
+		tr := lsSearch(t, f, lineageAdmin(), `{"query":"quokka","lineage":true}`)
+		res := lsDecode(t, lsText(t, tr))
+		if slices.Contains(res.Lineage.Searched, "kb-b") || !slices.Contains(res.Lineage.Searched, "kb-a") || res.Count == 0 {
+			t.Errorf("searched = %v, hits = %+v", res.Lineage.Searched, res.Results)
+		}
+		if got := tr.AuditResources["lineage"]; strings.Contains(got, "kb-b") || !strings.Contains(got, "kb-a") {
+			t.Errorf("audit resources = %v", tr.AuditResources)
+		}
+	})
+}
+
+// An empty lineage answer that left a KB out is no gap: no miss is recorded.
+func TestSearchLineageSkippedRecordsNoMiss(t *testing.T) {
+	t.Parallel()
+	lsBackends(t, func(t *testing.T, mk func(*testing.T) Deps) {
+		for _, sealed := range []bool{false, true} {
+			f := newLSRig(t, mk, lsChain, lsWith(nil))
+			if sealed {
+				f.byName["kb-b"].Seal(true)
+			}
+			res := lsDecode(t, lsText(t, lsSearch(t, f, lineageAdmin(), `{"query":"nothing-matches-xyzzy","lineage":true}`)))
+			_, err := os.Stat(searchStateFor(f.byName["kb-c"]).misses.path)
+			if res.Count != 0 || (err == nil) == sealed {
+				t.Errorf("sealed %v: count = %d, miss recorded = %v", sealed, res.Count, err == nil)
+			}
+		}
+	})
+}
+
+// A search in flight past the unmount of a KB of its lineage starts no sync on it.
+func TestStampLineageSurfacedStartsNoRefreshOnUnmounted(t *testing.T) {
+	t.Parallel()
+	k, other := setupNamedTestKB(t, "kb-a"), setupNamedTestKB(t, "kb-b")
+	RegisterKBTools(New("test"), other, Deps{})
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=user", "-c", "user.email=user@example.com", "commit", "-q", "--allow-empty", "-m", "init"}, {"remote", "add", "origin", "https://127.0.0.1:1/kb-b.git"}} {
+		if args[0] == "init" && gitx.IsRepo(other.Root) {
+			continue
+		}
+		if out, err := exec.Command("git", append([]string{"-C", other.Root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	if !other.SyncInDue() {
+		t.Fatal("no sync is due: the test proves nothing")
+	}
+	k.SetMounts(kb.NewMounts(map[string]*kb.KB{"kb-a": k, "kb-b": other}, []string{"kb-a", "kb-b"}, nil))
+	searchStateFor(other).retiredAt.Store(1)
+	lin := &lineageAnswer{Lineage: lineageBlock{Searched: []string{"kb-a", "kb-b"}}}
+	stampLineageSurfaced(context.Background(), k, &readAccessLog{}, lin)
+	if _, ok := readRefreshes.Load(other); ok {
+		t.Error("an unmounted KB has a read refresh")
+	}
 }
