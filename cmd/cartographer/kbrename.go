@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,6 +139,9 @@ func cmdKBRename(args []string) int {
 		return 2
 	}
 	if code := checkLocalTarget("kb rename", *dataFlag, *localFlag, old); code != 0 {
+		return code
+	}
+	if code := checkOneLocalServer("kb rename", *configFlag, old); code != 0 {
 		return code
 	}
 	dataDir := *dataFlag
@@ -407,14 +412,83 @@ func localSpellings(cfg *clientconfig.Config, old string) []string {
 
 // localServerOf is the server on this machine that serves kb, else the first on
 // it: with two on this machine, checkLocalTarget accepted the one that serves it.
+// nil when several could be it.
 func localServerOf(cfg *clientconfig.Config, kb string) *clientconfig.Config {
-	perServer := cachedKBs(cfg)
+	switch local := localServers(cfg, kb); len(local) {
+	case 0:
+		return loopbackView(cfg)
+	case 1:
+		return local[0]
+	}
+	return nil
+}
+
+// localServers are the servers of the list that may be the local one of kb.
+// Those on the port of the local server's config are it: a loopback url on
+// another port is then a tunnel to a remote server.
+func localServers(cfg *clientconfig.Config, kb string) []*clientconfig.Config {
+	perServer, port := cachedKBs(cfg), localServerPort()
+	var onPort, serving []*clientconfig.Config
 	for _, s := range cfg.ServerNames() {
-		if view, err := serverView(cfg, s); err == nil && isLoopbackURL(view.ServerURL) && slices.Contains(perServer[s], kb) {
-			return view
+		view, err := serverView(cfg, s)
+		if err != nil || !isLoopbackURL(view.ServerURL) {
+			continue
+		}
+		serves := slices.Contains(perServer[s], kb)
+		if u, err := url.Parse(view.ServerURL); err == nil && port != "" && u.Port() == port {
+			onPort = append(onPort, view)
+		}
+		if serves {
+			serving = append(serving, view)
 		}
 	}
-	return loopbackView(cfg)
+	if len(onPort) > 0 {
+		return onPort
+	}
+	return serving
+}
+
+// localServerConfig is the --config of a kb rename or unmount, "" the service's.
+var localServerConfig string
+
+// localServerPort is the port the local server's config listens on, "" unknown.
+func localServerPort() string {
+	path := localServerConfig
+	if path == "" {
+		var err error
+		if path, err = service.ConfigPath(); err != nil {
+			return ""
+		}
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return ""
+	}
+	_, port, err := net.SplitHostPort(cfg.HTTP)
+	if err != nil {
+		return ""
+	}
+	return port
+}
+
+// checkOneLocalServer refuses command when several servers of the list could be
+// the local one of kb: it would rewrite the bindings of one of them.
+func checkOneLocalServer(command, configPath, kb string) int {
+	localServerConfig = configPath
+	cfg := localClientConfig()
+	if cfg == nil || len(cfg.ServerNames()) < 2 {
+		return 0
+	}
+	local := localServers(cfg, kb)
+	if len(local) < 2 {
+		return 0
+	}
+	var names []string
+	for _, v := range local {
+		names = append(names, fmt.Sprintf("%s (%s)", v.ServerName, clientconfig.PublicURL(v.ServerURL)))
+	}
+	fmt.Fprintf(os.Stderr, "Error: `%s`: %s are all on this machine and may serve %q: pass --config <the local server's config>, whose port says which one it is\n", command, strings.Join(names, ", "), kb)
+	return 2
 }
 
 // otherServersOf are the servers known to serve kb, but the local one of old.

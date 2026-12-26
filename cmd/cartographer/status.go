@@ -652,10 +652,18 @@ func printKBFollowLines(p providerStatus) {
 // the name or the KB is not a plain word (see mcpexec.SafeWord): every place that
 // prints an approve command for a name a KB supplied goes through it.
 func approveHint(kind, name, kb string) string {
-	if !mcpexec.SafeWord(kind) || !mcpexec.SafeWord(name) || !mcpexec.SafeWord(kb) {
+	if !mcpexec.SafeWord(kind) || !mcpexec.SafeWord(name) || !safeKBWord(kb) {
 		return ""
 	}
 	return fmt.Sprintf("cartographer approve %s %s --kb %s", kind, name, kb)
+}
+
+// safeKBWord is mcpexec.SafeWord for a KB name, which may be <server>/<kb>.
+func safeKBWord(kb string) bool {
+	if s, k, ok := clientconfig.SplitQualified(kb); ok {
+		return mcpexec.SafeWord(s) && mcpexec.SafeWord(k)
+	}
+	return mcpexec.SafeWord(kb)
 }
 
 // pluginApproveHint is approveHint for a plugin's own approval.
@@ -680,10 +688,15 @@ func approveCommand(a statusArtifact) string {
 	switch plugin := provisioning.PluginName(a.Source); {
 	case a.Approve != "":
 		cmd = a.Approve
+		flag := false
 		for _, w := range strings.Fields(cmd) {
-			if w != "--kb" { // the command's own flag, not a name
+			switch {
+			case w == "--kb": // the command's own flag, not a name
+			case flag && safeKBWord(w):
+			default:
 				words = append(words, w)
 			}
+			flag = w == "--kb"
 		}
 		words = append(words, a.Kind, a.Name)
 	case plugin != "":
@@ -693,8 +706,10 @@ func approveCommand(a statusArtifact) string {
 		cmd = "cartographer approve " + a.Kind + " " + a.Name
 		words = []string{a.Kind, a.Name}
 		if kb, ok := strings.CutPrefix(a.Source, "kb:"); ok && kb != "" {
+			if !safeKBWord(kb) {
+				return ""
+			}
 			cmd += " --kb " + kb
-			words = append(words, kb)
 		}
 	}
 	for _, w := range words {

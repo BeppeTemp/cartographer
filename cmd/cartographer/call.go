@@ -613,7 +613,7 @@ func newCallSession(ctx context.Context, t *target, provider, dir string, guide 
 		In: pr, Out: s.out, Log: s.log,
 	}
 	if t.Server != "" {
-		b.Tokens, b.Only = serverTokens(t.Cfg), t.Server
+		b.Tokens, b.Only, b.WriteErr = serverTokens(t.Cfg), t.Server, t.WriteErr
 		b.Tokens[t.Server] = t.Token
 	}
 	if t.EachCall {

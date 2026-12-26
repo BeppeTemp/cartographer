@@ -86,6 +86,9 @@ func cmdKBUnmount(args []string) int {
 	if code := checkLocalTarget("kb unmount", *dataFlag, *localFlag, name); code != 0 {
 		return code
 	}
+	if code := checkOneLocalServer("kb unmount", *configFlag, name); code != 0 {
+		return code
+	}
 	dataDir := *dataFlag
 	if dataDir == "" {
 		dataDir = resolveServerDataDir(*configFlag)

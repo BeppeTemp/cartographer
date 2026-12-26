@@ -1152,7 +1152,11 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 			own, _ := cfg.BoundOwnKBs(p.Name)
 			p.LineageUnresolved = storedUnresolved(cfg, own)
 		}
-		reasons = append(reasons, lineageDrift(cfg, p.Name, rels)...)
+		var unpulled []string
+		if several {
+			unpulled = lockHeld
+		}
+		reasons = append(reasons, lineageDrift(cfg, p.Name, rels, unpulled)...)
 		p.KBCounts = countBySource(lock)
 		p.LineageUnresolved = markProjected(p.LineageUnresolved, p.KBCounts)
 		for i := range p.Workspaces {

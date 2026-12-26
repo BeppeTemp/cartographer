@@ -391,7 +391,7 @@ object (`-` reads stdin, 16 MiB) and stays verbatim; a key given twice, in pairs
 usage error. No other client-side validation: Meridian's own error is what the agent reads. An unknown
 `--provider` and a `--dir` that is not a directory are refused before the bridge starts (exit 2).
 Flags: `--output text|json` (`json` is the raw MCP result),
-`--timeout` (default 5m, bounds the whole invocation), `--verbose` (print the bridge log on success too). With several servers in the file, `call` and `watch` use the one that serves the named KB (`<server>/<kb>` names it; with no KB, or a bare name several serve, the first that fits), with its token only, and say `server: <name>` on stderr; a `--batch` without `--kb` does so line by line, naming each server once. `kb repair`, `kb secrets init` and `reindex` take `--server <name>` and otherwise follow the KB they name.
+`--timeout` (default 5m, bounds the whole invocation), `--verbose` (print the bridge log on success too). With several servers in the file, `call` and `watch` use the one that serves the named KB (`<server>/<kb>` names it; with no KB, or a bare name several serve, the first that fits; a tool that writes refuses such a name instead, naming each spelling), with its token only, and say `server: <name>` on stderr; a `--batch` without `--kb` does so line by line, naming each server once. `kb repair`, `kb secrets init` and `reindex` take `--server <name>` and otherwise follow the KB they name.
 
 **With no client config.** `call` also runs with no `.cartographer.yaml` and no `--provider`, for a CI
 job or a script: `cartographer call --url <url> [--token-env <VAR>] [--kb <kb>[,<kb>…]] <tool> …`. The
