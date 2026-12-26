@@ -62,7 +62,23 @@ func (o KBOption) isZero() bool {
 // kb leaves unset comes from the other spelling of the same KB, so an option
 // survives a collision that starts or ends. For a bare name one server serves,
 // the qualified entry wins where it sets the key: it was set for that server.
+// With one server listed the two are one KB, and the stricter value wins: read,
+// artifacts off, an explicit false of transversal or trade.
 func (c *Config) option(kb string) KBOption {
+	if bare, qualified, ok := c.twin(kb); ok {
+		o, q := c.KBOptions[bare], c.KBOptions[qualified]
+		m := o
+		m.fill(q)
+		if q.Access == KBAccessRead {
+			m.Access = q.Access
+		}
+		if q.Artifacts != nil && !*q.Artifacts {
+			m.Artifacts = q.Artifacts
+		}
+		m.Transversal = m.Transversal && !o.TransversalOff && !q.TransversalOff
+		m.Trade = m.Trade && !o.TradeOff && !q.TradeOff
+		return m
+	}
 	o := c.KBOptions[kb]
 	if q, ok := c.winner(kb); ok {
 		o = c.KBOptions[q]
@@ -75,6 +91,9 @@ func (c *Config) option(kb string) KBOption {
 
 // winner is the qualified entry that wins over the bare kb's.
 func (c *Config) winner(kb string) (string, bool) {
+	if bare, qualified, ok := c.twin(kb); ok {
+		return qualified, bare == kb
+	}
 	if _, _, ok := SplitQualified(kb); ok || len(c.Servers) < 2 {
 		return "", false
 	}

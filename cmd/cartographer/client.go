@@ -183,6 +183,7 @@ func clientKB(dir string, cfg *clientconfig.Config, args []string) int {
 		printClientUsage(os.Stderr)
 		return 2
 	}
+	kb = cfg.RunName(kb) // one server: <server>/<kb> is <kb>
 	changed := false
 	if *artifacts != "" {
 		v, err := strconv.ParseBool(*artifacts)
@@ -292,6 +293,27 @@ func formatKBList(kbs []string) string {
 		return "none"
 	}
 	return strings.Join(kbs, ", ")
+}
+
+// heardNow is what each server serves as a bind just heard it, the caches where
+// it could not: a sync that held every provider saved none.
+func heardNow(cfg *clientconfig.Config, facts serverFacts) map[string][]string {
+	switch {
+	case facts.byServer != nil:
+		return facts.byServer
+	case facts.Listed && len(cfg.ServerNames()) == 1:
+		return map[string][]string{cfg.ServerName: facts.Names}
+	}
+	return cachedKBs(cfg)
+}
+
+// takenFrom says which server each KB whose move a bind accepted comes from.
+func takenFrom(moved []*clientconfig.MovedError) string {
+	var out []string
+	for _, m := range moved {
+		out = append(out, fmt.Sprintf("%s is now taken from %s", m.KB, m.Now))
+	}
+	return strings.Join(out, ", ")
 }
 
 // addedList names what a bind added to the binding: "none" when every KB named
@@ -537,6 +559,7 @@ func clientBind(dir string, cfg *clientconfig.Config, args []string) int {
 			return 2
 		}
 	}
+	moved := cfg.AcceptMoves(heardNow(cfg, facts), kbs)
 	if code := saveClientConfig(dir, cfg); code != 0 {
 		return code
 	}
@@ -574,7 +597,15 @@ func clientBind(dir string, cfg *clientconfig.Config, args []string) int {
 
 	own, _ := cfg.BoundOwnKBs(provider)
 	bound, _ := cfg.BoundKBs(provider)
-	fmt.Printf("%s bound to %s%s%s (added: %s)\n", provider, formatKBList(own), lineageNote(cfg, provider), lineageFlagsNote(cfg, provider), addedList(added))
+	did := "added: " + addedList(added)
+	if len(moved) > 0 {
+		if len(added) > 0 {
+			did += "; " + takenFrom(moved)
+		} else {
+			did = takenFrom(moved)
+		}
+	}
+	fmt.Printf("%s bound to %s%s%s (%s)\n", provider, formatKBList(own), lineageNote(cfg, provider), lineageFlagsNote(cfg, provider), did)
 	warnProviderCollisions(cfg, provider, bound)
 	fmt.Println("run `cartographer sync` to apply")
 	return 0
@@ -747,7 +778,7 @@ func checkListedKBs(cfg *clientconfig.Config, kbs, exclude []string) (facts serv
 		}
 	}
 	names, _ := kbHome(perServer, cachedAncestors(cfg))
-	facts.Names = names
+	facts.Names, facts.byServer = names, perServer
 	var missing []string
 	for i, kb := range append(slices.Clone(kbs), exclude...) {
 		server, bare, err := cfg.Resolve(kb, perServer)

@@ -200,7 +200,16 @@ func (c *Config) applyGroups(y *yamlConfig, path string) error {
 		e := y.KnowledgeBases[kb]
 		// An explicit false means something with several servers only.
 		on := func(v *bool) bool { return v != nil && *v }
-		off := func(v *bool) bool { return len(c.Servers) > 1 && v != nil && !*v }
+		// With one server, so does one beside the KB's other spelling.
+		bare, qualified, both := c.twin(kb)
+		if both {
+			other := bare
+			if kb == bare {
+				other = qualified
+			}
+			_, both = y.KnowledgeBases[other]
+		}
+		off := func(v *bool) bool { return (len(c.Servers) > 1 || both) && v != nil && !*v }
 		if e.Access != "" || e.Artifacts != nil || on(e.Transversal) || on(e.Trade) || off(e.Transversal) || off(e.Trade) {
 			o := c.KBOptions[kb]
 			if e.Access != "" {

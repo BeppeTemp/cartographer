@@ -396,8 +396,8 @@ func clientRefs(old string) []string {
 // localSpellings is how the client file may name the local server's KB old: bare
 // (unless another server serves it too) and qualified.
 func localSpellings(cfg *clientconfig.Config, old string) []string {
-	if len(cfg.ServerNames()) < 2 {
-		return []string{old}
+	if at := cfg.ServerNames(); len(at) < 2 {
+		return []string{clientconfig.QualifiedName(at[0], old), old}
 	}
 	local := localServerOf(cfg, old)
 	if local == nil {

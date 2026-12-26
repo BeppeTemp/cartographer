@@ -1038,7 +1038,7 @@ func bareProblem(cfg *clientconfig.Config, served map[string][]string, p string)
 				continue
 			}
 			if moved := new(clientconfig.MovedError); errors.As(cfg.Moved(kb, served), &moved) {
-				return fmt.Errorf("%w: to take it from %s, run `%s`", moved, moved.Now, rebindCommand(p, b, b.KBs))
+				return fmt.Errorf("%w: to take it from %s (for every provider), run `%s`", moved, moved.Now, rebindCommand(p, b, b.KBs))
 			}
 			var servers, spellings, commands []string
 			for _, s := range cfg.ServerNames() {
