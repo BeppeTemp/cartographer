@@ -77,6 +77,40 @@ A finding reads `registry entry "<name>": <code>: <detail>`. An **error** ignore
 | `unknown_parent` | warning | no other entry has that name |
 | `unknown_role` | warning | no such role in `auth.roles`; that grant is not applied |
 
+## Creating a KB
+
+The repository of a KB is created outside, on the forge. The server has the code that clones it to `<data>/<name>`
+with the KB's credentials and fills it; **no trigger calls it yet**. `branch` is the entry's.
+
+| Remote | Result |
+|---|---|
+| holds a KB (on the branch the clone checks out) | cloned; nothing is scaffolded |
+| empty | the scaffold of `kb create` is pushed, plus the entry's `branch` when it names another one |
+| only a forge's initial commit, on its only branch | the same, on top of that commit: its files are kept and a boilerplate README is replaced |
+| other content, no `branch` | refused: `the remote holds content that is not a KB: it is not scaffolded` |
+| other content, `branch` set | refused: `the remote has commits that are not a KB: the registry does not create KBs on a branch of a repository with history` |
+
+- A refusal pushes nothing and leaves no folder. A remote outside `registry.remotes` is refused before git runs.
+- `data/` and `data/index.md` count only as the repository's own folder and file: a link there is not a KB.
+- A new folder is built in `<data>/.<name>.registry` and renamed into place when it is whole, so a stopped server
+  leaves nothing at `<data>/<name>` that a later attempt would take or refuse.
+- The author is the KB's `git.identities` entry, else the server identity.
+- The registry never makes the orphan branch of `kb create --branch`: that mode writes the server file, and puts a KB
+  in a repository that is in use for something else.
+- A refused or failed push keeps the scaffold in the folder, and the next attempt pushes it without making a second
+  one. When another server published on the same empty remote first, the loser drops its scaffold and clones.
+- A kept scaffold pushed by hand is taken as the KB's clone, also when it was re-authored first and others have
+  committed on top.
+- A kept folder is removed only while it holds the unpushed scaffold and nothing else (no other commit, no
+  uncommitted file). Such a folder is also made again when the KB's author changed since, so a corrected
+  `git.identities` entry takes effect. A folder with anything more is kept: if the remote has moved, the entry is an
+  error until the folder is moved aside by hand.
+- A folder already at `<data>/<name>` is taken only when its origin is the entry's remote (scheme form and trailing
+  `.git` aside); otherwise `remote_mismatch`. So is a folder without `.git` that is not empty. A folder that is not a
+  KB is left as it is.
+- A clone made, scaffolded or taken this way has `cartographer.registry=<registry KB name>` in its local git config,
+  which is never committed or pushed.
+
 ## Live mount
 
 `serve` over HTTP can mount a KB into, and unmount it from, the running server. No trigger calls it yet.
