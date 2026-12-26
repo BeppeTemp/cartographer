@@ -73,6 +73,10 @@ func Remedy(errText string) string {
 	switch {
 	case strings.TrimSpace(errText) == "":
 		return ""
+	// The texts of ErrRebaseStatePresent. First: the error may quote git's own
+	// failure after it.
+	case strings.Contains(errText, "a git rebase is in progress"), strings.Contains(errText, "holds no rebase (only an autostash)"):
+		return "a git rebase was left open in the clone: the server's operator has to finish it or abort it"
 	case strings.Contains(errText, "the remote gave no reason for declining"):
 		// sync_status inferred the identity from local evidence Remedy cannot
 		// see: say so, and never contradict it.

@@ -116,5 +116,6 @@ func (k *KB) failureIsOver(s GitStatus, ahead int) bool {
 // withoutFailure is s as clean, with nothing of the failure left.
 func (s GitStatus) withoutFailure() GitStatus {
 	s.State, s.LastError, s.LastErrorNeutral, s.LastRemedy, s.refused = "clean", "", "", "", false
+	s.openRebase = false
 	return s
 }

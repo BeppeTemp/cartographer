@@ -1489,7 +1489,7 @@ func openMountedKB(path string) (*kb.KB, error) {
 	k.SweepStaleTempFiles()
 	// A git killed with the server leaves .git/index.lock and every later commit
 	// fails on it; at start no git of ours runs, so the leftover is cleared.
-	k.ClearStaleIndexLock()
+	k.RecoverInterruptedGit()
 	return k, nil
 }
 

@@ -109,7 +109,7 @@ The kernel lock is the only authority:
 - **a leftover `.git/index.lock` is cleared once, at server start.** A git killed with the server
   (crash, power loss, `kill -9`) cannot remove its own `index.lock`, and every later commit would fail
   on it. Right after the start-up sweep of temp files, and only when the server can take the lock
-  without waiting (`KB.ClearStaleIndexLock`), nothing of this server runs git in the clone, so a lock
+  without waiting (`KB.RecoverInterruptedGit`), nothing of this server runs git in the clone, so a lock
   found there is a leftover: it is removed and logged with its path and age. The path comes from
   `git rev-parse --git-path index.lock`, so a linked worktree or a `.git` file resolves to its own git
   dir, and a folder that is not the root of its own repository (git's top level is not the folder
@@ -148,7 +148,15 @@ rebase-merge directory"* names none: `rebase --continue`/`--abort` for a real re
 `stash list` inspection followed by removing the directory for an orphan autostash. **Detection plus
 instruction, never automatic deletion**: the directory may hold a real operator rebase, or an
 autostash holding the only copy of uncommitted work, and deleting another writer's state is not the
-server's call.
+server's call. While a state is there `kb_status` and `sync_status` say `failed`, also right after a
+start; the server's own rebase, while it runs, is not reported.
+
+**The rebase the server started is undone.** Whatever git printed, a failed rebase of the sync is ended
+with `git rebase --abort`, which gives back branch, commits and uncommitted edits, when the open state's
+`orig-head` and `onto` are the two commits the server started with; the sync then logs git's error and
+retries. Those commits are also written to `cartographer-rebase` in the git dir, so a start after the
+server was killed mid-rebase undoes it too (after removing a leftover `index.lock`). A state that does
+not match, has no marker or holds only an autostash is never changed (D100047).
 
 ## The advisory client lock
 
@@ -595,3 +603,6 @@ state. Before mounting a KB, the checkout should have no active merge/rebase
 and no unexplained working-tree changes. Back up the repository and follow the
 [deployment recovery procedure](deployment.md#backup-and-disaster-recovery)
 for storage or remote failures.
+
+A clone left with an open rebase by a server that wrote no marker is not undone by itself: run
+`git -C <clone> rebase --abort`, then `git -C <clone> fsck`. The commits are pushed by the next write.

@@ -45,7 +45,7 @@ func TestClearStaleIndexLock_StaleLockAtOpenIsRemovedAndTheWriteSucceeds(t *test
 	k := mustInitKB(t)
 	lock := leaveIndexLock(t, k)
 
-	k.ClearStaleIndexLock()
+	k.RecoverInterruptedGit()
 
 	if _, err := os.Lstat(lock); !os.IsNotExist(err) {
 		t.Fatalf("the stale index.lock is still there: %v", err)
@@ -63,7 +63,7 @@ func TestClearStaleIndexLock_LockAfterOpenIsKeptAndNamedInTheWriteError(t *testi
 		t.Skip("git not in PATH")
 	}
 	k := mustInitKB(t)
-	k.ClearStaleIndexLock()
+	k.RecoverInterruptedGit()
 	lock := leaveIndexLock(t, k)
 
 	err := writeOne(t, k, "data/a.md")
@@ -98,7 +98,7 @@ func TestClearStaleIndexLock_LeavesTheLockWhileAnotherHolderHasTheKB(t *testing.
 	}
 	defer release()
 
-	k.ClearStaleIndexLock()
+	k.RecoverInterruptedGit()
 
 	if _, err := os.Lstat(lock); err != nil {
 		t.Fatalf("the lock was removed while the KB was held elsewhere: %v", err)
@@ -125,7 +125,7 @@ func TestClearStaleIndexLock_LogsTheSkipWhenAnotherHolderHasTheKB(t *testing.T) 
 	}
 	saved := os.Stderr
 	os.Stderr = w
-	k.ClearStaleIndexLock()
+	k.RecoverInterruptedGit()
 	os.Stderr = saved
 	w.Close()
 	logged, _ := io.ReadAll(r)
@@ -145,7 +145,7 @@ func TestClearStaleIndexLock_LogsTheSkipWhenAnotherHolderHasTheKB(t *testing.T) 
 	}
 	r, w, _ = os.Pipe()
 	os.Stderr = w
-	k.ClearStaleIndexLock()
+	k.RecoverInterruptedGit()
 	os.Stderr = saved
 	w.Close()
 	if logged, _ := io.ReadAll(r); len(logged) != 0 {

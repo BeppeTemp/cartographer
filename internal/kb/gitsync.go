@@ -902,10 +902,18 @@ func (k *KB) SyncOut() error {
 				k.setGitStatus("failed", rebaseErr, attempt)
 				return rebaseErr
 			}
+			// Logged here: a retry that succeeds leaves no other trace of it.
+			fmt.Fprintf(os.Stderr, "cartographer: SyncOut: the rebase onto %s/%s failed (attempt %d): %v\n", remote, branch, attempt, rebaseErr)
+			// A rebase that is still open would only detach every later attempt.
+			if stateErr := k.checkRebaseState(); stateErr != nil {
+				// %v: a wrapped git error would stand for the whole text where
+				// the status is classified (gitx.RemoteText).
+				k.setGitStatus("failed", fmt.Errorf("%w; %s", stateErr, rebaseFailedInLog), attempt)
+				return fmt.Errorf("%w; the rebase failed: %v", stateErr, rebaseErr)
+			}
 			if attempt == maxAttempts {
-				err := fmt.Errorf("SyncOut: push failed after %d attempts: %w", maxAttempts, pushErr)
-				k.setGitStatus("failed", err, attempt)
-				return err
+				k.setGitStatus("failed", fmt.Errorf("SyncOut: push failed after %d attempts: %w; %s", maxAttempts, pushErr, rebaseFailedInLog), attempt)
+				return fmt.Errorf("SyncOut: push failed after %d attempts: %w; the rebase failed: %w", maxAttempts, pushErr, rebaseErr)
 			}
 			syncOutSleep(backoff)
 			backoff *= 2
@@ -922,6 +930,12 @@ func (k *KB) SyncOut() error {
 	k.setGitStatus("failed", err, maxAttempts)
 	return err
 }
+
+// rebaseFailedInLog stands in the git status for a failed rebase's own text.
+// Git's output quotes commit subjects and file names, which name pages, and the
+// status reaches writers who may not read them: the full text is only returned
+// and logged.
+const rebaseFailedInLog = "the rebase failed: git's error is in the server's log"
 
 // syncOutRebaseFatal reports whether a failed rebase ends SyncOut's retry loop
 // at once: a conflict, or a clone left with unmerged paths

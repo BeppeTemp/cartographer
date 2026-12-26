@@ -139,6 +139,9 @@ type KB struct {
 	// -1 once sealed (Seal).
 	users atomic.Int64
 
+	// ownRebase is set while the server's own rebase runs (pullRebase).
+	ownRebase atomic.Bool
+
 	// crossDigest memoizes CrossInboundDigest (crosslink_resolve.go).
 	crossDigest crossDigestMemo
 
@@ -358,6 +361,7 @@ type GitStatus struct {
 	// from the bounded LastError. Never serialised.
 	LastRemedy      string     `json:"-"`
 	refused         bool       // only a person can settle the push: RetryPush waits longer
+	openRebase      bool       // LastError refuses an open rebase: it ends with it
 	LastAttemptAt   *time.Time `json:"last_attempt_at,omitempty"`
 	HeadSHA         string     `json:"head_sha,omitempty"`
 	UnpushedCommits *int       `json:"unpushed_commits"`
@@ -402,6 +406,8 @@ func (k *KB) setGitStatus(state string, err error, attempts int) {
 		var refused *ErrPushRefused
 		var diverged *BranchDivergedError
 		s.refused = errors.As(err, &protected) || errors.As(err, &identity) || errors.As(err, &refused) || errors.As(err, &diverged)
+		var rebase *ErrRebaseStatePresent
+		s.openRebase = errors.As(err, &rebase)
 	}
 	if sha, shaErr := gitx.HeadSHA(k.Root); shaErr == nil {
 		s.HeadSHA = sha
@@ -447,6 +453,13 @@ func (k *KB) GitStatusSnapshot() GitStatus {
 	if sha, err := gitx.HeadSHA(k.Root); err == nil {
 		s.HeadSHA = sha
 	}
+	// A stored refusal over an open rebase ends with the rebase. The state is
+	// read before the flag, as in withOpenRebase.
+	if s.openRebase {
+		if _, open := gitx.RebaseInProgress(k.Root); !open || k.ownRebase.Load() {
+			s = s.withoutFailure()
+		}
+	}
 	s.UnpushedCommits, s.BehindCommits = nil, nil
 	if branch, _ := gitx.Branch(k.Root); branch != "" {
 		if n, b, known, err := gitx.AheadBehind(k.Root, "origin", branch); err == nil && known {
@@ -473,6 +486,24 @@ func (k *KB) GitStatusSnapshot() GitStatus {
 	s.Branch, _ = gitx.Branch(k.Root)
 	s.RemoteDefaultBranch = k.RemoteDefaultBranch()
 	s.BranchSource = k.BranchSource()
+	return k.withOpenRebase(s)
+}
+
+// withOpenRebase is s as failed while a rebase state is in the clone, whatever
+// the state kept in memory says (nothing after a restart). It is looked up at
+// each call and never stored, so it ends when the operator ends the rebase.
+func (k *KB) withOpenRebase(s GitStatus) GitStatus {
+	// The flag is read after the state; the state is read again because the
+	// server's rebase may have ended, clearing the flag, between the two.
+	if _, open := gitx.RebaseInProgress(k.Root); !open || k.ownRebase.Load() {
+		return s
+	}
+	err := k.checkRebaseState()
+	if err == nil {
+		return s
+	}
+	s.State, s.LastError, s.LastErrorNeutral, s.refused = "failed", err.Error(), "", false
+	s.LastRemedy = Remedy(s.LastError)
 	return s
 }
 
