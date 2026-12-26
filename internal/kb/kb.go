@@ -218,6 +218,18 @@ type KB struct {
 	// the git lock.
 	leftovers map[string]string
 
+	// maintenanceFailed is when git's maintenance last failed, and
+	// maintainRepo replaces gitx.Maintain in a test (Maintain, pushworker.go);
+	// the first is guarded by the git lock.
+	maintenanceFailed time.Time
+	maintainRepo      func(ctx context.Context, dir string) error
+	// maintMu guards what StopMaintenance needs to end a run: the run in
+	// progress (nil when none) and the door it closes for later ones.
+	maintMu      sync.Mutex
+	maintStopped bool
+	maintCancel  context.CancelFunc
+	maintDone    chan struct{}
+
 	// procLockHeld is set while this KB holds the advisory lock file
 	// (lockfile.go), so WithGitLock does not wait on a lock its own process
 	// already holds: `cartographer import` takes it for the whole run and
