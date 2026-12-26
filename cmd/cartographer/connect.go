@@ -307,6 +307,7 @@ var isTerminal = func(fd uintptr) bool {
 // orthogonal to the form and don't suppress it.
 var connectFormFlagNames = map[string]bool{
 	"server-url":          true,
+	"server-name":         true,
 	"auth":                true,
 	"allow-insecure-http": true,
 	"ca-file":             true,
@@ -420,6 +421,7 @@ func cmdConnect(args []string) int {
 
 	fs := flag.NewFlagSet("connect", flag.ExitOnError)
 	serverURL := fs.String("server-url", defaults.DefaultMCPURL, "Cartographer server URL")
+	serverName := fs.String("server-name", "", "Server of the client file to connect: a name not listed yet adds the server (with --server-url); default the first")
 	auth := fs.Bool("auth", false, "Enable bearer-token auth in generated configs")
 	tokenEnv := fs.String("token-env", "CARTOGRAPHER_TOKENS", "Env var holding the bearer token")
 	dryRun := fs.Bool("dry-run", false, "Print what would be written without writing")
@@ -466,10 +468,10 @@ func cmdConnect(args []string) int {
 
 	interactive := wantsConnectForm(fs, *noInput)
 
-	// Before the plugins step, which writes.
-	early, _ := clientconfig.TargetDir()
-	if clientconfig.ListsSeveralServers(early) {
-		fmt.Fprintln(os.Stderr, "Error:", severalServersError("connect", early))
+	passed := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { passed[f.Name] = true })
+	if passed["server-name"] && !configurator.ValidServerName(*serverName) {
+		fmt.Fprintf(os.Stderr, "Error: --server-name %q is not valid: only letters, digits, - and _\n", *serverName)
 		return 2
 	}
 
@@ -495,11 +497,8 @@ func cmdConnect(args []string) int {
 		return 2
 	}
 
-	// The name the server is registered under in the MCP configs is no longer a
-	// flag/form field: it is always "cartographer" (the project name), unless a
-	// server_name is already present in .cartographer.yaml (escape hatch).
-	passed := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { passed[f.Name] = true })
+	// The name the server is registered under in the MCP configs is the one in
+	// .cartographer.yaml, else --server-name, else "cartographer".
 	// A long --token-env argument that names no set variable is a pasted token:
 	// say so before the run, as `call` does (#2822), never echoing it.
 	if passed["token-env"] && len(*tokenEnv) >= tokenEnvValueLen && os.Getenv(*tokenEnv) == "" {
@@ -514,13 +513,24 @@ func cmdConnect(args []string) int {
 	} else if _, statErr := os.Stat(clientconfig.Path(dir)); statErr == nil {
 		existing = c
 	}
+	added := false
+	if existing != nil {
+		if existing, added, err = connectTarget(existing, *serverName, *serverURL, passed["server-url"]); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return 2
+		}
+	}
 	settings := resolveConnectSettings(passed, *serverURL, *auth, *tokenEnv, existing)
+	if *serverName != "" {
+		settings.Name = *serverName
+	}
 
 	opts := connectOptions{
 		Providers: providers,
 		Dir:       dir,
 		ServerURL: settings.ServerURL,
 		Name:      settings.Name,
+		AddServer: added,
 		Auth:      settings.Auth,
 		Token:     settings.Token,
 		DryRun:    *dryRun,
@@ -856,7 +866,7 @@ func printConnectResult(dir string, providers []string, opts connectOptions, res
 
 	if res.Deferred {
 		fmt.Fprintf(os.Stderr, "Warning: skill sync deferred, %s: %v\n", deferralReason(res.DeferredErr), res.DeferredErr)
-	} else {
+	} else if !res.Synced {
 		printApplySummary(os.Stdout, dir, res.Applied, opts.DryRun, nil)
 	}
 
@@ -865,7 +875,7 @@ func printConnectResult(dir string, providers []string, opts connectOptions, res
 			fmt.Printf("[dry-run] would connect: %s\n", p)
 		}
 	} else {
-		code = printProviderStatuses(os.Stdout, providers, res.Skipped, res.Applied)
+		code = cmp.Or(printProviderStatuses(os.Stdout, providers, res.Skipped, res.Applied), res.SyncExit)
 	}
 	if !opts.DryRun {
 		printRestartHints(os.Stdout, providers)
@@ -1107,6 +1117,9 @@ type connectOptions struct {
 	Dir       string
 	ServerURL string
 	Name      string
+	// AddServer says Name is a server to append to the client file's list
+	// (--server-name with a name it does not hold).
+	AddServer bool
 	Auth      bool
 	// Token is the token spec persisted as `token` (see connectSettings.Token).
 	Token   string
@@ -1170,6 +1183,10 @@ type connectResult struct {
 	// Skipped: per provider, the parts of its wiring the write guard refused
 	// (D148, #1693): what the status lines and the exit code report.
 	Skipped map[string][]string
+	// Synced says a whole sync did the writing and printed its own report
+	// (several servers); SyncExit is that run's exit code.
+	Synced   bool
+	SyncExit int
 }
 
 // anyMachineWide reports whether at least one provider projects its KBs
@@ -1328,8 +1345,13 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 	if err != nil {
 		return connectResult{}, err
 	}
-	if err := refuseSeveralServers(existing, "connect", opts.Dir); err != nil {
-		return connectResult{}, err
+	// With several servers connect sets one entry of the list, in memory until
+	// the sync below; view is that server.
+	var view *clientconfig.Config
+	if opts.AddServer || len(existing.ServerNames()) > 1 {
+		if view, err = putConnectServer(existing, opts); err != nil {
+			return connectResult{}, err
+		}
 	}
 	if _, statErr := os.Stat(clientconfig.Path(opts.Dir)); statErr == nil {
 		// connect saves the config itself, which drops the name; the lockfile
@@ -1356,7 +1378,17 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 			return connectResult{}, fmt.Errorf("invalid --pin-key %q: %w", pin, err)
 		}
 	}
-	facts, healthErr := enumerateKBs(opts.ServerURL, opts.Auth, opts.Token, opts.insecureHTTPAllowed())
+	var facts serverFacts
+	var healthErr error
+	if view == nil || view.TokenServer() == "" {
+		facts, healthErr = enumerateKBs(opts.ServerURL, opts.Auth, opts.Token, opts.insecureHTTPAllowed())
+	} else {
+		// A later server: its own variable and token file.
+		facts, healthErr = factsFrom(serverClient(view))
+		if isRejectedCredential(healthErr) {
+			return connectResult{}, fmt.Errorf("server %s rejected the token read from $%s: export a valid one there, then run connect again: %w; nothing was written", opts.Name, view.TokenEnv(), healthErr)
+		}
+	}
 	kbs := facts.Names
 	// A refused credential is said as such, before the KB selection can hide
 	// it behind "the KB list could not be read" (#2195).
@@ -1398,8 +1430,12 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 				// global binding is not touched by it.
 				continue
 			}
+			names, follow := selected, all
+			if view != nil {
+				names, follow = listedSelection(existing, opts.Name, provider, facts, selected, all)
+			}
 			existing.ResetBinding(provider)
-			if all {
+			if follow {
 				if opts.NoLineage || len(opts.Exclude) > 0 {
 					return connectResult{}, fmt.Errorf("--no-lineage and --exclude need KB names (not --kb all): there is nothing to follow without them")
 				}
@@ -1408,7 +1444,7 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 				}
 				continue
 			}
-			for _, kb := range selected {
+			for _, kb := range names {
 				if err := existing.Bind(provider, kb); err != nil {
 					return connectResult{}, err
 				}
@@ -1440,7 +1476,11 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 			if old, ok := existing.StoredWorkspace(provider, opts.Workspace); ok {
 				instructions = old.Instructions
 			}
-			if err := existing.BindWorkspaceWith(provider, opts.Workspace, selected, clientconfig.BindOptions{NoLineage: opts.NoLineage, Exclude: opts.Exclude, Instructions: instructions}); err != nil {
+			names := selected
+			if view != nil {
+				names = listedWorkspaceSelection(existing, opts.Name, provider, opts.Workspace, facts, selected)
+			}
+			if err := existing.BindWorkspaceWith(provider, opts.Workspace, names, clientconfig.BindOptions{NoLineage: opts.NoLineage, Exclude: opts.Exclude, Instructions: instructions}); err != nil {
 				return connectResult{}, err
 			}
 			switched := existing.WorkspaceScope(provider) != clientconfig.ScopeWorkspace
@@ -1458,6 +1498,17 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 		// only, so the note would be false for it (#2858).
 		fmt.Fprintln(opts.out(), "note: these KBs will be readable from every directory on this machine.")
 		fmt.Fprintln(opts.out(), "      pass --workspace <repo> to confine them to one repository instead (docs/sync.md §Workspace scope).")
+	}
+
+	if view != nil {
+		routed := ""
+		if healthErr == nil {
+			routed = facts.RoutedPath
+		}
+		if err := applyConnectAccess(existing, opts, routed); err != nil {
+			return connectResult{}, err
+		}
+		return connectListed(opts, existing)
 	}
 
 	// entryKBs stays the server's full mount list: it tells entriesForKBs that
