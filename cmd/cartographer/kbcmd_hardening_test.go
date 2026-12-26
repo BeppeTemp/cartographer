@@ -87,9 +87,9 @@ func TestAttachOrigin_AddRemoteFailureDiscards(t *testing.T) {
 	notARepo := t.TempDir()
 	var res originResult
 	stderr := withStderr(t, func() {
-		res = attachOrigin(notARepo, "https://git.example.com/org/kb-a.git", "kb-a", "", "User", "user@example.com", false, "", "")
+		res = attachOrigin(notARepo, "User", "user@example.com", false, scaffoldOptions{remote: "https://git.example.com/org/kb-a.git", name: "kb-a", w: os.Stderr})
 	})
-	if res.code == 0 || !res.discard {
+	if res.err == nil || !res.discard {
 		t.Errorf("result = %+v, want a failure with discard", res)
 	}
 	if strings.Contains(stderr, "push -u") {

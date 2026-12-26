@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -224,80 +225,16 @@ func cmdKBCreate(args []string) int {
 		return 1
 	}
 
-	// `branch` counts only in the settings.yaml committed on the remote's
-	// default branch (D903), so the scaffold carries it and the default branch
-	// is pushed first; the branch itself is created from it afterwards. A branch
-	// that is the one the first push lands on needs no key at all.
-	wantBranch := branch
-	if branch != "" && branch == remoteTargetBranch(remote) {
-		branch = ""
-	}
-	settingsFile := newKBSettingsFile(branch)
-
-	// The author has to be right before the initial commit exists: it is the
-	// commit a forge with an author-membership push rule rejects (D156). git
-	// resolves an identity only inside an existing repository (a missing
-	// directory fails `git -C`, and an includeIf gitdir: matches only there),
-	// so the repository is created first (#1464).
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
+	res, err := scaffoldKBOnRemote(scaffoldOptions{
+		dataDir: dataDir, name: name, remote: remote, readme: readme, branch: branch,
+		configFlag: *configFlag, author: resolveOperatorIdentity, w: os.Stderr,
+	})
+	if err != nil {
 		return 1
 	}
-	if err := gitx.Init(path); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		_ = os.RemoveAll(path)
-		return 1
-	}
-	authorName, authorEmail, fallbackIdentity := resolveOperatorIdentity(path)
-	if fallbackIdentity && remote != "" {
-		writeFallbackIdentityWarning(os.Stderr, authorName, authorEmail, dataDir)
-	}
-
-	// kb.Init creates <path> (and its parents, i.e. dataDir too) itself —
-	// no separate MkdirAll(dataDir) needed.
-	var originBranch string
-	var adopted []string
-	var replacedReadme, orphan bool
-	var orphanConfig string
-	if _, err := kb.InitWithSettings(path, authorName, authorEmail, settingsFile); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		// A failed initial commit stops here, before the push: pushing an
-		// unborn branch only yields "src refspec main does not match any",
-		// which names neither the commit nor its cause (D265).
-		if _, statErr := os.Stat(path); statErr == nil {
-			fmt.Fprintf(os.Stderr, "Hint: git refused the KB's initial commit; the git message above names why. Fix it, then remove the partial scaffold (%s) and retry.\n", removeDirCommand(runtime.GOOS, path))
-		}
-		return 1
-	}
-	if remote != "" {
-		res := attachOrigin(path, remote, name, readme, authorName, authorEmail, fallbackIdentity, wantBranch, *configFlag)
-		if res.code != 0 {
-			if res.discard {
-				// Nothing was pushed and the next step is a rerun of this
-				// command, which an existing directory would block (D710).
-				_ = os.RemoveAll(path)
-				return res.code
-			}
-			// The scaffold is complete and valid; only the push failed, so
-			// deleting it turns a recoverable state into no KB at all (D156).
-			printUnpushedScaffoldGuidance(path, res.branch, fallbackIdentity, res.protected, dataDir)
-			return res.code
-		}
-		originBranch, adopted, replacedReadme = res.branch, res.adopted, res.replacedReadme
-		orphan, orphanConfig = res.orphan, res.configPath
-		if !res.orphan && branch != "" && branch != originBranch {
-			if err := pushKBBranch(path, branch); err != nil {
-				fmt.Fprintln(os.Stderr, "Error:", err)
-				printUnpushedScaffoldGuidance(path, originBranch, fallbackIdentity, refusalNamesProtectedBranch(gitx.RemoteText(err), fallbackIdentity), dataDir)
-				if hintable(runtime.GOOS, path, branch) {
-					fmt.Fprintf(os.Stderr, "The default branch %s is on the remote with settings.yaml; then create and push the KB's branch:\n  git -C %s checkout -b %s && git -C %s push -u origin %s\n", originBranch, hintQuote(runtime.GOOS, path), hintQuote(runtime.GOOS, branch), hintQuote(runtime.GOOS, path), hintQuote(runtime.GOOS, branch))
-				} else {
-					fmt.Fprintf(os.Stderr, "The default branch %s is on the remote with settings.yaml; then create the KB's branch in the KB folder and push it to origin (the path or the branch name holds characters a shell reads, so no command is printed).\n", originBranch)
-				}
-				return 1
-			}
-		}
-	}
+	originBranch, adopted, replacedReadme := res.originBranch, res.adopted, res.replacedReadme
+	orphan, orphanConfig := res.orphan, res.configPath
+	branch = res.branch
 	fmt.Printf("KB %q created at %s\n", name, path)
 	if remote != "" {
 		if orphan && readme != "" {
@@ -358,15 +295,10 @@ func writeFallbackIdentityWarning(w io.Writer, name, email, dataDir string) {
 	fmt.Fprintln(w, "      3. knowledge_bases.default.identity in .cartographer.yaml (writes through an HTTP entry)")
 }
 
-// printUnpushedScaffoldGuidance explains what to do with a KB whose scaffold is
+// writeUnpushedScaffoldGuidance explains what to do with a KB whose scaffold is
 // valid but whose first push failed. The scaffold is deliberately kept (D156):
-// the local work is correct and re-doing it by hand was the reported cost.
-func printUnpushedScaffoldGuidance(path, branch string, fallbackIdentity, protected bool, dataDir string) {
-	writeUnpushedScaffoldGuidance(os.Stderr, runtime.GOOS, path, branch, fallbackIdentity, protected, dataDir)
-}
-
-// writeUnpushedScaffoldGuidance takes goos so the Windows wording is testable
-// on any host.
+// the local work is correct and re-doing it by hand was the reported cost. It
+// takes goos so the Windows wording is testable on any host.
 //
 // fallbackIdentity is true when the initial commit carries the server identity
 // because git had none. Re-authoring is then the way out, once an identity the
@@ -488,10 +420,11 @@ func checkReadmeChoice(readme string, noRemote bool) int {
 	return 2
 }
 
-// originResult is what attachOrigin tells cmdKBCreate: the exit code, the
+// originResult is what attachOrigin tells scaffoldKBOnRemote: the failure, the
 // branch the KB ended up on, and what to do with the local KB on failure.
 type originResult struct {
-	code int
+	// err is nil on success; its diagnostics are already written.
+	err error
 	// discard: the failure happened before any push was attempted, so the
 	// just-created local KB is deleted (a rerun of the same command would
 	// otherwise stop on "already exists"). A push failure keeps it (D156).
@@ -520,18 +453,19 @@ type originResult struct {
 // the remote's own default branch (D264), by a fast-forward; any other
 // non-empty remote is refused before the push. An unreachable remote falls
 // through to the push, whose failure keeps the scaffold (D156). readme is the
-// --readme choice for the adopted forge README.md (replaceForgeReadme).
+// opts.readme is the choice for the adopted forge README.md (replaceForgeReadme).
 //
-// want is the --branch the operator gave ("" when none): on a repository with
+// opts.branch is the branch wanted ("" when none): on a repository with
 // history it decides between the refusal and the orphan branch (D1412).
-func attachOrigin(path, remote, kbName, readme, authorName, authorEmail string, fallbackIdentity bool, want, configFlag string) originResult {
+func attachOrigin(path, authorName, authorEmail string, fallbackIdentity bool, opts scaffoldOptions) originResult {
+	w, remote, kbName, env := opts.w, opts.remote, opts.name, opts.env
 	if err := gitx.AddRemote(path, "origin", remote); err != nil {
 		// No origin exists, so "only the push failed" and its `git push` hint
 		// would name a remote that is not there: discard the scaffold like any
 		// other failure that precedes the first push, and say what failed.
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		fmt.Fprintf(os.Stderr, "Hint: git could not add %q as the origin of the new KB; check the URL and rerun the command (nothing was left behind).\n", gitx.RedactRemoteURL(remote))
-		return originResult{code: 1, discard: true}
+		fmt.Fprintln(w, "Error:", err)
+		fmt.Fprintf(w, "Hint: git could not add %q as the origin of the new KB; check the URL and rerun the command (nothing was left behind).\n", gitx.RedactRemoteURL(remote))
+		return originResult{err: err, discard: true}
 	}
 	branch, err := gitx.Branch(path)
 	if err != nil || branch == "" {
@@ -540,9 +474,9 @@ func attachOrigin(path, remote, kbName, readme, authorName, authorEmail string, 
 	var adopted []string
 	var replaced, orphan bool
 	var configPath string
-	if refs, lsErr := gitx.LsRemote(path, "origin"); lsErr == nil && refs.HasRefs {
+	if refs, lsErr := gitx.LsRemote(path, "origin", env...); lsErr == nil && refs.HasRefs {
 		var res *originResult
-		if branch, adopted, replaced, orphan, configPath, res = adoptForgeCommit(path, remote, kbName, readme, branch, want, configFlag, refs, authorName, authorEmail); res != nil {
+		if branch, adopted, replaced, orphan, configPath, res = adoptForgeCommit(path, branch, refs, authorName, authorEmail, opts); res != nil {
 			return *res
 		}
 	}
@@ -556,28 +490,28 @@ func attachOrigin(path, remote, kbName, readme, authorName, authorEmail string, 
 			rerr = appendBranchEntry(configPath, remote, kbName, branch)
 		}
 		if rerr != nil {
-			fmt.Fprintln(os.Stderr, "Error:", rerr)
-			return originResult{code: 1, discard: true}
+			fmt.Fprintln(w, "Error:", rerr)
+			return originResult{err: rerr, discard: true}
 		}
 		restore = func() { _ = config.WriteFileAtomic(configPath, orig) }
 	}
-	if err := gitx.PushSetUpstream(path, "origin", branch); err != nil {
+	if err := gitx.PushSetUpstream(path, "origin", branch, env...); err != nil {
 		restore()
-		fmt.Fprintln(os.Stderr, "Error:", err)
+		fmt.Fprintln(w, "Error:", err)
 		if orphan {
-			fmt.Fprintf(os.Stderr, "Hint: once the push succeeds, add this entry under kbs: in %s:\n  - remote: %s\n    branch: %s\n", configPath, gitx.RedactRemoteURL(remote), branch)
+			fmt.Fprintf(w, "Hint: once the push succeeds, add this entry under kbs: in %s:\n  - remote: %s\n    branch: %s\n", configPath, gitx.RedactRemoteURL(remote), branch)
 		}
 		if strings.Contains(err.Error(), "src refspec") {
 			// Not an authentication problem: the branch has no commit yet.
 			if hintable(runtime.GOOS, path) {
-				fmt.Fprintf(os.Stderr, "Hint: the KB has no commit to push — git could not make the initial commit (often: committer identity unknown). Commit it, which also shows why it failed: git -C %s commit -m %q\n", hintQuote(runtime.GOOS, path), "init: KB initialized")
+				fmt.Fprintf(w, "Hint: the KB has no commit to push — git could not make the initial commit (often: committer identity unknown). Commit it, which also shows why it failed: git -C %s commit -m %q\n", hintQuote(runtime.GOOS, path), "init: KB initialized")
 			} else {
-				fmt.Fprintln(os.Stderr, "Hint: the KB has no commit to push — git could not make the initial commit (often: committer identity unknown). Commit it with git in the KB folder, which also shows why it failed")
+				fmt.Fprintln(w, "Hint: the KB has no commit to push — git could not make the initial commit (often: committer identity unknown). Commit it with git in the KB folder, which also shows why it failed")
 			}
-			return originResult{code: 1, branch: branch}
+			return originResult{err: err, branch: branch}
 		}
-		writePushRefusalHintsFor(os.Stderr, err, remote, authorName, authorEmail, fallbackIdentity)
-		return originResult{code: 1, branch: branch, protected: refusalNamesProtectedBranch(gitx.RemoteText(err), fallbackIdentity)}
+		writePushRefusalHintsFor(w, err, remote, authorName, authorEmail, fallbackIdentity)
+		return originResult{err: err, branch: branch, protected: refusalNamesProtectedBranch(gitx.RemoteText(err), fallbackIdentity)}
 	}
 	// origin/HEAD is set now so a sibling's relations read is available on its
 	// first call (D1412, D2735), from the remote's advertised HEAD whatever the
@@ -588,8 +522,8 @@ func attachOrigin(path, remote, kbName, readme, authorName, authorEmail string, 
 	if orphan {
 		fallback = ""
 	}
-	if err := gitx.SetRemoteHeadAuto(path, "origin", fallback); err != nil {
-		fmt.Fprintln(os.Stderr, "Warning: origin/HEAD not set:", err)
+	if err := gitx.SetRemoteHeadAuto(path, "origin", fallback, env...); err != nil {
+		fmt.Fprintln(w, "Warning: origin/HEAD not set:", err)
 	}
 	return originResult{branch: branch, adopted: adopted, replacedReadme: replaced, orphan: orphan, configPath: configPath}
 }
@@ -652,13 +586,18 @@ func writePushRefusalHints(w io.Writer, gitOut, remote, authorName, authorEmail 
 // must stop: a remote that holds content, a path collision, or a failed fetch
 // or rebase, or the README replacement — all before anything was pushed, so
 // the local KB is discarded. The bool reports a replaced README.md.
-func adoptForgeCommit(path, remote, kbName, readme, branch, want, configFlag string, refs gitx.RemoteRefs, authorName, authorEmail string) (string, []string, bool, bool, string, *originResult) {
-	refuse := func() (string, []string, bool, bool, string, *originResult) {
-		return branch, nil, false, false, "", &originResult{code: 1, discard: true}
+func adoptForgeCommit(path, branch string, refs gitx.RemoteRefs, authorName, authorEmail string, opts scaffoldOptions) (string, []string, bool, bool, string, *originResult) {
+	w, remote, kbName, want := opts.w, opts.remote, opts.name, opts.branch
+	refuse := func(err error) (string, []string, bool, bool, string, *originResult) {
+		return branch, nil, false, false, "", &originResult{err: err, discard: true}
 	}
-	if err := gitx.Fetch(path, "origin"); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		return refuse()
+	// fail is refuse for a failure whose own text is the diagnostic.
+	fail := func(err error) (string, []string, bool, bool, string, *originResult) {
+		fmt.Fprintln(w, "Error:", err)
+		return refuse(err)
+	}
+	if err := gitx.Fetch(path, "origin", opts.env...); err != nil {
+		return fail(err)
 	}
 	target := refs.Default
 	if target == "" && len(refs.Branches) == 1 {
@@ -669,48 +608,47 @@ func adoptForgeCommit(path, remote, kbName, readme, branch, want, configFlag str
 	if target != "" && len(refs.Branches) == 1 {
 		var err error
 		if forgePaths, forgeInit, err = gitx.ForgeInitialized(path, "origin/"+target); err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			return refuse()
+			return fail(err)
 		}
 	}
+	if opts.noOrphan && !forgeInit && want != "" {
+		return fail(errors.New(noOrphanRefusal))
+	}
 	if want != "" && refs.HasBranch(want) && !(forgeInit && target == want) {
-		fmt.Fprintf(os.Stderr, "Error: the remote %s already has a branch %s, so a new KB cannot be created on it.\n", gitx.RedactRemoteURL(remote), want)
-		fmt.Fprintf(os.Stderr, "Hint: if it holds a KB, mount it: cartographer kb clone %s --branch %s\n", gitx.RedactRemoteURL(remote), want)
-		fmt.Fprintln(os.Stderr, "Hint: otherwise pick another branch name.")
-		return refuse()
+		fmt.Fprintf(w, "Error: the remote %s already has a branch %s, so a new KB cannot be created on it.\n", gitx.RedactRemoteURL(remote), want)
+		fmt.Fprintf(w, "Hint: if it holds a KB, mount it: cartographer kb clone %s --branch %s\n", gitx.RedactRemoteURL(remote), want)
+		fmt.Fprintln(w, "Hint: otherwise pick another branch name.")
+		return refuse(errors.New("the remote already has the wanted branch"))
 	}
 	if !forgeInit && want != "" {
 		// Orphan mode (D1412): the scaffold is a fresh `git init`, so its
 		// branch already shares no history with the repository. Every refusal
 		// is decided here, before the push.
-		configPath, err := serverConfigFile(configFlag)
+		configPath, err := serverConfigFile(opts.configFlag)
 		if err == nil {
 			err = checkBranchEntryFree(configPath, remote, kbName)
 		}
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			return refuse()
+			return fail(err)
 		}
 		if want != branch {
 			if err := gitx.RenameBranch(path, want); err != nil {
-				fmt.Fprintln(os.Stderr, "Error:", err)
-				return refuse()
+				return fail(err)
 			}
 		}
 		return want, nil, false, true, configPath, nil
 	}
 	if !forgeInit {
-		fmt.Fprintf(os.Stderr, "Error: the remote %s already has commits, so a new KB cannot be created in it.\n", gitx.RedactRemoteURL(remote))
-		fmt.Fprintf(os.Stderr, "Hint: if it holds a KB, mount it: cartographer kb clone %s\n", gitx.RedactRemoteURL(remote))
-		fmt.Fprintf(os.Stderr, "Hint: put the KB on a branch of its own, leaving the rest of the repository untouched: cartographer kb create %s --remote %s --branch <name>\n", kbName, gitx.RedactRemoteURL(remote))
-		fmt.Fprintln(os.Stderr, "Hint: otherwise import its content with the cartographer-kb-import skill, or point --remote at an empty repository.")
-		return refuse()
+		fmt.Fprintf(w, "Error: the remote %s already has commits, so a new KB cannot be created in it.\n", gitx.RedactRemoteURL(remote))
+		fmt.Fprintf(w, "Hint: if it holds a KB, mount it: cartographer kb clone %s\n", gitx.RedactRemoteURL(remote))
+		fmt.Fprintf(w, "Hint: put the KB on a branch of its own, leaving the rest of the repository untouched: cartographer kb create %s --remote %s --branch <name>\n", kbName, gitx.RedactRemoteURL(remote))
+		fmt.Fprintln(w, "Hint: otherwise import its content with the cartographer-kb-import skill, or point --remote at an empty repository.")
+		return refuse(errors.New("the remote already has commits"))
 	}
 
 	scaffold, err := gitx.TreePaths(path, "HEAD")
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		return refuse()
+		return fail(err)
 	}
 	taken := map[string]bool{}
 	for _, p := range forgePaths {
@@ -723,30 +661,27 @@ func adoptForgeCommit(path, remote, kbName, readme, branch, want, configFlag str
 		}
 	}
 	if len(collisions) > 0 {
-		fmt.Fprintf(os.Stderr, "Error: the remote's initial commit already has %s, which the KB scaffold also writes; Cartographer will not merge them.\n", strings.Join(collisions, ", "))
-		fmt.Fprintln(os.Stderr, "Hint: empty the repository, then retry — delete and re-create it without \"initialize with README\":")
-		fmt.Fprintln(os.Stderr, "  gh repo delete <owner>/<repo> && gh repo create <owner>/<repo>")
-		fmt.Fprintln(os.Stderr, "  glab repo delete <owner>/<repo> && glab repo create <owner>/<repo>")
-		return refuse()
+		fmt.Fprintf(w, "Error: the remote's initial commit already has %s, which the KB scaffold also writes; Cartographer will not merge them.\n", strings.Join(collisions, ", "))
+		fmt.Fprintln(w, "Hint: empty the repository, then retry — delete and re-create it without \"initialize with README\":")
+		fmt.Fprintln(w, "  gh repo delete <owner>/<repo> && gh repo create <owner>/<repo>")
+		fmt.Fprintln(w, "  glab repo delete <owner>/<repo> && glab repo create <owner>/<repo>")
+		return refuse(errors.New("the remote's initial commit collides with the KB scaffold"))
 	}
 
 	// The rebased commit is created by this git, so its committer must be the
 	// operator who authors it (D950, D265), not whatever git would guess: a
 	// forge with a membership rule checks the committer too.
-	if err := gitx.RebaseOntoAutostash(path, "origin", target, kb.IdentityGitEnv(authorName, authorEmail)...); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		return refuse()
+	if err := gitx.RebaseOntoAutostash(path, "origin", target, append(slices.Clone(opts.env), kb.IdentityGitEnv(authorName, authorEmail)...)...); err != nil {
+		return fail(err)
 	}
 	if target != branch {
 		if err := gitx.RenameBranch(path, target); err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			return refuse()
+			return fail(err)
 		}
 	}
-	replaced, err := replaceForgeReadme(path, "origin/"+target, remote, kbName, readme, forgePaths, authorName, authorEmail)
+	replaced, err := replaceForgeReadme(w, path, "origin/"+target, remote, kbName, opts.readme, forgePaths, authorName, authorEmail)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		return refuse()
+		return fail(err)
 	}
 	return target, forgePaths, replaced, false, "", nil
 }
@@ -772,14 +707,14 @@ The rules are in ` + "`instructions.md`" + ` and the content starts at ` + "`dat
 // replaces only a recognised boilerplate (gitx.ForgeBoilerplateReadme) and
 // tells the operator when it kept another README; "generate" replaces
 // whatever the README holds; "keep" never does. It reports whether it did.
-func replaceForgeReadme(path, forgeRef, remote, kbName, readme string, forgePaths []string, authorName, authorEmail string) (bool, error) {
+func replaceForgeReadme(w io.Writer, path, forgeRef, remote, kbName, readme string, forgePaths []string, authorName, authorEmail string) (bool, error) {
 	readmePath, single := gitx.ForgeReadmePath(forgePaths)
 	if readme == readmeKeep {
 		return false, nil
 	}
 	if readmePath == "" {
 		if readme == readmeGenerate {
-			fmt.Fprintln(os.Stderr, "Hint: the remote has no README.md to replace; --readme generate did nothing.")
+			fmt.Fprintln(w, "Hint: the remote has no README.md to replace; --readme generate did nothing.")
 		}
 		return false, nil
 	}
@@ -801,7 +736,7 @@ func replaceForgeReadme(path, forgeRef, remote, kbName, readme string, forgePath
 		}
 	}
 	if readme == "" && !boilerplate {
-		fmt.Fprintf(os.Stderr, "Hint: kept the remote's %s, which is not a known forge boilerplate; --readme %s replaces it with a generated one.\n", readmePath, readmeGenerate)
+		fmt.Fprintf(w, "Hint: kept the remote's %s, which is not a known forge boilerplate; --readme %s replaces it with a generated one.\n", readmePath, readmeGenerate)
 		return false, nil
 	}
 	if description != "" {
