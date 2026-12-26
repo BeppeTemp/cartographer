@@ -57,7 +57,7 @@ func checkWorkspaceShadows(cfg *clientconfig.Config, providers []string, cands c
 			}
 			for _, a := range dropUnmarkedInherited(arts, inherited) {
 				// In workspace scope the folder gets only the KBs bound to it.
-				if cfg.WorkspaceScope(provider) == clientconfig.ScopeWorkspace && !slices.Contains(w.KBs, strings.TrimPrefix(a.Source, "kb:")) && !slices.Contains(cfg.TradeKBsFor(provider, &w), strings.TrimPrefix(a.Source, "kb:")) {
+				if cfg.WorkspaceScope(provider) == clientconfig.ScopeWorkspace && !slices.Contains(cfg.RunNames(w.KBs), strings.TrimPrefix(a.Source, "kb:")) && !slices.Contains(cfg.TradeKBsFor(provider, &w), strings.TrimPrefix(a.Source, "kb:")) {
 					continue
 				}
 				dest := provisioning.ProjectDestination(a.Kind, a.Name, configurator.Provider(provider))

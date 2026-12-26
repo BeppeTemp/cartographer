@@ -55,7 +55,7 @@ func TestCLIAndNoneProvidersHaveNoMCPEntry(t *testing.T) {
 		t.Fatalf("files were created: %v", ents)
 	}
 	// doctor does not look for an entry in a file that does not exist.
-	if f := checkMCPEntries(dir, cfg, names[1:]); len(f) != 0 {
+	if f := checkMCPEntries(dir, cfg, nil, names[1:]); len(f) != 0 {
 		t.Errorf("doctor findings for cli/none providers: %v", f)
 	}
 }
@@ -133,7 +133,7 @@ func TestGlobMCPProviderIsWrittenAndRemovedThroughTheCommonPath(t *testing.T) {
 		}
 	}
 	// Doctor has no single file to read for a pattern and says nothing.
-	if f := checkMCPEntries(home, cfg, []string{"fork-ext"}); len(f) != 0 {
+	if f := checkMCPEntries(home, cfg, nil, []string{"fork-ext"}); len(f) != 0 {
 		t.Errorf("doctor findings for a pattern provider: %v", f)
 	}
 }

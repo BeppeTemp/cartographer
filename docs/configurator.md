@@ -916,7 +916,7 @@ cartographer doctor [--output table|json] [--provider claude]
 **It never repairs, and never writes** — no lockfile migration, no directory creation, no cache
 refresh — except `--repair-hashes` below, the one flag that rewrites the lockfile. Every finding names a real path on this machine and the command that fixes it (`sync`,
 `reconnect`, `connect`, `service sync-timer install`), because a diagnosis nobody can act on is
-noise and a doctor that silently fixes things is a doctor nobody can predict. One check, `push-access`, uses the network (a push dry run to each KB's remote, in a temporary repository); it is skipped with a note when the remote does not answer or the probe cannot be judged.
+noise and a doctor that silently fixes things is a doctor nobody can predict. With two or more servers in the list, each is probed and checked on its own, with its token, and a finding about one starts `server <name>:` (a server that does not answer is one finding); the MCP entries and the KB names are those a `sync` would use. One check, `push-access`, uses the network (a push dry run to each KB's remote, in a temporary repository); it is skipped with a note when the remote does not answer or the probe cannot be judged.
 
 The checks:
 

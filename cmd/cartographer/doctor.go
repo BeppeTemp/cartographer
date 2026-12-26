@@ -242,20 +242,37 @@ func runDoctor(dir, only string) doctorReport {
 			findings = append(findings, checkHookRegistrations(dir, providers, lockFile)...)
 			findings = append(findings, checkOpenCodePluginShape(dir, providers, lockFile)...)
 		}
+		// From here on cfg knows the KBs of every server.
+		cfg, fleet, servers := doctorProbe(dir, cfg, providers)
 		findings = append(findings, checkLineageExclude(dir, cfg)...)
 		findings = append(findings, checkIsolationBridge(dir, cfg, providers)...)
 		findings = append(findings, checkLineage(dir, cfg)...)
-		findings = append(findings, checkMCPEntries(dir, cfg, providers)...)
-		findings = append(findings, checkServerCAExpiry(cfg, time.Now())...)
+		findings = append(findings, checkMCPEntries(dir, cfg, fleet, providers)...)
+		findings = append(findings, checkEachServer(servers, false, func(s doctorServer) []doctorFinding {
+			return checkServerCAExpiry(s.view, time.Now())
+		})...)
 		// One probe for the whole run (an unreachable server costs one
-		// probeTimeout, not three); the facts and the error go down.
-		facts, healthErr := enumerateKBs(cfg.ServerURL, cfg.Auth, cfg.Token, cfg.InsecureHTTPAllowed())
-		// Decided once: a foreign listener (#1998) is not the server, so nothing
-		// below may send it the bearer token or believe its /health.
-		foreignAddr, held := heldServer(cfg.ServerURL, facts, healthErr)
-		foreign := heldByOther(held)
-		findings = append(findings, checkServerAt(dir, cfg, providers, facts, healthErr, foreignAddr, held)...)
-		if !foreign && healthErr == nil {
+		// probeTimeout, not three); the facts and the error go down. A foreign
+		// listener (#1998) is not the server, so nothing below may send it the
+		// bearer token or believe its /health.
+		findings = append(findings, checkEachServer(servers, false, func(s doctorServer) []doctorFinding {
+			out := checkServerAt(dir, s.view, s.notice, s.facts, s.err, s.addr, s.held)
+			if s.why != "" {
+				out = append(out, doctorFinding{
+					Check: "server", Severity: doctorWarning, Path: filepath.Join(dir, clientconfig.FileName),
+					Message: "sync holds its KBs as they were: " + escapeControl(s.why),
+				})
+			}
+			return out
+		})...)
+		foreign := slices.ContainsFunc(servers, doctorServer.foreign)
+		// answered is the first server whose /health was read.
+		var answered doctorServer
+		if i := slices.IndexFunc(servers, func(s doctorServer) bool { return !s.foreign() && s.err == nil }); i >= 0 {
+			answered = servers[i]
+		}
+		// These two read the manifest, which asks every server.
+		if !foreign && answered.view != nil {
 			findings = append(findings, checkMCPVariables(cfg, approveManifestAll)...)
 			findings = append(findings, checkMCPSecretBindings(cfg, approveManifestAll)...)
 		}
@@ -270,15 +287,24 @@ func runDoctor(dir, only string) doctorReport {
 		// projected: sources of the projected ancestors' skills; nil when the
 		// candidates were not pulled (offline), so the residue check keeps reporting.
 		var projected map[string]bool
+		for _, check := range []func(doctorServer) []doctorFinding{
+			func(s doctorServer) []doctorFinding { return checkCapabilities(dir, s.view, s.facts, s.err) },
+			func(s doctorServer) []doctorFinding { return checkSkippedKBs(dir, s.facts, s.err) },
+			func(s doctorServer) []doctorFinding { return checkPushLag(dir, s.facts, s.err) },
+			func(s doctorServer) []doctorFinding { return checkPushAccess(s.view, s.facts, s.err) },
+			func(s doctorServer) []doctorFinding { return checkSharedAgeKeys(s.view, s.facts, s.err) },
+			func(s doctorServer) []doctorFinding { return checkWriterIdentity(s.view, s.facts, s.err) },
+		} {
+			findings = append(findings, checkEachServer(servers, true, check)...)
+		}
+		// The candidates come from every server, so none may be foreign.
 		if !foreign {
-			findings = append(findings, checkCapabilities(dir, cfg, facts, healthErr)...)
-			findings = append(findings, checkSkippedKBs(dir, facts, healthErr)...)
-			findings = append(findings, checkPushLag(dir, facts, healthErr)...)
-			findings = append(findings, checkPushAccess(cfg, facts, healthErr)...)
-			findings = append(findings, checkSharedAgeKeys(cfg, facts, healthErr)...)
-			findings = append(findings, checkWriterIdentity(cfg, facts, healthErr)...)
 			// facts.health is set whenever /health answered, even when the listing
 			// is malformed (enumerateKBs then returns facts with an error).
+			facts := answered.facts
+			if fleet == nil && len(servers) == 1 {
+				facts = servers[0].facts
+			}
 			if cands, ok := doctorKBCandidates(cfg, providers, facts); ok {
 				findings = append(findings, kbCollisionFindings(dir, cfg, providers, cands)...)
 				findings = append(findings, checkWorkspaceShadows(cfg, providers, cands)...)
@@ -527,8 +553,14 @@ func checkManagedFiles(dir string, providers []string, lockFile provisioning.Loc
 // checkMCPEntries: the Cartographer entries in each provider's native config
 // match the KBs recorded in .cartographer.yaml. An entry for a KB no longer
 // mounted keeps pointing an agent at something that is gone.
-func checkMCPEntries(dir string, cfg *clientconfig.Config, providers []string) []doctorFinding {
-	entriesByProvider, err := entriesByProviderForKBs(cfg, providers, cfg.ServerName, cfg.ServerURL, cfg.KnownKBs, cfg.ServerRoutedPath)
+func checkMCPEntries(dir string, cfg *clientconfig.Config, fleet *serverFleet, providers []string) []doctorFinding {
+	var entriesByProvider map[string][]mcpEntry
+	var err error
+	if fleet != nil {
+		entriesByProvider, err = fleet.entries(providers)
+	} else {
+		entriesByProvider, err = entriesByProviderForKBs(cfg, providers, cfg.ServerName, cfg.ServerURL, cfg.KnownKBs, cfg.ServerRoutedPath)
+	}
 	if err != nil {
 		return []doctorFinding{{
 			Check: "mcp-entries", Severity: doctorError, Path: filepath.Join(dir, clientconfig.FileName),
@@ -585,26 +617,30 @@ func checkMCPEntries(dir string, cfg *clientconfig.Config, providers []string) [
 		for _, name := range declared {
 			// Only the names this client owns: everything else in that file is
 			// someone else's MCP server and none of doctor's business.
-			if ownsMCPEntryName(cfg.ServerName, cfg.KnownKBs, name) {
+			if _, ok := ownedMCPEntry(cfg, fleet, name); ok {
 				present[name] = true
 			}
 		}
+		named := func(entry string, f doctorFinding) doctorFinding {
+			server, _ := ownedMCPEntry(cfg, fleet, entry)
+			return doctorServer{label: escapeControl(server)}.named([]doctorFinding{f})[0]
+		}
 		for name := range present {
 			if !expected[name] {
-				out = append(out, doctorFinding{
+				out = append(out, named(name, doctorFinding{
 					Check: "mcp-entries", Severity: doctorError, Path: configPath,
 					Message: fmt.Sprintf("[%s] MCP entry %q is for a KB the server no longer mounts", p, name),
 					Fix:     fix,
-				})
+				}))
 			}
 		}
 		for name := range expected {
 			if !present[name] {
-				out = append(out, doctorFinding{
+				out = append(out, named(name, doctorFinding{
 					Check: "mcp-entries", Severity: doctorError, Path: configPath,
 					Message: fmt.Sprintf("[%s] MCP entry %q is missing", p, name),
 					Fix:     fix,
-				})
+				}))
 			}
 		}
 	}
@@ -1161,7 +1197,7 @@ func checkUnboundResidues(dir string, cfg *clientconfig.Config, providers []stri
 		// the user-level block (D2410): that entry is no residue. Its other
 		// artifacts stay tied to a binding, so a skill of it still is.
 		transversal := make(map[string]bool)
-		for _, kb := range cfg.TransversalKBs(p) {
+		for _, kb := range append(cfg.TransversalKBs(p), cfg.HeldTransversalKBs(p)...) {
 			transversal["kb:"+kb] = true
 		}
 		lock := lockFile.ForProvider(p)
@@ -1237,7 +1273,14 @@ func doctorKBCandidates(cfg *clientconfig.Config, providers []string, facts serv
 		return candidateSet{}, false
 	}
 	union, _, _ := boundKBUnion(cfg, providers)
-	candidates, failed, err := pullCandidatesPartial(cfg, facts.health, union)
+	var candidates candidateSet
+	var failed []kbPullFailure
+	var err error
+	if len(cfg.ServerNames()) > 1 {
+		candidates, failed, err = fetchCandidatesPartial(cfg, union)
+	} else {
+		candidates, failed, err = pullCandidatesPartial(cfg, facts.health, union)
+	}
 	if err != nil || len(failed) > 0 {
 		return candidateSet{}, false
 	}
@@ -1334,8 +1377,9 @@ func checkCapabilities(dir string, cfg *clientconfig.Config, facts serverFacts, 
 func checkLineageExclude(dir string, cfg *clientconfig.Config) []doctorFinding {
 	var out []doctorFinding
 	report := func(where string, kbs, exclude []string) {
+		bound := cfg.RunNames(kbs)
 		for _, kb := range exclude {
-			if containsString(kbs, kb) {
+			if containsString(bound, cfg.RunName(kb)) {
 				out = append(out, doctorFinding{
 					Check: "lineage-exclude", Severity: doctorWarning, Path: filepath.Join(dir, clientconfig.FileName),
 					Message: fmt.Sprintf("%s binds KB %q and also lists it in exclude: the KB stays bound", escapeControl(where), escapeControl(kb)),
