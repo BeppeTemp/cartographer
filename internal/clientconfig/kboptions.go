@@ -59,13 +59,40 @@ func (o KBOption) isZero() bool {
 }
 
 // option is kb's entry as it applies with several servers: what the entry under
-// kb leaves unset comes from the other spelling of the same KB, the bare one
-// for <server>/<kb> and <server>/<kb> for a bare name that server serves. So an
-// option survives a collision that starts or ends.
+// kb leaves unset comes from the other spelling of the same KB, so an option
+// survives a collision that starts or ends. For a bare name one server serves,
+// the qualified entry wins where it sets the key: it was set for that server.
 func (c *Config) option(kb string) KBOption {
 	o := c.KBOptions[kb]
+	if q, ok := c.winner(kb); ok {
+		o = c.KBOptions[q]
+		o.fill(c.KBOptions[kb])
+		return o
+	}
 	o.fill(c.inherited(kb))
 	return o
+}
+
+// winner is the qualified entry that wins over the bare kb's.
+func (c *Config) winner(kb string) (string, bool) {
+	if _, _, ok := SplitQualified(kb); ok || len(c.Servers) < 2 {
+		return "", false
+	}
+	if s := c.serversOf(kb); len(s) == 1 {
+		return QualifiedName(s[0], kb), true
+	}
+	return "", false
+}
+
+// unset drops a key from the entry that wins over kb's, so that setting it on
+// the bare name takes effect.
+func (c *Config) unset(kb string, clear func(*KBOption)) {
+	if q, ok := c.winner(kb); ok {
+		if o, ok := c.KBOptions[q]; ok {
+			clear(&o)
+			c.setKBOption(q, o)
+		}
+	}
 }
 
 // inherited is what the other spellings of kb set.
@@ -163,6 +190,7 @@ func (c *Config) KBArtifacts(kb string) bool {
 // entry once it holds nothing else and the map once empty, so the file stays
 // clean and a sibling option in the same entry survives.
 func (c *Config) SetKBArtifacts(kb string, on bool) {
+	c.unset(kb, func(o *KBOption) { o.Artifacts = nil })
 	o := c.KBOptions[kb]
 	if on {
 		o.Artifacts = nil
@@ -191,6 +219,7 @@ func (c *Config) SetKBAccess(kb, access string) error {
 	if access != KBAccessRead && access != KBAccessWrite {
 		return fmt.Errorf("clientconfig: invalid access %q: want %q or %q", access, KBAccessRead, KBAccessWrite)
 	}
+	c.unset(kb, func(o *KBOption) { o.Access = "" })
 	o := c.KBOptions[kb]
 	o.Access = access
 	if access == KBAccessWrite && c.inherited(kb).Access == "" {
@@ -213,6 +242,7 @@ func (c *Config) KBTransversal(kb string) bool {
 // SetKBTransversal sets kb's transversal flag. Off removes the key, the entry
 // once it holds nothing else and the map once empty, so the file stays clean.
 func (c *Config) SetKBTransversal(kb string, on bool) {
+	c.unset(kb, func(o *KBOption) { o.Transversal, o.TransversalOff = false, false })
 	o := c.KBOptions[kb]
 	o.Transversal, o.TransversalOff = on, !on && c.inherited(kb).Transversal
 	c.setKBOption(kb, o)
@@ -233,6 +263,7 @@ func (c *Config) SetKBTrade(kb string, on bool) error {
 	if on && o.Transversal {
 		return fmt.Errorf("clientconfig: %s is transversal: trade and transversal are exclusive (clear one first)", kb)
 	}
+	c.unset(kb, func(o *KBOption) { o.Trade, o.TradeOff = false, false })
 	o.Trade, o.TradeOff = on, !on && c.inherited(kb).Trade
 	c.setKBOption(kb, o)
 	return nil
@@ -250,6 +281,7 @@ func (c *Config) DeclaredTradeKBs(provider string) []string {
 			flagged = append(flagged, kb)
 		}
 	}
+	flagged = c.RunNames(flagged)
 	sort.Strings(flagged)
 	return flagged
 }
@@ -307,6 +339,7 @@ func (c *Config) DeclaredTransversalKBs(provider string) []string {
 			flagged = append(flagged, kb)
 		}
 	}
+	flagged = c.RunNames(flagged)
 	sort.Strings(flagged)
 	return flagged
 }
@@ -442,6 +475,7 @@ func (c *Config) ReadOnlyKBs() []string {
 			out = append(out, k)
 		}
 	}
+	out = c.RunNames(out)
 	sort.Strings(out)
 	return out
 }

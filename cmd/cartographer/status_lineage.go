@@ -162,7 +162,7 @@ func lineageSeedPlaces(cfg *clientconfig.Config, provider string) map[string][]l
 	}
 	if own, explicit := cfg.BoundOwnKBs(provider); explicit && !cfg.Clients[provider].NoLineage {
 		eff, _ := cfg.BoundKBs(provider)
-		add("the client's own list", own, eff, cfg.Clients[provider].Exclude)
+		add("the client's own list", own, eff, cfg.RunNames(cfg.Clients[provider].Exclude))
 	}
 	return out
 }
@@ -262,7 +262,7 @@ func isolatedOnlySeed(cfg *clientconfig.Config, kb string) bool {
 	found := false
 	for _, list := range cfg.Workspaces {
 		for _, w := range list {
-			if !slices.Contains(w.OwnKBs(), kb) {
+			if !slices.Contains(cfg.RunNames(w.OwnKBs()), kb) {
 				continue
 			}
 			if w.FollowsLineage() {

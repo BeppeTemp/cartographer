@@ -95,6 +95,7 @@ func cmdMCPProbe(args []string) int {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return mcpprobe.ExitUsage
 	}
+	kbName = withMergedKnown(cfg).RunName(kbName)
 	m, err := approveManifest(cfg, kbName)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)

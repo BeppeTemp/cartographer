@@ -679,7 +679,9 @@ func fetchMergedManifest(cfg *clientconfig.Config) (contract.Manifest, error) {
 func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manifest, error) {
 	cfg = withMergedKnown(cfg)
 	// A bare name two servers serve says which spellings to use.
-	if _, _, err := cfg.Resolve(kb, cachedKBs(cfg)); err != nil {
+	kb = cfg.RunName(kb)
+	server, _, err := cfg.Resolve(kb, cachedKBs(cfg))
+	if err != nil {
 		return contract.Manifest{}, err
 	}
 	kbs := slices.Clone(cfg.KnownKBs)
@@ -752,7 +754,9 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 	// unreadable) leaves out the projections that need it, as sync does.
 	unavailable := map[string]bool{}
 	for _, f := range failed {
-		if perKB != "" || slices.Contains(cfg.KnownKBs, f.KB) {
+		// Another server's KB cannot change what is judged of one server's.
+		other, _, _ := cfg.Resolve(f.KB, cachedKBs(cfg))
+		if perKB != "" || slices.Contains(cfg.KnownKBs, f.KB) && (server == "" || other == "" || other == server) {
 			return contract.Manifest{}, f.Err
 		}
 		unavailable[f.KB] = true
@@ -1422,6 +1426,8 @@ type portabilityOptions struct {
 	// server, in their global projection. An explicit list or a workspace list
 	// naming a KB the server lost is a stale selection, as before.
 	HeldFor map[string]bool
+	// Fleet names the held KBs of several servers; nil with one.
+	Fleet *serverFleet
 	// MCPTokenEnv is the token variable of the client configuration, passed on
 	// to a launcher entry (Codex filters the environment).
 	MCPTokenEnv  string
@@ -1621,7 +1627,7 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 		// keeps them only for a provider that follows the server.
 		var heldKBsHere map[string]bool
 		if p.Scope != contract.ScopeGlobal {
-			heldKBsHere = stringSet(p.heldCarried(portability.HeldFolders))
+			heldKBsHere = stringSet(portability.Fleet.spellings(p.heldCarried(portability.HeldFolders)))
 		} else if portability.HeldFor[p.Provider] {
 			heldKBsHere = portability.HeldKBs
 		}
@@ -1631,7 +1637,7 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 			// plugins of the provider, nor lose its region.
 			heldKBsHere = stringSet(portability.HeldTransversal[p.Provider])
 		}
-		lockForApply, heldKBEntries := splitHeldKBs(lockForApply, heldKBsHere)
+		lockForApply, heldKBEntries := splitHeldKBs(lockForApply, portability.Fleet.inherited(heldKBsHere, lockForApply, manifest.Artifacts))
 		for _, mf := range heldKBEntries {
 			if mf.Kind == "instructions" {
 				if p.Scope == contract.ScopeProject {

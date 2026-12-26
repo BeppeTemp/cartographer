@@ -204,7 +204,9 @@ func ProjectOwnedArtifactPaths(provider configurator.Provider, m contract.Manife
 	// The projection, not the filter: a degraded skill owns a destination too,
 	// so the exclusion block and the prune include it.
 	for _, a := range projected.Artifacts {
-		if !ownableName(a.Name) {
+		// An instructions section is named after its KB (<server>/<kb>, say) and
+		// its destination is one fixed file: no path comes from the name.
+		if a.Kind != "instructions" && !ownableName(a.Name) {
 			return nil, &InvalidArtifactNameError{Name: a.Name}
 		}
 		add(contract.DestDirScoped(a.Kind, a.Name, provider, contract.ScopeProject))

@@ -1233,6 +1233,7 @@ func (c *Config) BoundKBs(provider string) (kbs []string, explicit bool) {
 		return own, false
 	}
 	b := c.Clients[provider]
+	b.Exclude = c.RunNames(b.Exclude)
 	if b.NoLineage || len(own) == 0 || len(c.derived.Lineage) == 0 {
 		return own, true
 	}
@@ -1254,7 +1255,7 @@ func (c *Config) BoundOwnKBs(provider string) (kbs []string, explicit bool) {
 	// Presence of the `kbs` key decides, not presence of the entry: an entry
 	// with only config_dirs (D755) is not a binding.
 	if binding, ok := c.Clients[provider]; ok && binding.Explicit() {
-		return append([]string(nil), binding.KBs...), true
+		return c.RunNames(append([]string(nil), binding.KBs...)), true
 	}
 	return append([]string(nil), c.KnownKBs...), false
 }

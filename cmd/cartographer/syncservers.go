@@ -202,6 +202,7 @@ func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescend
 		for _, kb := range health.SkippedKBs {
 			if slices.Contains(cfg.KnownOf(s), kb.Name) {
 				mounted++
+				perServer[s] = appendUnique(perServer[s], kb.Name)
 			}
 		}
 		perKB[s] = !health.Routed() && mounted > 1
@@ -219,6 +220,9 @@ func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescend
 	}
 
 	var failed []kbPullFailure
+	// asked is the name each <server>/<kb> was asked for under: its answer is
+	// filed under exactly that, whatever the collisions are by now.
+	asked := map[string]string{}
 	wanted := map[string][]string{}
 	ask := map[string]map[string]bool{}
 	for _, name := range kbNames {
@@ -231,6 +235,7 @@ func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescend
 		case views[server] == nil:
 			failed = append(failed, kbPullFailure{KB: name, Err: staleSelectionError(escapeControl(name))})
 		default:
+			asked[clientconfig.QualifiedName(server, kb)] = name
 			wanted[server] = append(wanted[server], kb)
 			if ask[server] == nil {
 				ask[server] = map[string]bool{}
@@ -239,15 +244,38 @@ func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescend
 		}
 	}
 
+	type answer struct {
+		cs     candidateSet
+		failed []kbPullFailure
+		err    error
+	}
+	answers := map[string]answer{}
+	// mentioned are the KBs each answer names, ancestors the server does not
+	// list included: all are known before any is named.
+	mentioned := map[string]map[string]bool{}
 	for _, s := range servers {
 		if len(wanted[s]) == 0 {
 			continue
 		}
-		cs, serverFailed, err := pullCandidatesAsking(views[s], healths[s], wanted[s], ask[s])
-		// The merged name of a KB of this server. A name it does not list (an
-		// ancestor the caller cannot read) is qualified when another does.
+		var a answer
+		a.cs, a.failed, a.err = pullCandidatesAsking(views[s], healths[s], wanted[s], ask[s])
+		answers[s], mentioned[s] = a, map[string]bool{}
+		scratch := newCandidateSet(cfg)
+		mergeCandidates(&scratch, a.cs, func(kb string) string { mentioned[s][kb] = true; return kb })
+	}
+	for _, s := range servers {
+		a, ok := answers[s]
+		if !ok {
+			continue
+		}
+		// The merged name of a KB of this server. One it does not list (an
+		// ancestor) is this server's, qualified when another names it too.
 		display := func(kb string) string {
 			qualified := clientconfig.QualifiedName(s, kb)
+			if name, ok := asked[qualified]; ok {
+				home[name] = serverKB{Server: s, KB: kb}
+				return name
+			}
 			// A name a server makes up with a "/" is nobody else's.
 			if strings.Contains(kb, "/") {
 				return qualified
@@ -255,28 +283,46 @@ func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescend
 			if _, ok := home[qualified]; ok {
 				return qualified
 			}
-			if _, bare := home[kb]; slices.Contains(perServer[s], kb) || (!bare && !servedElsewhere(home, kb)) {
+			if slices.Contains(perServer[s], kb) {
 				return kb
 			}
-			home[qualified] = serverKB{Server: s, KB: kb}
-			return qualified
+			h, bare := home[kb]
+			elsewhere := bare && h.Server != s || servedElsewhere(home, kb)
+			for other, names := range mentioned {
+				elsewhere = elsewhere || other != s && names[kb]
+			}
+			if elsewhere {
+				home[qualified] = serverKB{Server: s, KB: kb}
+				return qualified
+			}
+			home[kb] = serverKB{Server: s, KB: kb}
+			return kb
 		}
-		if err != nil {
+		if a.err != nil {
 			// What no one KB can be blamed for costs this server's KBs only.
 			for _, kb := range wanted[s] {
-				failed = append(failed, kbPullFailure{KB: display(kb), Err: fmt.Errorf("[%s] %w", s, err)})
+				failed = append(failed, kbPullFailure{KB: display(kb), Err: fmt.Errorf("[%s] %w", s, a.err)})
 			}
 			continue
 		}
-		mergeCandidates(&out, cs, display)
-		for _, f := range serverFailed {
+		mergeCandidates(&out, a.cs, display)
+		for _, f := range a.failed {
 			failed = append(failed, kbPullFailure{KB: display(f.KB), Err: fmt.Errorf("[%s] %w", s, f.Err)})
+		}
+	}
+	// A requested name with no answer is a failure, never an empty KB.
+	for _, name := range kbNames {
+		if _, ok := out.Named[name]; !ok && !slices.ContainsFunc(failed, func(f kbPullFailure) bool { return f.KB == name }) {
+			failed = append(failed, kbPullFailure{KB: name, Err: staleSelectionError(escapeControl(name))})
 		}
 	}
 	for name, h := range home {
 		h.Entry = h.Server
 		if perKB[h.Server] {
 			h.Entry += "-" + h.KB
+			if !slices.Contains(perServer[h.Server], h.KB) {
+				h.Entry = "" // no entry reaches a KB its server does not list
+			}
 		}
 		home[name] = h
 	}
@@ -492,8 +538,10 @@ type fleetServer struct {
 	// previous and retained are bare names: what the last sync knew, and the
 	// KBs whose stale entry could not be removed.
 	previous, retained []string
-	// cached is the view as it was loaded.
+	// cached is the view as it was loaded; why is what the sync said of it
+	// when it holds it.
 	cached clientconfig.Config
+	why    string
 }
 
 // hold leaves the server's cache as it was: its KBs are kept, not synced.
@@ -509,12 +557,16 @@ func (s *fleetServer) entryNames() []string {
 	if s.answer.healthErr != nil {
 		routed, kbs = s.view.ServerRoutedPath, s.previous
 	}
+	return entryNamesOf(s.view.ServerName, routed, kbs)
+}
+
+func entryNamesOf(server, routed string, kbs []string) []string {
 	if routed != "" || len(kbs) < 2 {
-		return []string{s.view.ServerName}
+		return []string{server}
 	}
 	var names []string
 	for _, kb := range kbs {
-		names = append(names, s.view.ServerName+"-"+kb)
+		names = append(names, server+"-"+kb)
 	}
 	return names
 }
@@ -528,6 +580,8 @@ type serverFleet struct {
 	previous []string
 	// owner is the server that writes each MCP entry name.
 	owner map[string]string
+	// lock is the lock as this sync found it.
+	lock provisioning.LockFile
 }
 
 // linePrefixer puts prefix in front of every line written to w.
@@ -554,6 +608,8 @@ func (p linePrefixer) Write(b []byte) (int, error) {
 // answering is an error.
 func syncFleetFacts(out, errw io.Writer, cfg *clientconfig.Config, dir string, targets []string, dryRun bool) (*serverFleet, serverFactsResult, error) {
 	f := &serverFleet{cfg: cfg, perServer: map[string][]string{}}
+	// An unreadable lock stops the sync later on.
+	f.lock, _ = provisioning.ReadLockFile(lockFilePath(dir))
 	var merged serverFactsResult
 	var firstErr error
 	previous := map[string][]string{}
@@ -580,11 +636,24 @@ func syncFleetFacts(out, errw io.Writer, cfg *clientconfig.Config, dir string, t
 		}
 		f.servers = append(f.servers, s)
 	}
-	// Two servers never write one MCP entry: names are their servers' own, then
-	// entries are taken in list order; who finds one taken is held.
+	// Two servers never write one MCP entry: what each had at the last sync
+	// stays its own, then names are their servers', then the new entries are
+	// taken in list order; who finds one taken is held.
 	f.owner = map[string]string{}
+	claim := func(server string, entries []string) {
+		for _, e := range entries {
+			if f.owner[e] == "" {
+				f.owner[e] = server
+			}
+		}
+	}
 	for _, s := range f.servers {
-		f.owner[s.view.ServerName] = s.view.ServerName
+		if len(s.previous) > 0 {
+			claim(s.view.ServerName, entryNamesOf(s.view.ServerName, s.cached.ServerRoutedPath, s.previous))
+		}
+	}
+	for _, s := range f.servers {
+		claim(s.view.ServerName, []string{s.view.ServerName})
 	}
 	cfg.HeldServers = map[string]error{}
 	for _, s := range f.servers {
@@ -594,11 +663,7 @@ func syncFleetFacts(out, errw io.Writer, cfg *clientconfig.Config, dir string, t
 				s.hold(holdError(fmt.Sprintf("its per-KB entry %q has the name of an entry of %s", e, other)))
 			}
 		}
-		for _, e := range s.entryNames() {
-			if f.owner[e] == "" {
-				f.owner[e] = name
-			}
-		}
+		claim(name, s.entryNames())
 		if err := s.answer.healthErr; err != nil {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("[%s] %w", name, err)
@@ -624,6 +689,7 @@ func syncFleetFacts(out, errw io.Writer, cfg *clientconfig.Config, dir string, t
 			} else if errors.Is(err, errUnlisted) {
 				why = "did not list its KBs"
 			}
+			s.why = why
 			fmt.Fprintf(out, "[%s] %s: its KBs are held as they were\n", escapeControl(s.view.ServerName), why)
 		}
 	}
@@ -670,6 +736,9 @@ func (f *serverFleet) merged(server, kb string) string {
 // name its KB had when it was written, and a held KB keeps its files whether or
 // not a collision has started or ended since.
 func (f *serverFleet) spellings(names []string) []string {
+	if f == nil {
+		return names
+	}
 	out := slices.Clone(names)
 	for _, s := range f.servers {
 		server := s.view.ServerName
@@ -678,10 +747,41 @@ func (f *serverFleet) spellings(names []string) []string {
 			if _, kb, ok := clientconfig.SplitQualified(h.Name); ok {
 				bare = kb
 			}
-			if slices.Contains(names, f.merged(server, bare)) {
-				out = appendUnique(appendUnique(out, bare), clientconfig.QualifiedName(server, bare))
+			qualified, known := clientconfig.QualifiedName(server, bare), slices.Contains(s.previous, bare)
+			if slices.Contains(names, f.merged(server, bare)) || slices.Contains(names, qualified) || known && slices.Contains(names, bare) {
+				// The bare name is this server's only if it knew the KB.
+				if known {
+					out = appendUnique(out, bare)
+				}
+				out = appendUnique(out, qualified)
 			}
 		}
+	}
+	return out
+}
+
+// inherited adds to held the KBs lock has and arts does not that a server which
+// is down knew, or no other did: its ancestors are unknown, so they stay.
+func (f *serverFleet) inherited(held map[string]bool, lock provisioning.Lock, arts []contract.Artifact) map[string]bool {
+	if f == nil || len(held) == 0 || len(f.unreachable()) == 0 {
+		return held
+	}
+	out := maps.Clone(held)
+	for _, mf := range lock.Managed {
+		name, ok := strings.CutPrefix(mf.Source, "kb:")
+		if !ok || slices.ContainsFunc(arts, func(a contract.Artifact) bool { return a.Source == mf.Source }) {
+			continue
+		}
+		up, down := false, false
+		for _, s := range f.servers {
+			is := func(kb string) bool { return name == kb || name == clientconfig.QualifiedName(s.view.ServerName, kb) }
+			if s.answer.healthErr != nil {
+				down = down || slices.ContainsFunc(s.previous, is)
+			} else {
+				up = up || slices.ContainsFunc(s.previous, is) || slices.ContainsFunc(s.answer.kbs, is)
+			}
+		}
+		out[name] = out[name] || down || !up
 	}
 	return out
 }
@@ -705,6 +805,15 @@ func (f *serverFleet) unreachable() []string {
 		}
 	}
 	return names
+}
+
+// whys is why each held server is held.
+func (f *serverFleet) whys() map[string]string {
+	out := map[string]string{}
+	for _, s := range f.servers {
+		out[s.view.ServerName] = s.why
+	}
+	return out
 }
 
 // ofServer narrows merged names to the bare names of server's KBs.
@@ -814,7 +923,8 @@ func (f *serverFleet) keepCaches(limited bool) {
 }
 
 // holdAmbiguous leaves out the providers bound to a bare name that several
-// servers now serve: they keep their previous state, and nothing is rebound.
+// servers now serve, or may serve (pending): they keep their previous state, and
+// nothing is rebound.
 func (f *serverFleet) holdAmbiguous(targets []string, projections []syncProjection, failed []providerFailure) ([]syncProjection, []providerFailure) {
 	for _, p := range targets {
 		if slices.ContainsFunc(failed, func(pf providerFailure) bool { return pf.Provider == p }) {
@@ -828,6 +938,11 @@ func (f *serverFleet) holdAmbiguous(targets []string, projections []syncProjecti
 			if pr.Provider == p {
 				names = append(names, pr.KBs...)
 			}
+		}
+		if wait := f.pending(p); wait != nil {
+			failed = append(failed, providerFailure{Provider: p, Err: wait})
+			projections = slices.DeleteFunc(slices.Clone(projections), func(pr syncProjection) bool { return pr.Provider == p })
+			continue
 		}
 		for _, kb := range names {
 			if _, _, err := f.cfg.Resolve(kb, f.perServer); err == nil {
@@ -846,6 +961,38 @@ func (f *serverFleet) holdAmbiguous(targets []string, projections []syncProjecti
 		}
 	}
 	return projections, failed
+}
+
+// pending is why provider p waits: a bare name as typed that its lock entries (a
+// folder's own, for a folder) do not show it already has, while a server never
+// heard from, or one skipping it, may be the one meant. A KB with artifacts:
+// false leaves nothing in the lock, so it waits too.
+func (f *serverFleet) pending(p string) error {
+	for _, b := range append([]clientconfig.WorkspaceBinding{{KBs: f.cfg.Clients[p].KBs}}, f.cfg.Workspaces[p]...) {
+		for _, kb := range b.KBs {
+			var waiting, spellings []string
+			for _, s := range f.servers {
+				waits := s.answer.healthErr != nil && len(s.previous) == 0 || s.answer.facts.health != nil &&
+					slices.ContainsFunc(s.answer.facts.health.SkippedKBs, func(k client.SkippedKB) bool { return k.Name == kb })
+				if waits {
+					waiting = append(waiting, s.view.ServerName)
+				}
+				if waits || slices.Contains(s.answer.kbs, kb) {
+					spellings = append(spellings, clientconfig.QualifiedName(s.view.ServerName, kb))
+				}
+			}
+			has := slices.ContainsFunc(f.lock.Projections(), func(pr provisioning.Projection) bool {
+				return pr.Provider == p && (b.Path == "" || pr.Workspace == b.Path) && slices.ContainsFunc(f.lock.ForProjection(pr).Managed, func(mf provisioning.ManagedFile) bool {
+					src, ok := strings.CutPrefix(mf.Source, "kb:")
+					return ok && f.cfg.RunName(src) == kb
+				})
+			})
+			if len(waiting) > 0 && !has && !strings.Contains(kb, "/") {
+				return fmt.Errorf("KB %q is bound without its server, and %s has not answered yet: bind %s, or run sync again when it does", kb, strings.Join(waiting, " and "), strings.Join(spellings, " or "))
+			}
+		}
+	}
+	return nil
 }
 
 // cachedKBs is the KB names every server's cache holds.
@@ -894,5 +1041,9 @@ func refuseSeveralServers(cfg *clientconfig.Config, command, dir string) error {
 	if len(cfg.ServerNames()) < 2 {
 		return nil
 	}
+	return severalServersError(command, dir)
+}
+
+func severalServersError(command, dir string) error {
 	return fmt.Errorf("the client file lists several servers: %s does not edit that list yet; change servers: in %s and run cartographer sync", command, clientconfig.Path(dir))
 }

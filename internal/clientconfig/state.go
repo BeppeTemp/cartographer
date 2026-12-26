@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/safewrite"
 )
@@ -117,16 +116,19 @@ func (c *Config) readCaches(state stateFile) {
 	c.setCache(first)
 }
 
-// checkFirstServer refuses a first entry that was a later one and would be sent
-// the old first server's token file or $CARTOGRAPHER_TOKENS.
+// checkFirstServer refuses a first entry that was a later one while the old
+// first's token file is there, or when it would be sent $CARTOGRAPHER_TOKENS.
+// The file counts whatever the environment holds: the save forgets the order,
+// and a later run without the variable would read it.
 func (c *Config) checkFirstServer(dir string, names []string) error {
-	if len(names) < 2 || !slices.Contains(names[1:], c.ServerName) || !c.Auth || strings.TrimSpace(c.Token) == "" || c.LiteralToken() != "" {
+	if len(names) < 2 || !slices.Contains(names[1:], c.ServerName) {
 		return nil
 	}
-	if c.TokenEnv() != DefaultTokenEnv {
-		if _, err := os.Stat(TokenPath(dir)); os.Getenv(c.TokenEnv()) != "" || err != nil {
-			return nil
-		}
+	if _, err := os.Lstat(TokenPath(dir)); err == nil {
+		return fmt.Errorf("[%s] is now the first of servers: and %s still holds the token of %s: remove that file, or put %s first again", c.ServerName, TokenPath(dir), names[0], names[0])
+	}
+	if !c.Auth || c.TokenEnv() != DefaultTokenEnv || c.LiteralToken() != "" {
+		return nil
 	}
 	return fmt.Errorf("[%s] is now the first of servers: and would be sent the token of %s: put %s first again, or give %s its own token: ${NAME}", c.ServerName, names[0], names[0], c.ServerName)
 }

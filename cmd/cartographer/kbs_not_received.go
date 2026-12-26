@@ -117,8 +117,8 @@ func keptLineageFlags(cfg *clientconfig.Config, provider string, kbs []string) s
 		return " --no-lineage"
 	}
 	var exclude []string
-	for _, n := range b.Exclude {
-		if mcpexec.SafeWord(n) && !slices.Contains(kbs, n) && slices.Contains(cfg.KnownKBs, n) {
+	for _, n := range cfg.RunNames(b.Exclude) {
+		if mcpexec.SafeWord(n) && !slices.Contains(kbs, n) && slices.Contains(cfg.KnownKBs, cfg.RunName(n)) {
 			exclude = append(exclude, n)
 		}
 	}

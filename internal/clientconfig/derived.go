@@ -501,6 +501,7 @@ func (c *Config) effectiveWorkspaces(provider string) []WorkspaceBinding {
 		out = c.withDerived(provider, out)
 	}
 	for i := range out {
+		out[i].KBs, out[i].Exclude = c.RunNames(out[i].KBs), c.RunNames(out[i].Exclude)
 		out[i] = c.applyLineage(out[i])
 		out[i] = c.applySubtree(out[i])
 	}
