@@ -142,3 +142,23 @@ func TestPortability_ReservesEveryServerName(t *testing.T) {
 		t.Errorf("reserved names = %q, want %q", got, want)
 	}
 }
+
+// A folder whose lineage KB its server skips is held, not drifting.
+func TestStatus_FolderWithASkippedLineageKB(t *testing.T) {
+	a, b := newPullFixture(t, nil, "child", "notes"), newPullFixture(t, nil, "e2")
+	a.closure = map[string][]string{"child": {"notes"}}
+	dir, run := fleetSync(t, a, b)
+	boundFolder(t, dir, "child")
+	for range 2 {
+		if out, err := run(); err != nil {
+			t.Fatal(err, out)
+		}
+	}
+	a.set(func() { a.kbs, a.skipped = []string{"child"}, []string{"notes"} })
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	if p := serversClaude(t, serversStatus(t, dir)); p.State == "drift" {
+		t.Errorf("drift: %v", p.DriftReason)
+	}
+}

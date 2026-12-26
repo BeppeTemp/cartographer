@@ -95,6 +95,8 @@ type target struct {
 	Server string
 	// EachCall: each call picks its own, Server serves what names none.
 	EachCall bool
+	// WriteErr is why a write that names no KB is refused (Bridge.WriteErr).
+	WriteErr error
 }
 
 const directInsecureHint = " (for call and mcp: pass --allow-insecure-http or set CARTOGRAPHER_ALLOW_INSECURE_HTTP=1)"
@@ -235,6 +237,11 @@ func resolveConfigTarget(f *directFlags, kbs []string, provider, dir string) (*t
 		if f.PickServer {
 			t.Server = pickServer(cfg, perServer, cmp.Or(f.KBArg, append(slices.Clip(kbs), "")[0]))
 			t.EachCall = f.EachCall && f.KBArg == "" && len(kbs) != 1
+			if len(kbs) == 1 && f.KBArg == "" {
+				if _, _, err := cfg.Resolve(kbs[0], perServer); err != nil {
+					t.WriteErr = fmt.Errorf("--kb %s: %w", kbs[0], err)
+				}
+			}
 			// A bare --kb that several servers serve is the picked server's.
 			for i, kb := range kbs {
 				server := t.Server

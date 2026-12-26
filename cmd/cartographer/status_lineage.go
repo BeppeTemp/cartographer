@@ -169,13 +169,14 @@ func lineageSeedPlaces(cfg *clientconfig.Config, provider string) map[string][]l
 
 // lineageDrift compares the closures the status pull saw (rels) with the stored
 // ones, only for a seed whose pull carried `relations`; a seed not pulled is
-// not compared. Each difference is a reason sync would act on.
-func lineageDrift(cfg *clientconfig.Config, provider string, rels map[string]contract.Relations) []string {
+// not compared. Each difference is a reason sync would act on. A seed whose
+// stored closure has a KB of held is left as it was by sync, so not compared.
+func lineageDrift(cfg *clientconfig.Config, provider string, rels map[string]contract.Relations, held []string) []string {
 	var out []string
 	places := lineageSeedPlaces(cfg, provider)
 	for _, seed := range slices.Sorted(maps.Keys(places)) {
 		rel, ok := rels[seed]
-		if !ok {
+		if !ok || slices.ContainsFunc(cfg.Lineage(seed).Closure, func(kb string) bool { return slices.Contains(held, kb) }) {
 			continue
 		}
 		fresh := lineageFromRelations(cfg, seed, rel).Closure

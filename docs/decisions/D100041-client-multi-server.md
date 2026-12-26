@@ -24,6 +24,12 @@ does not read `servers:`.
 - Old keys beside `servers:` are never merged: the rewrite refuses and writes nothing.
 - A KB name is `<server>/<kb>` only when two servers serve the same name; a stored bare binding is kept as
   typed, never silently re-pointed, and `<server>/<kb>` still reaches its KB once the other server drops it.
+  The state file remembers the server each one resolved to: when another takes the name over, it is held.
+- A write never takes the first of several servers: `call` refuses a bare name two of them serve, as the bridge
+  does; a read takes the first and says `server: <name>`.
+- A server that left the list whose url a newly listed name has was renamed; any other left.
+- Of several loopback servers, `kb rename` and `kb unmount` take the one on the local server config's port, and
+  refuse when that does not tell.
 - `CARTOGRAPHER_TOKENS` and `.cartographer-token` are the first server's alone; a later server without its own
   `${NAME}` reads `CARTOGRAPHER_TOKENS_<NAME>`, so no token reaches another server.
 - `@<server>` cross-KB links stay unresolved.

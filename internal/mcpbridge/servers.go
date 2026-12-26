@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 )
 
@@ -160,13 +161,17 @@ func (b *Bridge) routeCall(routes []route, params json.RawMessage) (route, json.
 		return route{}, nil, errors.New("invalid params")
 	}
 	_ = json.Unmarshal(p["arguments"], &args)
+	var tool string
+	_ = json.Unmarshal(p["name"], &tool)
+	// A write never takes the first of several servers on its own.
+	write := client.ToolRequiresWrite(tool)
 	server := ""
 	bare := func(name string) (string, error) {
 		s, kb, err := b.Cfg.Resolve(name, b.servers.perServer)
-		if b.Only != "" && slices.Contains(b.servers.perServer[b.Only], name) {
+		if !write && b.Only != "" && slices.Contains(b.servers.perServer[b.Only], name) {
 			s, kb, err = b.Only, name, nil
 		}
-		if err != nil && b.Picked != nil {
+		if err != nil && !write && b.Picked != nil {
 			// Only an ambiguity is an error of Resolve: the first that serves it.
 			for _, first := range b.Cfg.ServerNames() {
 				if slices.Contains(b.servers.perServer[first], name) {
@@ -208,6 +213,9 @@ func (b *Bridge) routeCall(routes []route, params json.RawMessage) (route, json.
 			return route{}, nil, err
 		}
 		args[key], _ = json.Marshal(out)
+	}
+	if server == "" && write && b.WriteErr != nil {
+		return route{}, nil, b.WriteErr
 	}
 	if server == "" {
 		// Never a silent choice between servers: a write would land in the

@@ -93,6 +93,9 @@ type Bridge struct {
 	// Tokens is the bearer token of each server, by name (empty with auth
 	// off). With several the session is routed by KB (servers.go).
 	Tokens map[string]string
+	// WriteErr refuses a write that names no KB: the run's own --kb is a name
+	// several servers serve.
+	WriteErr error
 
 	servers serverSet
 	// kbName is, on the Bridge of one server, the session's name of its KB.
@@ -124,6 +127,7 @@ type Bridge struct {
 	isolatedConfirmed bool
 	protocol          string
 	sessionID         string
+	routedPath        string // learnRouted
 
 	authorMu       sync.Mutex // guards the fields below
 	gitAuthors     map[string]gitAuthor
@@ -757,10 +761,14 @@ func (b *Bridge) endpoint(scope Scope) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("parse server URL %q: %w", b.Cfg.ServerURL, err)
 	}
-	if b.Cfg.ServerRoutedPath == "" {
+	path := b.Cfg.ServerRoutedPath
+	if path == "" && b.perServer {
+		path = b.learnRouted()
+	}
+	if path == "" {
 		return "", clientconfig.NoRoutedEndpointError(b.Cfg)
 	}
-	u.Path = b.Cfg.ServerRoutedPath
+	u.Path = path
 	// scope.Query() stays scope-only (an empty set never produces a kbs= query);
 	// the marker is added here so forward and the closing DELETE both carry it.
 	q := scope.Query()
@@ -774,6 +782,20 @@ func (b *Bridge) endpoint(scope Scope) (string, error) {
 		u.RawQuery = q + provisionedParam + "=" + provisionedValue
 	}
 	return u.String(), nil
+}
+
+// learnRouted asks one server of several for the routed path its cache does
+// not have, so a server that was never synced does not fail beside the others.
+func (b *Bridge) learnRouted() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.routedPath == "" {
+		h, err := client.New(b.Cfg.ServerURL, b.Token).WithInsecureHTTP(b.Cfg.InsecureHTTPAllowed()).Health(serverDeadline)
+		if err == nil && h.Routed() {
+			b.routedPath = h.RoutedPath
+		}
+	}
+	return b.routedPath
 }
 
 // newRequest is the POST of one message to the routed endpoint: the token, the

@@ -258,7 +258,7 @@ func TestLineageDriftPerSeedAndDerivedBinding(t *testing.T) {
 	// Only client-kb is in rels: the seeds not pulled are unknown, the others are checked.
 	cfg.KnownKBs = append(cfg.KnownKBs, "extra-kb")
 	rels := map[string]contract.Relations{"client-kb": *closureOf("core-kb", "extra-kb")}
-	got := strings.Join(lineageDrift(cfg, "claude", rels), "\n")
+	got := strings.Join(lineageDrift(cfg, "claude", rels, nil), "\n")
 	canon, _ := clientconfig.CanonicalWorkspacePath(repo)
 	if !strings.Contains(got, "extra-kb would be bound in "+canon) {
 		t.Errorf("no drift on the derived binding of %s:\n%s", canon, got)

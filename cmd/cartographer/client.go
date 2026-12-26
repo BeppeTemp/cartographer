@@ -312,6 +312,7 @@ func clientList(cfg *clientconfig.Config, args []string) int {
 		fmt.Println("no agent connected (run `cartographer connect`)")
 		return 0
 	}
+	cfg = withMergedKnown(cfg)
 	fmt.Printf("%-12s %-24s %s\n", "PROVIDER", "ORIGIN", "KBS")
 	for _, p := range cfg.Agents {
 		kbs, _ := cfg.BoundOwnKBs(p)
@@ -340,6 +341,7 @@ func clientShow(cfg *clientconfig.Config, args []string) int {
 		return code
 	}
 
+	cfg = withMergedKnown(cfg)
 	kbs, _ := cfg.BoundKBs(provider)
 	own, _ := cfg.BoundOwnKBs(provider)
 	fmt.Printf("provider   %s\n", provider)

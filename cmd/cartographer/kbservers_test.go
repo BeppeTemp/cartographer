@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -81,6 +82,34 @@ func twoKBServers(t *testing.T) (a, b *kbFake, ws string) {
 	return a, b, ws
 }
 
+// localIs says f is the server of this machine: two loopback servers serving a
+// name are told apart by the port of the local server's config.
+func localIs(t *testing.T, f *kbFake) {
+	t.Helper()
+	u, err := url.Parse(f.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(t.TempDir(), "server.yaml")
+	if err := os.WriteFile(config, []byte("http: 127.0.0.1:"+u.Port()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	localServerConfig = config
+	t.Cleanup(func() { localServerConfig = "" })
+}
+
+// calls are the tools/call requests f received.
+func (f *kbFake) calls() (n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, line := range f.seen {
+		if strings.Contains(line, `"method":"tools/call"`) {
+			n++
+		}
+	}
+	return n
+}
+
 func checkReached(t *testing.T, label string, want, other *kbFake, token string) {
 	t.Helper()
 	if len(want.seen) == 0 || len(other.seen) != 0 {
@@ -119,6 +148,33 @@ func TestCall_ServerOfTheKB(t *testing.T) {
 	}
 }
 
+// AC-client-multi-server-26: a write never takes the first of the servers that
+// serve a bare name.
+func TestCall_WriteOfASharedNameIsRefused(t *testing.T) {
+	a, b, ws := twoKBServers(t)
+	for name, c := range map[string][]string{
+		"argument": {"concept_write", "kb=shared"},
+		"--kb":     {"concept_write", "--kb", "shared"},
+		"both":     {"concept_write", "kb=shared", "--kb", "shared"},
+	} {
+		code, out, errOut := runCall(t, "", append([]string{"--provider", "claude", "--dir", ws}, c...)...)
+		if code == 0 || !strings.Contains(out+errOut, "s1/shared or s2/shared") || a.calls()+b.calls() != 0 {
+			t.Errorf("%s: code %d, wrote %d and %d: %s%s", name, code, a.calls(), b.calls(), out, errOut)
+		}
+	}
+	in := `{"tool":"concept_write","arguments":{"kb":"shared"}}` + "\n"
+	if code, out, _ := runCall(t, in, "--provider", "claude", "--dir", ws, "--batch", "-"); code == 0 || a.calls()+b.calls() != 0 {
+		t.Errorf("batch: code %d: %s", code, out)
+	}
+	a.seen, b.seen = nil, nil
+	if code, out, errOut := runCall(t, "", "--provider", "claude", "--dir", ws, "concept_write", "kb=s2/shared"); code != 0 {
+		t.Errorf("qualified: %d %s%s", code, out, errOut)
+	}
+	if a.calls() != 0 || b.calls() != 1 {
+		t.Errorf("qualified write: %d and %d", a.calls(), b.calls())
+	}
+}
+
 // AC-client-multi-server-26
 func TestWatch_ServerOfTheKB(t *testing.T) {
 	a, b, _ := twoKBServers(t)
@@ -135,6 +191,7 @@ func TestWatch_ServerOfTheKB(t *testing.T) {
 // AC-client-multi-server-26
 func TestKBCommands_ResolveServerOfKB(t *testing.T) {
 	a, b, _ := twoKBServers(t)
+	localIs(t, a)
 	cfg, err := loadClientConfigOrDefault()
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +231,8 @@ func TestRenameKBOptions_Spellings(t *testing.T) {
 		"shared, dropped":    {map[string]clientconfig.KBOption{"shared": read, "s1/shared": read}, "shared", "", []string{"shared"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			twoKBServers(t)
+			a, _, _ := twoKBServers(t)
+			localIs(t, a)
 			cfg, err := loadClientConfigOrDefault()
 			if err != nil {
 				t.Fatal(err)
@@ -397,7 +455,8 @@ func TestCallAndWatch_OneServerUnchanged(t *testing.T) {
 // The messages name the knowledge_bases keys that change, and the move of
 // another server's entry is said before it happens.
 func TestKBOptionMessages_NameTheKeys(t *testing.T) {
-	twoKBServers(t)
+	a, _, _ := twoKBServers(t)
+	localIs(t, a)
 	read := clientconfig.KBOption{Access: clientconfig.KBAccessRead}
 	editConfig(t, os.Getenv("HOME"), func(c *clientconfig.Config) {
 		c.KBOptions = map[string]clientconfig.KBOption{"shared": read, "s1/shared": read, "kb-b": read}
@@ -418,7 +477,8 @@ func TestKBOptionMessages_NameTheKeys(t *testing.T) {
 
 // An unmounted KB of a shared name leaves no consent or derived binding.
 func TestRemoveBindings_SharedNameDropsDerived(t *testing.T) {
-	twoKBServers(t)
+	a, _, _ := twoKBServers(t)
+	localIs(t, a)
 	dir, err := clientconfig.TargetDir()
 	if err != nil {
 		t.Fatal(err)
@@ -546,5 +606,93 @@ func TestKBRenameUnmount_KBOfTheSecondLocalServer(t *testing.T) {
 				t.Errorf("options = %v, want %v", got, c.options)
 			}
 		})
+	}
+}
+
+// Of two loopback servers serving a name, the one on the local config's port is
+// this machine's; a tunnel on another port keeps its bindings.
+func TestKBRename_TheLocalServerIsTheOneOnItsPort(t *testing.T) {
+	_, b, _ := twoKBServers(t)
+	t.Cleanup(func() { localServerConfig = "" })
+	dir, err := clientconfig.TargetDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := loadFor(t, dir)
+	config := filepath.Join(t.TempDir(), "server.yaml")
+	write := func(port string) {
+		if err := os.WriteFile(config, []byte("http: 127.0.0.1:"+port+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u, err := url.Parse(b.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(u.Port())
+	localServerConfig = config
+	if got := localSpellings(cfg, "shared"); !slices.Equal(got, []string{"s2/shared"}) {
+		t.Errorf("spellings = %v", got)
+	}
+	// Neither is on the port: nothing is rewritten and the command says why.
+	write("1")
+	if got := localSpellings(cfg, "shared"); len(got) != 0 {
+		t.Errorf("spellings = %v, want none", got)
+	}
+	for _, run := range []func() int{
+		func() int { return cmdKBRename([]string{"--config", config, "shared", "kb-x"}) },
+		func() int { return cmdKBUnmount([]string{"--config", config, "shared"}) },
+	} {
+		var code int
+		errOut := withStderr(t, func() { code = run() })
+		if code != 2 || !strings.Contains(errOut, "s1 (") || !strings.Contains(errOut, "s2 (") {
+			t.Errorf("code %d: %s", code, errOut)
+		}
+	}
+}
+
+func TestClientListAndShow_AllMeansEveryServer(t *testing.T) {
+	twoKBServers(t)
+	dir, err := clientconfig.TargetDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editConfig(t, dir, func(cfg *clientconfig.Config) {
+		if err := cfg.BindAll("claude"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, args := range [][]string{{"list"}, {"show", "claude"}} {
+		out := withStdout(t, func() { cmdClient(args) })
+		wantAll(t, out, "kb-a", "kb-b")
+	}
+}
+
+// A state file that is gone costs no server its routed endpoint.
+func TestCall_LearnsTheRoutedEndpointOfTheServerAsked(t *testing.T) {
+	var reached []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			_, _ = w.Write([]byte(`{"status":"ok","version":"test","mount_mode":"routed","routed_path":"/mcp/routed","kbs":[{"name":"shared"}]}`))
+			return
+		}
+		var m struct{ ID any }
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		reached = append(reached, r.URL.Path)
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": textResult("ok", false)})
+	}))
+	t.Cleanup(server.Close)
+	a, _, ws := twoKBServers(t)
+	dir, err := clientconfig.TargetDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editConfig(t, dir, func(cfg *clientconfig.Config) { cfg.Servers[1].URL = server.URL + "/mcp" })
+	if err := os.Remove(clientconfig.StatePath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCall(t, "", "--provider", "claude", "--dir", ws, "search", "kb=s2/shared")
+	if code != 0 || len(reached) == 0 || slices.ContainsFunc(reached, func(p string) bool { return p != "/mcp/routed" }) || a.calls() != 0 {
+		t.Errorf("code %d, reached %v: %s%s", code, reached, out, errOut)
 	}
 }
