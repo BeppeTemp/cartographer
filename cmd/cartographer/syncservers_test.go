@@ -48,9 +48,10 @@ type pullFixture struct {
 	own string
 	// descendants are what a pull of "notes" answers when asked for them.
 	descendants []string
-	closure     []string // the lineage answered for "notes"
 	// gated adds an MCP descriptor and a hook, which wait for an approval.
 	gated bool
+	// closure is, per KB, the lineage closure its pull declares.
+	closure map[string][]string
 }
 
 func newPullFixture(t *testing.T, key ed25519.PrivateKey, kbs ...string) *pullFixture {
@@ -136,11 +137,11 @@ func newPullFixture(t *testing.T, key ed25519.PrivateKey, kbs ...string) *pullFi
 				"artifacts": []any{map[string]any{"kind": "skill", "name": "policy-" + kb, "source": "kb:" + ancestor, "content_hash": provisioning.ContentHashFiles(files),
 					"files": []map[string]any{{"path": "SKILL.md", "content_b64": base64.StdEncoding.EncodeToString(content)}}}}}}}
 		}
+		if closure != nil {
+			answer["relations"] = closureOf(closure[kb]...)
+		}
 		if bytes.Contains(req.Params, []byte(`"descendants"`)) && kb == "notes" {
 			answer["descendants"] = contract.Descendants{Names: descendants}
-		}
-		if closure != nil && kb == "notes" {
-			answer["relations"] = contract.Relations{Closure: closure}
 		}
 		text, _ := json.Marshal(answer)
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID,
@@ -849,23 +850,19 @@ func TestStatusAndApprove_KnowEveryServersKBs(t *testing.T) {
 	}
 }
 
-func TestReconnect_RefusesSeveralServers(t *testing.T) {
+// AC-client-multi-server-19: reconnect --server rebuilds from that server and
+// leaves every server's entries in place.
+func TestReconnect_SeveralServersRebuilds(t *testing.T) {
 	a, b := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b")
+	a.url, b.url = a.url+"/mcp", b.url+"/mcp"
 	dir, run := fleetSync(t, a, b)
 	if out, err := run(); err != nil {
 		t.Fatal(err, out)
 	}
-	before := treeSnapshot(t, dir)
-	_, rerr := doReconnect(reconnectOptions{Dir: dir})
-	for command, err := range map[string]error{"reconnect": rerr} {
-		want := "the client file lists several servers: " + command + " does not edit that list yet; change servers: in " + clientconfig.Path(dir) + " and run cartographer sync"
-		if err == nil || err.Error() != want {
-			t.Errorf("%s: %v", command, err)
-		}
+	if _, err := doReconnect(reconnectOptions{Dir: dir, Server: "s2"}); err != nil {
+		t.Fatal(err)
 	}
-	if !maps.Equal(before, treeSnapshot(t, dir)) {
-		t.Error("a refused command wrote")
-	}
+	wantAll(t, readAll(t, dir), a.url, b.url, "tool-kb-a", "tool-kb-b")
 }
 
 func TestLoad_FirstServersTokenDoesNotFollowThePosition(t *testing.T) {
@@ -1169,7 +1166,7 @@ func TestSync_HeldKBQualifiedByAnAncestorKeepsItsLineage(t *testing.T) {
 		if subtree {
 			a.descendants = []string{"base"}
 		} else {
-			a.closure = []string{"base"}
+			a.closure = map[string][]string{"notes": {"base"}}
 		}
 		b.skill = "other"
 		dir, run := fleetSync(t, a, b)
@@ -1989,5 +1986,30 @@ func TestCmdWorkspaceUnbind_TrailingSlash(t *testing.T) {
 	got, err := clientconfig.Load(dir)
 	if err != nil || len(got.Workspaces["claude"]) != 0 {
 		t.Errorf("bindings = %+v, %v, want none", got.Workspaces["claude"], err)
+	}
+}
+
+// A server other than the target that the sync would hold stops the rebuild:
+// the disconnect half would remove what nothing gives back.
+func TestReconnect_OtherServerThatCannotSyncStopsIt(t *testing.T) {
+	a, b := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b")
+	a.url, b.url = a.url+"/mcp", b.url+"/mcp"
+	dir, run := fleetSync(t, a, b)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	b.set(func() { b.unlisted = true })
+	before := treeSnapshot(t, dir)
+	res, err := doReconnect(reconnectOptions{Dir: dir})
+	if err == nil || !strings.Contains(err.Error(), "nothing was disconnected") || !strings.Contains(err.Error(), "the server s2") || res.Disconnected != nil {
+		t.Fatalf("err = %v, res = %+v", err, res)
+	}
+	// The client file may be rewritten by the undo of the seeded bindings.
+	after := treeSnapshot(t, dir)
+	for _, m := range []map[string]string{before, after} {
+		delete(m, ".cartographer.yaml")
+	}
+	if !maps.Equal(before, after) {
+		t.Error("the refused reconnect changed installed files")
 	}
 }

@@ -33,6 +33,12 @@ type stateFile struct {
 	Servers map[string]serverState `json:"servers,omitempty"`
 	// ServerNames is the list in order, with two servers or more (checkFirstServer).
 	ServerNames []string `json:"server_names,omitempty"`
+	// ServerURLs is each listed server's url, with two servers or more: what
+	// tells the MCP entries of a server that left the list from anybody else's.
+	ServerURLs map[string]string `json:"server_urls,omitempty"`
+	// Departed are the servers that left the list and whose entries are still to
+	// be removed.
+	Departed []DepartedServer `json:"departed_servers,omitempty"`
 	// KnownKBs is the KB names advertised at the last successful connect/sync.
 	KnownKBs []string `json:"known_kbs"`
 	// KBChange is the last sync that changed KnownKBs. Absent in a state file
@@ -58,6 +64,39 @@ type stateFile struct {
 	// --no-tray` (D1482): upgrade-repair then does not bring the tray back.
 	// A copy, like SyncTimerOptOut.
 	TrayOptOut bool `json:"tray_opt_out,omitempty"`
+}
+
+// DepartedServer is what is remembered of a server that left the list.
+type DepartedServer struct {
+	Name string   `json:"name"`
+	URL  string   `json:"url,omitempty"`
+	KBs  []string `json:"known_kbs,omitempty"`
+	// Pending says a bare binding of one of KBs waits for a server nothing is
+	// known of; it is set by the run that looked, never stored.
+	Pending bool `json:"-"`
+}
+
+// departed are the servers the file no longer lists, by names, of those the
+// state knows. A first server under a new name is a rename, as with one server,
+// not a departure.
+func (s stateFile) departed(names []string) []DepartedServer {
+	var out []DepartedServer
+	seen := map[string]bool{}
+	add := func(d DepartedServer) {
+		if !seen[d.Name] && !slices.Contains(names, d.Name) {
+			out, seen[d.Name] = append(out, d), true
+		}
+	}
+	for _, d := range s.Departed {
+		add(d)
+	}
+	for i, n := range s.ServerNames {
+		if i == 0 && !slices.Contains(s.ServerNames, names[0]) {
+			continue
+		}
+		add(DepartedServer{Name: n, URL: s.ServerURLs[n], KBs: s.Servers[n].KnownKBs})
+	}
+	return out
 }
 
 // serverState is what the client remembers of one server.
@@ -193,10 +232,18 @@ func writeStateChanged(dir string, cfg *Config) (bool, error) {
 	}
 	// A sole server's cache is the top-level keys: its file stays as it was.
 	names := cfg.ServerNames()
+	var urls map[string]string
 	if len(names) < 2 {
 		caches, names = nil, nil
+	} else {
+		urls = map[string]string{}
+		for _, e := range cfg.entries() {
+			urls[e.Name] = e.URL
+		}
 	}
-	s := stateFile{Servers: caches, ServerNames: names, KnownKBs: first.KnownKBs, KBChange: first.KBChange, UnnamedKBs: cfg.UnnamedKBs, UnnamedLoggedKBs: cfg.UnnamedLoggedKBs, ServerMountMode: first.ServerMountMode, ServerRoutedPath: first.ServerRoutedPath, SyncTimerOptOut: cfg.SyncTimerOptOut, TrayOptOut: cfg.TrayOptOut}
+	// A server listed again has not left.
+	departed := slices.DeleteFunc(slices.Clone(cfg.Departed), func(d DepartedServer) bool { return slices.Contains(cfg.ServerNames(), d.Name) })
+	s := stateFile{Servers: caches, ServerNames: names, ServerURLs: urls, Departed: departed, KnownKBs: first.KnownKBs, KBChange: first.KBChange, UnnamedKBs: cfg.UnnamedKBs, UnnamedLoggedKBs: cfg.UnnamedLoggedKBs, ServerMountMode: first.ServerMountMode, ServerRoutedPath: first.ServerRoutedPath, SyncTimerOptOut: cfg.SyncTimerOptOut, TrayOptOut: cfg.TrayOptOut}
 	if cfg.Agents != nil {
 		agents := cfg.Agents
 		s.Agents = &agents
@@ -210,7 +257,7 @@ func writeStateChanged(dir string, cfg *Config) (bool, error) {
 	}
 	data = append(data, '\n')
 	old, readErr := os.ReadFile(StatePath(dir))
-	if readErr != nil && len(s.Servers) == 0 && len(s.KnownKBs) == 0 && s.ServerMountMode == "" && s.ServerRoutedPath == "" && s.KBChange == nil && len(s.UnnamedKBs) == 0 && s.Agents == nil && !s.SyncTimerOptOut && !s.TrayOptOut {
+	if readErr != nil && len(s.Servers) == 0 && len(s.KnownKBs) == 0 && s.ServerMountMode == "" && s.ServerRoutedPath == "" && s.KBChange == nil && len(s.UnnamedKBs) == 0 && s.Agents == nil && len(s.Departed) == 0 && !s.SyncTimerOptOut && !s.TrayOptOut {
 		return false, nil
 	}
 	if bytes.Equal(old, data) {

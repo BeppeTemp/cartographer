@@ -92,6 +92,38 @@ func (c *Config) PutServer(s Server) error {
 	return nil
 }
 
+// RemoveServer drops the entry called name and records it as departed. A new
+// first server keeps reading its own variable: DefaultTokenEnv was the removed
+// one's. c is the view of the first server.
+func (c *Config) RemoveServer(name string) error {
+	all := c.entries()
+	i := slices.IndexFunc(all, func(e Server) bool { return e.Name == name })
+	if i < 0 || len(all) < 2 {
+		return fmt.Errorf("clientconfig: cannot remove server %q (the servers are %s)", name, strings.Join(c.ServerNames(), ", "))
+	}
+	caches := c.serverCaches()
+	gone := DepartedServer{Name: name, URL: all[i].URL, KBs: caches[name].KnownKBs}
+	if i == 0 {
+		next, err := c.ForServer(all[1].Name)
+		if err != nil {
+			return err
+		}
+		if next.Auth && next.LiteralToken() == "" && next.TokenEnv() != "" {
+			all[1].Token = EnvRefToken(next.TokenEnv())
+		}
+	}
+	all = slices.Delete(all, i, i+1)
+	delete(caches, name)
+	f := all[0]
+	c.Servers, c.caches, c.view = all, caches, 0
+	c.ServerURL, c.ServerName, c.Auth, c.Token = f.URL, f.Name, f.Auth, f.Token
+	c.AllowInsecureHTTP, c.CAFilePath = f.AllowInsecureHTTP, f.CAFile
+	c.setCache(caches[f.Name])
+	c.Assigned("server.url", "server.name", "server.token")
+	c.Departed = append(c.Departed, gone)
+	return nil
+}
+
 // RestoreFile puts data, the bytes a command read before saving, back as the
 // client file of dir.
 func RestoreFile(dir string, data []byte) error { return writeAtomic(dir, FileName, data) }

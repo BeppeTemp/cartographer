@@ -28,7 +28,10 @@ does not read `servers:`.
   `${NAME}` reads `CARTOGRAPHER_TOKENS_<NAME>`, so no token reaches another server.
 - `@<server>` cross-KB links stay unresolved.
 - A server is held, not obeyed, when a KB name of its own is not plain or its per-KB entry is another's.
-- `connect`, `reconnect` and `setup` refuse a list of several: none of them edits it yet.
+- `setup` refuses a list of several: it does not edit it.
+- A bare `disconnect` with several servers is refused: removing all of them is said with `--all`.
+- The state file keeps each server's url and the ones that left the list, until their MCP entries are removed;
+  an entry that is not under that url is not ours to remove.
 - The state file keeps the list's order: a later server that becomes first is refused while the old first's
   token file is there, or when it would be sent `$CARTOGRAPHER_TOKENS`.
 - **Downgrade:** restore `.cartographer.yaml.bak-<version>` before running the older client.

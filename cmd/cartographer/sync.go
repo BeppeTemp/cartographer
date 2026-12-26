@@ -506,6 +506,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	// provider in workspace scope. The derivation pulls the KBs once, the
 	// manifests below reuse the pulls, and the derived list is only persisted
 	// with the rest of the state, after the manifests are in hand.
+	unbindDeparted(out, cfg, servedNow(cfg, fleet, answer, previousKnownKBs), opts.DryRun) // before a binding is resolved
 	var skippedKBNames []string
 	if healthErr == nil && facts.health != nil {
 		for _, k := range facts.health.SkippedKBs {
@@ -588,6 +589,11 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		// targeted providers are touched — a provider skipped by --client keeps
 		// its entries untouched.
 		claudeDirs, claudeDirWarnings := claudeConfigDirs(dir, cfg)
+		// Every connected provider, --client or not: the save below forgets a
+		// server whose entries are gone.
+		if err := removeDepartedEntries(out, cfg, cfg.Agents, dir, claudeDirs, opts.DryRun); err != nil {
+			return syncResult{}, err
+		}
 		beforeSnap := snapshotMCPConfigFiles(targets, dir, claudeDirs)
 		noteOnDiskBridgeCommand(targets, entriesByProvider, dir, claudeDirs)
 		var removedNames map[string][]string
