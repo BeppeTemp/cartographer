@@ -1198,11 +1198,17 @@ func (e *RebaseConflictError) Is(target error) bool {
 // If the operation encounters a rebase conflict, it collects the list of unmerged
 // files and the relevant SHAs, runs "git rebase --abort" (best-effort), and returns
 // a *RebaseConflictError. errors.Is(err, ErrRebaseConflict) remains true for it.
-// Other errors (e.g. remote unreachable) are returned as-is without abort.
+// Other errors (e.g. remote unreachable) are returned as they are, after the
+// rebase the pull may have begun is aborted. A rebase state already there makes
+// it refuse without running git.
 // env carries extra per-KB variables (e.g. GIT_SSH_COMMAND) — see runGitEnv.
 func PullRebaseAutostash(dir, remote, branch string, env ...string) error {
 	if remote == "" {
 		remote = "origin"
+	}
+	// The abort below must only ever meet the rebase this pull began.
+	if _, open := RebaseInProgress(dir); open {
+		return fmt.Errorf("git pull --rebase --autostash %s %s: a rebase is already in progress in the clone", RedactRemoteURL(remote), branch)
 	}
 
 	// Capture local HEAD before the rebase so callers can record the pre-conflict state.
@@ -1244,7 +1250,8 @@ func PullRebaseAutostash(dir, remote, branch string, env ...string) error {
 			Branch:    branch,
 		}
 	}
-	return remoteErrorf("git pull --rebase --autostash %s %s: %w: %s", RedactRemoteURL(remote), branch, redactedErr(err, remote), remoteOut(RedactRemoteText(out, remote)))
+	hint := abortRebaseIfStarted(dir)
+	return remoteErrorf("git pull --rebase --autostash %s %s: %w: %s%s", RedactRemoteURL(remote), branch, redactedErr(err, remote), remoteOut(RedactRemoteText(out, remote)), hint)
 }
 
 // Branch returns the current branch name, or "" if detached HEAD.
@@ -1438,29 +1445,42 @@ func Ancestors(dir, rev string, paths []string) (map[string]bool, error) {
 
 // RebaseOntoAutostash rebases the checked-out branch onto remote/branch. It
 // preserves a dirty tree with Git's autostash and returns the same structured
-// conflict error used by PullRebaseAutostash.
+// conflict error used by PullRebaseAutostash. A rebase state already there makes
+// it refuse without running git; any failure of the rebase it starts is undone
+// (abortOwnRebase), and only one that could not be undone stays open.
 func RebaseOntoAutostash(dir, remote, branch string, env ...string) error {
 	if remote == "" {
 		remote = "origin"
 	}
-	localSHA, _ := HeadSHA(dir)
 	target := remote + "/" + branch
+	if _, open := RebaseInProgress(dir); open {
+		return fmt.Errorf("git rebase --autostash %s: a rebase is already in progress in the clone", target)
+	}
+	localSHA, _ := HeadSHA(dir)
+	// Empty when the target does not resolve: the rebase then fails before it starts.
+	ontoSHA, _ := HeadSHAAt(dir, target+"^{commit}")
+	writeRebaseMarker(dir, localSHA, ontoSHA)
+	defer removeRebaseMarker(dir)
 	stashBefore := stashTip(dir, env)
 	out, err := runGitEnv(dir, env, "rebase", "--autostash", target)
 	if err == nil {
 		return settleAutostashReapply(dir, remote, branch, localSHA, stashBefore, env)
 	}
-	if hint := indexLockHint(dir, out); hint != "" {
-		hint += abortRebaseIfStarted(dir)
-		return remoteErrorf("git rebase --autostash %s: %w: %s%s", target, err, remoteOut(out), hint)
+	out = rebaseProgressRe.ReplaceAllString(out, "")
+	lockHint := indexLockHint(dir, out)
+	conflict := lockHint == "" && (strings.Contains(out, "CONFLICT") || strings.Contains(out, "could not apply") || strings.Contains(out, "error: could not"))
+	// Read before the abort, which clears them.
+	var files []string
+	if conflict {
+		files, _ = UnmergedFiles(dir)
 	}
-	if strings.Contains(out, "CONFLICT") || strings.Contains(out, "could not apply") || strings.Contains(out, "error: could not") {
-		files, _ := UnmergedFiles(dir)
-		remoteSHA, _ := HeadSHAAt(dir, target)
-		_, _ = runGit(dir, "rebase", "--abort")
-		return &RebaseConflictError{Files: files, LocalSHA: localSHA, RemoteSHA: remoteSHA, Remote: RedactRemoteURL(remote), Branch: branch}
+	if _, aerr := abortOwnRebase(dir, localSHA, ontoSHA, env); aerr != nil {
+		return remoteErrorf("git rebase --autostash %s: %w: %s%s\ncartographer: %w", target, err, remoteOut(out), lockHint, aerr)
 	}
-	return remoteErrorf("git rebase --autostash %s: %w: %s", target, err, remoteOut(out))
+	if conflict {
+		return &RebaseConflictError{Files: files, LocalSHA: localSHA, RemoteSHA: ontoSHA, Remote: RedactRemoteURL(remote), Branch: branch}
+	}
+	return remoteErrorf("git rebase --autostash %s: %w: %s%s", target, err, remoteOut(out), lockHint)
 }
 
 // ErrUnmergedLeft marks an autostash re-apply that conflicted and could not be
