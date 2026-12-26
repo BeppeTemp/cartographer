@@ -18,48 +18,130 @@ KB histories with commits authored as `cartographer <cartographer@localhost>` ma
 * a kind: client token without secrets: allow holds no secret authority and sees no secret file
 * the rules of a kind: client token now default to secrets: none, read rules included; write secrets: allow on the role rules that need secrets (while on 0.33, once every replica runs it) before upgrading.
 
-### Features
+### Atlas
+
+#### Features
+
+* a plugin page receives the partial text of a tool as it is produced ([b0c6509](https://github.com/BeppeTemp/cartographer/commit/b0c65091f558bdf53357839a8340bf360a67f1ad))
+* a plugin's page cancels a call it started ([69e199b](https://github.com/BeppeTemp/cartographer/commit/69e199bc8b86531bf37a766281ea4d648a0a89c3))
+* the page cancels a call with {id, cancel: true} ([69e199b](https://github.com/BeppeTemp/cartographer/commit/69e199bc8b86531bf37a766281ea4d648a0a89c3)), refs [#2948](https://github.com/BeppeTemp/cartographer/issues/2948)
+* the page receives {id, partial} messages while a tool runs ([b0c6509](https://github.com/BeppeTemp/cartographer/commit/b0c65091f558bdf53357839a8340bf360a67f1ad)), refs [#2949](https://github.com/BeppeTemp/cartographer/issues/2949)
+* the rail shows what a Map is for ([a0d86d5](https://github.com/BeppeTemp/cartographer/commit/a0d86d5be28500e27f9a3de27f74adfc3e0a8806)), refs [#2964](https://github.com/BeppeTemp/cartographer/issues/2964)
+
+#### Bug Fixes
+
+* a shell test in a code block is not a link ([6407f88](https://github.com/BeppeTemp/cartographer/commit/6407f886183f5c99c8a2a4d08ca4bb09f2472a54)), refs [#2954](https://github.com/BeppeTemp/cartographer/issues/2954)
+* show the text in angle brackets instead of dropping it ([6407f88](https://github.com/BeppeTemp/cartographer/commit/6407f886183f5c99c8a2a4d08ca4bb09f2472a54))
+
+
+### MCP tools
+
+#### Features
+
+* a call cancelled while it waits for a plugin slot says cancelled, not busy ([69e199b](https://github.com/BeppeTemp/cartographer/commit/69e199bc8b86531bf37a766281ea4d648a0a89c3))
+* a KB is mounted and unmounted in a running server ([4694419](https://github.com/BeppeTemp/cartographer/commit/4694419e862423dc993ee378dd8fc0043ef08410))
+* a KB mounted live is wired like one mounted at start ([593f8ef](https://github.com/BeppeTemp/cartographer/commit/593f8ef586b6eb4271100d44fc2f51e69b50e195))
+* a Map takes a one-line description ([da3b7db](https://github.com/BeppeTemp/cartographer/commit/da3b7dbc86076ae1d77e684ae3b8595ddccc8144)), refs [#2964](https://github.com/BeppeTemp/cartographer/issues/2964)
+* a server script can emit partial text to the page of its call ([af3678d](https://github.com/BeppeTemp/cartographer/commit/af3678d1e064ae1af826af922bf4dd5158c79515)), refs [#2949](https://github.com/BeppeTemp/cartographer/issues/2949)
+* a transferred page keeps its links, as cross-KB links in the source ([b5cd78f](https://github.com/BeppeTemp/cartographer/commit/b5cd78f29a1c7321a560a19a99a62c100a30fb55))
+* atlas_overview, kb_guide and the Atlas overview show what a Map is for ([6d5642d](https://github.com/BeppeTemp/cartographer/commit/6d5642d2e597c5a975183676d6562f2b9758cbb9)), refs [#2964](https://github.com/BeppeTemp/cartographer/issues/2964)
+* concept_transfer leaves cross-KB links, not plain text, in the source KB ([b5cd78f](https://github.com/BeppeTemp/cartographer/commit/b5cd78f29a1c7321a560a19a99a62c100a30fb55))
+* graph_context and link_suggest report truncated and total when they cut ([43a53f8](https://github.com/BeppeTemp/cartographer/commit/43a53f8acc7cb1d447e969515ff1abc817205521))
+* graph_edges returns the links among many pages and their degrees in one call ([6ddf9f0](https://github.com/BeppeTemp/cartographer/commit/6ddf9f028cee73f597c8712a1b74109dc5cbf46d))
+* http.request can hand a response to a script one line at a time ([2f5b631](https://github.com/BeppeTemp/cartographer/commit/2f5b631f26c27fcec5b20acbc03ee600ba9254c3)), refs [#2949](https://github.com/BeppeTemp/cartographer/issues/2949)
+* kb_status reports the registry entry of a KB, with its project link ([790cf64](https://github.com/BeppeTemp/cartographer/commit/790cf6497108265c4492e19fdcfb9137a5a77fee))
+* search reports truncated and total_at_least when more matches exist than limit ([43a53f8](https://github.com/BeppeTemp/cartographer/commit/43a53f8acc7cb1d447e969515ff1abc817205521)), refs [#2969](https://github.com/BeppeTemp/cartographer/issues/2969)
+* search, graph_context and link_suggest say when they cut their answer ([43a53f8](https://github.com/BeppeTemp/cartographer/commit/43a53f8acc7cb1d447e969515ff1abc817205521))
+* the any-term fallback of search drops stopwords ([4f909fe](https://github.com/BeppeTemp/cartographer/commit/4f909fed54c8e5a43cb332a4b7d48c7d033c82b6))
+* the plugin page relay answers as a stream when the Atlas asks for one ([2d46010](https://github.com/BeppeTemp/cartographer/commit/2d46010ab45e6a17794f63fcf71539d0234b96a4)), refs [#2949](https://github.com/BeppeTemp/cartographer/issues/2949)
+
+#### Bug Fixes
+
+* a write's answer no longer passes an earlier push failure off as its own ([289c20d](https://github.com/BeppeTemp/cartographer/commit/289c20d971db451cae047bae2e314080b1df5ed8)), refs [#2955](https://github.com/BeppeTemp/cartographer/issues/2955)
+* an unmount waits for background syncs, loses no push and stays true to the other KBs ([94337a2](https://github.com/BeppeTemp/cartographer/commit/94337a2eee0e2f204f6a202dab5e9b5c1aa21d72))
+
+
+### Lint & repair
+
+#### Features
+
+* count the spellings of type in value_case_variant, keyed and contract-named spellings win ([5e47273](https://github.com/BeppeTemp/cartographer/commit/5e4727309818a6c4fdd528e5340b045df22ba86c)), refs [#2966](https://github.com/BeppeTemp/cartographer/issues/2966)
+* the doctor notes a Source that points into a person's mailbox or drive ([cca838a](https://github.com/BeppeTemp/cartographer/commit/cca838ae92d7e827f2df74ef84a7318cb8fedc94)), refs [#2974](https://github.com/BeppeTemp/cartographer/issues/2974)
+* value_case_variant also counts the spellings of type ([5e47273](https://github.com/BeppeTemp/cartographer/commit/5e4727309818a6c4fdd528e5340b045df22ba86c))
+
+
+### Client & CLI
+
+#### Features
+
+* a KB name says its server when two servers serve the same name ([483def5](https://github.com/BeppeTemp/cartographer/commit/483def546eed0aa0fa766868d5018baa38868522))
+* a skill can require a program on the client's PATH with requires: bin:&lt;name&gt; ([ff484dc](https://github.com/BeppeTemp/cartographer/commit/ff484dc8712d5be2d798e39365c470069374c688))
+* an unresolved folder key says what to ask and what to run ([95c230f](https://github.com/BeppeTemp/cartographer/commit/95c230f81b0ae6d19cd81e15b430e634cb063134))
+* each server of the list has its own token variable, CA file and KB options ([f687b43](https://github.com/BeppeTemp/cartographer/commit/f687b4382d6535abc299866b6e9094b8783ee4cd))
+* flag an instructions block in a tracked file with the command that moves it ([615bdd2](https://github.com/BeppeTemp/cartographer/commit/615bdd29db10fccb90a6629ece9ebc4387680cbb))
+* paths and resolve say which client file they read ([f08c206](https://github.com/BeppeTemp/cartographer/commit/f08c206d3959e70ab9acd2a6a2f145355280c8fd)), refs [#2967](https://github.com/BeppeTemp/cartographer/issues/2967) [#2456](https://github.com/BeppeTemp/cartographer/issues/2456)
+* reconnect keeps a copy of hand-edited artifacts before rebuilding them ([13a4ab0](https://github.com/BeppeTemp/cartographer/commit/13a4ab03fe9e33fae9f579cce066ff4133ef013c)), refs [#2973](https://github.com/BeppeTemp/cartographer/issues/2973)
+* requires takes bin:&lt;name&gt;, judged by exec.LookPath on the client and unverified on the server ([ff484dc](https://github.com/BeppeTemp/cartographer/commit/ff484dc8712d5be2d798e39365c470069374c688)), refs [#2965](https://github.com/BeppeTemp/cartographer/issues/2965)
+* sync follows every server of the list ([558e739](https://github.com/BeppeTemp/cartographer/commit/558e7399e633476e81a390ffff7187a283475905))
+* sync keeps a copy of a hand-edited skill, agent or hook before rewriting it ([a92c329](https://github.com/BeppeTemp/cartographer/commit/a92c329daaa37557406a96c658cc8f6f524b9b07)), refs [#2973](https://github.com/BeppeTemp/cartographer/issues/2973)
+* sync pulls each server and merges the KBs under qualified names ([2c86638](https://github.com/BeppeTemp/cartographer/commit/2c86638b181efaa6405262a4b90f1c8de761f903))
+* sync, paths list and resolve ask the question and name the command of each unresolved key; the skipped MCP line and mcp exec name the command ([95c230f](https://github.com/BeppeTemp/cartographer/commit/95c230f81b0ae6d19cd81e15b430e634cb063134)), refs [#2967](https://github.com/BeppeTemp/cartographer/issues/2967) [#2456](https://github.com/BeppeTemp/cartographer/issues/2456)
+* the client file can hold a list of servers ([2db3d2a](https://github.com/BeppeTemp/cartographer/commit/2db3d2a4abfdbf2649cfe818a8b84144a7cc7305))
+* the client keeps a cache and a token file for each server ([f6c94db](https://github.com/BeppeTemp/cartographer/commit/f6c94db0323ef1109689cc5d6d013aaaff04a323))
+* the first sync rewrites the single-server form into the servers list ([0aef3bc](https://github.com/BeppeTemp/cartographer/commit/0aef3bc8519b5fa018d24df977ceb170f7796899))
+* the instructions block and three skills tell the agent to ask once, set, sync and resolve ([95c230f](https://github.com/BeppeTemp/cartographer/commit/95c230f81b0ae6d19cd81e15b430e634cb063134))
+* workspace bind keeps the instructions block out of versioned files by default ([3609543](https://github.com/BeppeTemp/cartographer/commit/3609543a3a8a1f9a3987e051d04fdb9445cbdad5))
+* workspace bind takes --instructions local|tracked|none and defaults to local ([3609543](https://github.com/BeppeTemp/cartographer/commit/3609543a3a8a1f9a3987e051d04fdb9445cbdad5))
+
+#### Bug Fixes
+
+* a binding that worked no longer waits for a skipping server, and a skipped KB is not reported as a server that has not answered ([402d899](https://github.com/BeppeTemp/cartographer/commit/402d8994307b2378aa67ca67521754025317b360))
+* a Codex config.toml update is one guarded read-merge-write that keeps what Codex saved meanwhile ([c85f04b](https://github.com/BeppeTemp/cartographer/commit/c85f04ba295e13e5f6c77896a5c12b59674e3b53))
+* a Codex config.toml with an inline mcp_servers table is refused instead of made invalid, and text in multi-line strings is left alone ([af3bbed](https://github.com/BeppeTemp/cartographer/commit/af3bbedc3dbf4d51fcc4d5a8279b3c421451bd14)), refs [#1623](https://github.com/BeppeTemp/cartographer/issues/1623) [#61](https://github.com/BeppeTemp/cartographer/issues/61)
+* a KB keeps its files, pins and options when another server changes its list ([30b5aac](https://github.com/BeppeTemp/cartographer/commit/30b5aaca4ef00993c372dc26332812ee10f4c0d7))
+* hook and MCP registrations in client JSON files refuse to overwrite a concurrent save ([c85f04b](https://github.com/BeppeTemp/cartographer/commit/c85f04ba295e13e5f6c77896a5c12b59674e3b53))
+* name a KB no agent receives and the command that binds it ([77f8bd7](https://github.com/BeppeTemp/cartographer/commit/77f8bd7b683cf5e910dbbcdb3ae1063f6c61a8f4)), refs [#2953](https://github.com/BeppeTemp/cartographer/issues/2953)
+* one server of the list cannot touch what another serves ([c71888d](https://github.com/BeppeTemp/cartographer/commit/c71888ded437fe5c9f9ca044b10e572fb3c110cf))
+* sync and connect say apart a file changed meanwhile, a symlink and an invalid artifact ([6fbb1f1](https://github.com/BeppeTemp/cartographer/commit/6fbb1f1bb1f0f83c7324f9bc1c7885c6cadaf0a2))
+* sync keeps the tool limits, approvals and other keys a person set on the cartographer entry ([af3bbed](https://github.com/BeppeTemp/cartographer/commit/af3bbedc3dbf4d51fcc4d5a8279b3c421451bd14))
+* sync merges into the client's config files and never overwrites a save the client made meanwhile ([c85f04b](https://github.com/BeppeTemp/cartographer/commit/c85f04ba295e13e5f6c77896a5c12b59674e3b53))
+* the client remembers which server handed down each ancestor KB ([402d899](https://github.com/BeppeTemp/cartographer/commit/402d8994307b2378aa67ca67521754025317b360))
+* the stdio bridges answer every request when the server's 200 is not a JSON-RPC response ([807456f](https://github.com/BeppeTemp/cartographer/commit/807456f4062e55812dd3cd4a586587aebc6e58c2)), refs [#2958](https://github.com/BeppeTemp/cartographer/issues/2958)
+
+
+### Server & KB
+
+#### Features
+
+* a KB declares its language in settings.yaml ([dc9ea6e](https://github.com/BeppeTemp/cartographer/commit/dc9ea6eacb6266ed29bbc2a150381302ab7db00e))
+* a registry entry grants its roles access to the KB it creates ([6ed0862](https://github.com/BeppeTemp/cartographer/commit/6ed08629651a783c2f63e42dd67010c4d5179558))
+* a registry key names the KB that lists the KBs the server serves ([09947df](https://github.com/BeppeTemp/cartographer/commit/09947dfd082651e52a1c379ab48a06ed432736ae))
+* a restart and a silent remote do not undo the registry ([eeb3fa9](https://github.com/BeppeTemp/cartographer/commit/eeb3fa956cec076290a2898c1b8325650cdb4271))
+* one function decides what each entry of the KB registry asks of the server ([0cd8b63](https://github.com/BeppeTemp/cartographer/commit/0cd8b633d5039b0ffeed3c736dd1b223c47f7b89))
+* RetargetLinksToKB turns links to a moved page into cross-KB links ([b5cd78f](https://github.com/BeppeTemp/cartographer/commit/b5cd78f29a1c7321a560a19a99a62c100a30fb55)), refs [#2962](https://github.com/BeppeTemp/cartographer/issues/2962)
+* the registry KB drives the mounted set ([9b0f7a8](https://github.com/BeppeTemp/cartographer/commit/9b0f7a8edf0750a0f1eb595767bca00c28ec7fbf))
+* the registry key and the entry model of a KB registry ([09947df](https://github.com/BeppeTemp/cartographer/commit/09947dfd082651e52a1c379ab48a06ed432736ae))
+* the server scaffolds a registry KB on an empty remote with the code of kb create ([8366592](https://github.com/BeppeTemp/cartographer/commit/8366592cc429f1d6a593c795bc150823438c8598))
+
+#### Bug Fixes
+
+* a conflict resolved with edit keeps the page's status, not the server's degraded marker ([a5f9a85](https://github.com/BeppeTemp/cartographer/commit/a5f9a85919495fc44dbe3d70a8cd163dde2904f8)), refs [#2957](https://github.com/BeppeTemp/cartographer/issues/2957)
+* a git remote that never answers no longer keeps the other KBs from being served ([582a4d2](https://github.com/BeppeTemp/cartographer/commit/582a4d20d48a24e3b923eae4acccbefb46b10065))
+* a KB left out for its settings or its name is listed as skipped, and a changed kbs[].remote is said ([582a4d2](https://github.com/BeppeTemp/cartographer/commit/582a4d20d48a24e3b923eae4acccbefb46b10065)), refs [#2956](https://github.com/BeppeTemp/cartographer/issues/2956)
+* commits left behind by an outage or a stop are pushed without waiting for the next write ([289c20d](https://github.com/BeppeTemp/cartographer/commit/289c20d971db451cae047bae2e314080b1df5ed8))
+* KBs scaffolded at the same time keep their own author and settings ([975fb77](https://github.com/BeppeTemp/cartographer/commit/975fb77e6480cb92d8cd0e670d0a22bf204bca91))
+* refuse a write to a git-ignored path instead of losing it ([799ec6c](https://github.com/BeppeTemp/cartographer/commit/799ec6c251c8f78525337025ed12c4d87572e3d2)), refs [#2952](https://github.com/BeppeTemp/cartographer/issues/2952)
+
+
+### General
+
+#### Features
 
 * a client token holds no secrets unless a rule says secrets: allow ([f7e8a15](https://github.com/BeppeTemp/cartographer/commit/f7e8a154adea34c8560877c18dbaeb7525a10778))
 * a grants hook point and the group_grants config key ([24b2bda](https://github.com/BeppeTemp/cartographer/commit/24b2bdaf5d639344a44030be87e4eb408a6b9196))
 * a kind: client token without secrets: allow holds no secret authority and sees no secret file ([f7e8a15](https://github.com/BeppeTemp/cartographer/commit/f7e8a154adea34c8560877c18dbaeb7525a10778))
 * a person's permissions can come from an external grants source and the group-name convention ([91fdfec](https://github.com/BeppeTemp/cartographer/commit/91fdfec189e3f79d7326aac5100bc34f1b8f91d3))
-* **atlas:** a plugin page receives the partial text of a tool as it is produced ([b0c6509](https://github.com/BeppeTemp/cartographer/commit/b0c65091f558bdf53357839a8340bf360a67f1ad))
-* **atlas:** a plugin's page cancels a call it started ([69e199b](https://github.com/BeppeTemp/cartographer/commit/69e199bc8b86531bf37a766281ea4d648a0a89c3))
-* **atlas:** the page cancels a call with {id, cancel: true} ([69e199b](https://github.com/BeppeTemp/cartographer/commit/69e199bc8b86531bf37a766281ea4d648a0a89c3)), refs [#2948](https://github.com/BeppeTemp/cartographer/issues/2948)
-* **atlas:** the page receives {id, partial} messages while a tool runs ([b0c6509](https://github.com/BeppeTemp/cartographer/commit/b0c65091f558bdf53357839a8340bf360a67f1ad)), refs [#2949](https://github.com/BeppeTemp/cartographer/issues/2949)
-* **atlas:** the rail shows what a Map is for ([a0d86d5](https://github.com/BeppeTemp/cartographer/commit/a0d86d5be28500e27f9a3de27f74adfc3e0a8806)), refs [#2964](https://github.com/BeppeTemp/cartographer/issues/2964)
 * auth.proxy_identity.group_grants switches the convention on and group_roles may be empty with a grants source ([24b2bda](https://github.com/BeppeTemp/cartographer/commit/24b2bdaf5d639344a44030be87e4eb408a6b9196))
-* **client:** a KB name says its server when two servers serve the same name ([483def5](https://github.com/BeppeTemp/cartographer/commit/483def546eed0aa0fa766868d5018baa38868522))
-* **client:** a skill can require a program on the client's PATH with requires: bin:&lt;name&gt; ([ff484dc](https://github.com/BeppeTemp/cartographer/commit/ff484dc8712d5be2d798e39365c470069374c688))
-* **client:** an unresolved folder key says what to ask and what to run ([95c230f](https://github.com/BeppeTemp/cartographer/commit/95c230f81b0ae6d19cd81e15b430e634cb063134))
-* **client:** each server of the list has its own token variable, CA file and KB options ([f687b43](https://github.com/BeppeTemp/cartographer/commit/f687b4382d6535abc299866b6e9094b8783ee4cd))
-* **client:** flag an instructions block in a tracked file with the command that moves it ([615bdd2](https://github.com/BeppeTemp/cartographer/commit/615bdd29db10fccb90a6629ece9ebc4387680cbb))
-* **client:** paths and resolve say which client file they read ([f08c206](https://github.com/BeppeTemp/cartographer/commit/f08c206d3959e70ab9acd2a6a2f145355280c8fd)), refs [#2967](https://github.com/BeppeTemp/cartographer/issues/2967) [#2456](https://github.com/BeppeTemp/cartographer/issues/2456)
-* **client:** reconnect keeps a copy of hand-edited artifacts before rebuilding them ([13a4ab0](https://github.com/BeppeTemp/cartographer/commit/13a4ab03fe9e33fae9f579cce066ff4133ef013c)), refs [#2973](https://github.com/BeppeTemp/cartographer/issues/2973)
-* **client:** requires takes bin:&lt;name&gt;, judged by exec.LookPath on the client and unverified on the server ([ff484dc](https://github.com/BeppeTemp/cartographer/commit/ff484dc8712d5be2d798e39365c470069374c688)), refs [#2965](https://github.com/BeppeTemp/cartographer/issues/2965)
-* **client:** sync follows every server of the list ([558e739](https://github.com/BeppeTemp/cartographer/commit/558e7399e633476e81a390ffff7187a283475905))
-* **client:** sync keeps a copy of a hand-edited skill, agent or hook before rewriting it ([a92c329](https://github.com/BeppeTemp/cartographer/commit/a92c329daaa37557406a96c658cc8f6f524b9b07)), refs [#2973](https://github.com/BeppeTemp/cartographer/issues/2973)
-* **client:** sync pulls each server and merges the KBs under qualified names ([2c86638](https://github.com/BeppeTemp/cartographer/commit/2c86638b181efaa6405262a4b90f1c8de761f903))
-* **client:** sync, paths list and resolve ask the question and name the command of each unresolved key; the skipped MCP line and mcp exec name the command ([95c230f](https://github.com/BeppeTemp/cartographer/commit/95c230f81b0ae6d19cd81e15b430e634cb063134)), refs [#2967](https://github.com/BeppeTemp/cartographer/issues/2967) [#2456](https://github.com/BeppeTemp/cartographer/issues/2456)
-* **client:** the client file can hold a list of servers ([2db3d2a](https://github.com/BeppeTemp/cartographer/commit/2db3d2a4abfdbf2649cfe818a8b84144a7cc7305))
-* **client:** the client keeps a cache and a token file for each server ([f6c94db](https://github.com/BeppeTemp/cartographer/commit/f6c94db0323ef1109689cc5d6d013aaaff04a323))
-* **client:** the first sync rewrites the single-server form into the servers list ([0aef3bc](https://github.com/BeppeTemp/cartographer/commit/0aef3bc8519b5fa018d24df977ceb170f7796899))
-* **client:** the instructions block and three skills tell the agent to ask once, set, sync and resolve ([95c230f](https://github.com/BeppeTemp/cartographer/commit/95c230f81b0ae6d19cd81e15b430e634cb063134))
-* **client:** workspace bind keeps the instructions block out of versioned files by default ([3609543](https://github.com/BeppeTemp/cartographer/commit/3609543a3a8a1f9a3987e051d04fdb9445cbdad5))
-* **client:** workspace bind takes --instructions local|tracked|none and defaults to local ([3609543](https://github.com/BeppeTemp/cartographer/commit/3609543a3a8a1f9a3987e051d04fdb9445cbdad5))
-* **kb:** a KB declares its language in settings.yaml ([dc9ea6e](https://github.com/BeppeTemp/cartographer/commit/dc9ea6eacb6266ed29bbc2a150381302ab7db00e))
-* **kb:** a registry entry grants its roles access to the KB it creates ([6ed0862](https://github.com/BeppeTemp/cartographer/commit/6ed08629651a783c2f63e42dd67010c4d5179558))
-* **kb:** a registry key names the KB that lists the KBs the server serves ([09947df](https://github.com/BeppeTemp/cartographer/commit/09947dfd082651e52a1c379ab48a06ed432736ae))
-* **kb:** a restart and a silent remote do not undo the registry ([eeb3fa9](https://github.com/BeppeTemp/cartographer/commit/eeb3fa956cec076290a2898c1b8325650cdb4271))
-* **kb:** one function decides what each entry of the KB registry asks of the server ([0cd8b63](https://github.com/BeppeTemp/cartographer/commit/0cd8b633d5039b0ffeed3c736dd1b223c47f7b89))
-* **kb:** RetargetLinksToKB turns links to a moved page into cross-KB links ([b5cd78f](https://github.com/BeppeTemp/cartographer/commit/b5cd78f29a1c7321a560a19a99a62c100a30fb55)), refs [#2962](https://github.com/BeppeTemp/cartographer/issues/2962)
-* **kb:** the registry KB drives the mounted set ([9b0f7a8](https://github.com/BeppeTemp/cartographer/commit/9b0f7a8edf0750a0f1eb595767bca00c28ec7fbf))
-* **kb:** the registry key and the entry model of a KB registry ([09947df](https://github.com/BeppeTemp/cartographer/commit/09947dfd082651e52a1c379ab48a06ed432736ae))
-* **kb:** the server scaffolds a registry KB on an empty remote with the code of kb create ([8366592](https://github.com/BeppeTemp/cartographer/commit/8366592cc429f1d6a593c795bc150823438c8598))
-* **lint:** count the spellings of type in value_case_variant, keyed and contract-named spellings win ([5e47273](https://github.com/BeppeTemp/cartographer/commit/5e4727309818a6c4fdd528e5340b045df22ba86c)), refs [#2966](https://github.com/BeppeTemp/cartographer/issues/2966)
-* **lint:** the doctor notes a Source that points into a person's mailbox or drive ([cca838a](https://github.com/BeppeTemp/cartographer/commit/cca838ae92d7e827f2df74ef84a7318cb8fedc94)), refs [#2974](https://github.com/BeppeTemp/cartographer/issues/2974)
-* **lint:** value_case_variant also counts the spellings of type ([5e47273](https://github.com/BeppeTemp/cartographer/commit/5e4727309818a6c4fdd528e5340b045df22ba86c))
 * **main:** a configured hook whose plugin lists other points stops the start ([1f326f2](https://github.com/BeppeTemp/cartographer/commit/1f326f29eb2cd57d703efd03b45cece3331e8f99))
 * **main:** a model client can send extra headers and keeps them on its endpoint ([5fc6dc8](https://github.com/BeppeTemp/cartographer/commit/5fc6dc83e8deecc901fb02411a48c9b91c26d44c)), refs [#2968](https://github.com/BeppeTemp/cartographer/issues/2968) [#2377](https://github.com/BeppeTemp/cartographer/issues/2377)
 * **main:** a model profile takes headers from environment variables ([99a2747](https://github.com/BeppeTemp/cartographer/commit/99a27476f400bb2863fc20f19b1e05e33435e77f)), refs [#2968](https://github.com/BeppeTemp/cartographer/issues/2968) [#2377](https://github.com/BeppeTemp/cartographer/issues/2377)
@@ -67,52 +149,13 @@ KB histories with commits authored as `cartographer <cartographer@localhost>` ma
 * **main:** the plugin manifest lists the hook points it implements ([1f326f2](https://github.com/BeppeTemp/cartographer/commit/1f326f29eb2cd57d703efd03b45cece3331e8f99))
 * **main:** the previews, validate, list and the update diff show the hook points ([1f326f2](https://github.com/BeppeTemp/cartographer/commit/1f326f29eb2cd57d703efd03b45cece3331e8f99))
 * **main:** the server log says how long cloning, mounting and indexing took at start ([ad2000d](https://github.com/BeppeTemp/cartographer/commit/ad2000db9de30c63d3d85736da586249c6899a22))
-* **mcp:** a call cancelled while it waits for a plugin slot says cancelled, not busy ([69e199b](https://github.com/BeppeTemp/cartographer/commit/69e199bc8b86531bf37a766281ea4d648a0a89c3))
-* **mcp:** a KB is mounted and unmounted in a running server ([4694419](https://github.com/BeppeTemp/cartographer/commit/4694419e862423dc993ee378dd8fc0043ef08410))
-* **mcp:** a KB mounted live is wired like one mounted at start ([593f8ef](https://github.com/BeppeTemp/cartographer/commit/593f8ef586b6eb4271100d44fc2f51e69b50e195))
-* **mcp:** a Map takes a one-line description ([da3b7db](https://github.com/BeppeTemp/cartographer/commit/da3b7dbc86076ae1d77e684ae3b8595ddccc8144)), refs [#2964](https://github.com/BeppeTemp/cartographer/issues/2964)
-* **mcp:** a server script can emit partial text to the page of its call ([af3678d](https://github.com/BeppeTemp/cartographer/commit/af3678d1e064ae1af826af922bf4dd5158c79515)), refs [#2949](https://github.com/BeppeTemp/cartographer/issues/2949)
-* **mcp:** a transferred page keeps its links, as cross-KB links in the source ([b5cd78f](https://github.com/BeppeTemp/cartographer/commit/b5cd78f29a1c7321a560a19a99a62c100a30fb55))
-* **mcp:** atlas_overview, kb_guide and the Atlas overview show what a Map is for ([6d5642d](https://github.com/BeppeTemp/cartographer/commit/6d5642d2e597c5a975183676d6562f2b9758cbb9)), refs [#2964](https://github.com/BeppeTemp/cartographer/issues/2964)
-* **mcp:** concept_transfer leaves cross-KB links, not plain text, in the source KB ([b5cd78f](https://github.com/BeppeTemp/cartographer/commit/b5cd78f29a1c7321a560a19a99a62c100a30fb55))
-* **mcp:** graph_context and link_suggest report truncated and total when they cut ([43a53f8](https://github.com/BeppeTemp/cartographer/commit/43a53f8acc7cb1d447e969515ff1abc817205521))
-* **mcp:** graph_edges returns the links among many pages and their degrees in one call ([6ddf9f0](https://github.com/BeppeTemp/cartographer/commit/6ddf9f028cee73f597c8712a1b74109dc5cbf46d))
-* **mcp:** http.request can hand a response to a script one line at a time ([2f5b631](https://github.com/BeppeTemp/cartographer/commit/2f5b631f26c27fcec5b20acbc03ee600ba9254c3)), refs [#2949](https://github.com/BeppeTemp/cartographer/issues/2949)
-* **mcp:** kb_status reports the registry entry of a KB, with its project link ([790cf64](https://github.com/BeppeTemp/cartographer/commit/790cf6497108265c4492e19fdcfb9137a5a77fee))
-* **mcp:** search reports truncated and total_at_least when more matches exist than limit ([43a53f8](https://github.com/BeppeTemp/cartographer/commit/43a53f8acc7cb1d447e969515ff1abc817205521)), refs [#2969](https://github.com/BeppeTemp/cartographer/issues/2969)
-* **mcp:** search, graph_context and link_suggest say when they cut their answer ([43a53f8](https://github.com/BeppeTemp/cartographer/commit/43a53f8acc7cb1d447e969515ff1abc817205521))
-* **mcp:** the any-term fallback of search drops stopwords ([4f909fe](https://github.com/BeppeTemp/cartographer/commit/4f909fed54c8e5a43cb332a4b7d48c7d033c82b6))
-* **mcp:** the plugin page relay answers as a stream when the Atlas asks for one ([2d46010](https://github.com/BeppeTemp/cartographer/commit/2d46010ab45e6a17794f63fcf71539d0234b96a4)), refs [#2949](https://github.com/BeppeTemp/cartographer/issues/2949)
 * the server asks the grants hook, caches the answer and falls back to the static policy ([573dad6](https://github.com/BeppeTemp/cartographer/commit/573dad6b672e421801c38a0ae1910ed2ba9e6d6c))
 * the start log and doctor report the client tokens the default withheld secrets from ([f7e8a15](https://github.com/BeppeTemp/cartographer/commit/f7e8a154adea34c8560877c18dbaeb7525a10778))
 
-
-### Bug Fixes
+#### Bug Fixes
 
 * a Surveyor unit is done only when its source was read ([943599c](https://github.com/BeppeTemp/cartographer/commit/943599c4451b8fb51ccbe0d75a5e2e1d04885c52))
 * a Surveyor unit that keeps failing is blocked ([943599c](https://github.com/BeppeTemp/cartographer/commit/943599c4451b8fb51ccbe0d75a5e2e1d04885c52)), refs [#2959](https://github.com/BeppeTemp/cartographer/issues/2959)
-* **atlas:** a shell test in a code block is not a link ([6407f88](https://github.com/BeppeTemp/cartographer/commit/6407f886183f5c99c8a2a4d08ca4bb09f2472a54)), refs [#2954](https://github.com/BeppeTemp/cartographer/issues/2954)
-* **atlas:** show the text in angle brackets instead of dropping it ([6407f88](https://github.com/BeppeTemp/cartographer/commit/6407f886183f5c99c8a2a4d08ca4bb09f2472a54))
-* **client:** a binding that worked no longer waits for a skipping server, and a skipped KB is not reported as a server that has not answered ([402d899](https://github.com/BeppeTemp/cartographer/commit/402d8994307b2378aa67ca67521754025317b360))
-* **client:** a Codex config.toml update is one guarded read-merge-write that keeps what Codex saved meanwhile ([c85f04b](https://github.com/BeppeTemp/cartographer/commit/c85f04ba295e13e5f6c77896a5c12b59674e3b53))
-* **client:** a Codex config.toml with an inline mcp_servers table is refused instead of made invalid, and text in multi-line strings is left alone ([af3bbed](https://github.com/BeppeTemp/cartographer/commit/af3bbedc3dbf4d51fcc4d5a8279b3c421451bd14)), refs [#1623](https://github.com/BeppeTemp/cartographer/issues/1623) [#61](https://github.com/BeppeTemp/cartographer/issues/61)
-* **client:** a KB keeps its files, pins and options when another server changes its list ([30b5aac](https://github.com/BeppeTemp/cartographer/commit/30b5aaca4ef00993c372dc26332812ee10f4c0d7))
-* **client:** hook and MCP registrations in client JSON files refuse to overwrite a concurrent save ([c85f04b](https://github.com/BeppeTemp/cartographer/commit/c85f04ba295e13e5f6c77896a5c12b59674e3b53))
-* **client:** name a KB no agent receives and the command that binds it ([77f8bd7](https://github.com/BeppeTemp/cartographer/commit/77f8bd7b683cf5e910dbbcdb3ae1063f6c61a8f4)), refs [#2953](https://github.com/BeppeTemp/cartographer/issues/2953)
-* **client:** one server of the list cannot touch what another serves ([c71888d](https://github.com/BeppeTemp/cartographer/commit/c71888ded437fe5c9f9ca044b10e572fb3c110cf))
-* **client:** sync and connect say apart a file changed meanwhile, a symlink and an invalid artifact ([6fbb1f1](https://github.com/BeppeTemp/cartographer/commit/6fbb1f1bb1f0f83c7324f9bc1c7885c6cadaf0a2))
-* **client:** sync keeps the tool limits, approvals and other keys a person set on the cartographer entry ([af3bbed](https://github.com/BeppeTemp/cartographer/commit/af3bbedc3dbf4d51fcc4d5a8279b3c421451bd14))
-* **client:** sync merges into the client's config files and never overwrites a save the client made meanwhile ([c85f04b](https://github.com/BeppeTemp/cartographer/commit/c85f04ba295e13e5f6c77896a5c12b59674e3b53))
-* **client:** the client remembers which server handed down each ancestor KB ([402d899](https://github.com/BeppeTemp/cartographer/commit/402d8994307b2378aa67ca67521754025317b360))
-* **client:** the stdio bridges answer every request when the server's 200 is not a JSON-RPC response ([807456f](https://github.com/BeppeTemp/cartographer/commit/807456f4062e55812dd3cd4a586587aebc6e58c2)), refs [#2958](https://github.com/BeppeTemp/cartographer/issues/2958)
-* **kb:** a conflict resolved with edit keeps the page's status, not the server's degraded marker ([a5f9a85](https://github.com/BeppeTemp/cartographer/commit/a5f9a85919495fc44dbe3d70a8cd163dde2904f8)), refs [#2957](https://github.com/BeppeTemp/cartographer/issues/2957)
-* **kb:** a git remote that never answers no longer keeps the other KBs from being served ([582a4d2](https://github.com/BeppeTemp/cartographer/commit/582a4d20d48a24e3b923eae4acccbefb46b10065))
-* **kb:** a KB left out for its settings or its name is listed as skipped, and a changed kbs[].remote is said ([582a4d2](https://github.com/BeppeTemp/cartographer/commit/582a4d20d48a24e3b923eae4acccbefb46b10065)), refs [#2956](https://github.com/BeppeTemp/cartographer/issues/2956)
-* **kb:** commits left behind by an outage or a stop are pushed without waiting for the next write ([289c20d](https://github.com/BeppeTemp/cartographer/commit/289c20d971db451cae047bae2e314080b1df5ed8))
-* **kb:** KBs scaffolded at the same time keep their own author and settings ([975fb77](https://github.com/BeppeTemp/cartographer/commit/975fb77e6480cb92d8cd0e670d0a22bf204bca91))
-* **kb:** refuse a write to a git-ignored path instead of losing it ([799ec6c](https://github.com/BeppeTemp/cartographer/commit/799ec6c251c8f78525337025ed12c4d87572e3d2)), refs [#2952](https://github.com/BeppeTemp/cartographer/issues/2952)
-* **mcp:** a write's answer no longer passes an earlier push failure off as its own ([289c20d](https://github.com/BeppeTemp/cartographer/commit/289c20d971db451cae047bae2e314080b1df5ed8)), refs [#2955](https://github.com/BeppeTemp/cartographer/issues/2955)
-* **mcp:** an unmount waits for background syncs, loses no push and stays true to the other KBs ([94337a2](https://github.com/BeppeTemp/cartographer/commit/94337a2eee0e2f204f6a202dab5e9b5c1aa21d72))
 * the Surveyor ingests a document that goes back to an earlier version, and never an older one after a newer ([943599c](https://github.com/BeppeTemp/cartographer/commit/943599c4451b8fb51ccbe0d75a5e2e1d04885c52))
 
 
