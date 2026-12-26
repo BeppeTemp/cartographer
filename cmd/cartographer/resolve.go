@@ -107,7 +107,7 @@ func cmdResolve(args []string) int {
 		resolver := repoindex.NewResolver(cfg.Paths, cfg.ScanRoots(), repoindex.DefaultDepth)
 		resolved, warnings, err = provisioning.ResolveDeclaredRepo(resolver, key, decl, declared)
 		for _, w := range warnings {
-			fmt.Fprintln(os.Stderr, w)
+			fmt.Fprintln(os.Stderr, escapeControl(w))
 		}
 		notFound = errors.Is(err, repoindex.ErrNotFound)
 		if err == nil {
@@ -127,7 +127,7 @@ func cmdResolve(args []string) int {
 			// The resolver's not-found text advises `paths set` itself.
 			msg = strings.Replace(msg, ", or map it with `cartographer paths set`", "", 1)
 		}
-		fmt.Fprintln(os.Stderr, "Error:", msg)
+		fmt.Fprintln(os.Stderr, "Error:", escapeControl(msg))
 		fmt.Fprint(os.Stderr, clientFileNotice(dir)+fileState)
 		if notFound && repair != "" {
 			fmt.Fprintf(os.Stderr, "To fix it: %s. Then run `cartographer resolve` again.\n", repair)

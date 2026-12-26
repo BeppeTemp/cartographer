@@ -427,9 +427,9 @@ func cmdPathsSuggest(args []string) int {
 		if !okf.ValidPlaceholderKey(r.Key) {
 			keyShown = strconv.Quote(r.Key)
 		}
-		fmt.Printf("%s\t%s\n", keyShown, kbs)
+		fmt.Printf("%s\t%s\n", escapeControl(keyShown), escapeControl(kbs))
 		if r.Description != "" {
-			fmt.Printf("\t%s\n", r.Description)
+			fmt.Printf("\t%s\n", escapeControl(r.Description))
 		}
 		key, keyOK := keyArg(r.Key)
 		if len(candidates) == 0 {

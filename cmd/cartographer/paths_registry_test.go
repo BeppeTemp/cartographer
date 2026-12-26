@@ -107,6 +107,22 @@ func TestDoConnect_MissingDefaultIsOfferedPrefilled(t *testing.T) {
 	}
 }
 
+// AC-paths-text-escaped-2
+func TestPathsForm_PrintsKBTextOnOneLine(t *testing.T) {
+	row := func(description, reason, def string) []placeholderRow {
+		return []placeholderRow{{Key: "path:x", KBs: []string{"kb-a"}, Description: description, Reason: reason, Default: def}}
+	}
+	plain := newPathsFormModel(row("plain", "plain", "")).View()
+	m := newPathsFormModel(row(rawPathsText, rawPathsText, "~/"+rawPathsText))
+	view := m.View()
+	if strings.Contains(view, "\x1b[2J") || strings.Count(view, "\n") != strings.Count(plain, "\n") {
+		t.Errorf("view: %q", view)
+	}
+	if got := m.inputs[0].Value(); got != "" {
+		t.Errorf("input pre-filled with %q", got)
+	}
+}
+
 func TestCmdPathsList_ShowsDescriptionAndDefault(t *testing.T) {
 	home := t.TempDir()
 	setHome(t, home)

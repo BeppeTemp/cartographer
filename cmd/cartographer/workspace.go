@@ -1303,7 +1303,7 @@ func cmdWorkspaceList(args []string) int {
 			}
 		}
 		for _, u := range cfg.DerivedUnresolved(provider) {
-			fmt.Printf("  repository %s of %s  [%s]\n", u.Key, u.KB, u.Reason)
+			fmt.Printf("  repository %s of %s  [%s]\n", escapeControl(u.Key), escapeControl(u.KB), escapeControl(u.Reason))
 		}
 	}
 	if !any {
@@ -2284,7 +2284,7 @@ func printWorkspaceLines(ws []workspaceStatus) {
 		}
 		suffix := ""
 		if w.State == "unresolved" {
-			fmt.Printf("  repository %s of %s  [%s]\n", strings.TrimPrefix(w.Path, "repo:"), kbs, w.Detail)
+			fmt.Printf("  repository %s of %s  [%s]\n", escapeControl(strings.TrimPrefix(w.Path, "repo:")), escapeControl(kbs), escapeControl(w.Detail))
 			continue
 		}
 		if w.State != "ok" {

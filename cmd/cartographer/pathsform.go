@@ -33,7 +33,7 @@ func newPathsFormModel(rows []placeholderRow) pathsFormModel {
 		// A declared default that did not resolve does not exist here
 		// (D263); offering it still saves typing the likely answer, and
 		// pathWarnings says it is missing when it is recorded.
-		if r.Default != "" {
+		if r.Default != "" && !hasControlRune(r.Default) {
 			in.SetValue(r.Default)
 		}
 		inputs[i] = in
@@ -114,11 +114,11 @@ func (m pathsFormModel) View() string {
 		if kbs == "" {
 			kbs = "-"
 		}
-		fmt.Fprintf(&b, "%s{{%s}}  [%s]\n", cursor, r.Key, kbs)
+		fmt.Fprintf(&b, "%s{{%s}}  [%s]\n", cursor, escapeControl(r.Key), escapeControl(kbs))
 		if r.Description != "" {
-			fmt.Fprintf(&b, "    %s\n", r.Description)
+			fmt.Fprintf(&b, "    %s\n", escapeControl(r.Description))
 		}
-		fmt.Fprintf(&b, "    %s\n    %s\n\n", r.Reason, m.inputs[i].View())
+		fmt.Fprintf(&b, "    %s\n    %s\n\n", escapeControl(r.Reason), m.inputs[i].View())
 	}
 	b.WriteString("tab/↓ next · shift+tab/↑ previous · enter next/confirm · empty skips · esc skip all\n")
 	return b.String()

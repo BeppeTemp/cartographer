@@ -198,6 +198,32 @@ func TestRunDispatchesResolve(t *testing.T) {
 	}
 }
 
+// AC-paths-text-escaped-5
+func TestCmdResolve_RawDefaultPrintsOneErrorLine(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	writeClientConfig(t, home, "")
+	lf := provisioning.LockFile{Providers: map[string]provisioning.Lock{"claude": {PlaceholderDecls: map[string]contract.PathDecl{
+		"path:x": {Description: rawPathsText, Default: "~/" + rawPathsText},
+	}}}}
+	if err := provisioning.WriteLockFile(lockFilePath(home), lf); err != nil {
+		t.Fatal(err)
+	}
+	var code int
+	var errOut string
+	out := withStdout(t, func() {
+		errOut = withStderr(t, func() { code = cmdResolve([]string{"path:x"}) })
+	})
+	if code != 1 || out != "" {
+		t.Errorf("code %d, stdout %q", code, out)
+	}
+	first, _, _ := strings.Cut(errOut, "\n")
+	if strings.Count(errOut, "Error:") != 1 || strings.Contains(errOut, "\x1b") ||
+		!strings.HasPrefix(first, "Error:") || !strings.Contains(first, "~/"+shownPathsText+" does not exist") {
+		t.Errorf("stderr %q", errOut)
+	}
+}
+
 // #2484: resolve answers what sync answers for a key only the KB's declared
 // default resolves, reading the declaration from the lockfile (no server).
 func TestCmdResolve_DeclaredDefault(t *testing.T) {
