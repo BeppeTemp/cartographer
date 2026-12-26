@@ -45,7 +45,15 @@ type authReload struct {
 	// Secrets announces the client tokens that leave secrets implicit (nil: no
 	// announcement); serveHTTP has run it on the start configuration.
 	Secrets *secretsWarner
+	// Grants is the registry's overlay on the roles, which Load applies.
+	Grants *grantOverlay
+	// running is the reloader start made.
+	running *authReloader
 }
+
+// Reloader is the reloader of the running server, nil before start: with
+// authentication off there is none.
+func (a *authReload) Reloader() *authReloader { return a.running }
 
 // authReloadHealth is the holder between the reloader, which writes it after
 // every reload, and /health, which reads it (mcpserver.AuthReloadHealth).
@@ -72,6 +80,7 @@ func (a *authReloadHealth) get() mcpserver.AuthReloadHealth {
 // polls (SIGHUP still reloads). The returned function stops it.
 func (a *authReload) start(store *auth.TokenStore, started []auth.ScopedToken, proxy *auth.ProxyConfig, mode string, interval time.Duration) func() {
 	r := newAuthReloader(store, a.Load, a.Path, started, proxy, mode)
+	a.running = r
 	r.addr = a.Addr
 	r.files, r.hooks, r.health = a.Files, serverHooks, a.Health
 	r.secrets = a.Secrets
@@ -277,14 +286,20 @@ func (r *authReloader) poll() {
 }
 
 // Reload applies the configuration now (the SIGHUP path), refused content
-// included: it is the operator asking again.
-func (r *authReloader) Reload(why string) {
+// included: it is the operator (or the registry) asking again. It reports
+// whether a freshly loaded configuration is now in force: false also when only
+// the token files were applied to the last one.
+func (r *authReloader) Reload(why string) bool { return r.reload(why, true) }
+
+// reload is Reload; force false is a retry, which logs a refusal or a kept
+// secret file only if it was not logged already.
+func (r *authReloader) reload(why string, force bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	file, other, _ := readConfigHashes(r.path)
 	files := r.filesDigest()
 	r.fileOnly, r.filesSeen = file, files
-	r.reloadLocked(why, combineDigests(file, files), other, true)
+	return r.reloadLocked(why, combineDigests(file, files), other, force)
 }
 
 // refuse logs a refusal and keeps the tokens in force. The poll retries a
@@ -300,9 +315,10 @@ func (r *authReloader) refuse(file [sha256.Size]byte, force bool, why, msg strin
 // reloadLocked applies the tokens, then rereads the hooks' credentials and
 // reports what kept its previous value; the second part runs whatever became of
 // the first (a refused or unchanged token swap included).
-func (r *authReloader) reloadLocked(why string, file, other [sha256.Size]byte, force bool) {
-	r.reloadTokens(why, file, other, force)
+func (r *authReloader) reloadLocked(why string, file, other [sha256.Size]byte, force bool) bool {
+	applied := r.reloadTokens(why, file, other, force)
 	r.afterReload(why, force)
+	return applied
 }
 
 // afterReload logs, once per state (always on a forced reload), the token files
@@ -372,7 +388,7 @@ func (r *authReloader) afterReload(why string, force bool) {
 	}
 }
 
-func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, force bool) {
+func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, force bool) bool {
 	cfg, err := r.load()
 	// The grants hook is built at start only: one this load merely declares
 	// cannot be what lets group_roles be empty.
@@ -382,6 +398,7 @@ func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, f
 			err = fmt.Errorf("%w (a grants hook added to the file needs a restart)", err)
 		}
 	}
+	fresh := err == nil
 	if err != nil {
 		// A configuration that cannot be loaded (a half-saved edit, a file
 		// gone) must not hold back the rotation of a token file: the files are
@@ -389,7 +406,7 @@ func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, f
 		rotated, ok := r.rotateOnly()
 		if !ok {
 			r.refuse(file, force, why, "%v", err)
-			return
+			return false
 		}
 		r.refuse(file, force, why, "%v (the token files were re-resolved against the configuration in force)", err)
 		cfg = rotated
@@ -401,15 +418,15 @@ func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, f
 	on, err := resolveAuth(cfg)
 	if err != nil {
 		r.refuse(file, force, why, "%v", err)
-		return
+		return false
 	}
 	if !on {
 		r.refuse(file, force, why, "the new configuration turns authentication off; that needs a restart")
-		return
+		return false
 	}
 	if cfg.Mode != r.mode {
 		r.refuse(file, force, why, "auth.mode is %q, the running server started with %q; changing the mode needs a restart", cfg.Mode, r.mode)
-		return
+		return false
 	}
 	// A token whose expires_at has passed since startup is not an error: the
 	// store already refuses it at lookup, and the edit that removes a leaked
@@ -417,6 +434,8 @@ func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, f
 	// from the new set, by id.
 	asWritten := cfg
 	cfg.Tokens = r.dropExpired(cfg.Tokens, !force && file == r.refused)
+	// The registry's grants are added by load, after ExpandPluginRoles, never
+	// here in the token compile: rotateOnly's last configuration has them.
 	scoped := scopedTokensWithRoles(cfg.Tokens, cfg.Roles)
 	next := tokenFingerprints(scoped)
 	added, removed, changed := diffFingerprints(r.tokens, next)
@@ -434,18 +453,25 @@ func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, f
 			log.Printf("auth reload (%s): only non-auth keys changed, restart required for non-auth keys", why)
 			r.other = other
 		}
-		r.fileHash, r.refused = file, [sha256.Size]byte{}
+		r.fileHash = file
+		// Only the token files applied: the refusal stands, not to be logged again.
+		if fresh {
+			r.refused = [sha256.Size]byte{}
+		}
 		r.secrets.check(asWritten)
-		return
+		return fresh
 	}
 	if err := r.store.ReplaceAll(scoped, proxy); err != nil {
 		r.refuse(file, force, why, "%v", err)
-		return
+		return false
 	}
 	r.store.SetRateLimit(rate)
 	r.tokens, r.proxy, r.rate = next, proxyNext, rateLimitFingerprint(rate)
 	r.other = other
-	r.fileHash, r.refused = file, [sha256.Size]byte{}
+	r.fileHash = file
+	if fresh {
+		r.refused = [sha256.Size]byte{}
+	}
 	log.Printf("auth reloaded (%s): %d token(s) added, %d removed, %d changed; %d in force; proxy identity changed: %t, rate limit changed: %t", why, added, removed, changed, r.store.TokenCount(), proxyChanged, rateChanged)
 	logExpiringTokens(scoped, r.now())
 	// The admin-exposure warning (R171) and the implicit-secrets warning are
@@ -459,6 +485,7 @@ func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, f
 		}
 	}
 	r.admins = admins
+	return fresh
 }
 
 // rotateOnly is the configuration in force with its token files read again
