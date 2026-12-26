@@ -11,8 +11,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -114,6 +116,51 @@ func netEnv(dir string, extra []string) []string {
 	return append(env, "GIT_SSH_COMMAND="+sshBatchCommand)
 }
 
+// cancelKey is the environment variable that carries the id CancelledBy gave a
+// context.
+const cancelKey = "CARTOGRAPHER_GIT_CANCEL"
+
+var (
+	cancelIDs      sync.Map // context -> id
+	cancelContexts sync.Map // id -> context
+	lastCancelID   atomic.Uint64
+)
+
+// CancelledBy returns env marked so that the cancellation of ctx also kills
+// every network git run with it, whatever deadline that call has of its own.
+// It is for a chain of calls that take env and no context.
+func CancelledBy(ctx context.Context, env []string) []string {
+	if ctx.Done() == nil {
+		return env
+	}
+	id, ok := cancelIDs.Load(ctx)
+	if !ok {
+		id, _ = cancelIDs.LoadOrStore(ctx, strconv.FormatUint(lastCancelID.Add(1), 10))
+		cancelContexts.Store(id, ctx)
+	}
+	return append(slices.Clip(env), cancelKey+"="+id.(string))
+}
+
+// boundByEnv is ctx, also cancelled with the context env is marked with.
+func boundByEnv(ctx context.Context, env []string) context.Context {
+	for _, kv := range env {
+		id, ok := strings.CutPrefix(kv, cancelKey+"=")
+		if !ok {
+			continue
+		}
+		outer, ok := cancelContexts.Load(id)
+		if !ok {
+			continue
+		}
+		both, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(outer.(context.Context), cancel)
+		// The caller's defer cancels ctx: nothing stays registered.
+		context.AfterFunc(ctx, func() { stop(); cancel() })
+		return both
+	}
+	return ctx
+}
+
 // netCommand builds every git command that talks to a remote. It is the one
 // constructor on purpose: a deadline kills only `git` unless the process group
 // goes with it (killGroupOnCancel), and without WaitDelay a surviving
@@ -122,6 +169,7 @@ func netEnv(dir string, extra []string) []string {
 // lsRemoteProbe and ProbeRemoteContent forget both. args are the full git
 // arguments (including any -C); env is the complete environment.
 func netCommand(ctx context.Context, env []string, args ...string) *exec.Cmd {
+	ctx = boundByEnv(ctx, env)
 	cmd := procattr.Hide(exec.CommandContext(ctx, "git", args...))
 	cmd.Env = env
 	killGroupOnCancel(cmd)
@@ -173,6 +221,21 @@ func SetLocalConfig(dir, key, value string) error {
 		return fmt.Errorf("git config --local %s: %w: %s", key, err, strings.TrimSpace(out))
 	}
 	return nil
+}
+
+// LocalConfig is the value SetLocalConfig wrote for key in the repository at
+// dir, "" with no error when the key is not there. Unlike ConfigValue it never
+// reads the user's or the system's configuration.
+func LocalConfig(dir, key string) (string, error) {
+	out, err := runGit(dir, "config", "--local", "--get", key)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("git config --local --get %s: %w: %s", key, err, strings.TrimSpace(out))
+	}
+	return strings.TrimRight(out, "\r\n"), nil
 }
 
 // CheckRepo tells "this is not a repository" apart from "git refused to look":
@@ -766,6 +829,20 @@ func AheadBehind(dir, remote, branch string) (ahead, behind int, known bool, err
 		return 0, 0, false, fmt.Errorf("git rev-list count %q: %w", out, err)
 	}
 	return ahead, behind, true, nil
+}
+
+// LocalOnlyCount returns how many commits of HEAD are on no remote-tracking
+// ref of remote. It fails on an unborn HEAD.
+func LocalOnlyCount(dir, remote string) (int, error) {
+	out, err := runGit(dir, "rev-list", "--count", "HEAD", "--not", "--remotes="+remote)
+	if err != nil {
+		return 0, fmt.Errorf("git rev-list HEAD --not --remotes=%s: %w: %s", remote, err, out)
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		return 0, fmt.Errorf("git rev-list count %q: %w", out, err)
+	}
+	return n, nil
 }
 
 // HeadUnborn reports whether dir is a git repository whose HEAD names a branch

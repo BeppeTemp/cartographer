@@ -46,7 +46,8 @@ func cloneRegistryKB(spec config.KBSpec, name string, cfg *config.Config) (dest 
 	if !remotes.Allows(spec.Remote) {
 		return "", false, nil, errRemoteNotAllowed
 	}
-	env := gitEnvForKB(name, cfg.CredentialsPath())
+	// Every network git below ends with the server, the scaffold's too.
+	env := gitx.CancelledBy(bootstrapContext, gitEnvForKB(name, cfg.CredentialsPath()))
 	dest = filepath.Join(cfg.Data, name)
 	existed := isGitRepoDir(dest)
 	if !existed {
@@ -185,12 +186,7 @@ func placeRegistryKB(built, dest string, cfg *config.Config, scaffolded bool, ad
 
 func checkRegistryOrigin(dest, remote string) error {
 	origin, err := gitx.RemoteURL(dest, "origin")
-	if err != nil {
-		return errRemoteMismatch
-	}
-	have, herr := kbregistry.RemoteKey(strings.TrimSpace(origin))
-	want, werr := kbregistry.RemoteKey(remote)
-	if herr != nil || werr != nil || have != want {
+	if err != nil || !sameRemoteKey(strings.TrimSpace(origin), remote) {
 		return errRemoteMismatch
 	}
 	return nil

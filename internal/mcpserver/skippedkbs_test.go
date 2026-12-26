@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -50,5 +51,17 @@ func TestSkippedKBIsReportedToWhoMaySeeIt(t *testing.T) {
 	rr = f.post(t, tokRO, "/mcp/kb-gone", `{}`)
 	if rr.Code != http.StatusNotFound || strings.Contains(rr.Body.String(), goneReason) {
 		t.Errorf("/mcp/kb-gone for a scoped caller = %d %q", rr.Code, rr.Body.String())
+	}
+}
+
+func TestSkippedKBsClear(t *testing.T) {
+	t.Parallel()
+	s := NewSkippedKBs()
+	s.Set(SkippedKB{Name: "kb-a", Reason: goneReason})
+	s.Set(SkippedKB{Name: "kb-b", Reason: goneReason})
+	s.Clear("kb-a")
+	s.Clear("kb-absent")
+	if got := s.Names(); !slices.Equal(got, []string{"kb-b"}) {
+		t.Errorf("Names() = %v, want [kb-b]", got)
 	}
 }
