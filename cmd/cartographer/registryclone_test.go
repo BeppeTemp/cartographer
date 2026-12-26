@@ -339,12 +339,54 @@ func TestCloneRegistryKBAuthorRefusedHints(t *testing.T) {
 				t.Fatal("want a refused push")
 			}
 			out := logged.String()
-			if !strings.Contains(out, "git.identities (") {
-				t.Errorf("log = %q, want the server's setting", out)
+			// AC-registry-skip-reasons-5
+			if !strings.Contains(out, "git.identities (") || !strings.Contains(out, "then restart the server") {
+				t.Errorf("log = %q, want the server's setting and the restart", out)
 			}
 			for _, no := range []string{"--amend", "printed below", "kb reauthor"} {
 				if strings.Contains(out, no) {
 					t.Errorf("log = %q, want no %q", out, no)
+				}
+			}
+		})
+	}
+}
+
+// AC-registry-skip-reasons-3
+func TestSkipReasonOfRefusedScaffoldPush(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell hook")
+	}
+	const identity = "set an identity the forge knows in git.identities (the KB's entry, or default) in the server's configuration, then restart the server"
+	for name, c := range map[string]struct{ said, want string }{
+		"author": {"GitLab: Author 'x' is not a member of team",
+			"the remote refused the push because of who authored or committed its commits: " + identity},
+		"protected branch": {"GH006: Protected branch update failed",
+			"the remote refused the push: the branch is protected: push with an account allowed to, or ask for the protection to be lifted on this branch"},
+		"other rule": {"zebra policy says no",
+			"the remote refused the push by one of its own rules (a hook or a push rule): if the rule is about the author, " + identity + "; otherwise ask for the rule to be lifted on this branch"},
+		"bare decline": {"",
+			"the remote refused the push by one of its own rules (a hook or a push rule): if the rule is about the author, " + identity + "; otherwise ask for the rule to be lifted on this branch"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			remote, cfg := registryRemote(t, nil)
+			cfg.GitIdentities = map[string]string{"kb-p1": "Zed Author <zed@example.com>"}
+			hook := "#!/bin/sh\necho \"" + c.said + "\" >&2\nexit 1\n"
+			if err := os.WriteFile(filepath.Join(remote, "hooks", "pre-receive"), []byte(hook), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			captureLog(t)
+			_, _, _, err := cloneRegistryKB(config.KBSpec{Remote: remote}, "kb-p1", cfg)
+			if err == nil {
+				t.Fatal("want a refused push")
+			}
+			got := skipReason(err, remote, "kb-p1", cfg.CredentialsPath())
+			if want := "the scaffold was not pushed: " + c.want + retryClause; got != want {
+				t.Errorf("reason = %q, want %q", got, want)
+			}
+			for _, no := range []string{"zebra", "GH006", "GitLab", remote, cfg.Data, "Zed Author", "zed@example.com"} {
+				if strings.Contains(got, no) {
+					t.Errorf("reason = %q, want no %q", got, no)
 				}
 			}
 		})
@@ -388,8 +430,15 @@ func TestCloneRegistryKBEntryBranchRefused(t *testing.T) {
 	}
 	spec := config.KBSpec{Remote: remote, BranchOverride: "kb"}
 	logged := captureLog(t)
-	if _, _, _, err := cloneRegistryKB(spec, "kb-p1", cfg); err == nil {
+	_, _, _, err := cloneRegistryKB(spec, "kb-p1", cfg)
+	if err == nil {
 		t.Fatal("want a refused push of the entry's branch")
+	}
+	// The next call succeeds with the hook in place: the reason says so.
+	reason := skipReason(err, remote, "kb-p1", cfg.CredentialsPath())
+	if !strings.HasPrefix(reason, "the scaffold is on the remote's default branch, but the KB's branch was not pushed: ") ||
+		!strings.HasSuffix(reason, "; the next attempt clones the KB") || strings.Contains(reason, retryClause) {
+		t.Errorf("reason = %q, want the published default branch and no retry clause", reason)
 	}
 	assertNothingKept(t, cfg)
 	if out := logged.String(); !strings.Contains(out, "Hint: ") || !strings.Contains(out, fmt.Sprintf(nothingKeptPublishedLine, "main")) || strings.Contains(out, nothingKeptLine) || strings.Contains(out, "git -C ") {

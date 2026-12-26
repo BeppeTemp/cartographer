@@ -134,7 +134,8 @@ folder: a withdrawn KB stays unmounted, also with an invalid or deleted entry or
 valid `active` entry. A withdrawal the server never read is not known to it.
 
 A mount that fails lists the KB in `skipped_kbs` with `retrying` and is tried again after 30 s, doubling up to 15 min,
-or at once when the entry's `remote` or `branch` changes. It does not delay the other entries. A finding is logged
+or at once when the entry's `remote` or `branch` changes. `retrying` says the server tries again, not that a retry is
+enough: the reason of a refusal ends with `; a retry succeeds only once this is fixed`. It does not delay the other entries. A finding is logged
 once each time the findings of its entry change.
 
 ## Which KBs the registry acts on
@@ -180,11 +181,16 @@ with the KB's credentials and fills it, when an `active` entry names a KB that i
 | other content, no `branch` | refused: `the remote holds content that is not a KB: it is not scaffolded` |
 | other content, `branch` set | refused: `the remote has commits that are not a KB: the registry does not create KBs on a branch of a repository with history` |
 
+- The two refusal texts above start the `skipped_kbs` reason, followed by the retry clause.
+- A refused push gives `the scaffold was not pushed: `, the kind of refusal and the action that settles it, with no
+  word of the remote. When the default branch was pushed and only the entry's `branch` was refused, the reason says
+  so and has no retry clause: the next attempt clones the KB.
 - A refusal pushes nothing and leaves no folder. A remote outside `registry.remotes` is refused before git runs.
 - `data/` and `data/index.md` count only as the repository's own folder and file: a link there is not a KB.
 - A new folder is built in `<data>/.<name>.registry` and renamed into place when it is whole, so a stopped server
   leaves nothing at `<data>/<name>` that a later attempt would take or refuse.
-- The author is the KB's `git.identities` entry, else the server identity.
+- The author is the KB's `git.identities` entry, else the server identity. An identity set in the configuration counts
+  after a restart.
 - The registry never makes the orphan branch of `kb create --branch`: that mode writes the server file, and puts a KB
   in a repository that is in use for something else.
 - A refused or failed push keeps nothing: the next attempt makes the scaffold again, or clones what the remote holds
