@@ -277,6 +277,11 @@ func authorizeRules(policy auth.Policy, k *kb.KB, name, tool string, args json.R
 		if !policy.HasKBAccess(name, false) {
 			return deny(denyNoKBAccess, fmt.Sprintf("the token has no scope on KB %q", name))
 		}
+		// kb_status answers a scoped caller too: its handler then returns
+		// only that caller's own `access` (D-new-kb-status-access).
+		if tool == "kb_status" {
+			return nil
+		}
 		if !policy.AllowsWholeKB(name, write) {
 			return deny(denyNeedsWholeKB)
 		}

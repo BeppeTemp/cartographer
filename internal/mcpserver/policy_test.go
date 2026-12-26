@@ -325,7 +325,9 @@ func TestWholeKBClassRefusesAMapScopedToken(t *testing.T) {
 	policy := auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true, Maps: []string{"manutenzione"}}}}
 	n := 0
 	for name := range s.Tools() {
-		if resourceClassForTool(name) != resourceWhole {
+		// kb_status answers a scoped caller with its own access only
+		// (TestKBStatusScopedCallerGetsOnlyAccess).
+		if resourceClassForTool(name) != resourceWhole || name == "kb_status" {
 			continue
 		}
 		n++
