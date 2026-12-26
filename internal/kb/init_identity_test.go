@@ -4,7 +4,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -77,6 +79,74 @@ func TestInit_ServerIdentity(t *testing.T) {
 	server := name + " <" + email + ">"
 	if got := strings.TrimSpace(string(out)); got != server+" "+server {
 		t.Fatalf("identity = %q, want the server for both", got)
+	}
+}
+
+// KBs scaffolded at the same time each keep their own author and settings. The
+// plain Init calls beside half of them commit as the server.
+func TestInit_ConcurrentCallsKeepTheirOwnValues(t *testing.T) {
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	isolateGitIdentity(t)
+	serverName, serverEmail := ServerIdentity()
+	type scaffold struct {
+		root, name, email string
+		settings          []byte // nil: a plain Init
+		err               error
+	}
+	base := t.TempDir()
+	var all []*scaffold
+	for i := range 20 {
+		n := strconv.Itoa(i)
+		all = append(all, &scaffold{
+			root: filepath.Join(base, "kb-"+n), name: "Author " + n,
+			email: "author" + n + "@example.com", settings: []byte("# settings " + n + "\n"),
+		})
+		if i%2 == 0 {
+			all = append(all, &scaffold{root: filepath.Join(base, "plain-"+n), name: serverName, email: serverEmail})
+		}
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, s := range all {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if s.settings == nil {
+				_, s.err = Init(s.root)
+				return
+			}
+			_, s.err = InitWithSettings(s.root, s.name, s.email, s.settings)
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	for _, s := range all {
+		dir := filepath.Base(s.root)
+		if s.err != nil {
+			t.Errorf("%s: %v", dir, s.err)
+			continue
+		}
+		out, err := exec.Command("git", "-C", s.root, "log", "-1", "--format=%an <%ae> %cn <%ce>").CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: git log: %v: %s", dir, err, out)
+		}
+		who := s.name + " <" + s.email + ">"
+		if got := strings.TrimSpace(string(out)); got != who+" "+who {
+			t.Errorf("%s: identity = %q, want %q for both", dir, got, who)
+		}
+		got, err := os.ReadFile(filepath.Join(s.root, SettingsFile))
+		switch {
+		case s.settings == nil:
+			if !os.IsNotExist(err) {
+				t.Errorf("%s: settings.yaml = %q, %v, want none", dir, got, err)
+			}
+		case err != nil || string(got) != string(s.settings):
+			t.Errorf("%s: settings.yaml = %q, %v, want %q", dir, got, err, s.settings)
+		}
 	}
 }
 

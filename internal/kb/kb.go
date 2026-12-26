@@ -509,6 +509,23 @@ func Open(root string) (*KB, error) {
 	return &KB{Root: abs}, nil
 }
 
+// InitWithIdentity is Init with an explicit author for the KB's initial commit.
+// `cartographer kb create` uses it: the initial commit is the one a forge with
+// an author-membership push rule rejects, and by then the scaffold already
+// exists, so the identity has to be right the first time (D156).
+// An empty name or email falls back to the server identity. The author is the
+// committer of that commit too (D950).
+func InitWithIdentity(root, authorName, authorEmail string) (*KB, error) {
+	return initKB(root, authorName, authorEmail, nil)
+}
+
+// InitWithSettings is InitWithIdentity for a new KB that also gets settings as
+// its settings.yaml (D746), in the initial commit. kb cannot render the file
+// itself: the key table is the config schema, and config imports this package.
+func InitWithSettings(root, authorName, authorEmail string, settings []byte) (*KB, error) {
+	return initKB(root, authorName, authorEmail, settings)
+}
+
 // Init initializes a new KB by creating the minimal skeleton:
 // data/{index.md,log.md}, skills/, services/, agents/, hooks/.
 // If the KB already exists (data/index.md present) it is a no-op.
@@ -526,42 +543,15 @@ func Open(root string) (*KB, error) {
 // an agent, so the soft agent-contract file was pure noise. Local-only state
 // (.cartographer/) is excluded via .git/info/exclude instead (see
 // ensureInfoExclude), never via a versioned .gitignore.
-// initAuthorName/initAuthorEmail carry the identity InitWithIdentity supplies
-// to the KB's initial commit, for the duration of that call. Init leaves them
-// empty and the server identity (ServerIdentity) authors it.
-//
-// These are process-global: a test that calls InitWithIdentity or
-// InitWithSettings must stay serial (no t.Parallel), or it changes what a
-// concurrent Init commits.
-var (
-	initAuthorName  string
-	initAuthorEmail string
-	// initSettings is the settings.yaml InitWithSettings supplies (D746).
-	initSettings []byte
-)
-
-// InitWithIdentity is Init with an explicit author for the KB's initial commit.
-// `cartographer kb create` uses it: the initial commit is the one a forge with
-// an author-membership push rule rejects, and by then the scaffold already
-// exists, so the identity has to be right the first time (D156).
-// An empty name or email falls back to the server identity. The author is the
-// committer of that commit too (D950).
-func InitWithIdentity(root, authorName, authorEmail string) (*KB, error) {
-	initAuthorName, initAuthorEmail = authorName, authorEmail
-	defer func() { initAuthorName, initAuthorEmail = "", "" }()
-	return Init(root)
-}
-
-// InitWithSettings is InitWithIdentity for a new KB that also gets settings as
-// its settings.yaml (D746), in the initial commit. kb cannot render the file
-// itself: the key table is the config schema, and config imports this package.
-func InitWithSettings(root, authorName, authorEmail string, settings []byte) (*KB, error) {
-	initSettings = settings
-	defer func() { initSettings = nil }()
-	return InitWithIdentity(root, authorName, authorEmail)
-}
-
+// The initial commit is the server identity's (ServerIdentity).
 func Init(root string) (*KB, error) {
+	return initKB(root, "", "", nil)
+}
+
+// initKB is the one body of Init, InitWithIdentity and InitWithSettings. What
+// differs between them travels as arguments, never as package state: several
+// KBs are scaffolded at the same time.
+func initKB(root, authorName, authorEmail string, settings []byte) (*KB, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, fmt.Errorf("Init: %w", err)
@@ -620,9 +610,9 @@ func Init(root string) (*KB, error) {
 	// carries no `preamble: none` directive: that would drop the operational bullets.
 	// settings.yaml (D746), when the caller supplied one: the commented list of
 	// what a KB may carry, versioned with the initial commit. Same condition.
-	if settingsPath := filepath.Join(abs, SettingsFile); initSettings != nil {
+	if settingsPath := filepath.Join(abs, SettingsFile); settings != nil {
 		if _, err := os.Lstat(settingsPath); created && os.IsNotExist(err) {
-			if err := writeFileAtomic(settingsPath, initSettings); err != nil {
+			if err := writeFileAtomic(settingsPath, settings); err != nil {
 				return nil, fmt.Errorf("Init: write %s: %w", SettingsFile, err)
 			}
 		}
@@ -657,7 +647,7 @@ func Init(root string) (*KB, error) {
 			if _, err := writeGitAttributes(abs); err != nil {
 				return nil, fmt.Errorf("Init: write %s: %w", gitAttributesFile, err)
 			}
-			name, email := initAuthorName, initAuthorEmail
+			name, email := authorName, authorEmail
 			if name == "" || email == "" {
 				name, email = ServerIdentity()
 			}
