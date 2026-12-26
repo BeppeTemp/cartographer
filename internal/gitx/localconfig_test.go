@@ -24,3 +24,22 @@ func TestSetLocalConfig(t *testing.T) {
 		t.Error("want an error outside a repository")
 	}
 }
+
+func TestLocalConfig(t *testing.T) {
+	dir := t.TempDir()
+	if err := Init(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := LocalConfig(dir, "cartographer.registry"); got != "" || err != nil {
+		t.Errorf("missing key = %q, %v; want empty and no error", got, err)
+	}
+	if err := SetLocalConfig(dir, "cartographer.registry", "kb-a"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := LocalConfig(dir, "cartographer.registry"); got != "kb-a" || err != nil {
+		t.Errorf("written key = %q, %v; want kb-a", got, err)
+	}
+	if _, err := LocalConfig(t.TempDir(), "cartographer.registry"); err == nil {
+		t.Error("want an error outside a repository")
+	}
+}
