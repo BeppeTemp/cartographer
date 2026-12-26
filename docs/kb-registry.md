@@ -57,6 +57,24 @@ registry:
 - Also never, because git would read another host from it: `@[` anywhere (also percent-encoded), a bracket before the
   path of the `host:path` form, a `%` in the user or host of an `ssh://` or `git://` remote.
 
+## The project link
+
+`project` is the link between a KB and its project, and `kb_status` is where it is read: an application that knows a
+project id finds its KB as the one whose `registry.project` equals it, among the KBs it reads. No separate page exists.
+
+| `kb_status` of | `registry` |
+|---|---|
+| a KB with an entry | `project`, `owner`, `parent`, `visibility`, `lifecycle`, `grants` (`<role>:<access>` as written, unknown roles included), `findings` (`code`, `detail`) |
+| a KB whose entry is ignored or invalid | `findings` only |
+| the registry KB | `role: "registry"`, `entries` (names with an entry), `mounted` (those served), `findings` (`entry`, `code`, `detail`), `last_pass`, `head` |
+| a KB with no entry, or with no `registry:` | no `registry` key |
+
+- The values are those of the last pass that reconciled; `last_pass` is the last pass that read the registry KB.
+- `parent` and `visibility` are reported, not enforced.
+- The registry KB's block is only for a caller who reads that KB whole.
+- On another KB, `parent` is `""` for a caller who cannot read the KB it names.
+- In either block, a finding that names another KB or entry has no `detail` for a caller who cannot read it.
+
 ## Findings
 
 A finding reads `registry entry "<name>": <code>: <detail>`. An **error** ignores the entry; a **warning** keeps it.

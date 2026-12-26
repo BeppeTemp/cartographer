@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -996,7 +997,7 @@ func missingKeyHint(k *kb.KB) string {
 	return msg + "no key in credentials_dir holds it: add " + name + ".age with that identity (it loads on the next call)"
 }
 
-func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverVersion string, latestVersion func() string, fb func() feedback.Destination, atlasURL func(requestContext) string, cc *conformanceCache, plugins []PluginInfo) Tool {
+func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverVersion string, latestVersion func() string, fb func() feedback.Destination, atlasURL func(requestContext) string, registry func(context.Context) map[string]any, cc *conformanceCache, plugins []PluginInfo) Tool {
 	return Tool{
 		Name:        "kb_status",
 		Description: "KB health in one call: concept counts, stale concepts, contradictions and gaps, git replication, capabilities (gate, state, key), source and search-miss counts, versions, conformance {findings, fixable, last_doctor, doctor_suggested} (doctor_suggested true: maintenance is due, see kb_review; skill cartographer-kb-doctor if the client has it), usage of skills and agents, foreign_tree (a mounted code repository). How to work in this KB: kb_guide. Read-only.",
@@ -1163,6 +1164,10 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 						result["relations_skipped"] = rel.Skipped
 					}
 				}
+			}
+			// What the KB registry says of this KB; absent without an entry.
+			if block := registry(ctx); block != nil {
+				result["registry"] = block
 			}
 			if len(gaps) > 0 {
 				// Newest first by frontmatter timestamp, then ID descending.
