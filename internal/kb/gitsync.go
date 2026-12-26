@@ -252,6 +252,21 @@ func (k *KB) hasLocalOnlyCommits() bool {
 	return n > 0
 }
 
+// LocalOnlyCommits counts the commits hasLocalOnlyCommits speaks of. Unlike
+// GitStatusSnapshot it needs no tracking ref of the current branch, so it also
+// counts for a branch never pushed; 0 also when git cannot count.
+func (k *KB) LocalOnlyCommits() int {
+	remote, ok := k.hasRemote()
+	if !ok {
+		return 0
+	}
+	n, err := gitx.LocalOnlyCount(k.Root, remote)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
 // ConfiguredBranch is the branch the operator chose for this KB, ok or not on
 // the remote yet: the server's override from the moment it is set, else the
 // `branch` of the settings.yaml committed on the remote's default branch as the

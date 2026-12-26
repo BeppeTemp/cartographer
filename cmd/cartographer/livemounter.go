@@ -23,7 +23,7 @@ import (
 
 // unmountCallTimeout bounds how long Unmount waits for the KB's calls in flight
 // before it closes the SQL index anyway.
-const unmountCallTimeout = 10 * time.Second
+var unmountCallTimeout = 10 * time.Second // a var for the tests
 
 // liveDeps is what every mounted KB is wired to, whenever it is mounted.
 type liveDeps struct {
@@ -56,6 +56,10 @@ type liveMounter struct {
 	mu     sync.RWMutex
 	order  []string
 	byName map[string]*liveKB
+	// leaving is the KB being unmounted until the others are rewired: their
+	// Mounts still resolve it, so signerFor answers for it. Guarded by mu.
+	leavingName   string
+	leavingSigner ed25519.PrivateKey
 	// retired are the KBs unmounted and not mounted again; guarded by op.
 	retired map[string]*kb.KB
 }
@@ -154,24 +158,47 @@ func (lm *liveMounter) Unmount(name string) {
 	// read the index, and commit what the flush must push.
 	drained := e.server.WaitCalls(unmountCallTimeout)
 	if !drained {
-		log.Printf("warning: KB %q: calls are still running after %s, unmounting anyway", name, unmountCallTimeout)
+		log.Printf("warning: KB %q: calls or a background sync are still running after %s, unmounting anyway", name, unmountCallTimeout)
 	}
 	flushPushes([]namedFlusher{{name: e.kb.Root, f: e.kb}}, shutdownPushFlushTimeout)
+	// A push that failed released its waiter too: say what stays behind.
+	if n := e.kb.LocalOnlyCommits(); n > 0 {
+		log.Printf("warning: KB %q: unmounted with %d commits not on its remote: they stay in %s, and go out when it is mounted again", name, n, e.kb.Root)
+	}
 	closeIndex(name, e.index)
 	// Rewired only now: a call in flight reads Mounts late, and a transfer that
 	// no longer finds its target unlinks the source instead of retargeting it.
 	// New requests already leave the KB out (mcpserver.mountsSeenBy).
 	lm.retired[name] = e.kb // calls still running filter by its rights
 	if drained {
-		// Later requests only need to know the name is gone: let the KB and
-		// what it holds in memory be collected.
 		e.kb.StopPushWorker()
-		lm.retired[name] = mcpserver.RetiredStandIn(e.kb)
+		lm.release(name, e)
+	} else {
+		go func() {
+			e.server.WaitIdle()
+			e.kb.StopPushWorker() // mounted again or not: the old KB is done
+			lm.op.Lock()
+			defer lm.op.Unlock()
+			if lm.retired[name] == e.kb { // not mounted again meanwhile
+				lm.release(name, e)
+				lm.wire()
+			}
+		}()
 	}
 	lm.wire()
+	lm.mu.Lock()
+	lm.leavingName, lm.leavingSigner = "", nil
+	lm.mu.Unlock()
 	// Last: until the flush is done, the shutdown flush still covers the KB.
 	lm.publish()
 	log.Printf("unmounted KB %q", name)
+}
+
+// release drops the unmounted KB for its stand-in: later requests only need to
+// know the name is gone, so the KB and what it holds in memory can be
+// collected. The caller holds op and rewires.
+func (lm *liveMounter) release(name string, e *liveKB) {
+	lm.retired[name] = mcpserver.RetiredStandIn(e.kb)
 }
 
 // setup wires the dedicated server of one KB: the start and Mount share it.
@@ -218,6 +245,9 @@ func (lm *liveMounter) add(name string, e *liveKB) {
 func (lm *liveMounter) remove(name string) {
 	lm.mu.Lock()
 	defer lm.mu.Unlock()
+	if e, ok := lm.byName[name]; ok {
+		lm.leavingName, lm.leavingSigner = name, e.signer
+	}
 	lm.order = slices.DeleteFunc(lm.order, func(n string) bool { return n == name })
 	delete(lm.byName, name)
 }
@@ -237,6 +267,9 @@ func (lm *liveMounter) signerFor(name string) ed25519.PrivateKey {
 	defer lm.mu.RUnlock()
 	if e, ok := lm.byName[name]; ok {
 		return e.signer
+	}
+	if name == lm.leavingName {
+		return lm.leavingSigner
 	}
 	return nil
 }

@@ -168,8 +168,9 @@ func (k *KB) SetDetached(v bool) {
 	}
 }
 
-// Use says a call served by another KB is about to use what the server keeps
-// open for this one (its search index, its push), so an unmount waits for
+// Use says a call served by another KB, or work that outlives its call (a
+// background read sync), is about to use what the server keeps open for this
+// one (its search index, its push), so an unmount waits for
 // done. ok is false, and nothing is held, once the unmount has sealed the KB:
 // until then a request past dispatch still gets it.
 func (k *KB) Use() (done func(), ok bool) {

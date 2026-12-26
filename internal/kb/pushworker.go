@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/gitx"
@@ -26,7 +27,7 @@ import (
 // pushMu-guarded state authoritative and pushWake a pure "recheck now" poke
 // avoids that class of race entirely.
 //
-// The worker is started lazily on first use (ensurePushWorker) and, unless
+// The worker is started lazily on first use (ensurePushWorkerLocked) and, unless
 // StopPushWorker ends it, runs for the lifetime of the process — parked on a channel
 // receive between signals. This is a deliberate, bounded "leak": one
 // goroutine per KB that scheduled a push, acceptable because the number of
@@ -35,14 +36,11 @@ import (
 // but a retry does (RetryPush, pushretry.go). FlushPush is a no-op without
 // starting it.
 
-// ensurePushWorker lazily starts the async push worker goroutine on first
-// use. Safe to call concurrently; the goroutine is started at most once per
-// KB (guarded by pushMu/pushStarted rather than sync.Once so that FlushPush
-// can cheaply check "was the worker ever started" without starting it as a
-// side effect).
-func (k *KB) ensurePushWorker() {
-	k.pushMu.Lock()
-	defer k.pushMu.Unlock()
+// ensurePushWorkerLocked lazily starts the async push worker goroutine on
+// first use. The caller holds pushMu, so the goroutine is started at most once
+// per KB (pushStarted rather than sync.Once, so that FlushPush can cheaply
+// check "was the worker ever started" without starting it as a side effect).
+func (k *KB) ensurePushWorkerLocked() {
 	if k.pushStarted {
 		return
 	}
@@ -71,10 +69,12 @@ func (k *KB) wakePushWorker() {
 // debounce window (pushLastSignal), so a burst of writes close together
 // results in exactly one push, issued SyncOutDebounce after the last one.
 func (k *KB) SchedulePush() {
-	k.ensurePushWorker()
+	// One hold of pushMu: between the two, a stopped worker would find nothing
+	// pending and end, leaving the push with nobody to run it.
 	k.pushMu.Lock()
 	k.pushPending = true
 	k.pushLastSignal = time.Now()
+	k.ensurePushWorkerLocked()
 	k.pushMu.Unlock()
 	k.wakePushWorker()
 }
@@ -123,8 +123,15 @@ func (k *KB) StopPushWorker() {
 	}
 }
 
+// PushWorkerRunning reports whether the push worker goroutine exists.
+func (k *KB) PushWorkerRunning() bool {
+	k.pushMu.Lock()
+	defer k.pushMu.Unlock()
+	return k.pushStarted
+}
+
 // pushWorkerLoop is the body of the per-KB async push worker goroutine
-// started by ensurePushWorker. It returns only after StopPushWorker.
+// started by ensurePushWorkerLocked. It returns only after StopPushWorker.
 func (k *KB) pushWorkerLoop() {
 	for {
 		k.pushMu.Lock()
@@ -214,11 +221,15 @@ func (k *KB) doAsyncPush() {
 	if syncErr == nil || handled {
 		return
 	}
+	name := k.AuthName // the mounted name; unset outside a server
+	if name == "" {
+		name = filepath.Base(k.Root)
+	}
 
 	var rce *gitx.RebaseConflictError
 	if errors.As(syncErr, &rce) {
-		fmt.Fprintf(os.Stderr, "cartographer: git conflict during async push: %v\n", syncErr)
+		fmt.Fprintf(os.Stderr, "cartographer: KB %q: git conflict during async push: %v\n", name, syncErr)
 		return
 	}
-	fmt.Fprintf(os.Stderr, "cartographer: async git push failed: %v\n", syncErr)
+	fmt.Fprintf(os.Stderr, "cartographer: KB %q: async git push failed: %v\n", name, syncErr)
 }

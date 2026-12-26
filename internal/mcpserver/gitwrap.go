@@ -693,14 +693,23 @@ func readRefreshFor(k *kb.KB) *readRefresh {
 	return v.(*readRefresh)
 }
 
+// startReadRefresh holds k with Use for as long as its goroutine runs, so an
+// unmount waits for it before it closes the index the sync reconciles; a sealed
+// KB starts nothing.
 func startReadRefresh(k *kb.KB, op string) {
+	done, ok := k.Use()
+	if !ok {
+		return
+	}
 	r := readRefreshFor(k)
 	if !r.running.CompareAndSwap(false, true) {
+		done()
 		return
 	}
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
+		defer done()
 		defer r.running.Store(false)
 		start := time.Now()
 		var fetchRan bool
