@@ -1004,6 +1004,15 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 		ReadOnly:    true,
 		InputSchema: json.RawMessage(`{"type":"object","properties":{}}`),
 		Handler: func(ctx requestContext, args json.RawMessage) (ToolResult, error) {
+			// A caller who reads only part of the KB is told its own rights and
+			// nothing else: every count below is of the whole KB.
+			if !WholeVisible(ctx, k, false) {
+				reduced := map[string]any{"kb": filepath.Base(k.Root)}
+				if a := accessFor(ctx, k); a != nil {
+					reduced["access"] = a
+				}
+				return jsonResult(reduced), nil
+			}
 			// One lint-inputs stamp for the review, work and lint getters below.
 			ctx = withLintStamp(ctx, k)
 			typeCounts := map[string]int{}
@@ -1117,6 +1126,9 @@ func toolKBStatus(k *kb.KB, misses *searchMissLog, reads *readAccessLog, serverV
 				"capabilities": kbCapabilities(k),
 				// The effective `language` of settings.yaml, the default included.
 				"language": k.Language(),
+			}
+			if a := accessFor(ctx, k); a != nil {
+				result["access"] = a
 			}
 			// A mounted code repository (a foreign tree with real pages, or one the
 			// operator allowed): manifest names only, never a path. Absent for an

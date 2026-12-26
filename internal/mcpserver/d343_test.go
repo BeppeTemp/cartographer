@@ -40,7 +40,7 @@ func TestPolicyDenialsCarryReasonCodes(t *testing.T) {
 		{"read-only write", ro, "concept_new", `{"id":"manutenzione/n","template":"runbook"}`, "read_only_token"},
 		{"read-only whole-kb write", ro, "map_create", `{"name":"x"}`, "read_only_token"},
 		{"artifacts read-only", auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true, ReadOnlyArtifacts: true}}}, "artifact_write", `{}`, "artifacts_read_only"},
-		{"scoped whole-kb", ro, "kb_status", `{}`, "needs_whole_kb"},
+		{"scoped whole-kb", ro, "kb_review", `{}`, "needs_whole_kb"},
 		{"service secrets", rw, "service_get", `{"service_id":"s","resolve_secrets":true}`, "needs_whole_kb"},
 		{"move rewrite", rw, "concept_move", `{"source_id":"manutenzione/test-runbook","target_id":"manutenzione/m"}`, "needs_whole_kb"},
 		{"archive scoped", rw, "concept_archive", `{"id":"manutenzione/test-runbook","if_match":"x"}`, "needs_whole_kb"},
@@ -349,7 +349,7 @@ func TestWholeKBToolOnAKBOutsideTheTokenScope(t *testing.T) {
 		{"scoped kb", "kb-a", "needs_whole_kb"},
 	}
 	for _, c := range cases {
-		err := authorizeTool(pol, k, c.kb, "kb_status", json.RawMessage(`{}`))
+		err := authorizeTool(pol, k, c.kb, "kb_review", json.RawMessage(`{}`))
 		if err == nil || !strings.HasPrefix(err.Error(), "forbidden: "+c.code+": ") {
 			t.Errorf("%s: got %v, want %s", c.name, err, c.code)
 		}

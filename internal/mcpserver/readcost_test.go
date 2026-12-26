@@ -85,18 +85,14 @@ func TestKBStatusReadCost(t *testing.T) {
 		t.Fatalf("neighbourhood_bytes %+v", rc.NeighbourhoodBytes)
 	}
 
-	// A caller who cannot see hidden/ gets the numbers of a KB without it.
+	// A caller who cannot see hidden/ gets no whole-KB numbers at all.
 	ctx := restrictedContext(auth.Policy{Permissions: []auth.Permission{{KB: "docs", Maps: []string{"visible"}}}})
 	res, err := s.Tools()["kb_status"].Handler(ctx, json.RawMessage(`{}`))
 	if err != nil || res.IsError {
 		t.Fatalf("kb_status: %v %+v", err, res.Content)
 	}
-	var out struct {
-		ReadCost kb.ReadCost `json:"read_cost"`
-	}
-	_ = json.Unmarshal([]byte(res.Content[0].Text), &out)
-	if out.ReadCost.ConceptBytes.Max != a || out.ReadCost.NeighbourhoodBytes.Max != a+b {
-		t.Fatalf("restricted read_cost counts a hidden concept: %+v", out.ReadCost)
+	if strings.Contains(res.Content[0].Text, `"read_cost"`) {
+		t.Fatalf("a scoped caller got read_cost: %s", res.Content[0].Text)
 	}
 }
 

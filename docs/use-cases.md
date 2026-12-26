@@ -221,8 +221,9 @@ shows in `concept_history` and `changes_since` with its tool name only, no subje
 
 **What it costs.** A principal whose rules name maps or journals is not a whole-KB reader, and the
 tools that have no partial meaning refuse it with `needs_whole_kb`: `index_get`, `log_tail`,
-`log_append`, `kb_status`, `lint`, `validate`, `gate_check`, `source_register`, `artifact_read` and the
-rest of the whole-KB class (transport-auth.md §How a permission is enforced). The team can read and
+`log_append`, `lint`, `validate`, `gate_check`, `source_register`, `artifact_read` and the
+rest of the whole-KB class (transport-auth.md §How a permission is enforced); `kb_status` answers, with the
+caller's own `access` only. The team can read and
 write pages in its Maps, but registering a Source, closing with `gate_check` or appending to the log
 (steps of the bundled ingest procedure) is left to a curator with the whole-KB role. When that division
 does not fit how the team works, the restricted pages belong in a separate KB, linked with
