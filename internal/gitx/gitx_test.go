@@ -891,6 +891,7 @@ func TestRepoNameFromURL(t *testing.T) {
 		"git@example.com:group/sub/kb-a.git":        "kb-a",
 		"git@example.com:kb-a.git":                  "kb-a",
 		"file:///srv/forge/kb-a.git":                "kb-a",
+		`C:\forge\kb-a.git`:                         "kb-a",
 	} {
 		if got := RepoNameFromURL(url); got != want {
 			t.Errorf("RepoNameFromURL(%q) = %q, want %q", url, got, want)

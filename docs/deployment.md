@@ -389,7 +389,7 @@ sync that follows the remote handles fetch/push on subsequent writes
 (`cmd/cartographer/bootstrap.go`). Requires `--data`/`CARTOGRAPHER_DATA`/`data:` as the destination
 directory for clones. A remote is an scp-like address, an `https`/`http`/`ssh`/`git`/`file` URL or a local path; one starting with `-`, using git's `<transport>::<address>` helper syntax (`ext::`, `fd::`) or any other scheme (`ftp://`, `rsync://`) is refused before git runs (`gitx.ValidateRemote`), and git itself is limited to those schemes (`GIT_ALLOW_PROTOCOL`, unless the environment sets it). A remote that is still empty clones to a branch with no commit, named by the
 host's git (often `master`), and Meridian does not mount it: `serve` never creates a KB (D906), so it
-fails naming `cartographer kb create`. `kb create <name> --remote <url>` is what fills an empty remote: the KB is
+fails naming `cartographer kb create`. The one exception is a registry KB: an empty or forge-initialised remote is scaffolded by the server as `kb create` does, and any other content that is not a KB is refused (`kb-registry.md` §Creating a KB; no trigger calls it yet). `kb create <name> --remote <url>` is what fills an empty remote: the KB is
 pinned to `main` and given its initial commit, which it pushes as the remote's first branch. From then on writes follow the remote's
 default branch (`concurrency.md` §How changes land, D264), unless the `settings.yaml` committed on that
 default branch sets `branch` (D335, D903): a fresh clone is then checked out on that branch, and the first
