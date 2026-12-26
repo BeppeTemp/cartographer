@@ -192,15 +192,21 @@ func cmdServe(args []string) int {
 	serverGrantsHook = grantsHookFrom(serverHooks)
 
 	configPath := envFallback(*configFlag, "CARTOGRAPHER_CONFIG")
+	grants := newGrantOverlay(cfg.Auth)
 	runServe(cfg, &authReload{
-		Path:  configPath,
-		Files: tokenFiles,
+		Path:   configPath,
+		Files:  tokenFiles,
+		Grants: grants,
 		Load: func() (config.AuthConfig, error) {
 			c, err := loadServeConfigState(fs, overrides, *configFlag, true, tokenFiles)
 			if err != nil {
 				return config.AuthConfig{}, err
 			}
-			return config.ExpandPluginRoles(c.Auth, serverPlugins, time.Time{})
+			a, err := config.ExpandPluginRoles(c.Auth, serverPlugins, time.Time{})
+			if err != nil {
+				return a, err
+			}
+			return grants.apply(a), nil
 		},
 	})
 	return 0
@@ -1151,6 +1157,9 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 			}
 			if registry = f; registry != nil {
 				defer registry.wait()
+				if reload != nil && reload.Reloader() != nil {
+					registry.overlay, registry.reloader = reload.Grants, reload.Reloader()
+				}
 				registry.pass()
 			}
 		}
