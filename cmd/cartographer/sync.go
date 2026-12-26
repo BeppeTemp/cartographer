@@ -435,7 +435,13 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		// Under the lock, so concurrent session-start syncs replace a stale
 		// service once: the next one in line finds it already current.
 		if opts.RepairService {
-			repairStaleServiceBeforeSync(cfg.ServerURL)
+			for _, name := range activeServers(cfg) {
+				view, err := serverView(cfg, name)
+				if err != nil {
+					return syncResult{}, err
+				}
+				repairStaleServiceBeforeSync(view.ServerURL)
+			}
 		}
 	}
 	// Under the lock: it rewrites the config and the lockfile (D898).
@@ -474,14 +480,17 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	// .cartographer.yaml first, so a failed sync_pull, an unverifiable
 	// signature or a cross-KB collision (D171) left a machine reconfigured for
 	// a sync that never happened — and the error said nothing about it.
-	// The first server's view is cfg itself, so its cache is saved below.
+	// One server: its view is cfg itself, so its cache is saved below. Several:
+	// each has its own view, and fleet merges them.
 	var answer serverFactsResult
-	for _, name := range activeServers(cfg) {
-		view, err := serverView(cfg, name)
-		if err != nil {
+	var fleet *serverFleet
+	if len(activeServers(cfg)) > 1 {
+		if fleet, answer, err = syncFleetFacts(out, errw, cfg, dir, targets, opts.DryRun); err != nil {
 			return syncResult{}, err
 		}
-		answer = syncOneServerFacts(out, errw, view, dir, targets, opts.DryRun, true)
+		previousKnownKBs = fleet.previous
+	} else {
+		answer = syncOneServerFacts(out, errw, cfg, dir, targets, opts.DryRun, true)
 	}
 	defer func() { cfg.HeldKBs = nil }()
 	facts, healthErr, kbs, held := answer.facts, answer.healthErr, answer.kbs, answer.held
@@ -502,6 +511,9 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 			skippedKBNames = append(skippedKBNames, k.Name)
 		}
 	}
+	if fleet != nil {
+		skippedKBNames = heldNames(held)
+	}
 	pre, widened, commitDerived, err := deriveWorkspaceBindings(cfg, targets, dir, opts.DryRun, skippedKBNames, errw)
 	if err != nil {
 		return syncResult{}, fmt.Errorf("%w (no configuration was modified)", err)
@@ -509,7 +521,12 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	// After the derivation: the routed `?kbs=` and the per-KB entries carry the
 	// lineage KBs of the sync that learned them.
 	if healthErr == nil {
-		if entriesByProvider, err = entriesByProviderForKBs(cfg, targets, cfg.ServerName, cfg.ServerURL, entryKBs, routedPath); err != nil {
+		if fleet != nil {
+			entriesByProvider, err = fleet.entries(targets)
+		} else {
+			entriesByProvider, err = entriesByProviderForKBs(cfg, targets, cfg.ServerName, cfg.ServerURL, entryKBs, routedPath)
+		}
+		if err != nil {
 			return syncResult{}, err
 		}
 	}
@@ -519,6 +536,9 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	// is gone) is left as it is and reported at the end, like one bound to a KB
 	// that could not be pulled; the others proceed (#1502, D257).
 	projections, providerFailures := allProjectionsPartial(cfg, targets, dir)
+	if fleet != nil {
+		projections, providerFailures = fleet.holdAmbiguous(targets, projections, providerFailures)
+	}
 	if len(providerFailures) > 0 {
 		failedProviders := map[string]bool{}
 		for _, f := range providerFailures {
@@ -569,7 +589,12 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		claudeDirs, claudeDirWarnings := claudeConfigDirs(dir, cfg)
 		beforeSnap := snapshotMCPConfigFiles(targets, dir, claudeDirs)
 		noteOnDiskBridgeCommand(targets, entriesByProvider, dir, claudeDirs)
-		removedNames, _, err := removeMCPEntries(cfg.ServerName, previousKnownKBs, providersToClear(targets, entriesByProvider), dir, claudeDirs, cfg.Auth, cfg.TokenEnv(), opts.DryRun, entriesByProvider)
+		var removedNames map[string][]string
+		if fleet != nil {
+			removedNames, err = fleet.removeEntries(providersToClear(targets, entriesByProvider), dir, claudeDirs, opts.DryRun, entriesByProvider)
+		} else {
+			removedNames, _, err = removeMCPEntries(cfg.ServerName, previousKnownKBs, providersToClear(targets, entriesByProvider), dir, claudeDirs, cfg.Auth, cfg.TokenEnv(), opts.DryRun, entriesByProvider)
+		}
 		// A symlinked config file or directory is refused for its provider
 		// only (D148): a warning, and the other providers proceed.
 		var refusalNotes []string
@@ -591,6 +616,9 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		warnings = appendUnique(append(warnings, authorWarnings...), refusalNotes...)
 		if w := literalTokenWarning(cfg.Auth, cfg.Token); w != "" {
 			warnings = append(warnings, w)
+		}
+		if fleet != nil {
+			warnings = fleet.tokenWarnings(warnings)
 		}
 		if slices.Contains(targets, string(configurator.ProviderClaudeCode)) {
 			warnings = append(warnings, claudeDirWarnings...)
@@ -671,6 +699,9 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 			}
 		}
 		for _, h := range held {
+			if h.Reason == heldUnreachable {
+				continue // said once per server
+			}
 			if len(followers) > 0 || transversalNamed(heldTransversal, h.Name) {
 				fmt.Fprintf(out, "held %s: the server could not mount it (%s), its files stay\n", escapeControl(h.Name), escapeControl(h.Reason))
 			}
@@ -722,6 +753,9 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 			// Approvals that still stand move to the approval hash with no prompt.
 			fillApprovalHashes(cfg, manifests, len(pullFailures) == 0)
 			approvals = cfg.ApprovedMCPHashes()
+			if fleet != nil {
+				fleet.keepCaches(len(opts.Clients) > 0)
+			}
 			err := clientconfig.Save(dir, cfg)
 			cfg.KnownKBs = mounted
 			if err != nil {
@@ -736,8 +770,18 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	}
 	var pruneDenied []string
 	writeDenied := slices.Clone(hookDenied)
-	port := portabilityFor(cfg, opts.Streams, held, followers, heldTransversal).collecting(&pruneDenied, &writeDenied)
+	lockHeld := held
+	if fleet != nil {
+		lockHeld = fleet.lockHeld(held)
+		for p, names := range heldTransversal {
+			heldTransversal[p] = fleet.spellings(names)
+		}
+	}
+	port := portabilityFor(cfg, opts.Streams, lockHeld, followers, heldTransversal).collecting(&pruneDenied, &writeDenied)
 	port.RemovalChanged = removalChanged
+	if fleet != nil {
+		port.MCPReservedNames = cfg.ServerNames()
+	}
 	results, err := materializeForProviders(manifests, projections, dir, facts.Version, opts.DryRun, opts.NoHeal, port, kbOrderForProviders(cfg, targets), approvals)
 	if err != nil {
 		return syncResult{}, err
@@ -765,7 +809,11 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		r.ChangedFile = file
 		results[p] = r
 	}
-	if opts.OnApplied != nil && !opts.DryRun && len(pullFailures) == 0 && len(providerFailures) == 0 &&
+	var unreachable []string
+	if fleet != nil {
+		unreachable = fleet.unreachable()
+	}
+	if opts.OnApplied != nil && !opts.DryRun && len(unreachable) == 0 && len(pullFailures) == 0 && len(providerFailures) == 0 &&
 		len(unreadable) == 0 && len(pruneDenied) == 0 && len(writeDenied) == 0 && len(syncSkippedParts(refusedMCP, results)) == 0 {
 		opts.OnApplied()
 	}
@@ -793,6 +841,9 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		for _, f := range providerFailures {
 			errs = append(errs, fmt.Sprintf("%s: %v", f.Provider, f.Err))
 		}
+		for _, s := range unreachable {
+			errs = append(errs, s+": unreachable")
+		}
 		firePluginEvent(cfg, eventSyncAfter, eventFields(eventSyncAfter, targets, lockedBefore, results, errs), errw)
 	}
 	refused := markUnusable(syncSkippedParts(refusedMCP, results), unusableMCP)
@@ -814,8 +865,8 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 			delete(refused, p)
 		}
 	}
-	if len(pullFailures) > 0 || len(providerFailures) > 0 {
-		return syncResult{Revision: commonRevision(results, targets), Applied: results, Refused: refused, CorruptMCP: corruptMCP, UnusableConfig: unusableMCP, Unreadable: unreadable, PruneDenied: slices.Sorted(slices.Values(pruneDenied)), WriteDenied: denialLines(writeDenied)}, partialSyncError{Failures: pullFailures, Skipped: skipped, Providers: providerFailures}
+	if len(pullFailures) > 0 || len(providerFailures) > 0 || len(unreachable) > 0 {
+		return syncResult{Revision: commonRevision(results, targets), Applied: results, Refused: refused, CorruptMCP: corruptMCP, UnusableConfig: unusableMCP, Unreadable: unreadable, PruneDenied: slices.Sorted(slices.Values(pruneDenied)), WriteDenied: denialLines(writeDenied)}, partialSyncError{Failures: pullFailures, Skipped: skipped, Providers: providerFailures, Unreachable: unreachable}
 	}
 	return syncResult{Revision: commonRevision(results, targets), Applied: results, Refused: refused, CorruptMCP: corruptMCP, UnusableConfig: unusableMCP, Unreadable: unreadable, PruneDenied: slices.Sorted(slices.Values(pruneDenied)), WriteDenied: denialLines(writeDenied)}, nil
 }
@@ -830,6 +881,8 @@ type partialSyncError struct {
 	// Providers are the providers left untouched because their projections
 	// could not be resolved (#1502).
 	Providers []providerFailure
+	// Unreachable are the servers, of several, that did not answer.
+	Unreachable []string
 }
 
 func (e partialSyncError) Error() string {
@@ -854,6 +907,12 @@ func (e partialSyncError) Error() string {
 		for _, f := range e.Providers {
 			fmt.Fprintf(&b, "\n  %s: %v", f.Provider, f.Err)
 		}
+	}
+	for _, s := range e.Unreachable {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, "[%s] unreachable: its KBs are held as they were", escapeControl(s))
 	}
 	return b.String()
 }
@@ -905,6 +964,20 @@ func dropUnbuiltProviders(targets []string, projections []syncProjection, manife
 // token is still a 401 further down. Nothing downstream is removed; this only
 // moves the diagnosis earlier.
 func preflightEnvironment(cfg *clientconfig.Config) error {
+	for _, name := range activeServers(cfg) {
+		view, err := serverView(cfg, name)
+		if err != nil {
+			return err
+		}
+		if err := preflightServer(view); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// preflightServer is preflightEnvironment for the server cfg views.
+func preflightServer(cfg *clientconfig.Config) error {
 	// Before the lock and before any write: a refused URL leaves every file as
 	// it was (D1023).
 	if err := client.CheckServerURL(cfg.ServerURL, cfg.InsecureHTTPAllowed()); err != nil {
