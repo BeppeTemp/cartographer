@@ -132,6 +132,25 @@ func TestRun_MalformedRegistryEntry(t *testing.T) {
 	}
 }
 
+// AC-paths-text-escaped-9
+func TestRun_RepairedRegistryDescription(t *testing.T) {
+	t.Parallel()
+	k := tempKB(t)
+	writeFile(t, k.Root, "paths.yaml", "repos:\n  tools:\n    description: |\n      line one\n      line two\n")
+	writeFile(t, k.DataRoot(), "arch/a.md", "---\ntype: Note\ntitle: A\n---\n{{repo:tools}}\n")
+	findings, err := Run(k, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := findingsOf(findings, "contract_malformed")
+	if len(got) != 1 || got[0].Path != "paths.yaml" || !strings.Contains(got[0].Message, "repos.tools") {
+		t.Errorf("contract_malformed = %+v", got)
+	}
+	if got := findingsOf(findings, "unknown_placeholder"); len(got) != 0 {
+		t.Errorf("unknown_placeholder = %+v", got)
+	}
+}
+
 func TestRun_MachinePathSuggestsDeclaredKey(t *testing.T) {
 	t.Parallel()
 	k := tempKB(t)
