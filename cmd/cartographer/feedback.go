@@ -291,6 +291,8 @@ func (f *feedbackFacts) readStatus(c *client.MCPClient, t kbTarget) {
 			Destination string `json:"destination"`
 			URLTemplate string `json:"url_template"`
 		} `json:"feedback"`
+		Access json.RawMessage `json:"access"`
+		Total  *int            `json:"total"`
 	}
 	raw, err := callTool(c, t, "kb_status", map[string]any{})
 	if err == nil {
@@ -298,6 +300,12 @@ func (f *feedbackFacts) readStatus(c *client.MCPClient, t kbTarget) {
 	}
 	if err != nil {
 		f.notes = append(f.notes, "not collected: the server version and destination ("+serverFailure(err)+")")
+		return
+	}
+	// A token that reads only part of the KB is answered with its own rights
+	// and nothing else: a success that carries none of these facts.
+	if st.Access != nil && st.Total == nil {
+		f.notes = append(f.notes, "not collected: the server version and destination (the token reads only part of the KB)")
 		return
 	}
 	f.serverVersion, f.latest = st.ServerVersion, st.LatestVersion

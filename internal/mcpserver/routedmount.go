@@ -194,25 +194,13 @@ func (m *MultiKBServer) buildRouted(ms *mountSet, set []string, mode routedMode)
 	routed.SetAuthorizer(func(ctx context.Context, tool string, args json.RawMessage) error {
 		if tool != "" {
 			// Fail-closed: an unknown name requires write (ToolRequiresWrite).
-			if mode == routedBridgeReadOnly && routed.toolWrites(tool) {
-				return deny(denyUnboundFolder)
-			}
-			// A write is refused here, not left to the target KB: a read-write
-			// token would be accepted there (D1184).
-			if mode == routedReadMin && routed.toolWrites(tool) {
-				return deny(denyReadOnlyProfile)
-			}
-			// #1409: the KBs the client set read-only. The all-KBs case is a
-			// mode; a strict subset is read from the request context (TRAP: the
-			// names never live on the cached view). A tokenReadOnly view leaves
-			// the refusal to the target KB (read_only_token).
 			if routed.toolWrites(tool) {
-				target, hit := writesReadOnlyKB(ctx, set, args)
-				if mode == routedKBsReadOnly {
-					return deny(denyReadOnlyKB, readOnlyKBHint(ctx, target))
-				}
-				if mode == routedNormal && hit {
-					return deny(denyReadOnlyKB, readOnlyKBHint(ctx, target))
+				switch code, target := sessionWriteDenial(ctx, mode, set, args); code {
+				case "":
+				case denyReadOnlyKB:
+					return deny(code, readOnlyKBHint(ctx, target))
+				default:
+					return deny(code)
 				}
 			}
 			return nil
@@ -230,10 +218,39 @@ func (m *MultiKBServer) buildRouted(ms *mountSet, set []string, mode routedMode)
 		}
 		return lastErr
 	})
-	for _, t := range m.unionTools(ms, set, routed) {
+	for _, t := range m.unionTools(ms, set, mode, routed) {
 		routed.RegisterTool(t)
 	}
 	return routed
+}
+
+// sessionWriteDenial is the code the connection itself refuses a write with,
+// "" when it does not; target is the KB a read_only_kb refusal names. A write
+// that passes here is still decided by the target KB's policy.
+//
+// The routed authorizer and the `access` of kb_status (withSessionAccess) both
+// ask it: a new session limit goes here, or `access` promises a refused write.
+func sessionWriteDenial(ctx context.Context, mode routedMode, set []string, args json.RawMessage) (code, target string) {
+	switch mode {
+	case routedBridgeReadOnly:
+		return denyUnboundFolder, ""
+	// A write is refused here, not left to the target KB: a read-write token
+	// would be accepted there (D1184).
+	case routedReadMin:
+		return denyReadOnlyProfile, ""
+	// #1409: the KBs the client set read-only. The all-KBs case is a mode; a
+	// strict subset is read from the request context (TRAP: the names never
+	// live on the cached view). A tokenReadOnly view leaves the refusal to the
+	// target KB (read_only_token).
+	case routedKBsReadOnly:
+		target, _ = writesReadOnlyKB(ctx, set, args)
+		return denyReadOnlyKB, target
+	case routedNormal:
+		if target, hit := writesReadOnlyKB(ctx, set, args); hit {
+			return denyReadOnlyKB, target
+		}
+	}
+	return "", ""
 }
 
 // routedUnknownKey carries the request's unknown `kbs` names from the HTTP
@@ -702,7 +719,7 @@ func (s *mountSet) mountedNames() []string {
 // silently hide a tool from a KB that registers it because a sibling KB does
 // not; the union registers it once and refuses it per KB at dispatch, with an
 // error naming the KB — which is the answer a caller can act on.
-func (m *MultiKBServer) unionTools(ms *mountSet, set []string, sink *Server) []Tool {
+func (m *MultiKBServer) unionTools(ms *mountSet, set []string, mode routedMode, sink *Server) []Tool {
 	seen := map[string]bool{}
 	var out []Tool
 	for _, name := range set {
@@ -723,7 +740,7 @@ func (m *MultiKBServer) unionTools(ms *mountSet, set []string, sink *Server) []T
 			}
 			routedTool := *t
 			routedTool.InputSchema = withKBProperty(t.InputSchema, len(set) >= 2)
-			routedTool.Handler = m.routedHandler(ms, toolName, set, sink)
+			routedTool.Handler = m.routedHandler(ms, toolName, set, mode, sink)
 			routedTool.AcceptsKB = true
 			out = append(out, routedTool)
 		}
@@ -736,7 +753,11 @@ func (m *MultiKBServer) unionTools(ms *mountSet, set []string, sink *Server) []T
 // entry point the per-KB endpoint uses, so authorization, audit, the
 // read/write classification and the git wrapper are the per-KB ones,
 // unchanged, applied to the KB actually named.
-func (m *MultiKBServer) routedHandler(ms *mountSet, toolName string, set []string, sink *Server) func(context.Context, json.RawMessage) (ToolResult, error) {
+//
+// What the connection adds to a kb_status answer is added here, per call: the
+// session limit of `access` comes from sessionWriteDenial, which the routed
+// authorizer shares.
+func (m *MultiKBServer) routedHandler(ms *mountSet, toolName string, set []string, mode routedMode, sink *Server) func(context.Context, json.RawMessage) (ToolResult, error) {
 	return func(ctx context.Context, args json.RawMessage) (ToolResult, error) {
 		// A refusal decided here never reaches a KB server, so it is audited
 		// here, as the denial the target KB would have recorded. The KB is
@@ -801,6 +822,7 @@ func (m *MultiKBServer) routedHandler(ms *mountSet, toolName string, set []strin
 		}
 		res := srv.callTool(withRoutedSet(ctx, set), toolName, rest)
 		if toolName == "kb_status" && !res.IsError {
+			res = withSessionAccess(ctx, res, mode, set, kbName)
 			res = m.withConnectionNotice(ms, ctx, res, set, routedUnknown(ctx), routedRenamed(ctx))
 		}
 		return res, nil
@@ -867,6 +889,46 @@ func (m *MultiKBServer) CallKB(ctx context.Context, name, tool string, args json
 		defer done()
 	}
 	return srv.callTool(ctx, tool, args)
+}
+
+// withSessionAccess narrows the `access` of a kb_status result of KB name when
+// the connection cannot write it: write, secrets and artifacts become false
+// (their write tools are refused; service_get with resolve_secrets is a read
+// tool and still resolves) and `limited` carries the code of the refusal. A
+// session that is not limited, a result without `access` and one that does not
+// decode are returned unchanged.
+func withSessionAccess(ctx context.Context, res ToolResult, mode routedMode, set []string, name string) ToolResult {
+	// The question is a write to this KB alone, never the call's own arguments.
+	args, err := json.Marshal(map[string]string{routedKBArgument: name})
+	if err != nil {
+		return res
+	}
+	code, _ := sessionWriteDenial(ctx, mode, set, args)
+	if code == "" || len(res.Content) == 0 {
+		return res
+	}
+	var obj, access map[string]json.RawMessage
+	if json.Unmarshal([]byte(res.Content[0].Text), &obj) != nil || json.Unmarshal(obj["access"], &access) != nil || access == nil {
+		return res
+	}
+	limited, err := json.Marshal(code)
+	if err != nil {
+		return res
+	}
+	for _, key := range []string{"write", "secrets", "artifacts"} {
+		access[key] = json.RawMessage("false")
+	}
+	access["limited"] = limited
+	if obj["access"], err = json.Marshal(access); err != nil {
+		return res
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return res
+	}
+	res.Content = append([]ContentBlock(nil), res.Content...)
+	res.Content[0].Text = string(out)
+	return res
 }
 
 // routedConnectionHint is the fixed text of kb_status.connection.hint.

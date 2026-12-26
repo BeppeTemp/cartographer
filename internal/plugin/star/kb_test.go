@@ -479,4 +479,8 @@ func TestMCPKBServerPlugins(t *testing.T) {
 	if got, err := NewMCPKB(statusClient{`{"concepts":3}`}).ServerPlugins(context.Background(), "kb-a"); err != nil || len(got) != 0 {
 		t.Errorf("an old server: %+v %v", got, err)
 	}
+	// The reduced answer of a scoped caller is not "no plugin served".
+	if _, err := NewMCPKB(statusClient{`{"kb":"kb-a","access":{}}`}).ServerPlugins(context.Background(), "kb-a"); err == nil || !strings.Contains(err.Error(), "needs_whole_kb") {
+		t.Errorf("a scoped caller: %v", err)
+	}
 }

@@ -213,3 +213,66 @@ func TestKBStatusScopedCallerGetsOnlyAccess(t *testing.T) {
 		t.Errorf("no grant: %s", text)
 	}
 }
+
+// sessionAccess is the `access` of KB kb-a as the connection at path reads it.
+func sessionAccess(t *testing.T, f *viewFixture, token, path string) map[string]any {
+	t.Helper()
+	res := f.call(t, token, path, "kb_status", map[string]any{"kb": "kb-a"})
+	if res.IsError {
+		t.Fatalf("%s: kb_status: %+v", path, res)
+	}
+	access, ok := decodeJSON(t, res.Content[0].Text)["access"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s: no access: %s", path, res.Content[0].Text)
+	}
+	return access
+}
+
+// AC-caller-access-8, AC-caller-access-9: `limited` carries the code a real
+// write is refused with, and is absent where the write passes the session.
+func TestRoutedKBStatusAccessFollowsTheSession(t *testing.T) {
+	t.Parallel()
+	f := newViewFixture(t, nil, "kb-a", "kb-b")
+	for _, c := range []struct{ query, limited string }{
+		{"?access=read", denyUnboundFolder},
+		{"?access=read-min", denyReadOnlyProfile},
+		{"?readonly=kb-a", denyReadOnlyKB},
+		{"?readonly=kb-a,kb-b", denyReadOnlyKB},
+		{"?readonly=kb-b", ""},
+		{"", ""},
+	} {
+		path := RoutedMountPath + c.query
+		got := sessionAccess(t, f, tokAdmin, path)
+		want := map[string]any{"read": true, "write": true, "secrets": true, "artifacts": true}
+		if c.limited != "" {
+			want = map[string]any{"read": true, "write": false, "secrets": false, "artifacts": false, "limited": c.limited}
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%q: access = %v, want %v", c.query, got, want)
+		}
+		args := writeArgs("kb-a")
+		args["frontmatter"] = map[string]any{"type": "Runbook", "title": "x"}
+		args["body"] = "See [marker](marker.md)."
+		res := f.call(t, tokAdmin, path, "concept_write", args)
+		if c.limited == "" && res.IsError {
+			t.Errorf("%q: write refused: %+v", c.query, res)
+		}
+		if c.limited != "" && (!res.IsError || !strings.Contains(res.Content[0].Text, "forbidden: "+c.limited)) {
+			t.Errorf("%q: write = %+v, want %s", c.query, res, c.limited)
+		}
+	}
+}
+
+// AC-caller-access-10: the overlay is per call; no request leaves a mark on
+// the cached view. A strict ?readonly= shares the view of a normal connection.
+func TestRoutedKBStatusAccessLeavesTheViewAlone(t *testing.T) {
+	t.Parallel()
+	f := newViewFixture(t, nil, "kb-a", "kb-b")
+	queries := []string{"", "?readonly=kb-a", "?access=read", "?access=read-min"}
+	want := []any{nil, denyReadOnlyKB, denyUnboundFolder, denyReadOnlyProfile}
+	for _, i := range []int{0, 1, 2, 3, 3, 2, 1, 0, 1, 0} {
+		if got := sessionAccess(t, f, tokAdmin, RoutedMountPath+queries[i])["limited"]; got != want[i] {
+			t.Errorf("%q: limited = %v, want %v", queries[i], got, want[i])
+		}
+	}
+}

@@ -3,6 +3,7 @@ package star
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/BeppeTemp/cartographer/internal/plugin/starcore"
 	"sync"
 	"time"
@@ -95,9 +96,15 @@ func (m *MCPKB) ServerPlugins(ctx context.Context, kbName string) ([]starcore.Se
 			Name, Version string
 			Tools         []string
 		} `json:"plugins"`
+		Access, Total json.RawMessage
 	}
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return nil, err
+	}
+	// A caller scoped to maps, journals or types gets `access` and no totals:
+	// that answer says nothing about plugins.
+	if st.Access != nil && st.Total == nil {
+		return nil, errors.New("forbidden: needs_whole_kb: the plugins served are told only to a caller who reads the whole KB")
 	}
 	out := make([]starcore.ServerPlugin, len(st.Plugins))
 	for i, p := range st.Plugins {
