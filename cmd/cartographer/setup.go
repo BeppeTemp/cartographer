@@ -577,6 +577,10 @@ func gatherSetupFacts(o setupOptions) (setupFacts, error) {
 			f.TimerOptOut, f.TrayOptOut = clientconfig.MachineOptOuts(dir)
 		}
 		if loadErr == nil {
+			// Setup ends in a connect: refused now, with nothing changed.
+			if err := refuseSeveralServers(cfg, "setup", dir); err != nil {
+				return f, err
+			}
 			f.ClientURL = cfg.ServerURL
 			f.TimerOptOut = cfg.SyncTimerOptOut
 			f.TrayOptOut = cfg.TrayOptOut

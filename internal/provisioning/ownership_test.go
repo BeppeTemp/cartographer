@@ -371,3 +371,10 @@ func TestApply_UnrecordedHookDestinationIsKept(t *testing.T) {
 		}
 	}
 }
+
+func TestApply_MCPDescriptorNeverReadsAnotherServersToken(t *testing.T) {
+	res, err := applyMCP(t, configurator.ProviderClaudeCode, t.TempDir(), "tools", `{"type":"http","url":"https://kb.example.com/mcp?t=${TWO_TOKEN}"}`, provisioning.Lock{}, func(o *provisioning.ApplyOptions) { o.MCPTokenEnvs = []string{"TWO_TOKEN"} })
+	if err != nil || !hasWarning(res, "mcp/tools", "token variable") {
+		t.Errorf("not refused: %v %v", err, res.Warnings)
+	}
+}

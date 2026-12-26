@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
@@ -150,7 +152,14 @@ func (d cliMCPExecDeps) ApprovedBinding(kb, slug string) string {
 	return d.cfg.MCPApprovals[kb][slug].SecretBinding
 }
 
-func (cliMCPExecDeps) Environ() []string { return os.Environ() }
+// Environ hides every token variable of a list of several servers.
+func (d cliMCPExecDeps) Environ() []string {
+	hidden := serverTokenEnvs(d.cfg)
+	return slices.DeleteFunc(os.Environ(), func(e string) bool {
+		k, _, _ := strings.Cut(e, "=")
+		return slices.ContainsFunc(hidden, func(h string) bool { return strings.EqualFold(h, k) })
+	})
+}
 
 // TokenEnv is the variable carrying the bearer token: the launcher keeps it
 // for its own calls and hides it from the descriptor and the child.

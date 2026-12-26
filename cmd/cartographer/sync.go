@@ -492,7 +492,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	} else {
 		answer = syncOneServerFacts(out, errw, cfg, dir, targets, opts.DryRun, true)
 	}
-	defer func() { cfg.HeldKBs = nil }()
+	defer func() { cfg.HeldKBs, cfg.HeldServers = nil, nil }()
 	facts, healthErr, kbs, held := answer.facts, answer.healthErr, answer.kbs, answer.held
 	entryKBs, routedPath := answer.entryKBs, answer.routedPath
 	var entriesByProvider map[string][]mcpEntry

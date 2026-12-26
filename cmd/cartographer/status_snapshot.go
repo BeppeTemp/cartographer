@@ -435,7 +435,7 @@ func authorizedFor(cfg *clientconfig.Config, provider configurator.Provider, src
 func foreignCheckOptions(cfg *clientconfig.Config, provider configurator.Provider, scope contract.Scope, baseDir string, lock provisioning.Lock, coOwned map[string]bool) provisioning.ApplyOptions {
 	return provisioning.ApplyOptions{
 		Provider: provider, BaseDir: baseDir, Scope: scope, Lock: lock, CoOwnedPaths: coOwned,
-		MCPTokenEnv: tokenEnvName(cfg), MCPReservedNames: []string{cfg.ServerName},
+		MCPTokenEnv: tokenEnvName(cfg), MCPTokenEnvs: serverTokenEnvs(cfg), MCPReservedNames: cfg.ServerNames(),
 	}
 }
 
@@ -788,8 +788,14 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 	// projections are judged as sync applied them, or it would read as drift for as
 	// long as it is down. knownBefore keeps the last sync's list for the pending
 	// report.
+	// Only the first of several servers was asked: take the last sync's KBs.
+	several := len(cfg.ServerNames()) > 1
+	if several {
+		cfg = withMergedKnown(cfg)
+		s.KBs = cfg.KnownKBs
+	}
 	knownBefore := cfg.KnownKBs
-	if health.KBs != nil {
+	if health.KBs != nil && !several {
 		var connected []string
 		for i := range s.Providers {
 			if s.Providers[i].Connected {

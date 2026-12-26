@@ -321,7 +321,11 @@ func TestServerOfKB(t *testing.T) {
 	cfg := &clientconfig.Config{ServerName: "s1", ServerURL: "http://127.0.0.1:1", Servers: []clientconfig.Server{
 		{Name: "s1", URL: "http://127.0.0.1:1"}, {Name: "s2", URL: "http://127.0.0.1:2"},
 	}}
-	for name, want := range map[string][2]string{"s2/kb": {"s2", "kb"}, "s1/kb": {"s1", "kb"}, "unknown": {"s1", "unknown"}} {
+	// A KB no server is known by is nobody's: its usage is sent nowhere.
+	if view, bare := serverOfKB(cfg, "unknown"); view != nil || bare != "" {
+		t.Errorf("serverOfKB(unknown) = %v, %q; want no view", view, bare)
+	}
+	for name, want := range map[string][2]string{"s2/kb": {"s2", "kb"}, "s1/kb": {"s1", "kb"}} {
 		view, bare := serverOfKB(cfg, name)
 		if view.ServerName != want[0] || bare != want[1] {
 			t.Errorf("serverOfKB(%q) = %s, %s; want %v", name, view.ServerName, bare, want)

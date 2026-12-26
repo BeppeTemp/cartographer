@@ -466,6 +466,13 @@ func cmdConnect(args []string) int {
 
 	interactive := wantsConnectForm(fs, *noInput)
 
+	// Before the plugins step, which writes.
+	early, _ := clientconfig.TargetDir()
+	if cfg, err := clientconfig.Load(early); err == nil && len(cfg.ServerNames()) > 1 {
+		fmt.Fprintln(os.Stderr, "Error:", refuseSeveralServers(cfg, "connect", early))
+		return 2
+	}
+
 	// Plugins first: the providers they bring are registered by now, so the
 	// resolution below sees them.
 	if code := preparePlugins(pluginPrep{Sources: pluginSrcs, Approve: *approvePlugins, Ask: !*noInput, DryRun: *dryRun}); code != 0 {
@@ -1319,6 +1326,9 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 	// still be recorded and materialized later with `cartographer sync`.
 	existing, err := loadConfigForWrite(opts.Dir)
 	if err != nil {
+		return connectResult{}, err
+	}
+	if err := refuseSeveralServers(existing, "connect", opts.Dir); err != nil {
 		return connectResult{}, err
 	}
 	if _, statErr := os.Stat(clientconfig.Path(opts.Dir)); statErr == nil {

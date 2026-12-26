@@ -27,4 +27,8 @@ does not read `servers:`.
 - `CARTOGRAPHER_TOKENS` and `.cartographer-token` are the first server's alone; a later server without its own
   `${NAME}` reads `CARTOGRAPHER_TOKENS_<NAME>`, so no token reaches another server.
 - `@<server>` cross-KB links stay unresolved.
+- A server is held, not obeyed, when a KB name of its own is not plain or its per-KB entry is another's.
+- `connect`, `reconnect` and `setup` refuse a list of several: none of them edits it yet.
+- The state file keeps the list's order: a later server that becomes first is refused when it would be sent
+  the old first server's token.
 - **Downgrade:** restore `.cartographer.yaml.bak-<version>` before running the older client.

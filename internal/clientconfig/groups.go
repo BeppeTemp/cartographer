@@ -55,8 +55,8 @@ func (e *providerEntry) UnmarshalYAML(node *yaml.Node) error {
 type kbEntry struct {
 	Access      string   `yaml:"access,omitempty"`
 	Artifacts   *bool    `yaml:"artifacts,omitempty"`
-	Transversal bool     `yaml:"transversal,omitempty"`
-	Trade       bool     `yaml:"trade,omitempty"`
+	Transversal *bool    `yaml:"transversal,omitempty"`
+	Trade       *bool    `yaml:"trade,omitempty"`
 	Identity    *string  `yaml:"identity,omitempty"`
 	SigningKeys []string `yaml:"signing_keys,omitempty"`
 }
@@ -105,7 +105,7 @@ func (c *Config) groups() (defaultsGroup, map[string]providerEntry, map[string]k
 	}
 	kbs := map[string]kbEntry{}
 	for kb, o := range c.KBOptions {
-		kbs[kb] = kbEntry{Access: o.Access, Artifacts: o.Artifacts, Transversal: o.Transversal, Trade: o.Trade}
+		kbs[kb] = kbEntry{Access: o.Access, Artifacts: o.Artifacts, Transversal: flagValue(o.Transversal, o.TransversalOff), Trade: flagValue(o.Trade, o.TradeOff)}
 	}
 	for kb, v := range c.Identities {
 		e := kbs[kb]
@@ -120,6 +120,14 @@ func (c *Config) groups() (defaultsGroup, map[string]providerEntry, map[string]k
 		}
 	}
 	return d, prov, kbs
+}
+
+// flagValue is a flag as the file holds it: true, an explicit false, or no key.
+func flagValue(on, off bool) *bool {
+	if on || off {
+		return &on
+	}
+	return nil
 }
 
 const (
@@ -190,7 +198,10 @@ func (c *Config) applyGroups(y *yamlConfig, path string) error {
 	}
 	for _, kb := range sortedNames(y.KnowledgeBases) {
 		e := y.KnowledgeBases[kb]
-		if e.Access != "" || e.Artifacts != nil || e.Transversal || e.Trade {
+		// An explicit false means something with several servers only.
+		on := func(v *bool) bool { return v != nil && *v }
+		off := func(v *bool) bool { return len(c.Servers) > 1 && v != nil && !*v }
+		if e.Access != "" || e.Artifacts != nil || on(e.Transversal) || on(e.Trade) || off(e.Transversal) || off(e.Trade) {
 			o := c.KBOptions[kb]
 			if e.Access != "" {
 				o.Access = e.Access
@@ -198,12 +209,13 @@ func (c *Config) applyGroups(y *yamlConfig, path string) error {
 			if e.Artifacts != nil {
 				o.Artifacts = e.Artifacts
 			}
-			if e.Transversal {
+			if on(e.Transversal) {
 				o.Transversal = true
 			}
-			if e.Trade {
+			if on(e.Trade) {
 				o.Trade = true
 			}
+			o.TransversalOff, o.TradeOff = off(e.Transversal), off(e.Trade)
 			if c.KBOptions == nil {
 				c.KBOptions = map[string]KBOption{}
 			}

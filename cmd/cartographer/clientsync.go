@@ -677,7 +677,12 @@ func fetchMergedManifest(cfg *clientconfig.Config) (contract.Manifest, error) {
 // A KB no projection receives is merged alone: approve and mcp probe still see
 // what it advertises.
 func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manifest, error) {
-	kbs := slices.Clone(mergedKnownKBs(cfg))
+	cfg = withMergedKnown(cfg)
+	// A bare name two servers serve says which spellings to use.
+	if _, _, err := cfg.Resolve(kb, cachedKBs(cfg)); err != nil {
+		return contract.Manifest{}, err
+	}
+	kbs := slices.Clone(cfg.KnownKBs)
 	lateCheck := false
 	// A qualified name says its server, whose URL may be a per-KB endpoint.
 	owner := cfg
@@ -1419,7 +1424,8 @@ type portabilityOptions struct {
 	HeldFor map[string]bool
 	// MCPTokenEnv is the token variable of the client configuration, passed on
 	// to a launcher entry (Codex filters the environment).
-	MCPTokenEnv string
+	MCPTokenEnv  string
+	MCPTokenEnvs []string
 	// MCPReservedNames are the server name of Cartographer's own entry: it and
 	// every "<name>-<kb>" are out of reach of a KB descriptor.
 	MCPReservedNames []string
@@ -1442,7 +1448,7 @@ type portabilityOptions struct {
 // waiting for consent, the plugins and KBs that cannot be read this run, and the
 // transversal KBs held per provider (#2845).
 func portabilityFor(cfg *clientconfig.Config, streams syncStreams, held []heldKB, followers []string, heldTransversal map[string][]string) portabilityOptions {
-	return portabilityOptions{HeldDerived: cfg.HeldDerivedPaths(), SearchRoots: cfg.ScanRoots(), Paths: cfg.Paths, Streams: streams, HeldPlugins: heldPlugins(cfg), HeldKBs: heldSet(held, followers), HeldFolders: heldNames(held), HeldTransversal: heldTransversal, HeldFor: stringSet(followers), MCPTokenEnv: tokenEnvName(cfg), MCPReservedNames: []string{cfg.ServerName}}
+	return portabilityOptions{HeldDerived: cfg.HeldDerivedPaths(), SearchRoots: cfg.ScanRoots(), Paths: cfg.Paths, Streams: streams, HeldPlugins: heldPlugins(cfg), HeldKBs: heldSet(held, followers), HeldFolders: heldNames(held), HeldTransversal: heldTransversal, HeldFor: stringSet(followers), MCPTokenEnv: tokenEnvName(cfg), MCPTokenEnvs: serverTokenEnvs(cfg), MCPReservedNames: []string{cfg.ServerName}}
 }
 
 // collecting makes a denied prune or write a collected denial instead of a
@@ -1580,6 +1586,7 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 			MCPLauncher:        mcpLauncher,
 			MCPLauncherEnv:     mcpLauncherEnv,
 			MCPTokenEnv:        portability.MCPTokenEnv,
+			MCPTokenEnvs:       portability.MCPTokenEnvs,
 			MCPReservedNames:   portability.MCPReservedNames,
 			Lock:               previous,
 			CoOwnedPaths:       lockFile.CoOwnedPaths(p.Key()),

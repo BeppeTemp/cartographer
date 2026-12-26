@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/safewrite"
 )
@@ -30,6 +32,8 @@ type stateFile struct {
 	// topology), a copy for the clients that read them, until the minor after
 	// the one that introduced the map.
 	Servers map[string]serverState `json:"servers,omitempty"`
+	// ServerNames is the list in order, with two servers or more (checkFirstServer).
+	ServerNames []string `json:"server_names,omitempty"`
 	// KnownKBs is the KB names advertised at the last successful connect/sync.
 	KnownKBs []string `json:"known_kbs"`
 	// KBChange is the last sync that changed KnownKBs. Absent in a state file
@@ -113,6 +117,20 @@ func (c *Config) readCaches(state stateFile) {
 	c.setCache(first)
 }
 
+// checkFirstServer refuses a first entry that was a later one and would be sent
+// the old first server's token file or $CARTOGRAPHER_TOKENS.
+func (c *Config) checkFirstServer(dir string, names []string) error {
+	if len(names) < 2 || !slices.Contains(names[1:], c.ServerName) || !c.Auth || strings.TrimSpace(c.Token) == "" || c.LiteralToken() != "" {
+		return nil
+	}
+	if c.TokenEnv() != DefaultTokenEnv {
+		if _, err := os.Stat(TokenPath(dir)); os.Getenv(c.TokenEnv()) != "" || err != nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("[%s] is now the first of servers: and would be sent the token of %s: put %s first again, or give %s its own token: ${NAME}", c.ServerName, names[0], names[0], c.ServerName)
+}
+
 // KBChange records what the last sync that changed the KBs the server mounts
 // (known_kbs) added and removed. Server-owned, like KnownKBs: written by the sync
 // in the save that writes known_kbs, never by a person.
@@ -167,10 +185,11 @@ func writeStateChanged(dir string, cfg *Config) (bool, error) {
 		}
 	}
 	// A sole server's cache is the top-level keys: its file stays as it was.
-	if len(cfg.entries()) < 2 {
-		caches = nil
+	names := cfg.ServerNames()
+	if len(names) < 2 {
+		caches, names = nil, nil
 	}
-	s := stateFile{Servers: caches, KnownKBs: first.KnownKBs, KBChange: first.KBChange, UnnamedKBs: cfg.UnnamedKBs, UnnamedLoggedKBs: cfg.UnnamedLoggedKBs, ServerMountMode: first.ServerMountMode, ServerRoutedPath: first.ServerRoutedPath, SyncTimerOptOut: cfg.SyncTimerOptOut, TrayOptOut: cfg.TrayOptOut}
+	s := stateFile{Servers: caches, ServerNames: names, KnownKBs: first.KnownKBs, KBChange: first.KBChange, UnnamedKBs: cfg.UnnamedKBs, UnnamedLoggedKBs: cfg.UnnamedLoggedKBs, ServerMountMode: first.ServerMountMode, ServerRoutedPath: first.ServerRoutedPath, SyncTimerOptOut: cfg.SyncTimerOptOut, TrayOptOut: cfg.TrayOptOut}
 	if cfg.Agents != nil {
 		agents := cfg.Agents
 		s.Agents = &agents
@@ -265,10 +284,11 @@ func writeAtomicMode(dir, name string, data []byte, newMode os.FileMode, private
 
 // MergeServers gives c, the view of the first server, the merged KB names of
 // every server as its KnownKBs. Each server's own cache, taken from its view,
-// is what a save writes from then on: the union is never stored.
-func (c *Config) MergeServers(views []*Config, known []string) {
+// is what a save writes from then on: the union is never stored. serves is each
+// server's bare names in this run, held ones included, for the KB options.
+func (c *Config) MergeServers(views []*Config, known []string, serves map[string][]string) {
 	c.caches = c.serverCaches()
-	c.merged = true
+	c.merged, c.serves = true, serves
 	for _, v := range views {
 		c.KeepServerCache(v)
 	}
