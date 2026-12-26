@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -190,7 +191,87 @@ func (k *KB) pushWorkerLoop() {
 		for _, w := range waiters {
 			close(w)
 		}
+		k.maintainAfterPush()
 	}
+}
+
+// maintainAfterPush runs Maintain under its own hold of the git lock, after the
+// waiters of the push were released: a FlushPush (sync_check, unmount,
+// shutdown) must not wait for a repack. With another push pending, or the
+// worker stopping, it is left to a later push.
+func (k *KB) maintainAfterPush() {
+	_ = k.WithGitLock(func() error { //nolint:errcheck // inner func always returns nil
+		k.pushMu.Lock()
+		skip := k.pushPending || k.pushStop
+		k.pushMu.Unlock()
+		if !skip {
+			k.Maintain()
+		}
+		return nil
+	})
+}
+
+// maintenanceRetry is how long Maintain stays away after a failure.
+const maintenanceRetry = time.Hour
+
+// Maintain runs git's maintenance of the clone, which no git command of the
+// server starts by itself (gitx.Maintain). The caller holds the git lock. It
+// does nothing while a rebase state is present, and after a failure it logs one
+// line and tries again an hour later.
+func (k *KB) Maintain() {
+	if !gitx.IsRepo(k.Root) || time.Since(k.maintenanceFailed) < maintenanceRetry {
+		return
+	}
+	if _, open := gitx.RebaseInProgress(k.Root); open {
+		return
+	}
+	run := k.maintainRepo
+	if run == nil {
+		run = gitx.Maintain
+	}
+	k.maintMu.Lock()
+	if k.maintStopped {
+		k.maintMu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	k.maintCancel, k.maintDone = cancel, done
+	k.maintMu.Unlock()
+	defer func() {
+		cancel()
+		close(done)
+	}()
+	// A run StopMaintenance ended is not a failure.
+	if err := run(ctx, k.Root); err != nil && ctx.Err() == nil {
+		k.maintenanceFailed = time.Now()
+		fmt.Fprintf(os.Stderr, "cartographer: KB %q: git maintenance failed: %v\n", k.logName(), err)
+	}
+}
+
+// StopMaintenance ends the maintenance in progress, returns once its processes
+// are gone and lets no later one start. The shutdown and the unmount call it
+// before they flush: nothing may keep writing the object store after the KB's
+// git lock is no longer this server's, and the flush must not wait for a repack.
+// It takes no git lock, which the run it ends is holding.
+func (k *KB) StopMaintenance() {
+	k.maintMu.Lock()
+	k.maintStopped = true
+	cancel, done := k.maintCancel, k.maintDone
+	k.maintMu.Unlock()
+	if cancel != nil {
+		cancel()
+		<-done
+	}
+}
+
+// logName is the name the push worker's log lines carry: the mounted name,
+// unset outside a server.
+func (k *KB) logName() string {
+	if k.AuthName != "" {
+		return k.AuthName
+	}
+	return filepath.Base(k.Root)
 }
 
 // doAsyncPush performs the actual SyncOut call under k.WithGitLock (the same
@@ -221,10 +302,7 @@ func (k *KB) doAsyncPush() {
 	if syncErr == nil || handled {
 		return
 	}
-	name := k.AuthName // the mounted name; unset outside a server
-	if name == "" {
-		name = filepath.Base(k.Root)
-	}
+	name := k.logName()
 
 	var rce *gitx.RebaseConflictError
 	if errors.As(syncErr, &rce) {

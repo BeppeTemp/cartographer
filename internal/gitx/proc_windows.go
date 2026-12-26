@@ -24,3 +24,9 @@ func killGroupOnCancel(cmd *exec.Cmd) {
 		return nil
 	}
 }
+
+// terminateGroupOnCancel keeps killGroupOnCancel: Windows has no SIGTERM. A
+// maintenance lock it leaves is removed by the 24 hour rule.
+func terminateGroupOnCancel(*exec.Cmd) {}
+
+func killGroupLeftover(*exec.Cmd) {}

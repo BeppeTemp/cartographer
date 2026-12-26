@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +13,8 @@ type barrierFlusher struct {
 	wg      *sync.WaitGroup
 	timeout chan time.Duration
 }
+
+func (b barrierFlusher) StopMaintenance() {}
 
 func (b barrierFlusher) FlushPush(timeout time.Duration) error {
 	b.timeout <- timeout
@@ -42,5 +45,23 @@ func TestFlushPushes_ParallelUnderOneBudget(t *testing.T) {
 		if got > budget {
 			t.Errorf("a flusher received %s, more than the overall budget %s", got, budget)
 		}
+	}
+}
+
+type orderFlusher struct{ calls *[]string }
+
+func (o orderFlusher) StopMaintenance() { *o.calls = append(*o.calls, "stop") }
+
+func (o orderFlusher) FlushPush(time.Duration) error {
+	*o.calls = append(*o.calls, "flush")
+	return nil
+}
+
+// The shutdown and the unmount both flush through flushPushes.
+func TestFlushPushes_StopsMaintenanceBeforeTheFlush(t *testing.T) {
+	var calls []string
+	flushPushes([]namedFlusher{{name: "kb-a", f: orderFlusher{&calls}}}, time.Second)
+	if got := strings.Join(calls, " "); got != "stop flush" {
+		t.Errorf("calls = %q, want \"stop flush\"", got)
 	}
 }

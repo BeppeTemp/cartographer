@@ -120,6 +120,17 @@ The kernel lock is the only authority:
   command met it, the sync's rebase included (git words that one "could not detach HEAD", which is not a
   conflict). A commit killed by its 60 s timeout still removes its own lock (`clearKilledCommitLock`).
 
+**Git's maintenance takes its turn under the same lock.** No git command of the server starts
+background maintenance (`maintenance.auto=false` on every one): the detached run outlives its command,
+works outside the lock, and overlapping repacks break a rebase and can lose objects. The server runs
+`git maintenance run --auto` itself, in the foreground and under the git lock, after a push: in the
+push worker once the callers waiting for the push are released (skipped while another push is
+pending), and inline for a KB with no remote or no debounce. Git decides whether anything is due. A run
+is bounded at 2 minutes; after a failure it is logged once and not retried for an hour, and an
+`objects/maintenance.lock` older than 24 hours (left by a killed run) is removed first (D-new-git-maintenance-in-turn).
+A shutdown or an unmount ends a run in progress before it flushes: `SIGTERM` to its process group, so git
+removes its lock, then `SIGKILL` to what is left (on Windows the tree is killed), and waits for it to end.
+
 The exclusive lock is `flock(2)` on Unix and `LockFileEx` on Windows
 (`internal/kb/lockfile_unix.go`, `internal/kb/lockfile_windows.go`). Windows byte-range locks are
 mandatory rather than advisory, so the Windows side locks a **single byte far past the end of the
