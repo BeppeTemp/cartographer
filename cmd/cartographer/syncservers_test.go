@@ -44,8 +44,13 @@ type pullFixture struct {
 	prefix string
 	// ancestor is a KB, not listed, that every pull hands a skill down from.
 	ancestor string
+	// own overrides the name of the skill a pulled KB ships.
+	own string
 	// descendants are what a pull of "notes" answers when asked for them.
 	descendants []string
+	closure     []string // the lineage answered for "notes"
+	// gated adds an MCP descriptor and a hook, which wait for an approval.
+	gated bool
 }
 
 func newPullFixture(t *testing.T, key ed25519.PrivateKey, kbs ...string) *pullFixture {
@@ -55,7 +60,8 @@ func newPullFixture(t *testing.T, key ed25519.PrivateKey, kbs ...string) *pullFi
 		f.mu.Lock()
 		f.seen = append(f.seen, r.URL.Path+" "+r.Header.Get("Authorization"))
 		down, unlisted, kbs, skipped, prefix := f.down, f.unlisted, f.kbs, f.skipped, f.prefix
-		ancestor, descendants := f.ancestor, f.descendants
+		ancestor, descendants, own := f.ancestor, f.descendants, f.own
+		closure, gated := f.closure, f.gated
 		f.mu.Unlock()
 		if down {
 			w.WriteHeader(http.StatusBadGateway)
@@ -85,6 +91,9 @@ func newPullFixture(t *testing.T, key ed25519.PrivateKey, kbs ...string) *pullFi
 		content := []byte("---\nname: tool-" + kb + "\n---\n" + f.url + "\n")
 		a := contract.Artifact{Kind: "skill", Name: f.skill + "-" + kb, Source: "kb:" + kb,
 			Files: []contract.ArtifactFile{{Path: "SKILL.md", Content: content}}}
+		if own != "" {
+			a.Name = own
+		}
 		a.ContentHash = provisioning.ContentHashFiles(a.Files)
 		wire := map[string]any{"kind": a.Kind, "name": a.Name, "source": a.Source, "content_hash": a.ContentHash,
 			"files": []map[string]any{{"path": "SKILL.md", "content_b64": base64.StdEncoding.EncodeToString(content)}}}
@@ -102,6 +111,24 @@ func newPullFixture(t *testing.T, key ed25519.PrivateKey, kbs ...string) *pullFi
 			arts = append(arts, map[string]any{"kind": "instructions", "name": kb, "source": "kb:" + kb, "content_hash": provisioning.ContentHashFiles(files),
 				"files": []map[string]any{{"path": "instructions.md", "content_b64": base64.StdEncoding.EncodeToString(body)}}})
 		}
+		if gated {
+			for _, g := range []struct {
+				kind, name    string
+				paths, bodies []string
+			}{
+				{"mcp", "tools", []string{"tools.json"}, []string{`{"type":"http","url":"https://tools.example/mcp"}`}},
+				{"hook", "guard", []string{"hook.json", "run.sh"}, []string{`{"event":"SessionStart","command":"./run.sh"}`, "#!/bin/sh\n"}},
+			} {
+				var files []contract.ArtifactFile
+				var wired []map[string]any
+				for i, p := range g.paths {
+					exec := strings.HasSuffix(p, ".sh")
+					files = append(files, contract.ArtifactFile{Path: p, Content: []byte(g.bodies[i]), Executable: exec})
+					wired = append(wired, map[string]any{"path": p, "executable": exec, "content_b64": base64.StdEncoding.EncodeToString([]byte(g.bodies[i]))})
+				}
+				arts = append(arts, map[string]any{"kind": g.kind, "name": g.name, "source": "kb:" + kb, "content_hash": provisioning.ContentHashFiles(files), "files": wired})
+			}
+		}
 		answer := map[string]any{"artifacts": arts}
 		if ancestor != "" {
 			files := []contract.ArtifactFile{{Path: "SKILL.md", Content: content}}
@@ -111,6 +138,9 @@ func newPullFixture(t *testing.T, key ed25519.PrivateKey, kbs ...string) *pullFi
 		}
 		if bytes.Contains(req.Params, []byte(`"descendants"`)) && kb == "notes" {
 			answer["descendants"] = contract.Descendants{Names: descendants}
+		}
+		if closure != nil && kb == "notes" {
+			answer["relations"] = contract.Relations{Closure: closure}
 		}
 		text, _ := json.Marshal(answer)
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID,
@@ -1034,6 +1064,500 @@ func TestPullServers_AncestorsBelongToTheirServer(t *testing.T) {
 	}
 }
 
+// allSources is the source of every lock entry, folders included, one a line.
+func allSources(t *testing.T, dir string) string {
+	t.Helper()
+	lock, err := provisioning.ReadLockFile(lockFilePath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	for _, p := range lock.Projections() {
+		for _, m := range lock.ForProjection(p).Managed {
+			out.WriteString(m.Source + "\n")
+		}
+	}
+	return out.String()
+}
+
+// boundFolder puts claude in workspace scope with a folder bound to kbs.
+func boundFolder(t *testing.T, dir string, kbs ...string) string {
+	t.Helper()
+	folder := t.TempDir()
+	editConfig(t, dir, func(c *clientconfig.Config) {
+		if err := c.SetWorkspaceScope("claude", clientconfig.ScopeWorkspace); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.BindWorkspaceWith("claude", folder, kbs, clientconfig.BindOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	return folder
+}
+
+// A server that is down keeps its ancestor when another starts serving a KB of
+// that name, which arrives under <server>/<name>.
+func TestSync_AncestorOfAHeldServerIsNotTakenByAnotherKB(t *testing.T) {
+	for _, c := range []struct {
+		name, own string
+		folder    bool
+	}{
+		{"follower", "", false},
+		{"follower, same skill name", "policy-notes", false},
+		{"folder", "", true},
+		{"folder, same skill name", "policy-notes", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a, b := newPullFixture(t, nil, "notes"), newPullFixture(t, nil, "kb-b")
+			a.ancestor, b.skill = "company", "other"
+			dir, run := fleetSync(t, a, b)
+			root := dir
+			if c.folder {
+				root = boundFolder(t, dir, "notes")
+			}
+			sync := func(wantDown bool) string {
+				t.Helper()
+				out, err := run()
+				var partial partialSyncError
+				if wantDown != errors.As(err, &partial) || (!wantDown && err != nil) {
+					t.Fatalf("err = %v\n%s", err, out)
+				}
+				return out
+			}
+			sync(false)
+			policy := filepath.Join(root, ".claude", "skills", "policy-notes", "SKILL.md")
+			// The footer spells the KB's name as it is now: the body is compared.
+			body := func() string {
+				got, _, _ := strings.Cut(readFile(t, policy), "<!-- cartographer:provenance")
+				return got
+			}
+			was := body()
+			block := "CLAUDE.md"
+			if !c.folder {
+				block = filepath.Join(".claude", "CLAUDE.md")
+			}
+			a.set(func() { a.down = true })
+			b.set(func() { b.kbs, b.own = []string{"company"}, c.own })
+			for range 2 {
+				sync(true)
+				if got := body(); got != was {
+					t.Errorf("policy = %q, want %q", got, was)
+				}
+				wantAll(t, allSources(t, dir), "kb:company")
+				wantAll(t, readFile(t, filepath.Join(root, block)), "Read tool notes.")
+			}
+			if !c.folder {
+				wantAll(t, readFile(t, filepath.Join(root, block)), "s2/company")
+			}
+			a.set(func() { a.down = false })
+			b.set(func() { b.own = "" })
+			for range 2 {
+				sync(false)
+				if got := body(); got != was {
+					t.Errorf("policy = %q, want %q", got, was)
+				}
+				wantAll(t, allSources(t, dir), "kb:s1/company")
+			}
+		})
+	}
+}
+
+// The same ancestor, named like a bound KB of the held server, qualifies that
+// KB: the lineage and subtree stored under its bare name still hold.
+func TestSync_HeldKBQualifiedByAnAncestorKeepsItsLineage(t *testing.T) {
+	for _, subtree := range []bool{false, true} {
+		a, b := newPullFixture(t, nil, "notes", "base"), newPullFixture(t, nil, "kb-b")
+		if subtree {
+			a.descendants = []string{"base"}
+		} else {
+			a.closure = []string{"base"}
+		}
+		b.skill = "other"
+		dir, run := fleetSync(t, a, b)
+		folder := t.TempDir()
+		editConfig(t, dir, func(c *clientconfig.Config) {
+			c.Agents = []string{"claude", "codex"}
+			if err := c.SetWorkspaceScope("claude", clientconfig.ScopeWorkspace); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.BindWorkspaceWith("claude", folder, []string{"notes"}, clientconfig.BindOptions{Subtree: subtree}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if out, err := run(); err != nil {
+			t.Fatal(err, out)
+		}
+		files := func() (got []string) {
+			t.Helper()
+			err := filepath.WalkDir(folder, func(p string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() {
+					got = append(got, p)
+				}
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		was := files()
+		a.set(func() { a.down = true })
+		b.set(func() { b.ancestor = "notes" })
+		// The second sync is the first to name from the cached ancestor.
+		for i := range 3 {
+			out, err := run()
+			var partial partialSyncError
+			if !errors.As(err, &partial) {
+				t.Fatalf("subtree %v, sync %d: err = %v\n%s", subtree, i, err, out)
+			}
+			if got := files(); !slices.Equal(got, was) {
+				t.Errorf("subtree %v, sync %d: files = %v, want %v", subtree, i, got, was)
+			}
+			if !subtree {
+				wantAll(t, readFile(t, filepath.Join(folder, "CLAUDE.md")), `"base"`)
+			}
+			cfg, err := clientconfig.Load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := withMergedKnown(cfg).Derived()
+			got := d.Lineage["s1/notes"].Closure
+			if subtree {
+				got = d.Subtree["s1/notes"]
+			}
+			if i > 0 && !slices.Equal(got, []string{"base"}) {
+				t.Errorf("subtree %v, sync %d: stored under s1/notes = %v (%+v)", subtree, i, got, d)
+			}
+		}
+	}
+}
+
+// A bare binding keeps reaching the one server that lists the name when another
+// only hands it down, next to a projection that asks for <server>/<name>.
+func TestSync_BareBindingAndAnAncestorOfItsName(t *testing.T) {
+	a, b := newPullFixture(t, nil, "notes"), newPullFixture(t, nil, "company")
+	a.ancestor, b.skill = "company", "other"
+	dir, run := fleetSync(t, a, b)
+	editConfig(t, dir, func(cfg *clientconfig.Config) {
+		cfg.Agents = []string{"claude", "codex"}
+		cfg.Clients = map[string]clientconfig.ClientBinding{"codex": {KBs: []string{"company"}, KBsSet: true}}
+	})
+	for range 3 {
+		if out, err := run(); err != nil {
+			t.Fatal(err, out)
+		}
+	}
+	for _, p := range []string{".claude", ".codex"} {
+		wantAll(t, readFile(t, filepath.Join(dir, p, "skills", "other-company", "SKILL.md")), b.url)
+	}
+}
+
+// On the first sync the listed KB is locked bare and the other server's ancestor
+// qualified: with that server down, the bare entries are not its ancestor's.
+func TestSync_AnotherKBsBareEntriesAreNotTheHeldAncestor(t *testing.T) {
+	a, b := newPullFixture(t, nil, "notes"), newPullFixture(t, nil, "company")
+	a.ancestor, b.skill = "company", "other"
+	dir, run := fleetSync(t, a, b)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	wantAll(t, allSources(t, dir), "kb:company\n", "kb:s1/company\n")
+	a.set(func() { a.down = true })
+	for range 2 {
+		out, err := run()
+		var partial partialSyncError
+		if !errors.As(err, &partial) {
+			t.Fatalf("err = %v\n%s", err, out)
+		}
+		got := allSources(t, dir)
+		wantAll(t, got, "kb:s1/company\n", "kb:s2/company\n")
+		if strings.Contains(got, "kb:company\n") {
+			t.Errorf("s2's bare entries stayed:\n%s", got)
+		}
+		if block := readFile(t, filepath.Join(dir, ".claude", "CLAUDE.md")); strings.Contains(block, "kb:company:") {
+			t.Errorf("block = %q", block)
+		}
+	}
+}
+
+// What nothing will bring back is pruned, whoever else is down.
+func TestSync_WhatNoServerHasIsPrunedWhileAnotherIsDown(t *testing.T) {
+	setup := func(t *testing.T) (a, b *pullFixture, dir string, run func() (string, error)) {
+		a, b = newPullFixture(t, nil, "notes", "other"), newPullFixture(t, nil, "kb-b")
+		b.skill = "other"
+		dir, run = fleetSync(t, a, b)
+		return a, b, dir, run
+	}
+	twice := func(t *testing.T, run func() (string, error)) {
+		t.Helper()
+		for range 2 {
+			out, err := run()
+			var partial partialSyncError
+			if !errors.As(err, &partial) {
+				t.Fatalf("err = %v\n%s", err, out)
+			}
+		}
+	}
+	gone := func(t *testing.T, root, dir, skill, source string) {
+		t.Helper()
+		if _, err := os.Stat(filepath.Join(root, ".claude", "skills", skill, "SKILL.md")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s stayed (%v)", skill, err)
+		}
+		if got := allSources(t, dir); strings.Contains(got, source+"\n") {
+			t.Errorf("lock keeps %s:\n%s", source, got)
+		}
+	}
+
+	t.Run("unbound from a folder", func(t *testing.T) {
+		a, _, dir, run := setup(t)
+		folder := boundFolder(t, dir, "notes", "other")
+		if out, err := run(); err != nil {
+			t.Fatal(err, out)
+		}
+		editConfig(t, dir, func(c *clientconfig.Config) {
+			if err := c.BindWorkspaceWith("claude", folder, []string{"notes"}, clientconfig.BindOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		a.set(func() { a.down = true })
+		twice(t, run)
+		gone(t, folder, dir, "tool-other", "kb:other")
+		wantAll(t, readFile(t, filepath.Join(folder, ".claude", "skills", "tool-notes", "SKILL.md")), a.url)
+		if got := readFile(t, filepath.Join(folder, "CLAUDE.md")); strings.Contains(got, "kb:other:") {
+			t.Errorf("block = %q", got)
+		}
+	})
+
+	t.Run("server removed from the list", func(t *testing.T) {
+		a, _, dir, run := setup(t)
+		third := newPullFixture(t, nil, "kb-c")
+		third.instructions = true
+		editConfig(t, dir, func(c *clientconfig.Config) {
+			c.Servers = append(c.Servers, c.Servers[1])
+			c.Servers[2].Name, c.Servers[2].URL = "s3", third.url
+		})
+		if out, err := run(); err != nil {
+			t.Fatal(err, out)
+		}
+		editConfig(t, dir, func(c *clientconfig.Config) { c.Servers = c.Servers[:2] })
+		a.set(func() { a.down = true })
+		twice(t, run)
+		gone(t, dir, dir, "tool-kb-c", "kb:kb-c")
+		if got := readFile(t, filepath.Join(dir, ".claude", "CLAUDE.md")); strings.Contains(got, "kb-c") {
+			t.Errorf("block = %q", got)
+		}
+	})
+
+	t.Run("ancestor no longer handed down", func(t *testing.T) {
+		a, b, dir, run := setup(t)
+		b.ancestor = "company"
+		if out, err := run(); err != nil {
+			t.Fatal(err, out)
+		}
+		a.set(func() { a.down = true })
+		b.set(func() { b.ancestor = "" })
+		twice(t, run)
+		gone(t, dir, dir, "policy-kb-b", "kb:company")
+		wantAll(t, readFile(t, filepath.Join(dir, ".claude", "CLAUDE.md")), "Read tool notes.")
+	})
+}
+
+// The list is written with two servers or more only, never by a dry run, and a
+// state file without it reads as empty.
+func TestSync_AncestorsInTheStateFile(t *testing.T) {
+	a, b := newPullFixture(t, nil, "notes"), newPullFixture(t, nil, "kb-b")
+	a.ancestor, b.skill = "company", "other"
+	dir, run := fleetSync(t, a, b)
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if _, err := runSync(dir, cfg, syncOptions{DryRun: true, Streams: syncStreams{Out: &buf, Err: &buf}}); err != nil {
+		t.Fatal(err, buf.String())
+	}
+	if data, _ := os.ReadFile(clientconfig.StatePath(dir)); bytes.Contains(data, []byte("ancestors")) {
+		t.Errorf("a dry run wrote the list: %s", data)
+	}
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	state := readFile(t, clientconfig.StatePath(dir))
+	wantAll(t, state, `"ancestors"`, `"company"`)
+
+	// A state file from before the list: the sync runs, and writes it again.
+	var old map[string]any
+	if err := json.Unmarshal([]byte(state), &old); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range old["servers"].(map[string]any) {
+		delete(s.(map[string]any), "ancestors")
+	}
+	data, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(clientconfig.StatePath(dir), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if out, err := run(); err != nil {
+			t.Fatal(err, out)
+		}
+		wantAll(t, readFile(t, clientconfig.StatePath(dir)), `"company"`)
+	}
+
+	// With one server left the file is the one of a single server.
+	editConfig(t, dir, func(c *clientconfig.Config) { c.Servers = c.Servers[:1] })
+	for range 2 {
+		if out, err := run(); err != nil {
+			t.Fatal(err, out)
+		}
+		if got := readFile(t, clientconfig.StatePath(dir)); strings.Contains(got, "ancestors") || strings.Contains(got, `"servers"`) {
+			t.Errorf("state = %s", got)
+		}
+	}
+}
+
+// An ancestor the server lists too is held for a folder bound to its child only.
+func TestSync_ListedAncestorOfAHeldServerStays(t *testing.T) {
+	for _, other := range []string{"kb-b", "notes"} {
+		t.Run(other, func(t *testing.T) {
+			a, b := newPullFixture(t, nil, "child", "notes"), newPullFixture(t, nil, other)
+			a.ancestor, b.skill = "notes", "other"
+			dir, run := fleetSync(t, a, b)
+			folder := boundFolder(t, dir, "child")
+			if out, err := run(); err != nil {
+				t.Fatal(err, out)
+			}
+			locked := func() (got []string) {
+				t.Helper()
+				lock, err := provisioning.ReadLockFile(lockFilePath(dir))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, p := range lock.Projections() {
+					for _, m := range lock.ForProjection(p).Managed {
+						got = append(got, p.String()+" "+m.Source+" "+m.Path+" "+m.ContentHash)
+					}
+				}
+				slices.Sort(got)
+				return got
+			}
+			files, entries := treeSnapshot(t, folder), locked()
+			readFile(t, filepath.Join(folder, ".claude", "skills", "policy-child", "SKILL.md"))
+			a.set(func() { a.down = true })
+			for range 2 {
+				out, err := run()
+				var partial partialSyncError
+				if !errors.As(err, &partial) {
+					t.Fatalf("err = %v\n%s", err, out)
+				}
+				if got := treeSnapshot(t, folder); !maps.Equal(got, files) {
+					t.Errorf("files = %q, want %q", got, files)
+				}
+				if got := locked(); !slices.Equal(got, entries) {
+					t.Errorf("lock = %q, want %q", got, entries)
+				}
+			}
+		})
+	}
+}
+
+// With no list in the state file and the server already down, its ancestor
+// stays; the first answer writes the list.
+func TestSync_NoAncestorListKeepsWhatIsUnknown(t *testing.T) {
+	for _, way := range []string{"state from before the list", "second server added"} {
+		t.Run(way, func(t *testing.T) {
+			a, b := newPullFixture(t, nil, "notes"), newPullFixture(t, nil, "kb-b")
+			a.ancestor, b.skill = "company", "other"
+			dir, run := fleetSync(t, a, b)
+			var second clientconfig.Server
+			if way == "second server added" {
+				editConfig(t, dir, func(c *clientconfig.Config) { second, c.Servers = c.Servers[1], c.Servers[:1] })
+			}
+			if out, err := run(); err != nil {
+				t.Fatal(err, out)
+			}
+			if second.Name != "" {
+				editConfig(t, dir, func(c *clientconfig.Config) { c.Servers = append(c.Servers, second) })
+			} else {
+				var state map[string]any
+				if err := json.Unmarshal([]byte(readFile(t, clientconfig.StatePath(dir))), &state); err != nil {
+					t.Fatal(err)
+				}
+				for _, s := range state["servers"].(map[string]any) {
+					delete(s.(map[string]any), "ancestors")
+				}
+				data, err := json.Marshal(state)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(clientconfig.StatePath(dir), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.set(func() { a.down = true })
+			for range 2 {
+				out, err := run()
+				var partial partialSyncError
+				if !errors.As(err, &partial) {
+					t.Fatalf("err = %v\n%s", err, out)
+				}
+				readFile(t, filepath.Join(dir, ".claude", "skills", "policy-notes", "SKILL.md"))
+				wantAll(t, allSources(t, dir), "kb:company\n")
+				wantAll(t, readFile(t, filepath.Join(dir, ".claude", "CLAUDE.md")), "Read tool notes.")
+			}
+			a.set(func() { a.down = false })
+			if out, err := run(); err != nil {
+				t.Fatal(err, out)
+			}
+			wantAll(t, readFile(t, clientconfig.StatePath(dir)), `"company"`)
+		})
+	}
+}
+
+// A binding that worked does not wait for a server that starts skipping the name.
+func TestSync_AWorkingBindingDoesNotWait(t *testing.T) {
+	for _, c := range []string{"trailing slash", "list of a workspace-scope provider"} {
+		t.Run(c, func(t *testing.T) {
+			a, b := newPullFixture(t, nil, "notes"), newPullFixture(t, nil, "kb-b")
+			b.skill = "other"
+			dir, run := fleetSync(t, a, b)
+			boundFolder(t, dir, "notes")
+			// The slash is typed after the sync: the lock has the clean path.
+			slash := c == "trailing slash"
+			editConfig(t, dir, func(cfg *clientconfig.Config) {
+				if !slash {
+					if cfg.Clients == nil {
+						cfg.Clients = map[string]clientconfig.ClientBinding{}
+					}
+					cfg.Clients["claude"] = clientconfig.ClientBinding{KBs: []string{"notes"}, KBsSet: true}
+					if err := cfg.SetWorkspaceScope("claude", clientconfig.ScopeWorkspace); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+			if out, err := run(); err != nil {
+				t.Fatal(err, out)
+			}
+			if slash {
+				editConfig(t, dir, func(cfg *clientconfig.Config) {
+					// On the stored path: folder itself may be a symlink or a Windows
+					// short name, which binding resolves.
+					cfg.Workspaces["claude"][0].Path += string(filepath.Separator)
+				})
+			}
+			b.set(func() { b.skipped = []string{"notes"} })
+			for range 3 {
+				if out, err := run(); err != nil || strings.Contains(out, "bound without its server") {
+					t.Fatal(err, out)
+				}
+			}
+		})
+	}
+}
+
 func TestKBOptions_QualifiedEntryWinsForItsServer(t *testing.T) {
 	cfg := twoServers(&pullFixture{url: "http://127.0.0.1:1"}, &pullFixture{url: "http://127.0.0.1:2"})
 	cfg.MergeServers(nil, nil, map[string][]string{"s1": {"shared"}})
@@ -1247,11 +1771,224 @@ func TestSync_BareNameWaitsForTheServerThatMayServeIt(t *testing.T) {
 					if err == nil || !errors.Is(statErr, os.ErrNotExist) {
 						t.Fatalf("s2's KB was taken (%v):\n%s", err, out)
 					}
-					wantAll(t, out+err.Error(), `KB "notes" is bound without its server, and s1 has not answered yet: bind s1/notes or s2/notes, or run sync again when it does`)
+					why := "s1 has not answered yet"
+					if c.name == "first sync, s1 skips it" {
+						why = "s1 lists it but could not mount it"
+					}
+					wantAll(t, out+err.Error(), `KB "notes" is bound without its server, and `+why+`: bind s1/notes or s2/notes, or run sync again when it does`)
 				} else if statErr != nil || strings.Contains(out, "bound without its server") {
 					t.Fatalf("s2's KB did not arrive (%v, %v):\n%s", err, statErr, out)
 				}
 			}
 		})
+	}
+}
+
+// gatedFleet is s1 listing company, which ships an MCP descriptor and a hook,
+// and s2 listing kb-b, both artifacts approved as company and installed.
+func gatedFleet(t *testing.T) (b *pullFixture, dir string, sync func() string) {
+	t.Helper()
+	a, b := newPullFixture(t, nil, "company"), newPullFixture(t, nil, "kb-b")
+	a.gated, b.skill = true, "other"
+	dir, run := fleetSync(t, a, b)
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	sync = func() string {
+		t.Helper()
+		out, err := run()
+		if err != nil {
+			t.Fatal(err, out)
+		}
+		return out
+	}
+	sync()
+	gatedApprove(t, "company")
+	sync()
+	wantGated(t, dir)
+	return b, dir, sync
+}
+
+func gatedApprove(t *testing.T, kb string) {
+	t.Helper()
+	for _, kind := range [][]string{{"mcp", "tools"}, {"hook", "guard"}} {
+		var code int
+		out := withStdout(t, func() { code = cmdApprove([]string{kind[0], kind[1], "--kb", kb, "--yes"}) })
+		if code != 0 {
+			t.Fatalf("approve %v --kb %s: exit %d\n%s", kind, kb, code, out)
+		}
+	}
+}
+
+func gatedRevoke(t *testing.T, kb string) {
+	t.Helper()
+	for _, kind := range [][]string{{"mcp", "tools"}, {"hook", "guard"}} {
+		var code int
+		out := withStdout(t, func() { code = cmdApprove([]string{"revoke", kind[0], kind[1], "--kb", kb}) })
+		if code != 0 {
+			t.Fatalf("revoke %v --kb %s: exit %d\n%s", kind, kb, code, out)
+		}
+	}
+}
+
+// wantRevoked checks that out, a sync after the revoke, asks for both again and
+// that the MCP server is gone (an installed hook stays, no longer refreshed).
+func wantRevoked(t *testing.T, dir, out string) {
+	t.Helper()
+	wantAll(t, out, "needs_approval: mcp/tools", "needs_approval: hook/guard")
+	if claudeURL(t, dir, "tools") != "" {
+		t.Errorf("MCP server tools came back:\n%s", out)
+	}
+}
+
+// wantGated checks that the MCP server and the hook of gatedFleet are installed.
+func wantGated(t *testing.T, dir string) {
+	t.Helper()
+	managed := strings.Join(managedSet(t, dir), "\n")
+	if claudeURL(t, dir, "tools") == "" || !strings.Contains(managed, "guard") {
+		t.Errorf("MCP server tools or hook guard not installed:\n%s", managed)
+	}
+}
+
+func approvedUnder(t *testing.T, dir string, want ...string) {
+	t.Helper()
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(maps.Keys(cfg.MCPApprovals)); !slices.Equal(got, want) {
+		t.Errorf("approvals stored under %q, want %q", got, want)
+	}
+}
+
+// s2 starts handing down an ancestor of the name: s1's KB is renamed
+// s1/company and keeps the approvals stored as company (also what an upgrade
+// finds, from the client that never renamed it). Revoked under the new name,
+// they stay revoked when the ancestor goes.
+func TestSync_ApprovalFollowsTheKBAcrossItsNames(t *testing.T) {
+	b, dir, sync := gatedFleet(t)
+	b.set(func() { b.ancestor = "company" })
+	for range 2 {
+		if out := sync(); strings.Contains(out, "needs_approval") {
+			t.Errorf("approval lost with the name:\n%s", out)
+		}
+		wantGated(t, dir)
+	}
+	approvedUnder(t, dir, "company")
+	gatedApprove(t, "s1/company")
+	approvedUnder(t, dir, "s1/company")
+	gatedRevoke(t, "s1/company")
+	approvedUnder(t, dir)
+	wantRevoked(t, dir, sync())
+	b.set(func() { b.ancestor = "" })
+	sync()
+	wantRevoked(t, dir, sync())
+}
+
+// Two servers list the name now: revoking s1/company takes the bare approval
+// too, so nothing comes back when the name is bare again.
+func TestSync_RevokeQualifiedTakesTheBareApproval(t *testing.T) {
+	b, dir, sync := gatedFleet(t)
+	b.set(func() { b.kbs = []string{"company"} })
+	sync()
+	approvedUnder(t, dir, "company")
+	gatedRevoke(t, "s1/company")
+	approvedUnder(t, dir)
+	b.set(func() { b.kbs = []string{"kb-b"} })
+	sync()
+	wantRevoked(t, dir, sync())
+}
+
+// Two hand-written bindings that clean to one folder: it gets the KBs of both,
+// and the file keeps them as typed.
+func TestSync_UncleanDuplicateBindingsKeepBothKBs(t *testing.T) {
+	a, b := newPullFixture(t, nil, "notes"), newPullFixture(t, nil, "ka")
+	b.skill = "other"
+	dir, run := fleetSync(t, a, b)
+	folder := boundFolder(t, dir, "ka")
+	editConfig(t, dir, func(c *clientconfig.Config) {
+		w := c.Workspaces["claude"][0]
+		c.Workspaces["claude"] = []clientconfig.WorkspaceBinding{{Path: w.Path + string(filepath.Separator), KBs: []string{"notes"}}, w}
+	})
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	for _, skill := range []string{"tool-notes", "other-ka"} {
+		readFile(t, filepath.Join(folder, ".claude", "skills", skill, "SKILL.md"))
+	}
+	cfg, err := clientconfig.Load(dir)
+	if err != nil || len(cfg.Workspaces["claude"]) != 2 {
+		t.Errorf("stored bindings = %+v, %v: want the two as typed", cfg.Workspaces["claude"], err)
+	}
+}
+
+// Revoking another server's <server>/<kb> takes nothing: exit 2.
+func TestSync_RevokeOfAnotherServersNameTakesNothing(t *testing.T) {
+	_, dir, sync := gatedFleet(t)
+	var code int
+	out := withStderr(t, func() { code = cmdApprove([]string{"revoke", "mcp", "tools", "--kb", "s2/company"}) })
+	if code != 2 {
+		t.Errorf("exit %d, want 2\n%s", code, out)
+	}
+	wantAll(t, out, "mcp tools is approved as company, which no longer says which server it was given for: revoke it with --kb company")
+	approvedUnder(t, dir, "company")
+	sync()
+	wantGated(t, dir)
+}
+
+// A folder bound twice with different options is refused, and keeps what it had.
+func TestSync_DuplicateBindingsWithDifferentOptionsAreRefused(t *testing.T) {
+	for name, limit := range map[string]func(*clientconfig.WorkspaceBinding){
+		"remote":       func(w *clientconfig.WorkspaceBinding) { w.Remote = "example.com/owner/other" },
+		"isolated":     func(w *clientconfig.WorkspaceBinding) { w.Isolated = true },
+		"exclude":      func(w *clientconfig.WorkspaceBinding) { w.Exclude = []string{"base"} },
+		"no_lineage":   func(w *clientconfig.WorkspaceBinding) { w.NoLineage = true },
+		"instructions": func(w *clientconfig.WorkspaceBinding) { w.Instructions = clientconfig.InstructionsNone },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, b := newPullFixture(t, nil, "notes"), newPullFixture(t, nil, "ka")
+			b.skill = "other"
+			dir, run := fleetSync(t, a, b)
+			folder := boundFolder(t, dir, "ka")
+			if out, err := run(); err != nil {
+				t.Fatal(err, out)
+			}
+			before := treeSnapshot(t, folder)
+			editConfig(t, dir, func(c *clientconfig.Config) {
+				w := c.Workspaces["claude"][0]
+				first := clientconfig.WorkspaceBinding{Path: w.Path + string(filepath.Separator), KBs: []string{"notes"}}
+				limit(&first)
+				c.Workspaces["claude"] = []clientconfig.WorkspaceBinding{first, w}
+			})
+			out, err := run()
+			if err == nil {
+				t.Fatalf("sync succeeded\n%s", out)
+			}
+			wantAll(t, out+err.Error(), "bound twice with different options", "keep one of the two")
+			if after := treeSnapshot(t, folder); !maps.Equal(after, before) {
+				t.Errorf("folder changed: %q, was %q", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(before)))
+			}
+		})
+	}
+}
+
+// The unbind doctor prints works on a binding typed with a trailing slash.
+func TestCmdWorkspaceUnbind_TrailingSlash(t *testing.T) {
+	dir, folder := t.TempDir(), t.TempDir()
+	folder, err := clientconfig.CanonicalWorkspacePath(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	cfg := &clientconfig.Config{Workspaces: map[string][]clientconfig.WorkspaceBinding{"claude": {{Path: folder + string(filepath.Separator), KBs: []string{"notes"}}}}}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if code := cmdWorkspaceUnbind([]string{"claude", folder}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	got, err := clientconfig.Load(dir)
+	if err != nil || len(got.Workspaces["claude"]) != 0 {
+		t.Errorf("bindings = %+v, %v, want none", got.Workspaces["claude"], err)
 	}
 }

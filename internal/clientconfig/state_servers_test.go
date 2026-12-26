@@ -108,3 +108,44 @@ func TestState_PerServerCacheRoundTrip(t *testing.T) {
 		t.Errorf("servers: %+v", s.Servers)
 	}
 }
+
+// An empty list of ancestors is written and read back; no list stays no list.
+// A sole server's file never has one.
+func TestState_EmptyAncestorsRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	cfg := loadWith(t, dir, cacheServers, `{"servers":{"one":{"known_kbs":["kb-a"],"ancestors":[]},"two":{"known_kbs":["kb-b"]}}}`)
+	for range 2 {
+		if got := viewOf(t, cfg, "one").Ancestors; got == nil || len(got) != 0 {
+			t.Fatalf("one: ancestors = %#v, want empty", got)
+		}
+		if got := viewOf(t, cfg, "two").Ancestors; got != nil {
+			t.Fatalf("two: ancestors = %#v, want none", got)
+		}
+		if err := Save(dir, cfg); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if cfg, err = Load(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dir = t.TempDir()
+	cfg = loadWith(t, dir, "servers:\n  - name: one\n    url: https://one.example.com/mcp\n", `{"known_kbs":["kb-a"]}`)
+	written := func() string {
+		t.Helper()
+		if err := Save(dir, cfg); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(StatePath(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	was := written()
+	cfg.Ancestors = []string{}
+	if got := written(); got != was {
+		t.Errorf("state = %s, want %s", got, was)
+	}
+}

@@ -131,7 +131,7 @@ func (c *Config) SetConsent(list []DerivedConsent) { c.consent = slices.Clone(li
 func (c *Config) consentFor(kb, path, remote string) DerivedConsent {
 	want := DerivedConsent{KB: kb, Path: path, Remote: remote}
 	for _, e := range c.consent {
-		if e.same(want) {
+		if c.sameConsent(e, want) {
 			return e
 		}
 	}
@@ -142,9 +142,23 @@ func (c *Config) consented(kb, path, remote string) bool {
 	return c.consentFor(kb, path, remote).KB != ""
 }
 
+// sameConsent is same with both KBs spelled as in this run: an ancestor another
+// server hands down qualifies the declaring KB itself, too (RunName).
+func (c *Config) sameConsent(a, b DerivedConsent) bool {
+	a.KB, b.KB = c.RunName(a.KB), c.RunName(b.KB)
+	return a.same(b)
+}
+
+// consentLineage is the dependency KBs recorded with the consent of kb, spelled
+// as the stored closures are in this run (renameSeedsToRun).
+func (c *Config) consentLineage(kb, path, remote string) []string {
+	return c.RunNames(c.consentFor(kb, path, remote).lineage())
+}
+
 // closureOf is the dependency closure stored for kb.
 func (c *Config) closureOf(kb string) []string {
 	var out []string
+	kb = c.RunName(kb)
 	for _, k := range c.derived.Lineage[kb].Closure {
 		if k != kb && !slices.Contains(out, k) {
 			out = append(out, k)
@@ -190,7 +204,11 @@ func (c *Config) PendingDerived() []PendingDerived {
 		}
 		explicit := map[string]bool{}
 		for _, w := range c.Workspaces[p] {
-			explicit[w.Path] = true
+			path := w.Path
+			if len(c.Servers) > 1 { // as effectiveWorkspaces matches it
+				path = filepath.Clean(path)
+			}
+			explicit[path] = true
 		}
 		for _, d := range c.derived.Bindings[p] {
 			if explicit[d.Path] {
@@ -229,7 +247,7 @@ func (c *Config) PendingDerived() []PendingDerived {
 			}
 		}
 		for _, kb := range e.Accepted {
-			have := c.consentFor(kb, e.Path, e.Remote).lineage()
+			have := c.consentLineage(kb, e.Path, e.Remote)
 			for _, k := range c.closureOf(kb) {
 				if !slices.Contains(have, k) && !slices.Contains(e.KBs, k) && !slices.Contains(e.Accepted, k) && !slices.Contains(e.Lineage, k) {
 					e.Lineage = append(e.Lineage, k)
@@ -246,7 +264,7 @@ func (c *Config) PendingDerived() []PendingDerived {
 			e.Entries = append(e.Entries, DerivedConsent{KB: kb, Path: e.Path, Remote: e.Remote, Lineage: strings.Join(c.closureOf(kb), ",")})
 		}
 		for _, kb := range e.Accepted {
-			have := c.consentFor(kb, e.Path, e.Remote).lineage()
+			have := c.consentLineage(kb, e.Path, e.Remote)
 			if slices.ContainsFunc(c.closureOf(kb), func(k string) bool { return !slices.Contains(have, k) }) {
 				e.Entries = append(e.Entries, DerivedConsent{KB: kb, Path: e.Path, Remote: e.Remote, Lineage: strings.Join(c.closureOf(kb), ",")})
 			}
@@ -288,13 +306,14 @@ func (c *Config) ConsentedLineage(kb, path, remote string) []string {
 // that are in allowed, replacing an earlier entry of the same KB, path, remote.
 func (c *Config) record(p PendingDerived, kb string, allowed []string) {
 	var keep []string
+	allowed = c.RunNames(allowed)
 	for _, k := range c.closureOf(kb) {
 		if slices.Contains(allowed, k) {
 			keep = append(keep, k)
 		}
 	}
 	e := DerivedConsent{KB: kb, Path: p.Path, Remote: p.Remote, Lineage: strings.Join(keep, ",")}
-	c.consent = slices.DeleteFunc(c.consent, e.same)
+	c.consent = slices.DeleteFunc(c.consent, func(old DerivedConsent) bool { return c.sameConsent(old, e) })
 	c.consent = append(c.consent, e)
 }
 
@@ -339,7 +358,7 @@ func (c *Config) Accept(p PendingDerived, only []string) (r AcceptResult) {
 		if len(only) > 0 && !containsString(only, kb) {
 			continue
 		}
-		have := c.consentFor(kb, p.Path, p.Remote).lineage()
+		have := c.consentLineage(kb, p.Path, p.Remote)
 		if !slices.ContainsFunc(p.Entries, DerivedConsent{KB: kb, Path: p.Path, Remote: p.Remote}.same) {
 			continue
 		}
@@ -352,7 +371,7 @@ func (c *Config) Accept(p PendingDerived, only []string) (r AcceptResult) {
 		handled = append(handled, kb)
 	}
 	for _, kb := range handled {
-		got := c.consentFor(kb, p.Path, p.Remote).lineage()
+		got := c.consentLineage(kb, p.Path, p.Remote)
 		for _, k := range c.closureOf(kb) {
 			if !slices.Contains(got, k) && !slices.Contains(handled, k) && !slices.Contains(r.HeldDeps, k) {
 				r.HeldDeps = append(r.HeldDeps, k)

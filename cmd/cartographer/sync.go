@@ -755,7 +755,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 			fillApprovalHashes(cfg, manifests, len(pullFailures) == 0)
 			approvals = cfg.ApprovedMCPHashes()
 			if fleet != nil {
-				fleet.keepCaches(len(opts.Clients) > 0)
+				fleet.keepCaches(len(opts.Clients) > 0, len(providerFailures) > 0 || len(skipped) > 0)
 			}
 			err := clientconfig.Save(dir, cfg)
 			cfg.KnownKBs = mounted

@@ -11,7 +11,7 @@ func TestKBNames_QualifiesOnlyCollisions(t *testing.T) {
 	names, qualified := KBNames(map[string][]string{
 		"s2": {"shared", "only-b"},
 		"s1": {"only-a", "shared"},
-	})
+	}, nil)
 	if want := []string{"only-a", "s1/shared", "s2/shared", "only-b"}; !slices.Equal(names, want) {
 		t.Errorf("names = %v, want %v", names, want)
 	}
@@ -20,9 +20,17 @@ func TestKBNames_QualifiesOnlyCollisions(t *testing.T) {
 	}
 
 	// One server keeps its order, and a name it lists twice is no collision.
-	names, qualified = KBNames(map[string][]string{"s1": {"b", "a", "b"}})
+	names, qualified = KBNames(map[string][]string{"s1": {"b", "a", "b"}}, nil)
 	if !slices.Equal(names, []string{"b", "a"}) || len(qualified) != 0 {
 		t.Errorf("one server: names = %v, qualified = %v", names, qualified)
+	}
+}
+
+// An ancestor qualifies a listed name and is not a name of its own.
+func TestKBNames_AncestorsCountForNamingOnly(t *testing.T) {
+	names, qualified := KBNames(map[string][]string{"s2": {"company"}}, map[string][]string{"s1": {"company", "base"}})
+	if !slices.Equal(names, []string{"s2/company"}) || qualified["s2/company"] != "s2" || len(qualified) != 1 {
+		t.Errorf("names = %q, qualified = %v", names, qualified)
 	}
 }
 

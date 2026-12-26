@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -90,6 +91,10 @@ type WorkspaceBinding struct {
 
 	// Instructions: absent means tracked, as before; read InstructionsMode.
 	Instructions string `yaml:"instructions,omitempty"`
+
+	// Conflict is never stored: effectiveWorkspaces sets it on the one binding
+	// it makes of two on a folder whose options differ (CheckConflict).
+	Conflict bool `yaml:"-"`
 
 	// Derived and Sources are never stored here: a binding with Derived set
 	// comes from the paths.yaml of the KBs named in Sources (D1019), not from
@@ -462,18 +467,23 @@ func (w WorkspaceBinding) InstructionsMode() string {
 	return w.Instructions
 }
 
-// StoredWorkspace is provider's stored binding of exactly dir.
+// StoredWorkspace is provider's stored binding of dir: the one typed as its
+// canonical path, else one whose path cleans to it (/x/ for /x).
 func (c *Config) StoredWorkspace(provider, dir string) (WorkspaceBinding, bool) {
 	path, err := CanonicalWorkspacePath(dir)
 	if err != nil {
 		return WorkspaceBinding{}, false
 	}
+	found, ok := WorkspaceBinding{}, false
 	for _, w := range c.Workspaces[provider] {
 		if w.Path == path {
 			return w, true
 		}
+		if !ok && filepath.Clean(w.Path) == path {
+			found, ok = w, true
+		}
 	}
-	return WorkspaceBinding{}, false
+	return found, ok
 }
 
 // BindWorkspaceWith is BindWorkspace with the binding's options.
@@ -530,13 +540,13 @@ func (c *Config) BindWorkspaceWith(provider, dir string, kbs []string, opts Bind
 
 		Instructions: opts.Instructions,
 	}
+	// Every entry that cleans to the folder is replaced, /x/ typed by hand too.
+	same := func(w WorkspaceBinding) bool { return filepath.Clean(w.Path) == path }
 	list := c.Workspaces[provider]
-	for i := range list {
-		if list[i].Path == path {
-			list[i] = binding
-			c.Workspaces[provider] = list
-			return nil
-		}
+	if i := slices.IndexFunc(list, same); i >= 0 {
+		list[i] = binding
+		c.Workspaces[provider] = append(list[:i+1], slices.DeleteFunc(list[i+1:], same)...)
+		return nil
 	}
 	c.Workspaces[provider] = append(list, binding)
 	return nil
@@ -558,10 +568,11 @@ func (c *Config) UnbindWorkspace(provider, dir string) error {
 		}
 		path = abs
 	}
+	path = filepath.Clean(path)
 	list := c.Workspaces[provider]
 	kept := make([]WorkspaceBinding, 0, len(list))
 	for _, w := range list {
-		if w.Path != path {
+		if filepath.Clean(w.Path) != path {
 			kept = append(kept, w)
 		}
 	}
@@ -629,6 +640,9 @@ func (c *Config) ResolveWorkspace(provider, dir string) (WorkspaceBinding, bool,
 	}
 	w := list[best]
 
+	if err := CheckConflict(w); err != nil {
+		return WorkspaceBinding{}, false, err
+	}
 	if info, err := os.Stat(w.Path); err != nil || !info.IsDir() {
 		return WorkspaceBinding{}, false, &WorkspaceLookupError{
 			Path: w.Path, Reason: "bound directory is gone",
@@ -696,6 +710,18 @@ func WorkspaceUnreadable(path string) string {
 		return "bound directory cannot be read: " + withAccessHint(err)
 	}
 	return ""
+}
+
+// CheckConflict reports a folder bound twice with different options: nothing is
+// read from or written to it until one of the two is gone.
+func CheckConflict(w WorkspaceBinding) error {
+	if !w.Conflict {
+		return nil
+	}
+	return &WorkspaceLookupError{
+		Path: w.Path, Reason: "bound twice with different options",
+		Detail: "keep one of the two bindings under `workspaces:` in " + FileName,
+	}
 }
 
 // CheckWorkspaceRemote reports an error when the repository now at w.Path is

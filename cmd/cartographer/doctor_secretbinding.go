@@ -54,7 +54,7 @@ func checkMCPSecretBindings(cfg *clientconfig.Config, fetch func(*clientconfig.C
 		if !ok || a.Kind != "mcp" || a.BuiltIn {
 			continue
 		}
-		approval, ok := cfg.MCPApprovals[kb][provisioning.ApprovalName(a)]
+		_, approval, ok := cfg.ApprovalFor(kb, provisioning.ApprovalName(a))
 		// A descriptor that changed is a stale approval, which the gate reports.
 		if !ok || approval.SecretBinding == "" || !provisioning.StoredApprovalStands(a, approval.ContentHash, approval.ApprovalHash) {
 			continue

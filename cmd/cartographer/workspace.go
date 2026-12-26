@@ -323,6 +323,9 @@ func projectionsFor(cfg *clientconfig.Config, provider, clientBaseDir string) ([
 	bindings := cfg.WorkspaceBindings(provider)
 	sort.Slice(bindings, func(i, j int) bool { return bindings[i].Path < bindings[j].Path })
 	for _, w := range bindings {
+		if err := clientconfig.CheckConflict(w); err != nil {
+			return nil, fmt.Errorf("%s: %w", provider, err)
+		}
 		if info, err := os.Stat(w.Path); err != nil || !info.IsDir() {
 			if w.Derived {
 				// Derived state, recomputed by the next sync: a clone that
@@ -1146,7 +1149,7 @@ func cmdWorkspaceUnbind(args []string) int {
 	}
 	explicit, derivedHere := false, false
 	for _, w := range cfg.Workspaces[provider] {
-		explicit = explicit || w.Path == canonical
+		explicit = explicit || filepath.Clean(w.Path) == canonical
 	}
 	for _, w := range cfg.WorkspaceBindings(provider) {
 		derivedHere = derivedHere || (w.Derived && w.Path == canonical && !explicit)

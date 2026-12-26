@@ -99,14 +99,22 @@ func cmdApprove(args []string) int {
 		// "Nothing to revoke" and "ambiguous" are different answers, and a
 		// revoke of an approval that was never given must not claim success.
 		matches := approvalSources(cfg, approvalEntryName(kind, name))
+		var kbs []string
+		for _, source := range matches {
+			kbs = append(kbs, cfg.KBIdentity(source))
+		}
+		slices.Sort(kbs)
 		switch {
-		case kbName != "" && !slices.Contains(matches, kbName):
+		case kbName != "" && len(cfg.RevocableApprovals(kbName, approvalEntryName(kind, name))) == 0:
 			fmt.Fprintf(os.Stderr, "Error: no approval for %s %s from KB %s to revoke\n", kind, name, kbName)
+			if _, bare, ok := clientconfig.SplitQualified(kbName); ok && slices.Contains(matches, bare) {
+				fmt.Fprintf(os.Stderr, "%s %s is approved as %s, which no longer says which server it was given for: revoke it with --kb %s\n", kind, name, bare, bare)
+			}
 			return 2
 		case kbName == "" && len(matches) == 0:
 			fmt.Fprintf(os.Stderr, "Error: no approval for %s %s to revoke\n", kind, name)
 			return 2
-		case kbName == "" && len(matches) > 1:
+		case kbName == "" && len(slices.Compact(kbs)) > 1:
 			fmt.Fprintf(os.Stderr, "Error: revoke is ambiguous: %s %s is approved from %s; pass --kb <name>\n", kind, name, strings.Join(matches, ", "))
 			return 2
 		case kbName == "":
@@ -231,12 +239,13 @@ func approvalSources(cfg *clientconfig.Config, name string) []string {
 			sources = append(sources, source)
 		}
 	}
+	slices.Sort(sources)
 	return sources
 }
 
 // previousApproval is the stored approval of one source/name, nil when none.
 func previousApproval(cfg *clientconfig.Config, source, name string) *clientconfig.MCPApproval {
-	if p, ok := cfg.MCPApprovals[source][name]; ok {
+	if _, p, ok := cfg.ApprovalFor(source, name); ok {
 		return &p
 	}
 	return nil

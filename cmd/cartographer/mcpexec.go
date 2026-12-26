@@ -138,18 +138,20 @@ func (d cliMCPExecDeps) Call(ctx context.Context, tool string, args map[string]a
 }
 
 func (d cliMCPExecDeps) Approved(kb, slug string) (string, bool) {
-	a, ok := d.cfg.MCPApprovals[kb][slug]
+	_, a, ok := d.cfg.ApprovalFor(kb, slug)
 	return a.ContentHash, ok
 }
 
 // ApprovedDescriptorHash is the approval hash stored with the approval, so a
 // requires-only edit of the descriptor launches (mcpexec.ApprovalHasher).
 func (d cliMCPExecDeps) ApprovedDescriptorHash(kb, slug string) string {
-	return d.cfg.MCPApprovals[kb][slug].ApprovalHash
+	_, a, _ := d.cfg.ApprovalFor(kb, slug)
+	return a.ApprovalHash
 }
 
 func (d cliMCPExecDeps) ApprovedBinding(kb, slug string) string {
-	return d.cfg.MCPApprovals[kb][slug].SecretBinding
+	_, a, _ := d.cfg.ApprovalFor(kb, slug)
+	return a.SecretBinding
 }
 
 // Environ hides every token variable of a list of several servers.
@@ -219,6 +221,6 @@ func (d cliMCPExecDeps) pullRegistry(ctx context.Context, kb string) (*contract.
 // ApprovedPaths is the placeholder binding recorded with the approval of the
 // descriptor, and the resolved paths it was computed from.
 func (d cliMCPExecDeps) ApprovedPaths(kb, slug string) (string, map[string]string) {
-	a := d.cfg.MCPApprovals[kb][slug]
+	_, a, _ := d.cfg.ApprovalFor(kb, slug)
 	return a.PathBinding, a.PathTargets
 }
