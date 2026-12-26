@@ -1373,7 +1373,7 @@ func sameSignature(a, b *artifactsig.Signature) bool {
 
 func pinnedPublicKeys(cfg *clientconfig.Config) (map[string][]ed25519.PublicKey, error) {
 	pins := make(map[string][]ed25519.PublicKey)
-	for kbName, encoded := range cfg.SigningKeys {
+	for kbName, encoded := range cfg.PinsFor() {
 		for _, value := range encoded {
 			key, err := artifactsig.ParsePublicKey(value)
 			if err != nil {
