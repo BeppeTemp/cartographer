@@ -39,6 +39,7 @@ func cmdReconnect(args []string) int {
 	fs := flag.NewFlagSet("reconnect", flag.ExitOnError)
 	dryRun := fs.Bool("dry-run", false, "Print what would be rebuilt without writing")
 	agentsCSV := fs.String("agents", "", "Comma-separated agent subset: claude,codex")
+	server := fs.String("server", "", "Server of the client file to rebuild from (default the first)")
 	if code := bindTargetPositional("reconnect", parseFlagsAnywhere(fs, args), &target); code != 0 {
 		return code
 	}
@@ -53,7 +54,7 @@ func cmdReconnect(args []string) int {
 		return 2
 	}
 
-	res, err := doReconnect(reconnectOptions{Target: target, AgentsCSV: *agentsCSV, Dir: dir, DryRun: *dryRun})
+	res, err := doReconnect(reconnectOptions{Target: target, AgentsCSV: *agentsCSV, Dir: dir, DryRun: *dryRun, Server: *server})
 	for _, p := range res.Rebuilt {
 		fmt.Printf("[%s] was not connected: building its configuration from scratch\n", p)
 	}
@@ -70,6 +71,9 @@ func cmdReconnect(args []string) int {
 		if len(res.LeftDisconnected) > 0 {
 			fmt.Fprintf(os.Stderr, "these providers are now DISCONNECTED: %s\n", strings.Join(res.LeftDisconnected, ", "))
 			if cmd := reconnectRecoveryCommand(res.LeftDisconnected, res.ConnectOptions); cmd != "" {
+				if *server != "" {
+					cmd += " --server-name " + res.ConnectOptions.Name
+				}
 				fmt.Fprintf(os.Stderr, "finish the rebuild with: %s\n", cmd)
 			} else {
 				fmt.Fprintf(os.Stderr, "no command is printed: the stored settings hold a KB name, URL or path that is not safe to paste into a shell. Fix the KB names under clients.<provider>.kbs (and exclude) or the server URL in %s, then run: cartographer connect --agents %s\n",
@@ -103,6 +107,8 @@ type reconnectOptions struct {
 	AgentsCSV string
 	Dir       string
 	DryRun    bool
+	// Server is the server of the list the connect half is run for, "" the first.
+	Server string
 }
 
 // reconnectResult makes both halves of the cycle visible to the caller, and —
@@ -212,7 +218,8 @@ func doReconnect(opts reconnectOptions) (reconnectResult, error) {
 	if err != nil {
 		return reconnectResult{}, err
 	}
-	if err := refuseSeveralServers(cfg, "reconnect", opts.Dir); err != nil {
+	view, err := serverView(cfg, opts.Server)
+	if err != nil {
 		return reconnectResult{}, err
 	}
 	providers, err := resolveDisconnectProviders(opts.Target, opts.AgentsCSV, cfg.Agents)
@@ -254,15 +261,15 @@ func doReconnect(opts reconnectOptions) (reconnectResult, error) {
 		return connectOptions{
 			Providers: rebuild,
 			Dir:       opts.Dir,
-			ServerURL: cfg.ServerURL,
-			Name:      cfg.ServerName,
-			Auth:      cfg.Auth,
-			Token:     cfg.Token,
+			ServerURL: view.ServerURL,
+			Name:      view.ServerName,
+			Auth:      view.Auth,
+			Token:     view.Token,
 			DryRun:    dry,
 			KBs:       dryKBs,
 
-			AllowInsecureHTTP: cfg.AllowInsecureHTTP,
-			CAFile:            cfg.CAFilePath,
+			AllowInsecureHTTP: view.AllowInsecureHTTP,
+			CAFile:            view.CAFilePath,
 		}
 	}
 
@@ -284,9 +291,41 @@ func doReconnect(opts reconnectOptions) (reconnectResult, error) {
 		// right for a first connect); a rebuild that deferred would prune the
 		// providers and write nothing back, so for reconnect an unreachable
 		// server is a rebuild that cannot proceed.
-		if _, herr := enumerateKBs(pre.ServerURL, pre.Auth, pre.Token, pre.insecureHTTPAllowed()); herr != nil && !isRejectedCredential(herr) {
-			revert()
-			return res, fmt.Errorf("the rebuild cannot proceed, nothing was disconnected: the server at %s is unreachable (%v); run reconnect again once it is up", redactURL(pre.ServerURL), herr)
+		// Every server: the disconnect half removes what each installed, and the
+		// sync that follows can only give back what answers.
+		for _, name := range cfg.ServerNames() {
+			v, err := serverView(cfg, name)
+			if err != nil {
+				revert()
+				return res, err
+			}
+			var herr error
+			var facts serverFacts
+			if v.TokenServer() == "" {
+				facts, herr = enumerateKBs(v.ServerURL, v.Auth, v.Token, v.InsecureHTTPAllowed())
+			} else {
+				facts, herr = factsFrom(serverClient(v))
+			}
+			// The connect below judges the credential and the KB list of its
+			// own server. Any other one must answer as the sync needs it to,
+			// or the sync holds it and nothing gives its artifacts back.
+			if name != view.ServerName && len(cfg.ServerNames()) > 1 {
+				why := herr
+				if why == nil && !facts.Listed {
+					why = errUnlisted
+				}
+				if why == nil && facts.health != nil {
+					why = usableKBList(facts.health)
+				}
+				if why != nil {
+					revert()
+					return res, fmt.Errorf("the rebuild cannot proceed, nothing was disconnected: the server %s at %s cannot be synced (%v); run reconnect again once it can", escapeControl(name), redactURL(v.ServerURL), why)
+				}
+			}
+			if herr != nil && !isRejectedCredential(herr) {
+				revert()
+				return res, fmt.Errorf("the rebuild cannot proceed, nothing was disconnected: the server at %s is unreachable (%v); run reconnect again once it is up", redactURL(v.ServerURL), herr)
+			}
 		}
 		preRes, err := doConnectLocked(pre)
 		if err != nil {
@@ -421,7 +460,7 @@ func recoveryCommandFor(goos string, providers []string, opts connectOptions) st
 // their own (the default: every known KB) while the client knows several KBs:
 // a connect would ask which ones, so they get the all marker.
 func seedProviders(cfg *clientconfig.Config, providers []string) []string {
-	if len(cfg.KnownKBs) < 2 {
+	if len(mergedKnownKBs(cfg)) < 2 {
 		return nil
 	}
 	var out []string
