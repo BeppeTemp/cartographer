@@ -653,6 +653,37 @@ func TestCmdPathsSuggest_NoCommandForAKeyThatIsNotAPlainWord(t *testing.T) {
 	}
 }
 
+// rawPathsText is KB text with a line break and an ESC; shownPathsText is how it
+// is printed.
+const (
+	rawPathsText   = "line one\nline two\x1b[2J"
+	shownPathsText = `line one\nline two\x1b[2J`
+)
+
+// AC-paths-text-escaped-1
+func TestCmdPathsSuggest_PrintsTheDescriptionOnOneLine(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	writeClientConfig(t, home, "")
+	lf := provisioning.LockFile{Providers: map[string]provisioning.Lock{"claude": {
+		Provider:               "claude",
+		UnresolvedPlaceholders: map[string]string{"path:x": "no entry"},
+		PlaceholderSources:     map[string][]string{"path:x": {"kb-a"}},
+		PlaceholderDecls:       map[string]contract.PathDecl{"path:x": {Description: rawPathsText}},
+	}}}
+	if err := provisioning.WriteLockFile(lockFilePath(home), lf); err != nil {
+		t.Fatal(err)
+	}
+	out := withStdout(t, func() {
+		if code := cmdPaths([]string{"suggest"}); code != 0 {
+			t.Errorf("paths suggest = %d", code)
+		}
+	})
+	if !strings.Contains(out, "\t"+shownPathsText+"\n") || strings.Contains(out, "\x1b") {
+		t.Errorf("output: %q", out)
+	}
+}
+
 // D320: `paths suggest` proposes the paths.yaml default when it exists here,
 // and the `path:` home-relative guesses, without writing anything.
 func TestCmdPathsSuggest_FindsDefault(t *testing.T) {

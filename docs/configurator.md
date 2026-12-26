@@ -634,7 +634,7 @@ key the bound KBs cite did not resolve on this machine, a TTY `connect` (no `--n
 `--dry-run`) opens a second step (`pathsform.go`, a separate step like the KB choice because the keys
 are only known after the pull): one row per unresolved key, with its KBs, the `description` its KB's
 `paths.yaml` declares (D263), the reason, a text input for the local path — pre-filled with the
-declared `default` when there is one (it did not resolve, so it does not exist here yet) — and an
+declared `default` when there is one (it did not resolve, so it does not exist here; never one with a control character) — and an
 empty value to skip it. A key whose declared default exists is resolved without being asked. Answers are written into `paths:` in
 `.cartographer.yaml` and the instructions block is materialized once more so its "Local paths" table
 carries them. Outside a TTY nothing is asked: the apply summary prints one summary line for the unresolved keys, with detail and the
@@ -1406,7 +1406,7 @@ cartographer paths --help                   # the usage above, on stdout, exit 0
 
 - `set` refuses a key that is empty or holds a brace, a backtick, a pipe, a control character or whitespace other than a space (exit 2, nothing stored): the key grammar `paths.yaml` shares ([D2489](decisions/D2489-placeholder-key-grammar.md)). A key with braces was stored before and could never match a placeholder.
 - `suggest` reads the same unresolved, not ignored keys and prints, per key, its KBs, its
-  description and one `cartographer paths set <key> <path>` line per candidate — or a line saying
+  description (on one line, non-printable characters shown as their escapes) and one `cartographer paths set <key> <path>` line per candidate — or a line saying
   there is none. Candidates, in order: the `paths.yaml` default, when it exists on this machine;
   for a `repo:` key, every clone under `placeholders.search_roots` whose origin remote contains the key name or
   whose directory is named after it (the near misses sync's exact match refused); for a `path:`

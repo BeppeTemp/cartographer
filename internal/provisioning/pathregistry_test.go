@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
+	"github.com/BeppeTemp/cartographer/internal/repoindex"
 )
 
 // fakeClone makes dir a git clone whose origin is remote, as repoindex reads
@@ -290,11 +291,31 @@ func TestRegistryDefaultPath(t *testing.T) {
 		`$HOME/a\..\..\Work`: "",
 		`~/a\b`:              "",
 		"~/C:/x":             "",
+		"~/a\nb":             "",
+		"~/a\x1b":            "",
 		"$HOME/.cfg/x":       filepath.Join(home, ".cfg", "x"),
 	} {
 		got, ok := registryDefaultPath(in)
 		if (want == "") == ok || (ok && filepath.Clean(got) != filepath.Clean(want)) {
 			t.Errorf("registryDefaultPath(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+}
+
+// AC-paths-text-escaped-3
+func TestResolveDeclared_DefaultWithAControlCharacter(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	for _, name := range []string{"line\nbreak", "esc\x1b[2J"} {
+		// Windows refuses such a folder name; the error is the same without it.
+		_ = os.MkdirAll(filepath.Join(home, name, ".git"), 0o755)
+		decl := contract.PathDecl{Default: "~/" + name}
+		_, errPath := ResolveDeclaredPath(nil, "x", decl, true)
+		_, _, errRepo := ResolveDeclaredRepo(repoindex.NewResolver(nil, []string{t.TempDir()}, repoindex.DefaultDepth), "x", decl, true)
+		for _, err := range []error{errPath, errRepo} {
+			if err == nil || strings.ContainsAny(err.Error(), "\n\x1b") {
+				t.Errorf("%q: error = %v", name, err)
+			}
 		}
 	}
 }

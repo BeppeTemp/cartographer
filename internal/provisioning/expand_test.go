@@ -1076,6 +1076,15 @@ func TestComputeDiffResolved_StaleResolvedInvalidKeyRewritesOnce(t *testing.T) {
 	}
 }
 
+// AC-paths-text-escaped-4: a lockfile an older client wrote holds a raw reason.
+func TestUnresolvedPlaceholdersWarningMCP_RawReasonIsOneLine(t *testing.T) {
+	un := map[string]string{"path:x": "line one\nline two\x1b[2J"}
+	got := UnresolvedPlaceholdersWarningMCP(un, map[string]bool{"path:x": true}, nil, nil)
+	if !strings.Contains(got, `because: line one\nline two\x1b[2J`+"\n") || strings.Contains(got, "\x1b") {
+		t.Errorf("warning: %q", got)
+	}
+}
+
 // TestUnresolvedPlaceholdersWarningMCP: a key only skipped MCP descriptors cite
 // is not said to be left verbatim (#2561).
 func TestUnresolvedPlaceholdersWarningMCP(t *testing.T) {

@@ -161,6 +161,28 @@ func TestFixLinesKeepTheOptions(t *testing.T) {
 	}
 }
 
+// AC-paths-text-escaped-6
+func TestWorkspaceListAndStatusPrintAnUnboundRepositoryOnOneLine(t *testing.T) {
+	home, ws := lineageHome(t)
+	withStdout(t, func() { cmdWorkspaceBind([]string{"codex", ws, "--kb", "client-kb"}) })
+	state := clientconfig.DerivedState{Unresolved: map[string][]clientconfig.DerivedUnresolved{
+		"codex": {{KB: "kb-a", Key: "x", Reason: rawPathsText}},
+	}}
+	if err := clientconfig.SaveDerived(home, state); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := loadBinding(t, home, ws)
+	want := "  repository x of kb-a  [" + shownPathsText + "]\n"
+	for name, out := range map[string]string{
+		"list":   withStdout(t, func() { cmdWorkspaceList(nil) }),
+		"status": withStdout(t, func() { printWorkspaceLines(workspaceStatuses(cfg, "codex", home)) }),
+	} {
+		if !strings.Contains(out, want) || strings.Contains(out, "\x1b") {
+			t.Errorf("%s: %q", name, out)
+		}
+	}
+}
+
 // AC-lineage-24
 func TestWorkspaceListAndResolveShowLineage(t *testing.T) {
 	home, ws := lineageHome(t)
