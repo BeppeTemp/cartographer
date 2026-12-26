@@ -244,3 +244,60 @@ func TestServers_SoleServerRoundTripIsStable(t *testing.T) {
 		t.Errorf("Servers = %+v", cfg.Servers)
 	}
 }
+
+func TestForServer_LaterServerHasItsOwnTokenVariable(t *testing.T) {
+	c := &Config{ServerName: "s1", ServerURL: "http://127.0.0.1:1/mcp", Token: "literal-one", Servers: []Server{
+		{Name: "s1", Token: "literal-one"},
+		{Name: "lit-two", Token: "literal-two"},
+		{Name: "default", Token: EnvRefToken(DefaultTokenEnv)},
+		{Name: "own", Token: "${OWN}"},
+	}}
+	for name, want := range map[string]string{
+		"s1":      DefaultTokenEnv,
+		"lit-two": DefaultTokenEnv + "_LIT_TWO",
+		"default": DefaultTokenEnv + "_DEFAULT",
+		"own":     "OWN",
+	} {
+		v, err := c.ForServer(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := v.TokenEnv(); got != want {
+			t.Errorf("TokenEnv of %s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestServers_NamesSharingATokenVariableRefused(t *testing.T) {
+	dir := t.TempDir()
+	body := "servers:\n  - name: a-b\n    url: http://127.0.0.1:1/mcp\n  - name: A_B\n    url: http://127.0.0.1:2/mcp\n"
+	if err := os.WriteFile(Path(dir), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "A_B") {
+		t.Errorf("Load = %v, want a refusal naming A_B", err)
+	}
+}
+
+func TestKBOptions_SurviveACollisionStartingOrEnding(t *testing.T) {
+	off := false
+	opt := KBOption{Artifacts: &off, Access: KBAccessRead, Transversal: true}
+	two := []Server{{Name: "s1"}, {Name: "s2"}}
+	cache := serverState{KnownKBs: []string{"shared"}}
+	// Written bare, asked under the qualified name; and the reverse.
+	for _, c := range []struct {
+		key, ask string
+		caches   map[string]serverState
+	}{
+		{"shared", "s1/shared", map[string]serverState{"s1": cache, "s2": cache}},
+		{"s1/shared", "shared", map[string]serverState{"s1": cache}},
+	} {
+		cfg := &Config{ServerName: "s1", Servers: two, merged: true, caches: c.caches, KBOptions: map[string]KBOption{c.key: opt}}
+		if cfg.KBArtifacts(c.ask) || cfg.KBAccess(c.ask) != KBAccessRead || !cfg.KBTransversal(c.ask) {
+			t.Errorf("option under %q is lost for %q", c.key, c.ask)
+		}
+		if got := cfg.ReadOnlyKBs(); !slices.Contains(got, c.ask) {
+			t.Errorf("ReadOnlyKBs = %q, want %q in it", got, c.ask)
+		}
+	}
+}

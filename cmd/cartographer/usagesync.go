@@ -6,6 +6,7 @@ import (
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -112,10 +113,10 @@ func reportUsage(cfg *clientconfig.Config, dir string) int {
 		kbNames = append(kbNames, name)
 	}
 	sort.Strings(kbNames)
-	c := client.New(cfg.ServerURL, resolveToken(cfg)).WithInsecureHTTP(cfg.InsecureHTTPAllowed()).WithTokenEnv(tokenEnvName(cfg))
 	sent := 0
 	for _, name := range kbNames {
-		if err := c.ReportUsage(name, byKB[name], probeTimeout); err != nil {
+		view, bare := serverOfKB(cfg, name)
+		if err := serverClient(view).ReportUsage(bare, byKB[name], probeTimeout); err != nil {
 			slog.Debug("usage report not delivered", "kb", name, "err", err)
 			continue
 		}
@@ -251,4 +252,24 @@ func reportPlaceholders(cfg *clientconfig.Config, dir string) []clientconfig.Rep
 		})
 	}
 	return out
+}
+
+// serverOfKB is the view of the server that serves the KB a lock entry names,
+// and its name there; the first server when none says it does.
+func serverOfKB(cfg *clientconfig.Config, name string) (*clientconfig.Config, string) {
+	server, bare, qualified := clientconfig.SplitQualified(name)
+	if !qualified {
+		bare = name
+	}
+	servers := cfg.ServerNames()
+	if len(servers) < 2 {
+		return cfg, name
+	}
+	for _, s := range servers {
+		view, err := cfg.ForServer(s)
+		if err == nil && (qualified && s == server || !qualified && slices.Contains(view.KnownKBs, name)) {
+			return view, bare
+		}
+	}
+	return cfg, name
 }

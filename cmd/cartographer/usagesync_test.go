@@ -316,3 +316,15 @@ func TestReportUsageThrottled_ConcurrentCallsScanOnce(t *testing.T) {
 		t.Fatalf("%d scans for concurrent calls, want 1", scans)
 	}
 }
+
+func TestServerOfKB(t *testing.T) {
+	cfg := &clientconfig.Config{ServerName: "s1", ServerURL: "http://127.0.0.1:1", Servers: []clientconfig.Server{
+		{Name: "s1", URL: "http://127.0.0.1:1"}, {Name: "s2", URL: "http://127.0.0.1:2"},
+	}}
+	for name, want := range map[string][2]string{"s2/kb": {"s2", "kb"}, "s1/kb": {"s1", "kb"}, "unknown": {"s1", "unknown"}} {
+		view, bare := serverOfKB(cfg, name)
+		if view.ServerName != want[0] || bare != want[1] {
+			t.Errorf("serverOfKB(%q) = %s, %s; want %v", name, view.ServerName, bare, want)
+		}
+	}
+}

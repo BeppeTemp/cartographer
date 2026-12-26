@@ -2,7 +2,9 @@ package clientconfig
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -52,6 +54,75 @@ func (o KBOption) isZero() bool {
 	return o.Artifacts == nil && (o.Access == "" || o.Access == KBAccessWrite) && !o.Transversal && !o.Trade
 }
 
+// option is kb's entry as it applies with several servers: what the entry under
+// kb leaves unset comes from the other spelling of the same KB, the bare one
+// for <server>/<kb> and <server>/<kb> for a bare name that server serves. So an
+// option survives a collision that starts or ends.
+func (c *Config) option(kb string) KBOption {
+	o := c.KBOptions[kb]
+	if len(c.Servers) < 2 || len(c.KBOptions) == 0 {
+		return o
+	}
+	var others []string
+	if _, bare, ok := SplitQualified(kb); ok {
+		others = []string{bare}
+	} else {
+		for _, s := range c.serversOf(kb) {
+			others = append(others, QualifiedName(s, kb))
+		}
+	}
+	for _, name := range others {
+		from := c.KBOptions[name]
+		if o.Artifacts == nil {
+			o.Artifacts = from.Artifacts
+		}
+		if o.Access == "" {
+			o.Access = from.Access
+		}
+		if !o.Transversal && !o.Trade {
+			o.Transversal, o.Trade = from.Transversal, from.Trade
+		}
+	}
+	return o
+}
+
+// serversOf are the servers whose cache holds the bare name kb.
+func (c *Config) serversOf(kb string) []string {
+	caches := c.serverCaches()
+	var out []string
+	for _, s := range c.ServerNames() {
+		if containsString(caches[s].KnownKBs, kb) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// optionNames are the names an option may apply to: the keys of knowledge_bases,
+// and with several servers the spelling each KB has now.
+func (c *Config) optionNames() []string {
+	seen := map[string]bool{}
+	for key := range c.KBOptions {
+		if key == "" {
+			continue
+		}
+		seen[key] = true
+		if len(c.Servers) < 2 {
+			continue
+		}
+		if server, bare, ok := SplitQualified(key); ok {
+			if s := c.serversOf(bare); len(s) == 1 && s[0] == server {
+				seen[bare] = true
+			}
+		} else if s := c.serversOf(key); len(s) > 1 {
+			for _, server := range s {
+				seen[QualifiedName(server, key)] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
 // KBArtifacts reports whether kb's artifacts are synced. False only for an
 // entry that says `artifacts: false`: a nil Config, an empty name, a missing
 // entry and an absent key are all the default, true.
@@ -59,8 +130,8 @@ func (c *Config) KBArtifacts(kb string) bool {
 	if c == nil || kb == "" {
 		return true
 	}
-	o, ok := c.KBOptions[kb]
-	if !ok || o.Artifacts == nil {
+	o := c.option(kb)
+	if o.Artifacts == nil {
 		return true
 	}
 	return *o.Artifacts
@@ -83,7 +154,7 @@ func (c *Config) SetKBArtifacts(kb string, on bool) {
 // KBAccess returns kb's access, KBAccessRead or KBAccessWrite (the default for
 // a nil Config, an empty name, a missing entry and an absent key).
 func (c *Config) KBAccess(kb string) string {
-	if c == nil || kb == "" || c.KBOptions[kb].Access != KBAccessRead {
+	if c == nil || kb == "" || c.option(kb).Access != KBAccessRead {
 		return KBAccessWrite
 	}
 	return KBAccessRead
@@ -111,7 +182,7 @@ func (c *Config) KBTransversal(kb string) bool {
 	if c == nil || kb == "" {
 		return false
 	}
-	return c.KBOptions[kb].Transversal
+	return c.option(kb).Transversal
 }
 
 // SetKBTransversal sets kb's transversal flag. Off removes the key, the entry
@@ -127,7 +198,7 @@ func (c *Config) KBTrade(kb string) bool {
 	if c == nil || kb == "" {
 		return false
 	}
-	return c.KBOptions[kb].Trade
+	return c.option(kb).Trade
 }
 
 // SetKBTrade sets kb's trade flag; off removes it like SetKBTransversal. It
@@ -149,8 +220,8 @@ func (c *Config) DeclaredTradeKBs(provider string) []string {
 		return nil
 	}
 	var flagged []string
-	for kb, o := range c.KBOptions {
-		if kb != "" && o.Trade {
+	for _, kb := range c.optionNames() {
+		if c.option(kb).Trade {
 			flagged = append(flagged, kb)
 		}
 	}
@@ -203,10 +274,11 @@ func (c *Config) DeclaredTransversalKBs(provider string) []string {
 		return nil
 	}
 	var flagged []string
-	for kb, o := range c.KBOptions {
+	for _, kb := range c.optionNames() {
+		o := c.option(kb)
 		// A trade KB reaches every session the way a transversal one does (its
 		// instructions, its read access, its hold), and its artifacts too.
-		if kb != "" && (o.Transversal || o.Trade) {
+		if o.Transversal || o.Trade {
 			flagged = append(flagged, kb)
 		}
 	}
@@ -340,8 +412,8 @@ func (c *Config) ReadOnlyKBs() []string {
 		return nil
 	}
 	var out []string
-	for k, o := range c.KBOptions {
-		if k != "" && o.Access == KBAccessRead {
+	for _, k := range c.optionNames() {
+		if c.option(k).Access == KBAccessRead {
 			out = append(out, k)
 		}
 	}

@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -185,5 +187,37 @@ func TestQualifiedKBNameNeverBecomesPathSeparator(t *testing.T) {
 	})
 	if err != nil || files == 0 {
 		t.Fatalf("nothing was written (%v)", err)
+	}
+}
+
+// A later server's ca_file is trusted as the first one's is.
+func TestLoad_RegistersEveryServersCA(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"ok","version":"test","kbs":[]}`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &clientconfig.Config{Servers: []clientconfig.Server{
+		{Name: "s1", URL: "http://127.0.0.1:1/mcp"},
+		{Name: "s2", URL: srv.URL + "/mcp", CAFile: ca},
+	}}
+	cfg.ServerName, cfg.ServerURL = "s1", cfg.Servers[0].URL
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := cfg.ForServer("s2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := serverClient(view).Health(probeTimeout); err != nil {
+		t.Fatal(err)
 	}
 }

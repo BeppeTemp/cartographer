@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -1208,6 +1209,30 @@ func init() { clientconfig.OnLoad = registerServerCA }
 // registerServerCA is clientconfig.OnLoad: it hands the CA file to the client
 // package, so every command that loads the config trusts it for the server.
 func registerServerCA(cfg *clientconfig.Config) error {
+	var views []*clientconfig.Config
+	for i, name := range cfg.ServerNames() {
+		view := cfg
+		if i > 0 {
+			var err error
+			if view, err = cfg.ForServer(name); err != nil {
+				return err
+			}
+		}
+		views = append(views, view)
+	}
+	// Withdrawals first: two servers may share a host, and one without a CA
+	// file must not withdraw the other's.
+	slices.SortStableFunc(views, func(a, b *clientconfig.Config) int { return cmp.Compare(len(a.CAFilePath), len(b.CAFilePath)) })
+	for _, view := range views {
+		if err := registerOneCA(view); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// registerOneCA is registerServerCA for the server cfg is the view of.
+func registerOneCA(cfg *clientconfig.Config) error {
 	p, err := cfg.CAFile()
 	if err != nil {
 		return err
@@ -1686,8 +1711,13 @@ func syncTokenFile(opts connectOptions) error {
 // agents: their MCP entries can only name an environment variable, and nothing
 // exports it for a literal. "" when auth is off or the token is a reference.
 func literalTokenWarning(auth bool, token string) string {
-	c := &clientconfig.Config{Token: token}
-	if !auth || c.LiteralToken() == "" {
+	return literalTokenWarningFor(&clientconfig.Config{Auth: auth, Token: token})
+}
+
+// literalTokenWarningFor is literalTokenWarning for the server c is the view
+// of, whose variable is its own.
+func literalTokenWarningFor(c *clientconfig.Config) string {
+	if !c.Auth || c.LiteralToken() == "" {
 		return ""
 	}
 	return fmt.Sprintf("the token in %s is a literal: it reaches cartographer's own sync, but the agents' MCP entries read $%s, which nothing sets for them. Export $%[2]s in the environment that starts your agents, or use token: ${NAME} (the literal is never written into an agent's config)", clientconfig.FileName, c.TokenEnv())

@@ -122,6 +122,8 @@ type Config struct {
 	// caches is what the state file holds for each server, by name. The scalar
 	// cache fields win over it for the server c is the view of.
 	caches map[string]serverState
+	// merged says KnownKBs is the union of every server's (MergeServers).
+	merged bool
 
 	// derived is the bindings the KBs' paths.yaml imply (D1019): recomputed by
 	// every sync, stored apart from this file (derived.go) and never written
@@ -616,16 +618,26 @@ func IsEnvRef(v string) bool { return tokenEnvRef.MatchString(strings.TrimSpace(
 // TokenEnv is the name of the environment variable the clients read the token
 // from: the NAME of a `${NAME}` token, DefaultTokenEnv for a literal token
 // (the agents' MCP entries can only reference a variable, never carry the
-// secret), and "" when no token is configured.
+// secret), and "" when no token is configured. DefaultTokenEnv is the first
+// server's: another server's view reads DefaultTokenEnv_<NAME> instead, so that
+// one server's token is never sent to another.
 func (c *Config) TokenEnv() string {
 	t := strings.TrimSpace(c.Token)
 	if t == "" {
 		return ""
 	}
-	if m := tokenEnvRef.FindStringSubmatch(t); m != nil {
+	if m := tokenEnvRef.FindStringSubmatch(t); m != nil && m[1] != DefaultTokenEnv {
 		return m[1]
 	}
+	if c.view > 0 {
+		return DefaultTokenEnv + "_" + envSuffix(c.ServerName)
+	}
 	return DefaultTokenEnv
+}
+
+// envSuffix is a server name as part of an environment variable name.
+func envSuffix(server string) string {
+	return strings.ToUpper(strings.ReplaceAll(server, "-", "_"))
 }
 
 // LiteralToken is the token written in the file, "" when the token is absent
