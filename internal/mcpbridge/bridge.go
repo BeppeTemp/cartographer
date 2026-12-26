@@ -86,12 +86,24 @@ type Bridge struct {
 	// Narrow is the --kb of a run with a client config: the resolved scope is
 	// restricted to these names (Scope.Narrow), after Resolve and after roots.
 	Narrow []string
+	// Tokens is the bearer token of each server, by name (empty with auth
+	// off). With several the session is routed by KB (servers.go).
+	Tokens map[string]string
+
+	servers serverSet
+	// kbName is, on the Bridge of one server, the session's name of its KB.
+	kbName func(string) string
 
 	outMu sync.Mutex
 	logMu sync.Mutex // logf is called from the read loop and from plugin calls
 	pl    pluginState
 
 	serverVerified int32 // atomic: /health identified the server (authorize)
+
+	// accessGate: one request at a time until the server confirms the session's
+	// mode. perServer: one server of several, called from several goroutines.
+	accessGate sync.Mutex
+	perServer  bool
 
 	mu         sync.Mutex // guards the fields below
 	scope      *Scope
@@ -189,6 +201,7 @@ func (b *Bridge) Run(ctx context.Context) error {
 		// has no write deadline. A call is bounded by the session context.
 		b.HTTP = &http.Client{}
 	}
+	b.mergeServers()
 	lines := make(chan line)
 	// send hands one item to Run, or gives up when the session is over: a send
 	// that ignored ctx would block this goroutine forever once Run returned.
@@ -434,7 +447,7 @@ func (b *Bridge) dispatch(ctx context.Context, wg *sync.WaitGroup, raw []byte, m
 		b.dispatchPluginCall(ctx, wg, scope, raw, m)
 		return
 	}
-	if b.awaitingAccess(scope) {
+	if !b.multi() && b.awaitingAccess(scope) {
 		// TRAP: until the server has confirmed read-only mode, forward one
 		// message at a time and wait for its confirmation. Concurrent forwards
 		// would put the next requests on an old server that ignores
@@ -442,6 +455,21 @@ func (b *Bridge) dispatch(ctx context.Context, wg *sync.WaitGroup, raw []byte, m
 		// forward has checked the response headers, not when the body is done:
 		// a long-lived event stream (subscriptions/listen) must not hold the
 		// read loop, and a stream's headers already carry the verdict.
+		// Several servers dispatch each message from its own goroutine.
+		b.accessGate.Lock()
+		defer b.accessGate.Unlock()
+		if b.isServerTooOld() {
+			b.answerLocally(serverTooOldScope(scope), m)
+			return
+		}
+		if !b.awaitingAccess(scope) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				b.forward(ctx, scope, raw, m, func() {})
+			}()
+			return
+		}
 		released := make(chan struct{})
 		var once sync.Once
 		release := func() { once.Do(func() { close(released) }) }
@@ -830,6 +858,10 @@ func (b *Bridge) authorize(req *http.Request) error {
 // release is called once the access check of a response that opens an event
 // stream has passed, before the stream is relayed.
 func (b *Bridge) forward(ctx context.Context, scope Scope, raw []byte, m message, release func()) {
+	if b.multi() {
+		b.route(ctx, scope, raw, m)
+		return
+	}
 	reqURL, err := b.endpoint(scope)
 	if err != nil {
 		b.writeError(m.ID, -32000, err.Error())

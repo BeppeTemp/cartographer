@@ -917,6 +917,9 @@ func (f *serverFleet) entries(targets []string) (map[string][]mcpEntry, error) {
 					continue // another server's entry: see syncFleetFacts
 				}
 				e.own = auth
+				if e.Bridge {
+					e.passEnv = serverTokenEnvs(f.cfg)
+				}
 				out[p] = append(out[p], e)
 			}
 		}
