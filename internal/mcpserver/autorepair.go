@@ -397,15 +397,18 @@ func (s *Server) StartAutoRepair(ctx context.Context) {
 	}
 	// Edits that bypass MCP (an editor, a push) arrive through a pull: when it
 	// moves HEAD, the repair runs soon instead of at the next tick (D355).
-	// SyncIn calls OnSyncIn only after a pull that changed HEAD.
+	// OnSyncIn runs only after a sync, a push retry or a conflict merge that
+	// moved HEAD.
 	s.autoRepairTrigger = make(chan struct{}, 1)
-	prev := k.OnSyncIn
-	k.OnSyncIn = func() {
-		if prev != nil {
-			prev()
+	k.SetHooks(func() {
+		prev := k.OnSyncIn
+		k.OnSyncIn = func() {
+			if prev != nil {
+				prev()
+			}
+			s.triggerAutoRepair()
 		}
-		s.triggerAutoRepair()
-	}
+	})
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	s.autoRepairCancel, s.autoRepairDone = cancel, done

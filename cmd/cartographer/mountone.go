@@ -99,7 +99,9 @@ func mountOne(cfg *config.Config, m kbMount, credDir string, local bool, opts mo
 	// or edit re-resolves through k.SettingsReload.
 	serverSpec := m.Spec
 	spec := applyKBPolicy(k, cfg, serverSpec, name, false)
-	k.SettingsReload = func(k *kb.KB) { applyKBPolicy(k, cfg, serverSpec, name, true) }
+	k.SetHooks(func() {
+		k.SettingsReload = func(k *kb.KB) { applyKBPolicy(k, cfg, serverSpec, name, true) }
+	})
 	k.Discovered = m.Discovered
 	if opts.admit != nil && !opts.admit() {
 		return mountedKB{}, nil, nil
