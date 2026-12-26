@@ -252,6 +252,46 @@ func ClassifyClient(health *client.Health, err error, target ClientTarget) Snaps
 	return snap
 }
 
+// rank orders client-mode snapshots from best to worst.
+func (s Snapshot) rank() int {
+	switch {
+	case s.State == StateStopped:
+		return 3
+	case s.State == StateStarting:
+		return 2
+	case s.NotReady || s.TokenMissing:
+		return 1
+	}
+	return 0
+}
+
+// worstOf is what the icon shows for several servers: the first of the worst
+// ones. When all are well, it lists the KBs of all of them.
+func worstOf(snaps []Snapshot) Snapshot {
+	worst := snaps[0]
+	for _, s := range snaps[1:] {
+		if s.rank() > worst.rank() {
+			worst = s
+		}
+	}
+	if worst.rank() > 0 {
+		return worst
+	}
+	var names []string
+	worst.KBCount, worst.PushLagKBs = 0, 0
+	for _, s := range snaps {
+		if s.KBCount < 0 || worst.KBCount < 0 {
+			worst.KBCount = -1
+		} else {
+			worst.KBCount += s.KBCount
+		}
+		names = append(names, s.KBs()...)
+		worst.PushLagKBs += s.PushLagKBs
+	}
+	worst.KBNames = strings.Join(names, "\n")
+	return worst
+}
+
 // healthProblem says why a remote /health answer is refused, "" when it is
 // fine. The version, the latest version and every KB name end up in menu rows
 // and status text, and the KB names are joined with "\n" in Snapshot.KBNames:
@@ -291,6 +331,8 @@ type ClientTarget struct {
 	Token             string
 	AllowInsecureHTTP bool
 	Auth              bool
+	// Others are the further servers of the client's list, in its order.
+	Others []ClientTarget
 }
 
 // String redacts the token.

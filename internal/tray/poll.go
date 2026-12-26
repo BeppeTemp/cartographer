@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -406,9 +407,10 @@ func (d Deps) snapshot(good **service.Status, lastErr *string, cm *clientMemo) S
 
 // clientMemo is what the client mode remembers between ticks.
 type clientMemo struct {
-	good     *ClientTarget // last target that resolved
-	loadErr  string        // the Client() error already logged
-	probeErr string        // the refused-server_url error already logged
+	good    *ClientTarget // last target that resolved
+	loadErr string        // the Client() error already logged
+	// probeErrs is the refused-server_url line already logged, per URL.
+	probeErrs map[string]string
 	// transient: the last snapshot() probe failed in a way that does not prove
 	// the server is down (it timed out or the answer was lost, #2236).
 	transient bool
@@ -436,34 +438,68 @@ func (d Deps) clientSnapshot(cm *clientMemo) (Snapshot, bool) {
 		cp := t
 		cm.good, cm.loadErr = &cp, ""
 	}
-	var health *client.Health
-	if d.ProbeClient == nil {
-		err = errors.New("no client probe")
-	} else {
-		health, err = d.ProbeClient(t)
+	targets := append([]ClientTarget{t}, t.Others...)
+	snaps := make([]Snapshot, len(targets))
+	transient := make([]bool, len(targets))
+	var wg sync.WaitGroup
+	healths, errs := make([]*client.Health, len(targets)), make([]error, len(targets))
+	// Side by side: a slow server does not add its wait to the others'.
+	for i, target := range targets {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if d.ProbeClient == nil {
+				errs[i] = errors.New("no client probe")
+				return
+			}
+			healths[i], errs[i] = d.ProbeClient(target)
+		}()
 	}
+	wg.Wait()
+	for i, target := range targets {
+		snaps[i], transient[i] = d.clientResult(cm, target, healths[i], errs[i])
+	}
+	worst := worstOf(snaps)
+	// A lost answer is held back only when no server failed for good.
+	cm.transient = slices.Contains(transient, true)
+	for i, s := range snaps {
+		if s.State == StateStopped && !transient[i] {
+			cm.transient = false
+		}
+	}
+	return worst, true
+}
+
+// clientResult classifies one server's probe and logs its refusal once.
+func (d Deps) clientResult(cm *clientMemo, t ClientTarget, health *client.Health, err error) (Snapshot, bool) {
 	var remote *client.RemoteError
+	was := cm.probeErrs[t.ServerURL]
+	msg := ""
 	switch {
 	case errors.Is(err, ErrForeignListener):
 		// A program answers on the address: not a refused server_url. The host
 		// is the one the snapshot shows (no userinfo, path or query).
-		d.logProbeOnce(cm, fmt.Sprintf("tray: another program answers on %s", ClassifyClient(nil, err, t).Foreign))
+		msg = fmt.Sprintf("tray: another program answers on %s", ClassifyClient(nil, err, t).Foreign)
 	case err != nil && !errors.As(err, &remote):
 		// A server_url the client's rules refuse (remote plain http://, a bad
 		// scheme, an unparsable URL). err is never logged: CheckServerURL
 		// formats the raw URL into it, userinfo and query included. The line
 		// is the redacted URL and a fixed reason.
-		d.logProbeOnce(cm, fmt.Sprintf("tray: server_url %s: refused by the client's URL rules (remote plain http:// needs allow_insecure_http; https:// or loopback http:// only)", redactURL(t.ServerURL)))
+		msg = fmt.Sprintf("tray: server_url %s: refused by the client's URL rules (remote plain http:// needs allow_insecure_http; https:// or loopback http:// only)", redactURL(t.ServerURL))
 	case err == nil && healthProblem(health) != "":
-		d.logProbeOnce(cm, fmt.Sprintf("tray: server_url %s: %s: refused", redactURL(t.ServerURL), healthProblem(health)))
-	default:
-		cm.probeErr = ""
+		msg = fmt.Sprintf("tray: server_url %s: %s: refused", redactURL(t.ServerURL), healthProblem(health))
 	}
+	if msg != "" && msg != was {
+		d.logf("%s", msg)
+	}
+	if cm.probeErrs == nil {
+		cm.probeErrs = map[string]string{}
+	}
+	cm.probeErrs[t.ServerURL] = msg
 	if err == nil && health == nil {
 		err = errors.New("empty health response")
 	}
-	cm.transient = transientProbeErr(err)
-	return ClassifyClient(health, err, t), true
+	return ClassifyClient(health, err, t), transientProbeErr(err)
 }
 
 // transientProbeErr says a failed probe does not prove the server is down: the
@@ -480,15 +516,6 @@ func transientProbeErr(err error) bool {
 		return false
 	}
 	return true
-}
-
-// logProbeOnce writes a probe-side line once until the message changes or a
-// probe passes.
-func (d Deps) logProbeOnce(cm *clientMemo, msg string) {
-	if msg != cm.probeErr {
-		cm.probeErr = msg
-		d.logf("%s", msg)
-	}
 }
 
 func (d Deps) logf(format string, args ...any) {

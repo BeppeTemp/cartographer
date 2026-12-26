@@ -93,6 +93,10 @@ func cmdStatus(args []string) int {
 // errw receives the cause lines of a failure that happened after the server
 // answered.
 func printServerLines(w, errw io.Writer, s statusSnapshot) {
+	if len(s.Servers) > 0 {
+		printServerBlocks(w, errw, s)
+		return
+	}
 	if s.Error != nil && s.Error.Code == startingStatusCode {
 		fmt.Fprintln(w, s.Error.Message)
 	} else if s.Reachable {
@@ -148,6 +152,62 @@ func printServerLines(w, errw io.Writer, s statusSnapshot) {
 	}
 	for _, line := range s.PushLag {
 		fmt.Fprintln(w, line)
+	}
+}
+
+// printServerBlocks is printServerLines with two servers or more: one block per
+// server, then what concerns the client as a whole.
+func printServerBlocks(w, errw io.Writer, s statusSnapshot) {
+	fmt.Fprintf(w, "client %s\n", s.Client)
+	for _, srv := range s.Servers {
+		version := ""
+		if srv.Version != "" {
+			version = " (" + srv.Version + ")"
+		}
+		fmt.Fprintf(w, "server %s: %s%s\n", escapeControl(srv.Name), escapeControl(srv.URL), version)
+		kbs := "none"
+		if len(srv.KBs) > 0 {
+			kbs = escapeControl(strings.Join(srv.KBs, ", "))
+		}
+		fmt.Fprintf(w, "  kbs %s\n", kbs)
+		if e := srv.Error; e != nil {
+			fmt.Fprintf(w, "  %s: its KBs are held as they were\n", escapeControl(e.Message))
+			continue
+		}
+		fmt.Fprintf(w, "  mount mode: %s\n", mountModeLabel(srv.MountMode))
+		if srv.MountMode != srv.ConfiguredMountMode {
+			fmt.Fprintf(w, "  mount mode changed: configured %s — run `cartographer sync` to rewrite the MCP entries\n", mountModeLabel(srv.ConfiguredMountMode))
+		}
+		if srv.Version != "" && s.Client != "dev" && srv.Version != "dev" && srv.Version != s.Client {
+			fmt.Fprintf(w, "  version skew: client %s ≠ server %s\n", s.Client, srv.Version)
+		}
+		if srv.ServerLatest != "" {
+			fmt.Fprintf(w, "  server update available: %s — for the server's operator\n", escapeControl(srv.ServerLatest))
+		}
+		for _, k := range srv.SkippedKBs {
+			fmt.Fprintf(w, "  KB not mounted: %s — %s\n", escapeControl(k.Name), escapeControl(k.Reason))
+		}
+		for _, line := range srv.PushLag {
+			fmt.Fprintln(w, "  "+line)
+		}
+	}
+	// A failure past the servers' own answers (the lockfile, a pull).
+	if s.Error != nil && s.Reachable {
+		fmt.Fprintln(errw, s.Error.Message)
+	}
+	if s.BuildSkew {
+		fmt.Fprintln(w, "build skew: the local service runs another build than this binary")
+	}
+	if u := s.Update; u != nil {
+		line := fmt.Sprintf("update available: %s (installed %s)", u.Latest, s.Client)
+		if u.Command != "" {
+			line += " — " + u.Command
+		}
+		fmt.Fprintln(w, line)
+	}
+	if changed := snapshotMaterializedVersions(s); len(changed) > 0 {
+		fmt.Fprintf(w, "configured against server %s — now %s: run `cartographer reconnect` to rebuild the client configuration\n",
+			strings.Join(changed, ", "), s.Server)
 	}
 }
 

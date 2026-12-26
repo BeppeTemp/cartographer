@@ -787,3 +787,32 @@ func TestRefusedConnectionGoesStoppedAtOnce(t *testing.T) {
 		t.Fatalf("emitted %v, want Stopped after the first refusal", got)
 	}
 }
+
+func TestTray_WorstStateAcrossServers(t *testing.T) {
+	kbs := func(n string) *[]client.HealthKB { return &[]client.HealthKB{{Name: n}} }
+	down := false
+	d := Deps{ProbeClient: func(c ClientTarget) (*client.Health, error) {
+		if c.ServerURL == "https://gitlab.example.com" {
+			if down {
+				return nil, &client.RemoteError{Code: client.CodeUnauthorized, HTTPStatus: 401}
+			}
+			return &client.Health{Version: "1", KBs: kbs("kb-b")}, nil
+		}
+		return &client.Health{Version: "1", KBs: kbs("kb-a")}, nil
+	}, Client: func() (ClientTarget, error) {
+		return ClientTarget{Present: true, ServerURL: "https://example.com", Others: []ClientTarget{{Present: true, ServerURL: "https://gitlab.example.com"}}}, nil
+	}}
+	cm := &clientMemo{}
+	snap, _ := d.clientSnapshot(cm)
+	if snap.State != StateRunning || snap.KBCount != 2 || snap.KBNames != "kb-a\nkb-b" {
+		t.Errorf("both well: %+v", snap)
+	}
+	down = true
+	snap, _ = d.clientSnapshot(cm)
+	if !snap.Rejected {
+		t.Errorf("second server refusing: %+v", snap)
+	}
+	if snap.Server != "gitlab.example.com" {
+		t.Errorf("the worst server is not the one shown: %+v", snap)
+	}
+}
