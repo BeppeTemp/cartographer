@@ -1169,14 +1169,17 @@ func (c *Config) ApprovedMCPHashes() map[string]string {
 	return out
 }
 
-// RemoveSigningKeys drops every key pinned for kbName and reports whether there
-// was one (#1282).
+// RemoveSigningKeys drops every key pinned for kbName, under each name of that
+// KB, and reports whether there was one (#1282).
 func (c *Config) RemoveSigningKeys(kbName string) bool {
-	if _, ok := c.SigningKeys[kbName]; !ok {
-		return false
+	found := false
+	for _, name := range c.approvalSpellings(kbName) {
+		if _, ok := c.SigningKeys[name]; ok {
+			delete(c.SigningKeys, name)
+			found = true
+		}
 	}
-	delete(c.SigningKeys, kbName)
-	return true
+	return found
 }
 
 // AddSigningKey pins key for kbName unless it is already present.

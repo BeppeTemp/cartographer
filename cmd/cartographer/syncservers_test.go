@@ -2013,3 +2013,32 @@ func TestReconnect_OtherServerThatCannotSyncStopsIt(t *testing.T) {
 		t.Error("the refused reconnect changed installed files")
 	}
 }
+
+// The command status prints for a KB two servers serve approves it.
+func TestStatus_ApproveCommandOfAQualifiedNameRuns(t *testing.T) {
+	a, b := newPullFixture(t, nil, "company"), newPullFixture(t, nil, "company")
+	a.gated, b.skill = true, "other"
+	dir, sync := fleetSync(t, a, b)
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	if out, err := sync(); err != nil {
+		t.Fatal(err, out)
+	}
+	for _, art := range []statusArtifact{{Kind: "mcp", Name: "tools", Source: "kb:s1/company"}, {Kind: "hook", Name: "guard", Source: "kb:s1/company"}} {
+		for _, cmd := range []string{approveCommand(art), approveHint(art.Kind, art.Name, "s1/company")} {
+			fields := strings.Fields(cmd)
+			if len(fields) < 2 {
+				t.Fatalf("no command for %+v", art)
+			}
+			var code int
+			out := withStdout(t, func() { code = cmdApprove(append(fields[2:], "--yes")) })
+			if code != 0 {
+				t.Fatalf("%s: exit %d\n%s", cmd, code, out)
+			}
+		}
+	}
+	if out, err := sync(); err != nil {
+		t.Fatal(err, out)
+	}
+	wantGated(t, dir)
+}

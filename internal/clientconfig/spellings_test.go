@@ -14,3 +14,14 @@ func TestPerKBEntriesFollowTheQualifiedName(t *testing.T) {
 		t.Errorf("pins of work/notes = %v", got)
 	}
 }
+
+// Unpinning one name of a KB leaves no pin under another.
+func TestRemoveSigningKeys_EveryNameOfTheKB(t *testing.T) {
+	for _, typed := range []string{"kb-a", "s1/kb-a"} {
+		cfg := &Config{ServerName: "s1", SigningKeys: map[string][]string{"kb-a": {"k1"}, "s1/kb-a": {"k2"}, "kb-b": {"k3"}}}
+		cfg.Servers = []Server{{Name: "s1", URL: "https://a.example.com/mcp"}}
+		if !cfg.RemoveSigningKeys(typed) || len(cfg.SigningKeys) != 1 {
+			t.Errorf("--unpin-key %s left %v", typed, cfg.SigningKeys)
+		}
+	}
+}
