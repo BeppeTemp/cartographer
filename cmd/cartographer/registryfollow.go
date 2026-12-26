@@ -556,7 +556,7 @@ func (f *registryFollower) cloneEntry(e kbregistry.Entry) (dest, reason string, 
 		if hint := credentialHint(e.Remote, e.Name, f.cfg.CredentialsPath()); hint != "" {
 			err = fmt.Errorf("%w\n%s", err, hint)
 		}
-		return "", skipReason(err), err
+		return "", skipReason(err, e.Remote, e.Name, f.cfg.CredentialsPath()), err
 	}
 	return dest, "", nil
 }

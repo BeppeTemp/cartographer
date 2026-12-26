@@ -471,7 +471,7 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 			dest, err := clones[0].dest, clones[0].err
 			clones = clones[1:]
 			if err != nil {
-				reason := skipReason(err)
+				reason := skipReason(err, spec.Remote, name, credDir)
 				if hint := credentialHint(spec.Remote, name, credDir); hint != "" {
 					err = fmt.Errorf("%w\n%s", err, hint)
 				}

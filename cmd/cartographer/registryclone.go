@@ -19,9 +19,9 @@ import (
 const registryMarkKey = "cartographer.registry"
 
 var (
-	errRemoteNotAllowed = errors.New("the remote is not under any prefix of registry.remotes in the server's configuration")
-	errRemoteNotKB      = errors.New("the remote holds content that is not a KB: it is not scaffolded")
-	errRemoteMismatch   = errors.New("remote_mismatch: the folder under data has another origin than the entry's remote")
+	errRemoteNotAllowed = registryRefusal("the remote is not under any prefix of registry.remotes in the server's configuration")
+	errRemoteNotKB      = registryRefusal("the remote holds content that is not a KB: it is not scaffolded")
+	errRemoteMismatch   = registryRefusal("remote_mismatch: the folder under data has another origin than the entry's remote")
 )
 
 // cloneRegistryKB puts the registry KB name at <data>/<name>: it clones
@@ -63,7 +63,7 @@ func cloneRegistryKB(spec config.KBSpec, name string, cfg *config.Config) (dest 
 			return "", false, nil, err
 		}
 		if !isKBDir(dest) {
-			return "", false, nil, errors.New("the folder under data is not a KB: it is not scaffolded")
+			return "", false, nil, registryRefusal("the folder under data is not a KB: it is not scaffolded")
 		}
 		if err := markRegistryKB(dest, cfg); err != nil {
 			return "", false, nil, err
@@ -88,7 +88,7 @@ func cloneRegistryKB(spec config.KBSpec, name string, cfg *config.Config) (dest 
 	}
 	if !empty {
 		if spec.BranchOverride != "" {
-			return "", false, nil, errors.New(noOrphanRefusal)
+			return "", false, nil, registryRefusal(noOrphanRefusal)
 		}
 		return "", false, nil, errRemoteNotKB
 	}
