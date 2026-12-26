@@ -137,7 +137,7 @@ func scaffoldKBOnRemote(opts scaffoldOptions) (scaffoldResult, error) {
 		} else {
 			writeUnpushedScaffoldGuidance(w, runtime.GOOS, path, origin.branch, fallbackIdentity, origin.protected, opts.dataDir)
 		}
-		return res, origin.err
+		return res, scaffoldPushError{err: origin.err}
 	}
 	res.originBranch, res.adopted, res.replacedReadme = origin.branch, origin.adopted, origin.replacedReadme
 	res.orphan, res.configPath = origin.orphan, origin.configPath
@@ -147,7 +147,7 @@ func scaffoldKBOnRemote(opts scaffoldOptions) (scaffoldResult, error) {
 			if opts.nothingKept {
 				writeScaffoldRefusalHints(w, gitx.RemoteText(err), remote, authorName, authorEmail, fallbackIdentity, true)
 				fmt.Fprintf(w, nothingKeptPublishedLine+"\n", res.originBranch)
-				return res, err
+				return res, scaffoldPushError{err: err, published: true}
 			}
 			writeUnpushedScaffoldGuidance(w, runtime.GOOS, path, res.originBranch, fallbackIdentity, refusalNamesProtectedBranch(gitx.RemoteText(err), fallbackIdentity), opts.dataDir)
 			if hintable(runtime.GOOS, path, branch) {
@@ -155,7 +155,7 @@ func scaffoldKBOnRemote(opts scaffoldOptions) (scaffoldResult, error) {
 			} else {
 				fmt.Fprintf(w, "The default branch %s is on the remote with settings.yaml; then create the KB's branch in the KB folder and push it to origin (the path or the branch name holds characters a shell reads, so no command is printed).\n", res.originBranch)
 			}
-			return res, err
+			return res, scaffoldPushError{err: err, published: true}
 		}
 	}
 	return res, nil

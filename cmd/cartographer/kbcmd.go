@@ -557,11 +557,15 @@ func writePushRefusalHints(w io.Writer, gitOut, remote, authorName, authorEmail 
 	writeScaffoldRefusalHints(w, gitOut, remote, authorName, authorEmail, fallbackIdentity, false)
 }
 
+// setIdentityAction is the way out of an author rule for a scaffold of the
+// server, in the log and in skipReason. git.identities is read at start only.
+const setIdentityAction = "set an identity the forge knows in git.identities (the KB's entry, or default) in the server's configuration, then restart the server"
+
 // writeScaffoldRefusalHints is writePushRefusalHints for a scaffold.
 // nothingKept (scaffoldOptions) leaves no commit to re-author, and its author
 // comes from the server's configuration, never from git's.
 func writeScaffoldRefusalHints(w io.Writer, gitOut, remote, authorName, authorEmail string, fallbackIdentity, nothingKept bool) {
-	const setIdentity = "set an identity the forge knows in git.identities (the KB's entry, or default) in the server's configuration: the next attempt authors with it."
+	const setIdentity = setIdentityAction + "."
 	switch {
 	case gitx.IsIdentityRejection(gitOut):
 		fmt.Fprintf(w, "Hint: the remote refused the commit's author, %s <%s>; authentication worked.\n", authorName, authorEmail)
@@ -632,7 +636,7 @@ func adoptForgeCommit(path, branch string, refs gitx.RemoteRefs, authorName, aut
 		}
 	}
 	if opts.noOrphan && !forgeInit && want != "" {
-		return fail(errors.New(noOrphanRefusal))
+		return fail(registryRefusal(noOrphanRefusal))
 	}
 	if want != "" && refs.HasBranch(want) && !(forgeInit && target == want) {
 		fmt.Fprintf(w, "Error: the remote %s already has a branch %s, so a new KB cannot be created on it.\n", gitx.RedactRemoteURL(remote), want)

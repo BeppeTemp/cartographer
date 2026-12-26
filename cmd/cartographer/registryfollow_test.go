@@ -394,6 +394,49 @@ func TestReconcileLeavesAKBItDoesNotOwn(t *testing.T) {
 	}
 }
 
+// AC-registry-skip-reasons-1
+// AC-registry-skip-reasons-2
+func TestReconcileRefusedRemoteSaysWhy(t *testing.T) {
+	for name, c := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"other content": {nil, "the remote holds content that is not a KB: it is not scaffolded"},
+		"branch":        {[]string{"branch: kb"}, "the remote has commits that are not a KB: the registry does not create KBs on a branch of a repository with history"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFollowFixture(t)
+			f.start(t)
+			remote := f.remote(t, "kb-p1")
+			work := t.TempDir()
+			registryGit(t, "init", "-b", "main", work)
+			if err := os.WriteFile(filepath.Join(work, "main.go"), []byte("package main\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			registryGit(t, "-C", work, "add", "-A")
+			registryGit(t, "-C", work, "-c", "user.name=User", "-c", "user.email=user@example.com", "commit", "-m", "sources")
+			registryGit(t, "-C", work, "push", remote, "main")
+
+			f.entry(t, "kb-p1", append([]string{remoteLine(remote)}, c.lines...)...)
+			row, _ := f.skipped.Lookup("kb-p1")
+			if want := c.want + "; a retry succeeds only once this is fixed"; row.Reason != want || !row.Retrying || !row.LiveRetry {
+				t.Fatalf("row = %+v, want %q", row, want)
+			}
+
+			// The repair is made on the remote alone.
+			if err := os.RemoveAll(remote); err != nil {
+				t.Fatal(err)
+			}
+			f.remote(t, "kb-p1")
+			f.clock = f.clock.Add(cloneRetryFirst)
+			f.follower.pass()
+			if !f.mounted("kb-p1") || f.reason("kb-p1") != "" {
+				t.Fatalf("mounted %v, reason %q", f.mounted("kb-p1"), f.reason("kb-p1"))
+			}
+		})
+	}
+}
+
 // AC-kb-registry-26
 func TestReconcileFailedCloneRetriesWithBackoff(t *testing.T) {
 	f := newFollowFixture(t)

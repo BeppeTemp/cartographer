@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/config"
+	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 )
@@ -60,6 +63,52 @@ func TestBootstrapSkipsAKBThatCannotBeMountedOrCloned(t *testing.T) {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("log lacks %q:\n%s", want, buf.String())
 		}
+	}
+}
+
+// AC-registry-skip-reasons-4
+func TestSkipReason(t *testing.T) {
+	const generic = "the clone failed: the remote did not answer or is not a KB (the server log has the cause)"
+	const https = "https://example.com/kb-a.git"
+	noPrompt := errors.New("fatal: could not read Username for 'https://example.com': terminal prompts disabled")
+	empty, withDefault := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(withDefault, "default.token"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := skipReason(noPrompt, https, "kb-a", empty)
+	if !strings.Contains(got, "create kb-a.token or default.token in the server's credentials directory") ||
+		strings.Contains(got, empty) || strings.Contains(got, "credential helper") || strings.Contains(got, retryClause) {
+		t.Errorf("reason = %q", got)
+	}
+	pushed := skipReason(scaffoldPushError{err: noPrompt}, https, "kb-a", empty)
+	if want := "the scaffold was not pushed: " + missingCredential("kb-a"); pushed != want {
+		t.Errorf("scaffold push: reason = %q, want %q", pushed, want)
+	}
+	today := func(err error) string { return "the clone failed: " + gitx.RemoteRemedy(err.Error()) }
+	rejected := errors.New("fatal: Authentication failed for 'https://example.com/kb-a.git'")
+	for name, c := range map[string]struct {
+		err             error
+		remote, credDir string
+	}{
+		"default.token": {noPrompt, https, withDefault},
+		"ssh":           {noPrompt, "git@example.com:kb-a.git", empty},
+		"rejected":      {rejected, https, empty},
+	} {
+		if got, want := skipReason(c.err, c.remote, "kb-a", c.credDir), today(c.err); got != want {
+			t.Errorf("%s: reason = %q, want %q", name, got, want)
+		}
+	}
+	for name, err := range map[string]error{
+		"wrapped": fmt.Errorf("%w\n%s", errRemoteNotKB, "a hint"),
+		"joined":  errors.Join(errRemoteNotKB, errors.New("the clone failed too")),
+	} {
+		if got, want := skipReason(err, https, "kb-a", empty), errRemoteNotKB.Error()+retryClause; got != want {
+			t.Errorf("%s: reason = %q, want %q", name, got, want)
+		}
+	}
+	if got := skipReason(errors.New("secret /srv text"), https, "kb-a", empty); got != generic {
+		t.Errorf("plain error: reason = %q", got)
 	}
 }
 
