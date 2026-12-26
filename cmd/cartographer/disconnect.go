@@ -29,6 +29,8 @@ func cmdDisconnect(args []string) int {
 	fs := flag.NewFlagSet("disconnect", flag.ExitOnError)
 	dryRun := fs.Bool("dry-run", false, "Print what would be removed without removing")
 	agentsCSV := fs.String("agents", "", "Comma-separated agent subset: claude,codex")
+	server := fs.String("server", "", "Disconnect only this server of the client file (with a provider: only its entries there)")
+	all := fs.Bool("all", false, "Disconnect every provider from every server")
 	if code := bindTargetPositional("disconnect", parseFlagsAnywhere(fs, args), &target); code != 0 {
 		return code
 	}
@@ -39,14 +41,35 @@ func cmdDisconnect(args []string) int {
 		return 2
 	}
 
-	var connectedAgents []string
+	if *all && (*server != "" || *agentsCSV != "" || target != "" && target != "all") {
+		fmt.Fprintln(os.Stderr, "Error: --all cannot be used with --server, --agents or a provider")
+		return 2
+	}
+	var connectedAgents, servers []string
 	if _, statErr := os.Stat(clientconfig.Path(dir)); statErr == nil {
 		cfg, err := loadConfigForWrite(dir)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return 2
 		}
-		connectedAgents = cfg.Agents
+		connectedAgents, servers = cfg.Agents, cfg.ServerNames()
+	}
+	named := target != "" || *agentsCSV != ""
+	if *server != "" && !slices.Contains(servers, *server) {
+		fmt.Fprintf(os.Stderr, "Error: no server named %q (the servers are %s)\n", *server, escapeControl(strings.Join(servers, ", ")))
+		return 2
+	}
+	if len(servers) > 1 && *server == "" && !*all && !named {
+		fmt.Fprintf(os.Stderr, "Error: the client file lists several servers (%s): remove one with --server <name>, or disconnect them all with --all\n", escapeControl(strings.Join(servers, ", ")))
+		return 2
+	}
+	// Removing the only server is the full disconnect.
+	if len(servers) > 1 && *server != "" && !named {
+		code, err := disconnectServer(dir, *server, *dryRun)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+		}
+		return code
 	}
 
 	providers, err := resolveDisconnectProviders(target, *agentsCSV, connectedAgents)
@@ -56,6 +79,14 @@ func cmdDisconnect(args []string) int {
 	}
 	if len(providers) == 0 {
 		fmt.Println("no connected provider matches; nothing to disconnect")
+		return 0
+	}
+
+	if len(servers) > 1 && *server != "" {
+		if err := disconnectServerEntries(dir, *server, providers, *dryRun); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return 2
+		}
 		return 0
 	}
 
@@ -267,10 +298,14 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 	hookRecords := provisioning.HookRecords(lockFile, opts.Dir)
 	var disconnected []string // the providers whose entry was not refused
 	predictors := map[string]*provisioning.RootPredictor{}
+	// What a server that already left the list still has goes too.
+	if err := removeDepartedEntries(os.Stdout, cfg, opts.Providers, opts.Dir, claudeDirs, opts.DryRun); err != nil {
+		return disconnectResult{}, err
+	}
 	for _, p := range opts.Providers {
 		pr := disconnectProviderResult{Provider: p}
 
-		_, removed, err := removeMCPEntries(cfg.ServerName, cfg.KnownKBs, []string{p}, opts.Dir, claudeDirs, cfg.Auth, cfg.TokenEnv(), opts.DryRun, nil)
+		removed, err := removeEveryServerEntries(cfg, p, opts.Dir, claudeDirs, opts.DryRun)
 		if provisioning.IsRefusal(err) {
 			// One provider's symlinked config does not stop the others.
 			pr.Refused = refusalWarnings(err)
@@ -364,8 +399,13 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 		// it disconnects every provider and connects them again, possibly from
 		// a shell without the variable.
 		if !opts.KeepToken {
-			if err := clientconfig.RemoveToken(opts.Dir); err != nil {
-				return disconnectResult{}, err
+			for i, name := range cfg.ServerNames() {
+				if i == 0 {
+					name = ""
+				}
+				if err := clientconfig.RemoveServerToken(opts.Dir, name); err != nil {
+					return disconnectResult{}, err
+				}
 			}
 		}
 	}
@@ -442,6 +482,30 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 	}
 
 	return res, nil
+}
+
+// removeEveryServerEntries removes provider's entries of every listed server.
+// The refusals come back joined, as from one removeMCPEntries.
+func removeEveryServerEntries(cfg *clientconfig.Config, provider, dir string, claudeDirs []string, dryRun bool) (map[string]bool, error) {
+	removed := map[string]bool{}
+	var refused []error
+	for _, name := range cfg.ServerNames() {
+		view, err := serverView(cfg, name)
+		if err != nil {
+			return nil, err
+		}
+		_, r, err := removeMCPEntries(view.ServerName, view.KnownKBs, []string{provider}, dir, claudeDirs, view.Auth, view.TokenEnv(), dryRun, nil)
+		if provisioning.IsRefusal(err) {
+			refused = append(refused, err)
+		} else if err != nil {
+			return nil, err
+		}
+		removed[provider] = removed[provider] || r[provider]
+	}
+	if len(refused) == 1 {
+		return removed, refused[0]
+	}
+	return removed, errors.Join(refused...)
 }
 
 // printDisconnectSummary prints a one-line-per-outcome summary of a disconnect

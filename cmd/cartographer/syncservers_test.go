@@ -819,23 +819,19 @@ func TestStatusAndApprove_KnowEveryServersKBs(t *testing.T) {
 	}
 }
 
-func TestReconnect_RefusesSeveralServers(t *testing.T) {
+// AC-client-multi-server-19: reconnect --server rebuilds from that server and
+// leaves every server's entries in place.
+func TestReconnect_SeveralServersRebuilds(t *testing.T) {
 	a, b := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b")
+	a.url, b.url = a.url+"/mcp", b.url+"/mcp"
 	dir, run := fleetSync(t, a, b)
 	if out, err := run(); err != nil {
 		t.Fatal(err, out)
 	}
-	before := treeSnapshot(t, dir)
-	_, rerr := doReconnect(reconnectOptions{Dir: dir})
-	for command, err := range map[string]error{"reconnect": rerr} {
-		want := "the client file lists several servers: " + command + " does not edit that list yet; change servers: in " + clientconfig.Path(dir) + " and run cartographer sync"
-		if err == nil || err.Error() != want {
-			t.Errorf("%s: %v", command, err)
-		}
+	if _, err := doReconnect(reconnectOptions{Dir: dir, Server: "s2"}); err != nil {
+		t.Fatal(err)
 	}
-	if !maps.Equal(before, treeSnapshot(t, dir)) {
-		t.Error("a refused command wrote")
-	}
+	wantAll(t, readAll(t, dir), a.url, b.url, "tool-kb-a", "tool-kb-b")
 }
 
 func TestLoad_FirstServersTokenDoesNotFollowThePosition(t *testing.T) {
@@ -1252,5 +1248,30 @@ func TestSync_BareNameWaitsForTheServerThatMayServeIt(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A server other than the target that the sync would hold stops the rebuild:
+// the disconnect half would remove what nothing gives back.
+func TestReconnect_OtherServerThatCannotSyncStopsIt(t *testing.T) {
+	a, b := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b")
+	a.url, b.url = a.url+"/mcp", b.url+"/mcp"
+	dir, run := fleetSync(t, a, b)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	b.set(func() { b.unlisted = true })
+	before := treeSnapshot(t, dir)
+	res, err := doReconnect(reconnectOptions{Dir: dir})
+	if err == nil || !strings.Contains(err.Error(), "nothing was disconnected") || !strings.Contains(err.Error(), "the server s2") || res.Disconnected != nil {
+		t.Fatalf("err = %v, res = %+v", err, res)
+	}
+	// The client file may be rewritten by the undo of the seeded bindings.
+	after := treeSnapshot(t, dir)
+	for _, m := range []map[string]string{before, after} {
+		delete(m, ".cartographer.yaml")
+	}
+	if !maps.Equal(before, after) {
+		t.Error("the refused reconnect changed installed files")
 	}
 }

@@ -125,6 +125,9 @@ type Config struct {
 	// merged says KnownKBs is the union of every server's (MergeServers).
 	merged bool
 	serves map[string][]string
+	// Departed are the servers that left the list and still have entries to
+	// remove (the state file keeps them).
+	Departed []DepartedServer `yaml:"-"`
 	// HeldServers are servers a sync holds though they answer: its pull skips them.
 	HeldServers map[string]error `yaml:"-"`
 
@@ -833,6 +836,7 @@ func Load(dir string) (*Config, error) {
 			return nil, fmt.Errorf("clientconfig: %s: %w", Path(dir), err)
 		}
 		cfg.readCaches(state)
+		cfg.Departed = state.departed(cfg.ServerNames())
 		cfg.UnnamedKBs = state.UnnamedKBs
 		cfg.UnnamedLoggedKBs = state.UnnamedLoggedKBs
 		if state.Agents != nil {

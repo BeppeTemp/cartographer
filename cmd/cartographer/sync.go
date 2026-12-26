@@ -588,6 +588,11 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		// targeted providers are touched — a provider skipped by --client keeps
 		// its entries untouched.
 		claudeDirs, claudeDirWarnings := claudeConfigDirs(dir, cfg)
+		// Every connected provider, --client or not: the save below forgets a
+		// server whose entries are gone.
+		if err := removeDepartedEntries(out, cfg, cfg.Agents, dir, claudeDirs, opts.DryRun); err != nil {
+			return syncResult{}, err
+		}
 		beforeSnap := snapshotMCPConfigFiles(targets, dir, claudeDirs)
 		noteOnDiskBridgeCommand(targets, entriesByProvider, dir, claudeDirs)
 		var removedNames map[string][]string
