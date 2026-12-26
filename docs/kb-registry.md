@@ -97,14 +97,8 @@ with the KB's credentials and fills it; **no trigger calls it yet**. `branch` is
 - The author is the KB's `git.identities` entry, else the server identity.
 - The registry never makes the orphan branch of `kb create --branch`: that mode writes the server file, and puts a KB
   in a repository that is in use for something else.
-- A refused or failed push keeps the scaffold in the folder, and the next attempt pushes it without making a second
-  one. When another server published on the same empty remote first, the loser drops its scaffold and clones.
-- A kept scaffold pushed by hand is taken as the KB's clone, also when it was re-authored first and others have
-  committed on top.
-- A kept folder is removed only while it holds the unpushed scaffold and nothing else (no other commit, no
-  uncommitted file). Such a folder is also made again when the KB's author changed since, so a corrected
-  `git.identities` entry takes effect. A folder with anything more is kept: if the remote has moved, the entry is an
-  error until the folder is moved aside by hand.
+- A refused or failed push keeps nothing: the next attempt makes the scaffold again, or clones what the remote holds
+  by then.
 - A folder already at `<data>/<name>` is taken only when its origin is the entry's remote (scheme form and trailing
   `.git` aside); otherwise `remote_mismatch`. So is a folder without `.git` that is not empty. A folder that is not a
   KB is left as it is.

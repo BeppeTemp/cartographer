@@ -15,6 +15,14 @@ import (
 // repository with history and a wanted branch.
 const noOrphanRefusal = "the remote has commits that are not a KB: the registry does not create KBs on a branch of a repository with history"
 
+// nothingKeptLine replaces the guidance on the kept folder for a caller with
+// scaffoldOptions.nothingKept.
+const nothingKeptLine = "nothing was kept: the next attempt makes it again"
+
+// nothingKeptPublishedLine is nothingKeptLine once the default branch is on the
+// remote: the scaffold is not made again.
+const nothingKeptPublishedLine = "nothing was kept: the default branch %s is on the remote, and the next attempt clones it"
+
 // scaffoldOptions is what scaffoldKBOnRemote takes from its caller.
 type scaffoldOptions struct {
 	// The KB is made at <dataDir>/<name>, which must not exist: a failure that
@@ -28,6 +36,9 @@ type scaffoldOptions struct {
 	branch string
 	// noOrphan refuses the D1412 orphan branch, which writes the server config.
 	noOrphan bool
+	// nothingKept is a caller that removes the folder when a push fails: no
+	// hint names it or a command to run in it.
+	nothingKept bool
 	// configFlag names the server config the orphan mode writes.
 	configFlag string
 	// env is the git environment of the network operations.
@@ -56,7 +67,8 @@ type scaffoldResult struct {
 // scaffoldKBOnRemote creates the KB of `kb create` and pushes it to its remote.
 // On failure it has already written the diagnostics and hints to opts.w, and
 // either removed the folder (nothing was pushed) or kept the complete scaffold
-// (the push failed, D156).
+// (the push failed, D156). With opts.nothingKept the folder is the caller's to
+// remove.
 func scaffoldKBOnRemote(opts scaffoldOptions) (scaffoldResult, error) {
 	w, remote := opts.w, opts.remote
 	path := filepath.Join(opts.dataDir, opts.name)
@@ -99,7 +111,9 @@ func scaffoldKBOnRemote(opts scaffoldOptions) (scaffoldResult, error) {
 		// A failed initial commit stops here, before the push: pushing an
 		// unborn branch only yields "src refspec main does not match any",
 		// which names neither the commit nor its cause (D265).
-		if _, statErr := os.Stat(path); statErr == nil {
+		if opts.nothingKept {
+			fmt.Fprintln(w, nothingKeptLine)
+		} else if _, statErr := os.Stat(path); statErr == nil {
 			fmt.Fprintf(w, "Hint: git refused the KB's initial commit; the git message above names why. Fix it, then remove the partial scaffold (%s) and retry.\n", removeDirCommand(runtime.GOOS, path))
 		}
 		return res, err
@@ -118,7 +132,11 @@ func scaffoldKBOnRemote(opts scaffoldOptions) (scaffoldResult, error) {
 		}
 		// The scaffold is complete and valid; only the push failed, so
 		// deleting it turns a recoverable state into no KB at all (D156).
-		writeUnpushedScaffoldGuidance(w, runtime.GOOS, path, origin.branch, fallbackIdentity, origin.protected, opts.dataDir)
+		if opts.nothingKept {
+			fmt.Fprintln(w, nothingKeptLine)
+		} else {
+			writeUnpushedScaffoldGuidance(w, runtime.GOOS, path, origin.branch, fallbackIdentity, origin.protected, opts.dataDir)
+		}
 		return res, origin.err
 	}
 	res.originBranch, res.adopted, res.replacedReadme = origin.branch, origin.adopted, origin.replacedReadme
@@ -126,6 +144,11 @@ func scaffoldKBOnRemote(opts scaffoldOptions) (scaffoldResult, error) {
 	if !res.orphan && branch != "" && branch != res.originBranch {
 		if err := pushKBBranch(path, branch, opts.env...); err != nil {
 			fmt.Fprintln(w, "Error:", err)
+			if opts.nothingKept {
+				writeScaffoldRefusalHints(w, gitx.RemoteText(err), remote, authorName, authorEmail, fallbackIdentity, true)
+				fmt.Fprintf(w, nothingKeptPublishedLine+"\n", res.originBranch)
+				return res, err
+			}
 			writeUnpushedScaffoldGuidance(w, runtime.GOOS, path, res.originBranch, fallbackIdentity, refusalNamesProtectedBranch(gitx.RemoteText(err), fallbackIdentity), opts.dataDir)
 			if hintable(runtime.GOOS, path, branch) {
 				fmt.Fprintf(w, "The default branch %s is on the remote with settings.yaml; then create and push the KB's branch:\n  git -C %s checkout -b %s && git -C %s push -u origin %s\n", res.originBranch, hintQuote(runtime.GOOS, path), hintQuote(runtime.GOOS, branch), hintQuote(runtime.GOOS, path), hintQuote(runtime.GOOS, branch))

@@ -1,13 +1,12 @@
 package main
 
 import (
-	"bytes"
-	"errors"
-	"log"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -270,67 +269,158 @@ func TestCloneRegistryKBBranchEntry(t *testing.T) {
 	}
 }
 
+func assertNothingKept(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	if left, _ := os.ReadDir(cfg.Data); len(left) != 0 {
+		t.Errorf("data holds %v, want nothing", left)
+	}
+}
+
 // AC-kb-registry-18
 // AC-kb-registry-41
-func TestCloneRegistryKBPushRefusedKeepsScaffold(t *testing.T) {
+func TestCloneRegistryKBPushRefusedKeepsNothing(t *testing.T) {
 	for name, files := range map[string]map[string]string{"empty": nil, "forge": {"LICENSE": "x\n"}} {
 		t.Run(name, func(t *testing.T) {
 			remote, cfg := registryRemote(t, files)
 			allow := refusePushes(t, remote)
 			spec := config.KBSpec{Remote: remote, BranchOverride: "kb"}
-			dest := filepath.Join(cfg.Data, "kb-p1")
-			var head string
-			var logged bytes.Buffer
-			log.SetOutput(&logged)
-			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+			logged := captureLog(t)
 			for range 2 {
-				if _, _, _, err := cloneRegistryKB(spec, "kb-p1", cfg); err == nil || !isKBDir(dest) {
-					t.Fatalf("err = %v, want a refused push and the scaffold kept", err)
+				if _, _, _, err := cloneRegistryKB(spec, "kb-p1", cfg); err == nil {
+					t.Fatal("want a refused push")
 				}
-				assertRegistryMark(t, dest)
-				got := registryGit(t, "-C", dest, "rev-parse", "HEAD")
-				if head != "" && got != head {
-					t.Errorf("scaffolded twice: %s then %s", head, got)
-				}
-				head = got
+				assertNothingKept(t, cfg)
 			}
-			// The hints name the folder the scaffold is kept in.
-			if out := logged.String(); !strings.Contains(out, "The KB at "+dest) || strings.Contains(out, "git -C "+registryScratch(cfg, "kb-p1")) {
-				t.Errorf("log = %q, want the hints to name %s", out, dest)
+			out := logged.String()
+			for _, want := range []string{"pre-receive hook declined", "Hint: ", nothingKeptLine} {
+				if !strings.Contains(out, want) {
+					t.Errorf("log = %q, want %q", out, want)
+				}
+			}
+			// No hint names the KB's folder, or a command to run in it.
+			if strings.Contains(out, filepath.Join(cfg.Data, "kb-p1")) || strings.Contains(out, "git -C ") {
+				t.Errorf("log = %q, want no folder in it", out)
 			}
 			allow()
 			if _, scaffolded, _, err := cloneRegistryKB(spec, "kb-p1", cfg); err != nil || !scaffolded {
 				t.Fatalf("scaffolded %v err %v", scaffolded, err)
 			}
-			for _, b := range []string{"main", "kb"} {
-				if got := registryGit(t, "-C", remote, "rev-parse", b); got != head {
-					t.Errorf("remote %s = %s, want %s", b, got, head)
+			// One scaffold, on top of the forge's commit when there is one.
+			if got, want := registryGit(t, "-C", remote, "rev-list", "--count", "main"), strconv.Itoa(1+len(files)); got != want {
+				t.Errorf("commits = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// A refusal about the author points at the server's configuration: there is no
+// commit to amend and no KB to reauthor.
+func TestCloneRegistryKBAuthorRefusedHints(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell hook")
+	}
+	for name, reason := range map[string]string{
+		"identity":     "GitLab: Author 'x' is not a member of team",
+		"bare decline": "",
+		"other rule":   "author not allowed",
+	} {
+		t.Run(name, func(t *testing.T) {
+			remote, cfg := registryRemote(t, nil)
+			// A bare decline reads as an identity refusal only over the server identity.
+			if name == "other rule" {
+				cfg.GitIdentities = map[string]string{"kb-p1": "Bot <bot@example.com>"}
+			}
+			hook := "#!/bin/sh\necho \"" + reason + "\" >&2\nexit 1\n"
+			if err := os.WriteFile(filepath.Join(remote, "hooks", "pre-receive"), []byte(hook), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			logged := captureLog(t)
+			if _, _, _, err := cloneRegistryKB(config.KBSpec{Remote: remote}, "kb-p1", cfg); err == nil {
+				t.Fatal("want a refused push")
+			}
+			out := logged.String()
+			if !strings.Contains(out, "git.identities (") {
+				t.Errorf("log = %q, want the server's setting", out)
+			}
+			for _, no := range []string{"--amend", "printed below", "kb reauthor"} {
+				if strings.Contains(out, no) {
+					t.Errorf("log = %q, want no %q", out, no)
 				}
 			}
 		})
 	}
 }
 
-// A retry whose push of the entry's branch is refused logs the hints too.
-func TestCloneRegistryKBEntryBranchRefusedOnRetryHints(t *testing.T) {
+// The scaffold made again has the author and the branch configured by then.
+func TestCloneRegistryKBRetryUsesCorrectedConfig(t *testing.T) {
 	remote, cfg := registryRemote(t, nil)
-	refusePushes(t, remote)
-	spec := config.KBSpec{Remote: remote, BranchOverride: "kb"}
-	if _, _, _, err := cloneRegistryKB(spec, "kb-p1", cfg); err == nil {
+	allow := refusePushes(t, remote)
+	if _, _, _, err := cloneRegistryKB(config.KBSpec{Remote: remote, BranchOverride: "old"}, "kb-p1", cfg); err == nil {
 		t.Fatal("want a refused push")
 	}
+	allow()
+	cfg.GitIdentities = map[string]string{"kb-p1": "Bot <bot@example.com>"}
+	dest, scaffolded, _, err := cloneRegistryKB(config.KBSpec{Remote: remote, BranchOverride: "kb"}, "kb-p1", cfg)
+	if err != nil || !scaffolded {
+		t.Fatalf("scaffolded %v err %v", scaffolded, err)
+	}
+	if got := registryGit(t, "-C", remote, "log", "--format=%ae", "main"); got != "bot@example.com" {
+		t.Errorf("authors = %q, want the corrected one", got)
+	}
+	if got := registryGit(t, "-C", remote, "for-each-ref", "--format=%(refname:short)", "refs/heads"); got != "kb\nmain" {
+		t.Errorf("remote branches = %q", got)
+	}
+	if got := registryGit(t, "-C", dest, "branch", "--show-current"); got != "kb" {
+		t.Errorf("branch = %q", got)
+	}
+}
+
+// The default branch pushed and the entry's refused: the next call finds a KB,
+// clones it on the entry's branch and pushes nothing.
+func TestCloneRegistryKBEntryBranchRefused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell hook")
+	}
+	remote, cfg := registryRemote(t, nil)
 	hook := "#!/bin/sh\nwhile read -r old new ref; do [ \"$ref\" != refs/heads/kb ] || exit 1; done\n"
 	if err := os.WriteFile(filepath.Join(remote, "hooks", "pre-receive"), []byte(hook), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	var logged bytes.Buffer
-	log.SetOutput(&logged)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	spec := config.KBSpec{Remote: remote, BranchOverride: "kb"}
+	logged := captureLog(t)
 	if _, _, _, err := cloneRegistryKB(spec, "kb-p1", cfg); err == nil {
 		t.Fatal("want a refused push of the entry's branch")
 	}
-	if out := logged.String(); !strings.Contains(out, "Hint: ") {
-		t.Errorf("log = %q, want the push refusal hints", out)
+	assertNothingKept(t, cfg)
+	if out := logged.String(); !strings.Contains(out, "Hint: ") || !strings.Contains(out, fmt.Sprintf(nothingKeptPublishedLine, "main")) || strings.Contains(out, nothingKeptLine) || strings.Contains(out, "git -C ") {
+		t.Errorf("log = %q, want the hints, the published branch and no command on a folder", out)
+	}
+	before := registryGit(t, "-C", remote, "show-ref")
+	dest, scaffolded, _, err := cloneRegistryKB(spec, "kb-p1", cfg)
+	if err != nil || scaffolded {
+		t.Fatalf("scaffolded %v err %v", scaffolded, err)
+	}
+	if got := registryGit(t, "-C", dest, "branch", "--show-current"); got != "kb" {
+		t.Errorf("branch = %q", got)
+	}
+	if got := registryGit(t, "-C", remote, "show-ref"); got != before {
+		t.Errorf("remote refs = %q, want %q", got, before)
+	}
+}
+
+// A forge chooses its file names: they cannot forge a log line.
+func TestCloneRegistryKBAdoptedNamesEscaped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file names with control characters")
+	}
+	remote, cfg := registryRemote(t, map[string]string{"LICENSE.a\nforged\x1b[2J": "x\n"})
+	logged := captureLog(t)
+	if _, scaffolded, _, err := cloneRegistryKB(config.KBSpec{Remote: remote}, "kb-p1", cfg); err != nil || !scaffolded {
+		t.Fatalf("scaffolded %v err %v", scaffolded, err)
+	}
+	out := logged.String()
+	if !strings.Contains(out, `LICENSE.a\nforged\x1b[2J`) || strings.Contains(out, "\x1b") || strings.Contains(out, "\nforged") {
+		t.Errorf("log = %q, want the name escaped on one line", out)
 	}
 }
 
@@ -340,8 +430,8 @@ func TestCloneRegistryKBRace(t *testing.T) {
 	second := registryConfig(t, filepath.Dir(remote))
 	spec := config.KBSpec{Remote: remote}
 
-	// The loser keeps a scaffold while the forge refuses it, then the winner
-	// publishes: the loser drops its own and clones.
+	// The loser is refused, then the winner publishes: the loser's next call
+	// clones it.
 	allow := refusePushes(t, remote)
 	if _, _, _, err := cloneRegistryKB(spec, "kb-p1", second); err == nil {
 		t.Fatal("want a refused push")
@@ -363,6 +453,36 @@ func TestCloneRegistryKBRace(t *testing.T) {
 	assertRegistryMark(t, dest)
 }
 
+// AC-kb-registry-18: the scaffold of another server, published between the
+// clone and the push, is cloned.
+func TestCloneRegistryKBPublishedInBetween(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell hook")
+	}
+	remote, cfg := registryRemote(t, nil)
+	winner, other := registryRemote(t, nil)
+	other.GitIdentities = map[string]string{"kb-p1": "Winner <winner@example.com>"}
+	if _, _, _, err := cloneRegistryKB(config.KBSpec{Remote: winner}, "kb-p1", other); err != nil {
+		t.Fatal(err)
+	}
+	head := registryGit(t, "-C", winner, "rev-parse", "main")
+	// The hook publishes the winner's branch and refuses the push. The hook's
+	// git environment names this repository's quarantine: it is cleared.
+	hook := "#!/bin/sh\nunset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\n" +
+		"git fetch -q '" + filepath.ToSlash(winner) + "' main:main\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(remote, "hooks", "pre-receive"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dest, scaffolded, _, err := cloneRegistryKB(config.KBSpec{Remote: remote}, "kb-p1", cfg)
+	if err != nil || scaffolded {
+		t.Fatalf("scaffolded %v err %v", scaffolded, err)
+	}
+	if got := registryGit(t, "-C", dest, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD = %s, want the winner's %s", got, head)
+	}
+	assertRegistryMark(t, dest)
+}
+
 // AC-kb-registry-41
 func TestCloneRegistryKBRemoteNotAllowed(t *testing.T) {
 	cfg := registryConfig(t, "https://git.example.com/projects")
@@ -374,91 +494,5 @@ func TestCloneRegistryKBRemoteNotAllowed(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(cfg.Data); len(left) != 0 {
 		t.Errorf("data holds %v", left)
-	}
-}
-
-// A corrected git.identities entry reaches the forge: the kept scaffold, which
-// has the refused author, is made again.
-func TestCloneRegistryKBRetryUsesCorrectedAuthor(t *testing.T) {
-	remote, cfg := registryRemote(t, nil)
-	allow := refusePushes(t, remote)
-	spec := config.KBSpec{Remote: remote}
-	if _, _, _, err := cloneRegistryKB(spec, "kb-p1", cfg); err == nil {
-		t.Fatal("want a refused push")
-	}
-	allow()
-	cfg.GitIdentities = map[string]string{"kb-p1": "Bot <bot@example.com>"}
-	if _, scaffolded, _, err := cloneRegistryKB(spec, "kb-p1", cfg); err != nil || !scaffolded {
-		t.Fatalf("scaffolded %v err %v", scaffolded, err)
-	}
-	if got := registryGit(t, "-C", remote, "log", "--format=%ae", "main"); got != "bot@example.com" {
-		t.Errorf("authors = %q, want the corrected one", got)
-	}
-}
-
-// AC-kb-registry-18: a kept folder that was written to is never removed, also
-// when another server published first.
-func TestCloneRegistryKBChangedScaffoldKept(t *testing.T) {
-	for _, committed := range []bool{false, true} {
-		remote, cfg := registryRemote(t, nil)
-		allow := refusePushes(t, remote)
-		spec := config.KBSpec{Remote: remote}
-		if _, _, _, err := cloneRegistryKB(spec, "kb-p1", cfg); err == nil {
-			t.Fatal("want a refused push")
-		}
-		dest := filepath.Join(cfg.Data, "kb-p1")
-		kept := filepath.Join(dest, "data", "note.md")
-		if err := os.WriteFile(kept, []byte("x\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if committed {
-			registryGit(t, "-C", dest, "add", ".")
-			registryGit(t, "-C", dest, "-c", "user.name=User", "-c", "user.email=user@example.com", "commit", "-m", "note")
-		}
-		allow()
-		winner := registryConfig(t, filepath.Dir(remote))
-		winner.GitIdentities = map[string]string{"kb-p1": "Winner <winner@example.com>"}
-		if _, _, _, err := cloneRegistryKB(spec, "kb-p1", winner); err != nil {
-			t.Fatal(err)
-		}
-		// A changed identity does not drop the folder either.
-		cfg.GitIdentities = map[string]string{"kb-p1": "Bot <bot@example.com>"}
-		if _, _, _, err := cloneRegistryKB(spec, "kb-p1", cfg); !errors.Is(err, errScaffoldChanged) {
-			t.Errorf("committed %v: err = %v, want the folder kept", committed, err)
-		}
-		if _, err := os.Stat(kept); err != nil {
-			t.Errorf("committed %v: %v", committed, err)
-		}
-	}
-}
-
-// A scaffold pushed by hand, with commits of others on top, is not dropped,
-// also when it was re-authored first, as the guidance of the refused push says.
-func TestCloneRegistryKBScaffoldPushedByHand(t *testing.T) {
-	for _, amended := range []bool{false, true} {
-		remote, cfg := registryRemote(t, nil)
-		allow := refusePushes(t, remote)
-		spec := config.KBSpec{Remote: remote}
-		if _, _, _, err := cloneRegistryKB(spec, "kb-p1", cfg); err == nil {
-			t.Fatal("want a refused push")
-		}
-		allow()
-		dest := filepath.Join(cfg.Data, "kb-p1")
-		if amended {
-			registryGit(t, "-C", dest, "-c", "user.name=User", "-c", "user.email=user@example.com", "commit", "--amend", "--reset-author", "--no-edit")
-		}
-		head := registryGit(t, "-C", dest, "rev-parse", "HEAD")
-		registryGit(t, "-C", dest, "push", "origin", "main")
-		other := filepath.Join(t.TempDir(), "other")
-		registryGit(t, "clone", remote, other)
-		registryGit(t, "-C", other, "-c", "user.name=User", "-c", "user.email=user@example.com", "commit", "--allow-empty", "-m", "more")
-		registryGit(t, "-C", other, "push", "origin", "main")
-		if _, scaffolded, _, err := cloneRegistryKB(spec, "kb-p1", cfg); err != nil || scaffolded {
-			t.Fatalf("scaffolded %v err %v", scaffolded, err)
-		}
-		if got := registryGit(t, "-C", dest, "rev-parse", "HEAD"); got != head {
-			t.Errorf("HEAD = %s, want the folder untouched at %s", got, head)
-		}
-		assertRegistryMark(t, dest)
 	}
 }
