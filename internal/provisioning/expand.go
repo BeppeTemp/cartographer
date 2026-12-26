@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/okf"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/repoindex"
@@ -158,7 +159,7 @@ func ResolveDeclaredPath(paths map[string]string, key string, decl contract.Path
 		if p, ok := registryDefaultPath(decl.Default); ok && pathExists(p) {
 			return p, nil
 		}
-		return "", fmt.Errorf("no %q entry under paths: (.cartographer.yaml), and the KB's declared default %s does not exist on this machine", key, decl.Default)
+		return "", fmt.Errorf("no %q entry under paths: (.cartographer.yaml), and the KB's declared default %s does not exist on this machine", key, client.Escape(decl.Default))
 	}
 	return "", fmt.Errorf("no %q entry under paths: (.cartographer.yaml)", key)
 }
@@ -175,7 +176,7 @@ func ResolveDeclaredRepo(r *repoindex.Resolver, key string, decl contract.PathDe
 		if p, ok := registryDefaultPath(decl.Default); ok && repoindex.IsLiveClone(p) {
 			return p, warnings, nil
 		}
-		err = fmt.Errorf("%w; the KB's declared default %s is not a git clone on this machine", err, decl.Default)
+		err = fmt.Errorf("%w; the KB's declared default %s is not a git clone on this machine", err, client.Escape(decl.Default))
 	}
 	return resolved, warnings, err
 }
@@ -507,7 +508,9 @@ func UnresolvedPlaceholdersWarningMCP(unresolved map[string]string, fresh map[st
 		for _, id := range groups[reason] {
 			writeKeyAdvice(&b, id, decls[id].Description)
 		}
-		fmt.Fprintf(&b, "\n    because: %s", reason)
+		// Escaped only here: the grouping above matches the raw quoted key, and the
+		// escapeText of the caller keeps line breaks.
+		fmt.Fprintf(&b, "\n    because: %s", client.Escape(reason))
 	}
 	// One ignore line per key, or one for them all when there are many.
 	ignore := []string{"<key>"}

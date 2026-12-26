@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/repoindex"
 )
@@ -90,8 +91,12 @@ func RegistryDefaultPath(p string) (string, bool) { return registryDefaultPath(p
 // no ".." segment; it is checked again here because the registry is unsigned
 // KB content and the trust statement of D263 — a default can only point under
 // the reader's home — must hold whatever server sent it. ok is false for
-// anything else, which then counts as no default at all.
+// anything else, which then counts as no default at all. A control character is
+// refused too: the path goes into the instructions block.
 func registryDefaultPath(p string) (string, bool) {
+	if client.HasControl(p) {
+		return "", false
+	}
 	var rest string
 	switch {
 	case p == "~" || p == "$HOME":
