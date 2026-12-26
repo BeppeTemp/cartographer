@@ -160,7 +160,8 @@ var remoteAnswerLimit = time.Minute
 // out; the server's `kbs[].branch` override (D1093) takes its place when set,
 // and then the KB's own setting is not read. The clone of an empty remote is
 // left unborn: serve cannot mount it and says to create the KB with `kb create`
-// (D906). This function never switches an existing clone: the first SyncIn does,
+// (D906); only a registry KB is scaffolded, by cloneRegistryKB, which calls this
+// function first. This function never switches an existing clone: the first SyncIn does,
 // when that loses nothing (D1093), and refuses its writes otherwise.
 //
 // override is the server's branch override: a fresh clone is checked out on it
