@@ -60,6 +60,9 @@ func (b *Bridge) mergeServers() {
 func (b *Bridge) routes(scope Scope) ([]route, error) {
 	b.servers.once.Do(func() {
 		for _, name := range b.Cfg.ServerNames() {
+			if b.Only != "" && name != b.Only {
+				continue
+			}
 			view, err := b.Cfg.ForServer(name)
 			if err != nil {
 				b.servers.err = err
@@ -144,6 +147,18 @@ func (b *Bridge) routeCall(routes []route, params json.RawMessage) (route, json.
 	server := ""
 	bare := func(name string) (string, error) {
 		s, kb, err := b.Cfg.Resolve(name, b.servers.perServer)
+		if b.Only != "" && slices.Contains(b.servers.perServer[b.Only], name) {
+			s, kb, err = b.Only, name, nil
+		}
+		if err != nil && b.Picked != nil {
+			// Only an ambiguity is an error of Resolve: the first that serves it.
+			for _, first := range b.Cfg.ServerNames() {
+				if slices.Contains(b.servers.perServer[first], name) {
+					s, kb, err = first, name, nil
+					break
+				}
+			}
+		}
 		switch {
 		case err != nil:
 			return "", err
@@ -181,7 +196,7 @@ func (b *Bridge) routeCall(routes []route, params json.RawMessage) (route, json.
 	if server == "" {
 		// Never a silent choice between servers: a write would land in the
 		// wrong one.
-		if len(routes) != 1 {
+		if len(routes) == 0 || len(routes) > 1 && b.Picked == nil {
 			return route{}, nil, errors.New("pass kb=<name>: the KBs of this session are on several servers")
 		}
 		server = routes[0].server
@@ -189,6 +204,9 @@ func (b *Bridge) routeCall(routes []route, params json.RawMessage) (route, json.
 	i := slices.IndexFunc(routes, func(r route) bool { return r.server == server })
 	if i < 0 {
 		return route{}, nil, fmt.Errorf("this session serves no KB of the server %s", server)
+	}
+	if b.Picked != nil {
+		b.Picked(server)
 	}
 	if args != nil {
 		p["arguments"], _ = json.Marshal(args)

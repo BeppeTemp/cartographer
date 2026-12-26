@@ -38,7 +38,7 @@ func checkWriterIdentity(cfg *clientconfig.Config, facts serverFacts, healthErr 
 		if validateKBName(name) != nil {
 			continue
 		}
-		if v, found, _ := cfg.Identity(name); found {
+		if v, found, _ := cfg.Identity(clientKBName(cfg, name)); found {
 			if v != "" {
 				continue
 			}
