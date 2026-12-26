@@ -468,11 +468,6 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	}
 
 	cfg.ApplyRenames()
-	if !opts.DryRun {
-		if err := moveServerTokens(dir, cfg); err != nil {
-			return syncResult{}, err
-		}
-	}
 
 	// The KB list as it was persisted: what this client may own MCP entries
 	// for. Reconciliation compares it against what the server mounts now, so
@@ -548,8 +543,10 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	projections, providerFailures := allProjectionsPartial(cfg, targets, dir)
 	if fleet != nil {
 		projections, providerFailures = fleet.holdAmbiguous(targets, projections, providerFailures)
-		cfg.NoteBound(fleet.perServer)
+		served = fleet.perServer
 	}
+	projections, providerFailures = holdBare(cfg, served, targets, projections, providerFailures)
+	cfg.NoteBound(served)
 	if len(providerFailures) > 0 {
 		failedProviders := map[string]bool{}
 		for _, f := range providerFailures {

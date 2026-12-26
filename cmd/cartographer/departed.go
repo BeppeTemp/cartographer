@@ -5,9 +5,7 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -152,6 +150,10 @@ func unbindDeparted(out io.Writer, cfg *clientconfig.Config, served map[string][
 				switch {
 				case qualified:
 					left = left || d.Name == server && !slices.Contains(cfg.ServerNames(), server)
+				// Another server has a name that was this one's: the departed one
+				// is remembered and the provider held (Moved).
+				case cfg.BoundAt[kb] == d.Name && slices.Contains(still, kb):
+					cfg.Departed[i].Pending = true
 				case !slices.Contains(d.KBs, kb) || slices.Contains(still, kb):
 				case unknown:
 					cfg.Departed[i].Pending = true
@@ -230,7 +232,9 @@ func removeDepartedEntries(out io.Writer, cfg *clientconfig.Config, providers []
 			}
 		}
 		// A name that is not ours to write never becomes part of a path.
-		if !dryRun && configurator.ValidServerName(gone.Name) {
+		// Nor is one a listed server still reads (TokenFileFrom).
+		read := slices.ContainsFunc(cfg.ServerNames(), func(s string) bool { return cfg.TokenFileFrom(s) == gone.Name })
+		if !dryRun && !read && configurator.ValidServerName(gone.Name) {
 			if err := clientconfig.RemoveServerToken(dir, gone.Name); err != nil {
 				return err
 			}
@@ -307,13 +311,6 @@ func disconnectServer(dir, server string, dryRun bool) (code int, err error) {
 	if err := cfg.RemoveServer(server); err != nil {
 		return 2, err
 	}
-	// The new first server's token file takes the unsuffixed name.
-	var moved string
-	if wasFirst {
-		if moved, err = clientconfig.ReadServerToken(dir, cfg.ServerName); err != nil {
-			return 2, err
-		}
-	}
 	claudeDirs, _ := claudeConfigDirs(dir, cfg)
 	// What to unbind is decided by the sync below, on what the servers answer
 	// now: a cache is older than a KB moved since.
@@ -327,8 +324,9 @@ func disconnectServer(dir, server string, dryRun bool) (code int, err error) {
 		fmt.Printf("[dry-run] would remove server %s from %s, with its token file and what it installed\n", escapeControl(server), clientconfig.Path(dir))
 		return 0, nil
 	}
-	// The removed server's token goes before the save and the new first's one
-	// moves after it: a failure leaves a token missing, never misplaced.
+	// The removed server's token goes before the save, which moves the new
+	// first's to the unsuffixed name: a failure leaves a token missing, never
+	// misplaced.
 	if wasFirst {
 		if err := clientconfig.RemoveToken(dir); err != nil {
 			return 2, err
@@ -336,14 +334,6 @@ func disconnectServer(dir, server string, dryRun bool) (code int, err error) {
 	}
 	if err := clientconfig.Save(dir, cfg); err != nil {
 		return 2, err
-	}
-	if moved != "" {
-		if err := clientconfig.WriteToken(dir, moved); err != nil {
-			return 2, err
-		}
-		if err := clientconfig.RemoveServerToken(dir, cfg.ServerName); err != nil {
-			return 2, err
-		}
 	}
 	fmt.Printf("removed server %s\n", escapeControl(server))
 	if len(cfg.Agents) == 0 {
@@ -357,41 +347,4 @@ func disconnectServer(dir, server string, dryRun bool) (code int, err error) {
 		return 1, fmt.Errorf("%w\n%s is removed; what it installed leaves at the next `cartographer sync`", err, escapeControl(server))
 	}
 	return syncRefusedExit(os.Stderr, synced), nil
-}
-
-// moveServerTokens moves the token file of a server that was renamed, or became
-// the first, to the name it is read under now. A file already there stays.
-func moveServerTokens(dir string, cfg *clientconfig.Config) error {
-	names := cfg.ServerNames()
-	move := func(from, to string) error {
-		if from == to || !configurator.ValidServerName(cmp.Or(from, to)) {
-			return nil
-		}
-		if _, err := os.Lstat(clientconfig.ServerTokenPath(dir, to)); err == nil {
-			return nil
-		}
-		err := os.Rename(clientconfig.ServerTokenPath(dir, from), clientconfig.ServerTokenPath(dir, to))
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	for _, d := range cfg.Departed {
-		if i := slices.Index(names, d.RenamedTo); i >= 0 {
-			from, to := d.Name, d.RenamedTo
-			if d.First {
-				from = ""
-			}
-			if i == 0 {
-				to = ""
-			}
-			if err := move(from, to); err != nil {
-				return err
-			}
-		}
-	}
-	if len(names) == 0 {
-		return nil
-	}
-	return move(names[0], "")
 }

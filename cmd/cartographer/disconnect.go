@@ -298,7 +298,11 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 	hookRecords := provisioning.HookRecords(lockFile, opts.Dir)
 	var disconnected []string // the providers whose entry was not refused
 	predictors := map[string]*provisioning.RootPredictor{}
-	// What a server that already left the list still has goes too.
+	// What a server that already left the list still has goes too. What to
+	// unbind of it is a later sync's to decide, so it is still remembered.
+	for i := range cfg.Departed {
+		cfg.Departed[i].Pending = true
+	}
 	if err := removeDepartedEntries(os.Stdout, cfg, opts.Providers, opts.Dir, claudeDirs, opts.DryRun); err != nil {
 		return disconnectResult{}, err
 	}
@@ -399,7 +403,13 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 		// it disconnects every provider and connects them again, possibly from
 		// a shell without the variable.
 		if !opts.KeepToken {
-			for _, name := range append([]string{""}, cfg.ServerNames()...) {
+			names := append([]string{""}, cfg.ServerNames()...)
+			for _, s := range cfg.ServerNames() {
+				if from := cfg.TokenFileFrom(s); from != "" {
+					names = append(names, from)
+				}
+			}
+			for _, name := range names {
 				if err := clientconfig.RemoveServerToken(opts.Dir, name); err != nil {
 					return disconnectResult{}, err
 				}

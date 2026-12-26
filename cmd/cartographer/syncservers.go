@@ -991,51 +991,102 @@ func (f *serverFleet) keepCaches(limited, partial bool) {
 	}
 }
 
-// holdAmbiguous leaves out the providers bound to a bare name that several
-// servers now serve, or may serve (pending): they keep their previous state, and
-// nothing is rebound.
+// holdAmbiguous leaves out the providers that wait for a server nothing is
+// known of (pending): they keep their previous state.
 func (f *serverFleet) holdAmbiguous(targets []string, projections []syncProjection, failed []providerFailure) ([]syncProjection, []providerFailure) {
 	for _, p := range targets {
 		if slices.ContainsFunc(failed, func(pf providerFailure) bool { return pf.Provider == p }) {
 			continue
 		}
-		var names []string
-		if bound, explicit := f.cfg.BoundKBs(p); explicit {
-			names = bound
-		}
-		for _, pr := range projections {
-			if pr.Provider == p {
-				names = append(names, pr.KBs...)
-			}
-		}
 		if wait := f.pending(p); wait != nil {
 			failed = append(failed, providerFailure{Provider: p, Err: wait})
 			projections = slices.DeleteFunc(slices.Clone(projections), func(pr syncProjection) bool { return pr.Provider == p })
-			continue
-		}
-		for _, kb := range names {
-			_, _, err := f.cfg.Resolve(kb, f.perServer)
-			if err == nil {
-				continue
-			}
-			if moved := new(clientconfig.MovedError); errors.As(err, &moved) {
-				failed = append(failed, providerFailure{Provider: p, Err: moved})
-				projections = slices.DeleteFunc(slices.Clone(projections), func(pr syncProjection) bool { return pr.Provider == p })
-				break
-			}
-			var servers, spellings []string
-			for _, s := range f.servers {
-				if name := s.view.ServerName; slices.Contains(f.perServer[name], kb) {
-					servers = append(servers, name)
-					spellings = append(spellings, clientconfig.QualifiedName(name, kb))
-				}
-			}
-			failed = append(failed, providerFailure{Provider: p, Err: fmt.Errorf("KB %q is now served by %s: bind %s", kb, strings.Join(servers, " and "), strings.Join(spellings, " or "))})
-			projections = slices.DeleteFunc(slices.Clone(projections), func(pr syncProjection) bool { return pr.Provider == p })
-			break
 		}
 	}
 	return projections, failed
+}
+
+// holdBare leaves out the providers whose own bindings name, with no server, a
+// KB that several serve now or that moved to another: they keep their previous
+// state, and nothing is rebound. A qualified name, all and a follower never
+// wait. served is what each server serves.
+func holdBare(cfg *clientconfig.Config, served map[string][]string, targets []string, projections []syncProjection, failed []providerFailure) ([]syncProjection, []providerFailure) {
+	for _, p := range targets {
+		if slices.ContainsFunc(failed, func(pf providerFailure) bool { return pf.Provider == p }) {
+			continue
+		}
+		if why := bareProblem(cfg, served, p); why != nil {
+			failed = append(failed, providerFailure{Provider: p, Err: why})
+			projections = slices.DeleteFunc(slices.Clone(projections), func(pr syncProjection) bool { return pr.Provider == p })
+		}
+	}
+	return projections, failed
+}
+
+// bareProblem is why provider p is held by holdBare, with the commands that
+// end it.
+func bareProblem(cfg *clientconfig.Config, served map[string][]string, p string) error {
+	bindings := slices.Clone(cfg.Workspaces[p])
+	// The list of a provider in workspace scope installs no KB.
+	if cfg.WorkspaceScope(p) != clientconfig.ScopeWorkspace {
+		b := cfg.Clients[p]
+		bindings = append([]clientconfig.WorkspaceBinding{{KBs: b.KBs, NoLineage: b.NoLineage, Exclude: b.Exclude}}, bindings...)
+	}
+	for _, b := range bindings {
+		for _, kb := range b.KBs {
+			if strings.Contains(kb, "/") {
+				continue
+			}
+			if moved := new(clientconfig.MovedError); errors.As(cfg.Moved(kb, served), &moved) {
+				return fmt.Errorf("%w: to take it from %s, run `%s`", moved, moved.Now, rebindCommand(p, b, b.KBs))
+			}
+			var servers, spellings, commands []string
+			for _, s := range cfg.ServerNames() {
+				if slices.Contains(served[s], kb) {
+					q := clientconfig.QualifiedName(s, kb)
+					servers, spellings = append(servers, s), append(spellings, q)
+				}
+			}
+			if len(servers) < 2 {
+				continue
+			}
+			for _, q := range spellings {
+				kbs := slices.Clone(b.KBs)
+				kbs[slices.Index(kbs, kb)] = q
+				if b.Path == "" {
+					kbs = []string{q} // bind adds to the list
+				}
+				command := "`" + rebindCommand(p, b, kbs) + "`"
+				if b.Path == "" {
+					command = "`cartographer client unbind " + p + " " + kb + "` and then " + command
+				}
+				commands = append(commands, command)
+			}
+			return fmt.Errorf("KB %q is now served by %s: bind %s: run %s", kb, strings.Join(servers, " and "), strings.Join(spellings, " or "), strings.Join(commands, ", or "))
+		}
+	}
+	return nil
+}
+
+// rebindCommand binds kbs for provider, to its list or to b's folder, keeping
+// the options of b, which a bind replaces.
+func rebindCommand(provider string, b clientconfig.WorkspaceBinding, kbs []string) string {
+	if b.Path != "" {
+		b.KBs = kbs
+		cmd := bindCommand(provider, b.Path, b)
+		if b.Worktrees {
+			cmd += " --worktrees"
+		}
+		return cmd
+	}
+	cmd := "cartographer client bind " + provider + " " + strings.Join(kbs, ",")
+	if b.NoLineage {
+		cmd += " --no-lineage"
+	}
+	if len(b.Exclude) > 0 {
+		cmd += " --exclude " + strings.Join(b.Exclude, ",")
+	}
+	return cmd
 }
 
 // pending is why provider p waits: a bare name as typed that its lock entries (a
@@ -1080,7 +1131,12 @@ func (f *serverFleet) pending(p string) error {
 				why = append(why, strings.Join(skipping, " and ")+" lists it but could not mount it")
 			}
 			if len(why) > 0 && !has && !strings.Contains(kb, "/") {
-				return fmt.Errorf("KB %q is bound without its server, and %s: bind %s, or run sync again when it does", kb, strings.Join(why, " and "), strings.Join(spellings, " or "))
+				// A bind of a list adds to it: the bare name goes first.
+				unbind := ""
+				if b.Path == "" {
+					unbind = " (to bind one now, first run `cartographer client unbind " + p + " " + kb + "`)"
+				}
+				return fmt.Errorf("KB %q is bound without its server, and %s: bind %s, or run sync again when it does%s", kb, strings.Join(why, " and "), strings.Join(spellings, " or "), unbind)
 			}
 		}
 	}
