@@ -141,9 +141,12 @@ func (w WorkspaceBinding) OwnKBs() []string {
 func ValidKBName(name string) bool { return validKBName(name) }
 
 // validKBName is the rule a KB name written into the configuration follows:
-// non-empty, trimmed, no control character.
+// non-empty, trimmed, no control character, and a "/" only as <server>/<kb>.
 func validKBName(name string) bool {
 	if name == "" || name != strings.TrimSpace(name) {
+		return false
+	}
+	if _, _, ok := SplitQualified(name); !ok && strings.Contains(name, "/") {
 		return false
 	}
 	return !strings.ContainsFunc(name, unicode.IsControl)
