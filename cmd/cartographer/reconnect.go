@@ -212,6 +212,9 @@ func doReconnect(opts reconnectOptions) (reconnectResult, error) {
 	if err != nil {
 		return reconnectResult{}, err
 	}
+	if err := refuseSeveralServers(cfg, "reconnect", opts.Dir); err != nil {
+		return reconnectResult{}, err
+	}
 	providers, err := resolveDisconnectProviders(opts.Target, opts.AgentsCSV, cfg.Agents)
 	if err != nil {
 		return reconnectResult{}, err

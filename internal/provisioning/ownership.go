@@ -202,7 +202,7 @@ func checkMCPDescriptorNames(a contract.Artifact, spec contract.MCPServerSpec, o
 		return &ForeignError{Reason: fmt.Sprintf("the MCP name %q is Cartographer's own entry", a.Name), Remedy: "rename the descriptor in the KB"}
 	}
 	banned := []string{defaultTokenEnv, opts.MCPTokenEnv}
-	banned = append(banned, opts.MCPLauncherEnv...)
+	banned = append(append(banned, opts.MCPLauncherEnv...), opts.MCPTokenEnvs...)
 	values := append([]string{spec.URL, spec.Command}, spec.Args...)
 	for _, m := range []map[string]string{spec.Headers, spec.Env, spec.EnvLiteral} {
 		for _, v := range m {

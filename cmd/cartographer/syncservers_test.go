@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"net/http"
@@ -38,6 +40,8 @@ type pullFixture struct {
 	unlisted bool
 	kbs      []string
 	skipped  []string
+	// prefix is the tool_prefix /health advertises for every KB.
+	prefix string
 }
 
 func newPullFixture(t *testing.T, key ed25519.PrivateKey, kbs ...string) *pullFixture {
@@ -46,7 +50,7 @@ func newPullFixture(t *testing.T, key ed25519.PrivateKey, kbs ...string) *pullFi
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.seen = append(f.seen, r.URL.Path+" "+r.Header.Get("Authorization"))
-		down, unlisted, kbs, skipped := f.down, f.unlisted, f.kbs, f.skipped
+		down, unlisted, kbs, skipped, prefix := f.down, f.unlisted, f.kbs, f.skipped, f.prefix
 		f.mu.Unlock()
 		if down {
 			w.WriteHeader(http.StatusBadGateway)
@@ -55,7 +59,7 @@ func newPullFixture(t *testing.T, key ed25519.PrivateKey, kbs ...string) *pullFi
 		if r.URL.Path == "/health" {
 			list, skip := []map[string]string{}, []map[string]string{}
 			for _, kb := range kbs {
-				list = append(list, map[string]string{"name": kb})
+				list = append(list, map[string]string{"name": kb, "tool_prefix": prefix})
 			}
 			for _, kb := range skipped {
 				skip = append(skip, map[string]string{"name": kb, "reason": "broken"})
@@ -87,7 +91,7 @@ func newPullFixture(t *testing.T, key ed25519.PrivateKey, kbs ...string) *pullFi
 		}
 		arts := []any{wire}
 		if f.instructions {
-			body := []byte("Read " + f.skill + " notes.\n")
+			body := []byte(fmt.Sprintf("The %q KB is served via MCP by the \"cartographer\" server.\nRead %s notes.\n", kb, f.skill))
 			files := []contract.ArtifactFile{{Path: "instructions.md", Content: body}}
 			arts = append(arts, map[string]any{"kind": "instructions", "name": kb, "source": "kb:" + kb, "content_hash": provisioning.ContentHashFiles(files),
 				"files": []map[string]any{{"path": "instructions.md", "content_b64": base64.StdEncoding.EncodeToString(body)}}})
@@ -614,4 +618,309 @@ func readFile(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+// claudeURL is the URL of claude's MCP entry called name in dir.
+func claudeURL(t *testing.T, dir, name string) string {
+	t.Helper()
+	var claude struct {
+		MCPServers map[string]struct {
+			URL string `json:"url"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(dir, ".claude.json"))), &claude); err != nil {
+		t.Fatal(err)
+	}
+	return claude.MCPServers[name].URL
+}
+
+func editConfig(t *testing.T, dir string, edit func(*clientconfig.Config)) {
+	t.Helper()
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit(cfg)
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A server cannot take another's KB by naming one <server>/<kb>.
+func TestSync_QualifiedNameFromAServerIsHeld(t *testing.T) {
+	a, b := newPullFixture(t, nil, "notes"), newPullFixture(t, nil, "kb-b")
+	b.skill = "other"
+	dir, run := fleetSync(t, a, b)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	managed := managedSet(t, dir)
+	b.set(func() { b.kbs = []string{"s1/notes"} })
+	out, err := run()
+	var partial partialSyncError
+	if !errors.As(err, &partial) || !slices.Equal(partial.Unreachable, []string{"s2"}) {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	wantAll(t, out, `[s2] lists a KB whose name is not a plain name ("s1/notes"): its KBs are held as they were`)
+	if got := managedSet(t, dir); !slices.Equal(got, managed) {
+		t.Errorf("lock entries = %q, want %q", got, managed)
+	}
+	cfg := twoServers(a, b)
+	cs, failed, err := pullServers(cfg, cfg.ServerNames(), []string{"notes", "s2/kb-b"}, nil)
+	var got []string
+	for _, arts := range cs.Named {
+		for _, art := range arts {
+			got = append(got, art.Name)
+		}
+	}
+	slices.Sort(got)
+	// s1's skill and instructions, nothing of s2's.
+	if want := []string{"notes", "tool-notes"}; err != nil || len(failed) != 1 || !slices.Equal(got, want) {
+		t.Errorf("artifacts = %q, want %q; failed = %+v, err = %v", got, want, failed, err)
+	}
+}
+
+// s1's per-KB entry s1-x would be the entry of the server called s1-x.
+func TestSync_EntryNameClashHoldsThePerKBServer(t *testing.T) {
+	a, b := newPullFixture(t, nil, "y", "z"), newPullFixture(t, nil, "kb-b")
+	b.skill = "other"
+	dir, run := fleetSync(t, a, b)
+	editConfig(t, dir, func(c *clientconfig.Config) { c.Servers[1].Name = "s1-x" })
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	a.set(func() { a.kbs = []string{"x", "y", "z"} })
+	for range 2 {
+		out, err := run()
+		var partial partialSyncError
+		if !errors.As(err, &partial) || !slices.Equal(partial.Unreachable, []string{"s1"}) {
+			t.Fatalf("err = %v\n%s", err, out)
+		}
+		wantAll(t, out, `[s1] its per-KB entry "s1-x" has the name of an entry of s1-x: its KBs are held`)
+		if got := claudeURL(t, dir, "s1-x"); !strings.HasPrefix(got, b.url) {
+			t.Errorf("s1-x = %q, want the second server", got)
+		}
+		if got := claudeURL(t, dir, "s1-y"); !strings.HasPrefix(got, a.url) {
+			t.Errorf("s1-y = %q, want the held server's cached entry", got)
+		}
+		if got := strings.Join(managedSet(t, dir), "\n"); strings.Contains(got, "kb:x ") {
+			t.Errorf("a held server was pulled:\n%s", got)
+		}
+	}
+}
+
+// Every server's token variable is closed to descriptors and their children.
+func TestServerTokenEnvs_EveryServerIsGuarded(t *testing.T) {
+	cfg := &clientconfig.Config{Servers: []clientconfig.Server{
+		{Name: "s1", URL: "http://127.0.0.1:1/mcp", Auth: true, Token: "${ONE_TOKEN}"},
+		{Name: "s2", URL: "http://127.0.0.1:2/mcp", Auth: true, Token: "${TWO_TOKEN}"},
+	}}
+	cfg.ServerName, cfg.ServerURL, cfg.Auth, cfg.Token = "s1", cfg.Servers[0].URL, true, "${ONE_TOKEN}"
+	t.Setenv("TWO_TOKEN", "secret")
+	if got := portabilityFor(cfg, syncStreams{}, nil, nil, nil).MCPTokenEnvs; !slices.Contains(got, "TWO_TOKEN") {
+		t.Errorf("guarded = %q", got)
+	}
+	for _, e := range (cliMCPExecDeps{cfg: cfg}).Environ() {
+		if strings.HasPrefix(e, "TWO_TOKEN=") {
+			t.Error("the second server's token reaches a child")
+		}
+	}
+}
+
+// A KB a server could not mount keeps its options.
+func TestSync_HeldKBKeepsItsOptions(t *testing.T) {
+	a, b := newPullFixture(t, nil, "solo"), newPullFixture(t, nil, "kb-b")
+	dir, run := fleetSync(t, a, b)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	a.set(func() { a.kbs, a.skipped = nil, []string{"solo"} })
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.KBOptions = map[string]clientconfig.KBOption{"s1/solo": {Access: clientconfig.KBAccessRead}}
+	if _, _, err := syncFleetFacts(io.Discard, io.Discard, cfg, dir, []string{"claude"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.KBAccess("solo"); got != clientconfig.KBAccessRead {
+		t.Errorf("access = %q, want read", got)
+	}
+}
+
+func TestKBOptions_SwitchedOffForOneServer(t *testing.T) {
+	cfg := twoServers(&pullFixture{url: "http://127.0.0.1:1"}, &pullFixture{url: "http://127.0.0.1:2"})
+	cfg.MergeServers(nil, nil, map[string][]string{"s1": {"shared"}, "s2": {"shared"}})
+	off := false
+	cfg.KBOptions = map[string]clientconfig.KBOption{"shared": {Access: clientconfig.KBAccessRead, Artifacts: &off, Transversal: true}, "other": {Trade: true}}
+	if err := cfg.SetKBAccess("s1/shared", clientconfig.KBAccessWrite); err != nil {
+		t.Fatal(err)
+	}
+	cfg.SetKBArtifacts("s1/shared", true)
+	cfg.SetKBTransversal("s1/shared", false)
+	if err := cfg.SetKBTrade("s1/other", false); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []*clientconfig.Config{cfg, loaded} {
+		if c.KBAccess("s1/shared") != clientconfig.KBAccessWrite || !c.KBArtifacts("s1/shared") || c.KBTransversal("s1/shared") || c.KBTrade("s1/other") {
+			t.Errorf("s1 did not switch off: %+v", c.KBOptions)
+		}
+		if c.KBAccess("s2/shared") != clientconfig.KBAccessRead || c.KBArtifacts("s2/shared") || !c.KBTransversal("s2/shared") || !c.KBTrade("s2/other") {
+			t.Errorf("s2 lost the option: %+v", c.KBOptions)
+		}
+	}
+}
+
+func TestStatusAndApprove_KnowEveryServersKBs(t *testing.T) {
+	a, b := newPullFixture(t, nil, "shared", "kb-a"), newPullFixture(t, nil, "shared", "kb-b")
+	b.skill = "other"
+	dir, run := fleetSync(t, a, b)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := snapshotForConfig(dir, cfg, false); s.State != "in_sync" {
+		t.Errorf("status = %s %+v", s.State, s.Error)
+	}
+	for _, kb := range []string{"", "kb-b", "s2/shared"} {
+		if _, err := fetchMergedManifestFor(cfg, kb); err != nil {
+			t.Errorf("approve --kb %q: %v", kb, err)
+		}
+	}
+	if _, err := fetchMergedManifestFor(cfg, "shared"); err == nil || !strings.Contains(err.Error(), "use s1/shared or s2/shared") {
+		t.Errorf("approve --kb shared: %v", err)
+	}
+}
+
+func TestConnectAndReconnect_RefuseSeveralServers(t *testing.T) {
+	a, b := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b")
+	dir, run := fleetSync(t, a, b)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	before := treeSnapshot(t, dir)
+	_, cerr := doConnect(connectOptions{Providers: []string{"claude"}, Dir: dir, ServerURL: a.url, Name: "s1"})
+	_, rerr := doReconnect(reconnectOptions{Dir: dir})
+	for command, err := range map[string]error{"connect": cerr, "reconnect": rerr} {
+		want := "the client file lists several servers: " + command + " does not edit that list yet; change servers: in " + clientconfig.Path(dir) + " and run cartographer sync"
+		if err == nil || err.Error() != want {
+			t.Errorf("%s: %v", command, err)
+		}
+	}
+	if !maps.Equal(before, treeSnapshot(t, dir)) {
+		t.Error("a refused command wrote")
+	}
+}
+
+func TestLoad_FirstServersTokenDoesNotFollowThePosition(t *testing.T) {
+	t.Setenv("OWN_TOKEN", "")
+	for name, edit := range map[string]func(*clientconfig.Config){
+		"deleted":   func(c *clientconfig.Config) { c.Servers = c.Servers[1:] },
+		"reordered": func(c *clientconfig.Config) { slices.Reverse(c.Servers) },
+	} {
+		dir := t.TempDir()
+		cfg := twoServers(&pullFixture{url: "http://127.0.0.1:1"}, &pullFixture{url: "http://127.0.0.1:2"})
+		cfg.Agents = []string{"claude"}
+		cfg.Servers[1].Token = clientconfig.EnvRefToken(clientconfig.DefaultTokenEnv)
+		if err := clientconfig.Save(dir, cfg); err != nil {
+			t.Fatal(err)
+		}
+		write := func(token string) {
+			t.Helper()
+			next := *cfg
+			next.Servers = slices.Clone(cfg.Servers)
+			edit(&next)
+			first := &next.Servers[0]
+			first.Token = token
+			list := "servers:\n"
+			for _, s := range next.Servers {
+				list += fmt.Sprintf("  - {name: %s, url: %q, auth: true, token: %q}\n", s.Name, s.URL, s.Token)
+			}
+			if err := os.WriteFile(clientconfig.Path(dir), []byte(list), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(clientconfig.EnvRefToken(clientconfig.DefaultTokenEnv))
+		if _, err := clientconfig.Load(dir); err == nil || !strings.Contains(err.Error(), "[s2] is now the first of servers: and would be sent the token of s1: put s1 first again, or give s2 its own token: ${NAME}") {
+			t.Errorf("%s: %v", name, err)
+		}
+		write("${OWN_TOKEN}")
+		if _, err := clientconfig.Load(dir); err != nil {
+			t.Errorf("%s, own variable: %v", name, err)
+		}
+		// Unset, it would fall back to the old first server's token file.
+		if err := clientconfig.WriteToken(dir, "token-first"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := clientconfig.Load(dir); err == nil {
+			t.Errorf("%s: the token file of s1 would go to s2", name)
+		}
+	}
+}
+
+func TestSync_InstructionsNameTheEntryOfTheirServer(t *testing.T) {
+	a, b := newPullFixture(t, nil, "shared"), newPullFixture(t, nil, "shared", "kb-c")
+	b.skill = "other"
+	dir, run := fleetSync(t, a, b)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	block := readFile(t, filepath.Join(dir, ".claude", "CLAUDE.md"))
+	wantAll(t, block, `"shared" KB is served via MCP by the "s1" server.`, `"shared" KB is served via MCP by the "s2-shared" server.`, `"kb-c" KB is served via MCP by the "s2-kb-c" server.`)
+	before := readAll(t, dir)
+	if out, err := run(); err != nil || readAll(t, dir) != before {
+		t.Errorf("second run: %v\n%s", err, out)
+	}
+}
+
+func TestPullServers_OneServersFailureCostsItsKBsOnly(t *testing.T) {
+	a, b := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b")
+	b.prefix = "9bad"
+	cfg := twoServers(a, b)
+	cs, failed, err := pullServers(cfg, cfg.ServerNames(), nil, nil)
+	if err != nil || len(failed) != 1 || failed[0].KB != "kb-b" || len(cs.Named["kb-a"]) != 1 {
+		t.Errorf("named = %v, failed = %+v, err = %v", slices.Collect(maps.Keys(cs.Named)), failed, err)
+	}
+	cfg.MergeServers(nil, nil, nil)
+	if view, _ := serverOfKB(cfg, "nobody"); view != nil {
+		t.Errorf("usage of an unclaimed KB goes to %s", view.ServerName)
+	}
+}
+
+func TestSync_SecondServerBadSignatureWritesNothing(t *testing.T) {
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, other, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := newPullFixture(t, key, "kb-a"), newPullFixture(t, other, "kb-b")
+	dir, run := fleetSync(t, a, b)
+	// The fixtures sign no instructions section, which a pin would refuse.
+	a.instructions, b.instructions = false, false
+	editConfig(t, dir, func(c *clientconfig.Config) {
+		c.SigningKeys = map[string][]string{"kb-a": {artifactsig.PublicKeyHex(pub)}, "kb-b": {artifactsig.PublicKeyHex(pub)}}
+	})
+	out, err := run()
+	if err == nil {
+		t.Fatalf("the run succeeded:\n%s", out)
+	}
+	for _, name := range []string{".claude.json", ".claude/CLAUDE.md", ".claude/skills", provisioning.LockFileName} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			t.Errorf("%s was written", name)
+		}
+	}
 }

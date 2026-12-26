@@ -7,6 +7,7 @@ package main
 // named after a KB, and TestQualifiedKBNameNeverBecomesPathSeparator pins it.
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
@@ -18,12 +19,17 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
 // serverKB is where a KB lives: its server and its name there.
-type serverKB struct{ Server, KB string }
+type serverKB struct {
+	Server, KB string
+	// Entry is the MCP entry that reaches it, set by a pull.
+	Entry string
+}
 
 // activeServers are the servers a sync follows: every one of the list.
 func activeServers(cfg *clientconfig.Config) []string { return cfg.ServerNames() }
@@ -164,14 +170,19 @@ func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescend
 	healths := map[string]*client.Health{}
 	perServer := map[string][]string{}
 	down := map[string]error{}
+	// perKB are the servers with one MCP entry per KB.
+	perKB := map[string]bool{}
 	for _, s := range servers {
 		view, err := serverView(cfg, s)
 		if err != nil {
 			return out, nil, err
 		}
-		health, err := serverClient(view).Health(probeTimeout)
-		if err == nil && health.KBs == nil {
-			err = errUnlisted
+		var health *client.Health
+		if err = cfg.HeldServers[s]; err == nil {
+			health, err = serverClient(view).Health(probeTimeout)
+		}
+		if err == nil {
+			err = usableKBList(health)
 		}
 		if err != nil {
 			// Held: its cached names still take part in the naming, and
@@ -187,6 +198,13 @@ func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescend
 		for _, kb := range *health.KBs {
 			perServer[s] = append(perServer[s], kb.Name)
 		}
+		mounted := len(perServer[s])
+		for _, kb := range health.SkippedKBs {
+			if slices.Contains(cfg.KnownOf(s), kb.Name) {
+				mounted++
+			}
+		}
+		perKB[s] = !health.Routed() && mounted > 1
 	}
 	held := map[string]bool{}
 	for _, name := range cfg.HeldKBs {
@@ -226,13 +244,14 @@ func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescend
 			continue
 		}
 		cs, serverFailed, err := pullCandidatesAsking(views[s], healths[s], wanted[s], ask[s])
-		if err != nil {
-			return out, failed, fmt.Errorf("[%s] %w", s, err)
-		}
 		// The merged name of a KB of this server. A name it does not list (an
 		// ancestor the caller cannot read) is qualified when another does.
 		display := func(kb string) string {
 			qualified := clientconfig.QualifiedName(s, kb)
+			// A name a server makes up with a "/" is nobody else's.
+			if strings.Contains(kb, "/") {
+				return qualified
+			}
 			if _, ok := home[qualified]; ok {
 				return qualified
 			}
@@ -242,10 +261,24 @@ func pullServers(cfg *clientconfig.Config, servers, kbNames []string, askDescend
 			home[qualified] = serverKB{Server: s, KB: kb}
 			return qualified
 		}
+		if err != nil {
+			// What no one KB can be blamed for costs this server's KBs only.
+			for _, kb := range wanted[s] {
+				failed = append(failed, kbPullFailure{KB: display(kb), Err: fmt.Errorf("[%s] %w", s, err)})
+			}
+			continue
+		}
 		mergeCandidates(&out, cs, display)
 		for _, f := range serverFailed {
 			failed = append(failed, kbPullFailure{KB: display(f.KB), Err: fmt.Errorf("[%s] %w", s, f.Err)})
 		}
+	}
+	for name, h := range home {
+		h.Entry = h.Server
+		if perKB[h.Server] {
+			h.Entry += "-" + h.KB
+		}
+		home[name] = h
 	}
 	out.Qualified = home
 	return out, failed, nil
@@ -343,14 +376,17 @@ func mergeCandidates(dst *candidateSet, src candidateSet, display func(string) s
 // servers. homes says where each KB lives. An artifact is verified under its
 // bare name, with the pins of knowledge_bases.<server>/<kb> if there are any and
 // the bare KB's otherwise; one of a qualified KB is then stamped with the
-// qualified name and rehashed. homes is built here, never taken from a server.
+// qualified name and rehashed, and so is an instructions section, which names
+// the MCP entry that reaches its KB instead of "cartographer". homes is built
+// here, never taken from a server.
 func verifiedManifest(m contract.Manifest, pins map[string][]ed25519.PublicKey, homes map[string]serverKB) (contract.Manifest, error) {
 	// lookup is the merged KB name of a, its home, and whether it needs more
 	// than the plain verification.
 	lookup := func(a contract.Artifact) (name string, home serverKB, treated bool) {
 		name, ok := strings.CutPrefix(a.Source, "kb:")
 		home, known := homes[name]
-		treated = ok && known && (name != home.KB || len(pins[clientconfig.QualifiedName(home.Server, home.KB)]) > 0)
+		treated = ok && known && (name != home.KB || len(pins[clientconfig.QualifiedName(home.Server, home.KB)]) > 0 ||
+			a.Kind == "instructions" && home.Entry != "")
 		return name, home, treated
 	}
 	if !slices.ContainsFunc(m.Artifacts, func(a contract.Artifact) bool { _, _, treated := lookup(a); return treated }) {
@@ -380,9 +416,13 @@ func verifiedManifest(m contract.Manifest, pins map[string][]ed25519.PublicKey, 
 			}
 			return contract.Manifest{}, err
 		}
-		if isQualified {
+		if isTreated {
 			for i := range verified.Artifacts {
 				v := &verified.Artifacts[i]
+				renamed := v.Kind == "instructions" && home.Entry != "" && nameEntry(v, home.KB, home.Entry)
+				if !isQualified && !renamed {
+					continue
+				}
 				v.Source = "kb:" + name
 				if v.Kind == "instructions" && v.Name == home.KB {
 					v.Name = name
@@ -399,6 +439,46 @@ func verifiedManifest(m contract.Manifest, pins map[string][]ed25519.PublicKey, 
 	return out, nil
 }
 
+// nameEntry puts entry where a KB's section names the MCP server "cartographer",
+// and reports whether it changed a file.
+func nameEntry(a *contract.Artifact, kb, entry string) (changed bool) {
+	const sentence = "The %q KB is served via MCP by the %q server."
+	old, named := fmt.Appendf(nil, sentence, kb, "cartographer"), fmt.Appendf(nil, sentence, kb, entry)
+	a.Files = slices.Clone(a.Files)
+	for i, f := range a.Files {
+		if bytes.Contains(f.Content, old) && !bytes.Equal(old, named) {
+			a.Files[i].Content, changed = bytes.ReplaceAll(f.Content, old, named), true
+		}
+	}
+	return changed
+}
+
+// holdError is why a server that answered is held all the same.
+type holdError string
+
+func (e holdError) Error() string { return string(e) }
+
+// usableKBList refuses an answer naming no KB, or one that could pass for another
+// server's (a KB name has the alphabet of a server name).
+func usableKBList(h *client.Health) error {
+	if h.KBs == nil {
+		return errUnlisted
+	}
+	var names []string
+	for _, kb := range *h.KBs {
+		names = append(names, kb.Name)
+	}
+	for _, kb := range h.SkippedKBs {
+		names = append(names, kb.Name)
+	}
+	for _, n := range names {
+		if !configurator.ValidServerName(n) {
+			return holdError(fmt.Sprintf("lists a KB whose name is not a plain name (%q)", n))
+		}
+	}
+	return nil
+}
+
 // errUnlisted is a /health answer without kbs: nothing to merge.
 var errUnlisted = errors.New("the server does not name its KBs (is its token set and valid?)")
 
@@ -412,6 +492,31 @@ type fleetServer struct {
 	// previous and retained are bare names: what the last sync knew, and the
 	// KBs whose stale entry could not be removed.
 	previous, retained []string
+	// cached is the view as it was loaded.
+	cached clientconfig.Config
+}
+
+// hold leaves the server's cache as it was: its KBs are kept, not synced.
+func (s *fleetServer) hold(why error) {
+	s.answer.healthErr, s.answer.held = why, nil
+	v, c := s.view, s.cached
+	v.KnownKBs, v.ServerRoutedPath, v.ServerMountMode, v.HeldKBs = s.previous, c.ServerRoutedPath, c.ServerMountMode, nil
+}
+
+// entryNames are the MCP entries the server's KBs make.
+func (s *fleetServer) entryNames() []string {
+	routed, kbs := s.answer.routedPath, s.answer.entryKBs
+	if s.answer.healthErr != nil {
+		routed, kbs = s.view.ServerRoutedPath, s.previous
+	}
+	if routed != "" || len(kbs) < 2 {
+		return []string{s.view.ServerName}
+	}
+	var names []string
+	for _, kb := range kbs {
+		names = append(names, s.view.ServerName+"-"+kb)
+	}
+	return names
 }
 
 type serverFleet struct {
@@ -421,6 +526,8 @@ type serverFleet struct {
 	perServer map[string][]string
 	// previous is the merged names of the last sync.
 	previous []string
+	// owner is the server that writes each MCP entry name.
+	owner map[string]string
 }
 
 // linePrefixer puts prefix in front of every line written to w.
@@ -455,26 +562,55 @@ func syncFleetFacts(out, errw io.Writer, cfg *clientconfig.Config, dir string, t
 		if err != nil {
 			return nil, merged, err
 		}
-		s := &fleetServer{view: view, previous: view.KnownKBs}
+		// A cache written when this server was the only one is not trusted to
+		// hold plain names.
+		view.KnownKBs = slices.DeleteFunc(slices.Clone(view.KnownKBs), func(kb string) bool { return strings.Contains(kb, "/") })
+		s := &fleetServer{view: view, previous: view.KnownKBs, cached: *view}
 		previous[name] = s.previous
 		tag := "[" + name + "] "
-		cached := *view
 		s.answer = syncOneServerFacts(linePrefixer{out, tag}, linePrefixer{errw, tag}, view, dir, targets, dryRun, i == 0)
-		if s.answer.healthErr == nil && !s.answer.facts.Listed {
-			// Held like one that does not answer: its cache stays.
-			s.answer.healthErr, s.answer.held = errUnlisted, nil
-			view.KnownKBs, view.ServerRoutedPath, view.ServerMountMode, view.HeldKBs = cached.KnownKBs, cached.ServerRoutedPath, cached.ServerMountMode, nil
+		if s.answer.healthErr == nil {
+			if !s.answer.facts.Listed {
+				s.hold(errUnlisted)
+			} else if h := s.answer.facts.health; h != nil {
+				if err := usableKBList(h); err != nil {
+					s.hold(err)
+				}
+			}
+		}
+		f.servers = append(f.servers, s)
+	}
+	// Two servers never write one MCP entry: names are their servers' own, then
+	// entries are taken in list order; who finds one taken is held.
+	f.owner = map[string]string{}
+	for _, s := range f.servers {
+		f.owner[s.view.ServerName] = s.view.ServerName
+	}
+	cfg.HeldServers = map[string]error{}
+	for _, s := range f.servers {
+		name := s.view.ServerName
+		for _, e := range s.entryNames() {
+			if other := f.owner[e]; s.answer.healthErr == nil && other != "" && other != name {
+				s.hold(holdError(fmt.Sprintf("its per-KB entry %q has the name of an entry of %s", e, other)))
+			}
+		}
+		for _, e := range s.entryNames() {
+			if f.owner[e] == "" {
+				f.owner[e] = name
+			}
 		}
 		if err := s.answer.healthErr; err != nil {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("[%s] %w", name, err)
 			}
+			if errors.As(err, new(holdError)) {
+				cfg.HeldServers[name] = err
+			}
 			for _, kb := range s.previous {
 				s.answer.held = append(s.answer.held, heldKB{Name: kb, Reason: heldUnreachable})
 			}
-			s.answer.kbs, s.answer.entryKBs, s.answer.routedPath = nil, s.previous, view.ServerRoutedPath
+			s.answer.kbs, s.answer.entryKBs, s.answer.routedPath = nil, s.previous, s.view.ServerRoutedPath
 		}
-		f.servers = append(f.servers, s)
 		f.perServer[name] = withRetainedKBs(s.answer.kbs, heldNames(s.answer.held))
 	}
 	if len(f.unreachable()) == len(f.servers) {
@@ -483,7 +619,9 @@ func syncFleetFacts(out, errw io.Writer, cfg *clientconfig.Config, dir string, t
 	for _, s := range f.servers {
 		if err := s.answer.healthErr; err != nil {
 			why := "unreachable"
-			if errors.Is(err, errUnlisted) {
+			if held := holdError(""); errors.As(err, &held) {
+				why = string(held)
+			} else if errors.Is(err, errUnlisted) {
 				why = "did not list its KBs"
 			}
 			fmt.Fprintf(out, "[%s] %s: its KBs are held as they were\n", escapeControl(s.view.ServerName), why)
@@ -515,7 +653,7 @@ func syncFleetFacts(out, errw io.Writer, cfg *clientconfig.Config, dir string, t
 	merged.facts.Listed = listed
 	slices.Sort(merged.kbs)
 	merged.kbs = slices.Compact(merged.kbs)
-	cfg.MergeServers(views, merged.kbs)
+	cfg.MergeServers(views, merged.kbs, f.perServer)
 	cfg.HeldKBs = heldNames(merged.held)
 	return f, merged, nil
 }
@@ -613,6 +751,9 @@ func (f *serverFleet) entries(targets []string) (map[string][]mcpEntry, error) {
 				if e.Bridge && i > 0 {
 					continue
 				}
+				if o := f.owner[e.Name]; o != "" && o != name {
+					continue // another server's entry: see syncFleetFacts
+				}
 				e.own = auth
 				out[p] = append(out[p], e)
 			}
@@ -707,17 +848,51 @@ func (f *serverFleet) holdAmbiguous(targets []string, projections []syncProjecti
 	return projections, failed
 }
 
-// mergedKnownKBs is the merged names of the KBs every server's cache holds.
-func mergedKnownKBs(cfg *clientconfig.Config) []string {
-	if len(cfg.ServerNames()) < 2 {
-		return cfg.KnownKBs
-	}
+// cachedKBs is the KB names every server's cache holds.
+func cachedKBs(cfg *clientconfig.Config) map[string][]string {
 	perServer := map[string][]string{}
 	for _, s := range cfg.ServerNames() {
 		if view, err := cfg.ForServer(s); err == nil {
 			perServer[s] = view.KnownKBs
 		}
 	}
-	names, _ := kbHome(perServer)
+	return perServer
+}
+
+// mergedKnownKBs is the merged names of the KBs every server's cache holds.
+func mergedKnownKBs(cfg *clientconfig.Config) []string {
+	if len(cfg.ServerNames()) < 2 {
+		return cfg.KnownKBs
+	}
+	names, _ := kbHome(cachedKBs(cfg))
 	return names
+}
+
+// withMergedKnown is a copy of cfg that knows the KBs of every server, for a
+// command that only reads them; cfg itself with one server.
+func withMergedKnown(cfg *clientconfig.Config) *clientconfig.Config {
+	if len(cfg.ServerNames()) < 2 {
+		return cfg
+	}
+	c := *cfg
+	c.MergeServers(nil, mergedKnownKBs(cfg), cachedKBs(cfg))
+	return &c
+}
+
+// serverTokenEnvs are every server's token variable, nil with one server.
+func serverTokenEnvs(cfg *clientconfig.Config) (out []string) {
+	for _, s := range cfg.ServerNames() {
+		if view, err := cfg.ForServer(s); err == nil && len(cfg.ServerNames()) > 1 && view.TokenEnv() != "" {
+			out = append(out, view.TokenEnv())
+		}
+	}
+	return out
+}
+
+// refuseSeveralServers stops a command that edits one server on a list of several.
+func refuseSeveralServers(cfg *clientconfig.Config, command, dir string) error {
+	if len(cfg.ServerNames()) < 2 {
+		return nil
+	}
+	return fmt.Errorf("the client file lists several servers: %s does not edit that list yet; change servers: in %s and run cartographer sync", command, clientconfig.Path(dir))
 }

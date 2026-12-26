@@ -116,6 +116,9 @@ func reportUsage(cfg *clientconfig.Config, dir string) int {
 	sent := 0
 	for _, name := range kbNames {
 		view, bare := serverOfKB(cfg, name)
+		if view == nil {
+			continue
+		}
 		if err := serverClient(view).ReportUsage(bare, byKB[name], probeTimeout); err != nil {
 			slog.Debug("usage report not delivered", "kb", name, "err", err)
 			continue
@@ -255,7 +258,7 @@ func reportPlaceholders(cfg *clientconfig.Config, dir string) []clientconfig.Rep
 }
 
 // serverOfKB is the view of the server that serves the KB a lock entry names,
-// and its name there; the first server when none says it does.
+// and its name there; no view when none of several claims it.
 func serverOfKB(cfg *clientconfig.Config, name string) (*clientconfig.Config, string) {
 	server, bare, qualified := clientconfig.SplitQualified(name)
 	if !qualified {
@@ -271,5 +274,5 @@ func serverOfKB(cfg *clientconfig.Config, name string) (*clientconfig.Config, st
 			return view, bare
 		}
 	}
-	return cfg, name
+	return nil, ""
 }

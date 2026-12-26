@@ -124,6 +124,9 @@ type Config struct {
 	caches map[string]serverState
 	// merged says KnownKBs is the union of every server's (MergeServers).
 	merged bool
+	serves map[string][]string
+	// HeldServers are servers a sync holds though they answer: its pull skips them.
+	HeldServers map[string]error `yaml:"-"`
 
 	// derived is the bindings the KBs' paths.yaml imply (D1019): recomputed by
 	// every sync, stored apart from this file (derived.go) and never written
@@ -826,6 +829,9 @@ func Load(dir string) (*Config, error) {
 	}
 	state, ok := loadState(dir)
 	if ok {
+		if err := cfg.checkFirstServer(dir, state.ServerNames); err != nil {
+			return nil, fmt.Errorf("clientconfig: %s: %w", Path(dir), err)
+		}
 		cfg.readCaches(state)
 		cfg.UnnamedKBs = state.UnnamedKBs
 		cfg.UnnamedLoggedKBs = state.UnnamedLoggedKBs

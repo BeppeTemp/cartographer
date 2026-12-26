@@ -41,6 +41,10 @@ type KBOption struct {
 	// the grouped layout carries it. Read it through Config.KBTrade and
 	// Config.TradeKBs.
 	Trade bool `yaml:"-"`
+	// TransversalOff and TradeOff are an explicit false, stored when the other
+	// spelling of the KB sets the flag (option).
+	TransversalOff bool `yaml:"-"`
+	TradeOff       bool `yaml:"-"`
 }
 
 // The two values of KBOption.Access. Absent equals KBAccessWrite.
@@ -60,6 +64,13 @@ func (o KBOption) isZero() bool {
 // option survives a collision that starts or ends.
 func (c *Config) option(kb string) KBOption {
 	o := c.KBOptions[kb]
+	o.fill(c.inherited(kb))
+	return o
+}
+
+// inherited is what the other spellings of kb set.
+func (c *Config) inherited(kb string) KBOption {
+	var o KBOption
 	if len(c.Servers) < 2 || len(c.KBOptions) == 0 {
 		return o
 	}
@@ -72,26 +83,37 @@ func (c *Config) option(kb string) KBOption {
 		}
 	}
 	for _, name := range others {
-		from := c.KBOptions[name]
-		if o.Artifacts == nil {
-			o.Artifacts = from.Artifacts
-		}
-		if o.Access == "" {
-			o.Access = from.Access
-		}
-		if !o.Transversal && !o.Trade {
-			o.Transversal, o.Trade = from.Transversal, from.Trade
-		}
+		o.fill(c.KBOptions[name])
 	}
 	return o
 }
 
-// serversOf are the servers whose cache holds the bare name kb.
+// fill takes from from what o leaves unset.
+func (o *KBOption) fill(from KBOption) {
+	if o.Artifacts == nil {
+		o.Artifacts = from.Artifacts
+	}
+	if o.Access == "" {
+		o.Access = from.Access
+	}
+	if !o.Transversal && !o.Trade {
+		o.Transversal, o.Trade = from.Transversal && !o.TransversalOff, from.Trade && !o.TradeOff
+	}
+}
+
+// KnownOf is the bare KB names server is known by.
+func (c *Config) KnownOf(server string) []string {
+	if c.serves != nil {
+		return c.serves[server]
+	}
+	return c.serverCaches()[server].KnownKBs
+}
+
+// serversOf are the servers known to serve the bare name kb.
 func (c *Config) serversOf(kb string) []string {
-	caches := c.serverCaches()
 	var out []string
 	for _, s := range c.ServerNames() {
-		if containsString(caches[s].KnownKBs, kb) {
+		if containsString(c.KnownOf(s), kb) {
 			out = append(out, s)
 		}
 	}
@@ -144,6 +166,9 @@ func (c *Config) SetKBArtifacts(kb string, on bool) {
 	o := c.KBOptions[kb]
 	if on {
 		o.Artifacts = nil
+		if c.inherited(kb).Artifacts != nil {
+			o.Artifacts = &on
+		}
 	} else {
 		off := false
 		o.Artifacts = &off
@@ -168,7 +193,7 @@ func (c *Config) SetKBAccess(kb, access string) error {
 	}
 	o := c.KBOptions[kb]
 	o.Access = access
-	if access == KBAccessWrite {
+	if access == KBAccessWrite && c.inherited(kb).Access == "" {
 		o.Access = ""
 	}
 	c.setKBOption(kb, o)
@@ -189,7 +214,7 @@ func (c *Config) KBTransversal(kb string) bool {
 // once it holds nothing else and the map once empty, so the file stays clean.
 func (c *Config) SetKBTransversal(kb string, on bool) {
 	o := c.KBOptions[kb]
-	o.Transversal = on
+	o.Transversal, o.TransversalOff = on, !on && c.inherited(kb).Transversal
 	c.setKBOption(kb, o)
 }
 
@@ -208,7 +233,7 @@ func (c *Config) SetKBTrade(kb string, on bool) error {
 	if on && o.Transversal {
 		return fmt.Errorf("clientconfig: %s is transversal: trade and transversal are exclusive (clear one first)", kb)
 	}
-	o.Trade = on
+	o.Trade, o.TradeOff = on, !on && c.inherited(kb).Trade
 	c.setKBOption(kb, o)
 	return nil
 }
@@ -423,7 +448,8 @@ func (c *Config) ReadOnlyKBs() []string {
 
 // setKBOption stores o under kb, deleting an empty entry and an empty map.
 func (c *Config) setKBOption(kb string, o KBOption) {
-	if o.isZero() {
+	// With several servers an explicit default is a choice.
+	if o == (KBOption{}) || (len(c.Servers) < 2 && o.isZero()) {
 		delete(c.KBOptions, kb)
 		if len(c.KBOptions) == 0 {
 			c.KBOptions = nil

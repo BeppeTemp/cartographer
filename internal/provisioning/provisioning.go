@@ -293,6 +293,7 @@ type ApplyOptions struct {
 	// refuses it too). MCPReservedNames are the entry names Cartographer's own
 	// server owns in a client's config ("cartographer" is always reserved).
 	MCPTokenEnv      string
+	MCPTokenEnvs     []string // the other servers' token variables, refused too
 	MCPReservedNames []string
 	// OpenCodeMajor is the installed OpenCode's major version, 0 when the caller
 	// did not read it (D2056). The MCP section a KB descriptor is written in
