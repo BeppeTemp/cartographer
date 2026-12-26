@@ -108,10 +108,8 @@ func LoadOrDefault(dir string) (*Config, error) {
 	cfg = Default()
 	state, ok := loadState(dir)
 	if ok {
-		cfg.KnownKBs = state.KnownKBs
+		cfg.readCaches(state)
 		cfg.UnnamedKBs, cfg.UnnamedLoggedKBs = state.UnnamedKBs, state.UnnamedLoggedKBs
-		cfg.ServerMountMode = state.ServerMountMode
-		cfg.ServerRoutedPath = state.ServerRoutedPath
 		if state.Agents != nil {
 			cfg.Agents = *state.Agents
 		}

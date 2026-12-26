@@ -17,9 +17,25 @@ import (
 // a `${NAME}` token; the file is what they read instead.
 const TokenFileName = ".cartographer-token"
 
-// TokenPath returns the full path to the token file inside dir.
-func TokenPath(dir string) string {
-	return filepath.Join(dir, TokenFileName)
+// TokenPath returns the full path to the first server's token file inside dir.
+func TokenPath(dir string) string { return ServerTokenPath(dir, "") }
+
+// ServerTokenPath is the token file of a server inside dir. server is "" for the
+// first one, and the name of any other (see Config.TokenServer).
+func ServerTokenPath(dir, server string) string {
+	if server == "" {
+		return filepath.Join(dir, TokenFileName)
+	}
+	return filepath.Join(dir, TokenFileName+"."+server)
+}
+
+// serverError names the server in an error about its token file; the first
+// server's messages stay as they are.
+func serverError(server string, err error) error {
+	if err == nil || server == "" {
+		return err
+	}
+	return fmt.Errorf("server %s: %w", server, err)
 }
 
 // WriteToken stores tok in dir's token file with mode 0600, atomically (temp
@@ -27,7 +43,14 @@ func TokenPath(dir string) string {
 // symlink or any non-regular file: the token must never be written through a
 // link to somewhere else. On Windows the mode bits mean nothing; the file sits
 // in the user's profile, whose default ACL already restricts it.
-func WriteToken(dir, tok string) error {
+func WriteToken(dir, tok string) error { return WriteServerToken(dir, "", tok) }
+
+// WriteServerToken is WriteToken for the token file of server.
+func WriteServerToken(dir, server, tok string) error {
+	return serverError(server, writeTokenFile(dir, ServerTokenPath(dir, server), tok))
+}
+
+func writeTokenFile(dir, path, tok string) error {
 	if strings.TrimSpace(tok) == "" {
 		return errors.New("clientconfig: empty token")
 	}
@@ -35,7 +58,6 @@ func WriteToken(dir, tok string) error {
 	// link there (a dotfile manager's) is the user's. The file is written
 	// through safewrite, which refuses a link at the leaf and creates the
 	// temp file exclusively (#2365).
-	path := TokenPath(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("clientconfig: mkdir %s: %w", dir, err)
 	}
@@ -56,8 +78,15 @@ func WriteToken(dir, tok string) error {
 // On POSIX it refuses a file readable by group or others, and a symlink, with
 // an error naming the fix: a token other users can read is already leaked, and
 // a silent fallback would hide that.
-func ReadToken(dir string) (string, error) {
-	path := TokenPath(dir)
+func ReadToken(dir string) (string, error) { return ReadServerToken(dir, "") }
+
+// ReadServerToken is ReadToken for the token file of server.
+func ReadServerToken(dir, server string) (string, error) {
+	tok, err := readTokenFile(ServerTokenPath(dir, server))
+	return tok, serverError(server, err)
+}
+
+func readTokenFile(path string) (string, error) {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -79,9 +108,13 @@ func ReadToken(dir string) (string, error) {
 }
 
 // RemoveToken deletes dir's token file; a missing file is not an error.
-func RemoveToken(dir string) error {
-	if err := os.Remove(TokenPath(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("clientconfig: remove %s: %w", TokenPath(dir), err)
+func RemoveToken(dir string) error { return RemoveServerToken(dir, "") }
+
+// RemoveServerToken is RemoveToken for the token file of server.
+func RemoveServerToken(dir, server string) error {
+	path := ServerTokenPath(dir, server)
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return serverError(server, fmt.Errorf("clientconfig: remove %s: %w", path, err))
 	}
 	return nil
 }

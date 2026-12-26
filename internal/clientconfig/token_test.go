@@ -95,3 +95,41 @@ func TestTokenPathIsNamespaced(t *testing.T) {
 		t.Fatalf("TokenPath = %q", p)
 	}
 }
+
+func TestTokenPath_PerServer(t *testing.T) {
+	dir := t.TempDir()
+	if got := ServerTokenPath(dir, "two"); got != filepath.Join(dir, ".cartographer-token.two") {
+		t.Errorf("path = %s", got)
+	}
+	cfg := &Config{ServerName: "one", Servers: []Server{{Name: "one"}, {Name: "two"}}}
+	two, err := cfg.ForServer("two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TokenServer() != "" || two.TokenServer() != "two" {
+		t.Errorf("TokenServer = %q, %q", cfg.TokenServer(), two.TokenServer())
+	}
+	if err := WriteToken(dir, "first-token"); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteServerToken(dir, "two", "second-token"); err != nil {
+		t.Fatal(err)
+	}
+	for server, want := range map[string]string{"": "first-token", "two": "second-token"} {
+		if got, err := ReadServerToken(dir, server); err != nil || got != want {
+			t.Errorf("token of %q = %q, %v", server, got, err)
+		}
+	}
+	if err := RemoveServerToken(dir, "two"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadToken(dir); err != nil || got != "first-token" {
+		t.Errorf("first token = %q, %v", got, err)
+	}
+	if err := os.Mkdir(ServerTokenPath(dir, "two"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadServerToken(dir, "two"); err == nil || !strings.Contains(err.Error(), "server two") {
+		t.Errorf("error does not name the server: %v", err)
+	}
+}

@@ -47,7 +47,8 @@ func (c *Config) ServerNames() []string {
 }
 
 // ForServer is a copy of c whose scalar server fields are those of the server
-// called name; "" is the first. The copy shares c's maps.
+// called name; "" is the first. Its cache fields are that server's too. The
+// copy shares c's maps.
 func (c *Config) ForServer(name string) (*Config, error) {
 	all := c.entries()
 	i := 0
@@ -61,7 +62,18 @@ func (c *Config) ForServer(name string) (*Config, error) {
 	v.Servers, v.view, v.loadDefaulted = all, i, maps.Clone(c.loadDefaulted)
 	v.ServerURL, v.ServerName, v.Auth, v.Token = s.URL, s.Name, s.Auth, s.Token
 	v.AllowInsecureHTTP, v.CAFilePath = s.AllowInsecureHTTP, s.CAFile
+	v.caches = c.serverCaches()
+	v.setCache(v.caches[s.Name])
 	return &v, nil
+}
+
+// TokenServer is the server argument of the token file functions for the server
+// c is the view of: "" for the first.
+func (c *Config) TokenServer() string {
+	if c.view == 0 {
+		return ""
+	}
+	return c.ServerName
 }
 
 // holdsLiteralToken reports whether any server's token is written in the file.

@@ -119,6 +119,9 @@ type Config struct {
 	// (another one in a ForServer view): read the others through ForServer.
 	Servers []Server `yaml:"-"`
 	view    int
+	// caches is what the state file holds for each server, by name. The scalar
+	// cache fields win over it for the server c is the view of.
+	caches map[string]serverState
 
 	// derived is the bindings the KBs' paths.yaml imply (D1019): recomputed by
 	// every sync, stored apart from this file (derived.go) and never written
@@ -803,12 +806,9 @@ func Load(dir string) (*Config, error) {
 	}
 	state, ok := loadState(dir)
 	if ok {
-		cfg.KnownKBs = state.KnownKBs
-		cfg.KBChange = state.KBChange
+		cfg.readCaches(state)
 		cfg.UnnamedKBs = state.UnnamedKBs
 		cfg.UnnamedLoggedKBs = state.UnnamedLoggedKBs
-		cfg.ServerMountMode = state.ServerMountMode
-		cfg.ServerRoutedPath = state.ServerRoutedPath
 		if state.Agents != nil {
 			cfg.Agents = *state.Agents
 		}
