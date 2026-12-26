@@ -24,6 +24,12 @@ const StateFileName = ".cartographer-state.json"
 // for the older clients that read them from here, until the minor after the one
 // that introduced it.
 type stateFile struct {
+	// Servers is each server's cache, by server name, written when there are
+	// two servers or more. The first server's is
+	// also in the four top-level keys below (KnownKBs, KBChange and the mount
+	// topology), a copy for the clients that read them, until the minor after
+	// the one that introduced the map.
+	Servers map[string]serverState `json:"servers,omitempty"`
 	// KnownKBs is the KB names advertised at the last successful connect/sync.
 	KnownKBs []string `json:"known_kbs"`
 	// KBChange is the last sync that changed KnownKBs. Absent in a state file
@@ -49,6 +55,62 @@ type stateFile struct {
 	// --no-tray` (D1482): upgrade-repair then does not bring the tray back.
 	// A copy, like SyncTimerOptOut.
 	TrayOptOut bool `json:"tray_opt_out,omitempty"`
+}
+
+// serverState is what the client remembers of one server.
+type serverState struct {
+	KnownKBs         []string  `json:"known_kbs"`
+	KBChange         *KBChange `json:"kb_change,omitempty"`
+	ServerMountMode  string    `json:"server_mount_mode,omitempty"`
+	ServerRoutedPath string    `json:"server_routed_path,omitempty"`
+}
+
+func (s serverState) empty() bool {
+	return len(s.KnownKBs) == 0 && s.KBChange == nil && s.ServerMountMode == "" && s.ServerRoutedPath == ""
+}
+
+// cache is the scalar cache fields of c: those of the server c is the view of.
+func (c *Config) cache() serverState {
+	return serverState{c.KnownKBs, c.KBChange, c.ServerMountMode, c.ServerRoutedPath}
+}
+
+func (c *Config) setCache(s serverState) {
+	c.KnownKBs, c.KBChange, c.ServerMountMode, c.ServerRoutedPath = s.KnownKBs, s.KBChange, s.ServerMountMode, s.ServerRoutedPath
+}
+
+// serverCaches is the cache of every listed server, by name: the scalar fields
+// for the one c is the view of. A renamed or removed server is left out.
+func (c *Config) serverCaches() map[string]serverState {
+	out := map[string]serverState{}
+	for i, s := range c.entries() {
+		if i == c.view {
+			out[s.Name] = c.cache()
+		} else {
+			out[s.Name] = c.caches[s.Name]
+		}
+	}
+	return out
+}
+
+// readCaches sets the caches of c, the view of the first server, from the state
+// file. The top-level keys are the first server's when the map holds no listed
+// server (a state file from before the map, or a sole server renamed). Once it
+// holds another one, they may be that server's, from when it was first.
+func (c *Config) readCaches(state stateFile) {
+	c.caches = nil
+	for _, name := range c.ServerNames() {
+		if s, ok := state.Servers[name]; ok {
+			if c.caches == nil {
+				c.caches = map[string]serverState{}
+			}
+			c.caches[name] = s
+		}
+	}
+	first, ok := c.caches[c.ServerName]
+	if !ok && len(c.caches) == 0 {
+		first = serverState{state.KnownKBs, state.KBChange, state.ServerMountMode, state.ServerRoutedPath}
+	}
+	c.setCache(first)
 }
 
 // KBChange records what the last sync that changed the KBs the server mounts
@@ -93,7 +155,22 @@ func writeState(dir string, cfg *Config) error {
 
 // writeStateChanged is writeState and says whether it wrote anything.
 func writeStateChanged(dir string, cfg *Config) (bool, error) {
-	s := stateFile{KnownKBs: cfg.KnownKBs, KBChange: cfg.KBChange, UnnamedKBs: cfg.UnnamedKBs, UnnamedLoggedKBs: cfg.UnnamedLoggedKBs, ServerMountMode: cfg.ServerMountMode, ServerRoutedPath: cfg.ServerRoutedPath, SyncTimerOptOut: cfg.SyncTimerOptOut, TrayOptOut: cfg.TrayOptOut}
+	// The top-level keys are the first server's, whichever server cfg views.
+	caches := cfg.serverCaches()
+	first := caches[cfg.entries()[0].Name]
+	for name, c := range caches {
+		if c.empty() {
+			delete(caches, name)
+		} else if c.KnownKBs == nil {
+			c.KnownKBs = []string{}
+			caches[name] = c
+		}
+	}
+	// A sole server's cache is the top-level keys: its file stays as it was.
+	if len(cfg.entries()) < 2 {
+		caches = nil
+	}
+	s := stateFile{Servers: caches, KnownKBs: first.KnownKBs, KBChange: first.KBChange, UnnamedKBs: cfg.UnnamedKBs, UnnamedLoggedKBs: cfg.UnnamedLoggedKBs, ServerMountMode: first.ServerMountMode, ServerRoutedPath: first.ServerRoutedPath, SyncTimerOptOut: cfg.SyncTimerOptOut, TrayOptOut: cfg.TrayOptOut}
 	if cfg.Agents != nil {
 		agents := cfg.Agents
 		s.Agents = &agents
@@ -107,7 +184,7 @@ func writeStateChanged(dir string, cfg *Config) (bool, error) {
 	}
 	data = append(data, '\n')
 	old, readErr := os.ReadFile(StatePath(dir))
-	if readErr != nil && len(s.KnownKBs) == 0 && s.ServerMountMode == "" && s.ServerRoutedPath == "" && s.KBChange == nil && len(s.UnnamedKBs) == 0 && s.Agents == nil && !s.SyncTimerOptOut && !s.TrayOptOut {
+	if readErr != nil && len(s.Servers) == 0 && len(s.KnownKBs) == 0 && s.ServerMountMode == "" && s.ServerRoutedPath == "" && s.KBChange == nil && len(s.UnnamedKBs) == 0 && s.Agents == nil && !s.SyncTimerOptOut && !s.TrayOptOut {
 		return false, nil
 	}
 	if bytes.Equal(old, data) {
