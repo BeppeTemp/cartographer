@@ -332,7 +332,7 @@ to check it out, or change or remove that key; a configured branch the remote do
 there is just nothing to pull. Before refusing, `SyncIn` tries to switch the clone to the
 effective branch itself (D1093), whichever the source: it does when HEAD is on a named
 branch, the working tree is clean and nothing is unpushed on it (a branch never pushed counts as
-unpushed), and the target can be built without merging, resetting or deleting anything: the local
+unpushed, except the branch a live branch change is leaving when it holds no commit of its own), and the target can be built without merging, resetting or deleting anything: the local
 branch, else `origin/<branch>`, else a new branch from the remote's default branch. It logs one line and goes on with
 its pull. When it cannot, the state is `degraded` and `last_error` ends with the reason
 (uncommitted changes, N commits unpushed, no branch to create it from). Other divergence is never repaired

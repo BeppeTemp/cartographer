@@ -2,15 +2,14 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
-	"net"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -18,8 +17,8 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/gitx/gitxtest"
 	"github.com/BeppeTemp/cartographer/internal/kb"
+	"github.com/BeppeTemp/cartographer/internal/kbregistry"
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
-	"github.com/BeppeTemp/cartographer/internal/sqlindex"
 )
 
 type followFixture struct {
@@ -60,10 +59,21 @@ func newRegistryOnDisk(t *testing.T) (cfg *config.Config, root, dest, work strin
 func newFollowFixture(t *testing.T) *followFixture {
 	t.Helper()
 	live := newLiveFixture(t)
+	// A loaded host must not turn a clone into one that outlives its pass.
+	previous := registryPassWait
+	registryPassWait = gitxtest.Deadline(time.Minute)
+	t.Cleanup(func() { registryPassWait = previous })
 	cfg, root, dest, work := newRegistryOnDisk(t)
 	f := &followFixture{liveFixture: live, cfg: cfg, root: root, work: work, skipped: mcpserver.NewSkippedKBs(), clock: time.Unix(1000, 0)}
 	f.lm.cfg = cfg
 	f.lm.multi.SetSkippedKBs(f.skipped)
+	// Windows cannot delete an open index file, and the fixture's own unmount
+	// is registered before the temp dirs, so it runs after their removal.
+	t.Cleanup(func() {
+		for _, name := range slices.Clone(f.lm.order) {
+			f.lm.Unmount(name)
+		}
+	})
 	f.regKB = f.startMount(t, "kb-a", dest, true)
 	return f
 }
@@ -107,7 +117,18 @@ func pushEntry(t *testing.T, work, name string, lines ...string) {
 	}
 	registryGit(t, "-C", work, "add", "-A")
 	registryGit(t, "-C", work, "-c", "user.name=User", "-c", "user.email=user@example.com", "commit", "-m", "entry")
-	registryGit(t, "-C", work, "push", "origin", "HEAD")
+	// The server under test pushes to the same remote (auto-repair): a push that
+	// lost that race is rebased and tried again.
+	for i := 0; ; i++ {
+		out, err := exec.Command("git", "-C", work, "push", "origin", "HEAD").CombinedOutput()
+		if err == nil {
+			return
+		}
+		if i == 5 {
+			t.Fatalf("push: %v\n%s", err, out)
+		}
+		registryGit(t, "-C", work, "-c", "user.name=User", "-c", "user.email=user@example.com", "pull", "--rebase")
+	}
 }
 
 func (f *followFixture) entry(t *testing.T, name string, lines ...string) {
@@ -153,6 +174,45 @@ func (f *followFixture) mountAt(t *testing.T, name, dir string) {
 	t.Helper()
 	if err := f.lm.Mount(kbMount{Path: dir, Name: name}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReconcileEditedBranch(t *testing.T) {
+	f := newFollowFixture(t)
+	f.start(t)
+	remote := f.remote(t, "kb-p1")
+	f.entry(t, "kb-p1", remoteLine(remote))
+	k, ok := f.lm.kbByName("kb-p1")
+	if !ok {
+		t.Fatalf("not mounted: %q", f.reason("kb-p1"))
+	}
+	check := func(override, branch string) {
+		t.Helper()
+		got, _ := gitx.Branch(k.Root)
+		stored := registryCloneConfig(k.Root, registryBranchKey)
+		if k.BranchOverride() != override || got != branch || stored != override {
+			t.Fatalf("override %q, on %q, stored %q; want %q on %q", k.BranchOverride(), got, stored, override, branch)
+		}
+	}
+
+	// A commit that cannot be pushed keeps the KB on the branch it is on.
+	registryGit(t, "-C", k.Root, "-c", "user.name=User", "-c", "user.email=user@example.com", "commit", "--allow-empty", "-m", "write")
+	head := registryGit(t, "-C", k.Root, "rev-parse", "HEAD")
+	if err := os.Rename(remote, remote+".away"); err != nil {
+		t.Fatal(err)
+	}
+	f.entry(t, "kb-p1", remoteLine(remote), "branch: work")
+	check("", "main")
+
+	// Once the remote answers, the commit is pushed and then the branch moves.
+	if err := os.Rename(remote+".away", remote); err != nil {
+		t.Fatal(err)
+	}
+	f.clock = f.clock.Add(cloneRetryFirst)
+	f.follower.pass()
+	check("work", "work")
+	if got := registryGit(t, "-C", remote, "rev-parse", "main"); got != head {
+		t.Fatalf("remote main %q, want %q", got, head)
 	}
 }
 
@@ -365,6 +425,226 @@ func TestReconcileFollowsOwnCommit(t *testing.T) {
 	}
 }
 
+// discoveredMounts is what a restart makes of the clone of name.
+func (f *followFixture) discoveredMounts(name string) ([]kbMount, *mcpserver.SkippedKBs) {
+	dir := filepath.Join(f.cfg.Data, name)
+	skipped := mcpserver.NewSkippedKBs()
+	m := kbMount{Path: dir, Name: name, Discovered: true, Spec: config.KBSpec{BranchOverride: registryBranch(f.cfg, dir)}}
+	return restoreRegistryMounts(f.cfg, []kbMount{m}, skipped), skipped
+}
+
+func TestRegistryRestartKeepsTheBranch(t *testing.T) {
+	f := newFollowFixture(t)
+	f.start(t)
+	remote := f.remote(t, "kb-p1")
+	f.entry(t, "kb-p1", remoteLine(remote), "branch: team")
+	// An invalid entry and no pass at all must not lose it.
+	f.entry(t, "kb-p1", remoteLine(remote), "branch: team", "lifecycle: paused")
+	mounts, _ := f.discoveredMounts("kb-p1")
+	if len(mounts) != 1 || mounts[0].Spec.BranchOverride != "team" {
+		t.Fatalf("mounts = %+v", mounts)
+	}
+	// A KB mounted with no override gets the entry's one from the first pass.
+	k, _ := f.lm.kbByName("kb-p1")
+	k.SetBranchOverride("")
+	f.start(t)
+	f.entry(t, "kb-p1", remoteLine(remote), "branch: team")
+	if got := k.ConfiguredBranch(); got != "team" {
+		t.Errorf("branch = %q", got)
+	}
+}
+
+func TestRegistryRestartKeepsAWithdrawal(t *testing.T) {
+	f := newFollowFixture(t)
+	f.start(t)
+	remote := f.remote(t, "kb-p1")
+	f.entry(t, "kb-p1", remoteLine(remote))
+	for _, lifecycle := range []string{"archived", "revoked"} {
+		f.entry(t, "kb-p1", remoteLine(remote), "lifecycle: "+lifecycle)
+		f.entry(t, "kb-p1", remoteLine(remote), "lifecycle: "+lifecycle, "visibility: x")
+		mounts, skipped := f.discoveredMounts("kb-p1")
+		if row, _ := skipped.Lookup("kb-p1"); len(mounts) != 0 || row.Reason != lifecycle+" by its registry entry" {
+			t.Fatalf("%s: mounts %+v, row %+v", lifecycle, mounts, row)
+		}
+	}
+	f.entry(t, "kb-p1", remoteLine(remote))
+	if mounts, _ := f.discoveredMounts("kb-p1"); len(mounts) != 1 || !f.mounted("kb-p1") {
+		t.Fatal("an active entry did not bring the KB back")
+	}
+}
+
+// AC-kb-registry-47: a restart that cannot read the registry at all.
+func TestRegistryRestartWithUnreachableRegistry(t *testing.T) {
+	captureLog(t)
+	f := newFollowFixture(t)
+	f.start(t)
+	archived, active := f.remote(t, "kb-p1"), f.remote(t, "kb-p2")
+	f.entry(t, "kb-p1", remoteLine(archived))
+	f.entry(t, "kb-p2", remoteLine(active), "branch: team")
+	f.entry(t, "kb-p1", remoteLine(archived), "lifecycle: archived")
+	if err := os.RemoveAll(filepath.Join(f.root, "kb-a.git")); err != nil {
+		t.Fatal(err)
+	}
+	f.cfg.HTTP = "127.0.0.1:0" // stdio serves one KB only
+	bs := bootstrapKBs(f.cfg, func(string) {})
+	// Windows cannot delete the index file while it is open.
+	t.Cleanup(func() {
+		for _, ix := range bs.sqlIdxs {
+			ix.Close()
+		}
+	})
+	if slices.Contains(bs.names, "kb-p1") {
+		t.Errorf("the archived KB is served: %v", bs.names)
+	}
+	i := slices.Index(bs.names, "kb-p2")
+	if i < 0 || bs.kbs[i].ConfiguredBranch() != "team" {
+		t.Errorf("the active KB is not on its entry's branch: %v", bs.names)
+	}
+}
+
+// AC-kb-registry-26, AC-kb-registry-48: a remote that does not answer holds
+// nothing else.
+func TestReconcileSlowCloneDelaysNothing(t *testing.T) {
+	f := newFollowFixture(t)
+	f.start(t)
+	old := f.remote(t, "kb-p2")
+	f.entry(t, "kb-p2", remoteLine(old))
+	shelved := f.remote(t, "kb-p4")
+	f.entry(t, "kb-p4", remoteLine(shelved))
+	release := make(chan struct{})
+	f.follower.clone = func(spec config.KBSpec, name string, cfg *config.Config) (string, bool, []string, error) {
+		if name == "kb-p1" {
+			<-release
+		}
+		return cloneRegistryKB(spec, name, cfg)
+	}
+	// Long enough for a local clone, so that only the held one outlives it.
+	registryPassWait = gitxtest.Deadline(5 * time.Second)
+	slow, fast := f.remote(t, "kb-p1"), f.remote(t, "kb-p3")
+	// One pass for all four, with the slow entry first. The pass is what the
+	// start runs before the gate opens: it returns with the clone still held.
+	pushEntry(t, f.work, "kb-p1", remoteLine(slow))
+	pushEntry(t, f.work, "kb-p2", remoteLine(old), "lifecycle: revoked")
+	pushEntry(t, f.work, "kb-p4", remoteLine(shelved), "lifecycle: archived")
+	f.entry(t, "kb-p3", remoteLine(fast))
+	if f.mounted("kb-p2") || f.mounted("kb-p1") || !f.mounted("kb-p3") {
+		t.Fatalf("mounted: kb-p1 %v, kb-p2 %v, kb-p3 %v", f.mounted("kb-p1"), f.mounted("kb-p2"), f.mounted("kb-p3"))
+	}
+	if f.mounted("kb-p4") || f.reason("kb-p4") != registryArchivedReason {
+		t.Fatalf("kb-p4: mounted %v, reason %q", f.mounted("kb-p4"), f.reason("kb-p4"))
+	}
+	registryPassWait = gitxtest.Deadline(time.Minute)
+	close(release)
+	f.follower.wait()
+	f.follower.pass()
+	if !f.mounted("kb-p1") {
+		t.Fatalf("not mounted once its clone ended: %q", f.reason("kb-p1"))
+	}
+}
+
+func TestReconcileArchivedWhileCloning(t *testing.T) {
+	f := newFollowFixture(t)
+	f.start(t)
+	release := make(chan struct{})
+	f.follower.clone = func(spec config.KBSpec, name string, cfg *config.Config) (string, bool, []string, error) {
+		<-release
+		return cloneRegistryKB(spec, name, cfg)
+	}
+	registryPassWait = 50 * time.Millisecond
+	remote := f.remote(t, "kb-p1")
+	f.entry(t, "kb-p1", remoteLine(remote))
+	f.entry(t, "kb-p1", remoteLine(remote), "lifecycle: archived")
+	close(release)
+	f.follower.wait()
+	f.follower.pass()
+	if f.mounted("kb-p1") {
+		t.Fatal("an entry archived while its clone ran is mounted")
+	}
+	if mounts, _ := f.discoveredMounts("kb-p1"); len(mounts) != 0 {
+		t.Fatal("a restart would mount it")
+	}
+}
+
+// A withdrawn KB with a clone and no row, here after a reactivation that
+// failed, is listed.
+func TestReconcileWithdrawnAfterFailedReactivation(t *testing.T) {
+	captureLog(t)
+	f := newFollowFixture(t)
+	f.start(t)
+	remote := f.remote(t, "kb-p1")
+	f.entry(t, "kb-p1", remoteLine(remote))
+	f.entry(t, "kb-p1", remoteLine(remote), "lifecycle: archived")
+	f.follower.clone = func(config.KBSpec, string, *config.Config) (string, bool, []string, error) {
+		return "", false, nil, errors.New("no answer")
+	}
+	f.entry(t, "kb-p1", remoteLine(remote))
+	f.entry(t, "kb-p1", remoteLine(remote), "lifecycle: revoked")
+	if got := f.reason("kb-p1"); got != registryRevokedReason {
+		t.Fatalf("reason = %q", got)
+	}
+}
+
+// A pass beside a branch change does not keep a branch that may be undone.
+func TestRememberDuringABranchChange(t *testing.T) {
+	f := newFollowFixture(t)
+	f.start(t)
+	remote := f.remote(t, "kb-p1")
+	f.entry(t, "kb-p1", remoteLine(remote))
+	k, _ := f.lm.kbByName("kb-p1")
+	k.SetBranchOverride("team") // published before the sync that may fail
+	f.follower.jobs["kb-p1"] = &registryJob{}
+	f.follower.remember(kbregistry.Entry{Name: "kb-p1", Lifecycle: "active", Branch: "team"})
+	if got := registryCloneConfig(k.Root, registryBranchKey); got != "" {
+		t.Fatalf("stored %q", got)
+	}
+}
+
+// The shutdown kills the network git of a scaffold, not only its clone.
+func TestCloneRegistryKBScaffoldPushEndsWithTheServer(t *testing.T) {
+	if !hasGit() {
+		t.Skip("git not in PATH")
+	}
+	captureLog(t)
+	root := t.TempDir()
+	remote := filepath.Join(root, "kb-p1.git")
+	registryGit(t, "init", "--bare", "-b", "main", remote)
+	marker := filepath.Join(root, "pushing")
+	hook := "#!/bin/sh\ntouch '" + filepath.ToSlash(marker) + "'\nsleep 40\n"
+	if err := os.WriteFile(filepath.Join(remote, "hooks", "pre-receive"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Data = t.TempDir()
+	cfg.Registry.KB = "kb-a"
+	cfg.Registry.Remotes = []string{root}
+	previous := bootstrapContext
+	ctx, cancel := context.WithCancel(context.Background())
+	bootstrapContext = ctx
+	t.Cleanup(func() { cancel(); bootstrapContext = previous })
+	done := make(chan error, 1)
+	go func() {
+		_, _, _, err := cloneRegistryKB(config.KBSpec{Name: "kb-p1", Remote: remote}, "kb-p1", cfg)
+		done <- err
+	}()
+	for deadline := time.Now().Add(gitxtest.Deadline(30 * time.Second)); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the push did not start")
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("no error")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the push outlived the shutdown")
+	}
+}
+
 // AC-kb-registry-29
 func TestRegistryKBNotServed(t *testing.T) {
 	f := newFollowFixture(t)
@@ -379,100 +659,55 @@ func TestRegistryKBNotServed(t *testing.T) {
 	}
 }
 
-// AC-kb-registry-27, AC-kb-registry-28: serveHTTP runs a pass before the gate
-// opens, then follows a push within an interval.
-func TestReconcileInitialPassBeforeGate(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shuts the server down with SIGTERM")
-	}
-	captureLog(t)
-	cfg, root, regDir, work := newRegistryOnDisk(t)
-	cfg.Registry.Interval = 50 * time.Millisecond
-	remote := filepath.Join(root, "kb-p1.git")
-	registryGit(t, "init", "--bare", "-b", "main", remote)
-	dir, _, _, err := cloneRegistryKB(config.KBSpec{Name: "kb-p1", Remote: remote}, "kb-p1", cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pushEntry(t, work, "kb-p1", remoteLine(remote), "lifecycle: archived")
-	if _, err := gitx.HeadSHA(dir); err != nil {
-		t.Fatal(err)
-	}
-	previous := bootstrapContext
-	t.Cleanup(func() { bootstrapContext = previous })
+// The shutdown kills the git of the registry's sync and of a branch change, not
+// only of a clone: both run on the KB's own environment.
+func TestReconcileShutdownKillsSyncAndSwitch(t *testing.T) {
+	for _, what := range []string{"sync", "switch"} {
+		t.Run(what, func(t *testing.T) {
+			captureLog(t)
+			f := newFollowFixture(t)
+			f.start(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f.follower.ctx = ctx
+			k := f.follower.source
+			if what == "switch" {
+				f.entry(t, "kb-p1", remoteLine(f.remote(t, "kb-p1")))
+				k, _ = f.lm.kbByName("kb-p1")
+			}
+			asked := make(chan struct{}, 1)
+			release := make(chan struct{})
+			silent := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				select {
+				case asked <- struct{}{}:
+				default:
+				}
+				<-release
+			}))
+			t.Cleanup(func() { close(release); silent.Close() })
+			registryGit(t, "-C", k.Root, "remote", "set-url", "origin", silent.URL+"/kb.git")
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	boot := func(func(string)) kbBootstrap {
-		bs := kbBootstrap{sqlIdxs: map[string]*sqlindex.Index{}, skipped: mcpserver.NewSkippedKBs()}
-		for name, path := range map[string]string{"kb-a": regDir, "kb-p1": dir} {
-			k, err := openMountedKB(path)
-			if err != nil {
-				t.Error(err)
-				return bs
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if what == "sync" {
+					f.follower.pass()
+					return
+				}
+				<-f.follower.startSwitch(kbregistry.Entry{Name: "kb-p1", Branch: "work"}, "", k).done
+			}()
+			select {
+			case <-asked:
+			case <-time.After(gitxtest.Deadline(30 * time.Second)):
+				t.Fatal("the remote was not asked")
 			}
-			bs.kbs, bs.names = append(bs.kbs, k), append(bs.names, name)
-			bs.artifactSigners = append(bs.artifactSigners, ed25519.PrivateKey(nil))
-		}
-		return bs
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		serveHTTP(addr, boot, config.AuthConfig{Mode: "off"}, nil, false, nil, nil, cfg, config.TLSConfig{})
-	}()
-	t.Cleanup(func() {
-		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
-		waitServeDone(t, done, false)
-	})
-
-	// served reports whether /health lists kb-p1 as mounted; false until ready.
-	served := func() (ready, mounted bool) {
-		resp, err := http.Get("http://" + addr + "/ready")
-		if err != nil {
-			return false, false
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return false, false
-		}
-		_, health := getJSON(t, "http://"+addr+"/health")
-		kbs, _ := health["kbs"].([]interface{})
-		for _, k := range kbs {
-			if m, _ := k.(map[string]interface{}); m["name"] == "kb-p1" {
-				return true, true
+			cancel()
+			// Under gitx.FetchTimeout: only the cancellation ends it this soon.
+			select {
+			case <-done:
+			case <-time.After(gitx.FetchTimeout * 2 / 3):
+				t.Fatal("the git call outlived the shutdown")
 			}
-		}
-		return true, false
+		})
 	}
-	waitFor := func(want bool) {
-		t.Helper()
-		for deadline := time.Now().Add(gitxtest.Deadline(20 * time.Second)); ; time.Sleep(20 * time.Millisecond) {
-			ready, mounted := served()
-			if ready && mounted == want {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("ready %v, kb-p1 mounted %v, want %v", ready, mounted, want)
-			}
-		}
-	}
-	for deadline := time.Now().Add(gitxtest.Deadline(20 * time.Second)); ; time.Sleep(5 * time.Millisecond) {
-		ready, mounted := served()
-		if ready {
-			if mounted {
-				t.Fatal("an archived KB was served when the gate opened")
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("never ready")
-		}
-	}
-	pushEntry(t, work, "kb-p1", remoteLine(remote))
-	waitFor(true)
 }

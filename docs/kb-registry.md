@@ -74,9 +74,9 @@ A finding reads `registry entry "<name>": <code>: <detail>`. An **error** ignore
 | `bad_owner`, `bad_project` | error | over 200 characters, or a control character |
 | `bad_branch` | error | not a branch name |
 | `duplicate_remote` | error | an earlier entry, by name, already serves that remote (the second is ignored) |
-| `shadowed_by_config` | error | `kbs[]`, `--kb`, an alias or the registry KB already has that name |
+| `shadowed_by_config` | error | `kbs[]`, `--kb`, an alias or the registry KB already has that name, in any case |
 | `remote_mismatch` | error | the KB or folder of that name has another origin |
-| `not_registry_kb` | error | `archived` or `revoked` on a KB the registry did not create or adopt |
+| `not_registry_kb` | error | `archived` or `revoked` on a KB the registry did not create or adopt; a name that differs only by case from a folder under `data` or an earlier entry |
 | `unknown_parent` | warning | no other entry has that name |
 | `unknown_role` | warning | no such role in `auth.roles`; that grant is not applied |
 
@@ -90,17 +90,30 @@ A **pass** syncs the registry KB with its remote, reads the entries and, when it
 brings the mounted set in line. The first pass runs before `/ready` answers 200, so after a restart a KB found under
 `data` whose entry, as checked out, is valid and `archived` or `revoked` is not served. Then one pass runs every
 `registry.interval`: a commit pushed from another clone, or an entry written through the server, is followed within one
-interval. A failed sync is logged and the pass reads what is checked out.
+interval. A failed sync is logged and the pass reads what is checked out. A shutdown kills the git still talking to a
+remote: the sync, a clone, a scaffold or a branch change.
 
 | Entry | Effect |
 |---|---|
 | `active`, KB not mounted | cloned or scaffolded (§Creating a KB) and mounted |
-| `active`, mounted, same origin | nothing |
+| `active`, mounted, same origin | nothing, but for an edited `branch` (below) |
 | `active`, another origin | `remote_mismatch`; the KB is not touched. Moving a KB is the operator's act |
 | `archived`, `revoked` | unmounted after its pending push; the clone stays under `data`; listed in `skipped_kbs` as `archived by its registry entry` or `revoked by its registry entry`. `active` mounts it again from that clone |
 | deleted | one `entry_removed` log line; a mounted KB stays mounted until a restart, which serves it only as far as discovery does |
 | with an error finding | nothing changes for that name |
 | naming a `kbs[]` or `--kb` KB, a renamed KB's old name, or the registry KB | `shadowed_by_config`; the entry is ignored |
+
+The clones of a pass run beside each other, 16 at most, and the pass waits 10 s for them: a slower one goes on, holds neither the
+start nor another entry, and its KB is mounted by a later pass.
+
+An edited `branch` of a mounted KB is applied with no restart: what the old branch holds is pushed, then the clone
+switches (also off a `branch` the remote lacks that holds no commit of its own, so a mistyped one can be corrected). A
+clone already on the named branch does not move: nothing is pushed first, and its commits go out under the new `branch`. While that cannot be done (the remote does not answer, unpushed or uncommitted work), the KB stays on the branch
+it is on, still takes writes, and the change is retried with the back-off of a failed clone.
+
+The clone keeps the last `branch` and `archived`/`revoked` judged for it. A restart applies them as discovery finds the
+folder: a withdrawn KB stays unmounted, also with an invalid or deleted entry or a registry that cannot be read, until a
+valid `active` entry. A withdrawal the server never read is not known to it.
 
 A mount that fails lists the KB in `skipped_kbs` with `retrying` and is tried again after 30 s, doubling up to 15 min,
 or at once when the entry's `remote` or `branch` changes. It does not delay the other entries. A finding is logged
