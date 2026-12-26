@@ -78,3 +78,51 @@ func TestSyncPullServesPathRegistry(t *testing.T) {
 		t.Errorf("issues = %s, want the parse failure", broken["issues"])
 	}
 }
+
+// AC-paths-text-escaped-9
+func TestSyncPullServesDescriptionOnOneLine(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	s := New("test")
+	RegisterKBTools(s, k, Deps{BundleFS: fstest.MapFS{}})
+	registry := "paths:\n  claude-home:\n    description: |\n      line one\n      line two\n"
+	if err := os.WriteFile(filepath.Join(k.Root, "paths.yaml"), []byte(registry), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	text, isErr := callJSON(t, s, adminCtx, "sync_pull", `{}`)
+	if isErr {
+		t.Fatal(text)
+	}
+	var out struct {
+		PathRegistry contract.PathRegistry `json:"path_registry"`
+		Issues       []string              `json:"issues"`
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.PathRegistry.Paths["claude-home"].Description; got != "line one line two" {
+		t.Errorf("description = %q", got)
+	}
+	if len(out.Issues) != 1 || !strings.Contains(out.Issues[0], "paths.claude-home") || strings.Contains(out.Issues[0], "left out") {
+		t.Errorf("issues = %v", out.Issues)
+	}
+}
+
+// AC-paths-text-escaped-10
+func TestArtifactWriteRefusesControlCharacterInPathRegistry(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	s := New("test")
+	RegisterKBTools(s, k, Deps{})
+	for _, fields := range []string{`description: "a\nb"`, `description: d, default: "~/a\nb"`} {
+		resps := runMCPSequence(t, s, []string{initMsg, artifactCallMsg(t, 2, "artifact_write", map[string]any{
+			"path": "paths.yaml", "content": "paths:\n  claude-home: {" + fields + "}\n",
+		})})
+		if tr := decodeToolResult(t, resps[1]); !tr.IsError || !containsText(tr, "paths.claude-home") || !containsText(tr, "control character") {
+			t.Errorf("%s: %+v", fields, tr.Content)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(k.Root, "paths.yaml")); !os.IsNotExist(err) {
+		t.Errorf("a refused write reached disk: %v", err)
+	}
+}
