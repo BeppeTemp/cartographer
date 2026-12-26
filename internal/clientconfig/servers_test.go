@@ -85,10 +85,10 @@ func TestServers_DuplicateNameRefused(t *testing.T) {
 		"servers:\n- {name: a, url: http://h1/mcp}\n- {name: b, url: http://h1/mcp/}\n": `"b"`,
 		"servers:\n- {name: 'a/b', url: http://h1/mcp}\n":                               `"a/b"`,
 		"servers:\n- {name: a, url: http://h1/mcp}\n- {url: http://h2/mcp}\n":           "servers[1]",
-		"servers:\n- {name: a}\n":     `"a"`,
-		"servers:\n- http://h1/mcp\n": "servers[0] is not a mapping",
-		"servers: []\n":               "at least one",
-		"servers: http://h1/mcp\n":    "must be a list",
+		"servers:\n- {name: a, url: ''}\n":                                              `"a"`,
+		"servers:\n- http://h1/mcp\n":                                                   "servers[0] is not a mapping",
+		"servers: []\n":                                                                 "at least one",
+		"servers: http://h1/mcp\n":                                                      "must be a list",
 	} {
 		if _, _, err := loadString(t, body); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: error = %v, want one naming %s", body, err, want)
@@ -123,15 +123,18 @@ func TestServers_ConflictWithServerGroupRefused(t *testing.T) {
 			t.Errorf("%q: error = %v", old, err)
 		}
 	}
-	dir, cfg, err := loadString(t, list+"server: {url: http://h1/mcp, name: a}\n")
+	// The same content twice loads, but is never rewritten: nothing says which
+	// of the two the person means to keep.
+	body := list + "server: {url: http://h1/mcp, name: a}\n"
+	dir, cfg, err := loadString(t, body)
 	if err != nil {
 		t.Fatalf("the same content twice: %v", err)
 	}
-	if err := Save(dir, cfg); err != nil {
-		t.Fatal(err)
+	if err := Save(dir, cfg); err == nil {
+		t.Error("Save folded server: beside servers:")
 	}
-	if got, _ := os.ReadFile(Path(dir)); strings.Contains(string(got), "\nserver:") {
-		t.Errorf("server: survived beside servers:\n%s", got)
+	if got, _ := os.ReadFile(Path(dir)); string(got) != body {
+		t.Errorf("the file changed:\n%s", got)
 	}
 }
 
@@ -212,15 +215,15 @@ func TestReport_ServersPaths(t *testing.T) {
 			t.Errorf("%s is in the reported file:\n%s", secret, r.YAML)
 		}
 	}
-	for _, e := range Template().Entries {
-		if strings.HasPrefix(e.Key, "servers") {
-			t.Errorf("%s reported without a list", e.Key)
-		}
+	// With no file the entry keys are listed at their defaults.
+	template := Template()
+	if template.ServerURL == "" || !slices.ContainsFunc(template.Entries, func(e ReportEntry) bool { return e.Key == "servers[].url" && e.Origin == "default" }) {
+		t.Errorf("template = %q %+v", template.ServerURL, template.Entries)
 	}
 }
 
 // AC-client-multi-server-5
-func TestServers_SingleServerFormUnchanged(t *testing.T) {
+func TestServers_SoleServerRoundTripIsStable(t *testing.T) {
 	dir := t.TempDir()
 	if err := Save(dir, Default()); err != nil {
 		t.Fatal(err)
@@ -234,8 +237,8 @@ func TestServers_SingleServerFormUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, _ := os.ReadFile(Path(dir))
-	if string(after) != string(before) || strings.Contains(string(after), "servers") {
-		t.Errorf("a single-server file changed or names the list:\n%s", after)
+	if string(after) != string(before) || !strings.Contains(string(after), "servers:") {
+		t.Errorf("a one-server file changed or lost the list:\n%s", after)
 	}
 	if len(cfg.Servers) != 1 || cfg.Servers[0].Name != cfg.ServerName {
 		t.Errorf("Servers = %+v", cfg.Servers)

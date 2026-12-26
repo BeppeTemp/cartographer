@@ -27,7 +27,7 @@ var droppedKeys = map[string]bool{
 	"mcp_approvals": true,
 	// The flat layout (D1731): migrateLayout has moved them
 	// by now; naming them keeps one that survives out of the extras.
-	"server_url": true, "server_name": true, "auth": true, "token": true, "allow_insecure_http": true,
+	"server": true, "server_url": true, "server_name": true, "auth": true, "token": true, "allow_insecure_http": true,
 	"search_roots": true, "paths": true, "ignored_paths": true,
 	"clients": true, "scopes": true, "unbound_access": true, "kb_options": true, "workspaces": true,
 	"signing_keys": true, "identities": true,
@@ -83,16 +83,11 @@ func buildDocument(existing []byte, y *yamlConfig, extra map[string]interface{},
 		want[typed.Content[i].Value] = typed.Content[i+1]
 	}
 
-	// The list replaces the group, and is merged entry by entry.
-	if len(y.Servers) > 0 {
-		delete(want, "server")
-	}
-
 	for _, key := range yamlKeys() {
 		nv, emit := want[key]
 		idx := pairIndex(root, key)
 		switch {
-		case key == "servers" && emit:
+		case key == "servers" && emit: // merged entry by entry
 			if idx < 0 {
 				root.Content = append(root.Content, scalarKey(key), &yaml.Node{Kind: yaml.SequenceNode})
 				idx = len(root.Content) - 2
@@ -223,7 +218,7 @@ func sortedKeys(m map[string]interface{}) []string {
 // private is set when the file holds a literal token: it is then written with
 // mode 0600, and kept so on a rewrite (D906).
 func writeYAML(dir string, doc *yaml.Node, private bool) error {
-	schemaFor(doc).Render(doc)
+	Schema.Render(doc)
 	data, err := settingschema.Encode(doc)
 	if err != nil {
 		return fmt.Errorf("clientconfig: marshal: %w", err)

@@ -2,6 +2,11 @@ package clientconfig
 
 import (
 	"github.com/BeppeTemp/cartographer/internal/defaults"
+	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
 	"github.com/BeppeTemp/cartographer/internal/settingschema"
 )
 
@@ -11,36 +16,22 @@ import (
 // TestSchemaMatchesYAMLStruct fails when a key is added to the file without an
 // entry in this table, or an entry outlives its key: a new setting starts here.
 var Schema = settingschema.Schema{Keys: []settingschema.Key{
-	{Path: "server.url", Scope: settingschema.ScopeClient, Type: "string", Default: defaults.DefaultMCPURL,
-		Description: "MCP endpoint of the server this machine talks to. The first connect seeds it from CARTOGRAPHER_SERVER_URL when that is set."},
-	{Path: "server.name", Scope: settingschema.ScopeClient, Type: "string", Default: "cartographer",
-		Description: "Name under which the server is registered in each agent's MCP configuration."},
-	{Path: "server.auth", Scope: settingschema.ScopeClient, Type: "bool", Default: "false",
-		Description: "The server requires a bearer token; the clients then send the token.",
-		Previous: []string{
-			"The server requires a bearer token; the clients then send the one read from token_env.",
-		}},
-	{Path: "server.token", Scope: settingschema.ScopeClient, Type: "string", Default: "${CARTOGRAPHER_TOKENS}", Secret: true,
-		Description: "The bearer token: ${NAME} reads it from the environment variable NAME (an unattended run falls back to the private token file `connect` wrote), anything else is the token itself, and the file is then kept private (mode 0600). The agents' MCP entries can only name a variable, so a literal token has them read $CARTOGRAPHER_TOKENS."},
-	{Path: "server.allow_insecure_http", Scope: settingschema.ScopeClient, Type: "bool", Default: "false",
-		Description: "Accept a plain http:// server.url that is not loopback, sending the bearer token in clear. Off by default: the client refuses such a URL. Set by `connect --allow-insecure-http`; CARTOGRAPHER_ALLOW_INSECURE_HTTP=1 allows one run."},
-	{Path: "server.ca_file", Scope: settingschema.ScopeClient, Type: "string", Default: `""`,
-		Description: "PEM file of the private CA that signed the server's https:// certificate, accepted for the server host only, in addition to the system roots (~ and $HOME are expanded; absolute). Set by `connect --ca-file`; CARTOGRAPHER_CA_FILE wins for one run. Empty: the system roots only."},
-	// Hidden until the sync rewrites server: into servers:, so that a
-	// single-server file gets no comment about a key it does not use.
 	{Path: "servers", Scope: settingschema.ScopeClient, Type: "list", Default: "[]", Hidden: true,
-		Description: "The servers this machine follows, in place of the server group; the first is the one the commands that take no server act on."},
-	{Path: "servers[].url", Scope: settingschema.ScopeClient, Type: "string", Default: `""`, Hidden: true,
+		Description: "The servers this machine follows; the first is the one the commands that take no server act on.",
+		Previous: []string{
+			"The servers this machine follows, in place of the server group; the first is the one the commands that take no server act on.",
+		}},
+	{Path: "servers[].url", Scope: settingschema.ScopeClient, Type: "string", Default: defaults.DefaultMCPURL,
 		Description: "MCP endpoint of this server."},
-	{Path: "servers[].name", Scope: settingschema.ScopeClient, Type: "string", Default: `"cartographer"`, Hidden: true,
+	{Path: "servers[].name", Scope: settingschema.ScopeClient, Type: "string", Default: `"cartographer"`,
 		Description: "Name under which this server is registered in each agent's MCP configuration; needed by every entry when there are two or more."},
-	{Path: "servers[].auth", Scope: settingschema.ScopeClient, Type: "bool", Default: `false`, Hidden: true,
+	{Path: "servers[].auth", Scope: settingschema.ScopeClient, Type: "bool", Default: `false`,
 		Description: "This server requires a bearer token; the clients then send its token."},
-	{Path: "servers[].token", Scope: settingschema.ScopeClient, Type: "string", Default: `${CARTOGRAPHER_TOKENS}`, Hidden: true, Secret: true,
+	{Path: "servers[].token", Scope: settingschema.ScopeClient, Type: "string", Default: `${CARTOGRAPHER_TOKENS}`, Secret: true,
 		Description: "This server's bearer token: ${NAME} reads it from the environment variable NAME, anything else is the token itself, and the file is then kept private (mode 0600)."},
-	{Path: "servers[].allow_insecure_http", Scope: settingschema.ScopeClient, Type: "bool", Default: `false`, Hidden: true,
+	{Path: "servers[].allow_insecure_http", Scope: settingschema.ScopeClient, Type: "bool", Default: `false`,
 		Description: "Accept a plain http:// url of this server that is not loopback, sending its bearer token in clear."},
-	{Path: "servers[].ca_file", Scope: settingschema.ScopeClient, Type: "string", Default: `""`, Hidden: true,
+	{Path: "servers[].ca_file", Scope: settingschema.ScopeClient, Type: "string", Default: `""`,
 		Description: "PEM file of the private CA that signed this server's https:// certificate (~ and $HOME are expanded; absolute)."},
 	{Path: "defaults.unbound_access", Scope: settingschema.ScopeClient, Type: "string", Values: "read | write", Default: "read",
 		Description: "The access mode of a folder under no workspace binding ($HOME included), for every provider: read gives the provider's KBs with no write tool; write gives them read-write, still with no KB artifact (artifacts stay tied to a binding). A provider's own providers.<provider>.unbound_access beats it, and it beats the built-in read. Any other value is read. It only matters for a provider whose MCP entry is the workspace bridge (it has a binding); not a security boundary."},
@@ -87,12 +78,24 @@ var Schema = settingschema.Schema{Keys: []settingschema.Key{
 // UnknownKeys lists the keys of a .cartographer.yaml that the table does not
 // describe, that no retired entry explains and that Save does not drop on
 // purpose (droppedKeys). A top-level one is kept and written back unchanged, so
-// a typo would otherwise sit there for good; a nested one (server.ulr) is
+// a typo would otherwise sit there for good; a nested one (servers[].ulr) is
 // dropped on the next save, so doctor is where it shows before that. doctor
 // reports both.
 func UnknownKeys(data []byte) []settingschema.Unknown {
 	var out []settingschema.Unknown
-	for _, u := range Schema.Unknown(data, Retired) {
+	// A file still in the single-server form is read against the server: keys.
+	table := Schema
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) == nil && lookup(&doc, "servers") == nil {
+		table.Keys = slices.Clone(Schema.Keys)
+		for _, k := range Schema.Keys {
+			if leaf, ok := strings.CutPrefix(k.Path, "servers[]."); ok {
+				k.Path = "server." + leaf
+				table.Keys = append(table.Keys, k)
+			}
+		}
+	}
+	for _, u := range table.Unknown(data, Retired) {
 		if !droppedKeys[u.Path] {
 			out = append(out, u)
 		}

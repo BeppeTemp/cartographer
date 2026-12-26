@@ -8,7 +8,6 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/defaults"
-	"github.com/BeppeTemp/cartographer/internal/settingschema"
 	"gopkg.in/yaml.v3"
 )
 
@@ -111,6 +110,9 @@ func readServers(doc *yaml.Node, list []Server, old Server) ([]Server, error) {
 	items := lookup(doc, "servers").Content
 	for i := range out {
 		s := &out[i]
+		if s.URL == "" && len(out) == 1 && lookup(items[i], "url") == nil {
+			s.URL = defaultServerURL()
+		}
 		if s.URL == "" {
 			return nil, fmt.Errorf("servers[%d] %q has no url", i, s.Name)
 		}
@@ -207,22 +209,11 @@ func mergeServers(doc, seq *yaml.Node, want []Server) error {
 				if v := item.Content[j+1].Value; v != "" && v != "false" {
 					removePair(doc, item, j)
 				}
-			case t >= 0 && (fresh || !isDefault[key]):
+			case t >= 0 && (fresh || !isDefault[key]) && typed.Content[t+1].Value != "":
 				item.Content = append(item.Content, scalarKey(key), typed.Content[t+1])
 			}
 		}
 	}
 	seq.Kind, seq.Tag, seq.Content = yaml.SequenceNode, "!!seq", items
 	return nil
-}
-
-// schemaFor is the table doc is documented with: a file holding servers: gets
-// no commented-out server: group, which would contradict the list.
-func schemaFor(doc *yaml.Node) settingschema.Schema {
-	if lookup(doc, "servers") == nil {
-		return Schema
-	}
-	return settingschema.Schema{Keys: slices.DeleteFunc(slices.Clone(Schema.Keys), func(k settingschema.Key) bool {
-		return strings.HasPrefix(k.Path, "server.")
-	})}
 }

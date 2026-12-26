@@ -2,13 +2,7 @@
 # TestDescriptionsAreRecordedWhenTheyChange compares it with the schemas. Do not edit it by hand:
 # change the description in the schema, keep the old text in Previous, then run
 #   go test ./internal/settingschema -run TestDescriptionsAreRecordedWhenTheyChange -update
-client	server.url	MCP endpoint of the server this machine talks to. The first connect seeds it from CARTOGRAPHER_SERVER_URL when that is set.
-client	server.name	Name under which the server is registered in each agent's MCP configuration.
-client	server.auth	The server requires a bearer token; the clients then send the token.
-client	server.token	The bearer token: ${NAME} reads it from the environment variable NAME (an unattended run falls back to the private token file `connect` wrote), anything else is the token itself, and the file is then kept private (mode 0600). The agents' MCP entries can only name a variable, so a literal token has them read $CARTOGRAPHER_TOKENS.
-client	server.allow_insecure_http	Accept a plain http:// server.url that is not loopback, sending the bearer token in clear. Off by default: the client refuses such a URL. Set by `connect --allow-insecure-http`; CARTOGRAPHER_ALLOW_INSECURE_HTTP=1 allows one run.
-client	server.ca_file	PEM file of the private CA that signed the server's https:// certificate, accepted for the server host only, in addition to the system roots (~ and $HOME are expanded; absolute). Set by `connect --ca-file`; CARTOGRAPHER_CA_FILE wins for one run. Empty: the system roots only.
-client	servers	The servers this machine follows, in place of the server group; the first is the one the commands that take no server act on.
+client	servers	The servers this machine follows; the first is the one the commands that take no server act on.
 client	servers[].url	MCP endpoint of this server.
 client	servers[].name	Name under which this server is registered in each agent's MCP configuration; needed by every entry when there are two or more.
 client	servers[].auth	This server requires a bearer token; the clients then send its token.

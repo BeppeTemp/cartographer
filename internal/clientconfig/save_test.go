@@ -75,8 +75,8 @@ func TestSaveRemovesNewlySetKeyFromTheCommentedBlock(t *testing.T) {
 	if !strings.Contains(raw, "\n  search_roots:") {
 		t.Errorf("search_roots not written:\n%s", raw)
 	}
-	// One block per mapping that has unset keys: server, placeholders and the root.
-	if strings.Count(raw, "# --- available settings: uncomment a key to set it ---") != 3 {
+	// One block per mapping that has unset keys: placeholders and the root.
+	if strings.Count(raw, "# --- available settings: uncomment a key to set it ---") != 2 {
 		t.Errorf("want one block per mapping:\n%s", raw)
 	}
 }
@@ -111,6 +111,7 @@ func TestUpgradeFromUncommentedFileWithLegacyCaches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	after.Assigned("server.token") // the entry leaves the default token out
 	if !reflect.DeepEqual(before, after) {
 		t.Errorf("Config changed across the upgrade:\n%+v\n%+v", before, after)
 	}

@@ -155,10 +155,14 @@ func IsSecret(key string) bool {
 // ReportedKey is the schema key a report entry names: the key itself, or the
 // key a client of an earlier release reported under its flat name.
 func ReportedKey(key string) string {
-	for _, m := range Retired.Moved {
+	for _, m := range slices.Concat(Retired.Moved, legacyServerKeys) {
 		if m.From == key {
-			return m.To
+			key = m.To
+			break
 		}
+	}
+	if leaf, ok := strings.CutPrefix(key, "server."); ok {
+		return "servers[]." + leaf
 	}
 	return key
 }
@@ -209,8 +213,12 @@ func redactDoc(doc *yaml.Node, data []byte) ([]byte, error) {
 		// A file the realignment has not reached still holds the flat key (the
 		// bearer token at the root): it is a secret there too.
 		paths := []string{k.Path}
-		for _, m := range Retired.Moved {
-			if m.To == k.Path {
+		// And server.<key>, with its flat name, for servers[].<key>.
+		if leaf, ok := strings.CutPrefix(k.Path, "servers[]."); ok {
+			paths = append(paths, "server."+leaf)
+		}
+		for _, m := range slices.Concat(Retired.Moved, legacyServerKeys) {
+			if slices.Contains(paths, m.To) {
 				paths = append(paths, m.From)
 			}
 		}
@@ -343,16 +351,15 @@ func report(data []byte, machine, version string) (*SettingsReport, error) {
 	}
 	list := lookup(&values, "servers")
 	for _, k := range Schema.Keys {
-		// The servers[] keys are Hidden (no comment in a single-server file):
-		// reported when the file has the list, in place of the server.* ones.
-		leaf, inList := strings.CutPrefix(k.Path, "servers[].")
-		if list != nil && strings.HasPrefix(k.Path, "server.") || list == nil && k.Hidden || k.Hidden && !inList {
+		// The list itself is not an entry: its keys are.
+		if k.Path == "servers" {
 			continue
 		}
+		leaf, inList := strings.CutPrefix(k.Path, "servers[].")
 		e := ReportEntry{Key: k.Path, Origin: "default", Description: k.Description, Default: k.Default, Type: k.Type, Values: k.Values}
 		n := lookup(&values, k.Path)
 		switch {
-		case inList:
+		case inList && list != nil:
 			// One value per server, in file order; null where one sets none.
 			var all []any
 			for _, item := range list.Content {
@@ -376,8 +383,9 @@ func report(data []byte, machine, version string) (*SettingsReport, error) {
 		default:
 			_ = yaml.Unmarshal([]byte(k.Default), &e.Value)
 		}
-		if k.Path == "server.url" {
-			r.ServerURL, _ = e.Value.(string)
+		// No URL in the file: the one a sole server defaults to.
+		if k.Path == "servers[].url" && r.ServerURL == "" {
+			r.ServerURL = k.Default
 		}
 		if k.Secret {
 			e.Value = SecretValue(e.Origin, e.Value)

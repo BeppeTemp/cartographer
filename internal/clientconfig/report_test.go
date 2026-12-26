@@ -2,7 +2,9 @@ package clientconfig
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -76,9 +78,9 @@ func TestReportMasksTheTokenInEntriesAndYAML(t *testing.T) {
 	}
 	for _, e := range r.Entries {
 		switch {
-		case e.Key == "server.token" && (e.Value != SecretSet || e.Origin != "file"):
+		case e.Key == "servers[].token" && (e.Value != SecretSet || e.Origin != "file"):
 			t.Errorf("token entry = %+v, want %q from the file", e, SecretSet)
-		case e.Key == "server.url" && e.Value != "http://example.com/mcp":
+		case e.Key == "servers[].url" && fmt.Sprint(e.Value) != "[http://example.com/mcp]":
 			t.Errorf("a key that is no secret was changed: %+v", e)
 		}
 	}
@@ -100,7 +102,7 @@ func TestReportKeepsAFileWithoutASecretAsItIs(t *testing.T) {
 			t.Errorf("yaml of %q = %q", file, r.YAML)
 		}
 		for _, e := range r.Entries {
-			if e.Key == "server.token" && e.Value != SecretUnset {
+			if e.Key == "servers[].token" && e.Value != SecretUnset {
 				t.Errorf("token entry of %q = %+v, want %q", file, e, SecretUnset)
 			}
 		}
@@ -205,8 +207,8 @@ func TestReportReadsAFlatKeyTheRealignmentHasNotMoved(t *testing.T) {
 	for _, e := range r.Entries {
 		by[e.Key] = e
 	}
-	if e := by["server.url"]; e.Origin != "file" || e.Value != "http://example.com/mcp" {
-		t.Errorf("server.url = %+v, want the flat value from the file", e)
+	if e := by["servers[].url"]; e.Origin != "file" || !reflect.DeepEqual(e.Value, []any{"http://example.com/mcp"}) {
+		t.Errorf("servers[].url = %+v, want the flat value from the file", e)
 	}
 	if e := by["placeholders.search_roots"]; e.Origin != "file" || len(e.Value.([]any)) != 1 {
 		t.Errorf("placeholders.search_roots = %+v", e)

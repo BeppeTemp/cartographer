@@ -122,7 +122,7 @@ func TestRealignFileMovesTheFlatKeysIntoTheirGroups(t *testing.T) {
 	if backup != clientconfig.Path(dir)+".bak-1.0.0" || readFile(t, backup) != flatLayoutYAML {
 		t.Errorf("backup = %q, does not hold the original", backup)
 	}
-	if got := strings.Join(rep.Lines(), "\n"); !strings.Contains(got, "server_url") || !strings.Contains(got, "now placeholders.ignored") {
+	if got := strings.Join(rep.Lines(), "\n"); !strings.Contains(got, "moved server") || !strings.Contains(got, "now placeholders.ignored") {
 		t.Errorf("report lacks the moves:\n%s", got)
 	}
 	raw := readFile(t, clientconfig.Path(dir))
@@ -131,7 +131,7 @@ func TestRealignFileMovesTheFlatKeysIntoTheirGroups(t *testing.T) {
 			t.Errorf("%s is still at the root:\n%s", key, raw)
 		}
 	}
-	for _, kept := range []string{"# my roots", "# my machine", "custom_key: keep-me", "\nserver:\n", "\nplaceholders:\n", "  ignored:"} {
+	for _, kept := range []string{"# my roots", "# my machine", "custom_key: keep-me", "\nservers:\n", "\nplaceholders:\n", "  ignored:"} {
 		if !strings.Contains(raw, kept) {
 			t.Errorf("%q was lost:\n%s", kept, raw)
 		}
@@ -167,7 +167,7 @@ func TestSaveOverAFlatFileWritesTheGroups(t *testing.T) {
 			t.Errorf("%s survived at the root:\n%s", key, raw)
 		}
 	}
-	for _, want := range []string{"  name: renamed", "  token: ${MY_TOKENS}", "# my roots", "custom_key: keep-me"} {
+	for _, want := range []string{"- name: renamed", "    token: ${MY_TOKENS}", "# my roots", "custom_key: keep-me"} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("lost %q:\n%s", want, raw)
 		}
@@ -265,7 +265,7 @@ func TestMigrationWritesSchemaOrderAndReorderFileRewritesAnExistingFile(t *testi
 		t.Fatal(err)
 	}
 	raw := readFile(t, clientconfig.Path(dir))
-	if i, j := strings.Index(raw, "\nserver:"), strings.Index(raw, "\nplaceholders:"); i < 0 || j < i {
+	if i, j := strings.Index(raw, "\nservers:"), strings.Index(raw, "\nplaceholders:"); i < 0 || j < i {
 		t.Errorf("a migrated file is not in schema order:\n%s", raw)
 	}
 	if !strings.Contains(raw, "# my roots") || !strings.Contains(raw, "custom_key: keep-me") {
@@ -297,14 +297,14 @@ func TestMigrationWritesSchemaOrderAndReorderFileRewritesAnExistingFile(t *testi
 	}
 	flat := strings.Join(keys, "\n")
 	last := -1
-	for _, key := range []string{"server:", "\nproviders:", "\nknowledge_bases:", "\nplaceholders:", "\nusage_scan:", "\ncustom_key:"} {
+	for _, key := range []string{"servers:", "\nproviders:", "\nknowledge_bases:", "\nplaceholders:", "\nusage_scan:", "\ncustom_key:"} {
 		i := strings.Index("\n"+flat, "\n"+strings.TrimPrefix(key, "\n"))
 		if i <= last {
 			t.Fatalf("%q out of order in\n%s", key, got)
 		}
 		last = i
 	}
-	for _, want := range []string{"  url: https://cartographer.example.com/mcp\n  token:", "    kbs: [work-kb]\n    access: read\n    tools: minimal\n    workspaces:", "    access: read\n    identity:", "  notes.v2:\n    artifacts: false\n    identity:", "  search_roots:"} {
+	for _, want := range []string{"    token: ${MY_TOKENS}\n    url: https://cartographer.example.com/mcp", "    kbs: [work-kb]\n    access: read\n    tools: minimal\n    workspaces:", "    access: read\n    identity:", "  notes.v2:\n    artifacts: false\n    identity:", "  search_roots:"} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("missing %q in\n%s", want, flat)
 		}

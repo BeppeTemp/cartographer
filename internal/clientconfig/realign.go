@@ -21,7 +21,7 @@ import (
 // rather than disappeared (token_env, update.*) or home (agents,
 // sync_timer_opt_out) is carried over by the Prepare step of RealignFile before
 // this registry drops what is left of it.
-var Retired = settingschema.Registry{Removed: []settingschema.Removed{
+var Retired = settingschema.Registry{Removed: append([]settingschema.Removed{
 	{Path: "token_env", Plan: 906, Replacement: "token", Note: "token: ${NAME} reads the variable NAME; the realignment rewrites it",
 		Description: "Name of the environment variable that holds the bearer token."},
 	{Path: "trust", Plan: 906, Note: "everything a KB ships is installed, and a KB's MCP descriptors still need `cartographer approve`; the signing_keys pins and the path checks stay",
@@ -43,12 +43,7 @@ var Retired = settingschema.Registry{Removed: []settingschema.Removed{
 		Previous: []string{
 			"Local approvals of third-party MCP descriptors, bound to the exact content hash. Written by the approval commands; do not edit by hand.",
 		}},
-}, Moved: []settingschema.Moved{
-	movedTo("server_url", "server.url"),
-	movedTo("server_name", "server.name"),
-	movedTo("auth", "server.auth"),
-	movedTo("token", "server.token"),
-	movedTo("allow_insecure_http", "server.allow_insecure_http"),
+}, legacyServerRemoved...), Moved: []settingschema.Moved{
 	movedTo("search_roots", "placeholders.search_roots"),
 	movedTo("paths", "placeholders.paths"),
 	movedTo("ignored_paths", "placeholders.ignored"),
@@ -89,6 +84,51 @@ var Retired = settingschema.Registry{Removed: []settingschema.Removed{
 		Description: "The git author of this machine's writes, per KB name, with default for every other KB; without an entry, the identity git resolves in the session's repository. An empty value sends no author, and the server then names the token."},
 }, Order: layoutOrder, ReorderOnMove: true}
 
+// legacyServerKeys are the flat keys of the server, from before the server:
+// group (D1731). A move cannot target a servers[] entry, so they are not in
+// Retired.Moved: only Load's fallback and foldServerIntoList read them.
+var legacyServerKeys = []settingschema.Moved{
+	{From: "server_url", To: "server.url"},
+	{From: "server_name", To: "server.name"},
+	{From: "auth", To: "server.auth"},
+	{From: "token", To: "server.token"},
+	{From: "allow_insecure_http", To: "server.allow_insecure_http"},
+}
+
+// legacyServerRemoved records the last description of the single-server keys,
+// by which the comments the schema wrote for them are told from a person's.
+// foldServerIntoList leaves none of the keys for the registry to drop.
+var legacyServerRemoved = []settingschema.Removed{
+	{Path: "server.url", Replacement: "servers",
+		Description: "MCP endpoint of the server this machine talks to. The first connect seeds it from CARTOGRAPHER_SERVER_URL when that is set."},
+	{Path: "server_url", Replacement: "servers",
+		Description: "MCP endpoint of the server this machine talks to. The first connect seeds it from CARTOGRAPHER_SERVER_URL when that is set."},
+	{Path: "server.name", Replacement: "servers",
+		Description: "Name under which the server is registered in each agent's MCP configuration."},
+	{Path: "server_name", Replacement: "servers",
+		Description: "Name under which the server is registered in each agent's MCP configuration."},
+	{Path: "server.auth", Replacement: "servers",
+		Description: "The server requires a bearer token; the clients then send the token.",
+		Previous: []string{
+			"The server requires a bearer token; the clients then send the one read from token_env.",
+		}},
+	{Path: "auth", Replacement: "servers",
+		Description: "The server requires a bearer token; the clients then send the token.",
+		Previous: []string{
+			"The server requires a bearer token; the clients then send the one read from token_env.",
+		}},
+	{Path: "server.token", Replacement: "servers",
+		Description: "The bearer token: ${NAME} reads it from the environment variable NAME (an unattended run falls back to the private token file `connect` wrote), anything else is the token itself, and the file is then kept private (mode 0600). The agents' MCP entries can only name a variable, so a literal token has them read $CARTOGRAPHER_TOKENS."},
+	{Path: "token", Replacement: "servers",
+		Description: "The bearer token: ${NAME} reads it from the environment variable NAME (an unattended run falls back to the private token file `connect` wrote), anything else is the token itself, and the file is then kept private (mode 0600). The agents' MCP entries can only name a variable, so a literal token has them read $CARTOGRAPHER_TOKENS."},
+	{Path: "server.allow_insecure_http", Replacement: "servers",
+		Description: "Accept a plain http:// server.url that is not loopback, sending the bearer token in clear. Off by default: the client refuses such a URL. Set by `connect --allow-insecure-http`; CARTOGRAPHER_ALLOW_INSECURE_HTTP=1 allows one run."},
+	{Path: "allow_insecure_http", Replacement: "servers",
+		Description: "Accept a plain http:// server.url that is not loopback, sending the bearer token in clear. Off by default: the client refuses such a URL. Set by `connect --allow-insecure-http`; CARTOGRAPHER_ALLOW_INSECURE_HTTP=1 allows one run."},
+	{Path: "server.ca_file", Replacement: "servers",
+		Description: "PEM file of the private CA that signed the server's https:// certificate, accepted for the server host only, in addition to the system roots (~ and $HOME are expanded; absolute). Set by `connect --ca-file`; CARTOGRAPHER_CA_FILE wins for one run. Empty: the system roots only."},
+}
+
 // layoutOrder is the order of the keys inside a provider and a knowledge base
 // entry, which the table leaves to the file (the root and the groups follow the
 // table): `Schema.Reorder` and `client realign --reorder` write it.
@@ -108,7 +148,100 @@ func movedTo(from, to string) settingschema.Moved {
 // layoutConflicts lists the keys that data sets at both the old and the new
 // path of the layout with different values: Load and Save refuse such a file
 // (the operator keeps one), and the realignment leaves it as it is.
-func layoutConflicts(data []byte) []string { return Retired.MovedConflicts(data) }
+func layoutConflicts(data []byte) []string {
+	return append(Retired.MovedConflicts(data), settingschema.Registry{Moved: legacyServerKeys}.MovedConflicts(data)...)
+}
+
+// legacyServerPath reports whether path is a key of the single-server form.
+func legacyServerPath(path string) bool {
+	return slices.ContainsFunc(legacyServerRemoved, func(r settingschema.Removed) bool { return r.Path == path })
+}
+
+// hasServerForm reports whether root holds a key of the single-server form.
+func hasServerForm(root *yaml.Node) bool {
+	return pairIndex(root, "server") >= 0 || slices.ContainsFunc(legacyServerKeys, func(m settingschema.Moved) bool { return pairIndex(root, m.From) >= 0 })
+}
+
+// foldServerIntoList rewrites server: and the flat server keys of root as a
+// one-entry servers: list. The key and value nodes are reused, so comments and
+// unknown keys travel with them. A file without those keys is left as it is.
+func foldServerIntoList(root *yaml.Node) ([]settingschema.Change, error) {
+	if !hasServerForm(root) {
+		return nil, nil
+	}
+	if pairIndex(root, "servers") >= 0 {
+		return nil, errors.New("both servers: and the single-server keys (server:, server_url, ...) are set: keep servers: and remove the others")
+	}
+	entry := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	at := -1
+	var head, foot string
+	if i := pairIndex(root, "server"); i >= 0 {
+		k, v := root.Content[i], root.Content[i+1]
+		if v.Kind == yaml.AliasNode {
+			v = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: slices.Clone(v.Alias.Content)}
+		}
+		switch {
+		case v.Kind == yaml.MappingNode:
+			entry = v
+			entry.Style = 0
+		case v.Tag != "!!null":
+			return nil, errors.New("server: is not a mapping: fix it first")
+		}
+		at, head, foot = i, k.HeadComment, k.FootComment
+		if k.LineComment != "" {
+			head = strings.TrimLeft(head+"\n"+k.LineComment, "\n")
+		}
+		root.Content = slices.Delete(root.Content, i, i+2)
+	}
+	// In the order of the entry's keys: name, url, auth, token, the flag.
+	for _, leaf := range []string{"name", "url", "auth", "token", "allow_insecure_http"} {
+		for _, m := range legacyServerKeys {
+			i := pairIndex(root, m.From)
+			if m.To != "server."+leaf || i < 0 {
+				continue
+			}
+			k, v := root.Content[i], root.Content[i+1]
+			if at < 0 || i < at {
+				at, head, k.HeadComment = i, k.HeadComment, ""
+			}
+			root.Content = slices.Delete(root.Content, i, i+2)
+			if at > i {
+				at -= 2
+			}
+			if pairIndex(entry, leaf) < 0 { // equal values otherwise (layoutConflicts)
+				k.Value = leaf
+				entry.Content = append(entry.Content, k, v)
+			}
+		}
+	}
+	// An empty url said nothing, and a list entry takes the default for one that
+	// is absent.
+	if i := pairIndex(entry, "url"); i >= 0 && entry.Content[i+1].Value == "" {
+		entry.Content = slices.Delete(entry.Content, i, i+2)
+	}
+	// name is written out, so that a second server needs no guess. Decoded, not
+	// looked up: a merge key may carry it.
+	var named struct {
+		Name *string `yaml:"name"`
+	}
+	if err := entry.Decode(&named); err != nil {
+		return nil, fmt.Errorf("server: %w", err)
+	}
+	name := defaultServerName
+	if named.Name != nil && *named.Name != "" {
+		name = *named.Name
+	} else if i := pairIndex(entry, "name"); i >= 0 {
+		entry.Content[i+1].Value, entry.Content[i+1].Tag = name, "!!str"
+	} else {
+		entry.Content = append([]*yaml.Node{scalarKey("name"), {Kind: yaml.ScalarNode, Tag: "!!str", Value: name}}, entry.Content...)
+	}
+	key := scalarKey("servers")
+	key.HeadComment, key.FootComment = head, foot
+	list := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{entry}}
+	root.Content = slices.Insert(root.Content, at, key, list)
+	return []settingschema.Change{{Kind: settingschema.ChangeMoved, Path: "server",
+		Detail: "now a one-entry servers: list (name " + name + "); add a second server with `cartographer connect --server-url <url> --server-name <name>`"}}, nil
+}
 
 // migrateLayout moves the keys of the old flat layout into their groups in
 // data, comments kept, for a save over a file the realignment has not reached
@@ -129,17 +262,26 @@ func migrateLayout(data []byte) ([]byte, error) {
 	for _, m := range Retired.Moved {
 		pending = pending || pairIndex(root, strings.SplitN(m.From, ".", 2)[0]) >= 0
 	}
-	if !pending {
+	if !pending && !hasServerForm(root) {
 		return data, nil
 	}
-	// splitReadMin changed doc in place: the conflicts and the moves read it.
+	// The conflicts are read before the fold takes the flat keys away.
 	if split, err := settingschema.Encode(&doc); err == nil {
 		data = split
 	}
 	if c := layoutConflicts(data); len(c) > 0 {
 		return nil, fmt.Errorf("%s", strings.Join(c, "; "))
 	}
-	out, _, err := schemaFor(&doc).Realign(data, settingschema.Registry{Moved: Retired.Moved, Order: layoutOrder, ReorderOnMove: true})
+	folded, err := foldServerIntoList(root)
+	if err != nil {
+		return nil, err
+	}
+	if len(folded) > 0 {
+		if data, err = settingschema.Encode(&doc); err != nil {
+			return nil, err
+		}
+	}
+	out, _, err := Schema.Realign(data, settingschema.Registry{Removed: legacyServerRemoved, Moved: Retired.Moved, Order: layoutOrder, ReorderOnMove: true})
 	return out, err
 }
 
@@ -210,25 +352,30 @@ func ReorderFile(dir, version string) (rep settingschema.Report, backup string, 
 func realignFile(dir, version string, reg settingschema.Registry) (rep settingschema.Report, backup string, err error) {
 	// The realignment copies the file's mode to the rewrite and to the backup:
 	// with a literal token in it, close the file first so neither is open.
-	table := Schema
 	if data, rerr := os.ReadFile(Path(dir)); rerr == nil {
-		var doc yaml.Node
-		if yaml.Unmarshal(data, &doc) == nil {
-			table = schemaFor(&doc)
-		}
 		var y struct {
 			Token  string `yaml:"token"`
 			Server struct {
 				Token string `yaml:"token"`
 			} `yaml:"server"`
+			Servers []struct {
+				Token string `yaml:"token"`
+			} `yaml:"servers"`
 		}
-		if yaml.Unmarshal(data, &y) == nil && ((&Config{Token: y.Token}).LiteralToken() != "" || (&Config{Token: y.Server.Token}).LiteralToken() != "") {
-			if terr := tightenFile(Path(dir)); terr != nil {
-				return settingschema.Report{}, "", terr
+		if yaml.Unmarshal(data, &y) == nil {
+			literal := func(t string) bool { return (&Config{Token: t}).LiteralToken() != "" }
+			private := literal(y.Token) || literal(y.Server.Token)
+			for _, s := range y.Servers {
+				private = private || literal(s.Token)
+			}
+			if private {
+				if terr := tightenFile(Path(dir)); terr != nil {
+					return settingschema.Report{}, "", terr
+				}
 			}
 		}
 	}
-	return table.RealignFileWith(Path(dir), reg, version, func(data []byte) ([]byte, []settingschema.Change, error) {
+	return Schema.RealignFileWith(Path(dir), reg, version, func(data []byte) ([]byte, []settingschema.Change, error) {
 		return prepareRealign(dir, data)
 	})
 }
@@ -251,6 +398,9 @@ func prepareRealign(dir string, data []byte) ([]byte, []settingschema.Change, er
 		return data, nil, nil // Realign reports a file it cannot read
 	}
 	root := doc.Content[0]
+	if c := layoutConflicts(data); len(c) > 0 {
+		return data, nil, fmt.Errorf("%s", strings.Join(c, "; "))
+	}
 	var changes []settingschema.Change
 
 	// agents into the state file, and the approvals and the opt-outs into the
@@ -375,12 +525,23 @@ func prepareRealign(dir string, data []byte) ([]byte, []settingschema.Change, er
 			edited = true
 		}
 	}
-	if !edited {
+	// Last: the token_env step looks for token at the root or under server.
+	folded, err := foldServerIntoList(root)
+	if err != nil {
+		return data, nil, err
+	}
+	changes = append(changes, folded...)
+	if !edited && len(folded) == 0 {
 		return data, changes, nil
 	}
 	out, err := settingschema.Encode(&doc)
 	if err != nil {
 		return data, nil, err
+	}
+	// An alias that the move put before its anchor must not reach the disk.
+	var check yaml.Node
+	if err := yaml.Unmarshal(out, &check); err != nil {
+		return data, nil, fmt.Errorf("the rewrite would not parse (%w): nothing is written", err)
 	}
 	return out, changes, nil
 }
