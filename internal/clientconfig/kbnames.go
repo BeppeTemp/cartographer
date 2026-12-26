@@ -66,7 +66,7 @@ func KBNames(perServer, ancestors map[string][]string) (names []string, qualifie
 type MovedError struct{ KB, Was, Now string }
 
 func (e *MovedError) Error() string {
-	return fmt.Sprintf("KB %q was served by %s and is now served by %s: use %s or %s", e.KB, e.Was, e.Now, QualifiedName(e.Was, e.KB), QualifiedName(e.Now, e.KB))
+	return fmt.Sprintf("KB %q was served by %s and is now served by %s", e.KB, e.Was, e.Now)
 }
 
 // Resolve says which server of c the KB called name belongs to, and its bare
@@ -92,12 +92,33 @@ func (c *Config) Resolve(name string, perServer map[string][]string) (server, kb
 	case 0:
 		return "", name, nil
 	case 1:
-		if was := c.BoundAt[name]; was != "" && was != servers[0] && slices.Contains(c.ServerNames(), was) {
-			return "", "", &MovedError{name, was, servers[0]}
-		}
 		return servers[0], name, nil
 	}
 	return "", "", fmt.Errorf("KB %q is served by %s: use %s", name, joinLast(servers, "and"), joinLast(spellings, "or"))
+}
+
+// Moved refuses a bare bound name that another server has now than the one it
+// was bound to: it is never re-pointed on its own. The old server is listed
+// still, or left the list and is still remembered; a sole server renamed or
+// replaced is neither.
+func (c *Config) Moved(name string, perServer map[string][]string) error {
+	was := c.BoundAt[name]
+	now, _, err := c.Resolve(name, perServer)
+	if was == "" || err != nil || now == "" || now == was {
+		return nil
+	}
+	if !slices.Contains(c.ServerNames(), was) && !slices.ContainsFunc(c.Departed, func(d DepartedServer) bool { return d.Name == was }) {
+		return nil
+	}
+	return &MovedError{name, was, now}
+}
+
+// ResolveTyped is Resolve for a name a person typed, refused when it moved.
+func (c *Config) ResolveTyped(name string, perServer map[string][]string) (server, kb string, err error) {
+	if err := c.Moved(name, perServer); err != nil {
+		return "", "", err
+	}
+	return c.Resolve(name, perServer)
 }
 
 // RunName is the name a bound KB has in this run, the file keeping it as typed:

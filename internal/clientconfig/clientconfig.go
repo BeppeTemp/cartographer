@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/BeppeTemp/cartographer/internal/settingschema"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -135,6 +136,10 @@ type Config struct {
 	Departed []DepartedServer `yaml:"-"`
 	// BoundAt is the server each bare bound name last resolved to (NoteBound).
 	BoundAt map[string]string `yaml:"-"`
+	// named are the servers the state knew at Load (TokenFileFrom).
+	named []DepartedServer
+	// renamedConsent and renamedDerived: ApplyRenames changed them.
+	renamedConsent, renamedDerived bool
 	// HeldServers are servers a sync holds though they answer: its pull skips them.
 	HeldServers map[string]error `yaml:"-"`
 
@@ -852,7 +857,11 @@ func Load(dir string) (*Config, error) {
 			}
 		}
 		cfg.readCaches(state)
-		cfg.BoundAt = state.BoundAt
+		cfg.named = state.named()
+		// Only what a binding still names with no server is remembered.
+		cfg.BoundAt = maps.Clone(state.BoundAt)
+		bare := cfg.typedBare()
+		maps.DeleteFunc(cfg.BoundAt, func(n, _ string) bool { return !slices.Contains(bare, n) })
 		cfg.UnnamedKBs = state.UnnamedKBs
 		cfg.UnnamedLoggedKBs = state.UnnamedLoggedKBs
 		if state.Agents != nil {
@@ -998,7 +1007,23 @@ func Save(dir string, cfg *Config) error {
 	if err := writeState(dir, cfg); err != nil {
 		return err
 	}
-	return writeYAML(dir, doc, cfg.holdsLiteralToken())
+	if err := writeYAML(dir, doc, cfg.holdsLiteralToken()); err != nil {
+		return err
+	}
+	// Only now: a save that failed leaves every file where its server, under the
+	// old name, reads it.
+	if cfg.renamedConsent {
+		if err := SaveConsent(dir, cfg.Consent()); err != nil {
+			return err
+		}
+	}
+	if cfg.renamedDerived {
+		if err := SaveDerived(dir, cfg.Derived()); err != nil {
+			return err
+		}
+	}
+	cfg.renamedConsent, cfg.renamedDerived = false, false
+	return cfg.moveTokenFiles(dir)
 }
 
 // SaveWouldRewrite reports whether Save would change the bytes of the YAML file
@@ -1361,6 +1386,8 @@ func (c *Config) Bind(provider, kb string) error {
 	if c.Clients == nil {
 		c.Clients = make(map[string]ClientBinding)
 	}
+	// Binding a name again accepts the server that has it now (Moved).
+	delete(c.BoundAt, kb)
 	binding := c.Clients[provider]
 	// The marker is replaced by the list [kb], with no lineage keys: it had none.
 	binding.FollowsServer = false

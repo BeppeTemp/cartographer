@@ -983,9 +983,15 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 	var allProjs []syncProjection
 	for _, name := range connectedProviders {
 		ps, perr := projectionsFor(cfg, name, dir)
-		if several && perr == nil {
+		if perr == nil {
 			// As sync: the folders' KBs are judged too.
-			if _, waiting := fleet.holdAmbiguous([]string{name}, ps, nil); len(waiting) > 0 {
+			var waiting []providerFailure
+			served := cachedKBs(cfg)
+			if several {
+				_, waiting = fleet.holdAmbiguous([]string{name}, ps, nil)
+				served = fleet.perServer
+			}
+			if _, waiting = holdBare(cfg, served, []string{name}, ps, waiting); len(waiting) > 0 {
 				perr = waiting[0].Err
 			}
 		}

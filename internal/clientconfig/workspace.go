@@ -524,6 +524,9 @@ func (c *Config) BindWorkspaceWith(provider, dir string, kbs []string, opts Bind
 			exclude = append(exclude, kb)
 		}
 	}
+	for _, kb := range kbs {
+		delete(c.BoundAt, kb) // as Bind
+	}
 	if c.Workspaces == nil {
 		c.Workspaces = map[string][]WorkspaceBinding{}
 	}

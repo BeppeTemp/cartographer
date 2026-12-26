@@ -24,9 +24,11 @@ does not read `servers:`.
 - Old keys beside `servers:` are never merged: the rewrite refuses and writes nothing.
 - A KB name is `<server>/<kb>` only when two servers serve the same name; a stored bare binding is kept as
   typed, never silently re-pointed, and `<server>/<kb>` still reaches its KB once the other server drops it.
-  The state file remembers the server each one resolved to: when another takes the name over, it is held.
+  The state file remembers the server each one resolved to, the sole one included, and follows a rename: when
+  another takes the name over, or the owner leaves while another serves it, the provider is held until the name is
+  bound again. Only its own bare names hold a provider.
 - A write never takes the first of several servers: `call` refuses a bare name two of them serve, as the bridge
-  does; a read takes the first and says `server: <name>`.
+  does, and one naming no KB; a read takes the first and says `server: <name>`.
 - A server that left the list whose url a newly listed name has was renamed; any other left.
 - Of several loopback servers, `kb rename` and `kb unmount` take the one on the local server config's port, and
   refuse when that does not tell.
@@ -39,5 +41,7 @@ does not read `servers:`.
 - The state file keeps each server's url and the ones that left the list, until their MCP entries are removed;
   an entry that is not under that url is not ours to remove.
 - The state file keeps the list's order: a later server that becomes first is refused while the old first's
-  token file is there, or when it would be sent `$CARTOGRAPHER_TOKENS`.
+  token file is there, or when it would be sent `$CARTOGRAPHER_TOKENS`. A sole server that takes a token has its
+  name and url kept for the same check.
+- A token file moves only after the config is saved; until then it is read under its old name.
 - **Downgrade:** restore `.cartographer.yaml.bak-<version>` before running the older client.

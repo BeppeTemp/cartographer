@@ -25,3 +25,24 @@ func TestRemoveSigningKeys_EveryNameOfTheKB(t *testing.T) {
 		}
 	}
 }
+
+// A rename follows into the consent to a workspace, written only with the save.
+func TestApplyRenames_Consent(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cfg := &Config{ServerName: "work", ServerURL: "https://a.example.com/mcp"}
+	cfg.Departed = []DepartedServer{{Name: "s1", RenamedTo: "work", KBs: []string{"kb-a"}, First: true}}
+	cfg.consent = []DerivedConsent{{KB: "s1/kb-a", Path: home, Remote: "https://git.example.com/r"}}
+	cfg.derived.Bindings = map[string][]DerivedBinding{"claude": {{Path: home, Remote: "https://git.example.com/r", KBs: []string{"s1/kb-a"}}}}
+	cfg.ApplyRenames()
+	if got := LoadConsent(home); len(got) != 0 {
+		t.Fatalf("written before the save: %v", got)
+	}
+	if err := Save(home, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadConsent(home); len(got) != 1 || got[0].KB != "work/kb-a" {
+		t.Errorf("consent = %v", got)
+	}
+}

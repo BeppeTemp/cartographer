@@ -171,7 +171,7 @@ func (b *Bridge) routeCall(routes []route, params json.RawMessage) (route, json.
 	write := client.ToolRequiresWrite(tool)
 	server := ""
 	bare := func(name string) (string, error) {
-		s, kb, err := b.Cfg.Resolve(name, b.servers.perServer)
+		s, kb, err := b.Cfg.ResolveTyped(name, b.servers.perServer)
 		if !write && b.Only != "" && slices.Contains(b.servers.perServer[b.Only], name) {
 			s, kb, err = b.Only, name, nil
 		}

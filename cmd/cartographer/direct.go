@@ -242,7 +242,7 @@ func resolveConfigTarget(f *directFlags, kbs []string, provider, dir string) (*t
 			case len(kbs) != 1:
 				t.WriteErr = errors.New("pass kb=<name>: no KB is named and there are several servers, and a write never takes the first")
 			default:
-				if _, _, err := cfg.Resolve(kbs[0], perServer); err != nil {
+				if _, _, err := cfg.ResolveTyped(kbs[0], perServer); err != nil {
 					t.WriteErr = fmt.Errorf("--kb %s: %w", kbs[0], err)
 				}
 			}
@@ -262,7 +262,7 @@ func resolveConfigTarget(f *directFlags, kbs []string, provider, dir string) (*t
 		} else {
 			// mcp: as its bridge, a bare name two servers serve is refused.
 			for _, kb := range kbs {
-				if _, _, err := cfg.Resolve(kb, perServer); err != nil {
+				if _, _, err := cfg.ResolveTyped(kb, perServer); err != nil {
 					return nil, fmt.Errorf("--kb %s: %w", kb, err)
 				}
 			}
@@ -340,7 +340,7 @@ func kbServer(cfg *clientconfig.Config, server, name string) (*clientconfig.Conf
 		}
 		server, name = s, kb
 	} else if server == "" && name != "" && len(cfg.ServerNames()) > 1 {
-		s, _, err := cfg.Resolve(name, cachedKBs(cfg))
+		s, _, err := cfg.ResolveTyped(name, cachedKBs(cfg))
 		if err != nil {
 			return nil, "", err
 		}

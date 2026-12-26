@@ -138,7 +138,7 @@ func resolveTokenErr(cfg *clientconfig.Config) (string, error) {
 		return "", nil
 	}
 	// The file of this server only: the first server's token goes to no other.
-	return clientconfig.ReadServerToken(dir, cfg.TokenServer())
+	return cfg.ReadTokenFile(dir)
 }
 
 // tokenEnvName returns the environment variable resolveToken reads for cfg, or
@@ -679,6 +679,9 @@ func fetchMergedManifest(cfg *clientconfig.Config) (contract.Manifest, error) {
 func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manifest, error) {
 	cfg = withMergedKnown(cfg)
 	// A bare name two servers serve says which spellings to use.
+	if err := cfg.Moved(kb, cachedKBs(cfg)); err != nil {
+		return contract.Manifest{}, err
+	}
 	kb = cfg.RunName(kb)
 	server, _, err := cfg.Resolve(kb, cachedKBs(cfg))
 	if err != nil {
