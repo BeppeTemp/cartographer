@@ -387,13 +387,28 @@ func trayClientTarget() (tray.ClientTarget, error) {
 	if err != nil {
 		return tray.ClientTarget{}, err
 	}
+	target := trayTargetOf(cfg)
+	if names := cfg.ServerNames(); len(names) > 1 {
+		for _, name := range names[1:] {
+			view, err := cfg.ForServer(name)
+			if err != nil {
+				return tray.ClientTarget{}, err
+			}
+			target.Others = append(target.Others, trayTargetOf(view))
+		}
+	}
+	return target, nil
+}
+
+// trayTargetOf is one server's URL with its own token and TLS rules.
+func trayTargetOf(cfg *clientconfig.Config) tray.ClientTarget {
 	return tray.ClientTarget{
 		Present:           true,
 		ServerURL:         cfg.ServerURL,
 		Token:             resolveToken(cfg),
 		AllowInsecureHTTP: cfg.InsecureHTTPAllowed(),
 		Auth:              cfg.Auth,
-	}, nil
+	}
 }
 
 // trayAgentRow maps one provider of the status snapshot. Only "in_sync" and

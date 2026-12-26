@@ -19,10 +19,13 @@ import (
 // its file and the schema of the version it runs. Entries have the JSON shape
 // of the server's own settings entries, so the Atlas reads both alike.
 type SettingsReport struct {
-	Machine   string        `json:"machine"`
-	Version   string        `json:"version"`
-	ServerURL string        `json:"server_url"`
-	Entries   []ReportEntry `json:"entries"`
+	Machine   string `json:"machine"`
+	Version   string `json:"version"`
+	ServerURL string `json:"server_url"`
+	// Servers lists every server when the file names two or more (additive);
+	// ServerURL is the first one's.
+	Servers []ReportServer `json:"servers,omitempty"`
+	Entries []ReportEntry  `json:"entries"`
 	// YAML is the .cartographer.yaml as it is on disk, commented by the schema
 	// when Save wrote it, with the value of every secret key replaced by
 	// SecretRedacted; "" when the machine has no file yet.
@@ -39,6 +42,12 @@ type SettingsReport struct {
 	// owns the plugin store. Always a list, possibly empty, on a client that
 	// knows the field: an absent field means an older client, not "none".
 	Plugins []ReportPlugin `json:"plugins"`
+}
+
+// ReportServer is one server of the client's list.
+type ReportServer struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
 }
 
 // ReportPlugin is one installed plugin: what `plugin list` prints, and
@@ -350,6 +359,18 @@ func report(data []byte, machine, version string) (*SettingsReport, error) {
 		}
 	}
 	list := lookup(&values, "servers")
+	if list != nil && len(list.Content) > 1 {
+		for _, item := range list.Content {
+			var srv ReportServer
+			if n := lookup(item, "name"); n != nil {
+				_ = n.Decode(&srv.Name)
+			}
+			if n := lookup(item, "url"); n != nil {
+				_ = n.Decode(&srv.URL)
+			}
+			r.Servers = append(r.Servers, srv)
+		}
+	}
 	for _, k := range Schema.Keys {
 		// The list itself is not an entry: its keys are.
 		if k.Path == "servers" {
