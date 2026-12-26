@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -986,7 +987,14 @@ func (b *Bridge) forward(ctx context.Context, scope Scope, raw []byte, m message
 			if m.Method == "initialize" && resp.StatusCode == http.StatusOK {
 				b.noteInitializeResult(body)
 			}
-			if fix != nil {
+			out, ok := b.relayable(body, m)
+			if !ok {
+				if m.isRequest() {
+					b.writeError(m.ID, -32000, reqURL+" answered another request")
+				}
+				return
+			}
+			if body = out; fix != nil {
 				body = fix(body)
 			}
 			b.write(body)
@@ -1033,6 +1041,18 @@ func (b *Bridge) relayEvents(r io.Reader, fix func([]byte) []byte, m message) {
 				unmatched = client.Escape(client.Unmatched(ev))
 				return
 			}
+			// Over several servers nothing follows a request's answer.
+			if answered && b.perServer {
+				return
+			}
+			out, ok := b.relayable(ev, m)
+			if !ok {
+				if client.Classify(ev) == client.Response {
+					unmatched = "a response to another request"
+				}
+				return
+			}
+			ev = out
 			var em message
 			if json.Unmarshal(ev, &em) == nil && em.isResponse() && string(em.ID) == string(m.ID) {
 				answered = true
@@ -1069,6 +1089,91 @@ func (b *Bridge) relayEvents(r io.Reader, fix func([]byte) []byte, m message) {
 		}
 		b.writeError(m.ID, -32000, reason)
 	}
+}
+
+// relayable is what of a server's answer to m goes on the session's stdout.
+// With several servers that is the response to m and notifications, rebuilt
+// from the members checked here: a server never answers a call sent to another,
+// nor asks the client anything, and its bytes could say both to a reader that
+// takes member names in any case.
+func (b *Bridge) relayable(raw []byte, m message) ([]byte, bool) {
+	if !b.perServer {
+		return raw, true
+	}
+	in, ok := envelope(raw)
+	if !ok {
+		return nil, false
+	}
+	out := map[string]json.RawMessage{"jsonrpc": json.RawMessage(`"2.0"`)}
+	id, hasID := in["id"]
+	keep := []string{"result", "error"}
+	if method, call := in["method"]; call {
+		var name string
+		if hasID || json.Unmarshal(method, &name) != nil || name == "" {
+			return nil, false
+		}
+		keep = []string{"method", "params"}
+	} else {
+		_, result := in["result"]
+		_, failed := in["error"]
+		if !m.isRequest() || !hasID || result == failed || !sameID(m.ID, id) {
+			return nil, false
+		}
+		out["id"] = m.ID // as the client sent it
+	}
+	for _, k := range keep {
+		if v, has := in[k]; has {
+			out[k] = v
+		}
+	}
+	body, err := json.Marshal(out)
+	return body, err == nil
+}
+
+// envelope is the members of the object raw under their exact names. A name
+// given twice, or a JSON-RPC one in another case, refuses the message.
+func envelope(raw []byte) (map[string]json.RawMessage, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, false
+	}
+	out := map[string]json.RawMessage{}
+	for dec.More() {
+		t, err := dec.Token()
+		name, isName := t.(string)
+		var v json.RawMessage
+		if err != nil || !isName || dec.Decode(&v) != nil {
+			return nil, false
+		}
+		if _, twice := out[name]; twice || slices.ContainsFunc([]string{"jsonrpc", "id", "method", "params", "result", "error"}, func(k string) bool {
+			return k != name && strings.EqualFold(k, name)
+		}) {
+			return nil, false
+		}
+		out[name] = v
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, false
+	}
+	_, err := dec.Token()
+	return out, errors.Is(err, io.EOF)
+}
+
+// sameID compares two ids as values: one string may be written in several ways.
+func sameID(a, b json.RawMessage) bool {
+	value := func(raw json.RawMessage) (v any) {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if dec.Decode(&v) != nil {
+			return nil
+		}
+		return v
+	}
+	switch v := value(a).(type) {
+	case string, json.Number:
+		return v == value(b)
+	}
+	return false
 }
 
 // metaProtocol reads the 2026-07-28 revision's per-request protocol version.
