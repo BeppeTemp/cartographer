@@ -1787,7 +1787,7 @@ func buildProjectionManifests(st syncStreams, cfg *clientconfig.Config, projecti
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("%s: %w%s", p.Label(), err, lineageCollisionHint(p, err))
 		}
-		verified, err := provisioning.VerifiedManifest(merged, pins)
+		verified, err := verifiedManifest(merged, pins, cs.Qualified)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("%s: %w", p.Label(), err)
 		}

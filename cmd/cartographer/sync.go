@@ -474,87 +474,19 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	// .cartographer.yaml first, so a failed sync_pull, an unverifiable
 	// signature or a cross-KB collision (D171) left a machine reconfigured for
 	// a sync that never happened — and the error said nothing about it.
-	facts, healthErr := enumerateKBs(cfg.ServerURL, cfg.Auth, cfg.Token, cfg.InsecureHTTPAllowed())
-	kbs := facts.Names
-	var entriesByProvider map[string][]mcpEntry
-	var entryKBs []string
-	var held []heldKB
-	var routedPath string
-	if healthErr != nil {
-		fmt.Fprint(errw, slowSyncWarning(healthErr))
-	} else {
-		// The server that answers now may not be the one this client's state
-		// was materialized against (D142): say so once, then sync normally.
-		// The sync wording, not the status/doctor one: this run is the repair
-		// (D220).
-		if notice := syncServerChangeNotice(dir, targets, facts.Version); notice != "" {
-			fmt.Fprintln(out, notice)
+	// The first server's view is cfg itself, so its cache is saved below.
+	var answer serverFactsResult
+	for _, name := range activeServers(cfg) {
+		view, err := serverView(cfg, name)
+		if err != nil {
+			return syncResult{}, err
 		}
-		entryKBs = kbs
-		if !facts.Listed {
-			entryKBs = nil
-		}
-		switch kbListAnswer(facts, healthErr) {
-		case kbAnswerAnonymous:
-			// A server with auth that lists no KB to this caller has not
-			// answered which KBs the token reads (the token is unset or not
-			// accepted as an identity): the KBs this client follows stay as they
-			// were, instead of leaving for want of an answer.
-			if cfg.Auth && len(previousKnownKBs) > 0 {
-				fmt.Fprintln(errw, "warning: the server did not list its KBs (is the token set and valid?): the KBs this client follows are left as they were")
-				kbs = append([]string(nil), previousKnownKBs...)
-				entryKBs = kbs
-			}
-		}
-		// A KB the server was told to serve and could not mount now is held, not
-		// removed: it is not pulled (cfg.KnownKBs below is the live list), its
-		// lock entries and region of the block stay, its per-KB entry is kept,
-		// and it stays in known_kbs so the next sync still knows it.
-		if facts.health != nil {
-			// A transversal KB is held too when the server lists it in
-			// skipped_kbs, even if the last sync did not know it: the failed
-			// pull would otherwise stop the whole bundle-only projection of
-			// its provider. heldKBs is the one function that decides it.
-			held = heldKBs(previousKnownKBs, kbs, facts.health.SkippedKBs, declaredTransversal(cfg, targets))
-			// Runtime only: Config.TransversalKBs leaves the held ones out of
-			// the pull set, the projection and the derivation candidates.
-			cfg.HeldKBs = heldNames(held)
-			defer func() { cfg.HeldKBs = nil }()
-		}
-		if names := heldNames(held); len(names) > 0 && entryKBs != nil {
-			entryKBs = withRetainedKBs(entryKBs, names)
-		}
-		// A listed, empty answer (an identified token that reads no KB) is the
-		// answer a provider that follows the server follows to none: it says so,
-		// for the KBs that actually leave (a KB held for a failed mount does not).
-		if kbListAnswer(facts, healthErr) == kbAnswerEmpty {
-			var leaving []string
-			for _, kb := range previousKnownKBs {
-				if !slices.Contains(heldNames(held), kb) {
-					leaving = append(leaving, kb)
-				}
-			}
-			if len(leaving) > 0 && len(followingProviders(cfg, targets)) > 0 {
-				if opts.DryRun {
-					fmt.Fprintln(out, "[dry-run] would remove: the server lists no KB for this token: every KB this client follows leaves")
-				} else {
-					fmt.Fprintln(out, "the server lists no KB for this token: every KB this client follows leaves")
-				}
-			}
-		}
-		// D187: the live topology wins over the persisted one, and is persisted
-		// with the rest of the server-owned cache below.
-		routedPath = facts.RoutedPath
-		cfg.ServerRoutedPath = routedPath
-		cfg.ServerMountMode = ""
-		if routedPath != "" {
-			cfg.ServerMountMode = "routed"
-		}
-		// Refresh the in-memory cache so the manifest pull below resolves
-		// default bindings against what the server mounts now. Persisting it
-		// is step 6: until the manifest is in hand, nothing on disk changes.
-		cfg.KnownKBs = kbs
+		answer = syncOneServerFacts(out, errw, view, dir, targets, opts.DryRun)
 	}
+	defer func() { cfg.HeldKBs = nil }()
+	facts, healthErr, kbs, held := answer.facts, answer.healthErr, answer.kbs, answer.held
+	entryKBs, routedPath := answer.entryKBs, answer.routedPath
+	var entriesByProvider map[string][]mcpEntry
 
 	// D193: one applied state per projection. A provider in the default scope
 	// has exactly one — the global catalogue, byte-identical to before — and a
