@@ -1,0 +1,93 @@
+package clientconfig
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/BeppeTemp/cartographer/internal/configurator"
+)
+
+// A KB is named bare, and <server>/<kb> only when two servers serve the same
+// bare name. A server never serves a "/" in a KB name, so the two forms cannot
+// be confused.
+
+// QualifiedName is the name of kb as served by server.
+func QualifiedName(server, kb string) string { return server + "/" + kb }
+
+// SplitQualified splits <server>/<kb>. ok is false for a bare or malformed
+// name. Both halves have the alphabet of a server name, which is also the
+// server's rule for a KB name.
+func SplitQualified(name string) (server, kb string, ok bool) {
+	server, kb, ok = strings.Cut(name, "/")
+	if !ok || !configurator.ValidServerName(server) || !configurator.ValidServerName(kb) {
+		return "", "", false
+	}
+	return server, kb, true
+}
+
+// KBNames merges the KB names of several servers (server name to the bare names
+// it serves). names holds a bare name served by one server as it is, and one
+// served by several once per server, qualified; qualified maps each of the
+// latter to its server. Servers are taken in name order, the names of each in
+// the order it lists them.
+func KBNames(perServer map[string][]string) (names []string, qualified map[string]string) {
+	servedBy := map[string]map[string]bool{}
+	for server, kbs := range perServer {
+		for _, kb := range kbs {
+			if servedBy[kb] == nil {
+				servedBy[kb] = map[string]bool{}
+			}
+			servedBy[kb][server] = true
+		}
+	}
+	qualified = map[string]string{}
+	for _, server := range slices.Sorted(maps.Keys(perServer)) {
+		for _, kb := range perServer[server] {
+			name := kb
+			if len(servedBy[kb]) > 1 {
+				name = QualifiedName(server, kb)
+				qualified[name] = server
+			}
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	return names, qualified
+}
+
+// Resolve says which server of c the KB called name belongs to, and its bare
+// name there. A qualified name belongs to the server it says, whether or not
+// that server lists the KB now. A bare name served by several servers is an
+// error naming each spelling. A name no server of c answers for is not an
+// error: server is "" and kb is name, for the caller's stale-binding handling.
+func (c *Config) Resolve(name string, perServer map[string][]string) (server, kb string, err error) {
+	if s, k, ok := SplitQualified(name); ok {
+		if slices.Contains(c.ServerNames(), s) {
+			return s, k, nil
+		}
+		return "", name, nil
+	}
+	var servers, spellings []string
+	for _, s := range c.ServerNames() {
+		if slices.Contains(perServer[s], name) {
+			servers = append(servers, s)
+			spellings = append(spellings, QualifiedName(s, name))
+		}
+	}
+	switch len(servers) {
+	case 0:
+		return "", name, nil
+	case 1:
+		return servers[0], name, nil
+	}
+	return "", "", fmt.Errorf("KB %q is served by %s: use %s", name, joinLast(servers, "and"), joinLast(spellings, "or"))
+}
+
+// joinLast is "a, b <conj> c"; items holds at least two.
+func joinLast(items []string, conj string) string {
+	n := len(items) - 1
+	return strings.Join(items[:n], ", ") + " " + conj + " " + items[n]
+}

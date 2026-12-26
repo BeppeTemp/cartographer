@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -746,5 +747,32 @@ func TestWorkspaceBindings_EmptyKBsReportAsAnEmptyList(t *testing.T) {
 	}
 	if !strings.Contains(string(out), `"kbs":[]`) {
 		t.Errorf("report JSON = %s, want \"kbs\":[]", out)
+	}
+}
+
+func TestBind_QualifiedAndMalformedNames(t *testing.T) {
+	cfg, dir := &Config{}, t.TempDir()
+	if err := cfg.Bind("claude", "s1/kb-a"); err != nil {
+		t.Fatalf("Bind of a qualified name: %v", err)
+	}
+	if err := cfg.BindWorkspace("claude", dir, []string{"s1/kb-a", "kb-b"}); err != nil {
+		t.Fatalf("BindWorkspace of a qualified name: %v", err)
+	}
+	if kbs, _ := cfg.BoundKBs("claude"); !slices.Equal(kbs, []string{"s1/kb-a"}) {
+		t.Errorf("BoundKBs = %v, want the name as typed", kbs)
+	}
+	for _, bad := range []string{"/kb-a", "s1/", "s1/kb/a", "s 1/kb-a", "s1/..", `s1/a\b`} {
+		if err := cfg.Bind("claude", bad); err == nil {
+			t.Errorf("Bind accepted %q", bad)
+		}
+		if err := cfg.BindWorkspace("claude", dir, []string{bad}); err == nil {
+			t.Errorf("BindWorkspace accepted %q", bad)
+		}
+	}
+	if err := cfg.Unbind("claude", "s1/kb-a"); err != nil {
+		t.Fatalf("Unbind: %v", err)
+	}
+	if kbs, _ := cfg.BoundKBs("claude"); len(kbs) != 0 {
+		t.Errorf("after Unbind: %v", kbs)
 	}
 }

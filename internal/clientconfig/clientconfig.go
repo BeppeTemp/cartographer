@@ -1300,7 +1300,7 @@ func (c *Config) Bind(provider, kb string) error {
 	if provider == "" || provider != strings.TrimSpace(provider) {
 		return fmt.Errorf("clientconfig: invalid provider name %q", provider)
 	}
-	if kb == "" || kb != strings.TrimSpace(kb) {
+	if !validKBName(kb) {
 		return fmt.Errorf("clientconfig: invalid KB name %q", kb)
 	}
 	if c.Clients == nil {
