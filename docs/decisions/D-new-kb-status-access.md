@@ -18,6 +18,12 @@ the other totals of `kb_status` count the whole KB, so they get none of them.
 The cost: a new permission flag or gate helper has to be added to `accessFor`
 and to the agreement test.
 
+**The connection's limit.** `access=read`, `access=read-min` and `readonly`
+refuse writes at the routed level, which the KB's handler does not see, so the
+routed handler narrows `access` after the call, per request and never on the
+cached view. It and the routed authorizer ask one function
+(`sessionWriteDenial`), so `limited` is the code a real write gets.
+
 **Alternatives rejected.**
 - A copy of the token's rules: discloses the shape of the role.
 - A list of callable tools: the tool list already says it, and a plugin tool's
