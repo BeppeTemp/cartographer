@@ -37,6 +37,7 @@ Placeholder names only (`kb-a`, `example.com`, `user`).
 | B20 | `status` and `sync` with the server down: exit codes and messages | `test/e2e/optional/34_server_down_exit_codes.sh` |
 | B21 | The upgrade from the previous release: one sync, no new approval, no drift | `test/e2e/optional/26_upgrade_from_previous.sh` |
 | B22 | The messages a user reads on a first run, in plain words | tester |
+| B23 | The KB registry mounts, archives and reactivates a KB with no restart | `test/e2e/scenarios/33_kb_registry.sh` |
 
 ## Adversarial battery
 
