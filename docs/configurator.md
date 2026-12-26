@@ -1901,9 +1901,9 @@ by a sync that could not pull every KB, so a later `approve revoke` is never und
 previews it: `would approve <kind>/<name> [kb:<kb>]: installed before approvals existed, unchanged` for what the real
 sync would approve, `needs_approval` only for the rest, and the marker stays untouched (#1176). A first `connect` of a client with no agent and no install yet writes the marker itself, so its first sync does not rewrite `.cartographer.yaml` (#1302); a client that is already connected keeps it unset until its own first sync.
 
-Written/updated by `connect` in the user's home directory (`~/.cartographer.yaml`, machine-wide —
-`clientconfig.TargetDir`, D52): it records which server the machine is connected to (the connected providers are in the Compass state file, below). One file per machine, not per project: this avoids drift with a provider
-connected in one repo but not another.
+Written/updated by `connect` in the user's home directory (`~/.cartographer.yaml`, machine-wide — `clientconfig.TargetDir`, D52): it records which server the machine is connected to (the connected providers are in the Compass state file, below). One file per machine, not per project: this avoids drift with a provider connected in one repo but not another.
+
+**`servers:`** is the list form of `server:`, one entry per server with the same keys (`name`, `url`, `auth`, `token`, `allow_insecure_http`, `ca_file`). Commands act on the first entry. Each entry needs a `url`, and a `name` (`[A-Za-z0-9_-]`) unless it is the only one; names and urls are unique, and a `server:` or flat key beside the list must say what the first entry says, or the file is refused. A save writes `servers:` when the file has it, else `server:`.
 
 ```yaml
 server:                         # what the machine needs to reach the server (D1731)

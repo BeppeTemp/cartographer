@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/settingschema"
@@ -288,7 +289,7 @@ var secretComments = func() []commentedSecret {
 	for _, k := range Schema.Keys {
 		if k.Secret {
 			leaf := k.Path[strings.LastIndex(k.Path, ".")+1:]
-			out = append(out, commentedSecret{regexp.MustCompile(`^(\s*#\s*` + regexp.QuoteMeta(leaf) + `\s*:\s*)(\S.*)$`), k.Default})
+			out = append(out, commentedSecret{regexp.MustCompile(`^(\s*#\s*(?:-\s+)?` + regexp.QuoteMeta(leaf) + `\s*:\s*)(\S.*)$`), k.Default})
 		}
 	}
 	return out
@@ -340,16 +341,39 @@ func report(data []byte, machine, version string) (*SettingsReport, error) {
 			values = doc
 		}
 	}
+	list := lookup(&values, "servers")
 	for _, k := range Schema.Keys {
-		if k.Hidden {
+		// The servers[] keys are Hidden (no comment in a single-server file):
+		// reported when the file has the list, in place of the server.* ones.
+		leaf, inList := strings.CutPrefix(k.Path, "servers[].")
+		if list != nil && strings.HasPrefix(k.Path, "server.") || list == nil && k.Hidden || k.Hidden && !inList {
 			continue
 		}
 		e := ReportEntry{Key: k.Path, Origin: "default", Description: k.Description, Default: k.Default, Type: k.Type, Values: k.Values}
 		n := lookup(&values, k.Path)
-		if n != nil {
+		switch {
+		case inList:
+			// One value per server, in file order; null where one sets none.
+			var all []any
+			for _, item := range list.Content {
+				var v any
+				if f := lookup(item, leaf); f != nil {
+					e.Origin = "file"
+					_ = f.Decode(&v)
+				}
+				all = append(all, v)
+			}
+			e.Value = all
+			if k.Secret && e.Origin == "file" && !slices.ContainsFunc(all, func(v any) bool { return v != nil && v != "" }) {
+				e.Value = ""
+			}
+			if k.Path == "servers[].url" && len(all) > 0 {
+				r.ServerURL, _ = all[0].(string)
+			}
+		case n != nil:
 			e.Origin = "file"
 			_ = n.Decode(&e.Value)
-		} else {
+		default:
 			_ = yaml.Unmarshal([]byte(k.Default), &e.Value)
 		}
 		if k.Path == "server.url" {
@@ -411,10 +435,22 @@ func lookupAll(doc *yaml.Node, segs []string) []*yaml.Node {
 		return nil
 	}
 	var out []*yaml.Node
+	name, isList := strings.CutSuffix(segs[0], "[]")
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		if n.Content[i].Value == segs[0] {
-			out = append(out, lookupAll(n.Content[i+1], segs[1:])...)
+		if n.Content[i].Value != name {
+			continue
 		}
+		v := n.Content[i+1]
+		if v.Kind == yaml.AliasNode && v.Alias != nil {
+			v = v.Alias
+		}
+		if isList && v.Kind == yaml.SequenceNode {
+			for _, item := range v.Content {
+				out = append(out, lookupAll(item, segs[1:])...)
+			}
+			continue
+		}
+		out = append(out, lookupAll(v, segs[1:])...)
 	}
 	return out
 }

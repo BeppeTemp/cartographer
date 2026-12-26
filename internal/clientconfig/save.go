@@ -83,10 +83,23 @@ func buildDocument(existing []byte, y *yamlConfig, extra map[string]interface{},
 		want[typed.Content[i].Value] = typed.Content[i+1]
 	}
 
+	// The list replaces the group, and is merged entry by entry.
+	if len(y.Servers) > 0 {
+		delete(want, "server")
+	}
+
 	for _, key := range yamlKeys() {
 		nv, emit := want[key]
 		idx := pairIndex(root, key)
 		switch {
+		case key == "servers" && emit:
+			if idx < 0 {
+				root.Content = append(root.Content, scalarKey(key), &yaml.Node{Kind: yaml.SequenceNode})
+				idx = len(root.Content) - 2
+			}
+			if err := mergeServers(&doc, root.Content[idx+1], y.Servers); err != nil {
+				return nil, err
+			}
 		case emit && idx >= 0:
 			mergeNode(root.Content[idx+1], nv)
 		case emit:
@@ -210,7 +223,7 @@ func sortedKeys(m map[string]interface{}) []string {
 // private is set when the file holds a literal token: it is then written with
 // mode 0600, and kept so on a rewrite (D906).
 func writeYAML(dir string, doc *yaml.Node, private bool) error {
-	Schema.Render(doc)
+	schemaFor(doc).Render(doc)
 	data, err := settingschema.Encode(doc)
 	if err != nil {
 		return fmt.Errorf("clientconfig: marshal: %w", err)
