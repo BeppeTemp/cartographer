@@ -209,9 +209,11 @@ reaches an agent through a chain, and each link can stop it:
    more KBs, `connect` requires the choice explicitly (D190).
 3. **Consent** — everything a KB ships is installed (the client has no trust
    switch), except what runs on the user's machine: an **MCP descriptor** (an MCP
-   server receives the agent's data through it, signed or not), a **hook**, and any
+   server receives the agent's data through it, signed or not), a **hook**, any
    artifact shipping a file with the execute bit or declaring `hooks`/MCP servers in
-   its frontmatter. Each needs the user's `cartographer approve <kind> <name> --kb <kb>`,
+   its frontmatter, a skill whose `SKILL.md` holds commands the client runs when it
+   loads it (a `!` right before a backtick, or a fence opened with `!`), and an agent
+   whose `permissionMode` is not `default`, `manual`, `plan` or `dontAsk`. Each needs the user's `cartographer approve <kind> <name> --kb <kb>`,
    bound to the exact content hash (a change needs a new approval), signed or not. An MCP approval
    that cites `${secret:}` is also bound to where each reference points (D2491): a change of target needs a new approval.
 4. **Materialization** — `cartographer sync` writes the translated artifact into

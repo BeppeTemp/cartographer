@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // HashArtifactFiles uses a versioned, domain-separated length-prefixed
@@ -79,6 +81,111 @@ var approvalSchemes = map[string]func(kind string, files []ArtifactFile) []Appro
 // client's own pattern has no line-start anchor, so neither does this one.
 // Failing safe costs a prompt, failing open installs a command unasked.
 var dynamicCommandToken = regexp.MustCompile("!`|`{3,}[ \\t]*!|~{3,}[ \\t]*!")
+
+// HasDynamicCommand reports whether content holds the dynamic-command token.
+// The approval hash and the approval gate both ask it, so the two cannot part.
+func HasDynamicCommand(content []byte) bool { return dynamicCommandToken.Match(content) }
+
+// CommandLine is one line of a file that holds, or belongs to, a command the
+// client runs.
+type CommandLine struct {
+	Number int // 1-based
+	Text   string
+}
+
+var dynamicFence = regexp.MustCompile("(`{3,}|~{3,})[ \\t]*!")
+
+// DynamicCommandLines lists the lines of content with the dynamic-command token,
+// each line of an inline command up to its closing backtick and, for the
+// multi-line form, each line up to the closing fence (to the end when there is
+// none). Where a fence closes depends on who reads it, so it
+// takes both readings and lists the union: listing a line too many costs
+// nothing, omitting one hides a command from the person approving it.
+func DynamicCommandLines(content []byte) []CommandLine {
+	text := strings.ReplaceAll(strings.ReplaceAll(string(content), "\r\n", "\n"), "\r", "\n")
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	listed := make([]bool, len(lines))
+	for i, l := range lines {
+		listed[i] = dynamicCommandToken.MatchString(l)
+	}
+	markInline(lines, listed)
+	markAnywhereClosed(lines, listed)
+	markLineClosed(lines, listed)
+	var out []CommandLine
+	for i, l := range lines {
+		if listed[i] {
+			out = append(out, CommandLine{Number: i + 1, Text: l})
+		}
+	}
+	return out
+}
+
+// markInline follows an inline command over several lines: the client takes
+// everything up to the next backtick, newlines included, when a blank or a line
+// start precedes the "!". Without that blank it is a code span ("`println!`"),
+// whose next backtick may be far away.
+func markInline(lines []string, listed []bool) {
+	text := strings.Join(lines, "\n")
+	line := 0
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\n' {
+			line++
+			continue
+		}
+		if !strings.HasPrefix(text[i:], "!`") {
+			continue
+		}
+		if r, _ := utf8.DecodeLastRuneInString(text[:i]); i > 0 && !unicode.IsSpace(r) && r != '\ufeff' {
+			continue
+		}
+		end := strings.IndexByte(text[i+2:], '`')
+		if end <= 0 { // unclosed or empty: not a command
+			continue
+		}
+		for n := line + strings.Count(text[i:i+2+end], "\n"); n >= line; n-- {
+			listed[n] = true
+		}
+	}
+}
+
+// markAnywhereClosed is the client's reading: a block ends at the next three
+// fence characters wherever they stand. Every opener is followed on its own:
+// the closer of one block, or of one only this reading opens ("``` !"), may hold
+// the characters that open the next.
+func markAnywhereClosed(lines []string, listed []bool) {
+	text := strings.Join(lines, "\n")
+	for _, m := range dynamicFence.FindAllStringSubmatchIndex(text, -1) {
+		end := len(text)
+		if i := strings.Index(text[m[1]:], text[m[2]:m[2]+3]); i >= 0 {
+			end = m[1] + i
+		}
+		first := strings.Count(text[:m[0]], "\n")
+		for n := first + strings.Count(text[m[0]:end], "\n"); n >= first; n-- {
+			listed[n] = true
+		}
+	}
+}
+
+// markLineClosed is the Markdown reading: a block ends at a line that is only a
+// fence of at least the opening run, so "echo a ```" or "```!" does not end it.
+func markLineClosed(lines []string, listed []bool) {
+	fence := "" // the run that opened the block we are in
+	for i, l := range lines {
+		if fence != "" {
+			listed[i] = true
+			t := strings.Trim(l, " \t>")
+			if strings.HasPrefix(t, fence) && strings.Trim(t, fence[:1]) == "" {
+				fence = ""
+			}
+			continue
+		}
+		if m := dynamicFence.FindStringSubmatchIndex(l); m != nil {
+			if run := l[m[2]:m[3]]; !strings.Contains(l[m[1]:], run) {
+				fence = run
+			}
+		}
+	}
+}
 
 // ApprovalItems returns what an approval of the artifact covers, under the
 // current scheme: every non-Markdown file (path, bytes, exec bit), the
@@ -208,7 +315,7 @@ func fileApprovalItem(f ArtifactFile) ApprovalItem {
 // artifact has a non-empty list.
 func markdownApprovalItem(f ArtifactFile) ApprovalItem {
 	region, ok := FrontmatterApprovalRegion(f.Content)
-	if !ok || dynamicCommandToken.Match(f.Content) {
+	if !ok || HasDynamicCommand(f.Content) {
 		return fileApprovalItem(f)
 	}
 	return ApprovalItem{Path: f.Path, Part: ApprovalPartFrontmatter, SHA256: sha256Hex(region)}

@@ -242,6 +242,8 @@ func TestFrontmatterDeclaresCommands_Table(t *testing.T) {
 		{"complex key mapping", "---\n? {hooks: 1}\n: 1\n---\n", true},
 		{"anchor and alias", "---\nbase: &b\n  hooks: {}\nuse: *b\n---\n", true},
 		{"merge key", "---\nbase: &b\n  mcpServers: {}\nagent:\n  <<: *b\n---\n", true},
+		{"hooks key written as an alias", "---\nx: &h hooks\n*h : {}\n---\n", true},
+		{"MCP key written as an alias", "---\nx: &m mcpServers\nagent:\n  *m : {}\n---\n", true},
 		{"BOM", "\ufeff---\nhooks: {}\n---\n", true},
 		{"trailing whitespace on delimiters", "--- \t\nhooks: {}\n--- \n", true},
 		{"dots close", "---\nhooks: {}\n...\nbody\n", true},
@@ -264,6 +266,7 @@ func TestFrontmatterDeclaresCommands_Table(t *testing.T) {
 		{"providers only a comment", "---\nname: a\nproviders:\n  # nothing yet\n---\n", false},
 		{"hook named only in a value", "---\nname: hooks\ndescription: mcpServers\n---\n", false},
 		{"similar key", "---\nhookss: 1\nmy_hooks: 2\n---\n", false},
+		{"alias key naming another word", "---\nx: &n name\nproviders: {}\ny:\n  *n : 1\n---\n", false},
 	}
 	for _, c := range cases {
 		if got := AgentFrontmatterGated([]byte(c.in)); got != c.want {
