@@ -2,6 +2,7 @@ package kb
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +19,11 @@ func TestFlushPushDoesNotWaitForMaintenance(t *testing.T) {
 	k, _ := setupKBWithRemote(t)
 	k.SyncOutDebounce = time.Hour
 	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	// The run below ignores its context: a test that fails early must still
+	// release it, or the StopMaintenance of endPushWorker waits for ever.
+	// Registered after that one, so it runs first.
+	releaseRun := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseRun)
 	k.maintainRepo = func(context.Context, string) error {
 		close(started)
 		<-release
@@ -42,9 +48,45 @@ func TestFlushPushDoesNotWaitForMaintenance(t *testing.T) {
 	if err := k.FlushPush(gitxtest.Deadline(5 * time.Second)); err != nil {
 		t.Error(err)
 	}
-	close(release)
+	releaseRun()
 	<-done
 	k.StopPushWorker()
+}
+
+// AC-push-worker-tests-end-1
+func TestPushWorkerEndsWithItsTest(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	var k *KB
+	var ended atomic.Bool
+	ok := t.Run("schedules a push", func(t *testing.T) {
+		k, _ = setupKBWithRemote(t)
+		started := make(chan struct{})
+		k.maintainRepo = func(ctx context.Context, _ string) error {
+			close(started)
+			<-ctx.Done()
+			ended.Store(true)
+			return ctx.Err()
+		}
+		k.SchedulePush()
+		// Return with the run in progress, the case the cleanup is for.
+		select {
+		case <-started:
+		case <-time.After(gitxtest.Deadline(30 * time.Second)):
+			t.Fatal("maintenance did not run after the push")
+		}
+	})
+	if !ok {
+		return // k may be nil, and the subtest has already said why
+	}
+	if k.PushWorkerRunning() {
+		t.Error("the push worker outlived its test")
+	}
+	if !ended.Load() {
+		t.Error("the maintenance outlived its test")
+	}
 }
 
 func TestStopMaintenanceEndsTheRunInProgress(t *testing.T) {

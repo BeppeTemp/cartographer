@@ -247,6 +247,7 @@ func TestFlushPush_AfterSchedule_WaitsForPush(t *testing.T) {
 func TestFlushPushDuringRunDoesNotLeakForce(t *testing.T) {
 	t.Parallel()
 	k, _ := initGitKB(t)
+	endPushWorker(t, k)
 	k.SyncOutDebounce = time.Millisecond
 
 	// Block the git lock: the worker will enter doAsyncPush and park there.
@@ -313,6 +314,7 @@ func TestFlushPushDuringRunDoesNotLeakForce(t *testing.T) {
 func TestFlushPushWaitsForWriteSignalledDuringRunningPush(t *testing.T) {
 	t.Parallel()
 	k, _ := initGitKB(t)
+	endPushWorker(t, k)
 	k.SyncOutDebounce = time.Millisecond
 
 	k.mu.Lock()
@@ -369,6 +371,7 @@ func TestFlushPushWaitsForWriteSignalledDuringRunningPush(t *testing.T) {
 func TestStopPushWorker(t *testing.T) {
 	t.Parallel()
 	k := &KB{Root: t.TempDir(), SyncOutDebounce: time.Hour}
+	endPushWorker(t, k)
 	running := func() bool {
 		k.pushMu.Lock()
 		defer k.pushMu.Unlock()
@@ -395,6 +398,7 @@ func TestSchedulePushRacingStopPushWorker(t *testing.T) {
 	root := t.TempDir()
 	for i := range 300 {
 		k := &KB{Root: root}
+		endPushWorker(t, k)
 		k.SchedulePush() // the worker runs, so the stop finds it awake
 		var wg sync.WaitGroup
 		wg.Add(9)
