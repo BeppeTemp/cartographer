@@ -1113,7 +1113,7 @@ there: a task's own history records exit codes only, and is disabled by default 
 
 ```bash
 cartographer connect claude --no-input \
-  --server-url https://kb.example.com --auth --token-env CARTOGRAPHER_TOKENS --kb all
+  --server-url https://kb.example.com/mcp --auth --token-env CARTOGRAPHER_TOKENS --kb all
 ```
 
 - A provider named positionally forces the non-interactive path. With none named and no agent detected the command exits 1 and writes nothing.
