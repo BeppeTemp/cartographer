@@ -493,7 +493,7 @@ func checkLockfile(dir string, providers []string, readErr error) []doctorFindin
 }
 
 // checkDroppedLockEntries: a lockfile entry whose path leaves the client
-// directory is ignored on read (#1824); say so, since nothing else would.
+// directory (#1824) or is misplaced is ignored on read; only this says so.
 func checkDroppedLockEntries(dir string, providers []string, lf provisioning.LockFile) []doctorFinding {
 	var out []doctorFinding
 	for _, d := range lf.Dropped {

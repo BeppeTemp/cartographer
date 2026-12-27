@@ -23,6 +23,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1281,6 +1282,66 @@ type LockFile struct {
 // absolute or left the base dir. Workspace is empty for a global projection.
 type DroppedEntry struct {
 	Provider, Workspace, Kind, Name, Path string
+	// Misplaced: inside the client directory, not where that artifact goes.
+	Misplaced bool
+}
+
+// lockedArtifact reports whether p is where Cartographer puts that skill, agent
+// or hook, in either scope; folder is its directory, the agent's file, or "" for
+// a hook companion. A client that is not built in is judged by the path's shape.
+func lockedArtifact(provider, kind, name, p string) (folder string, ok bool) {
+	if kind != "skill" && kind != "agent" && kind != "hook" ||
+		name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return "", false
+	}
+	p = path.Clean(filepath.ToSlash(p))
+	scopes := []contract.Scope{contract.ScopeGlobal, contract.ScopeProject}
+	builtin := isBuiltinProvider(provider)
+	if kind == "hook" {
+		companionOf := []configurator.Provider{configurator.Provider(provider)}
+		if !builtin {
+			for _, d := range configurator.Providers() {
+				companionOf = append(companionOf, d.Provider)
+			}
+		}
+		for _, c := range companionOf {
+			for _, scope := range scopes {
+				if rel := HookPluginRelPath(c, name, scope); rel != "" && p == rel {
+					return "", true
+				}
+			}
+		}
+	}
+	// A plugin client's cell comes first: the shape below cannot tell a parent
+	// folder named like the artifact from the artifact's own.
+	for _, scope := range scopes {
+		dest := contract.DestDirScoped(kind, name, configurator.Provider(provider), scope)
+		if dest != "" && (kind == "agent" && p == dest || kind != "agent" && strings.HasPrefix(p, dest+"/")) {
+			return dest, true
+		}
+	}
+	parts := strings.Split(p, "/")
+	if builtin || len(parts) < 2 {
+		return "", false
+	}
+	if kind == "agent" {
+		if ext, found := strings.CutPrefix(parts[len(parts)-1], name+"."); found && ext != "" {
+			return p, true
+		}
+		return "", false
+	}
+	if i := slices.Index(parts[:len(parts)-1], name); i >= 0 {
+		return strings.Join(parts[:i+1], "/"), true
+	}
+	return "", false
+}
+
+// lockedFolder is lockedArtifact's folder of a lock row of provider.
+func lockedFolder(provider configurator.Provider) func(ManagedFile) string {
+	return func(mf ManagedFile) string {
+		folder, _ := lockedArtifact(string(provider), mf.Kind, mf.Name, mf.Path)
+		return folder
+	}
 }
 
 // lockPathLocal reports whether a recorded managed path (slash form) stays
@@ -1336,7 +1397,8 @@ func lockBaseOK(workspace, home string, lock Lock) bool {
 
 // sanitizeLock drops from lock the entries ReadLockFile and ReadLock refuse to
 // hand out (#1824): all of them when the base dir is not trusted, otherwise
-// those whose path is not local. Kept entries keep their order.
+// those whose path is not local or is not where Cartographer puts that
+// artifact. Kept entries keep their order.
 func sanitizeLock(provider, workspace, home string, lock Lock) (Lock, []DroppedEntry) {
 	var dropped []DroppedEntry
 	// A section of a provider no longer registered (D898) is never resolved to a
@@ -1347,11 +1409,17 @@ func sanitizeLock(provider, workspace, home string, lock Lock) (Lock, []DroppedE
 	baseOK := lockBaseOK(workspace, home, lock)
 	kept := lock.Managed[:0:0]
 	for _, mf := range lock.Managed {
-		if baseOK && lockPathLocal(mf.Path) {
+		local := baseOK && lockPathLocal(mf.Path)
+		ok := local
+		// mcp and instructions: a removal takes one entry or block of a shared file.
+		if ok && mf.Kind != "mcp" && mf.Kind != "instructions" {
+			_, ok = lockedArtifact(provider, mf.Kind, mf.Name, mf.Path)
+		}
+		if ok {
 			kept = append(kept, mf)
 			continue
 		}
-		dropped = append(dropped, DroppedEntry{provider, workspace, mf.Kind, mf.Name, mf.Path})
+		dropped = append(dropped, DroppedEntry{provider, workspace, mf.Kind, mf.Name, mf.Path, local})
 	}
 	if len(dropped) > 0 {
 		lock.Managed = kept
@@ -1723,7 +1791,7 @@ func Apply(m contract.Manifest, opts ApplyOptions) (AppliedResult, error) {
 	relocated := make(map[string]bool)
 	for _, a := range m.Artifacts {
 		key := a.Kind + "\x00" + a.Name
-		if toWriteKeys[key] || !artifactAuthorized(a, opts) {
+		if !artifactAuthorized(a, opts) {
 			continue
 		}
 		destRel := contract.DestDirScoped(a.Kind, a.Name, opts.Provider, opts.Scope)
@@ -1731,8 +1799,12 @@ func Apply(m contract.Manifest, opts ApplyOptions) (AppliedResult, error) {
 			len(movedOpenCodePlugin(opts.Lock.Managed, a, opts.Provider, opts.Scope)) == 0 {
 			continue
 		}
-		toWrite = append(toWrite, a)
-		toWriteKeys[key] = true
+		// An artifact already being written is relocated too, or the rows a
+		// blocked removal kept would leave the lock with their files on disk.
+		if !toWriteKeys[key] {
+			toWrite = append(toWrite, a)
+			toWriteKeys[key] = true
+		}
 		relocated[key] = true
 	}
 	// Resolution drift (#967): placeholders are expanded when an artifact is
@@ -1926,20 +1998,30 @@ func Apply(m contract.Manifest, opts ApplyOptions) (AppliedResult, error) {
 	}
 
 	// keepCopy runs right before an artifact's files are rewritten. A relocated
-	// one has nothing at its new path to keep.
+	// one is judged by its new rows alone (a blocked removal keeps the old ones).
 	keepCopy := func(a contract.Artifact, incoming []contract.ArtifactFile) error {
 		key := a.Kind + "\x00" + a.Name
+		at := opts
 		if relocated[key] {
-			return nil
+			destRel := contract.DestDirScoped(a.Kind, a.Name, opts.Provider, opts.Scope)
+			moved := append(movedArtifactFiles(opts.Lock.Managed, a, destRel),
+				movedOpenCodePlugin(opts.Lock.Managed, a, opts.Provider, opts.Scope)...)
+			at.Lock.Managed = slices.DeleteFunc(slices.Clone(opts.Lock.Managed), func(mf ManagedFile) bool {
+				return slices.ContainsFunc(moved, func(o ManagedFile) bool {
+					return o.Kind == mf.Kind && o.Name == mf.Name && o.Path == mf.Path
+				})
+			})
 		}
 		reason := "update"
 		if healed[key] {
 			reason = "heal"
 		}
-		return keepBeforeRewrite(opts, &result, a, reason, incoming)
+		return keepBeforeRewrite(at, &result, a, reason, incoming)
 	}
 
 	// Materialize the authorized artifacts.
+	// Dropped files with no complete copy stay, on disk and in the lock.
+	heldDropped := map[string]bool{}
 hookLoop:
 	for _, a := range toWrite {
 		if a.Kind == "instructions" {
@@ -1995,6 +2077,12 @@ hookLoop:
 		// Unsupported (not NeedsApproval). Support is determined by DestDir:
 		// add a case there for a new kind×provider.
 		destRel := contract.DestDirScoped(a.Kind, a.Name, opts.Provider, opts.Scope)
+		var held []ManagedFile
+		removable := func(written []string) []ManagedFile {
+			return slices.DeleteFunc(droppedArtifactFiles(opts.Lock.Managed, a, destRel, written), func(mf ManagedFile) bool {
+				return slices.ContainsFunc(held, func(h ManagedFile) bool { return h.Path == mf.Path })
+			})
+		}
 		if destRel == "" {
 			result.Unsupported = append(result.Unsupported, a)
 			continue
@@ -2270,6 +2358,11 @@ hookLoop:
 					}
 					return AppliedResult{}, fmt.Errorf("provisioning: copy %s %s: %w", a.Kind, a.Name, err)
 				}
+				// Copy the dropped files before anything removes them. Nothing written
+				// (a refused SOURCE.env): the folder leaves, keepBeforeRemoval copies it.
+				if len(relPaths) > 0 {
+					held = keepDropped(opts, &result, a, destRel, WithoutCoOwned(droppedArtifactFiles(opts.Lock.Managed, a, destRel, relPaths), opts.CoOwnedPaths))
+				}
 				if a.Kind == "hook" {
 					// Register the hook in the provider's native mechanism
 					// (D137's hookMechanisms table: settings.json D57,
@@ -2283,7 +2376,7 @@ hookLoop:
 						// read it again and register the old spec.
 						previous := hookInLock(opts.Lock.Managed, a.Name)
 						if previous {
-							for _, d := range droppedArtifactFiles(opts.Lock.Managed, a, destRel, relPaths) {
+							for _, d := range removable(relPaths) {
 								if filepath.Base(d.Path) == "hook.json" {
 									if err := safewrite.Remove(opts.BaseDir, filepath.Join(opts.BaseDir, d.Path)); err != nil && !errors.Is(err, os.ErrNotExist) {
 										if refuseArtifact(a, err) {
@@ -2297,6 +2390,13 @@ hookLoop:
 						register := mechanism.register
 						if claudeStrip != nil {
 							register = claudeMovingRegistrar(claudeStrip)
+						}
+						// No registrar may read a held hook.json: the previous
+						// registration goes, as for any unregistered update.
+						if slices.ContainsFunc(held, func(h ManagedFile) bool { return filepath.Clean(h.Path) == filepath.Join(destRel, "hook.json") }) {
+							register = func(string, string, string, contract.Scope) (string, string, bool, error) {
+								return "", hookSpecWarning(a.Name, opts.Provider, errors.New("hook.json not found")), false, nil
+							}
 						}
 						pluginRel, warning, registered, regErr := register(opts.BaseDir, a.Name, fullDestDir, opts.Scope)
 						if regErr != nil {
@@ -2350,8 +2450,11 @@ hookLoop:
 		written := relPaths
 		if opts.DryRun {
 			written = declaredRelPaths(a, opts, destRel)
+			if a.Kind == "skill" || a.Kind == "hook" {
+				held = keepDropped(opts, &result, a, destRel, WithoutCoOwned(droppedArtifactFiles(opts.Lock.Managed, a, destRel, written), opts.CoOwnedPaths))
+			}
 		}
-		orphaned = append(orphaned, droppedArtifactFiles(opts.Lock.Managed, a, destRel, written)...)
+		orphaned = append(orphaned, removable(written)...)
 		if a.Kind == "hook" {
 			keepHooks[a.Name] = true
 		}
@@ -2384,6 +2487,11 @@ hookLoop:
 			if relocated[a.Kind+"\x00"+a.Name] {
 				result.Relocated = append(result.Relocated, mf)
 			}
+		}
+		// After the new rows: the artifact's first row carries what was written.
+		if len(held) > 0 {
+			newManaged = append(newManaged, held...)
+			heldDropped[a.Kind+"/"+a.Name] = true
 		}
 	}
 
@@ -2430,15 +2538,22 @@ hookLoop:
 	}
 	genericRemoved = append(genericRemoved, orphaned...)
 	genericRemoved = WithoutCoOwned(genericRemoved, opts.CoOwnedPaths)
+	genericRemoved, removalCopies, unfinished := keepBeforeRemoval(opts, genericRemoved, &newManaged, &result)
+	// Their copy stays pending, so the retry does not replace it.
+	maps.Copy(unfinished, heldDropped)
 	pruned, err := pruneManaged(genericRemoved, opts.BaseDir, opts.DryRun, keepHooks, claudeStrip, &result.PrunedRoots)
 	var pruneRefused *PruneRefusedError
 	if errors.As(err, &pruneRefused) {
 		// A refused removal is per artifact, like a refused write: it is
 		// reported, the rest of the pass proceeds, and the file stays in the
 		// lockfile so the next sync retries.
+		rehashRefused(opts, pruneRefused.Refusals, newManaged, removalCopies)
 		for _, r := range pruneRefused.Refusals {
 			refusePrune(&result, r.File, r.Err)
 			newManaged = append(newManaged, r.File)
+			key := r.File.Kind + "/" + r.File.Name
+			unfinished[key] = true
+			delete(removalCopies, key)
 		}
 		err = nil
 	}
@@ -2554,12 +2669,20 @@ hookLoop:
 	// The copies of the artifacts that left the lock go with them, and those of
 	// the artifacts written are settled. Only here: a fatal error above loses
 	// the new lock. One refused or held (approval) keeps its old entry, so its
-	// copy stays pending.
+	// copy stays pending; so does one written whose old files did not all go.
 	if !opts.DryRun && opts.BackupDir != "" {
 		for _, mf := range result.Written {
+			if unfinished[mf.Kind+"/"+mf.Name] {
+				continue
+			}
 			dir := backupDirFor(opts.BackupDir, opts.Provider, opts.BackupScope, mf.Kind, mf.Name)
 			if err := settleBackup(opts.BackupDir, dir); err != nil {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("copy not settled in %s: %v", dir, err))
+			}
+		}
+		for _, key := range slices.Sorted(maps.Keys(removalCopies)) {
+			if err := settleBackup(opts.BackupDir, removalCopies[key]); err != nil {
+				result.Warnings = append(result.Warnings, fmt.Sprintf("copy not settled in %s: %v", removalCopies[key], err))
 			}
 		}
 		if err := SweepLeftBackups(opts.BackupDir, string(opts.Provider), opts.BackupScope, opts.Lock.Managed, newManaged); err != nil {

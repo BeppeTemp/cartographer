@@ -1,6 +1,7 @@
 ---
 topic: sync-provisioning
 amends: D139
+amended_by: D-new-sync-removes-its-own
 ---
 
 # D100040 — A hand-edited artifact is copied before it is rewritten

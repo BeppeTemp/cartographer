@@ -11,7 +11,7 @@ import (
 func lockWith(paths ...string) Lock {
 	managed := make([]ManagedFile, 0, len(paths))
 	for _, p := range paths {
-		managed = append(managed, ManagedFile{Kind: "skill", Name: filepath.Base(p), Path: p, Source: "kb:demo"})
+		managed = append(managed, ManagedFile{Kind: "skill", Name: filepath.Dir(p), Path: ".claude/skills/" + p, Source: "kb:demo"})
 	}
 	return Lock{AppliedRevision: "r1", Managed: managed}
 }
@@ -28,11 +28,11 @@ func TestProjections_GlobalAndWorkspacesAreSeparate(t *testing.T) {
 	lf.SetProjection(Projection{Provider: "claude", Workspace: "/w/homelab"}, lockWith("homelab-skill/SKILL.md"))
 
 	global := lf.ForProjection(Projection{Provider: "claude"})
-	if len(global.Managed) != 1 || global.Managed[0].Path != "global-skill/SKILL.md" {
+	if len(global.Managed) != 1 || global.Managed[0].Path != ".claude/skills/global-skill/SKILL.md" {
 		t.Fatalf("global projection = %+v", global.Managed)
 	}
 	work := lf.ForProjection(Projection{Provider: "claude", Workspace: "/w/work"})
-	if len(work.Managed) != 1 || work.Managed[0].Path != "work-skill/SKILL.md" {
+	if len(work.Managed) != 1 || work.Managed[0].Path != ".claude/skills/work-skill/SKILL.md" {
 		t.Fatalf("work projection = %+v", work.Managed)
 	}
 	// The base dir is the workspace, not the lockfile's directory: pruning
@@ -157,7 +157,7 @@ func TestLockFile_LegacyWorkspaceRemoteStillLoads(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lock.json")
 	work := filepath.Join(t.TempDir(), "w", "work") // OS-absolute (#1824)
 	key, _ := json.Marshal(work)
-	legacy := `{"version":2,"workspaces":{` + string(key) + `:{"remote":"git.example.com/team/work","providers":{"claude":{"provider":"claude","base_dir":` + string(key) + `,"project_scope":true,"managed":[{"kind":"skill","name":"s","path":"work/SKILL.md"}]}}}}}`
+	legacy := `{"version":2,"workspaces":{` + string(key) + `:{"remote":"git.example.com/team/work","providers":{"claude":{"provider":"claude","base_dir":` + string(key) + `,"project_scope":true,"managed":[{"kind":"skill","name":"s","path":".claude/skills/s/SKILL.md"}]}}}}}`
 	if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
 		t.Fatal(err)
 	}

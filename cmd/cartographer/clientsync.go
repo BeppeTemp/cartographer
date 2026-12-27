@@ -1988,7 +1988,15 @@ func printEditedCopies(wr io.Writer, label string, copies []provisioning.EditedC
 	for _, c := range copies {
 		key := c.Kind + "/" + c.Name
 		name := escapeControl(key)
+		subject, object, unrecorded := "your edits to "+name, "them", ""
+		if c.Unrecorded {
+			subject, object, unrecorded = name, "it", " (what was installed is not recorded)"
+		}
 		switch {
+		case c.Reason == "remove" && c.Planned:
+			fmt.Fprintf(wr, "[%s] would keep a copy of %s before removing %s%s\n", label, subject, object, unrecorded)
+		case c.Reason == "remove":
+			fmt.Fprintf(wr, "[%s] kept a copy of %s in %s before removing %s%s\n", label, subject, escapeControl(c.Dir), object, unrecorded)
 		case c.Planned && c.Files > 0:
 			fmt.Fprintf(wr, "[%s] would keep a copy of your edits to %s%s\n", label, name, notCopied(c))
 		case c.Planned:
@@ -2083,7 +2091,9 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 			}
 			healedArtifacts[key] = true
 			kept := ""
-			if i := slices.IndexFunc(r.EditedCopies, func(c provisioning.EditedCopy) bool { return !c.Planned && c.Kind == h.Kind && c.Name == h.Name }); i >= 0 {
+			if i := slices.IndexFunc(r.EditedCopies, func(c provisioning.EditedCopy) bool {
+				return !c.Planned && c.Reason != "remove" && c.Kind == h.Kind && c.Name == h.Name
+			}); i >= 0 {
 				c := r.EditedCopies[i]
 				if c.Dir != "" {
 					kept = "; a copy of them is in " + escapeControl(c.Dir)
@@ -2623,11 +2633,16 @@ func syncPullArgs(askDescendants bool) map[string]any {
 }
 
 // droppedEntryMessage says that ReadLockFile ignored a lockfile entry whose
-// path leaves the client directory (#1824); sync and doctor share the wording.
+// path leaves the client directory (#1824) or is not where that artifact is
+// installed; sync and doctor share the wording.
 func droppedEntryMessage(d provisioning.DroppedEntry) string {
 	where := escapeControl(d.Provider)
 	if d.Workspace != "" {
 		where += " (workspace " + escapeControl(d.Workspace) + ")"
+	}
+	if d.Misplaced {
+		return fmt.Sprintf("lockfile entry %s/%s of %s ignored: path %s is not where Cartographer puts that %s; the file is left alone",
+			escapeControl(d.Kind), escapeControl(d.Name), where, escapeControl(d.Path), escapeControl(d.Kind))
 	}
 	return fmt.Sprintf("lockfile entry %s/%s of %s ignored: path %s (or its base dir) is not inside the client directory",
 		escapeControl(d.Kind), escapeControl(d.Name), where, escapeControl(d.Path))

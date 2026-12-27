@@ -700,3 +700,12 @@ func TestComputeDiffResolved_CLIProviderInSyncAfterApply(t *testing.T) {
 		}
 	}
 }
+
+// A parent folder named like the artifact is not the artifact's folder.
+func TestLockedArtifact_PluginCellNamedLikeTheSkill(t *testing.T) {
+	registerCells(t, forkCLI())
+	got, ok := lockedArtifact("fork-cli", "skill", "skills", ".fork-cli/skills/skills/SKILL.md")
+	if !ok || got != ".fork-cli/skills/skills" {
+		t.Errorf("folder = %q, %v", got, ok)
+	}
+}

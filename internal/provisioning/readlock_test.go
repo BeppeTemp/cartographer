@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
 func writeRawLock(t *testing.T, dir string, v any) string {
@@ -31,6 +33,11 @@ func managedOf(paths ...string) []map[string]string {
 	return out
 }
 
+// installed is where provider puts the skill "n": the entry a read keeps.
+func installed(provider string) string {
+	return contract.DestDir("skill", "n", configurator.Provider(provider)) + "/SKILL.md"
+}
+
 func gotPaths(m []provisioning.ManagedFile) []string {
 	var out []string
 	for _, mf := range m {
@@ -43,7 +50,7 @@ func gotPaths(m []provisioning.ManagedFile) []string {
 // a workspace projection, and reported (#1824).
 func TestReadLockFile_DropsNonLocalPaths(t *testing.T) {
 	bad := []string{"/etc/x", "../x", "a/../../x", "", ".", `\x`}
-	all := append(append([]string{}, bad...), "ok/SKILL.md")
+	all := append(append([]string{}, bad...), installed("claude"))
 	dir := t.TempDir()
 	repo := t.TempDir()
 	path := writeRawLock(t, dir, map[string]any{
@@ -60,8 +67,8 @@ func TestReadLockFile_DropsNonLocalPaths(t *testing.T) {
 		"global":    lf.Providers["claude"].Managed,
 		"workspace": lf.Workspaces[repo].Providers["claude"].Managed,
 	} {
-		if got := gotPaths(m); len(got) != 1 || got[0] != "ok/SKILL.md" {
-			t.Errorf("%s kept %v, want only ok/SKILL.md", name, got)
+		if got := gotPaths(m); len(got) != 1 || got[0] != installed("claude") {
+			t.Errorf("%s kept %v, want only the installed skill", name, got)
 		}
 	}
 	if len(lf.Dropped) != 2*len(bad) {
@@ -84,13 +91,13 @@ func TestReadLockFile_DropsNonLocalPaths(t *testing.T) {
 func TestReadLockFile_V1DropsNonLocalPaths(t *testing.T) {
 	path := writeRawLock(t, t.TempDir(), map[string]any{
 		"applied_revision": "r", "provider": "claude",
-		"managed": managedOf("/etc/x", "../x", "ok/SKILL.md"),
+		"managed": managedOf("/etc/x", "../x", installed("claude")),
 	})
 	lf, err := provisioning.ReadLockFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := gotPaths(lf.Providers["claude"].Managed); len(got) != 1 || got[0] != "ok/SKILL.md" {
+	if got := gotPaths(lf.Providers["claude"].Managed); len(got) != 1 || got[0] != installed("claude") {
 		t.Errorf("kept %v", got)
 	}
 	if len(lf.Dropped) != 2 {
@@ -136,11 +143,11 @@ func TestReadLockFile_DropsEntriesOfUntrustedBaseDir(t *testing.T) {
 	path := writeRawLock(t, t.TempDir(), map[string]any{
 		"providers": map[string]any{
 			"claude": map[string]any{"provider": "claude", "base_dir": "relative/dir", "managed": managedOf(".ssh/authorized_keys")},
-			"codex":  map[string]any{"provider": "codex", "managed": managedOf("ok/SKILL.md")},
+			"codex":  map[string]any{"provider": "codex", "managed": managedOf(installed("codex"))},
 		},
 		"workspaces": map[string]any{repo: map[string]any{"providers": map[string]any{
 			"claude": map[string]any{"provider": "claude", "base_dir": home, "managed": managedOf(".ssh/authorized_keys")},
-			"codex":  map[string]any{"provider": "codex", "base_dir": repo, "managed": managedOf("ok/SKILL.md")},
+			"codex":  map[string]any{"provider": "codex", "base_dir": repo, "managed": managedOf(installed("codex"))},
 		}}},
 	})
 	lf, err := provisioning.ReadLockFile(path)
@@ -165,13 +172,13 @@ func TestReadLockFile_DropsEntriesOfUntrustedBaseDir(t *testing.T) {
 func TestReadLock_DropsNonLocalPaths(t *testing.T) {
 	path := writeRawLock(t, t.TempDir(), map[string]any{
 		"applied_revision": "r", "provider": "claude",
-		"managed": managedOf("/etc/x", "../x", "ok/SKILL.md"),
+		"managed": managedOf("/etc/x", "../x", installed("claude")),
 	})
 	lock, err := provisioning.ReadLock(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := gotPaths(lock.Managed); len(got) != 1 || got[0] != "ok/SKILL.md" {
+	if got := gotPaths(lock.Managed); len(got) != 1 || got[0] != installed("claude") {
 		t.Errorf("kept %v", got)
 	}
 }
@@ -184,9 +191,9 @@ func TestReadLockFile_GlobalBaseDirMustBeLockfileDir(t *testing.T) {
 	path := writeRawLock(t, dir, map[string]any{
 		"providers": map[string]any{
 			"claude": map[string]any{"provider": "claude", "base_dir": string(filepath.Separator), "managed": managedOf("etc/x")},
-			"codex":  map[string]any{"provider": "codex", "base_dir": other, "managed": managedOf("ok/SKILL.md")},
-			"pi":     map[string]any{"provider": "pi", "base_dir": dir, "managed": managedOf("ok/SKILL.md")},
-			"kiro":   map[string]any{"provider": "kiro", "managed": managedOf("ok/SKILL.md")},
+			"codex":  map[string]any{"provider": "codex", "base_dir": other, "managed": managedOf(installed("codex"))},
+			"pi":     map[string]any{"provider": "pi", "base_dir": dir, "managed": managedOf(installed("pi"))},
+			"kiro":   map[string]any{"provider": "kiro", "managed": managedOf(installed("kiro"))},
 		},
 	})
 	lf, err := provisioning.ReadLockFile(path)
@@ -250,7 +257,7 @@ func TestPruneManaged_RefusesNonLocalEntries(t *testing.T) {
 func TestReadLockFile_DropsWindowsSpellingsOnEveryOS(t *testing.T) {
 	path := writeRawLock(t, t.TempDir(), map[string]any{
 		"providers": map[string]any{"claude": map[string]any{"provider": "claude",
-			"managed": managedOf(`..\x`, `a\..\..\x`, `a/..\x`, `C:\x`, `c:x`, "ok/SKILL.md", "dots..ok/SKILL.md")}},
+			"managed": managedOf(`..\x`, `a\..\..\x`, `a/..\x`, `C:\x`, `c:x`, installed("claude"), ".claude/skills/n/dots..ok/SKILL.md")}},
 	})
 	lf, err := provisioning.ReadLockFile(path)
 	if err != nil {
