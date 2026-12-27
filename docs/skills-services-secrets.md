@@ -153,8 +153,10 @@ decide whether one is materialized, and they are not the same:
   accepts only signed artifacts. The exceptions run on the machine and wait for a local
   approval bound to their content hash (`cartographer approve`), signed or not (a
   signature proves the origin, not consent): an MCP descriptor, a KB hook, any KB
-  artifact shipping an executable file, and a skill or agent declaring hooks or MCP
-  servers in its frontmatter; a content change needs a new approval. The frontmatter is
+  artifact shipping an executable file, a skill or agent declaring hooks or MCP
+  servers in its frontmatter, a skill whose `SKILL.md` holds commands the client runs,
+  and an agent whose `permissionMode` is not `default`, `manual`, `plan` or `dontAsk`;
+  a content change needs a new approval. The frontmatter is
   parsed as YAML and its keys compared after decoding (quoting, flow mappings, anchors
   and merge keys included); frontmatter that does not parse or does not close also asks
   for approval. See [configurator](configurator.md) §Approval of MCP descriptors, hooks

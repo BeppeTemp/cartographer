@@ -2156,8 +2156,8 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 			fmt.Fprintf(wr, "[%s] warning: %s\n", p, escapeControl(w))
 		}
 	}
-	// An MCP descriptor, a hook and an executable file wait for an approval
-	// (D906, D1141): the rest of what a KB ships is installed. Once per
+	// An MCP descriptor, a hook, an executable file and a skill or agent that
+	// runs or allows something unasked wait for an approval (D906, D1141): the rest of what a KB ships is installed. Once per
 	// artifact, naming the providers that hold it.
 	printPendingApprovalsApplied(wr, pending)
 	// One line for every placeholder no provider could resolve (D262), not
@@ -2177,7 +2177,7 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 		fmt.Fprintf(wr, "warning: %s\n", escapeControl(w))
 	}
 	if len(pending) > 0 {
-		fmt.Fprintln(wr, "Pending artifacts (MCP descriptors, hooks, executable files) require an approval: cartographer approve <kind> <name> --kb <kb>, then cartographer sync")
+		fmt.Fprintln(wr, "Pending artifacts require an approval: cartographer approve <kind> <name> --kb <kb> (or cartographer approve --pending for all), then cartographer sync")
 	}
 }
 

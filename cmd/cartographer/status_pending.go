@@ -30,7 +30,7 @@ type pendingApproval struct {
 	// State is the trust status reports for it: needs_approval or approval_stale.
 	State string `json:"state"`
 
-	// heldReason is the extra reason of an agent held for what it declares.
+	// heldReason is the extra reason of a skill or agent held for what it declares.
 	// changes lists the placeholders an approved artifact cites that now
 	// resolve elsewhere. Only the human output reads them.
 	heldReason string
@@ -123,11 +123,23 @@ func pendingApprovals(providers []providerStatus) []pendingApproval {
 // for a placeholder.
 func pendingApprovalsApplied(results map[string]provisioning.AppliedResult) []pendingApproval {
 	set := newPendingSet()
+	// An artifact held for a placeholder is approved for what it declares, so
+	// that reason is not repeated.
+	resolved := map[pendingKey]bool{}
+	for _, r := range results {
+		for _, h := range r.ResolutionHeld {
+			resolved[pendingKey{h.Artifact.Source, h.Artifact.Kind, h.Artifact.Name}] = true
+		}
+	}
 	for _, key := range sortedKeys(results) {
 		provider, _ := splitProjectionKey(key)
 		r := results[key]
 		for _, na := range r.NeedsApproval {
-			set.add(provider, na.Source, na.Kind, na.Name, "needs_approval", heldAgentReason(na), nil)
+			reason := ""
+			if !resolved[pendingKey{na.Source, na.Kind, na.Name}] {
+				reason = provisioning.ApprovalReason(na, na.Files)
+			}
+			set.add(provider, na.Source, na.Kind, na.Name, "needs_approval", reason, nil)
 		}
 		for _, h := range r.ResolutionHeld {
 			a := h.Artifact
@@ -164,7 +176,7 @@ func printPendingApprovals(w io.Writer, pending []pendingApproval) {
 }
 
 // printPendingApprovalsApplied prints the `sync` lines: needs_approval once per
-// artifact with the providers that hold it, the reason of a held agent and the
+// artifact with the providers that hold it, the reason of a held skill or agent and the
 // held-for-a-placeholder block once each.
 func printPendingApprovalsApplied(w io.Writer, pending []pendingApproval) {
 	for _, p := range pending {

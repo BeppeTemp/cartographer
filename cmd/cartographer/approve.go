@@ -434,7 +434,7 @@ func printApprovalPreview(w io.Writer, a contract.Artifact, prev *clientconfig.M
 	// An MCP server a skill or agent declares may start a shell with a command
 	// string (R133a): one line per server, as the descriptor's preview has.
 	for _, f := range files {
-		if (a.Kind == "skill" && f.Path == "SKILL.md") || a.Kind == "agent" {
+		if (a.Kind == "skill" && provisioning.IsSkillFile(f.Path)) || a.Kind == "agent" {
 			for _, h := range contract.FrontmatterMCPShellCommands(f.Content) {
 				fmt.Fprintf(w, "shell: %s: %s %s (a command string is run by a shell)\n", escapeControl(h.Server), escapeControl(h.Interpreter), escapeControl(h.Flag))
 			}
@@ -491,8 +491,9 @@ const maxApprovalLines = 200
 
 // printApprovalContent shows what the person is about to let run: every file
 // with its size and execute bit, then the content of the files that decide what
-// runs (hook.json, every executable file, the frontmatter of a skill or agent
-// that declares hooks or MCP servers) (D1141).
+// runs (hook.json, every executable file, a skill or agent that declares hooks or
+// MCP servers, a SKILL.md with commands the client runs, an agent that waits for
+// its providers or permissionMode) (D1141).
 func printApprovalContent(w io.Writer, a contract.Artifact, files []contract.ArtifactFile) {
 	printApprovalFiles(w, a, files, false)
 }
@@ -509,8 +510,9 @@ func printApprovalFiles(w io.Writer, a contract.Artifact, files []contract.Artif
 		}
 		fmt.Fprintf(w, "  %s  %d bytes%s\n", escapeControl(f.Path), len(f.Content), mark)
 	}
+	printUnaskedPreview(w, a, files)
 	for _, f := range files {
-		if !(all || f.Executable || (a.Kind == "hook" && f.Path == "hook.json") || (a.Kind == "agent" && provisioning.AgentFrontmatterGated(f.Content)) || provisioning.FrontmatterDeclaresCommands(f.Content)) {
+		if !(all || f.Executable || (a.Kind == "hook" && f.Path == "hook.json") || (isAgentFile(a, f.Path) && provisioning.AgentFrontmatterGated(f.Content)) || provisioning.FrontmatterDeclaresCommands(f.Content) || ((a.Kind == "skill" || a.Kind == "plugin") && provisioning.IsSkillFile(f.Path) && contract.HasDynamicCommand(f.Content))) {
 			continue
 		}
 		lines := strings.Split(strings.TrimRight(string(f.Content), "\n"), "\n")
@@ -525,6 +527,53 @@ func printApprovalFiles(w io.Writer, a contract.Artifact, files []contract.Artif
 			}
 			fmt.Fprintln(w, escapeControl(l))
 		}
+	}
+}
+
+// isAgentFile reports whether p, a file of a, is an agent definition: any file
+// of an agent, or a Markdown file under agents/ of a whole plugin tree.
+func isAgentFile(a contract.Artifact, p string) bool {
+	return a.Kind == "agent" || (a.Kind == "plugin" && strings.HasPrefix(p, "agents/") && isMarkdownFile(p))
+}
+
+// printUnaskedPreview shows what an approval lets the client do without asking:
+// the commands of a skill, whole even past the per-file cap of the content, and
+// the tools and permission mode its frontmatter lists.
+func printUnaskedPreview(w io.Writer, a contract.Artifact, files []contract.ArtifactFile) {
+	var commands, values []string
+	for _, f := range files {
+		where := "" // a plugin tree holds several files that list values
+		if a.Kind == "plugin" {
+			where = escapeControl(f.Path) + ": "
+		}
+		switch {
+		case isAgentFile(a, f.Path):
+			for _, key := range []string{"permissionMode", "tools"} {
+				for _, v := range provisioning.FrontmatterValues(f.Content, key) {
+					values = append(values, where+key+": "+escapeControl(v))
+				}
+			}
+		case (a.Kind == "skill" || a.Kind == "plugin") && provisioning.IsSkillFile(f.Path):
+			for _, l := range contract.DynamicCommandLines(f.Content) {
+				commands = append(commands, fmt.Sprintf("  %s:%d: %s", escapeControl(f.Path), l.Number, escapeControl(l.Text)))
+			}
+			for _, v := range provisioning.FrontmatterValues(f.Content, "allowed-tools") {
+				values = append(values, where+"allowed-tools: "+escapeControl(v)+" (used without asking while the skill is active)")
+			}
+		}
+	}
+	if len(commands) > 0 {
+		fmt.Fprintln(w, "commands the client runs when it loads the skill:")
+		for i, l := range commands {
+			if i == maxApprovalLines {
+				fmt.Fprintf(w, "... %d more line(s) not shown\n", len(commands)-i)
+				break
+			}
+			fmt.Fprintln(w, l)
+		}
+	}
+	for _, v := range values {
+		fmt.Fprintln(w, v)
 	}
 }
 

@@ -466,7 +466,7 @@ type statusArtifact struct {
 	Path   string `json:"path,omitempty"`
 	Signed bool   `json:"signed,omitempty"`
 	Trust  string `json:"trust,omitempty"`
-	// HeldReason says why an agent in the catalogue waits for an approval when
+	// HeldReason says why a skill or agent in the catalogue waits for an approval when
 	// the reason is not the usual one: its frontmatter is not valid YAML, so the
 	// approval gate cannot tell what it declares. Empty otherwise.
 	HeldReason string `json:"held_reason,omitempty"`
@@ -1555,7 +1555,7 @@ func snapshotArtifacts(artifacts []contract.Artifact, cfg *clientconfig.Config) 
 		}
 		out[i] = statusArtifact{Kind: a.Kind, Name: a.Name, Source: a.Source, Signed: a.Signed, Trust: trust}
 		if trust == "needs_approval" || trust == "approval_stale" {
-			out[i].HeldReason = heldAgentReason(o)
+			out[i].HeldReason = provisioning.ApprovalReason(o, o.Files)
 		}
 	}
 	markNeedsNetwork(out, artifacts)
@@ -1617,26 +1617,6 @@ func markNeedsNetwork(out []statusArtifact, artifacts []contract.Artifact) {
 			out[idx[j]].Reach, out[idx[j]].Needs = "needs_network", labels[j]
 		}
 	}
-}
-
-// heldAgentReason is why the approval gate holds an agent whose frontmatter it
-// cannot parse (FrontmatterDeclaresCommands fails closed) or that only carries
-// a providers: block, or "" for any other
-// artifact. It is derived from the files the client already pulled, so nothing
-// of it travels on the wire.
-func heldAgentReason(a contract.Artifact) string {
-	if a.Kind != "agent" {
-		return ""
-	}
-	for _, f := range a.Files {
-		if err := contract.ValidateFrontmatterYAML(f.Content); err != nil {
-			return fmt.Sprintf("its frontmatter is not valid YAML (%v), so the approval gate cannot tell what it declares", err)
-		}
-		if !provisioning.FrontmatterDeclaresCommands(f.Content) && provisioning.AgentDeclaresProviders(f.Content) {
-			return provisioning.ProvidersReason
-		}
-	}
-	return ""
 }
 
 // kbAgentIssuePrefix is the manifest-issue prefix for a KB's agent, and false

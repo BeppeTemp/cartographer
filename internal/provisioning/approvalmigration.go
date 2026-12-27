@@ -1,6 +1,7 @@
 package provisioning
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
@@ -52,25 +53,47 @@ func StoredApprovalStands(a contract.Artifact, contentHash, approvalHash string)
 	return known && got != "" && got == approvalHash
 }
 
-// ApprovalReason says in a few words why a needs an approval, for a listing.
+// ApprovalReason says why a skill or agent needs an approval, for sync, status
+// and approve: the causes that apply, joined by "; ". "" when there is no text
+// for it (a script, hooks, MCP servers, or any other kind). It quotes paths and
+// values the server chose: the caller escapes it where it prints.
 func ApprovalReason(a contract.Artifact, files []contract.ArtifactFile) string {
+	var causes, also []string
+	added := false // one of the causes that name what an installed copy does
 	switch a.Kind {
-	case "mcp":
-		return "MCP server descriptor"
-	case "hook":
-		return "hook"
-	}
-	for _, f := range files {
-		if f.Executable {
-			return "ships an executable file"
+	case "skill":
+		for _, f := range files {
+			if !IsSkillFile(f.Path) {
+				continue
+			}
+			if !added && contract.HasDynamicCommand(f.Content) {
+				causes, added = append(causes, f.Path+" holds commands the client runs when it loads the skill"), true
+			}
+			if v := FrontmatterValues(f.Content, "allowed-tools"); len(v) > 0 {
+				also = append(also, "it also lists allowed-tools: "+strings.Join(v, ", "))
+			}
+		}
+	case "agent":
+		for _, f := range files {
+			if err := contract.ValidateFrontmatterYAML(f.Content); err != nil {
+				return fmt.Sprintf("its frontmatter is not valid YAML (%v), so the approval gate cannot tell what it declares", err)
+			}
+			if !FrontmatterDeclaresCommands(f.Content) && AgentDeclaresProviders(f.Content) {
+				causes = append(causes, ProvidersReason)
+			}
+			if v, asks := askingPermissionMode(f.Content); asks {
+				causes, added = append(causes, "permissionMode: "+v+" lets the client act without asking"), true
+			}
+			if v := FrontmatterValues(f.Content, "tools"); len(v) > 0 {
+				also = append(also, "it also lists tools: "+strings.Join(v, ", "))
+			}
 		}
 	}
-	for _, f := range files {
-		if a.Kind == "agent" && !FrontmatterDeclaresCommands(f.Content) && AgentDeclaresProviders(f.Content) {
-			return ProvidersReason
-		}
+	if added {
+		causes = append(causes, also...)
+		causes = append(causes, "a copy already installed stays as it is until you approve")
 	}
-	return "declares hooks or MCP servers"
+	return strings.Join(causes, "; ")
 }
 
 // ProvidersReason is why an agent that declares no hook or MCP server still

@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/okf"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
+	"gopkg.in/yaml.v3"
 )
 
 // The approval of an artifact that runs something on this machine (a KB hook,
@@ -39,7 +42,8 @@ const (
 func PluginApprovalKey(name string) string { return contract.PluginSourcePrefix + name + "\x00plugin" }
 
 // filesGated is the content half of ArtifactRequiresApproval: a file with the
-// execute bit, or a skill's SKILL.md or an agent declaring hooks or MCP servers.
+// execute bit, a skill's SKILL.md (at any depth) declaring hooks or MCP servers
+// or holding a command the client runs, or an agent AgentFrontmatterGated holds.
 func filesGated(a contract.Artifact, files []contract.ArtifactFile) bool {
 	// A path the client will not write is refused at the copy; here it is
 	// compared in cleaned form, so no spelling of SKILL.md escapes the check.
@@ -47,7 +51,7 @@ func filesGated(a contract.Artifact, files []contract.ArtifactFile) bool {
 		if f.Executable {
 			return true
 		}
-		if a.Kind == "skill" && strings.EqualFold(path.Clean(filepath.ToSlash(f.Path)), "SKILL.md") && FrontmatterDeclaresCommands(f.Content) {
+		if a.Kind == "skill" && IsSkillFile(f.Path) && (contract.HasDynamicCommand(f.Content) || FrontmatterDeclaresCommands(f.Content)) {
 			return true
 		}
 		// A skill's `providers` is never emitted; an agent's is, so it is gated.
@@ -56,6 +60,68 @@ func filesGated(a contract.Artifact, files []contract.ArtifactFile) bool {
 		}
 	}
 	return false
+}
+
+// expansionAddsGateReason reports whether expanding the placeholders of file p
+// gave it a reason to ask for an approval that its source did not have. The gate
+// reads the source, so such a file must not be written. Each reason is compared
+// on its own: one the source has does not let another one in.
+func expansionAddsGateReason(kind, p string, src, expanded []byte) bool {
+	agent := kind == "agent"
+	if !agent && !(kind == "skill" && IsSkillFile(p)) {
+		return false
+	}
+	added := func(has func([]byte) bool) bool { return !has(src) && has(expanded) }
+	// Frontmatter the expansion broke (a Windows path in a double-quoted value)
+	// reads as "declares commands" only because nothing can tell. That alone
+	// adds no reason: what still parses, and a gate key written anew, do.
+	declares := FrontmatterDeclaresCommands
+	if _, parsed := frontmatterDocs(expanded); !parsed {
+		// A source that parsed may hold a gate key the gate did not read as one
+		// (inside a quoted value): nothing says how a client reads the broken file.
+		gated := agent && AgentFrontmatterGated(src) || !agent && FrontmatterDeclaresCommands(src)
+		_, srcParsed := frontmatterDocs(src)
+		if len(gateKey.FindAll(expanded, -1)) > len(gateKey.FindAll(src, -1)) || !gated && srcParsed && holdsUnreadGateKey(src) {
+			return true
+		}
+		declares = func(c []byte) bool {
+			docs, _ := frontmatterDocs(c)
+			return slices.ContainsFunc(docs, func(d *yaml.Node) bool {
+				return yamlNodeDeclaresCommands(d, map[*yaml.Node]bool{})
+			})
+		}
+	}
+	if !agent {
+		return added(contract.HasDynamicCommand) || added(declares)
+	}
+	return added(declares) || added(AgentDeclaresProviders) ||
+		added(func(c []byte) bool { _, asks := askingPermissionMode(c); return asks })
+}
+
+// gateKey matches a frontmatter key the gate asks for, as written.
+var gateKey = regexp.MustCompile(`(?i)(hooks|mcpservers|mcp_servers|mcp-servers|permissionmode)["']?[ \t]*:`)
+
+// holdsUnreadGateKey reports whether the frontmatter of content holds more
+// gateKey matches of a name than its parsed YAML has keys for.
+func holdsUnreadGateKey(content []byte) bool {
+	fmRaw, _, _ := okf.SplitFrontmatter(string(content))
+	written := map[string]int{}
+	for _, m := range gateKey.FindAllStringSubmatch(fmRaw, -1) {
+		written[strings.ToLower(m[1])]++
+	}
+	docs, _ := frontmatterDocs(content)
+	for name, n := range written {
+		if !slices.ContainsFunc(docs, func(d *yaml.Node) bool { return len(yamlValuesOf(d, name, map[*yaml.Node]bool{})) >= n }) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsSkillFile reports whether p names a SKILL.md, at any depth and in any case:
+// a client may load a nested one.
+func IsSkillFile(p string) bool {
+	return strings.EqualFold(path.Base(path.Clean(filepath.ToSlash(p))), "SKILL.md")
 }
 
 // approvalBindingScope says whether a is an artifact whose approval binds its

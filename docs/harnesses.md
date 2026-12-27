@@ -102,6 +102,8 @@ Not probed: a `CLAUDE.local.md` with no `CLAUDE.md` beside it.
   - Agent translation is a passthrough: Cartographer subagents are Claude
     subagents; Claude takes its own restriction fields (`tools`, also
     `disallowedTools`, `permissionMode`) at the top level (D291).
+    `permissionMode` values (vendor `/sub-agents` page, read 2026-12-27, not probed): `default` and `manual` ask, `plan` is read-only, `dontAsk` refuses what would
+    have asked; any other (`auto`, `acceptEdits`, `bypassPermissions`) waits for an approval.
   - Sync layer 1: `SessionStart` entry in `~/.claude/settings.json`
     (`docs/sync.md` §Layer 1); hooks run through Git Bash on Windows, PowerShell
     as the documented fallback (D267).

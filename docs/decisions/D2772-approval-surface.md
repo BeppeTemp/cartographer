@@ -1,6 +1,7 @@
 ---
 topic: sync-provisioning
 amends: D1141
+amended_by: D100049
 ---
 
 # D2772 — An approval binds what runs, not the whole folder
