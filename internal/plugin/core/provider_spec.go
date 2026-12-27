@@ -208,6 +208,9 @@ func parsePathTpl(s string, project bool, sh pathShape, allowDocs bool) (pathTpl
 				return t, fmt.Errorf("%s: the * is not allowed in segment %s here (one segment other than the first, as * or prefix*, and never the file name of an MCP path)", q(s), q(seg))
 			}
 		}
+		if why := configurator.SpellingProblem(seg); why != "" {
+			return t, fmt.Errorf("%s %s", configurator.EscapeSpelling(q(s)), why)
+		}
 	}
 	if reachesOwnState(t.anchor, strings.Join(t.segs, "/")) {
 		return t, fmt.Errorf("%s: the path reaches Cartographer's own state (the client config file or the cartographer config, state and cache directories), by name or through a wildcard", q(s))

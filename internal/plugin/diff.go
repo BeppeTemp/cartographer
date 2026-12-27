@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 )
 
@@ -223,10 +224,10 @@ func DiffPrint(w io.Writer, name string, d Delta) {
 		return
 	}
 	for _, p := range d.PermissionsAdded {
-		fmt.Fprintf(w, "  !! PERMISSION ADDED: %s\n", esc(p))
+		fmt.Fprintf(w, "  !! PERMISSION ADDED: %s\n", configurator.EscapeSpelling(esc(p)))
 	}
 	for _, p := range d.PermissionsRemoved {
-		fmt.Fprintf(w, "  permission removed: %s\n", esc(p))
+		fmt.Fprintf(w, "  permission removed: %s\n", configurator.EscapeSpelling(esc(p)))
 	}
 	if d.CartographerFrom != d.CartographerTo {
 		fmt.Fprintf(w, "  needs Cartographer: %s -> %s\n", esc(d.CartographerFrom), esc(d.CartographerTo))
@@ -238,10 +239,10 @@ func DiffPrint(w io.Writer, name string, d Delta) {
 		fmt.Fprintf(w, "  depends removed: %s\n", esc(s))
 	}
 	for _, s := range d.PathsAdded {
-		fmt.Fprintf(w, "  writes on this machine, added: %s\n", esc(s))
+		fmt.Fprintf(w, "  writes on this machine, added: %s\n", configurator.EscapeSpelling(esc(s)))
 	}
 	for _, s := range d.PathsRemoved {
-		fmt.Fprintf(w, "  writes on this machine, removed: %s\n", esc(s))
+		fmt.Fprintf(w, "  writes on this machine, removed: %s\n", configurator.EscapeSpelling(esc(s)))
 	}
 	for _, s := range d.Added {
 		fmt.Fprintf(w, "  file added: %s\n", esc(s))

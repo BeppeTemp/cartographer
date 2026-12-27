@@ -107,6 +107,8 @@ modifies files a user did not ask about.
 
 - **A secret or keychain reference never reaches `EmitServer`, and the launcher entry is not in the content hash.** A descriptor with `${secret:` or `${keychain:` (that is `MCPServerSpec.NeedsLauncher`; `HasSecretRef` is secret-only, and the keychain form binds through the hash), or with http headers for a client whose `SupportsMCPHeaders` is false, is replaced by `launcherSpec` (`mcp exec <kb>/<slug>`, an absolute path from `ApplyOptions.MCPLauncher`) before the emitter; without a launcher it is skipped, never emitted, and `validateServerSpec` refuses a reference as the last net. The entry form changes with the launcher path or the provider's header support, not with the hash: it is written at the next heal or descriptor change.
 
+- **A path or name a plugin chose is compared with a denied or protected one only through `configurator.SameSegment` or `FoldSegment`**, never `strings.ToLower` or `EqualFold`: a file system may read one character as several letters.
+
 ## Scope note
 
 The repository's own `.claude/skills` and `.claude/agents` are real directories (D2323). Because of D148 this package will refuse to materialize

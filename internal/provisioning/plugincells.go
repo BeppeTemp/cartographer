@@ -155,12 +155,12 @@ func pathsCollide(a, b string) bool {
 }
 
 // fold lowercases a path off Linux, where the default file systems do not tell
-// the spellings apart.
+// the spellings apart. The odd letters are spelled out on every OS.
 func fold(s string) string {
 	if runtime.GOOS != "linux" {
-		return strings.ToLower(s)
+		return configurator.FoldSegment(s)
 	}
-	return s
+	return configurator.SpellOut(s)
 }
 
 // The project denylists are defence in depth, not the control: a plugin provider
@@ -177,18 +177,6 @@ var (
 	}
 	deniedProjectPrefixes = [][]string{{".github", "workflows"}, {".github", "actions"}}
 )
-
-func hasPrefixFold(segs, prefix []string) bool {
-	if len(segs) < len(prefix) {
-		return false
-	}
-	for i, p := range prefix {
-		if !strings.EqualFold(segs[i], p) {
-			return false
-		}
-	}
-	return true
-}
 
 // checkGlobalCells refuses a global cell outside a client directory of its own:
 // one that sits directly in the home (an rc file), in a directory of a built-in
@@ -228,19 +216,19 @@ func checkProjectCells(name string, cells map[string]contract.Destination) error
 	for kind, c := range cells {
 		denied := ""
 		for i, seg := range c.Dir {
-			if strings.EqualFold(seg, ".git") {
+			if configurator.SameSegment(seg, ".git") {
 				denied = seg
 			}
 			if i == 0 {
 				for _, d := range deniedProjectFirst {
-					if strings.EqualFold(seg, d) {
+					if configurator.SameSegment(seg, d) {
 						denied = seg
 					}
 				}
 			}
 		}
 		for _, p := range deniedProjectPrefixes {
-			if hasPrefixFold(c.Dir, p) {
+			if configurator.HasPrefixFold(c.Dir, p) {
 				denied = strings.Join(p, "/")
 			}
 		}
@@ -260,7 +248,7 @@ func dispatcherDirRels(home string) []string {
 		return out
 	}
 	if rel, err := filepath.Rel(home, filepath.Join(clineDocumentsDir(home), "Cline", "Hooks")); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
-		if rel = filepath.ToSlash(rel); !strings.EqualFold(rel, out[0]) {
+		if rel = filepath.ToSlash(rel); !configurator.SameSegment(rel, out[0]) {
 			out = append(out, rel)
 		}
 	}
