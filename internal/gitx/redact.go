@@ -28,17 +28,30 @@ import (
 // git@host:owner/repo.git (a username, no password) and local paths are
 // returned unchanged. A "helper::url" remote (ext::https://…) is redacted on
 // the url after the "::".
+//
+// When the end of a password cannot be told, the answer is remoteNotShown and
+// nothing else: an "@" after the first "?" of a value cut without parsing, or
+// in the query or fragment of a URL that parses ("bot:12#ss@host" reads as host
+// "bot", port 12). Any cut would print part of the password or a wrong host.
 func RedactRemoteURL(raw string) string {
 	if i := strings.Index(raw, "://"); i < 0 {
 		return redactSchemeless(raw)
 	} else if j := strings.Index(raw[:i], "::"); j >= 0 {
-		return raw[:j+2] + RedactRemoteURL(raw[j+2:])
+		red := RedactRemoteURL(raw[j+2:])
+		if red == remoteNotShown {
+			return red
+		}
+		return raw[:j+2] + red
 	}
 	u, err := neturl.Parse(raw)
 	// An "@" left in the path means the parser took part of a password for the
 	// host or the path (a "/" inside it, or an empty host).
 	if err != nil || strings.Contains(u.Path, "@") || strings.Contains(u.RawPath, "@") {
 		return redactUnparsable(raw)
+	}
+	// The URL parsed, so the first "?" or "#" opens its query or fragment.
+	if q := strings.IndexAny(raw, "?#"); q >= 0 && strings.Contains(raw[q:], "@") {
+		return remoteNotShown
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if u.User != nil {
@@ -51,6 +64,16 @@ func RedactRemoteURL(raw string) string {
 	u.RawQuery, u.ForceQuery = "", false
 	u.Fragment, u.RawFragment = "", ""
 	return u.String()
+}
+
+// remoteNotShown stands for a remote whose password has no clear end.
+const remoteNotShown = "[remote not shown]"
+
+// atAfterQuery reports an "@" after the first "?" of a value cut without
+// parsing: it may end the userinfo, or be part of a query.
+func atAfterQuery(s string) bool {
+	q := strings.Index(s, "?")
+	return q >= 0 && strings.Contains(s[q:], "@")
 }
 
 var schemePrefix = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]+:`)
@@ -71,6 +94,9 @@ func redactSchemeless(raw string) string {
 	if prefix != "" {
 		rest := v[len(prefix):]
 		if first := strings.Index(rest, "@"); first >= 0 && strings.Contains(rest[:first], ":") {
+			if atAfterQuery(rest) {
+				return remoteNotShown
+			}
 			return prefix + stripFragment(afterUserinfo(rest))
 		}
 	}
@@ -82,6 +108,9 @@ func redactSchemeless(raw string) string {
 	}
 	if name := v[:colon]; len(name) == 1 || strings.ContainsAny(name, `/\`) {
 		return raw
+	}
+	if atAfterQuery(v) {
+		return remoteNotShown
 	}
 	return stripFragment(afterUserinfo(v))
 }
@@ -118,6 +147,9 @@ func redactUnparsable(raw string) string {
 	if i < 0 {
 		return raw
 	}
+	if atAfterQuery(raw[i+3:]) {
+		return remoteNotShown
+	}
 	head, rest := raw[:i+3], afterUserinfo(raw[i+3:])
 	return head + stripFragment(rest)
 }
@@ -131,7 +163,9 @@ func redactUnparsable(raw string) string {
 // password, with its percent-decoded form) wherever it still appears. A remote
 // that is a name rather than a URL has nothing to replace here: callers that
 // only hold the name use scrubRepoOutput. Text that never held the remote is
-// returned unchanged.
+// returned unchanged. A remote that is not shown is replaced whole, without its
+// userinfo and cut at its first "?" or "#", then by the parts of everything up
+// to its last "@".
 func RedactRemoteText(text, remote string) string {
 	remote = strings.TrimSpace(remote)
 	if remote == "" {
@@ -140,6 +174,16 @@ func RedactRemoteText(text, remote string) string {
 	red := RedactRemoteURL(remote)
 	if red == remote {
 		return text
+	}
+	if red == remoteNotShown {
+		text = strings.ReplaceAll(text, remote, red)
+		for _, f := range echoedWithoutUserinfo(remote) {
+			text = strings.ReplaceAll(text, f, red)
+		}
+		if i := strings.IndexAny(remote, "?#"); i > 0 {
+			text = strings.ReplaceAll(text, remote[:i], red)
+		}
+		return scrubNotShown(text, remote)
 	}
 	forms := []string{remote}
 	if i := strings.Index(remote, "://"); i >= 0 {
@@ -151,6 +195,30 @@ func RedactRemoteText(text, remote string) string {
 		text = strings.ReplaceAll(text, f, red)
 	}
 	return scrubUserinfo(text, remote)
+}
+
+// echoedWithoutUserinfo lists the shapes of a URL not shown as git echoes it:
+// userinfo removed and query kept, where a credential may sit. Where the
+// userinfo ends cannot be told, so every "@" is tried, longest form first. A
+// form that only begins the remote, as given or percent-decoded, is left out: it
+// would split the userinfo before scrubNotShown sees it.
+func echoedWithoutUserinfo(remote string) []string {
+	i := strings.Index(remote, "://")
+	if i < 0 {
+		return nil
+	}
+	head, rest := remote[:i+3], remote[i+3:]
+	var forms []string
+	for at := 0; at < len(rest); at++ {
+		// A trailing "@" would leave the bare scheme, found in any URL.
+		if rest[at] == '@' && at+1 < len(rest) {
+			f := head + rest[at+1:]
+			if !strings.HasPrefix(remote, f) && !strings.HasPrefix(unescaped(remote), f) {
+				forms = append(forms, f)
+			}
+		}
+	}
+	return forms
 }
 
 // minBareSecret is the shortest userinfo part replaced wherever it appears;
@@ -214,9 +282,7 @@ func scrubUserinfo(text, remote string) string {
 	if hasPass {
 		secrets = append(secrets, pass)
 	}
-	scheme := strings.ToLower(remote[:strings.Index(remote, "://")])
-	httpLike := strings.HasSuffix(scheme, "http") || strings.HasSuffix(scheme, "https")
-	if httpLike && user != "" {
+	if httpScheme(remote[:strings.Index(remote, "://")]) && user != "" {
 		if hasPass {
 			// A user name is no secret by itself and is often a common word
 			// ("github", "oauth2"): it goes only where it is a userinfo.
@@ -229,6 +295,62 @@ func scrubUserinfo(text, remote string) string {
 			secrets = append(secrets, user)
 		}
 	}
+	return scrubSecrets(text, secrets)
+}
+
+func httpScheme(scheme string) bool {
+	scheme = strings.ToLower(scheme)
+	return strings.HasSuffix(scheme, "http") || strings.HasSuffix(scheme, "https")
+}
+
+// scrubNotShown is scrubUserinfo for a remote that is not shown: where its
+// userinfo ends cannot be told, so it is read up to every "@" (the last may sit
+// in a query, leaving an earlier one to end a token), and a "?" or "#" inside it
+// also splits it, since git and net/url end the authority there and echo what
+// precedes.
+func scrubNotShown(text, remote string) string {
+	rest, httpLike := remote, false
+	if i := strings.Index(remote, "://"); i >= 0 {
+		// A "helper::" prefix is part of what precedes "://", not of the scheme.
+		rest, httpLike = remote[i+3:], httpScheme(remote[:i])
+	} else if strings.HasPrefix(remote, "//") {
+		rest = remote[2:]
+	} else if p := schemePrefix.FindString(remote); p != "" {
+		// "https:user:pass@host", as redactSchemeless tells it from "user:pass@host".
+		if at := strings.Index(remote[len(p):], "@"); at >= 0 && strings.Contains(remote[len(p):][:at], ":") {
+			rest = remote[len(p):]
+		}
+	}
+	var secrets []string
+	for at := 0; at < len(rest); at++ {
+		if rest[at] != '@' {
+			continue
+		}
+		ui := rest[:at]
+		user, pass, hasPass := strings.Cut(ui, ":")
+		// A user name followed by a password is no secret; alone over http(s) it
+		// is the token.
+		secret := pass
+		if !hasPass {
+			secret = ""
+			if httpLike {
+				secret = user
+			}
+		} else if httpLike && user != "" {
+			for _, f := range []string{user, unescaped(user)} {
+				text = strings.ReplaceAll(text, "://"+f+"@", "://")
+				text = strings.ReplaceAll(text, "://"+f+":", "://")
+			}
+		}
+		secrets = append(secrets, ui, secret)
+		secrets = append(secrets, strings.FieldsFunc(secret, func(r rune) bool { return r == '?' || r == '#' })...)
+	}
+	return scrubSecrets(text, secrets)
+}
+
+// scrubSecrets removes each secret from text, raw and percent-decoded, with the
+// tails git echoes of it.
+func scrubSecrets(text string, secrets []string) string {
 	var all []string
 	for _, v := range secrets {
 		forms := []string{v}

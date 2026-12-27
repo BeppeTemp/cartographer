@@ -598,6 +598,21 @@ func TestSameRemoteIgnoresCredentials(t *testing.T) {
 	}
 }
 
+// AC-three-small-guards-4: remotes that are not shown read alike, and are the
+// same only when they are written the same.
+func TestSameRemoteNotShown(t *testing.T) {
+	a, b := "https://bot:pa?ss@example.com/o/kb.git", "https://bot:pa?ss@example.com/o/other.git"
+	if sameRemote(a, b) {
+		t.Fatal("two different remotes that are not shown matched")
+	}
+	if sameRemote(gitx.RedactRemoteURL(a), b) {
+		t.Fatal("a redacted origin that is not shown matched")
+	}
+	if !sameRemote(a, " "+a) {
+		t.Fatal("a remote that is not shown must match itself")
+	}
+}
+
 func TestPlanSetup_ServiceDecisionByBackendAndAnswer(t *testing.T) {
 	base := baseSetupFacts()
 	base.KBs = []kbRow{{Name: "wiki", IsRepo: true, IsKB: true}}

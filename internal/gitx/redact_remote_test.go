@@ -48,6 +48,74 @@ func TestRedactRemoteURLTable(t *testing.T) {
 	}
 }
 
+// AC-three-small-guards-1: a remote whose password has no clear end is not
+// shown; "#", "/" and "%" inside a password leave the host only.
+func TestRedactRemoteURLNotShown(t *testing.T) {
+	t.Parallel()
+	for _, in := range notShownRemotes {
+		if got := RedactRemoteURL(in.remote); got != "[remote not shown]" {
+			t.Errorf("RedactRemoteURL(%q) = %q, want not shown", in.remote, got)
+		}
+	}
+	for in, want := range map[string]string{
+		"bot:pa#ss@host:team/kb.git":     "host:team/kb.git",
+		"bot:pa/ss@host:team/kb.git":     "host:team/kb.git",
+		"bot:pa%ss@host:team/kb.git":     "host:team/kb.git",
+		"https://bot:pa#ss@host/kb.git":  "https://host/kb.git",
+		"https://bot:pa/ss@host/kb.git":  "https://host/kb.git",
+		"https://bot:12/ss@host/kb.git":  "https://host/kb.git",
+		"https://bot:pa%ss@host/kb.git":  "https://host/kb.git",
+		"ext::https://bot:pa#ss@host/kb": "ext::https://host/kb",
+	} {
+		if got := RedactRemoteURL(in); got != want {
+			t.Errorf("RedactRemoteURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// notShownRemotes are remotes that are not shown, each with the parts of its
+// password of 4 characters or more.
+var notShownRemotes = []struct {
+	remote string
+	parts  []string
+}{
+	{"bot:pass?word@host:team/kb.git", []string{"pass?word", "pass", "word"}},
+	{"bot:pa?ss@host:team/kb.git", []string{"pa?ss"}},
+	{"bot:p@a?ss@host:team/kb.git", []string{"p@a?ss", "a?ss"}},
+	{"//bot:pa?ss@host/x", []string{"pa?ss"}},
+	{"https:bot:pa?ss@host/x", []string{"pa?ss"}},
+	{"https://bot:pa?ss@host/kb.git", []string{"pa?ss"}},
+	{"https://bot:12?ss@host/kb.git", []string{"12?ss"}},
+	{"https://bot:12#ss@host/kb.git", []string{"12#ss"}},
+	{"https://bot:12/ss?x@host/kb.git", []string{"12/ss?x", "12/ss", "ss?x"}},
+	{"https://bot:s3cr?t-w0rd@host/kb.git", []string{"s3cr?t-w0rd", "s3cr", "t-w0rd"}},
+	{"https://tok?en@host/kb.git", []string{"tok?en"}},
+	{"https://tok3n?w0rd@host/kb.git", []string{"tok3n?w0rd", "tok3n", "w0rd"}},
+	{"ssh://bot:12?ss@host/kb.git", []string{"12?ss"}},
+	{"ext::https://bot:12?ss@host/x", []string{"12?ss"}},
+	{"https://host/kb.git?mail=a@b", nil},
+}
+
+// AC-three-small-guards-2: no form of a remote that is not shown, and no part of
+// its password, survives in a text.
+func TestRedactRemoteTextNotShown(t *testing.T) {
+	t.Parallel()
+	for _, c := range notShownRemotes {
+		cut := c.remote
+		if i := strings.IndexAny(cut, "?#"); i >= 0 {
+			cut = cut[:i]
+		}
+		forms := append([]string{c.remote, cut}, c.parts...)
+		text := "fatal: '" + strings.Join(forms, "' and '") + "'"
+		got := RedactRemoteText(text, c.remote)
+		for _, f := range forms {
+			if strings.Contains(got, f) {
+				t.Errorf("RedactRemoteText(%q, %q) = %q, still holds %q", text, c.remote, got, f)
+			}
+		}
+	}
+}
+
 func TestRedactRemoteURL(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

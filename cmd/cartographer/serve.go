@@ -666,13 +666,18 @@ func warnRemoteChanged(k *kb.KB, name, remote string) {
 	redacted := gitx.RedactRemoteURL(remote)
 	want, err := repoindex.NormalizeRemote(redacted)
 	origin, ok := k.NormalizedOrigin()
-	if !ok || (err == nil && origin == string(want)) {
+	if ok && err == nil && origin == string(want) {
 		return
 	}
 	const ways = "it keeps syncing with that one: " +
 		"set the clone's origin with `git remote set-url origin <url>`, or move the folder away and restart to clone it again"
 	// The origin is read raw for this check alone: it goes nowhere else.
 	rawOrigin, _, originErr := gitx.RemoteURLIfConfigured(k.Root, "origin")
+	// An origin that is not shown has no normalized form, yet may be another
+	// repository: it is said, unless it is the configured value itself.
+	if !ok && (gitx.RedactRemoteURL(rawOrigin) != remoteNotShown || strings.TrimSpace(rawOrigin) == strings.TrimSpace(remote)) {
+		return
+	}
 	if originErr != nil || !remoteCanBeNamed(remote) || !remoteCanBeNamed(rawOrigin) {
 		log.Printf("WARN: KB %q: kbs[].remote is not the origin of its clone, and %s", name, ways)
 		return

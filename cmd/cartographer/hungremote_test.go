@@ -193,6 +193,8 @@ func TestBootstrapKBs_AChangedRemoteIsSaid(t *testing.T) {
 		// The clone's origin is held to the same check.
 		{"a question mark in the origin's password", "https://git.example.com/team/kb-new.git", true, false,
 			"bot:s3cr3t?s3cr3t@git.example.com:team/kb-a.git"},
+		{"the very same value, not shown", "bot:s3cr3t?s3cr3t@git.example.com:team/kb-a.git", false, false,
+			"bot:s3cr3t?s3cr3t@git.example.com:team/kb-a.git"},
 		{"a credential in the origin", "https://git.example.com/team/kb-new.git", true, false,
 			"https://user:0ldt0k3n@git.example.com/team/kb-a.git"},
 		{"the same one, a credential in the origin", "git@git.example.com:team/kb-a.git", false, false,
