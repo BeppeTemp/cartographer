@@ -34,6 +34,28 @@ describe("releaseURL", () => {
   ])("%s %s", (source, version, want) => expect(releaseURL(source, version)).toBe(want));
 });
 
+// AC-plugin-commit-link-1
+describe("releaseURL with a newer commit", () => {
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  it.each<[string, string]>([
+    ["https://github.com/o/r.git", `https://github.com/o/r/commit/${sha}`],
+    ["git@github.com:o/r.git", `https://github.com/o/r/commit/${sha}`],
+    ["https://gitlab.com/g/s/r.git", `https://gitlab.com/g/s/r/-/commit/${sha}`],
+    ["ssh://git@gitlab.com/g/s/r.git", `https://gitlab.com/g/s/r/-/commit/${sha}`],
+    ["https://codeberg.org/o/r", `https://codeberg.org/o/r/commit/${sha}`],
+    ["ssh://git@codeberg.org/o/r.git", `https://codeberg.org/o/r/commit/${sha}`],
+    ["https://git.example.com/t/r.git", "https://git.example.com/t/r"],
+  ])("%s", (source, want) => expect(releaseURL(source, undefined, sha)).toBe(want));
+
+  it.each([sha.slice(1), sha.toUpperCase(), `${sha.slice(0, 20)}/${sha.slice(21)}`, `${sha}0`])(
+    "keeps %s out of the address",
+    (commit) => expect(releaseURL("https://github.com/o/r", undefined, commit)).toBe("https://github.com/o/r"),
+  );
+
+  it("prefers the release of a version", () =>
+    expect(releaseURL("https://github.com/o/r", "v1.1.0", sha)).toBe("https://github.com/o/r/releases/tag/v1.1.0"));
+});
+
 const source = "https://github.com/o/r.git";
 const comp = (machine: string, more: object = {}) => ({ component: "compass", machine, state: "active", digest: "c".repeat(12), source, ...more });
 const extensions: Extensions = {
@@ -82,5 +104,25 @@ describe("a newer version at the source", () => {
     expect(on("old-client").getByText("unknown")).toBeInTheDocument();
     expect(on("old-client").queryByText(/up to date/)).toBeNull();
     expect(within(screen.getByRole("region", { name: "Acme on Meridian" })).queryByText("At the source")).toBeNull();
+  });
+});
+
+describe("the plugin panel", () => {
+  // AC-plugin-commit-link-2
+  it("keeps its content inside the container with the margin", async () => {
+    render(<PluginsPanel extensions={extensions} error={null} onRetry={() => {}} operatorOnly={false} />);
+    await userEvent.click(screen.getAllByRole("button", { name: /Acme/ })[0]!);
+    const dialog = screen.getByRole("dialog", { name: "Plugin Acme" });
+    const panel = dialog.querySelector(".plugins__panel")!;
+    // Besides the Sheet's own close button, the container is all the sheet holds.
+    expect([...dialog.children].filter((child) => !child.matches(".sheet__close"))).toEqual([panel]);
+    expect(panel).toContainElement(within(dialog).getByRole("heading", { level: 2, name: "Acme" }));
+  });
+
+  it("links a newer commit to its page", () => {
+    const newer = "abc1234".padEnd(40, "0");
+    const followsBranch: Extensions = { ...extensions, plugins: [{ name: "acme", display_name: "", version: "1.0.0", components: [comp("laptop-a", { newer_commit: newer })] }] };
+    render(<PluginsPanel extensions={followsBranch} error={null} onRetry={() => {}} operatorOnly={false} />);
+    expect(screen.getByRole("link", { name: "Open the page of acme commit abc1234" })).toHaveAttribute("href", `https://github.com/o/r/commit/${newer}`);
   });
 });
