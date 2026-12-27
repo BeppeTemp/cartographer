@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
@@ -80,11 +81,11 @@ func ReadTree(files []TreeFile, opts Options) (Plugin, []string) {
 			add("%q: not a canonical relative path of printable characters", f.Path)
 			continue
 		}
-		if seen[strings.ToLower(f.Path)] {
+		if seen[configurator.FoldSegment(f.Path)] {
 			add("%q: duplicate path", f.Path)
 			continue
 		}
-		seen[strings.ToLower(f.Path)] = true
+		seen[configurator.FoldSegment(f.Path)] = true
 		switch {
 		case Ignored(first):
 			continue

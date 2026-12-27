@@ -88,7 +88,7 @@ func ResolveProvider(spec ProviderSpec, env ProviderEnv) (ResolvedProvider, []st
 	// {documents}, {app_data} and {local_app_data}.
 	belowDefault := func(key string, t pathTpl, pre []string) bool {
 		root := configurator.AnchorDefaultRoot(t.anchor)
-		if root == nil || slices.EqualFunc(pre, root, strings.EqualFold) {
+		if root == nil || slices.EqualFunc(pre, root, configurator.SameSegment) {
 			return true
 		}
 		if err := configurator.CheckPluginAnchorPath(key, t.anchor, t.segs); err != nil {

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/okf"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
@@ -80,7 +81,7 @@ func load(dir, kind string, files []core.TreeFile, dirs bool, check func(name st
 			continue
 		}
 		// The CLI skill is left out of the default bundle listing but is bundled all the same.
-		if provisioning.IsBundledArtifact(kind, name) || (kind == "skill" && strings.EqualFold(name, contract.CLISkillName)) {
+		if provisioning.IsBundledArtifact(kind, name) || (kind == "skill" && configurator.SameSegment(name, contract.CLISkillName)) {
 			problems = append(problems, where+": a plugin cannot replace a bundled "+kind)
 			continue
 		}
@@ -152,7 +153,7 @@ func loadAgents(files []core.TreeFile) ([]core.Contribution, []string) {
 
 func loadHooks(files []core.TreeFile) ([]core.Contribution, []string) {
 	return load("hooks", "hook", files, true, func(name string, fs []contract.ArtifactFile) ([]string, []string) {
-		if strings.EqualFold(name, contract.BootstrapHookName) || strings.EqualFold(name, contract.WriteFindingsHookName) {
+		if configurator.SameSegment(name, contract.BootstrapHookName) || configurator.SameSegment(name, contract.WriteFindingsHookName) {
 			return nil, []string{"the name is reserved"}
 		}
 		data, ok := find(fs, "hook.json")

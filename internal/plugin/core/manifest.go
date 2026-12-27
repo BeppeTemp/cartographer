@@ -697,7 +697,7 @@ func (v *validator) list(path string, items []string, check func(string) string)
 	}
 	for i, it := range items {
 		if why := check(it); why != "" {
-			v.add(fmt.Sprintf("%s[%d]", path, i), "%s %s", q(it), why)
+			v.add(fmt.Sprintf("%s[%d]", path, i), "%s %s", configurator.EscapeSpelling(q(it)), why)
 		}
 	}
 }
@@ -741,6 +741,9 @@ func GlobProblem(g string) string {
 			}
 			if strings.ContainsAny(seg, "~:") {
 				return "has a ~ or : in a segment: Windows short names and streams can alias Cartographer's own state"
+			}
+			if why := configurator.SpellingProblem(seg); why != "" {
+				return why
 			}
 		}
 	}
@@ -878,7 +881,7 @@ var ownStateLocations = map[string][][]string{
 // start of a known location of it (ownStateLocations). The runtime enforcer is
 // the real control (star/files.go); this is the early answer of the preview.
 func reachesOwnState(anchor, rest string) bool {
-	segs := strings.Split(strings.ToLower(strings.Trim(rest, "/")), "/")
+	segs := strings.Split(configurator.FoldSegment(strings.Trim(rest, "/")), "/")
 	locs := ownStateLocations[strings.Trim(anchor, "{}")]
 	for i := range segs {
 		// Windows drops trailing dots and spaces from a name: "cartographer. "

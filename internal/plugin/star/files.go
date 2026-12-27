@@ -47,6 +47,14 @@ type filesState struct {
 	// large tree hit the tool timeout. builds counts the rebuilds for the test.
 	stateCache map[[2]string][][]string
 	builds     int
+
+	// statePaths are the native state directories the last build found, in
+	// their own case. placeCache and nearCache hold the denied places that
+	// exist, looked up once per call; lookups counts placeCache's for the test.
+	statePaths []string
+	placeCache map[[3]string][]os.FileInfo
+	nearCache  map[string][]os.FileInfo
+	lookups    int
 }
 
 func filesModule() *starlarkstruct.Module {
@@ -130,6 +138,9 @@ func parseFilePath(s string, pattern bool) (fpath, error) {
 		if why := segProblem(seg, pattern); why != "" {
 			return fpath{}, starcore.DeniedErr("files: %q %s", s, why)
 		}
+		if why := configurator.SpellingProblem(seg); why != "" {
+			return fpath{}, starcore.DeniedErr("files: %s %s", configurator.EscapeSpelling(fmt.Sprintf("%q", s)), why)
+		}
 	}
 	return fpath{anchor, segs}, nil
 }
@@ -182,9 +193,10 @@ func relSegs(base, p string) ([]string, bool) {
 // credential stores, a repository's metadata (a write into .git/hooks is code
 // execution, which "no process execution" rules out) and every ".cartographer*"
 // name (the client config, its lock files, token, state and approvals, the
-// variant cache, a KB's own directory). Compared case-insensitively on every OS.
+// variant cache, a KB's own directory). Compared as configurator.FoldSegment
+// reads them, on every OS.
 func deniedComponent(seg string) bool {
-	seg = strings.ToLower(strings.TrimRight(seg, " ."))
+	seg = configurator.FoldSegment(strings.TrimRight(seg, " ."))
 	return seg == ".ssh" || seg == ".gnupg" || seg == ".git" || strings.HasPrefix(seg, ".cartographer")
 }
 
@@ -232,18 +244,113 @@ func (s *filesState) buildStateDirs(home, homeReal string) [][]string {
 	if d, err := service.StateDir(); err == nil {
 		dirs = append(dirs, d)
 	}
+	s.statePaths = dirs
 	var out [][]string
 	for _, d := range dirs {
 		for _, h := range []string{home, homeReal} {
 			if segs, ok := relSegs(h, d); ok {
 				for i := range segs {
-					segs[i] = strings.ToLower(segs[i])
+					segs[i] = configurator.FoldSegment(segs[i])
 				}
 				out = append(out, segs)
 			}
 		}
 	}
 	return out
+}
+
+const deniedPlace = "a place no plugin may reach (credentials, shell start-up files, autostart, Cartographer's data)"
+
+// lstatAll is what can be read among paths and, for a folder, the files
+// directly in it (.config/gh/hosts.yml, .ssh/id_ed25519): a hard link is to a
+// file, not to the folder. Not deeper: a store such as .cargo holds more files
+// than a call can look at. What cannot be read is left out, the checks by name
+// have already run.
+func lstatAll(paths []string) []os.FileInfo {
+	var out []os.FileInfo
+	for _, p := range paths {
+		info, err := os.Lstat(p)
+		if err != nil {
+			continue
+		}
+		out = append(out, info)
+		if !info.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(p)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			if in, err := os.Lstat(filepath.Join(p, e.Name())); err == nil {
+				out = append(out, in)
+			}
+		}
+	}
+	return out
+}
+
+// deniedPlaces are the denied places below home that exist: the denied
+// prefixes, the state directories, every entry of home that is denied by its
+// name (.cartographer-token, .gitconfig: no list holds them all) and, below a
+// redirected anchor, the prefixes of its default place looked up below the
+// redirected one.
+func (s *filesState) deniedPlaces(t *fileTarget) []os.FileInfo {
+	key := [3]string{t.home, t.homeReal, t.dir}
+	if infos, ok := s.placeCache[key]; ok {
+		return infos
+	}
+	s.lookups++
+	s.stateDirs(t.home, t.homeReal) // fills statePaths
+	paths := slices.Clone(s.statePaths)
+	if entries, err := os.ReadDir(t.home); err == nil {
+		for _, e := range entries {
+			if s.deny(t.home, t.homeReal, []string{e.Name()}) != "" {
+				paths = append(paths, filepath.Join(t.home, e.Name()))
+			}
+		}
+	}
+	root := configurator.AnchorDefaultRoot(t.fp.anchor)
+	for _, pre := range configurator.DeniedHomePrefixes() {
+		paths = append(paths, filepath.Join(append([]string{t.home}, pre...)...))
+		if root != nil && len(pre) > len(root) && configurator.HasPrefixFold(pre, root) {
+			paths = append(paths, filepath.Join(append([]string{t.dir}, pre[len(root):]...)...))
+		}
+	}
+	infos := lstatAll(paths)
+	if s.placeCache == nil {
+		s.placeCache = map[[3]string][]os.FileInfo{}
+	}
+	s.placeCache[key] = infos
+	return infos
+}
+
+// isDeniedFile reports whether what exists at p is a denied place under another
+// name (a spelling the table does not know, a hard link): os.SameFile with the
+// denied places, and with the denied names of p's own folder.
+func (s *filesState) isDeniedFile(t *fileTarget, p string) bool {
+	info, err := os.Lstat(p)
+	if err != nil {
+		return false
+	}
+	dir := filepath.Dir(p)
+	near, ok := s.nearCache[dir]
+	if !ok {
+		var paths []string
+		for _, n := range []string{".ssh", ".gnupg", ".git", ".cartographer", ".cartographer.yaml"} {
+			paths = append(paths, filepath.Join(dir, n))
+		}
+		near = lstatAll(paths)
+		if s.nearCache == nil {
+			s.nearCache = map[string][]os.FileInfo{}
+		}
+		s.nearCache[dir] = near
+	}
+	same := func(d os.FileInfo) bool { return os.SameFile(info, d) }
+	return slices.ContainsFunc(near, same) || slices.ContainsFunc(s.deniedPlaces(t), same)
 }
 
 // deny says why segs, the path below home, is never reachable; "" if it is.
@@ -254,11 +361,11 @@ func (s *filesState) deny(home, homeReal string, segs []string) string {
 		}
 	}
 	if configurator.DeniedHomePath(segs) {
-		return "a place no plugin may reach (credentials, shell start-up files, autostart, Cartographer's data)"
+		return deniedPlace
 	}
 	low := make([]string, len(segs))
 	for i, seg := range segs {
-		low[i] = strings.ToLower(strings.TrimRight(seg, " ."))
+		low[i] = configurator.FoldSegment(strings.TrimRight(seg, " ."))
 	}
 	for _, d := range s.stateDirs(home, homeReal) {
 		if len(low) >= len(d) && slices.Equal(low[:len(d)], d) {
@@ -278,7 +385,7 @@ func (s *filesState) denyBelow(t *fileTarget, rel []string) string {
 		return why
 	}
 	root := configurator.AnchorDefaultRoot(t.fp.anchor)
-	if root != nil && !slices.EqualFunc(t.dirRel, root, strings.EqualFold) {
+	if root != nil && !slices.EqualFunc(t.dirRel, root, configurator.SameSegment) {
 		return s.deny(t.home, t.homeReal, append(root, rel...))
 	}
 	return ""
@@ -326,7 +433,7 @@ func (s *filesState) locate(op string, fp fpath, grants []string, match bool) (*
 	}
 	t.abs = filepath.Join(append([]string{t.dir}, fp.segs...)...)
 	if why := s.denyBelow(t, fp.segs); why != "" {
-		return nil, starcore.DeniedErr("files.%s: %s is denied: %s", op, t.display, why)
+		return nil, starcore.DeniedErr("%s", configurator.EscapeSpelling(fmt.Sprintf("files.%s: %s is denied: %s", op, t.display, why)))
 	}
 	if match && !slices.ContainsFunc(grants, func(g string) bool { return plugin.GlobMatch(g, t.display) }) {
 		return nil, starcore.DeniedErr("files.%s: %s is outside the paths the manifest grants", op, t.display)
@@ -346,6 +453,15 @@ func (s *filesState) noLinks(op string, t *fileTarget, abs string) error {
 		// safewrite's text holds absolute paths, a link target and advice for a
 		// user; the script gets none of it.
 		return starcore.DeniedErr("files.%s: %s goes through a link or a file that is not plain", op, t.display)
+	}
+	if rel, ok := relSegs(t.home, abs); ok {
+		p := t.home
+		for _, seg := range rel {
+			p = filepath.Join(p, seg)
+			if s.isDeniedFile(t, p) {
+				return starcore.DeniedErr("files.%s: %s resolves into a denied place: %s", op, t.display, deniedPlace)
+			}
+		}
 	}
 	existing, tail := abs, []string{}
 	for {
@@ -574,6 +690,10 @@ func (w *globWalk) walk(dir string, rel, pat []string) {
 	step := func(name string, typ fs.FileMode) {
 		w.visits++
 		child := append(slices.Clone(rel), name)
+		// A name with an odd letter is skipped, as a denied one is.
+		if configurator.SpellingProblem(name) != "" {
+			return
+		}
 		if why := w.s.denyBelow(w.t, child); why != "" {
 			return
 		}
@@ -593,7 +713,11 @@ func (w *globWalk) walk(dir string, rel, pat []string) {
 		w.walk(dir, rel, pat[1:])
 	}
 	if !strings.ContainsAny(seg, "*?[") {
-		if info, err := os.Lstat(filepath.Join(dir, seg)); err == nil {
+		// A literal segment is the pattern's spelling, not a stored name, so
+		// it gets the identity check; listed names do not, a check per file
+		// would reach the tool's timeout (stateCache).
+		p := filepath.Join(dir, seg)
+		if info, err := os.Lstat(p); err == nil && !w.s.isDeniedFile(w.t, p) {
 			step(seg, info.Mode())
 		}
 		return

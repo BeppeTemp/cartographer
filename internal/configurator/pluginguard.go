@@ -44,24 +44,21 @@ var deniedGlobalPrefixes = [][]string{
 }
 
 // foldCase lowercases a path off Linux, where the default file systems do not
-// tell the spellings apart.
+// tell the spellings apart. The odd letters are spelled out on every OS.
 func foldCase(s string) string {
 	if runtime.GOOS != "linux" {
-		return strings.ToLower(s)
+		return FoldSegment(s)
 	}
-	return s
+	return SpellOut(s)
 }
 
-func hasPrefixFold(segs, prefix []string) bool {
-	if len(segs) < len(prefix) {
-		return false
+// DeniedHomePrefixes returns a copy of the denied home-relative prefixes.
+func DeniedHomePrefixes() [][]string {
+	out := make([][]string, len(deniedGlobalPrefixes))
+	for i, p := range deniedGlobalPrefixes {
+		out[i] = append([]string(nil), p...)
 	}
-	for i, p := range prefix {
-		if !strings.EqualFold(segs[i], p) {
-			return false
-		}
-	}
-	return true
+	return out
 }
 
 // ClientDir is the directory a global path belongs to a client: the first
@@ -71,7 +68,7 @@ func hasPrefixFold(segs, prefix []string) bool {
 func ClientDir(segs []string) []string {
 	n := 1
 	if len(segs) > 0 {
-		switch strings.ToLower(segs[0]) {
+		switch FoldSegment(segs[0]) {
 		case ".config", "documents":
 			n = 2
 		case ".local", "library", "appdata":
@@ -90,11 +87,11 @@ func DeniedClientDir(segs, dir []string) bool {
 		return true
 	}
 	for _, p := range deniedGlobalPrefixes {
-		if hasPrefixFold(segs, p) {
+		if HasPrefixFold(segs, p) {
 			return true
 		}
 	}
-	first, last := strings.ToLower(dir[0]), strings.ToLower(dir[len(dir)-1])
+	first, last := FoldSegment(dir[0]), FoldSegment(dir[len(dir)-1])
 	return strings.HasPrefix(first, ".git") || strings.HasPrefix(last, ".cartographer") || strings.HasPrefix(last, "cartographer")
 }
 
@@ -134,19 +131,19 @@ func globSegment(segs []string) int {
 // (case-folded) or one a pattern matching the other. Two patterns overlap when
 // the text before the first `*` of one starts the other's (conservative).
 func segOverlap(a, b string) bool {
-	if strings.EqualFold(a, b) {
+	if SameSegment(a, b) {
 		return true
 	}
 	pa, pb := strings.Contains(a, "*"), strings.Contains(b, "*")
 	switch {
 	case pa && pb:
-		ha, hb := strings.ToLower(a[:strings.Index(a, "*")]), strings.ToLower(b[:strings.Index(b, "*")])
+		ha, hb := FoldSegment(a[:strings.Index(a, "*")]), FoldSegment(b[:strings.Index(b, "*")])
 		return strings.HasPrefix(ha, hb) || strings.HasPrefix(hb, ha)
 	case pa:
-		ok, _ := filepath.Match(strings.ToLower(a), strings.ToLower(b))
+		ok, _ := filepath.Match(FoldSegment(a), FoldSegment(b))
 		return ok
 	case pb:
-		ok, _ := filepath.Match(strings.ToLower(b), strings.ToLower(a))
+		ok, _ := filepath.Match(FoldSegment(b), FoldSegment(a))
 		return ok
 	}
 	return false
@@ -400,11 +397,11 @@ func CheckPluginMCPPaths(name string, config []string, stale [][]string) error {
 			return err
 		}
 		for _, seg := range s {
-			if strings.EqualFold(seg, ".git") {
+			if SameSegment(seg, ".git") {
 				return fmt.Errorf("plugin provider %q: mcp.stale %q holds a .git segment: a repository's files are never a derived file", name, strings.Join(s, "/"))
 			}
 		}
-		below := len(s) > len(dir) && hasPrefixFold(s, dir)
+		below := len(s) > len(dir) && HasPrefixFold(s, dir)
 		// Below the directory of config a stale file has config's extension (the
 		// rule `mcp.stale` always had); the extension's storage holds a derived
 		// file in any format (.enc).

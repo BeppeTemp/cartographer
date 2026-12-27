@@ -1,5 +1,6 @@
 ---
 topic: architecture
+amended_by: D-new-plugin-path-spellings
 ---
 
 # D1753 — a plugin script has only the capabilities its manifest grants, and none is a process
