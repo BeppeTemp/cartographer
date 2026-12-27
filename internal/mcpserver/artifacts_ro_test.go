@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
+	"github.com/BeppeTemp/cartographer/internal/kb"
 )
 
 // An `artifacts: r` rule is a narrower allow (design D17): everything the
@@ -61,6 +62,114 @@ func TestArtifactsReadOnlyRule(t *testing.T) {
 	}
 	if err := authorizeArtifactMoveTarget(ctx(dst), nil, "docs", nil); err != nil {
 		t.Errorf("move target without the flag: %v", err)
+	}
+}
+
+const artifactConflictRefusal = "forbidden: artifacts_read_only: the token's rule for this KB carries artifacts: r, which withholds settling a conflict on a file outside the pages (a skill, agent, hook, template or settings file): settle it with a token that may change artifacts; a conflict on a page can still be settled"
+
+func addConflicts(t *testing.T, k *kb.KB, conflicts ...kb.Conflict) {
+	t.Helper()
+	for _, c := range conflicts {
+		if err := k.RegisterConflict(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func skillConflict() kb.Conflict {
+	return kb.Conflict{ConceptID: "skills/x/SKILL.md", Path: "skills/x/SKILL.md", Kind: kb.ConflictKindArtifact}
+}
+
+// Settling a conflict is judged by the registered entry, not by the tool name.
+func TestArtifactsReadOnlyRule_ConflictFollowsTheFile(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	k.AuthName = "docs"
+	flag := auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true, ReadOnlyArtifacts: true}}}
+	plain := auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true}}}
+	both := auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true, ReadOnlyArtifacts: true}, {KB: "docs", Write: true}}}
+	addConflicts(t, k, skillConflict(),
+		kb.Conflict{ConceptID: "hooks/run", Path: "data/hooks/run.md"},
+		kb.Conflict{ConceptID: "data/log.md", Path: "data/log.md", Kind: kb.ConflictKindReserved},
+		kb.Conflict{ConceptID: "data/ops/runbook/a.txt", Path: "data/ops/runbook/a.txt", Kind: kb.ConflictKindArtifact},
+	)
+	before, err := k.ListConflicts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := func(id, strategy string) json.RawMessage {
+		return json.RawMessage(`{"concept_id":"` + id + `","strategy":"` + strategy + `"}`)
+	}
+
+	// AC-three-small-guards-5
+	for _, strategy := range []string{"ours", "theirs"} {
+		err := authorizeTool(flag, k, "docs", "git_conflict_resolve", args("skills/x/SKILL.md", strategy))
+		if err == nil || err.Error() != artifactConflictRefusal {
+			t.Errorf("%s on a skill: got %v", strategy, err)
+		}
+	}
+	for _, id := range []string{"hooks/run", "data/log.md", "data/ops/runbook/a.txt", "no/such"} {
+		if err := authorizeTool(flag, k, "docs", "git_conflict_resolve", args(id, "ours")); err != nil {
+			t.Errorf("%s with artifacts: r: %v", id, err)
+		}
+	}
+	if after, err := k.ListConflicts(); err != nil || !reflect.DeepEqual(before, after) {
+		t.Errorf("registry changed: %v %+v", err, after)
+	}
+
+	// AC-three-small-guards-6
+	for name, p := range map[string]auth.Policy{"plain": plain, "union": both} {
+		if err := authorizeTool(p, k, "docs", "git_conflict_resolve", args("skills/x/SKILL.md", "ours")); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// AC-three-small-guards-7: the entry appears after dispatch allowed the call.
+func TestArtifactsReadOnlyRule_ConflictRegisteredBeforeTheLock(t *testing.T) {
+	t.Parallel()
+	k := setupTestKB(t)
+	k.AuthName = "docs"
+	flag := auth.Policy{Permissions: []auth.Permission{{KB: "docs", Write: true, ReadOnlyArtifacts: true}}}
+	args := json.RawMessage(`{"concept_id":"skills/x/SKILL.md","strategy":"ours"}`)
+	if err := authorizeTool(flag, k, "docs", "git_conflict_resolve", args); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	addConflicts(t, k, skillConflict())
+
+	ctx := auth.ContextWithPrincipal(context.Background(), auth.Principal{ID: "w", Policy: flag})
+	res, err := toolGitConflictResolve(k).Handler(ctx, args)
+	if err != nil || !res.IsError || res.Content[0].Text != artifactConflictRefusal {
+		t.Fatalf("handler = %+v, %v", res, err)
+	}
+	if open, err := k.ListConflicts(); err != nil || len(open) != 1 || open[0].ResolutionStrategy != "" {
+		t.Fatalf("registry = %+v, %v", open, err)
+	}
+}
+
+// AC-three-small-guards-8: the tool stays listed, the call is a tool error.
+func TestArtifactsReadOnlyRule_ConflictOverHTTP(t *testing.T) {
+	t.Parallel()
+	ts := auth.NewScopedTokenStore([]auth.ScopedToken{
+		{Token: "ro-tok", Principal: "ro", Policy: auth.Policy{Permissions: []auth.Permission{{KB: "kbx", Write: true, ReadOnlyArtifacts: true}}}},
+	})
+	k := setupTestKB(t)
+	addConflicts(t, k, skillConflict())
+	multi := NewMultiKBServer("test")
+	multi.MountKB("kbx", func(s *Server) { RegisterKBTools(s, k, Deps{}) })
+	h := ts.Middleware(multi.Handler())
+
+	if list := doMCP(h, "kbx", "ro-tok", toolsListBody).Body.String(); !strings.Contains(list, `"git_conflict_resolve"`) {
+		t.Errorf("tools/list lacks git_conflict_resolve: %s", list)
+	}
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"git_conflict_resolve","arguments":{"concept_id":"skills/x/SKILL.md","strategy":"ours"}}}`
+	var resp Response
+	if err := json.Unmarshal(doMCP(h, "kbx", "ro-tok", body).Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	tr := decodeToolResult(t, resp)
+	if !tr.IsError || len(tr.Content) == 0 || tr.Content[0].Text != artifactConflictRefusal {
+		t.Fatalf("result = %+v", tr)
 	}
 }
 
