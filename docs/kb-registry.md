@@ -60,7 +60,7 @@ registry:
 ## The project link
 
 `project` is the link between a KB and its project, and `kb_status` is where it is read: an application that knows a
-project id finds its KB as the one whose `registry.project` equals it, among the KBs it reads. No separate page exists.
+project id finds its KB as the one whose `registry.project` equals it, among the KBs it reads whole. No separate page exists.
 
 | `kb_status` of | `registry` |
 |---|---|
@@ -132,6 +132,10 @@ it is on, still takes writes, and the change is retried with the back-off of a f
 The clone keeps the last `branch` and `archived`/`revoked` judged for it. A restart applies them as discovery finds the
 folder: a withdrawn KB stays unmounted, also with an invalid or deleted entry or a registry that cannot be read, until a
 valid `active` entry. A withdrawal the server never read is not known to it.
+
+Those marks count only while `registry.kb` names the same registry: with the `registry:` block removed, with another
+`registry.kb`, or on a 0.33 server, archived and revoked clones under `data` are mounted again, so move them out of
+`data` first.
 
 A mount that fails lists the KB in `skipped_kbs` with `retrying` and is tried again after 30 s, doubling up to 15 min,
 or at once when the entry's `remote` or `branch` changes. `retrying` says the server tries again, not that a retry is

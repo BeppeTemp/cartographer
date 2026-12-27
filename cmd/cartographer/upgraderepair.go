@@ -420,19 +420,19 @@ func repairProviderSync(serviceHTTPAddr string) int {
 func upgradeRepairSyncEligible(clientURL, serviceHTTPAddr string) (bool, string) {
 	u, err := url.Parse(clientURL)
 	if err != nil {
-		return false, fmt.Sprintf("client server.url is malformed: %v", err)
+		return false, fmt.Sprintf("client servers[].url is malformed: %v", err)
 	}
 	if u.Scheme != "http" {
-		return false, fmt.Sprintf("client server.url uses %q, not a loopback http endpoint", u.Scheme)
+		return false, fmt.Sprintf("client servers[].url uses %q, not a loopback http endpoint", u.Scheme)
 	}
 	if u.User != nil {
-		return false, "client server.url has embedded credentials"
+		return false, "client servers[].url has embedded credentials"
 	}
 	if u.Fragment != "" {
-		return false, "client server.url has a fragment"
+		return false, "client servers[].url has a fragment"
 	}
 	if !isLoopbackHost(u.Hostname()) {
-		return false, fmt.Sprintf("client server.url host %q is not loopback", u.Hostname())
+		return false, fmt.Sprintf("client servers[].url host %q is not loopback", u.Hostname())
 	}
 
 	clientPort := u.Port()

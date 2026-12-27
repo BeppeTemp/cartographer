@@ -1046,7 +1046,7 @@ func checkServerAt(dir string, cfg *clientconfig.Config, providers []string, fac
 		return []doctorFinding{{
 			Check: "server", Severity: doctorWarning, Path: configPath,
 			Message: fmt.Sprintf("a program on %s accepted the connection but did not answer /health: it may not be a Cartographer server", addr),
-			Fix:     "stop that program, or change the listen address/port in the server config (and server.url to match): cartographer service status",
+			Fix:     "stop that program, or change the listen address/port in the server config (and servers[].url to match): cartographer service status",
 		}}
 	}
 	if held == service.ListenerDenied {
@@ -1063,7 +1063,7 @@ func checkServerAt(dir string, cfg *clientconfig.Config, providers []string, fac
 		return []doctorFinding{{
 			Check: "server", Severity: doctorWarning, Path: configPath,
 			Message: fmt.Sprintf("another program answers on %s: it is not a Cartographer server (its /health is not Cartographer's)", addr),
-			Fix:     "stop that program, or change the listen address/port in the server config (and server.url to match): cartographer service status",
+			Fix:     "stop that program, or change the listen address/port in the server config (and servers[].url to match): cartographer service status",
 		}}
 	}
 	// Reached, but over the wrong scheme (#2463): neither "unreachable" nor a
@@ -1088,7 +1088,7 @@ func checkServerAt(dir string, cfg *clientconfig.Config, providers []string, fac
 		// false` — name the cause instead.
 		if noLocalServiceFor(cfg.ServerURL) {
 			f.Message = fmt.Sprintf("server %s is unreachable and no local cartographer service is installed to serve it", cfg.ServerURL)
-			f.Fix = "cartographer service install, or point server.url at a running server"
+			f.Fix = "cartographer service install, or point servers[].url at a running server"
 		}
 		// On Windows the server may be the one in a WSL distro (the marker):
 		// `service status` is delegated there, and wsl.exe reaches it directly.
@@ -1711,7 +1711,7 @@ func checkServerCAExpiry(cfg *clientconfig.Config, now time.Time) []doctorFindin
 	}
 	return []doctorFinding{{
 		Check: "server", Severity: doctorWarning, Path: path,
-		Message: fmt.Sprintf("server.ca_file %s: every certificate expired on %s", path, latest.Format("2006-01-02")),
-		Fix:     "replace the file with the current CA certificate, or remove server.ca_file",
+		Message: fmt.Sprintf("servers[].ca_file %s: every certificate expired on %s", path, latest.Format("2006-01-02")),
+		Fix:     "replace the file with the current CA certificate, or remove servers[].ca_file",
 	}}
 }
