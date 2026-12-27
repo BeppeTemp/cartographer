@@ -5,6 +5,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/buildid"
 	"github.com/BeppeTemp/cartographer/internal/componentproto"
 	"net/http"
+	"strings"
 	"sync/atomic"
 )
 
@@ -82,6 +83,10 @@ func (g *BootGate) Handler() http.Handler {
 			json.NewEncoder(w).Encode(body)
 		default:
 			w.Header().Set("Retry-After", "5")
+			if strings.HasPrefix(r.URL.Path, "/api/") {
+				writeUIError(w, http.StatusServiceUnavailable, "unavailable", "kb bootstrapping, retry", "")
+				return
+			}
 			http.Error(w, "kb bootstrapping, retry", http.StatusServiceUnavailable)
 		}
 	})

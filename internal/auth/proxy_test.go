@@ -213,6 +213,20 @@ func requireUserStore(t *testing.T) *TokenStore {
 	return store
 }
 
+// A refused proxied person is the error envelope under /api/, with the status
+// and message the plain text has elsewhere.
+func TestProxyRefusalIsTheEnvelopeUnderAPI(t *testing.T) {
+	store := requireUserStore(t)
+	long := map[string]string{"X-User": strings.Repeat("a", 4096)}
+	r := mwDo(store, "GET", "/api/v1/kbs", "192.0.2.7:1", "proxy-tok", long)
+	if want := `{"error":{"code":"forbidden","message":"invalid identity"}}` + "\n"; r.code != 400 || r.body != want {
+		t.Errorf("/api/v1: %d %q", r.code, r.body)
+	}
+	if r := mwDo(store, "POST", "/mcp", "192.0.2.7:1", "proxy-tok", long); r.code != 400 || r.body != "invalid identity\n" {
+		t.Errorf("/mcp: %d %q", r.code, r.body)
+	}
+}
+
 // With require_user a proxy token is never served as itself: every request on
 // it names a person the server believes, or is refused.
 func TestProxyRequireUserRefusesARequestWithoutAPerson(t *testing.T) {

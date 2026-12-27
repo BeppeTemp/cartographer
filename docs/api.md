@@ -17,13 +17,14 @@ Writes are not part of it: an application that writes is an MCP client of `/mcp`
 | `/api/ui/v1` | the Atlas only | every tier, `internal` included | none: it changes with the Atlas, in any release |
 
 An application should call `/api/v1`. Both prefixes are served by the same handlers from one route table (`internal/mcpserver/apiroutes.go`), so a
-`stable` route answers the same body at both. Only `/api/v1` carries the promise: an application that calls
+`stable` route answers the same body at both, except the event stream, which only `/api/v1` has. Only `/api/v1` carries the promise: an application that calls
 `/api/ui/v1` depends on routes and shapes the Atlas may change in any release, gets the operator wording
 the Atlas shows, and is not covered by `api.cors_origins`. Move such a client to `/api/v1`: for a
 `stable` or `preview` route the change is the prefix only.
 
 `/api/v1` exists only when the operator sets `api.enabled: true` (default `false`; independent of
-`web.enabled`). Without it every `/api/v1` path is a `404`.
+`web.enabled`). Without it, as for any unknown `/api/v1` path, the answer is `404` with a valid token or
+with auth off, and `401` without one.
 
 ## Authentication and visibility
 
@@ -111,10 +112,21 @@ gaining a typed schema: the change is announced in the release notes and is visi
 ## Errors
 
 Every error is a JSON body `{"error": {"code", "message", "field"?}}` (`ErrorEnvelope` in the
-document) with the matching HTTP status: `400` `invalid_request` (a bad or missing parameter, named in
-`field`), `401` (no or bad token), `404` `not_found` (an unknown path, a KB or concept the token cannot
-see, or an internal route), `405` `method_not_allowed`, `429` `too_many_streams` (with `Retry-After`),
-`500` `internal` (or `unsupported` on the event stream, when the connection cannot stream), `503` `unavailable`. The `message` is for people: match on `code` and the status.
+document) with the matching HTTP status. The `message` is for people: match on `code` and the status.
+
+| Status | `code` | When |
+|---|---|---|
+| `400` | `invalid_request` | a bad or missing parameter, named in `field` |
+| `401` | `unauthorized` | no or bad token |
+| `403` | `origin_not_allowed` | a preflight from an origin or for a method that is not allowed, or a state-changing request from a foreign origin |
+| `400`, `403`, `503` | `forbidden` | the person a trusted proxy names is refused, or cannot be checked (`503` with `Retry-After`); `403` too for a foreign `Host` on a loopback server with auth off |
+| `404` | `not_found` | an unknown path, a KB or concept the token cannot see, or an internal route |
+| `405` | `method_not_allowed` | |
+| `429` | `too_many_attempts` | the address is locked after refused tokens (with `Retry-After`) |
+| `429` | `too_many_streams` | with `Retry-After` |
+| `500` | `internal` | |
+| `500` | `unsupported` | the event stream, when the connection cannot stream |
+| `503` | `unavailable` | the server is shutting down or still bootstrapping (with `Retry-After`), or the read cannot be audited |
 
 ## How the contract is held
 
@@ -137,5 +149,7 @@ Additive changes only, as the rules above allow:
 | 0.29.0 | `/api/v1` and its eight stable routes |
 | 0.30.0 | `/kbs` rows gain `relations`, `relations_unavailable`, `relations_unavailable_reason`; `/concept` gains `cross` (the cross-KB links); `/changes` concepts gain `surveyor_runs`. New preview routes: `/kb-map`, `/kbs/{kb}/graph/external`, `/kbs/{kb}/diff`, `/kbs/{kb}/dashboards`, `/kbs/{kb}/dashboards/{name}` |
 | 0.32.0 | `/kbs` rows gain `contains` (the KBs a KB groups, same conditions as `relations`); `/kb-map` gains `contains` (`{from, to}` pairs); `relations_unavailable` now covers both; `/changes` concepts gain `last_author`; `related[].kb` is in the stable search schema but this route never sets it: it runs no `lineage` or `subtree` search and asks for no `related` block (`related: 0`), so the field is absent here and filled only by the MCP `search` tool |
-| next release | `/kbs/{kb}/search` hits gain `type` and `status` (omitted when empty); `/kbs/{kb}/overview` `collections[]` rows gain `description` (omitted when the Map has none) |
+| 0.33.0 | `/kbs/{kb}/search` hits gain `type` and `status` (omitted when empty) |
+| next release | `/kbs/{kb}/overview` `collections[]` rows gain `description` (omitted when the Map has none) |
 | next release | `/kbs/{kb}/search` gains `truncated` and `total_at_least` (only when `limit` cut the hits) |
+| next release | a refusal of authentication (`401`, `429`, a refused proxied person) is the error envelope, no longer plain text; a read that cannot be audited has code `unavailable`, no longer `internal`; the other refusals under `/api/` are the envelope too: a server still bootstrapping (`503` `unavailable`), a state-changing request from a foreign origin (`403` `origin_not_allowed`) and a foreign `Host` on a loopback server with auth off (`403` `forbidden`) |

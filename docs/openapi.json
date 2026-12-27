@@ -438,7 +438,11 @@
               "internal",
               "too_many_streams",
               "unsupported",
-              "unavailable"
+              "unavailable",
+              "unauthorized",
+              "too_many_attempts",
+              "forbidden",
+              "origin_not_allowed"
             ],
             "type": "string"
           },

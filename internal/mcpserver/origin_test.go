@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -148,5 +149,24 @@ func TestLoopbackHostGuard(t *testing.T) {
 func TestOriginWithUserinfoRejected(t *testing.T) {
 	if originAllowed("http://user@kb.example.com", "kb.example.com") {
 		t.Error("an origin with userinfo was accepted")
+	}
+}
+
+// Under /api/ the refusals of both guards are the error envelope.
+func TestOriginGuards_APIRefusalIsTheEnvelope(t *testing.T) {
+	var reached bool
+	for code, h := range map[string]http.Handler{
+		codeOriginNotAllowed: OriginGuard(okHandler(&reached)),
+		"forbidden":          LoopbackHostGuard(okHandler(&reached)),
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/ui/v1/kbs", nil)
+		req.Host = "rebound.example.com"
+		req.Header.Set("Origin", "http://other.example.com")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		var body apiErrorEnvelope
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || rr.Code != http.StatusForbidden || body.Error.Code != code {
+			t.Errorf("%s: %d %q %v", code, rr.Code, rr.Body.String(), err)
+		}
 	}
 }
