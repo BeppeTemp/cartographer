@@ -1601,6 +1601,13 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 					result = errorResult("git_conflict_resolve: " + err.Error())
 					return nil
 				}
+				// The entry this call names may have been registered since
+				// dispatch: the decision is taken again on the registry the
+				// resolution is recorded in.
+				if err := reauthorizeUnderLock(ctx, k, "git_conflict_resolve", args); err != nil {
+					result = errorResult(err.Error())
+					return nil
+				}
 				over := slices.ContainsFunc(k.SettledConflicts(), func(c kb.SettledConflict) bool { return c.ConceptID == p.ConceptID })
 				if over {
 					// A page that left while the others are all resolved must
