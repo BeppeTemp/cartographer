@@ -409,8 +409,10 @@ func unescapeOne(out []byte, s string) ([]byte, int) {
 	}
 	switch s[1] {
 	case 'x':
-		if v, ok := hexValue(s[2:], 2); ok {
-			return append(out, byte(v)), 4
+		if len(s) >= 4 {
+			if v, err := strconv.ParseUint(s[2:4], 16, 8); err == nil {
+				return append(out, byte(v)), 4
+			}
 		}
 	case 'U':
 		if v, ok := hexValue(s[2:], 8); ok {
