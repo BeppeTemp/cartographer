@@ -172,6 +172,19 @@ func TestRemoteInfo(t *testing.T) {
 	}
 }
 
+// AC-three-small-guards-3: an origin whose password has no clear end is not
+// shown by RemoteInfo.
+func TestRemoteInfoNotShown(t *testing.T) {
+	t.Parallel()
+	k := newTestKB(t)
+	if err := gitx.AddRemote(k.Root, "origin", "https://bot:pa?ss@host/kb.git"); err != nil {
+		t.Fatalf("AddRemote: %v", err)
+	}
+	if url, ok := k.RemoteInfo(); !ok || url != "[remote not shown]" {
+		t.Fatalf("RemoteInfo = (%q, %v), want ([remote not shown], true)", url, ok)
+	}
+}
+
 // A cached no_remote (recorded by a sync before the clone had an origin) is
 // recomputed once `kb attach` has added one, without a sync in between.
 func TestGitStatusSnapshot_NoRemoteClearsOnceTheCloneHasAnOrigin(t *testing.T) {
