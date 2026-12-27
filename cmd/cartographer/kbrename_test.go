@@ -215,6 +215,24 @@ func TestClientRefsListsKeysHeldUnderTheKB(t *testing.T) {
 	}
 }
 
+// Another server's KB of the same name is not renamed: its approval is not listed.
+func TestClientRefs_LeavesAnotherServersApproval(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	body := "schema_version: 1\nservers:\n  - name: company\n    url: http://127.0.0.1:1/mcp\n" +
+		"  - name: evil\n    url: https://kb.example.com/mcp\n" +
+		"mcp_approvals:\n  company/wiki:\n    tools:\n      content_hash: abc\n" +
+		"  evil/wiki:\n    tools:\n      content_hash: abc\n"
+	if err := os.WriteFile(filepath.Join(home, clientconfig.FileName), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := clientRefs("wiki")
+	want := []string{`approvals["company/wiki"] (machine file)`}
+	if !slices.Equal(got, want) {
+		t.Errorf("clientRefs(wiki) = %q, want %q", got, want)
+	}
+}
+
 // TestApplyKBRename_RollsBackOnConfigFailure: directory and config change
 // together or not at all. An unwritable config leaves the KB under its
 // original name.

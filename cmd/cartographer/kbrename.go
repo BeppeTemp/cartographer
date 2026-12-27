@@ -384,8 +384,13 @@ func clientRefs(old string) []string {
 	if _, ok := cfg.SigningKeys[old]; ok {
 		refs = append(refs, fmt.Sprintf("knowledge_bases[%q].signing_keys", old))
 	}
-	if _, ok := cfg.MCPApprovals[old]; ok {
-		refs = append(refs, fmt.Sprintf("approvals[%q] (machine file)", old))
+	// With several servers an approval is stored as <server>/<kb>; another
+	// server's KB of that name is not the one renamed.
+	local := localSpellings(cfg, old)
+	for _, source := range slices.Sorted(maps.Keys(cfg.MCPApprovals)) {
+		if source == old || slices.Contains(local, source) {
+			refs = append(refs, fmt.Sprintf("approvals[%q] (machine file)", source))
+		}
 	}
 	if _, ok := cfg.Identities[old]; ok && old != clientconfig.IdentityDefault {
 		refs = append(refs, fmt.Sprintf("knowledge_bases[%q].identity", old))

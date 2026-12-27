@@ -118,6 +118,7 @@ func (c *Config) RemoveServer(name string) error {
 	if i < 0 || len(all) < 2 {
 		return fmt.Errorf("clientconfig: cannot remove server %q (the servers are %s)", name, strings.Join(c.ServerNames(), ", "))
 	}
+	c.QualifyApprovals() // while the cache of name is still there
 	caches := c.serverCaches()
 	gone := DepartedServer{Name: name, URL: PublicURL(all[i].URL), KBs: caches[name].KnownKBs, First: i == 0}
 	if i == 0 {
