@@ -3,6 +3,7 @@
 # and runs test/linux/nosystemd.sh inside each image below, which have no systemd
 # and no init at all. Needs Docker; the CI job `test-linux-nosystemd` and
 # `make test-linux` are the callers.
+# A download that fails is tried again; a scenario that fails is not.
 #
 # Usage: test/linux/run.sh
 set -eu
@@ -15,6 +16,21 @@ root=$(CDPATH= cd -- "$here/../.." && pwd)
 # leg proves without a commit. alpine = musl + busybox crond; debian = glibc + cronie-like Vixie cron.
 ALPINE='alpine:3.24@sha256:71e9b7bae160ba167fa17414401b94cbcdaf3c32feeab9298bd794a2a0614c35'
 DEBIAN='debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc'
+
+# pull downloads an image, up to 4 times: a registry can drop one download.
+pull() {
+  attempt=1
+  for pause in 5 15 45 0; do
+    if docker pull -q "$1"; then
+      return 0
+    fi
+    echo "test/linux: pull $attempt of 4 failed: $1" >&2
+    attempt=$((attempt + 1))
+    [ "$pause" -eq 0 ] || sleep "$pause"
+  done
+  echo "test/linux: the image could not be downloaded, no scenario was run" >&2
+  exit 1
+}
 
 arch=$(docker version --format '{{.Server.Arch}}')
 out=$(mktemp -d)
@@ -54,8 +70,12 @@ runas user2 /opt/nocron nocron
 '
 
 for image in "$ALPINE" "$DEBIAN"; do
+  pull "$image"
+done
+
+for image in "$ALPINE" "$DEBIAN"; do
   echo "=== $image"
-  docker run --rm \
+  docker run --rm --pull never \
     -v "$out/cartographer:/cartographer:ro" \
     -v "$here/nosystemd.sh:/nosystemd.sh:ro" \
     "$image" /bin/sh -c "$bootstrap"

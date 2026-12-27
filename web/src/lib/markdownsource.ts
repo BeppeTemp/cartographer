@@ -51,6 +51,19 @@ function literalRanges(node: Node, out: Range[] = []): Range[] {
 /** The parents where a bare text node is not valid. */
 const FLOW_PARENTS = new Set(["root", "blockquote", "listItem", "footnoteDefinition"]);
 
+/** Drops the closed comments of s in one walk; an opening with no end stays. */
+export function stripComments(s: string): string {
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const open = s.indexOf("<!--", from);
+    const close = open < 0 ? -1 : s.indexOf("-->", open + 4);
+    if (close < 0) return out + s.slice(from);
+    out += s.slice(from, open);
+    from = close + 3;
+  }
+}
+
 /** Replaces every `html` node with what its author is to read: a closed comment
  *  is left out, `<br>` is a line break, anything else is its own text. */
 function showHTML(node: Node): void {
@@ -60,7 +73,7 @@ function showHTML(node: Node): void {
       showHTML(child);
       return [child];
     }
-    const rest = (child.value ?? "").replace(/<!--[\s\S]*?-->/g, "").replace(/^\s*\n|\s+$/g, "");
+    const rest = stripComments(child.value ?? "").replace(/^\s*\n|\s+$/g, "");
     if (!rest.trim()) return [];
     const shown: Node[] = /^<br\s*\/?>$/i.test(rest.trim())
       ? [{ type: "break" }]

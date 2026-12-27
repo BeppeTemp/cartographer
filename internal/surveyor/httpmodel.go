@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -432,13 +433,20 @@ func unescapeOne(out []byte, s string) ([]byte, int) {
 	return append(out, s[0]), 1
 }
 
-// hexValue reads the n hexadecimal digits, of either case, that start s.
+// hexValue reads the n hexadecimal digits, of either case, that start s. A value
+// past the last code point is utf8.RuneError.
 func hexValue(s string, n int) (rune, bool) {
 	if len(s) < n {
 		return 0, false
 	}
 	v, err := strconv.ParseUint(s[:n], 16, 32)
-	return rune(v), err == nil
+	if err != nil {
+		return 0, false
+	}
+	if v > unicode.MaxRune {
+		return utf8.RuneError, true
+	}
+	return rune(v), true
 }
 
 // post sends body to baseURL+path with retries and returns the 2xx body.

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 const canary = "sk-canary-0123456789"
@@ -647,5 +648,21 @@ func TestComplete_TimedOutAttemptBeforeAnAnswerIsCharged(t *testing.T) {
 	}
 	if resp.Usage.InputTokens < 1000+10 || !resp.Usage.Estimated {
 		t.Errorf("usage = %+v, want the timed-out attempt added", resp.Usage)
+	}
+}
+
+// AC-gate-steadier-4
+func TestHexValueBoundsAnEightDigitEscape(t *testing.T) {
+	for digits, want := range map[string]rune{
+		"00000041": 'A',
+		"0010FFFF": utf8.MaxRune,
+		"00110000": utf8.RuneError,
+		"7FFFFFFF": utf8.RuneError,
+		"80000000": utf8.RuneError,
+		"FFFFFFFF": utf8.RuneError,
+	} {
+		if got, ok := hexValue(digits, 8); !ok || got != want {
+			t.Errorf("hexValue(%q) = %U, %t, want %U", digits, got, ok, want)
+		}
 	}
 }
