@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 )
 
@@ -53,6 +54,16 @@ func esc(s string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// spelled prepares grants for say: escaped here, after esc, so the backslash of
+// an odd letter's escape is not escaped again (esc leaves printable runes).
+func spelled(ss []string) []string {
+	out := make([]string, len(ss))
+	for i, s := range ss {
+		out[i] = configurator.EscapeSpelling(esc(s))
+	}
+	return out
 }
 
 func escAll(ss []string) string {
@@ -202,8 +213,8 @@ func previewPermissions(w io.Writer, head string, side core.Side, pm *core.Permi
 		say("may reach private-network hosts (once "+grantor+" grants each): ", pm.NetPrivate...)
 		say("may read environment variables: ", pm.Env...)
 		if pm.Files != nil {
-			say("may read files: ", pm.Files.Read...)
-			say("may write files: ", pm.Files.Write...)
+			say("may read files: ", spelled(pm.Files.Read)...)
+			say("may write files: ", spelled(pm.Files.Write)...)
 		}
 	}
 	if n == 0 {

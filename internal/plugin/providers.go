@@ -82,7 +82,7 @@ func previewProvider(w io.Writer, c core.Contribution) {
 	fmt.Fprintf(w, "provider %s (%s), a fork of %s\n", esc(s.Name), esc(s.DisplayName), esc(s.Base))
 	home := env.Home
 	abs := func(segs []string) string {
-		return esc(path.Join(append([]string{strings.ReplaceAll(home, `\`, "/")}, segs...)...))
+		return configurator.EscapeSpelling(esc(path.Join(append([]string{strings.ReplaceAll(home, `\`, "/")}, segs...)...)))
 	}
 	if len(r.Binaries) > 0 {
 		fmt.Fprintf(w, "  detected by binaries: %s\n", escAll(r.Binaries))
@@ -91,7 +91,7 @@ func previewProvider(w io.Writer, c core.Contribution) {
 		fmt.Fprintf(w, "  detected by directory: %s\n", abs(d))
 	}
 	for _, line := range r.Paths(home) {
-		fmt.Fprintf(w, "  writes %s\n", esc(line))
+		fmt.Fprintf(w, "  writes %s\n", configurator.EscapeSpelling(esc(line)))
 	}
 	mode := r.MCPMode
 	if mode == "" {
@@ -116,6 +116,6 @@ func previewProvider(w io.Writer, c core.Contribution) {
 		fmt.Fprintf(w, "  capabilities claimed: %s\n", escAll(ids))
 	}
 	for _, why := range reasons {
-		fmt.Fprintf(w, "  left out: %s\n", esc(why))
+		fmt.Fprintf(w, "  left out: %s\n", configurator.EscapeSpelling(esc(why)))
 	}
 }

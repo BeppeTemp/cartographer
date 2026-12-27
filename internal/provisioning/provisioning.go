@@ -835,7 +835,7 @@ func IsBundledArtifact(kind, name string) bool {
 	}
 	// Filesystems that fold case would make "Name" the bundled directory.
 	for k := range embeddedBundleArtifacts {
-		if strings.EqualFold(k, kind+"\x00"+name) {
+		if configurator.SameSegment(k, kind+"\x00"+name) {
 			return true
 		}
 	}
