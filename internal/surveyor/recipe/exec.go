@@ -90,6 +90,9 @@ func (e *execRecipe) Instructions() string { return e.c.Instructions }
 // "" when the recipe names none (the poll then falls back to the Source's own).
 func (e *execRecipe) Connector() string { return e.c.Connector }
 
+// Timeout is what one call of the script may take; the poll's own cap follows it.
+func (e *execRecipe) Timeout() time.Duration { return e.c.Timeout }
+
 // request is the stdin of every verb: protocol v2. A feed recipe is sent
 // list, and spec, check and fetch when it declares them; a system recipe is sent
 // check, then list after a clean answer.

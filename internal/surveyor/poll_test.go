@@ -455,6 +455,27 @@ func (e *pollEnv) mustPoll() Result {
 	return res
 }
 
+// AC-api-errors-keep-promise-5
+func TestPollCapFollowsTheRecipeTimeout(t *testing.T) {
+	builtin := struct{ recipe.Recipe }{}
+	for _, calls := range []int{1, 2} { // feed, system
+		if got := pollCap(builtin, calls); got != 15*time.Minute {
+			t.Errorf("no timeout, %d calls: %s", calls, got)
+		}
+	}
+	for _, c := range []struct{ timeout, feed, system time.Duration }{
+		{5 * time.Minute, 15 * time.Minute, 15 * time.Minute},
+		{15 * time.Minute, 16 * time.Minute, 31 * time.Minute},
+		{30 * time.Minute, 31 * time.Minute, 61 * time.Minute},
+		{time.Hour, 61 * time.Minute, 121 * time.Minute},
+	} {
+		rec := recipe.NewExec(recipe.ExecConfig{Timeout: c.timeout})
+		if f, s := pollCap(rec, 1), pollCap(rec, 2); f != c.feed || s != c.system {
+			t.Errorf("timeout %s: feed %s, system %s", c.timeout, f, s)
+		}
+	}
+}
+
 func TestPollFirstPollCreatesSourcesAndUnitsAndASecondIsANoOp(t *testing.T) {
 	e := newPollEnv(t, Config{})
 	res := e.mustPoll()

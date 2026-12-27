@@ -263,7 +263,7 @@ func (rep *SourceTestReport) describe(ctx context.Context, rec recipe.Recipe, f 
 	if !ok {
 		return nil
 	}
-	sctx, cancel := context.WithTimeout(ctx, pollListTimeout)
+	sctx, cancel := context.WithTimeout(ctx, pollCap(rec, 1))
 	defer cancel()
 	spec, err := sp.Spec(sctx)
 	switch {
@@ -288,7 +288,7 @@ func (rep *SourceTestReport) describe(ctx context.Context, rec recipe.Recipe, f 
 		return nil
 	}
 	// The check has a budget of its own: a slow spec must not use it up.
-	cctx, ccancel := context.WithTimeout(ctx, pollListTimeout)
+	cctx, ccancel := context.WithTimeout(ctx, pollCap(rec, 1))
 	defer ccancel()
 	v, err := ck.Check(cctx, feedRequest(f, 0))
 	switch {

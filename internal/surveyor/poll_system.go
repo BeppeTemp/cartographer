@@ -135,7 +135,7 @@ type systemObservation struct {
 // class 3: nothing was listed). A non-nil error is the context ending or a
 // failure of the call itself.
 func observeSystem(ctx context.Context, sr recipe.SystemRecipe, req recipe.Request, st stateLoader, cursor string) (obs *systemObservation, pf *pollFailure, checkRefused bool, err error) {
-	pctx, cancel := context.WithTimeout(ctx, pollListTimeout)
+	pctx, cancel := context.WithTimeout(ctx, pollCap(sr, 2)) // the check and the list
 	defer cancel()
 	v, perr := sr.Check(pctx, req)
 	if perr != nil {

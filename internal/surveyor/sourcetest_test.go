@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BeppeTemp/cartographer/internal/surveyor/feed"
 	"github.com/BeppeTemp/cartographer/internal/surveyor/recipe"
 	"github.com/BeppeTemp/cartographer/internal/surveyor/system"
 )
@@ -514,5 +515,37 @@ func TestSourceTestShapeMismatchReportsWhatThePollWrites(t *testing.T) {
 				t.Errorf("the script ran (%s) despite the mismatch", s.verbs())
 			}
 		})
+	}
+}
+
+// deadlineRecipe records how long the dry run gives its spec and its check.
+type deadlineRecipe struct {
+	recipe.Recipe
+	left map[string]time.Duration
+}
+
+func (deadlineRecipe) Timeout() time.Duration { return 30 * time.Minute }
+
+func (r deadlineRecipe) Spec(ctx context.Context) (recipe.Spec, error) {
+	d, _ := ctx.Deadline()
+	r.left["spec"] = time.Until(d)
+	return recipe.Spec{}, recipe.ErrUnsupported
+}
+
+func (r deadlineRecipe) Check(ctx context.Context, _ recipe.Request) (recipe.Verified, error) {
+	d, _ := ctx.Deadline()
+	r.left["check"] = time.Until(d)
+	return recipe.Verified{}, recipe.ErrUnsupported
+}
+
+func TestSourceTestSpecAndCheckWaitAsLongAsTheRecipe(t *testing.T) {
+	rec := deadlineRecipe{left: map[string]time.Duration{}}
+	if err := (&SourceTestReport{}).describe(context.Background(), rec, feed.Feed{}, &Config{}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"spec", "check"} {
+		if rec.left[verb] <= 30*time.Minute {
+			t.Errorf("%s: %s", verb, rec.left[verb])
+		}
 	}
 }

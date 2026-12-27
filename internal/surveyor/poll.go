@@ -33,8 +33,9 @@ const (
 	// pollContentMax caps the text of an entry the shaping call sees: enough to
 	// tell which pages a document concerns, about 1.5k tokens a new unit.
 	pollContentMax = 6 << 10
-	// pollListTimeout bounds one recipe listing.
+	// pollListTimeout is the least a poll waits for a recipe (pollCap).
 	pollListTimeout = 15 * time.Minute
+	pollCapMargin   = time.Minute
 	pollFeedMax     = 500
 )
 
@@ -708,6 +709,17 @@ func entryLocator(f feed.Feed, e recipe.Entry) string {
 	return f.Locator + "#" + url.PathEscape(e.Key)
 }
 
+// pollCap bounds one context of the poll in which the recipe is called `calls`
+// times: never under pollListTimeout, and over what the recipe's own timeout
+// allows those calls, by a margin that lets the recipe's timeout end first and
+// say so. A built-in recipe has no timeout of its own.
+func pollCap(rec recipe.Recipe, calls int) time.Duration {
+	if t, ok := rec.(interface{ Timeout() time.Duration }); ok {
+		return max(pollListTimeout, time.Duration(calls)*t.Timeout()+pollCapMargin)
+	}
+	return pollListTimeout
+}
+
 // fetchContent asks the recipe for the content of the entries `need` selects, in
 // batches of recipe.MaxFetchKeys, and sets it on them. The poll and the dry run
 // of a recipe both call it. A recipe without fetch (ErrUnsupported) leaves the
@@ -731,7 +743,7 @@ func fetchContent(ctx context.Context, rec recipe.Recipe, f feed.Feed, entries [
 		for j, i := range idx[:n] {
 			keys[j] = entries[i].Key
 		}
-		fctx, cancel := context.WithTimeout(ctx, pollListTimeout)
+		fctx, cancel := context.WithTimeout(ctx, pollCap(rec, 1))
 		got, err := fr.Fetch(fctx, feedRequest(f, 0), keys)
 		cancel()
 		switch {
@@ -760,7 +772,7 @@ func fetchContent(ctx context.Context, rec recipe.Recipe, f feed.Feed, entries [
 // non-nil error is the context ending; a *pollFailure is what the poll writes to
 // feed_error.
 func listFeed(ctx context.Context, rec recipe.Recipe, f feed.Feed, maxEntries int) (recipe.Listing, *pollFailure, error) {
-	lctx, cancel := context.WithTimeout(ctx, pollListTimeout)
+	lctx, cancel := context.WithTimeout(ctx, pollCap(rec, 1))
 	listing, lerr := rec.List(lctx, feedRequest(f, maxEntries))
 	cancel()
 	if lerr != nil {
