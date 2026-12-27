@@ -20,6 +20,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/config"
 	"github.com/BeppeTemp/cartographer/internal/gitx"
+	"github.com/BeppeTemp/cartographer/internal/gitx/gitxtest"
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/kbtest"
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
@@ -58,10 +59,40 @@ func (f *liveFixture) startMount(t *testing.T, name, root string, named bool) *k
 	if err != nil {
 		t.Fatal(err)
 	}
+	endPushWorker(t, k)
 	indexes := map[string]*sqlindex.Index{filepath.Clean(k.Root): openMountIndex(k)}
 	f.lm.start([]*kb.KB{k}, []string{name}, make([]ed25519.PrivateKey, 1), indexes, named)
 	f.lm.publish()
 	return k
+}
+
+// mount is lm.Mount for a mount that must succeed: the KB's push worker ends
+// with the test.
+func (f *liveFixture) mount(t *testing.T, name, path string) error {
+	t.Helper()
+	if err := f.lm.Mount(kbMount{Name: name, Path: path}); err != nil {
+		return err
+	}
+	endPushWorker(t, f.lm.byName[name].kb)
+	return nil
+}
+
+// endPushWorker ends k's push worker and its maintenance when the test is over,
+// so no git of the KB still works in a folder being removed. Call it after that
+// folder exists: cleanups run last registered first (the fixture's own unmount
+// runs too late, after the removal).
+func endPushWorker(t *testing.T, k *kb.KB) {
+	t.Helper()
+	t.Cleanup(func() {
+		k.StopMaintenance()
+		k.StopPushWorker()
+		for deadline := time.Now().Add(gitxtest.Deadline(10 * time.Second)); k.PushWorkerRunning(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Errorf("the push worker of %s did not end", k.Root)
+				return
+			}
+		}
+	})
 }
 
 func (f *liveFixture) call(t *testing.T, kbName, tool string, args map[string]any) mcpserver.ToolResult {
@@ -80,7 +111,7 @@ func (f *liveFixture) flushed(k *kb.KB) bool { return slices.Contains(*f.publish
 func TestLiveMounterMountsAndWires(t *testing.T) {
 	f := newLiveFixture(t)
 	a := f.startMount(t, "kb-a", kbtest.New(t).Root, false)
-	if err := f.lm.Mount(kbMount{Name: "kb-b", Path: kbtest.New(t).Root}); err != nil {
+	if err := f.mount(t, "kb-b", kbtest.New(t).Root); err != nil {
 		t.Fatal(err)
 	}
 	b, ok := a.Mounts().Lookup("kb-b")
@@ -129,7 +160,7 @@ func TestLiveMounterUnmountFlushesPush(t *testing.T) {
 	remote := bareRemoteWithKB(t, tmp)
 	clone := filepath.Join(tmp, "kb-b")
 	mustRunGit(t, "", "clone", remote, clone)
-	if err := f.lm.Mount(kbMount{Name: "kb-b", Path: clone}); err != nil {
+	if err := f.mount(t, "kb-b", clone); err != nil {
 		t.Fatal(err)
 	}
 	e := f.lm.byName["kb-b"]
@@ -188,7 +219,7 @@ func TestLiveMounterUnmountFlushesPush(t *testing.T) {
 func TestLiveMounterUnmountWaitsForCrossKBUse(t *testing.T) {
 	f := newLiveFixture(t)
 	f.startMount(t, "kb-a", kbtest.New(t).Root, false)
-	if err := f.lm.Mount(kbMount{Name: "kb-b", Path: kbtest.New(t).Root}); err != nil {
+	if err := f.mount(t, "kb-b", kbtest.New(t).Root); err != nil {
 		t.Fatal(err)
 	}
 	write := f.call(t, "kb-a", "concept_write", map[string]any{"id": "notes/one", "frontmatter": map[string]any{"type": "note", "title": "One"}, "body": "Body.\n"})
@@ -261,7 +292,7 @@ func TestLiveMounterSameSetupBothWays(t *testing.T) {
 	tools := func(live bool) []string {
 		f := newLiveFixture(t)
 		if live {
-			if err := f.lm.Mount(kbMount{Name: "kb-a", Path: root}); err != nil {
+			if err := f.mount(t, "kb-a", root); err != nil {
 				t.Fatal(err)
 			}
 		} else {
@@ -380,7 +411,7 @@ func TestLiveMounterSignsWhileDraining(t *testing.T) {
 func TestLiveMounterReleasesAfterSlowSync(t *testing.T) {
 	f := newLiveFixture(t)
 	a := f.startMount(t, "kb-a", kbtest.New(t).Root, false)
-	if err := f.lm.Mount(kbMount{Name: "kb-b", Path: kbtest.New(t).Root}); err != nil {
+	if err := f.mount(t, "kb-b", kbtest.New(t).Root); err != nil {
 		t.Fatal(err)
 	}
 	b := f.lm.byName["kb-b"].kb
@@ -420,7 +451,7 @@ func TestLiveMounterStopsOldWorkerAfterRemount(t *testing.T) {
 	f := newLiveFixture(t)
 	f.startMount(t, "kb-a", kbtest.New(t).Root, false)
 	root := kbtest.New(t).Root
-	if err := f.lm.Mount(kbMount{Name: "kb-b", Path: root}); err != nil {
+	if err := f.mount(t, "kb-b", root); err != nil {
 		t.Fatal(err)
 	}
 	e := f.lm.byName["kb-b"]
@@ -441,7 +472,7 @@ func TestLiveMounterStopsOldWorkerAfterRemount(t *testing.T) {
 	<-entered
 	old.SchedulePush()
 	f.lm.Unmount("kb-b")
-	if err := f.lm.Mount(kbMount{Name: "kb-b", Path: root}); err != nil {
+	if err := f.mount(t, "kb-b", root); err != nil {
 		close(release)
 		t.Fatal(err)
 	}
@@ -486,7 +517,7 @@ func testUnmountSaysWhatWasNotPushed(t *testing.T, emptyRemote bool) {
 	} else {
 		mustRunGit(t, "", "clone", bareRemoteWithKB(t, tmp), clone)
 	}
-	if err := f.lm.Mount(kbMount{Name: "kb-b", Path: clone}); err != nil {
+	if err := f.mount(t, "kb-b", clone); err != nil {
 		t.Fatal(err)
 	}
 	k := f.lm.byName["kb-b"].kb
