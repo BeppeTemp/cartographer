@@ -4842,6 +4842,12 @@ a.rail__panel { text-decoration: none; }
   font-size: var(--text-xs);
   color: var(--sev-warning);
 }
+/* The plugin's side sheet: the Sheet has no padding of its own, so the margin is here, as in .releases. */
+.plugins__panel {
+  padding: 0 var(--space-4) var(--space-6);
+  /* A name with no spaces (the title, a machine, the command to run) wraps instead of being cut. */
+  overflow-wrap: anywhere;
+}
 .plugins__detail {
   margin-top: var(--space-4);
 }

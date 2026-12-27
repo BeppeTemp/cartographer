@@ -1,14 +1,24 @@
 /**
- * The address of a plugin's release page, built here from the redacted source a client reports: nothing a client
+ * The address of a plugin's release or commit page, built here from the redacted source a client reports: nothing a client
  * sends is used as a link. It answers nothing when it is not sure.
  */
 
-/** The hosts whose release pages are known, and whose SSH remotes have an https twin. */
+/** The hosts whose release and commit pages are known, and whose SSH remotes have an https twin. */
 const RELEASES: Record<string, string> = {
   "github.com": "/releases/tag/",
   "gitlab.com": "/-/releases/",
   "codeberg.org": "/releases/tag/",
 };
+
+/** The commit pages of the same hosts. */
+const COMMITS: Record<string, string> = {
+  "github.com": "/commit/",
+  "gitlab.com": "/-/commit/",
+  "codeberg.org": "/commit/",
+};
+
+/** The only shape in which a commit enters an address. */
+const SHA = /^[0-9a-f]{40}$/;
 
 // Control characters, spaces, backslashes, queries, fragments, and "%", which can hide a dot segment or a slash.
 const UNSURE = /[\u0000-\u0020\u007f-\u009f\s\\?#%]|\.\./;
@@ -25,8 +35,11 @@ function parts(source: string): { authority: string; path: string } | undefined 
   return { authority: ssh[1]!, path: `/${ssh[2]!.replace(/^\//, "")}` };
 }
 
-/** The release page of `version` (a tag) on a known host, else the page of the repository. */
-export function releaseURL(source: string | undefined, version?: string): string | undefined {
+/**
+ * On a known host, the release page of `version` (a tag), or without a version the page of `commit`; else the page
+ * of the repository.
+ */
+export function releaseURL(source: string | undefined, version?: string, commit?: string): string | undefined {
   if (!source || UNSURE.test(source)) return undefined;
   const found = parts(source);
   if (!found) return undefined;
@@ -36,7 +49,9 @@ export function releaseURL(source: string | undefined, version?: string): string
   if (segments.length === 0 || segments.some((s) => s === "" || s === ".")) return undefined;
   const releases = Object.hasOwn(RELEASES, authority) ? RELEASES[authority] : undefined;
   if (releases && segments.length < 2) return undefined;
-  const tail = releases && version ? releases + encodeURIComponent(version) : "";
+  let tail = "";
+  if (releases && version) tail = releases + encodeURIComponent(version);
+  else if (releases && commit && SHA.test(commit)) tail = COMMITS[authority] + commit;
   try {
     const url = new URL(`https://${authority}${path}${tail}`);
     // Checked again: a parser that rewrote the host or the path (a dot tag) makes the address unsure.

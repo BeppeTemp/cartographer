@@ -175,7 +175,7 @@ function newerAt(c: ExtensionComponent): string {
 /** The newer version, a link to its page when the source gives an address for one. */
 function Newer({ name, comp }: { name: string; comp: ExtensionComponent }) {
   const what = newerAt(comp);
-  const href = releaseURL(comp.source, comp.newer_version);
+  const href = releaseURL(comp.source, comp.newer_version, comp.newer_commit);
   if (!href) return <>{what}</>;
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open the page of ${name} ${what}`}>
@@ -242,130 +242,132 @@ function PluginSheet({ plugin, extensions, onClose }: { plugin: ExtensionPlugin;
   const name = plugin.display_name || plugin.name;
   return (
     <Sheet side="end" label={`Plugin ${name}`} onClose={onClose}>
-      <h2>{name}</h2>
-      <p className="page-note">
-        {plugin.version} · read-only: approval is a command on the component
-      </p>
-      {plugin.description && <p>{plugin.description}</p>}
-      {COMPONENTS.flatMap(([id, component]) =>
-        plugin.components
-          .filter((c) => c.component === id)
-          .map((c, i) => {
-            const brings = summarize(c.contributions);
-            return (
-              <section key={`${id}-${i}`} className="plugins__detail" aria-label={`${name} on ${component}${c.machine ? ` (${c.machine})` : ""}`}>
-                <h3>
-                  {component}
-                  {c.machine ? ` · ${c.machine}` : ""}
-                </h3>
-                <dl className="plugins__facts">
-                  <dt>State</dt>
-                  <dd>
-                    <span className={`pill ${TONE[c.state] ?? ""}`}>{label(c.state)}</span>
-                  </dd>
-                  <dt>Version</dt>
-                  <dd>{c.version || plugin.version}</dd>
-                  {id === "compass" && (
-                    <>
-                      <dt>At the source</dt>
-                      <dd>
-                        {newerAt(c) ? (
-                          <>
-                            <Newer name={name} comp={c} /> available
-                          </>
-                        ) : c.source_checked_at ? (
-                          // The machine's own clock: a date, never an age computed from it.
-                          `up to date, checked ${exactTime(c.source_checked_at)}`
-                        ) : (
-                          "unknown"
-                        )}
-                      </dd>
-                    </>
+      <div className="plugins__panel">
+        <h2 className="plugins__title">{name}</h2>
+        <p className="page-note">
+          {plugin.version} · read-only: approval is a command on the component
+        </p>
+        {plugin.description && <p>{plugin.description}</p>}
+        {COMPONENTS.flatMap(([id, component]) =>
+          plugin.components
+            .filter((c) => c.component === id)
+            .map((c, i) => {
+              const brings = summarize(c.contributions);
+              return (
+                <section key={`${id}-${i}`} className="plugins__detail" aria-label={`${name} on ${component}${c.machine ? ` (${c.machine})` : ""}`}>
+                  <h3>
+                    {component}
+                    {c.machine ? ` · ${c.machine}` : ""}
+                  </h3>
+                  <dl className="plugins__facts">
+                    <dt>State</dt>
+                    <dd>
+                      <span className={`pill ${TONE[c.state] ?? ""}`}>{label(c.state)}</span>
+                    </dd>
+                    <dt>Version</dt>
+                    <dd>{c.version || plugin.version}</dd>
+                    {id === "compass" && (
+                      <>
+                        <dt>At the source</dt>
+                        <dd>
+                          {newerAt(c) ? (
+                            <>
+                              <Newer name={name} comp={c} /> available
+                            </>
+                          ) : c.source_checked_at ? (
+                            // The machine's own clock: a date, never an age computed from it.
+                            `up to date, checked ${exactTime(c.source_checked_at)}`
+                          ) : (
+                            "unknown"
+                          )}
+                        </dd>
+                      </>
+                    )}
+                    {c.installed && (
+                      <>
+                        <dt>Installed</dt>
+                        <dd>
+                          <code className="plugins__full">{c.installed}</code>
+                        </dd>
+                      </>
+                    )}
+                    {c.approved && (
+                      <>
+                        <dt>Approved</dt>
+                        <dd>
+                          <code className="plugins__full">{c.approved}</code>
+                        </dd>
+                      </>
+                    )}
+                    {!c.installed && !c.approved && c.digest && (
+                      <>
+                        <dt>Digest</dt>
+                        <dd>
+                          <code className="plugins__full">{c.digest}</code>
+                        </dd>
+                      </>
+                    )}
+                    {c.source && (
+                      <>
+                        <dt>Source</dt>
+                        <dd>
+                          <code className="plugins__full">{c.source}</code>
+                        </dd>
+                      </>
+                    )}
+                    {c.permissions && c.permissions.length > 0 && (
+                      <>
+                        <dt>Permissions</dt>
+                        <dd>{c.permissions.join(", ")}</dd>
+                      </>
+                    )}
+                    {brings.length > 0 && (
+                      <>
+                        <dt>Adds</dt>
+                        <dd>{brings.join(" · ")}</dd>
+                      </>
+                    )}
+                  </dl>
+                  {id === "compass" && c.newer_commit && !c.newer_version && (
+                    <p className="page-note">
+                      In a terminal on that machine: <code>cartographer plugin update {plugin.name}</code>
+                    </p>
                   )}
-                  {c.installed && (
-                    <>
-                      <dt>Installed</dt>
-                      <dd>
-                        <code className="plugins__full">{c.installed}</code>
-                      </dd>
-                    </>
+                  {id === "compass" && c.newer_version && (
+                    <p className="page-note">
+                      In a terminal on that machine, <code>cartographer update check</code> prints the exact install command.
+                    </p>
                   )}
-                  {c.approved && (
-                    <>
-                      <dt>Approved</dt>
-                      <dd>
-                        <code className="plugins__full">{c.approved}</code>
-                      </dd>
-                    </>
-                  )}
-                  {!c.installed && !c.approved && c.digest && (
-                    <>
-                      <dt>Digest</dt>
-                      <dd>
-                        <code className="plugins__full">{c.digest}</code>
-                      </dd>
-                    </>
-                  )}
-                  {c.source && (
-                    <>
-                      <dt>Source</dt>
-                      <dd>
-                        <code className="plugins__full">{c.source}</code>
-                      </dd>
-                    </>
-                  )}
-                  {c.permissions && c.permissions.length > 0 && (
-                    <>
-                      <dt>Permissions</dt>
-                      <dd>{c.permissions.join(", ")}</dd>
-                    </>
-                  )}
-                  {brings.length > 0 && (
-                    <>
-                      <dt>Adds</dt>
-                      <dd>{brings.join(" · ")}</dd>
-                    </>
-                  )}
-                </dl>
-                {id === "compass" && c.newer_commit && !c.newer_version && (
-                  <p className="page-note">
-                    In a terminal on that machine: <code>cartographer plugin update {plugin.name}</code>
-                  </p>
-                )}
-                {id === "compass" && c.newer_version && (
-                  <p className="page-note">
-                    In a terminal on that machine, <code>cartographer update check</code> prints the exact install command.
-                  </p>
-                )}
-              </section>
-            );
-          }),
-      )}
-      {views.length === 0 && apps.length === 0 && <p>No approved view or app in the Atlas.</p>}
-      {views.length > 0 && (
-        <>
-          <h3>Views</h3>
-          <ul aria-label="Views">
-            {views.map((v) => (
-              <li key={v.name}>
-                {v.title} <code>{v.source.route}</code>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {apps.length > 0 && (
-        <>
-          <h3>External apps</h3>
-          <ul aria-label="External apps">
-            {apps.map((a) => (
-              <li key={a.name}>
-                {a.title} <code>{a.url}</code>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+                </section>
+              );
+            }),
+        )}
+        {views.length === 0 && apps.length === 0 && <p>No approved view or app in the Atlas.</p>}
+        {views.length > 0 && (
+          <>
+            <h3>Views</h3>
+            <ul aria-label="Views">
+              {views.map((v) => (
+                <li key={v.name}>
+                  {v.title} <code>{v.source.route}</code>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {apps.length > 0 && (
+          <>
+            <h3>External apps</h3>
+            <ul aria-label="External apps">
+              {apps.map((a) => (
+                <li key={a.name}>
+                  {a.title} <code>{a.url}</code>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
     </Sheet>
   );
 }
