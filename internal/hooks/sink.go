@@ -42,6 +42,7 @@ type Sink struct {
 	src        SinkSource
 	wake       <-chan struct{}
 	cursorPath string
+	saveCursor func(path, hash string) error // writeCursor; a timed test keeps the value in memory
 
 	turn   chan struct{} // one delivery at a time (the tailer, Await): a lock a deadline can give up on
 	cursor string
@@ -82,7 +83,7 @@ func (r *Registry) NewSink(name string, src SinkSource, wake <-chan struct{}, di
 	if !ok || e.Point != PointAuditSink {
 		return nil, fmt.Errorf("hook %q is not an audit_sink", name)
 	}
-	s := &Sink{reg: r, e: e, src: src, wake: wake, turn: make(chan struct{}, 1),
+	s := &Sink{reg: r, e: e, src: src, wake: wake, turn: make(chan struct{}, 1), saveCursor: writeCursor,
 		cursorPath: filepath.Join(dir, "sink-"+strings.ReplaceAll(name, "/", ".")+".cursor")}
 	b, err := os.ReadFile(s.cursorPath)
 	if err != nil && !os.IsNotExist(err) {
@@ -193,7 +194,7 @@ func (s *Sink) deliver(ctx context.Context, events []SinkEvent, gap bool) error 
 		s.reg.logf("hook %s: the answer does not acknowledge the batch", s.e.Name)
 		return errors.New("batch not acknowledged")
 	}
-	if err := writeCursor(s.cursorPath, last); err != nil {
+	if err := s.saveCursor(s.cursorPath, last); err != nil {
 		// The batch is delivered; the next start may deliver it again (at
 		// least once), so the in-memory cursor still moves.
 		s.reg.logf("hook %s: persist the sink cursor: %v", s.e.Name, err)
