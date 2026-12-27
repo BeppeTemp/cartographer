@@ -243,3 +243,21 @@ func TestPrepareRunRefusesALinkedClientDir(t *testing.T) {
 		t.Fatal("something was written through the link")
 	}
 }
+
+// A first segment is a server only when the client says so: a script may have
+// folders, and a KB may carry the name of a server.
+func TestSplitRunRefServer(t *testing.T) {
+	isServer := func(name string) bool { return name == "work" }
+	for ref, want := range map[string][3]string{
+		"work/kb-a/deploy/scripts/go.sh": {"work/kb-a", "deploy", "scripts/go.sh"},
+		"work/kb-a/deploy/go.sh":         {"work/kb-a", "deploy", "go.sh"},
+		"kb-a/deploy/scripts/go.sh":      {"kb-a", "deploy", "scripts/go.sh"},
+		// Too short to carry a server.
+		"work/deploy/go.sh": {"work", "deploy", "go.sh"},
+	} {
+		kb, skill, script, err := splitRunRef(ref, isServer)
+		if got := [3]string{kb, skill, script}; err != nil || got != want {
+			t.Errorf("%s = %v, %v; want %v", ref, got, err, want)
+		}
+	}
+}

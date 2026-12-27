@@ -54,7 +54,7 @@ func stubRunDeps(t *testing.T, script string, approved bool) {
 func TestRunUsageAndHelp(t *testing.T) {
 	var code int
 	errOut := withStderr(t, func() { code = run([]string{"run", "-h"}) })
-	if code != 0 || !strings.Contains(errOut, "usage: cartographer run <kb>/<skill>/<script>") {
+	if code != 0 || !strings.Contains(errOut, "usage: cartographer run [<server>/]<kb>/<skill>/<script>") {
 		t.Fatalf("-h = %d, %q", code, errOut)
 	}
 	errOut = withStderr(t, func() { code = run([]string{"run"}) })

@@ -105,7 +105,7 @@ func runAllowedName(name string) bool {
 // approveSkillCommand names the command that approves skill <name> of kb, for
 // an error message, with the same rule as approveCommand.
 func approveSkillCommand(kb, name string) string {
-	if SafeWord(kb) && SafeWord(name) {
+	if safeKB(kb) && SafeWord(name) {
 		return fmt.Sprintf("`cartographer approve skill %s --kb %s`", name, kb)
 	}
 	return "`cartographer approve skill` (its name has characters a shell would read: no command is printed; see `cartographer approve --help`)"

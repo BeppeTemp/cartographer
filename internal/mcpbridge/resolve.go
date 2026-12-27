@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -170,7 +171,7 @@ func Resolve(cfg *clientconfig.Config, provider, dir string) Scope {
 		return Scope{Source: "workspace lookup", Err: err}
 	}
 	if bound {
-		kbs := clientconfig.RoutedBinding(cfg.KnownKBs, w.KBs)
+		kbs := withoutFolderExcluded(cfg, w, clientconfig.RoutedBinding(cfg.KnownKBs, w.KBs))
 		ro := intersect(cfg.ReadOnlyKBs(), kbs)
 		// A binding with no KB (--no-kb) stays closed: an explicit binding wins
 		// over a derived one, the person's declaration included.
@@ -180,7 +181,7 @@ func Resolve(cfg *clientconfig.Config, provider, dir string) Scope {
 		}
 		var sub []string
 		if len(kbs) > 0 && !w.Isolated {
-			kbs, ro, sub = withSubtree(cfg, kbs, ro, w.SubtreeKBs)
+			kbs, ro, sub = withSubtree(cfg, kbs, ro, withoutFolderExcluded(cfg, w, w.SubtreeKBs))
 		}
 		return Scope{
 			Isolated:    w.Isolated,
@@ -275,15 +276,18 @@ func ResolveRoots(cfg *clientconfig.Config, provider string, roots []string) (Sc
 		}
 		hit = true
 		bindings++
-		subtree = append(subtree, w.SubtreeKBs...)
+		subtree = append(subtree, withoutFolderExcluded(cfg, w, w.SubtreeKBs)...)
 		isolated = isolated || w.Isolated
 		for _, kb := range w.OwnKBs() {
 			own[kb] = true
 		}
-		for _, x := range dedupeNames(w.Exclude) {
-			excludedBy[x]++
+		// Counted by KB, however each binding spells it.
+		for _, k := range cfg.TransversalKBs(provider) {
+			if excludes(cfg, w.Exclude, k) {
+				excludedBy[k]++
+			}
 		}
-		for _, kb := range clientconfig.RoutedBinding(cfg.KnownKBs, w.KBs) {
+		for _, kb := range withoutFolderExcluded(cfg, w, clientconfig.RoutedBinding(cfg.KnownKBs, w.KBs)) {
 			dirs[kb] = append(dirs[kb], dir)
 		}
 	}
@@ -374,6 +378,30 @@ func containsName(list []string, n string) bool {
 	return false
 }
 
+// excludes says whether exclude names the KB the bridge serves as kb, under
+// any spelling. The bridge reads the config without the servers merged and asks
+// the first one, so its kb is also <first server>/<kb>.
+func excludes(cfg *clientconfig.Config, exclude []string, kb string) bool {
+	same := []string{cfg.KBIdentity(kb)}
+	if servers := cfg.ServerNames(); len(servers) > 0 {
+		same = append(same, cfg.KBIdentity(clientconfig.QualifiedName(servers[0], kb)))
+	}
+	return slices.ContainsFunc(exclude, func(x string) bool { return containsName(same, cfg.KBIdentity(x)) })
+}
+
+// withoutFolderExcluded drops the KBs w excludes under another spelling than
+// kbs uses (lineage and subtree); the binding's own KBs are never excluded.
+func withoutFolderExcluded(cfg *clientconfig.Config, w clientconfig.WorkspaceBinding, kbs []string) []string {
+	own := w.OwnKBs()
+	var out []string
+	for _, k := range kbs {
+		if containsName(own, k) || !excludes(cfg, w.Exclude, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 // withTransversal adds to a session's effective KB set the transversal KBs of
 // provider that the set does not already carry, and names each added one
 // read-only. It is applied to the effective set (the binding's KBs with their
@@ -389,7 +417,7 @@ func withTransversal(cfg *clientconfig.Config, provider string, kbs, ro, exclude
 		have[k] = true
 	}
 	for _, k := range cfg.TransversalKBs(provider) {
-		if !have[k] && !containsName(exclude, k) {
+		if !have[k] && !excludes(cfg, exclude, k) {
 			added = append(added, k)
 		}
 	}

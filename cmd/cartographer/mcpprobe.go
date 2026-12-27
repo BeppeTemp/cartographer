@@ -34,7 +34,7 @@ var (
 	probeSession = mcpprobe.Run
 )
 
-const mcpProbeUsage = `usage: cartographer mcp probe [--json] [--timeout <duration>] <kb>/<slug>
+const mcpProbeUsage = `usage: cartographer mcp probe [--json] [--timeout <duration>] [<server>/]<kb>/<slug>
        cartographer mcp probe [--json] [--timeout <duration>] <slug>
 
 Diagnoses one approved MCP descriptor without a client: the ${VAR} references
@@ -87,7 +87,7 @@ func cmdMCPProbe(args []string) int {
 		return mcpprobe.ExitUsage
 	}
 	kbName, slug := "", target
-	if i := strings.Index(target, "/"); i >= 0 {
+	if i := strings.LastIndex(target, "/"); i >= 0 {
 		kbName, slug = target[:i], target[i+1:]
 	}
 	_, cfg, err := loadWorkspaceConfig()

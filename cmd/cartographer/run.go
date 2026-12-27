@@ -5,13 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
+	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/mcpexec"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
-const runUsage = `usage: cartographer run <kb>/<skill>/<script> [args...]
+const runUsage = `usage: cartographer run [<server>/]<kb>/<skill>/<script> [args...]
 
 Runs a script of an approved skill of <kb> with the environment its run_env
 declares, secret and keychain references resolved on this machine, and masks
@@ -44,7 +46,9 @@ func productionRunDeps() (mcpexec.RunDeps, error) {
 	}
 	approved := cfg.ApprovedMCPHashes()
 	return mcpexec.RunDeps{
-		Deps: deps,
+		Deps:    deps,
+		Server:  func(name string) bool { return namesServerOnly(cfg, name) },
+		RunName: withMergedKnown(cfg).RunName,
 		Manifest: func(_ context.Context, kb string) ([]contract.Artifact, error) {
 			m, err := approveManifest(cfg, kb)
 			if err != nil {
@@ -58,7 +62,16 @@ func productionRunDeps() (mcpexec.RunDeps, error) {
 	}, nil
 }
 
-// cmdRun is `cartographer run <kb>/<skill>/<script> [args...]`.
+// namesServerOnly says that name is a server of the list and no server has a KB
+// of that name, listed or handed down: only then it can open a reference.
+func namesServerOnly(cfg *clientconfig.Config, name string) bool {
+	servers := cfg.ServerNames()
+	return slices.Contains(servers, name) && !slices.ContainsFunc(servers, func(s string) bool {
+		return slices.Contains(cfg.KnownOf(s), name) || slices.Contains(cfg.AncestorsOf(s), name)
+	})
+}
+
+// cmdRun is `cartographer run [<server>/]<kb>/<skill>/<script> [args...]`.
 func cmdRun(args []string) int {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
 		fmt.Fprintln(os.Stderr, runUsage)
