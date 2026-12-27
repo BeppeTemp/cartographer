@@ -6,6 +6,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
+// AC-skill-commands-ask-3
 // AC-approval-scope-6: every reason filesGated or AgentFrontmatterGated gates an
 // artifact for yields a non-empty approval item list and a hash that moves when
 // the gating content moves.
@@ -33,6 +34,13 @@ func TestApprovalHashCoversEveryGateReason(t *testing.T) {
 		{"agent hooks", "agent", agent("hooks:\n  a: b\n"), agent("hooks:\n  a: c\n")},
 		{"agent mcp_servers", "agent", agent("mcp_servers:\n  a: b\n"), agent("mcp_servers:\n  a: c\n")},
 		{"agent providers", "agent", agent("providers:\n  claude:\n    model: a\n"), agent("providers:\n  claude:\n    model: b\n")},
+		{"skill command", "skill",
+			[]contract.ArtifactFile{{Path: "SKILL.md", Content: []byte("!`a`")}},
+			[]contract.ArtifactFile{{Path: "SKILL.md", Content: []byte("!`b`")}}},
+		{"skill nested command", "skill",
+			append(skill(""), contract.ArtifactFile{Path: "sub/SKILL.md", Content: []byte("!`a`")}),
+			append(skill(""), contract.ArtifactFile{Path: "sub/SKILL.md", Content: []byte("!`b`")})},
+		{"agent permissionMode", "agent", agent("permissionMode: auto\n"), agent("permissionMode: acceptEdits\n")},
 		{"agent exec", "agent",
 			[]contract.ArtifactFile{{Path: "x.md", Content: []byte("a"), Executable: true}},
 			[]contract.ArtifactFile{{Path: "x.md", Content: []byte("b"), Executable: true}}},

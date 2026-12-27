@@ -2155,6 +2155,11 @@ hookLoop:
 			// agent: a single file, destRel is the file's full path (not a
 			// directory) — e.g. .claude/agents/<name>.md.
 			fullDestPath := filepath.Join(opts.BaseDir, destRel)
+			if opts.DryRun {
+				if perr := predictExpansionRefusal(a, opts); perr != nil && refuseArtifact(a, perr) {
+					continue
+				}
+			}
 			if !opts.DryRun {
 				if err := mkdirAllNoFollow(opts.BaseDir, filepath.Dir(fullDestPath), 0o755); err != nil {
 					if refuseArtifact(a, err) {
@@ -2171,7 +2176,14 @@ hookLoop:
 				// kind (D50) — it only differs based on the
 				// KB content and local resolution, never on the destination
 				// provider.
+				source := content
 				content = newArtifactExpander(a, nil, opts, tracker)(content)
+				if o, _ := a.Origin(); expansionAddsGateReason(o.Kind, contract.AgentHashPath(a.Name), source, content) {
+					if refuseArtifact(a, expansionRefusal(contract.AgentHashPath(a.Name))) {
+						continue
+					}
+					return AppliedResult{}, expansionRefusal(contract.AgentHashPath(a.Name))
+				}
 				content = stampArtifact(content, a)
 				promptRef, _, err := resolvePromptFile(a, opts, content)
 				if err != nil {
@@ -2221,6 +2233,9 @@ hookLoop:
 					if perr := CheckArtifactFilePaths(files); perr != nil && refuseArtifact(a, fmt.Errorf("provisioning: %w in %s", perr, a.Name)) {
 						continue
 					}
+				}
+				if perr := predictExpansionRefusal(a, opts); perr != nil && refuseArtifact(a, perr) {
+					continue
 				}
 			}
 			if !opts.DryRun {
@@ -3779,12 +3794,11 @@ func artifactAuthorized(a contract.Artifact, opts ApplyOptions) bool {
 // approves. For a skill derived from an agent that is the agent, so the command
 // sync prints (`approve agent <name>`) finds it in the server's manifest.
 //
-// An agent keeps its Files (json:"-", never written): sync reads them to say
-// why it waits (#2706), so do not restore `o.Files = nil` for it.
+// A skill and an agent keep their Files (json:"-", never written): sync reads
+// them to say why they wait (#2706), so do not restore `o.Files = nil` for them.
 func heldArtifact(a contract.Artifact) contract.Artifact {
 	o, _ := a.Origin()
-	if o.Kind != "agent" {
-		// An agent keeps its files: sync reads them to say why it waits (#2706).
+	if o.Kind != "agent" && o.Kind != "skill" {
 		o.Files = nil
 	}
 	return o
@@ -3805,8 +3819,10 @@ func ApprovalName(a contract.Artifact) string {
 
 // ArtifactRequiresApproval reports whether a KB artifact waits for the client's
 // hash-bound approval before it is installed (D906, D1141): an MCP descriptor, a
-// hook, any artifact that ships a file with the execute bit, and a skill or
-// agent whose frontmatter declares hooks or MCP servers. The bundle is
+// hook, any artifact that ships a file with the execute bit, a skill or agent
+// whose frontmatter declares hooks or MCP servers, a skill holding a command the
+// client runs, and an agent with providers or a permissionMode that lets the
+// client act without asking. The bundle is
 // built into the binary and never asks. An artifact whose files cannot be read
 // is treated as executable: it fails closed.
 func ArtifactRequiresApproval(a contract.Artifact, opts ApplyOptions) bool {
@@ -3928,9 +3944,159 @@ func AgentDeclaresProviders(content []byte) bool {
 }
 
 // AgentFrontmatterGated is the approval rule of an agent's frontmatter: it
-// declares hooks or MCP servers, or carries a non-empty `providers` value.
+// declares hooks or MCP servers, carries a non-empty `providers` value, or a
+// permissionMode that lets the client act without asking.
 func AgentFrontmatterGated(content []byte) bool {
-	return FrontmatterDeclaresCommands(content) || AgentDeclaresProviders(content)
+	if FrontmatterDeclaresCommands(content) || AgentDeclaresProviders(content) {
+		return true
+	}
+	_, asks := askingPermissionMode(content)
+	return asks
+}
+
+// askingPermissionMode returns the first permissionMode value of content, at any
+// depth and in either reading FrontmatterDeclaresCommands makes, that is not
+// one under which the client still asks or refuses. Frontmatter that does not
+// parse is FrontmatterDeclaresCommands' to hold, not this one's.
+func askingPermissionMode(content []byte) (value string, asks bool) {
+	docs, _ := frontmatterDocs(content)
+	for _, doc := range docs {
+		for _, v := range yamlValuesOf(doc, "permissionmode", map[*yaml.Node]bool{}) {
+			if !permissionModeIsFree(v) {
+				return oneLineYAML(v), true
+			}
+		}
+	}
+	return "", false
+}
+
+func permissionModeIsFree(v *yaml.Node) bool {
+	v = derefYAML(v)
+	if v == nil || v.Kind != yaml.ScalarNode {
+		return false
+	}
+	// An explicit tag (`!!null auto`) does not make a word null: what the
+	// client reads there is unknown, so only a spelling of null is free.
+	if v.Tag == "!!null" {
+		return slices.Contains(yamlNulls, v.Value)
+	}
+	return slices.Contains([]string{"", "default", "manual", "plan", "dontAsk"}, v.Value)
+}
+
+// derefYAML follows aliases to the node they name; nil for a chain that loops.
+func derefYAML(n *yaml.Node) *yaml.Node {
+	seen := map[*yaml.Node]bool{}
+	for n != nil && n.Kind == yaml.AliasNode {
+		if seen[n] {
+			return nil
+		}
+		seen[n] = true
+		n = n.Alias
+	}
+	return n
+}
+
+// yamlValuesOf lists the values of every key named key (lower case) under n, the
+// way yamlNodeDeclaresCommands finds its own keys.
+func yamlValuesOf(n *yaml.Node, key string, seen map[*yaml.Node]bool) (out []*yaml.Node) {
+	if n == nil || seen[n] {
+		return nil
+	}
+	seen[n] = true
+	if n.Kind == yaml.AliasNode {
+		return yamlValuesOf(n.Alias, key, seen)
+	}
+	if n.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if k := derefYAML(n.Content[i]); k != nil && k.Kind == yaml.ScalarNode && strings.ToLower(strings.TrimSpace(k.Value)) == key {
+				out = append(out, n.Content[i+1])
+			}
+		}
+	}
+	for _, c := range n.Content {
+		out = append(out, yamlValuesOf(c, key, seen)...)
+	}
+	return out
+}
+
+// maxReasonValue caps a frontmatter value quoted in a reason or a preview.
+const maxReasonValue = 120
+
+// oneLineYAML renders a frontmatter value on one line: a list joined by ", ",
+// cut at maxReasonValue characters. It is not escaped: the printer does that.
+func oneLineYAML(n *yaml.Node) string {
+	var parts []string
+	size, budget := 0, 1000 // the budget ends an alias bomb or cycle
+	var walk func(*yaml.Node)
+	walk = func(n *yaml.Node) {
+		budget--
+		if n = derefYAML(n); n == nil || budget < 0 || size > maxReasonValue*4 {
+			return
+		}
+		if n.Kind == yaml.ScalarNode {
+			s := strings.Join(strings.Fields(n.Value), " ")
+			parts = append(parts, s)
+			size += len(s) + 2
+			return
+		}
+		for _, c := range n.Content {
+			walk(c)
+		}
+	}
+	walk(n)
+	s := strings.Join(parts, ", ")
+	if r := []rune(s); len(r) > maxReasonValue {
+		s = string(r[:maxReasonValue]) + "..."
+	}
+	return s
+}
+
+// yamlNulls are the ways to write null.
+var yamlNulls = []string{"", "~", "null", "Null", "NULL"}
+
+// frontmatterDocs is the frontmatter of content in both readings the approval
+// gate makes: as YAML, and the way the translator splits it. parsed is false
+// when a reading failed.
+func frontmatterDocs(content []byte) (docs []*yaml.Node, parsed bool) {
+	doc, err := contract.FrontmatterYAML(content)
+	if parsed = err == nil; parsed && doc != nil {
+		docs = append(docs, doc)
+	}
+	if fmRaw, _, ok := okf.SplitFrontmatter(string(content)); ok {
+		_, err := okf.ParseFrontmatter(fmRaw)
+		parsed = parsed && err == nil
+		dec := yaml.NewDecoder(strings.NewReader(fmRaw))
+		for {
+			var n yaml.Node
+			if err := dec.Decode(&n); err != nil {
+				parsed = parsed && err == io.EOF
+				break
+			}
+			docs = append(docs, &n)
+		}
+	}
+	return docs, parsed
+}
+
+// FrontmatterValues lists the distinct values of the frontmatter key of content,
+// each on one line, read as the gate reads it: every duplicate, any case, any
+// depth and both readings. A first-match read could show a harmless value while
+// the client takes another.
+func FrontmatterValues(content []byte, key string) (out []string) {
+	seen := map[string]bool{}
+	docs, _ := frontmatterDocs(content)
+	for _, doc := range docs {
+		for _, n := range yamlValuesOf(doc, strings.ToLower(key), map[*yaml.Node]bool{}) {
+			if d := derefYAML(n); d != nil && d.Tag == "!!null" && slices.Contains(yamlNulls, d.Value) {
+				continue
+			}
+			if v := oneLineYAML(n); v != "" && !seen[v] {
+				seen[v] = true
+				out = append(out, v)
+			}
+		}
+	}
+	return out
 }
 
 func yamlNodeDeclaresCommands(n *yaml.Node, seen map[*yaml.Node]bool) bool {
@@ -3944,8 +4110,9 @@ func yamlNodeDeclaresCommands(n *yaml.Node, seen map[*yaml.Node]bool) bool {
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k := n.Content[i]
-			if k.Kind == yaml.ScalarNode {
-				switch strings.ToLower(strings.TrimSpace(k.Value)) {
+			// An aliased key (`*h :`) names the scalar it points to.
+			if name := derefYAML(k); name != nil && name.Kind == yaml.ScalarNode {
+				switch strings.ToLower(strings.TrimSpace(name.Value)) {
 				case "hooks", "mcpservers", "mcp_servers", "mcp-servers":
 					return true
 				}
@@ -5356,6 +5523,31 @@ func instructionsResolutionDrift(m contract.Manifest, opts ApplyOptions, tracker
 	return signed
 }
 
+// expansionRefusal refuses a file expansionAddsGateReason holds.
+func expansionRefusal(p string) error {
+	return fmt.Errorf("%w: %s would need an approval once its placeholders are expanded; check the paths they resolve to", ErrInvalidArtifactFile, p)
+}
+
+// predictExpansionRefusal is expansionRefusal for a dry run, which expands
+// nothing it writes: its tracker is thrown away.
+func predictExpansionRefusal(a contract.Artifact, opts ApplyOptions) error {
+	files := a.Files
+	if len(files) == 0 {
+		var err error
+		if files, err = contract.ReadArtifactFiles(a, opts.BundleFS, opts.KBRoots); err != nil {
+			return nil
+		}
+	}
+	o, _ := a.Origin()
+	expand := newArtifactExpander(a, files, opts, newExpansionTracker())
+	for _, f := range files {
+		if expansionAddsGateReason(o.Kind, f.Path, f.Content, expand(f.Content)) {
+			return expansionRefusal(f.Path)
+		}
+	}
+	return nil
+}
+
 // singleArtifactContent returns the content of a single-file artifact (kind
 // "agent"): a.Files[0].Content if populated (remote client via sync_pull),
 // otherwise the sole file read via ReadArtifactFiles (local deployment, same
@@ -5445,6 +5637,12 @@ func copyArtifactFiles(a contract.Artifact, opts ApplyOptions, fullDestDir strin
 			return nil, nil, "", "", fmt.Errorf("provisioning: invalid file path %q in %s", f.Path, a.Name)
 		}
 		content := expand(f.Content)
+		// The gate read the source: a path a placeholder expands to must not
+		// add what nobody approved.
+		if o, _ := a.Origin(); expansionAddsGateReason(o.Kind, f.Path, f.Content, content) {
+			removeEmptyDestDir(opts.BaseDir, fullDestDir)
+			return nil, nil, "", "", expansionRefusal(f.Path)
+		}
 		if stampTarget != "" && filepath.ToSlash(f.Path) == stampTarget {
 			content = stampArtifact(content, a)
 			stamped = true

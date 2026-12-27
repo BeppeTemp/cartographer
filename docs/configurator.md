@@ -1826,7 +1826,7 @@ The threat model, what the masking does and does not catch, and why this is not 
 Every MCP descriptor a KB ships, **signed or not**, needs a separate, local approval: an MCP server
 receives the agent's data, a signature proves only which server a descriptor came from, and since D906 any
 `rw` token on the KB can write a descriptor Meridian then signs. A KB hook, any KB artifact that ships
-a file with the execute bit, and a skill or agent whose frontmatter declares `hooks` or MCP servers (also in a
+a file with the execute bit, a skill whose `SKILL.md` (any depth and case) holds commands the client runs when it loads it (a `!` right before a backtick, or a fence opened with `!`), an agent whose `permissionMode` is not `default`, `manual`, `plan` or `dontAsk`, and a skill or agent whose frontmatter declares `hooks` or MCP servers (also in a
 `providers:` block, and any non-empty `providers:` value) need the same approval because they run on this machine (D1141), signed or not. Nothing else Compass installs
 waits for a decision (`sync` has no `trust` setting and no `--auto-trust`; the one explicit trust write is `workspace bind codex … --trust` for Codex project trust, D1074), and bundled artifacts never do.
 Inspect and record the current content with `cartographer approve <kind> <name> --kb <kb> --yes`
@@ -1853,7 +1853,7 @@ refreshed, registered anew or removed until approved.
 `cartographer approve --pending [--kb <kb>] [--yes]` (with a per-KB `server_url`, `/mcp/<kb>`, it pulls only that KB and appends no `?kb=`) reviews everything `sync` would report as
 `needs_approval`, across every KB unless `--kb` narrows it. The hooks, skills and agents come first: each is printed exactly as
 the single form prints it (the files with their size and execute bit, the `hook.json`, the content of every executable file and of a
-frontmatter that declares hooks or MCP servers, the file diff of a re-approval), and one confirmation covers them all. Then each
+frontmatter that declares hooks or MCP servers, a `SKILL.md` with commands after their list with line numbers, `allowed-tools`, `permissionMode` and `tools`, the file diff of a re-approval), and one confirmation covers them all. Then each
 MCP descriptor gets its own preview (the descriptor text diff, the `secret_target:` lines asked of the server, the resolved paths) and its own
 `Approve MCP <name> from KB <kb>? [y/N]`; `n` or an empty answer skips it, and a descriptor whose secret targets cannot be shown is refused alone,
 the others carry on. One reader serves the whole run, so piped answers are consumed in order, and the end of input stops the loop: what was
