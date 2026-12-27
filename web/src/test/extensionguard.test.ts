@@ -16,6 +16,7 @@ function files(dir: string): string[] {
 const drawn = [
   ...files(join(src, "components")).filter((f) => /\/(extension\/|ExtensionView\.tsx$|Plugins\.tsx$)/.test(f)),
   join(src, "lib", "extension.ts"),
+  join(src, "lib", "pluginsource.ts"),
 ];
 
 const BANNED: [string, RegExp][] = [
