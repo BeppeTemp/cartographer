@@ -252,10 +252,13 @@ func TestResolveFailuresCarryNoValue(t *testing.T) {
 }
 
 func TestParseRef(t *testing.T) {
-	for _, bad := range []string{"", "svc", "a/b/c", "/svc", "a/", "../svc", "a/.."} {
+	for _, bad := range []string{"", "svc", "a/b/c/d", "a//c", "/svc", "a/", "../svc", "a/.."} {
 		if _, _, err := ParseRef(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+	if kb, slug, err := ParseRef("work/kb-a/svc"); err != nil || kb != "work/kb-a" || slug != "svc" {
+		t.Errorf("qualified = %q, %q, %v", kb, slug, err)
 	}
 	if kb, slug, err := ParseRef("kb-a/svc"); err != nil || kb != "kb-a" || slug != "svc" {
 		t.Fatal(kb, slug, err)

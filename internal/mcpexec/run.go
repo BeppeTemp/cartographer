@@ -53,6 +53,11 @@ type RunDeps struct {
 	// is the only judge of authorization: the content hash is compared
 	// nowhere else in this file.
 	ApprovalStands func(a contract.Artifact) bool
+	// Server reports whether name opens a <server>/<kb> reference: a server of
+	// the client's list that is no KB's name. nil: no reference names a server.
+	Server func(name string) bool
+	// RunName is the name kb has in this run; nil keeps kb as written.
+	RunName func(kb string) string
 	// GOOS is the platform, runtime.GOOS when empty; a seam for a test.
 	GOOS string
 	// ClientDir is the client's own directory (the account's home from the
@@ -77,7 +82,7 @@ type Prepared struct {
 	Cleanup func()
 }
 
-// PrepareRun resolves ref (<kb>/<skill>/<script>), refuses it unless the skill
+// PrepareRun resolves ref ([<server>/]<kb>/<skill>/<script>), refuses it unless the skill
 // is a KB's own, approved skill and the script is a declared command of it,
 // and writes the approved bytes into a fresh private directory. Every check
 // comes before the first secret call; a refusal is a *RunRefusal and leaves no
@@ -90,9 +95,12 @@ func PrepareRun(ctx context.Context, d RunDeps, ref string) (*Prepared, error) {
 	if goos == "windows" {
 		return nil, refuse("cartographer run is not supported on windows yet")
 	}
-	kb, skill, script, err := splitRunRef(ref)
+	kb, skill, script, err := splitRunRef(ref, d.Server)
 	if err != nil {
 		return nil, err
+	}
+	if d.RunName != nil {
+		kb = d.RunName(kb)
 	}
 	if d.Manifest == nil || d.ApprovalStands == nil {
 		return nil, refuse("this client cannot read the manifest or the approvals")
@@ -163,9 +171,13 @@ func PrepareRun(ctx context.Context, d RunDeps, ref string) (*Prepared, error) {
 	}, nil
 }
 
-// splitRunRef cuts <kb>/<skill>/<script> and checks the script path: relative,
+// splitRunRef cuts [<server>/]<kb>/<skill>/<script> (kb keeps the server) and checks the script path: relative,
 // canonical, no `..`, no hidden segment. Matching a manifest file comes later.
-func splitRunRef(ref string) (kb, skill, script string, err error) {
+func splitRunRef(ref string, isServer func(string) bool) (kb, skill, script string, err error) {
+	server := ""
+	if first, rest, ok := strings.Cut(ref, "/"); ok && isServer != nil && strings.Count(rest, "/") >= 2 && isServer(first) {
+		server, ref = first+"/", rest
+	}
 	parts := strings.SplitN(ref, "/", 3)
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 		return "", "", "", refuse("the argument is <kb>/<skill>/<script>")
@@ -182,7 +194,7 @@ func splitRunRef(ref string) (kb, skill, script string, err error) {
 			return "", "", "", refuse("the script path %s has a hidden segment", client.Escape(script))
 		}
 	}
-	return kb, skill, script, nil
+	return server + kb, skill, script, nil
 }
 
 // findRunSkill picks the skill of kb itself: source exactly kb:<kb>, not the

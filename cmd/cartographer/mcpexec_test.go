@@ -91,7 +91,7 @@ func TestMCPExecRefusesWithoutStartingAnything(t *testing.T) {
 	}{
 		"not approved": {execFake{desc: execDesc}, []string{"kb-a/svc"}, 1, "not approved"},
 		"unreachable":  {execFake{desc: execDesc, approved: true, down: errors.New("dial: refused")}, []string{"kb-a/svc"}, 1, "the MCP server was not started"},
-		"bad ref":      {execFake{}, []string{"svc"}, 2, "not <kb>/<slug>"},
+		"bad ref":      {execFake{}, []string{"svc"}, 2, "not [<server>/]<kb>/<slug>"},
 		"no argument":  {execFake{}, nil, 2, "usage"},
 	}
 	for name, c := range cases {

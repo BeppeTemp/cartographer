@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"os/signal"
@@ -18,7 +19,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
-const mcpExecUsage = `usage: cartographer mcp exec <kb>/<slug>
+const mcpExecUsage = `usage: cartographer mcp exec [<server>/]<kb>/<slug>
 
 Starts the MCP server the approved descriptor mcp/<slug>.json of <kb> declares
 (an http one is bridged from stdio, its headers sent to the server), with its ${VAR}, ${secret:...} and ${keychain:...} references resolved into the child's
@@ -37,7 +38,7 @@ var (
 	}
 )
 
-// cmdMCPExec is `cartographer mcp exec <kb>/<slug>`.
+// cmdMCPExec is `cartographer mcp exec [<server>/]<kb>/<slug>`.
 func cmdMCPExec(args []string) int {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
 		fmt.Fprintln(os.Stderr, mcpExecUsage)
@@ -82,8 +83,11 @@ func cmdMCPExec(args []string) int {
 
 // cliMCPExecDeps is mcpexec.Deps over the routed endpoint with the user's token.
 type cliMCPExecDeps struct {
-	c   *client.MCPClient
-	cfg *clientconfig.Config
+	// c is the client of the only server; nil with several, where conns holds
+	// one per server, built when first needed.
+	c     *client.MCPClient
+	cfg   *clientconfig.Config
+	conns map[string]*client.MCPClient
 	// scoped memoizes, per KB, the resolution of its descriptors' placeholders.
 	scoped map[string]func(kind, key string) (string, bool)
 	// registry reads the paths.yaml a KB declared (its sync_pull); a seam for tests.
@@ -97,6 +101,19 @@ func productionMCPExecDeps() (mcpexec.Deps, error) {
 	if err != nil {
 		return nil, err
 	}
+	d := cliMCPExecDeps{cfg: cfg, conns: map[string]*client.MCPClient{}, scoped: map[string]func(kind, key string) (string, bool){}, regErr: map[string]error{}}
+	if len(cfg.ServerNames()) < 2 {
+		if d.c, err = launchClient(cfg); err != nil {
+			return nil, err
+		}
+	}
+	d.registry = d.pullRegistry
+	return d, nil
+}
+
+// launchClient is the client of the routed endpoint of the server cfg is the
+// view of, with that server's token and transport rules only.
+func launchClient(cfg *clientconfig.Config) (*client.MCPClient, error) {
 	if err := client.CheckServerURL(cfg.ServerURL, cfg.InsecureHTTPAllowed()); err != nil {
 		return nil, err
 	}
@@ -107,20 +124,82 @@ func productionMCPExecDeps() (mcpexec.Deps, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := client.New(endpoint, resolveToken(cfg)).WithInsecureHTTP(cfg.InsecureHTTPAllowed()).WithTokenEnv(tokenEnvName(cfg))
-	d := cliMCPExecDeps{c: c, cfg: cfg, scoped: map[string]func(kind, key string) (string, bool){}, regErr: map[string]error{}}
-	d.registry = d.pullRegistry
-	return d, nil
+	return client.New(endpoint, resolveToken(cfg)).WithInsecureHTTP(cfg.InsecureHTTPAllowed()).WithTokenEnv(tokenEnvName(cfg)), nil
+}
+
+// launchServer is the server that answers for the KB called name in a run
+// ("" the first) and the KB's name there. A secret comes from the server, so a
+// name several have is refused: the first one is never taken by default.
+func launchServer(cfg *clientconfig.Config, name string) (server, kb string, err error) {
+	if s, k, ok := clientconfig.SplitQualified(name); ok {
+		if _, err := cfg.ForServer(s); err != nil {
+			return "", "", err
+		}
+		return s, k, nil
+	}
+	if len(cfg.ServerNames()) < 2 {
+		return "", name, nil
+	}
+	server, _, err = cfg.Resolve(name, cachedKBs(cfg))
+	if err == nil && server == "" {
+		// No server lists it: the one that hands it down, if any.
+		server, _, err = cfg.Resolve(name, cachedAncestors(cfg))
+	}
+	return server, name, err
+}
+
+// connect is the client, the config view and the KB's own name for the KB
+// called name in a run.
+func (d cliMCPExecDeps) connect(name string) (*client.MCPClient, *clientconfig.Config, string, error) {
+	server, kb, err := launchServer(d.cfg, name)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if d.c != nil {
+		return d.c, d.cfg, kb, nil
+	}
+	if server == "" {
+		server = d.cfg.ServerNames()[0]
+	}
+	view, err := serverView(d.cfg, server)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	c := d.conns[server]
+	if c == nil {
+		if err = d.cfg.HeldServers[server]; err == nil {
+			c, err = launchClient(view)
+		}
+		if err != nil {
+			return nil, nil, "", fmt.Errorf("server %s: %w", server, err)
+		}
+		d.conns[server] = c
+	}
+	return c, view, kb, nil
 }
 
 // Call returns the first text block: the server may append a notice block, and
 // the tool's answer is always the first.
 func (d cliMCPExecDeps) Call(ctx context.Context, tool string, args map[string]any) (string, error) {
-	raw, err := d.c.CallContext(ctx, tool, args)
+	c, cfg := d.c, d.cfg
+	if name, ok := args["kb"].(string); ok {
+		var kb string
+		var err error
+		if c, cfg, kb, err = d.connect(name); err != nil {
+			return "", err
+		}
+		// The request carries the KB's own name on that server.
+		args = maps.Clone(args)
+		args["kb"] = kb
+	}
+	if c == nil {
+		return "", fmt.Errorf("%s: no KB named, so no server to ask", tool)
+	}
+	raw, err := c.CallContext(ctx, tool, args)
 	if err != nil {
 		var re *client.RemoteError
 		if errors.As(err, &re) && re.State == client.RemoteUnavailable && re.Code != client.CodeUnauthorized {
-			host := d.cfg.ServerURL
+			host := cfg.ServerURL
 			if u, perr := url.Parse(host); perr == nil {
 				host = u.Host
 			}
