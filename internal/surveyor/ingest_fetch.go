@@ -19,6 +19,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/surveyor/connector"
 	"github.com/BeppeTemp/cartographer/internal/surveyor/recipe"
+	"github.com/BeppeTemp/cartographer/internal/surveyor/synthesis"
 )
 
 // sourceFetchTool is the surveyor-side tool of one unit: no arguments, it fetches
@@ -377,7 +378,7 @@ func (t *ingestTools) protected(id string, fm map[string]any) bool {
 		case err != nil:
 			return true // the type cannot be read: refuse
 		case out.IsError:
-			if !notFound(out.Text) {
+			if !synthesis.NotFound("concept_read", out.Text) {
 				return true
 			}
 			// absent: nothing reserved is there yet; not cached, a page may appear
@@ -394,12 +395,6 @@ func (t *ingestTools) protected(id string, fm map[string]any) bool {
 		}
 	}
 	return reservedType(ty)
-}
-
-// notFound reports a read answer that says the concept does not exist.
-func notFound(text string) bool {
-	low := strings.ToLower(text)
-	return strings.Contains(low, "not found") || strings.Contains(low, "not_found")
 }
 
 // reservedType is a type only the surveyor writes.
@@ -445,7 +440,7 @@ func (t *ingestTools) absent(id string) bool {
 	if err != nil || !out.IsError {
 		return false
 	}
-	return notFound(out.Text)
+	return synthesis.NotFound("concept_read", out.Text)
 }
 
 // inTargetMaps reports whether id sits in a Map (its first ID segment) that one

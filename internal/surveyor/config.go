@@ -719,7 +719,7 @@ func (v *validator) modelHeaders(at string, ln func(...string) int, node yaml.No
 		return nil
 	}
 	if len(headers) > MaxModelHeaders {
-		return v.errf(path, ln("headers"), "at most %d headers per model (MaxModelHeaders)", MaxModelHeaders)
+		return v.errf(path, ln("headers"), "at most %d headers per model", MaxModelHeaders)
 	}
 	seen := map[string]string{}
 	vals := map[string]string{}

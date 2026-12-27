@@ -102,7 +102,7 @@ func (k *skb) CallTool(name string, args any) (client.ToolOutput, error) {
 	case "concept_read":
 		p, ok := k.pages[id]
 		if !ok {
-			return terr("concept not found"), nil
+			return terr("not found"), nil
 		}
 		return jtext(p), nil
 	case "concept_write":
