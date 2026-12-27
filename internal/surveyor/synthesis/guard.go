@@ -120,15 +120,15 @@ func toRaw(args any) (json.RawMessage, error) {
 	return json.Marshal(args)
 }
 
-// read returns the parsed concept_read of id; exists is false when the server
-// answers a tool error (not found), err only on a transport failure.
+// read returns the parsed concept_read of id; exists is false only when the
+// server answers "not found" (NotFound). Every other failure is err.
 func (g *Guard) read(id string) (m map[string]any, exists bool, err error) {
 	out, err := g.Inner.CallTool("concept_read", map[string]any{"id": id})
 	if err != nil {
 		return nil, false, err
 	}
 	if out.IsError {
-		if strings.Contains(out.Text, "concept not found") { // okf.ErrNotFound
+		if NotFound("concept_read", out.Text) {
 			return nil, false, nil
 		}
 		return nil, false, fmt.Errorf("concept_read %q: %s", id, out.Text) // any other error: unknown, so no write
@@ -159,8 +159,10 @@ func (g *Guard) write(raw json.RawMessage) (client.ToolOutput, error) {
 	if err := checkFrontmatter(p.Frontmatter, g.Target); err != nil {
 		return g.refuse(err.Error())
 	}
-	if _, exists, err := g.read(p.ID); err != nil || exists {
-		return g.refuse("the concept exists") // fail closed on a transport error too
+	if _, exists, err := g.read(p.ID); err != nil {
+		return g.refuse("the read failed: " + err.Error()) // fail closed: nothing is written
+	} else if exists {
+		return g.refuse("the concept exists")
 	}
 	if err := g.checkEvidence(p.Frontmatter, p.Body); err != nil {
 		return g.refuse(err.Error())
@@ -242,8 +244,11 @@ func (g *Guard) patch(raw json.RawMessage) (client.ToolOutput, error) {
 		}
 	}
 	doc, exists, err := g.read(p.ID)
-	if err != nil || !exists {
-		return g.refuse("the concept is not readable")
+	if err != nil {
+		return g.refuse("the read failed: " + err.Error())
+	}
+	if !exists {
+		return g.refuse("the concept does not exist")
 	}
 	fm, _ := doc["frontmatter"].(map[string]any)
 	if fm["origin"] != Origin || fm["resolution_status"] != "open" || fm["type"] != "Contradiction" {
@@ -313,8 +318,8 @@ func (g *Guard) withReason(raw json.RawMessage) json.RawMessage {
 // checkEvidence is the mechanical check of the plan: every cited provenance
 // entry exists now (a page that vanished since the context was built, or an id
 // the model made up, is named so the model can drop it), and every line of the
-// body's Evidence section links one of them. The read fails closed: only "not
-// found" counts as absent, any other error refuses.
+// body's Evidence section links one of them. The read fails closed: only
+// NotFound counts as absent, any other error refuses.
 func (g *Guard) checkEvidence(fm map[string]any, body string) error {
 	prov := strs(fm["provenance"])
 	for _, id := range prov {
@@ -322,7 +327,7 @@ func (g *Guard) checkEvidence(fm map[string]any, body string) error {
 			return fmt.Errorf("provenance %q is not a concept id", id)
 		}
 		if _, ok, err := g.read(id); err != nil {
-			return fmt.Errorf("provenance %q could not be checked", id)
+			return fmt.Errorf("provenance %q could not be checked: %v", id, err)
 		} else if !ok {
 			return fmt.Errorf("provenance %q does not exist: cite only pages you have read", id)
 		}

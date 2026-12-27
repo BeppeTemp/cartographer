@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
+	"github.com/BeppeTemp/cartographer/internal/surveyor/synthesis"
 )
 
 // The doctor task kind (D1261, D1436): the surveyor maintains a KB on its own, as far
@@ -679,7 +680,7 @@ func (d *doctorInstance) examined(tools ToolCaller) (map[string]bool, error) {
 	}
 	seen := map[string]bool{}
 	if out.IsError {
-		if strings.Contains(out.Text, "concept not found: log.md") {
+		if synthesis.NotFound("log_tail", out.Text) {
 			return seen, nil
 		}
 		return nil, fmt.Errorf("log_tail %s: %s", path, oneLine(out.Text))

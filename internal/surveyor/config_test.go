@@ -395,7 +395,7 @@ func TestConfigModelHeaders_Caps(t *testing.T) {
 	for i := range MaxModelHeaders + 1 {
 		many = append(many, fmt.Sprintf("X-H%d: TENANT_VAR", i))
 	}
-	cfgRefused(t, cfgHeaders(strings.Join(many, ", ")), "models[0].headers (line ", "MaxModelHeaders")
+	cfgRefused(t, cfgHeaders(strings.Join(many, ", ")), "models[0].headers (line ", "at most 16 headers")
 	cfgRefused(t, cfgHeaders(strings.Repeat("a", 65)+": TENANT_VAR"), "models[0].headers (line ", "over 64 bytes")
 	t.Setenv("TENANT_VAR", cfgCanary+strings.Repeat("v", 1025))
 	cfgRefused(t, cfgHeaders("X-Tenant: TENANT_VAR"), "TENANT_VAR", "over 1024 bytes")
