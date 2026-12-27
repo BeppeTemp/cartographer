@@ -545,7 +545,7 @@ var ErrProbeTimeout = errors.New("git ls-remote timed out")
 // question `cartographer setup` asks before changing anything: it proves the
 // remote is reachable with this machine's credentials.
 func lsRemoteProbe(ctx context.Context, remote string) (RemoteRefs, error) {
-	out, err := lsRemoteOut(ctx, remote, "--symref", "--", remote)
+	out, err := lsRemoteOut(ctx, remote, nil, "--symref", "--", remote)
 	if err != nil {
 		return RemoteRefs{}, err
 	}
@@ -553,10 +553,14 @@ func lsRemoteProbe(ctx context.Context, remote string) (RemoteRefs, error) {
 }
 
 // RemoteTips asks remote for the commit of HEAD and of every branch and tag,
-// keyed by full ref name, without a local repository and without ever prompting.
+// keyed by full ref name, without a local repository and without ever prompting:
+// no password program is started either.
 // An annotated tag maps to the commit it points at. Nothing is fetched.
 func RemoteTips(ctx context.Context, remote string) (map[string]string, error) {
-	out, err := lsRemoteOut(ctx, remote, "--", remote, "HEAD", "refs/heads/*", "refs/tags/*")
+	// Set empty, not removed: git reads an empty GIT_ASKPASS as "no program",
+	// while a missing one lets it fall back to core.askPass.
+	noAskpass := []string{"GIT_ASKPASS=", "SSH_ASKPASS="}
+	out, err := lsRemoteOut(ctx, remote, noAskpass, "--", remote, "HEAD", "refs/heads/*", "refs/tags/*")
 	if err != nil {
 		return nil, err
 	}
@@ -583,12 +587,12 @@ func RemoteReason(err error) string {
 }
 
 // lsRemoteOut runs "git ls-remote <args>" against remote, which args name too,
-// and returns its output; an error is redacted and carries the remedy when known.
-func lsRemoteOut(ctx context.Context, remote string, args ...string) (string, error) {
+// with extraEnv, and returns its output; an error is redacted and carries the remedy when known.
+func lsRemoteOut(ctx context.Context, remote string, extraEnv []string, args ...string) (string, error) {
 	if err := ValidateRemote(remote); err != nil {
 		return "", err
 	}
-	cmd := netCommand(ctx, cloneEnv(remote, nil), append([]string{"ls-remote"}, args...)...)
+	cmd := netCommand(ctx, cloneEnv(remote, extraEnv), append([]string{"ls-remote"}, args...)...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
