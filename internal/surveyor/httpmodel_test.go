@@ -666,3 +666,20 @@ func TestHexValueBoundsAnEightDigitEscape(t *testing.T) {
 		}
 	}
 }
+
+// AC-explicit-byte-escape-1
+func TestUnescapeTwoDigitEscape(t *testing.T) {
+	for in, want := range map[string]string{
+		`\x41`: "\x41",
+		`\xff`: "\xff",
+		`\xFF`: "\xff",
+		`\x00`: "\x00",
+		`\x4`:  `\x4`,
+		`\xzz`: `\xzz`,
+		`\x+1`: `\x+1`,
+	} {
+		if got, _, _ := unescape(in); got != want {
+			t.Errorf("unescape(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
