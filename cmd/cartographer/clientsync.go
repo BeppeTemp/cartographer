@@ -777,7 +777,9 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 		if err != nil {
 			return contract.Manifest{}, err
 		}
-		return verifiedManifest(merged, pins, cs.Qualified)
+		m, err := verifiedManifest(merged, pins, cs.Qualified)
+		m.Servers = servedBy(cs.Qualified)
+		return m, err
 	}
 	var out contract.Manifest
 	seen := map[string]bool{}
@@ -841,7 +843,20 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 	// What each KB declares for its keys: an approval binds the paths its
 	// placeholders resolve to, which a KB's own declaration takes part in.
 	out.PathRegistries = maps.Clone(cs.PathRegistries)
+	out.Servers = servedBy(cs.Qualified)
 	return out, nil
+}
+
+// servedBy is the server of each KB name of home; nil with one server.
+func servedBy(home map[string]serverKB) map[string]string {
+	if home == nil {
+		return nil
+	}
+	out := make(map[string]string, len(home))
+	for name, h := range home {
+		out[name] = h.Server
+	}
+	return out
 }
 
 // kbShadowsBundle drops a bundle artifact when a KB ships the same kind and

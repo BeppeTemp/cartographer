@@ -487,6 +487,9 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	// each has its own view, and fleet merges them.
 	var answer serverFactsResult
 	var fleet *serverFleet
+	// Before the pull replaces the caches; saved with the state, so not by a
+	// dry run.
+	cfg.QualifyApprovals()
 	if len(activeServers(cfg)) > 1 {
 		if fleet, answer, err = syncFleetFacts(out, errw, cfg, dir, targets, opts.DryRun); err != nil {
 			return syncResult{}, err

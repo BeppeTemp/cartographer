@@ -118,7 +118,8 @@ func cmdApprove(args []string) int {
 			fmt.Fprintf(os.Stderr, "Error: revoke is ambiguous: %s %s is approved from %s; pass --kb <name>\n", kind, name, strings.Join(matches, ", "))
 			return 2
 		case kbName == "":
-			kbName = matches[0]
+			// The name of the run, whatever server it is stored for.
+			kbName = cfg.KBIdentity(matches[0])
 		}
 		if err := withClientConfig(dir, func(c *clientconfig.Config) error {
 			c.RevokeMCP(kbName, approvalEntryName(kind, name))
@@ -156,6 +157,9 @@ func cmdApprove(args []string) int {
 	}
 	a := matches[0]
 	source := strings.TrimPrefix(a.Source, "kb:")
+	// source is what is shown; the approval and its targets are the server's
+	// that served the content under review.
+	stored := servedSource(m, source)
 	if !provisioning.ArtifactRequiresApproval(a, provisioning.ApplyOptions{}) {
 		fmt.Fprintf(os.Stderr, "Error: %s %s is installed without approval\n", kind, name)
 		return 2
@@ -168,13 +172,13 @@ func cmdApprove(args []string) int {
 	// An MCP descriptor that cites secrets is approved with where each
 	// reference points now: shown below, recorded with the approval, and
 	// checked again at every launch.
-	targets, err := approvalSecretTargets(a)
+	targets, err := approvalSecretTargets(servedArtifact(m, a))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
 	}
 	placeholders, _ := provisioning.ApprovalBindingEntries(a, approvalResolveOptions(cfg, m))
-	if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, source, approvalEntryName(kind, name)), targets, placeholders); err != nil {
+	if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, stored, approvalEntryName(kind, name)), targets, placeholders); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 2
 	}
@@ -192,10 +196,10 @@ func cmdApprove(args []string) int {
 	// long as the operator does, and a sync may have saved meanwhile (D172).
 	if err := withClientConfig(dir, func(c *clientconfig.Config) error {
 		entry := approvalEntryName(kind, name)
-		if err := c.ApproveBound(source, entry, a.ContentHash, recordedApprovalHash(a), content, contract.SecretBinding(targets), contract.PlaceholderBinding(placeholders), placeholders, time.Now()); err != nil {
+		if err := c.ApproveBound(stored, entry, a.ContentHash, recordedApprovalHash(a), content, contract.SecretBinding(targets), contract.PlaceholderBinding(placeholders), placeholders, time.Now()); err != nil {
 			return err
 		}
-		c.SetApprovalFiles(source, entry, approvedFilesOf(a))
+		c.SetApprovalFiles(stored, entry, approvedFilesOf(a))
 		return nil
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
@@ -241,6 +245,48 @@ func approvalSources(cfg *clientconfig.Config, name string) []string {
 	}
 	slices.Sort(sources)
 	return sources
+}
+
+// servedSource is the name the approval of the KB called source in m is stored
+// under: <server>/<kb> of the server that served it, whatever the caches say, so
+// no other server gets an approval for content it did not serve. source itself
+// with one server.
+func servedSource(m contract.Manifest, source string) string {
+	server := m.Servers[source]
+	if server == "" {
+		return source
+	}
+	if _, kb, ok := clientconfig.SplitQualified(source); ok {
+		source = kb
+	}
+	return clientconfig.QualifiedName(server, source)
+}
+
+// servedArtifact is a with its KB source named by servedSource, so its secret
+// targets are asked to the server that served it.
+func servedArtifact(m contract.Manifest, a contract.Artifact) contract.Artifact {
+	if kb, ok := approvalSource(a); ok {
+		a.Source = "kb:" + servedSource(m, kb)
+	}
+	return a
+}
+
+// approvedForManifest is cfg.ApprovedMCPHashes for a manifest pulled now,
+// without the approvals of a bare KB that another server served than the one
+// the caches give the name to: they were given for that one.
+func approvedForManifest(cfg *clientconfig.Config, m contract.Manifest) map[string]string {
+	out := cfg.ApprovedMCPHashes()
+	for source, served := range m.Servers {
+		if _, _, ok := clientconfig.SplitQualified(source); ok {
+			continue
+		}
+		cached, _, err := launchServer(cfg, source)
+		if err != nil || cached == "" || cached == served {
+			continue
+		}
+		maps.DeleteFunc(out, func(key, _ string) bool { return strings.HasPrefix(key, "kb:"+source+"\x00") })
+	}
+	return out
 }
 
 // previousApproval is the stored approval of one source/name, nil when none.
@@ -559,7 +605,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 		return 2, false
 	}
 	opts := approvalResolveOptions(cfg, m)
-	opts.ApprovedMCP = cfg.ApprovedMCPHashes()
+	opts.ApprovedMCP = approvedForManifest(cfg, m)
 	opts = provisioning.WithApprovalBindings(m, opts)
 	var pending, mcps []contract.Artifact
 	for _, a := range m.Artifacts {
@@ -592,7 +638,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 	}
 	for i, a := range pending {
 		placeholders[i], _ = provisioning.ApprovalBindingEntries(a, ropts)
-		if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, strings.TrimPrefix(a.Source, "kb:"), provisioning.ApprovalName(a)), nil, placeholders[i]); err != nil {
+		if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, servedSource(m, strings.TrimPrefix(a.Source, "kb:")), provisioning.ApprovalName(a)), nil, placeholders[i]); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %s %s: %v\n", escapeControl(a.Kind), escapeControl(a.Name), err)
 			return 2, false
 		}
@@ -645,7 +691,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 		}
 	} else {
 		for i, a := range mcps {
-			targets, terr := approvalSecretTargets(a)
+			targets, terr := approvalSecretTargets(servedArtifact(m, a))
 			if terr != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v: not approved\n", terr)
 				failed++
@@ -653,7 +699,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 			}
 			ph, _ := provisioning.ApprovalBindingEntries(a, ropts)
 			source, _ := approvalSource(a)
-			if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, source, provisioning.ApprovalName(a)), targets, ph); err != nil {
+			if err := printApprovalPreview(os.Stdout, a, previousApproval(cfg, servedSource(m, source), provisioning.ApprovalName(a)), targets, ph); err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %s %s: %v\n", escapeControl(a.Kind), escapeControl(a.Name), err)
 				failed++
 				continue
@@ -676,7 +722,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 		if err := withClientConfig(dir, func(c *clientconfig.Config) error {
 			if batch {
 				for i, a := range pending {
-					source, name := strings.TrimPrefix(a.Source, "kb:"), provisioning.ApprovalName(a)
+					source, name := servedSource(m, strings.TrimPrefix(a.Source, "kb:")), provisioning.ApprovalName(a)
 					if err := c.ApproveBound(source, name, a.ContentHash, recordedApprovalHash(a), "", "", contract.PlaceholderBinding(placeholders[i]), placeholders[i], now); err != nil {
 						return err
 					}
@@ -685,6 +731,7 @@ func cmdApprovePending(args []string) (code int, approved bool) {
 			}
 			for _, r := range approvedMCPs {
 				source, _ := approvalSource(r.a)
+				source = servedSource(m, source)
 				if err := c.ApproveBound(source, provisioning.ApprovalName(r.a), r.a.ContentHash, recordedApprovalHash(r.a), approvalContent(r.a), contract.SecretBinding(r.targets), contract.PlaceholderBinding(r.placeholders), r.placeholders, now); err != nil {
 					return err
 				}

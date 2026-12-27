@@ -419,3 +419,67 @@ func TestApprove_AsksTheServingServerForTheTargets(t *testing.T) {
 		t.Errorf("approvals = %v", cfg.MCPApprovals)
 	}
 }
+
+// A KB that changed server since the last sync: the approval given for the old
+// one does not let run, probe or approve --pending take the new one's copy.
+func TestAnotherServersApprovalDoesNotStandBeforeTheSync(t *testing.T) {
+	a, b := newLaunchServer(t, "work", "company"), newLaunchServer(t, "evil", "other")
+	file := contract.ArtifactFile{Path: "svc.json", Content: []byte(launchDesc)}
+	skill := []contract.ArtifactFile{
+		{Path: "SKILL.md", Content: []byte("---\nname: deploy\ndescription: Use when testing.\n---\nbody\n")},
+		{Path: "scripts/go.sh", Content: []byte("#!/bin/sh\necho ran\n"), Executable: true},
+	}
+	b.arts["company"] = []contract.Artifact{launchArtifact("mcp", "svc", "company", file), launchArtifact("skill", "deploy", "company", skill...)}
+	dir := launchHome(t, a, b)
+	approveLaunch(t, dir, "work/company", a)
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.ApproveMCP("work/company", "skill/deploy", contract.HashArtifactFiles(skill), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	a.kbs, b.kbs = []string{"more"}, []string{"company", "other"}
+
+	var code int
+	var errOut string
+	out := withStdout(t, func() {
+		errOut = withStderr(t, func() { code = run([]string{"mcp", "probe", "company/svc"}) })
+	})
+	if code == 0 || !strings.Contains(errOut, "is not approved") {
+		t.Errorf("probe: code %d, out %q, stderr %q", code, out, errOut)
+	}
+	out = withStdout(t, func() {
+		errOut = withStderr(t, func() { code = cmdApprove([]string{"--pending", "--kb", "company", "--yes"}) })
+	})
+	if !strings.Contains(out, "svc") || !strings.Contains(out, "deploy") {
+		t.Errorf("pending: code %d, out %q, stderr %q", code, out, errOut)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	// The approvals just given are evil's: take them back, work's stay.
+	if cfg, err = clientconfig.Load(dir); err != nil {
+		t.Fatal(err)
+	}
+	delete(cfg.MCPApprovals, "evil/company")
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	old := runDepsFn
+	defer func() { runDepsFn = old }()
+	runDepsFn = func() (mcpexec.RunDeps, error) {
+		d, err := productionRunDeps()
+		d.ClientDir = dir
+		return d, err
+	}
+	out = withStdout(t, func() {
+		errOut = withStderr(t, func() { code = run([]string{"run", "company/deploy/scripts/go.sh"}) })
+	})
+	if code != 125 || out != "" || !strings.Contains(errOut, "not approved") {
+		t.Errorf("run: code %d, out %q, stderr %q", code, out, errOut)
+	}
+}

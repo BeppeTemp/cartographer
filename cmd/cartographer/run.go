@@ -44,7 +44,8 @@ func productionRunDeps() (mcpexec.RunDeps, error) {
 	if err != nil {
 		return mcpexec.RunDeps{}, err
 	}
-	approved := cfg.ApprovedMCPHashes()
+	// Set with the manifest: which approvals hold depends on who served it.
+	var approved map[string]string
 	return mcpexec.RunDeps{
 		Deps:    deps,
 		Server:  func(name string) bool { return namesServerOnly(cfg, name) },
@@ -54,6 +55,7 @@ func productionRunDeps() (mcpexec.RunDeps, error) {
 			if err != nil {
 				return nil, err
 			}
+			approved = approvedForManifest(cfg, m)
 			return m.Artifacts, nil
 		},
 		ApprovalStands: func(a contract.Artifact) bool {

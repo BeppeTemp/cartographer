@@ -177,6 +177,9 @@ type Manifest struct {
 	// artifacts from this manifest (a "bundle" artifact that does not match the
 	// bundle embedded in this client). Apply reports them as warnings.
 	Skipped []string `json:"-"`
+	// Servers is client-side only: with several servers, the one that served
+	// each KB of this manifest, by the KB's name in the run.
+	Servers map[string]string `json:"-"`
 	// Placeholders is client-side only: the {{repo:…}}/{{path:…}} keys the
 	// KBs feeding this manifest cite, "kind:key" -> KB names, as their
 	// sync_pull responses listed them (D262). Like Issues it is outside the

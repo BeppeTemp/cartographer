@@ -231,6 +231,7 @@ func runDoctor(dir, only string) doctorReport {
 		if lockErr == nil {
 			lockForPlugins = &lockFile
 		}
+		findings = append(findings, checkServerEntries(dir, cfg)...)
 		findings = append(findings, checkPlugins(cfg, only, lockForPlugins)...)
 		findings = append(findings, checkLockfile(dir, providers, lockErr)...)
 		if lockErr == nil {
@@ -334,6 +335,27 @@ func runDoctor(dir, only string) doctorReport {
 		}
 	}
 	return report
+}
+
+// checkServerEntries warns for each knowledge_bases entry of a server that is
+// not in the list: nothing reads it. A renamed server's waits for the next sync.
+func checkServerEntries(dir string, cfg *clientconfig.Config) []doctorFinding {
+	keys := slices.Concat(slices.Collect(maps.Keys(cfg.KBOptions)), slices.Collect(maps.Keys(cfg.SigningKeys)), slices.Collect(maps.Keys(cfg.Identities)))
+	slices.Sort(keys)
+	var out []doctorFinding
+	for _, key := range slices.Compact(keys) {
+		server, kb, ok := clientconfig.SplitQualified(key)
+		if !ok || slices.Contains(cfg.ServerNames(), server) ||
+			slices.ContainsFunc(cfg.Departed, func(d clientconfig.DepartedServer) bool { return d.Name == server && d.RenamedTo != "" }) {
+			continue
+		}
+		out = append(out, doctorFinding{
+			Check: "kb-entry", Severity: doctorWarning, Path: filepath.Join(dir, clientconfig.FileName),
+			Message: fmt.Sprintf("knowledge_bases.%s applies to nothing: no server is named %s", key, server),
+			Fix:     fmt.Sprintf("rename the entry to %s, or remove it", kb),
+		})
+	}
+	return out
 }
 
 // doctorProviders is the connected provider set the checks run over, narrowed
