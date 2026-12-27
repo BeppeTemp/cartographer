@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/gitx"
+	"github.com/BeppeTemp/cartographer/internal/gitx/gitxtest"
 )
 
 func gitHere(t *testing.T, dir string, args ...string) string {
@@ -28,7 +29,7 @@ func haveGit() bool {
 }
 
 // setupKBWithRemote initialises a KB (git repo + initial commit via Init) and
-// attaches a bare remote as "origin".
+// attaches a bare remote as "origin". The KB's push worker ends with the test.
 func setupKBWithRemote(t *testing.T) (k *KB, bare string) {
 	t.Helper()
 	base := t.TempDir()
@@ -38,12 +39,32 @@ func setupKBWithRemote(t *testing.T) (k *KB, bare string) {
 	if err != nil {
 		t.Fatalf("Init: %v", err)
 	}
+	endPushWorker(t, k)
 	bare = filepath.Join(base, "remote.git")
 	gitHere(t, base, "init", "--bare", bare)
 	if err := gitx.AddRemote(root, "origin", bare); err != nil {
 		t.Fatalf("AddRemote: %v", err)
 	}
 	return k, bare
+}
+
+// endPushWorker ends k's push worker and its maintenance when the test is over,
+// so no git of the KB still works in a folder being removed. Call it after the
+// KB's t.TempDir: cleanups run last registered first, and one registered before
+// the folder exists would run after its removal. A push still pending goes out
+// first, after its debounce.
+func endPushWorker(t *testing.T, k *KB) {
+	t.Helper()
+	t.Cleanup(func() {
+		k.StopMaintenance()
+		k.StopPushWorker()
+		for deadline := time.Now().Add(gitxtest.Deadline(10 * time.Second)); k.PushWorkerRunning(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Errorf("the push worker of %s did not end", k.Root)
+				return
+			}
+		}
+	})
 }
 
 func TestSyncOut_PushesToRemote(t *testing.T) {
