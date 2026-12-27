@@ -1856,9 +1856,22 @@ func approvedUnder(t *testing.T, dir string, want ...string) {
 	}
 }
 
+// storedBare rewrites the stored approvals as an earlier client left them.
+func storedBare(t *testing.T, dir string) {
+	t.Helper()
+	editConfig(t, dir, func(c *clientconfig.Config) {
+		for source, entries := range maps.Clone(c.MCPApprovals) {
+			if _, kb, ok := clientconfig.SplitQualified(source); ok {
+				delete(c.MCPApprovals, source)
+				c.MCPApprovals[kb] = entries
+			}
+		}
+	})
+	approvedUnder(t, dir, "company")
+}
+
 // s2 starts handing down an ancestor of the name: s1's KB is renamed
-// s1/company and keeps the approvals stored as company (also what an upgrade
-// finds, from the client that never renamed it). Revoked under the new name,
+// s1/company and keeps its approvals. Revoked under the new name,
 // they stay revoked when the ancestor goes.
 func TestSync_ApprovalFollowsTheKBAcrossItsNames(t *testing.T) {
 	b, dir, sync := gatedFleet(t)
@@ -1869,7 +1882,7 @@ func TestSync_ApprovalFollowsTheKBAcrossItsNames(t *testing.T) {
 		}
 		wantGated(t, dir)
 	}
-	approvedUnder(t, dir, "company")
+	approvedUnder(t, dir, "s1/company")
 	gatedApprove(t, "s1/company")
 	approvedUnder(t, dir, "s1/company")
 	gatedRevoke(t, "s1/company")
@@ -1886,7 +1899,7 @@ func TestSync_RevokeQualifiedTakesTheBareApproval(t *testing.T) {
 	b, dir, sync := gatedFleet(t)
 	b.set(func() { b.kbs = []string{"company"} })
 	sync()
-	approvedUnder(t, dir, "company")
+	storedBare(t, dir)
 	gatedRevoke(t, "s1/company")
 	approvedUnder(t, dir)
 	b.set(func() { b.kbs = []string{"kb-b"} })
@@ -1920,6 +1933,7 @@ func TestSync_UncleanDuplicateBindingsKeepBothKBs(t *testing.T) {
 // Revoking another server's <server>/<kb> takes nothing: exit 2.
 func TestSync_RevokeOfAnotherServersNameTakesNothing(t *testing.T) {
 	_, dir, sync := gatedFleet(t)
+	storedBare(t, dir)
 	var code int
 	out := withStderr(t, func() { code = cmdApprove([]string{"revoke", "mcp", "tools", "--kb", "s2/company"}) })
 	if code != 2 {
@@ -1928,6 +1942,7 @@ func TestSync_RevokeOfAnotherServersNameTakesNothing(t *testing.T) {
 	wantAll(t, out, "mcp tools is approved as company, which no longer says which server it was given for: revoke it with --kb company")
 	approvedUnder(t, dir, "company")
 	sync()
+	approvedUnder(t, dir, "s1/company")
 	wantGated(t, dir)
 }
 
@@ -2041,4 +2056,87 @@ func TestStatus_ApproveCommandOfAQualifiedNameRuns(t *testing.T) {
 		t.Fatal(err, out)
 	}
 	wantGated(t, dir)
+}
+
+// The sync rewrites a bare approval by the caches of before its pull; a dry run
+// saves nothing.
+func TestSync_BareApprovalGoesToTheServerThatHadTheKB(t *testing.T) {
+	a, b := newPullFixture(t, nil, "company"), newPullFixture(t, nil, "other")
+	dir, sync := fleetSync(t, a, b)
+	if out, err := sync(); err != nil {
+		t.Fatalf("sync: %v\n%s", err, out)
+	}
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MCPApprovals = map[string]map[string]clientconfig.MCPApproval{"company": {"tools": {ContentHash: "hash"}}}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	// The KB moves from the first server to the second before the next sync.
+	a.set(func() { a.kbs = []string{"spare"} })
+	b.set(func() { b.kbs = []string{"company"} })
+	stored := func(dryRun bool) []string {
+		cfg, err := clientconfig.Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runSync(dir, cfg, syncOptions{DryRun: dryRun}); err != nil {
+			t.Fatal(err)
+		}
+		if cfg, err = clientconfig.Load(dir); err != nil {
+			t.Fatal(err)
+		}
+		return slices.Collect(maps.Keys(cfg.MCPApprovals))
+	}
+	first := cfg.ServerNames()[0]
+	if got := stored(true); !slices.Equal(got, []string{"company"}) {
+		t.Errorf("after a dry run: %v", got)
+	}
+	if got := stored(false); !slices.Equal(got, []string{first + "/company"}) {
+		t.Errorf("after the sync: %v, want %s/company", got, first)
+	}
+}
+
+func TestDoctor_EntryOfAServerNotListed(t *testing.T) {
+	cfg := &clientconfig.Config{
+		ServerName:  "work",
+		Servers:     []clientconfig.Server{{Name: "work"}},
+		KBOptions:   map[string]clientconfig.KBOption{"evil/company": {Access: "read"}, "work/company": {Access: "read"}},
+		SigningKeys: map[string][]string{"evil/company": {"key"}},
+	}
+	got := checkServerEntries(t.TempDir(), cfg)
+	if len(got) != 1 || got[0].Message != "knowledge_bases.evil/company applies to nothing: no server is named evil" ||
+		got[0].Fix != "rename the entry to company, or remove it" {
+		t.Errorf("findings = %+v", got)
+	}
+}
+
+// approve reviews what the servers serve now: a KB that changed server since the
+// last sync gets the approval of the one that served it, not of the cached one.
+func TestApprove_StoresTheServerThatServedIt(t *testing.T) {
+	a, b := newPullFixture(t, nil, "company"), newPullFixture(t, nil, "kb-b")
+	a.gated = true
+	dir, run := fleetSync(t, a, b)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	setHome(t, dir)
+	a.set(func() { a.kbs, a.gated = []string{"kb-a"}, false })
+	b.set(func() { b.kbs, b.gated = []string{"company"}, true })
+	for _, args := range [][]string{{"mcp", "tools", "--kb", "company", "--yes"}, {"--pending", "--kb", "company", "--yes"}} {
+		var code int
+		out := withStdout(t, func() { code = cmdApprove(args) })
+		if code != 0 {
+			t.Fatalf("approve %v: %d %s", args, code, out)
+		}
+	}
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(maps.Keys(cfg.MCPApprovals)); !slices.Equal(got, []string{"s2/company"}) || len(cfg.MCPApprovals["s2/company"]) != 2 {
+		t.Errorf("approvals = %v", cfg.MCPApprovals)
+	}
 }

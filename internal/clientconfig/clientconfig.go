@@ -301,6 +301,7 @@ type ApprovedFile struct {
 // SetApprovalFiles stores the per-file list of an approval that exists, after
 // ApproveBound or when a sync migrates it. It never touches another field.
 func (c *Config) SetApprovalFiles(sourceKB, name string, files []ApprovedFile) {
+	sourceKB = c.approvalKey(sourceKB)
 	a, ok := c.MCPApprovals[sourceKB][name]
 	if !ok {
 		return
@@ -1151,6 +1152,8 @@ func (c *Config) ApproveBound(sourceKB, name, hash, approvalHash, content, bindi
 	for _, other := range c.approvalSpellings(sourceKB) {
 		c.dropApproval(other, name)
 	}
+	sourceKB = c.approvalKey(sourceKB)
+	c.dropApproval(sourceKB, name)
 	if c.MCPApprovals == nil {
 		c.MCPApprovals = make(map[string]map[string]MCPApproval)
 	}

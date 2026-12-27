@@ -122,7 +122,7 @@ func cmdMCPProbe(args []string) int {
 	}
 	a := matches[0]
 	kb := strings.TrimPrefix(a.Source, "kb:")
-	if !provisioning.ApprovalStands(a, provisioning.ApplyOptions{ApprovedMCP: cfg.ApprovedMCPHashes()}) {
+	if !provisioning.ApprovalStands(a, provisioning.ApplyOptions{ApprovedMCP: approvedForManifest(cfg, m)}) {
 		run := approveHint("mcp", a.Name, kb)
 		if run == "" {
 			run = "cartographer approve mcp (" + noApproveCommand + ")"

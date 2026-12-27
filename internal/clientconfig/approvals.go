@@ -1,6 +1,7 @@
 package clientconfig
 
 import (
+	"maps"
 	"slices"
 	"sort"
 )
@@ -37,6 +38,61 @@ func (c *Config) ApprovalFor(source, name string) (stored string, a MCPApproval,
 		}
 	}
 	return stored, a, ok
+}
+
+// approvalKey is the name an approval of source is stored under: with several
+// servers <server>/<kb> when the server of a bare name is known, so it does not
+// pass to another server that has the name later.
+func (c *Config) approvalKey(source string) string {
+	if _, _, ok := SplitQualified(source); ok || len(c.ServerNames()) < 2 {
+		return source
+	}
+	if id := c.KBIdentity(source); id != source {
+		return id
+	}
+	if at := c.serversOf(source); len(at) == 1 {
+		return QualifiedName(at[0], source)
+	}
+	return source
+}
+
+// QualifyApprovals rewrites each bare approval to <server>/<kb>, for the one
+// server that had the KB, a departed one included. sync calls it before it
+// pulls, and RemoveServer before it drops a cache, so the caches still say who
+// had the KB when the approval counted. An approval stays bare when a listed
+// server has no cache, or when none or several had the name. With one server
+// listed, only a departed one gets it.
+func (c *Config) QualifyApprovals() {
+	servers := c.ServerNames()
+	if slices.ContainsFunc(servers, func(s string) bool { return c.KnownOf(s) == nil }) {
+		return
+	}
+	for _, source := range slices.Sorted(maps.Keys(c.MCPApprovals)) {
+		if _, _, ok := SplitQualified(source); ok {
+			continue
+		}
+		at := c.serversOf(source)
+		for _, d := range c.Departed {
+			// A renamed server is the same one, under a name listed now.
+			if d.RenamedTo == "" && !slices.Contains(servers, d.Name) && slices.Contains(d.KBs, source) {
+				at = append(at, d.Name)
+			}
+		}
+		if len(at) != 1 || len(servers) < 2 && slices.Contains(servers, at[0]) {
+			continue
+		}
+		to := QualifiedName(at[0], source)
+		for name, a := range c.MCPApprovals[source] {
+			if had, ok := c.MCPApprovals[to][name]; ok && had.ApprovedAt.After(a.ApprovedAt) {
+				continue
+			}
+			if c.MCPApprovals[to] == nil {
+				c.MCPApprovals[to] = map[string]MCPApproval{}
+			}
+			c.MCPApprovals[to][name] = a
+		}
+		delete(c.MCPApprovals, source)
+	}
 }
 
 // RevocableApprovals are the stored names holding name that revoking kb
