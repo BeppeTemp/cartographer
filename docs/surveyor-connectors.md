@@ -21,7 +21,8 @@ my-plugin/
 ```
 
 A **recipe** lists what changed in a source: it is what a Source names (`recipe: my-plugin/<name>`). A **connector** is an
-MCP server the unit executor calls to read one entry; a recipe's `recipe.yaml` names it with `connector:`. Start with a
+MCP server the unit executor calls to read one entry; only an exec recipe names a connector, with
+`connector:` in its `recipe.yaml`; a Starlark recipe cannot. Start with a
 recipe: a source with `list` alone already works, and a connector is only needed when reading an entry takes a tool call.
 
 ## Exec, Starlark or MCP
@@ -30,7 +31,7 @@ recipe: a source with `list` alone already works, and a connector is only needed
 |---|---|---|---|
 | **Starlark recipe** | The source has an HTTP API and the listing is a few requests | No interpreter in the image, `http` limited to the manifest's `net`, recorded tests, the same parser as exec | No files, no subprocess, no libraries; one script, no `load()` |
 | **Exec recipe** | You already have a program, or need a library or a local tool | Any language, a real process, a process group the Surveyor kills on a timeout | The Surveyor image must hold its interpreter; the process reaches whatever the Surveyor's network does |
-| **MCP connector** | An MCP server for the source exists and the model should read entries through it | The unit executor calls its allowlisted tools | It has no `list`: pair it with a recipe that lists keys; an http connector is a live server `plugin test` never reaches |
+| **MCP connector** | An MCP server for the source exists and the model should read entries through it | The unit executor calls its allowlisted tools | It has no `list`: pair it with a recipe that lists keys (only an exec recipe can name it, with `connector:`); an http connector is a live server `plugin test` never reaches |
 
 A Starlark and an exec recipe speak the same protocol: the Starlark host writes the dict a function returns as the lines an
 exec program prints and reads them with the same parser, so a listing is valid by one definition.
@@ -45,6 +46,7 @@ exec program prints and reads them with the same parser, so a listing is valid b
   Use the source's own version, an `updated` timestamp or a hash of the content, never the time of the call, a counter or
   anything that differs between two runs. A revision that moves every poll costs a model call per entry.
 - **A stable `key`.** The key identifies the entry across polls; a renamed page keeps its key when the source has one.
+- **Narrowed.** Apply `source.include`, the Source's `feed_include`: nothing else does.
 - **Bounded.** Return at most `max_entries` entries per call (the request carries it) and content within
   `max_content_bytes`; the parser refuses more.
 
@@ -123,5 +125,7 @@ So:
   administrator's;
 - keep audiences in **separate KBs**: a KB is the trust domain, and a source whose pages differ by audience belongs to
   one KB per audience, each with its own Source and identity;
-- narrow what is read with `feed_include` on the Source (a path or space glob) so the identity is not the only fence;
+- `feed_include` on the Source (a path or space glob) is handed to the recipe as `source.include`: the built-in recipes
+  apply it, an exec or Starlark recipe narrows nothing unless its code does, and who can edit the Source can change
+  it. What the identity may read is the only fence;
 - treat what the identity can read as published to the KB's readers when you grant it.

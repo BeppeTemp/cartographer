@@ -20,7 +20,8 @@ under floors. It runs in `go test ./...` with no flag, in seconds. The docs retr
   A failure names the key, the measured value and the floor, and lists up to five cases that did
   not rank first, with the ids returned.
 - A failing case is a ranking regression to look at, never removed or given an exception.
-- `SEARCHGOLD_REPORT=1` prints the measured table and gates nothing. To add a type or a case,
+- `SEARCHGOLD_REPORT=1` gates nothing and prints the measured table, seen with
+  `go test -v -run TestSearchGold ./internal/mcpserver`. To add a type or a case,
   change the generator, rerun in report mode, and edit `goldFloors` in the same review: a floor
   moves only by that edit (D2591).
 
