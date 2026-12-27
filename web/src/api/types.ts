@@ -1039,6 +1039,13 @@ export interface ExtensionComponent {
   approved?: string;
   /** The source, credentials redacted. */
   source?: string;
+  /**
+   * What a Compass knows of the source: a newer version tag or commit, and when the source last answered. All absent
+   * is unknown (an older client, a check off or failing), never "up to date".
+   */
+  newer_version?: string;
+  newer_commit?: string;
+  source_checked_at?: string;
   /** What the plugin adds here, a count per extension point. */
   contributions?: Record<string, number>;
   /** The kinds of permission the manifest declares (kb, net, files, env): names, never values. */

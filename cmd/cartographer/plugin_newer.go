@@ -226,6 +226,22 @@ func newerPlugins(cfg *clientconfig.Config, probes map[string]pluginProbe) map[s
 	return out
 }
 
+// sourceAnswer is what the cache lets the settings report say of e: whether the
+// source was compared with what is installed, and what it has past it. Nothing
+// is known of a plugin that is never asked, of a source whose last attempt
+// failed, or of an answer of another shape than newer reads.
+func sourceAnswer(name string, e clientconfig.PluginEntry, probes map[string]pluginProbe) (newerPlugin, string) {
+	p := probes[pluginProbeKey(e)]
+	comparable := commitRe.MatchString(e.SHA) && commitRe.MatchString(p.Tip)
+	if updatecheck.ValidTag(e.Ref) {
+		comparable = candidateTag(p.Latest, e.Ref)
+	}
+	if pluginRemote(e) == "" || !p.known() || p.CheckedAt.IsZero() || !comparable {
+		return newerPlugin{}, ""
+	}
+	return p.newer(name, e), p.CheckedAt.UTC().Format(time.RFC3339)
+}
+
 // due reports whether the source is asked again: once a day, a failed attempt
 // included (a time in the future is a clock that moved).
 func (p pluginProbe) due(now time.Time) bool {

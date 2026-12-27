@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ExtensionComponent, Extensions, ExtensionPlugin } from "../api/types";
+import { releaseURL } from "../lib/pluginsource";
+import { exactTime } from "../lib/time";
 import { Sheet } from "./Sheet";
 import { ErrorState } from "./States";
 
@@ -165,6 +167,23 @@ function ComponentSection({
   );
 }
 
+/** What the source has past what this machine installed: "v0.5.0", "commit abc1234", or nothing. */
+function newerAt(c: ExtensionComponent): string {
+  return c.newer_version || (c.newer_commit ? `commit ${c.newer_commit.slice(0, 7)}` : "");
+}
+
+/** The newer version, a link to its page when the source gives an address for one. */
+function Newer({ name, comp }: { name: string; comp: ExtensionComponent }) {
+  const what = newerAt(comp);
+  const href = releaseURL(comp.source, comp.newer_version);
+  if (!href) return <>{what}</>;
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open the page of ${name} ${what}`}>
+      {what}
+    </a>
+  );
+}
+
 function PluginRows({
   entries,
   component,
@@ -189,6 +208,11 @@ function PluginRows({
               <button type="button" className="plugins__name" onClick={() => onOpen(p)}>
                 {name} <span className="plugins__version">{c.version || p.version}</span>
               </button>
+              {newerAt(c) && (
+                <span className="plugins__newer">
+                  → <Newer name={name} comp={c} /> available
+                </span>
+              )}
               <span className={`pill ${TONE[c.state] ?? ""}`}>{label(c.state)}</span>
               {showMachine && onlyMachine && <span className="plugins__machine">{onlyMachine}</span>}
               {c.digest && (
@@ -241,6 +265,23 @@ function PluginSheet({ plugin, extensions, onClose }: { plugin: ExtensionPlugin;
                   </dd>
                   <dt>Version</dt>
                   <dd>{c.version || plugin.version}</dd>
+                  {id === "compass" && (
+                    <>
+                      <dt>At the source</dt>
+                      <dd>
+                        {newerAt(c) ? (
+                          <>
+                            <Newer name={name} comp={c} /> available
+                          </>
+                        ) : c.source_checked_at ? (
+                          // The machine's own clock: a date, never an age computed from it.
+                          `up to date, checked ${exactTime(c.source_checked_at)}`
+                        ) : (
+                          "unknown"
+                        )}
+                      </dd>
+                    </>
+                  )}
                   {c.installed && (
                     <>
                       <dt>Installed</dt>
@@ -286,6 +327,16 @@ function PluginSheet({ plugin, extensions, onClose }: { plugin: ExtensionPlugin;
                     </>
                   )}
                 </dl>
+                {id === "compass" && c.newer_commit && !c.newer_version && (
+                  <p className="page-note">
+                    In a terminal on that machine: <code>cartographer plugin update {plugin.name}</code>
+                  </p>
+                )}
+                {id === "compass" && c.newer_version && (
+                  <p className="page-note">
+                    In a terminal on that machine, <code>cartographer update check</code> prints the exact install command.
+                  </p>
+                )}
               </section>
             );
           }),

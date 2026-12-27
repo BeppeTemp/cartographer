@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
@@ -268,6 +269,50 @@ func TestUIAPI_ExtensionsMergesCompassPlugins(t *testing.T) {
 
 // Without a report that carries the field, only Meridian reported; and a
 // narrowed token still gets no plugin, whatever was reported.
+// AC-newer-plugin-in-atlas-2: the source fields are served only when they have
+// the right shape.
+func TestUIAPI_ExtensionsReportedSourceFields(t *testing.T) {
+	const when = "2026-01-02T03:04:05Z"
+	commit := strings.Repeat("a", 40)
+	good := map[string]clientconfig.ReportPlugin{
+		"tag":     {NewerVersion: "v1.3.0", SourceCheckedAt: when},
+		"branch":  {NewerCommit: commit, SourceCheckedAt: when},
+		"current": {SourceCheckedAt: when},
+		// A clock slightly ahead of the server's is not a wrong one.
+		"skew": {SourceCheckedAt: "2026-01-02T04:02:00Z"},
+	}
+	bad := map[string]clientconfig.ReportPlugin{
+		"markup": {NewerVersion: "v1.0.0<script>", SourceCheckedAt: when},
+		"word":   {NewerVersion: "latest", SourceCheckedAt: when},
+		"long":   {NewerVersion: "v1.0." + strings.Repeat("1", 64), SourceCheckedAt: when},
+		"short":  {NewerCommit: commit[1:], SourceCheckedAt: when},
+		"time":   {NewerVersion: "v1.3.0", SourceCheckedAt: "yesterday"},
+		"ahead":  {SourceCheckedAt: "2026-01-03T00:00:00Z"},
+	}
+	var report []clientconfig.ReportPlugin
+	for _, set := range []map[string]clientconfig.ReportPlugin{good, bad} {
+		for name, p := range set {
+			p.Name, p.State = name, "active"
+			report = append(report, p)
+		}
+	}
+	// A clock ahead takes the checked time only: the newer version stays.
+	report = append(report, clientconfig.ReportPlugin{Name: "ahead-newer", State: "active",
+		NewerVersion: "v1.3.0", SourceCheckedAt: "2026-01-03T00:00:00Z"})
+	good["ahead-newer"] = clientconfig.ReportPlugin{NewerVersion: "v1.3.0"}
+	received := time.Date(2026, 1, 2, 4, 0, 0, 0, time.UTC)
+	rows, _ := mergeCompassPlugins(nil, []clientReport{{Machine: "laptop-a", ReceivedAt: received, Plugins: report}})
+	if len(rows) != len(report) {
+		t.Fatalf("rows = %+v", rows)
+	}
+	for _, row := range rows {
+		c, want := row.Components[0], good[row.Name]
+		if c.NewerVersion != want.NewerVersion || c.NewerCommit != want.NewerCommit || c.SourceCheckedAt != want.SourceCheckedAt {
+			t.Errorf("%s: %q %q %q", row.Name, c.NewerVersion, c.NewerCommit, c.SourceCheckedAt)
+		}
+	}
+}
+
 func TestUIAPI_ExtensionsReportedNamesWhoAnswered(t *testing.T) {
 	t.Parallel()
 	multi := NewMultiKBServer("v-test")

@@ -4800,6 +4800,16 @@ a.rail__panel { text-decoration: none; }
   font-weight: normal;
   color: var(--text-muted);
 }
+/* A long name or tag wraps inside the card, at phone width too. */
+.plugins__name,
+.plugins__newer {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plugins__newer {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
 .plugins__desc,
 .plugins__brings {
   margin: var(--space-1) 0 0;

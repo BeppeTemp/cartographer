@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/atlasext"
 	"github.com/BeppeTemp/cartographer/internal/auth"
+	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 )
 
@@ -114,6 +116,11 @@ type uiExtComponent struct {
 	// Permissions names the permission kinds its manifest declares (never values).
 	Contributions map[string]int `json:"contributions,omitempty"`
 	Permissions   []string       `json:"permissions,omitempty"`
+	// What a Compass knows of the plugin's source (reportedSource); Meridian's
+	// pin holds a digest, not a source, and never has them.
+	NewerVersion    string `json:"newer_version,omitempty"`
+	NewerCommit     string `json:"newer_commit,omitempty"`
+	SourceCheckedAt string `json:"source_checked_at,omitempty"`
 }
 
 type uiExtPlugin struct {
@@ -262,6 +269,7 @@ func mergeCompassPlugins(base []uiExtPlugin, reports []clientReport) ([]uiExtPlu
 			}
 			comp := uiExtComponent{Component: "compass", Machine: rep.Machine, State: cp.State, Digest: digest, Version: cp.Version,
 				Installed: cp.Installed, Approved: cp.Approved, Source: cp.Source, Contributions: cp.Contributions, Permissions: cp.Permissions}
+			comp.NewerVersion, comp.NewerCommit, comp.SourceCheckedAt = reportedSource(cp, rep.ReceivedAt)
 			idx := -1
 			for i := range out {
 				if out[i].Name == cp.Name {
@@ -285,6 +293,39 @@ func mergeCompassPlugins(base []uiExtPlugin, reports []clientReport) ([]uiExtPlu
 		}
 	}
 	return out, reported
+}
+
+// reportedClockSkew is how far past the receipt a checked time may be.
+const reportedClockSkew = 5 * time.Minute
+
+var (
+	reportedVersionRe = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+$`)
+	reportedCommitRe  = regexp.MustCompile(`^[0-9a-f]{40}$`)
+)
+
+// reportedSource keeps of a report's source fields only what has the right
+// shape: any client can send the body. One field of another shape drops all
+// three, so that the case reads as unknown and never as "up to date".
+//
+// A time past the report's receipt, on the server's clock, is a client whose
+// clock is ahead: it is dropped alone, a newer version is still true.
+func reportedSource(p clientconfig.ReportPlugin, received time.Time) (version, commit, checkedAt string) {
+	if v := p.NewerVersion; v != "" && (len(v) > 64 || !reportedVersionRe.MatchString(v)) {
+		return "", "", ""
+	}
+	if p.NewerCommit != "" && !reportedCommitRe.MatchString(p.NewerCommit) {
+		return "", "", ""
+	}
+	if p.SourceCheckedAt != "" {
+		t, err := time.Parse(time.RFC3339, p.SourceCheckedAt)
+		if err != nil {
+			return "", "", ""
+		}
+		if !t.After(received.Add(reportedClockSkew)) {
+			checkedAt = t.UTC().Format(time.RFC3339)
+		}
+	}
+	return p.NewerVersion, p.NewerCommit, checkedAt
 }
 
 // GET /extensions: the approved views and apps the Atlas draws, and the

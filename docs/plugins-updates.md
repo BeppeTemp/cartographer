@@ -31,5 +31,12 @@ text, from the remote is printed. A credential in the source URL is left out of 
   print `newer at the source: <version>` and keep their exit code. An answer is dropped when the plugin's source, ref or
   installed commit changes: until the source is asked again nothing is reported as newer. `doctor` reports a silent source (`plugin-source`) after a day of failures.
 
+## In the Atlas
+
+The client settings report, sent at `sync`, reads the cache and asks no source. For each plugin it adds `newer_version`
+(a tag) or `newer_commit`, and `source_checked_at`, the time of the answer. All three are absent, which the Atlas shows
+as `unknown`, for a plugin never asked, a source whose last attempt failed, an answer with nothing to compare, a check
+turned off and an older client. Settings → Plugins shows them per machine ([plugins](plugins.md)).
+
 `update_check: false` and `CARTOGRAPHER_NO_UPDATE_CHECK=1` turn it off with the release check. Why:
 `D3013`.

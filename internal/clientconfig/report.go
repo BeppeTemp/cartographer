@@ -73,6 +73,12 @@ type ReportPlugin struct {
 	// Permissions names the permission kinds the manifest declares (kb, net,
 	// files, env), never their values.
 	Permissions []string `json:"permissions,omitempty"`
+	// What the client's cache knows of the source: a newer version tag or a
+	// newer commit, and when the source last answered (RFC 3339, UTC). All
+	// absent means unknown, never "up to date".
+	NewerVersion    string `json:"newer_version,omitempty"`
+	NewerCommit     string `json:"newer_commit,omitempty"`
+	SourceCheckedAt string `json:"source_checked_at,omitempty"`
 }
 
 // ReportProvider is one connected agent client.

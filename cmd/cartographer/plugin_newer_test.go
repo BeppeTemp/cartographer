@@ -172,6 +172,53 @@ func TestPluginNoticeStatusListAndDoctor(t *testing.T) {
 	}
 }
 
+// AC-newer-plugin-in-atlas-1: the report says what the cache holds, and asks
+// no source.
+func TestReportPluginsCarriesTheCachedSourceAnswer(t *testing.T) {
+	off := pinned("v1.2.0", shaA)
+	off.Enabled, off.Source = false, "https://git.example.com/team/off.git"
+	at := func(source, ref string) clientconfig.PluginEntry {
+		e := pinned(ref, shaA)
+		e.Source = "https://git.example.com/team/" + source + ".git"
+		return e
+	}
+	cfg, _, asked := newerFixture(t, map[string]clientconfig.PluginEntry{
+		"tag": at("tag", "v1.2.0"), "branch": at("branch", "main"), "current": at("current", "v1.2.0"),
+		"failed": at("failed", "v1.2.0"), "never": at("never", "v1.2.0"), "off": off,
+	}, func(string) (map[string]string, error) { return nil, errors.New("asked") })
+	pluginTipsFn = func(context.Context, string) (map[string]string, error) {
+		t.Error("the report asked a source")
+		return nil, errors.New("asked")
+	}
+	checked := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	writePluginProbes(map[string]pluginProbe{
+		pluginProbeKey(cfg.Plugins["tag"]):     {CheckedAt: checked, Latest: "v1.3.0"},
+		pluginProbeKey(cfg.Plugins["branch"]):  {CheckedAt: checked, Tip: shaB},
+		pluginProbeKey(cfg.Plugins["current"]): {CheckedAt: checked, Latest: "v1.2.0"},
+		pluginProbeKey(cfg.Plugins["failed"]):  {CheckedAt: checked, Latest: "v1.3.0", FailedAt: checked},
+		pluginProbeKey(cfg.Plugins["off"]):     {CheckedAt: checked, Latest: "v1.3.0"},
+	})
+	const when = "2026-01-02T03:04:05Z"
+	check := func(want map[string][3]string) {
+		t.Helper()
+		got := reportPlugins(cfg)
+		if len(got) != len(cfg.Plugins) {
+			t.Fatalf("report = %+v", got)
+		}
+		for _, p := range got {
+			if have := [3]string{p.NewerVersion, p.NewerCommit, p.SourceCheckedAt}; have != want[p.Name] {
+				t.Errorf("%s: %q, want %q", p.Name, have, want[p.Name])
+			}
+		}
+	}
+	check(map[string][3]string{"tag": {"v1.3.0", "", when}, "branch": {"", shaB, when}, "current": {"", "", when}})
+	cfg.UpdateCheckOff = true
+	check(nil)
+	if asked() != 0 {
+		t.Errorf("%d asked", asked())
+	}
+}
+
 func TestPluginNoticeFollowsTheReleaseOne(t *testing.T) {
 	newerFixture(t, map[string]clientconfig.PluginEntry{"team-forks": pinned("", shaA)}, func(string) (map[string]string, error) {
 		return map[string]string{"HEAD": shaB}, nil
