@@ -176,13 +176,20 @@ func reportPlugins(cfg *clientconfig.Config) []clientconfig.ReportPlugin {
 		names = append(names, n)
 	}
 	sort.Strings(names)
+	// The cache only, read once: a report asks no source.
+	var probes map[string]pluginProbe
+	if pluginChecksOn(cfg) {
+		probes = readPluginProbes()
+	}
 	for _, n := range names {
 		e := cfg.Plugins[n]
+		newer, checkedAt := sourceAnswer(n, e, probes)
 		st, p, _ := pluginView(store, n, e)
 		out = append(out, clientconfig.ReportPlugin{Name: n, Version: e.Version, DisplayName: p.Manifest.DisplayName, State: string(st),
 			Approved: e.Approved, Installed: e.Installed, Source: gitx.RedactRemoteURL(e.Source),
 			Description: p.Manifest.Description, Contributions: mcpserver.PluginContributionCounts(p),
-			Permissions: mcpserver.PluginPermissionNames(p.Manifest)})
+			Permissions:  mcpserver.PluginPermissionNames(p.Manifest),
+			NewerVersion: newer.Version, NewerCommit: newer.Commit, SourceCheckedAt: checkedAt})
 	}
 	return out
 }
