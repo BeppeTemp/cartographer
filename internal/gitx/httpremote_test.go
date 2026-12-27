@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -118,6 +119,60 @@ func TestHTTPRemote_NoTokenNeverPromptsAndSaysSo(t *testing.T) {
 	if err := Push(dest, "origin", "main", gitxtest.IsolatedEnv()...); err == nil || !strings.Contains(err.Error(), "terminal prompts disabled") {
 		t.Errorf("Push with no token: %v, want terminal prompts disabled", err)
 	}
+}
+
+// AC-plugin-newer-finish-5: the question of `setup` may use the user's password
+// program, the background one (RemoteTips) starts none.
+func TestHTTPRemote_RemoteTipsStartsNoAskpass(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the script is no program on Windows")
+	}
+	url, _ := seededHTTPRemote(t)
+	dir := t.TempDir()
+	calls, script := filepath.Join(dir, "calls"), filepath.Join(dir, "askpass.sh")
+	body := "#!/bin/sh\necho called >>'" + calls + "'\ncase \"$1\" in Username*) echo token;; *) echo " + httpTestToken + ";; esac\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// No git configuration of the machine.
+	config := filepath.Join(dir, "gitconfig")
+	if err := os.WriteFile(config, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_COUNT", "0")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	refused := func(how string) {
+		t.Helper()
+		_, err := RemoteTips(ctx, url)
+		if err == nil {
+			t.Fatalf("%s: RemoteTips got in", how)
+		}
+		if got := RemoteReason(err); !strings.HasPrefix(got, "git needed credentials and could not ask: ") {
+			t.Errorf("%s: reason %q", how, got)
+		}
+		if _, err := os.Stat(calls); !os.IsNotExist(err) {
+			t.Errorf("%s: the password program was called: %v", how, err)
+		}
+	}
+
+	t.Setenv("GIT_ASKPASS", script)
+	if _, err := lsRemoteProbe(ctx, url); err != nil {
+		t.Fatalf("lsRemoteProbe through the password program: %v", err)
+	}
+	if err := os.Remove(calls); err != nil {
+		t.Fatalf("the password program was not used: %v", err)
+	}
+	refused("GIT_ASKPASS")
+
+	if err := os.Unsetenv("GIT_ASKPASS"); err != nil {
+		t.Fatal(err)
+	}
+	runIn(t, dir, "config", "--file", config, "core.askPass", script)
+	refused("core.askPass")
 }
 
 // Fetch and Push set GIT_TERMINAL_PROMPT=0 themselves: a process env that

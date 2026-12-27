@@ -382,18 +382,19 @@ func (c lifecycleCtx) updateOne(name string) int {
 			}
 			fmt.Fprintf(c.out, "%s %s: the stored tree was fetched again\n", name, p.Manifest.Version)
 			c.emit(pluginResult{Name: name, Changed: true, Message: "stored tree restored"})
-			if p.Digest == e.Installed {
+			if p.Digest == e.Installed && sha == e.SHA {
 				return 0
 			}
 		}
 	}
-	if p.Digest == e.Approved && p.Digest == e.Installed {
+	if p.Digest == e.Approved && p.Digest == e.Installed && sha == e.SHA {
 		fmt.Fprintf(c.out, "%s %s is up to date\n", name, e.Version)
 		c.emit(pluginResult{Name: name, Message: "up to date"})
 		return 0
 	}
 	if p.Digest == e.Approved {
-		// The source is back at the approved tree: drop the pending newer one.
+		// The source yields the approved tree: drop a pending newer one, or
+		// record the commit it moved to.
 		return c.resetInstalled(name, e, sha)
 	}
 	code := c.locked(func(cfg *clientconfig.Config) int {
@@ -439,9 +440,16 @@ func (c lifecycleCtx) updateOne(name string) int {
 	return c.finishApprove(name, p.Digest, p.Manifest.Version)
 }
 
-// resetInstalled points Installed back at the approved tree, which the source
-// yields again, without a prompt: nothing new is consented to.
+// resetInstalled points Installed at the approved tree, which the source
+// yields, and records the commit it is at, without a prompt: nothing new is
+// consented to. It serves a source that is back at that tree, which drops the
+// pending one, and one that moved only in files a plugin leaves out, where
+// nothing is pending.
 func (c lifecycleCtx) resetInstalled(name string, e clientconfig.PluginEntry, sha string) int {
+	var (
+		dropped bool
+		version string
+	)
 	code := c.locked(func(cfg *clientconfig.Config) int {
 		cur, ok := cfg.Plugin(name)
 		if !ok || cur.Source != e.Source || cur.Ref != e.Ref || cur.Approved != e.Approved {
@@ -451,6 +459,7 @@ func (c lifecycleCtx) resetInstalled(name string, e clientconfig.PluginEntry, sh
 		if err != nil {
 			return pluginFail(1, "%s", escapeControl(err.Error()))
 		}
+		dropped, version = cur.Installed != cur.Approved, t.Manifest.Version
 		cur.SHA, cur.Version, cur.Installed = sha, t.Manifest.Version, cur.Approved
 		if err := cfg.SetPlugin(name, cur); err != nil {
 			return pluginFail(1, "%s", escapeControl(err.Error()))
@@ -464,8 +473,18 @@ func (c lifecycleCtx) resetInstalled(name string, e clientconfig.PluginEntry, sh
 	if code >= 0 {
 		return code
 	}
-	fmt.Fprintf(c.out, "%s: the source yields the approved version again; the pending update was dropped\n", name)
-	c.emit(pluginResult{Name: name, Changed: true, Message: "pending update dropped"})
+	message := "pending update dropped"
+	switch {
+	case dropped:
+		fmt.Fprintf(c.out, "%s: the source yields the approved version again; the pending update was dropped\n", name)
+	case sha == "":
+		message = "up to date, new commit recorded"
+		fmt.Fprintf(c.out, "%s %s is up to date\n", name, escapeControl(version))
+	default:
+		message = "up to date, new commit recorded"
+		fmt.Fprintf(c.out, "%s %s is up to date: the source is at commit %s, with the same plugin files\n", name, escapeControl(version), escapeControl(shortID(sha, 7)))
+	}
+	c.emit(pluginResult{Name: name, Changed: true, Message: message})
 	return 0
 }
 

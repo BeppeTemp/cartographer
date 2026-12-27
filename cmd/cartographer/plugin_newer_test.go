@@ -61,7 +61,7 @@ func pinned(ref, sha string) clientconfig.PluginEntry {
 
 func TestPluginNewerVerdicts(t *testing.T) {
 	tips := map[string]string{
-		"HEAD": shaB, "refs/heads/main": shaB, "refs/heads/v9.0.0": shaB,
+		"HEAD": shaB, "refs/heads/main": shaB, "refs/heads/v9.0.0": shaB, "refs/tags/v99999999999999999999.0.0": shaB,
 		"refs/tags/v1.2.0": shaA, "refs/tags/v1.10.0": shaB, "refs/tags/v1.9.0": shaB,
 		"refs/tags/v2.0.0-rc.1": shaB, "refs/tags/5.0.0": shaB, "refs/tags/v3.0.0-$(id)": shaB, "refs/tags/nightly": shaB,
 	}
@@ -91,6 +91,11 @@ func TestPluginNewerVerdicts(t *testing.T) {
 			strings.Contains(n.action(), "complete the URL") != n.Incomplete {
 			t.Errorf("%s: %+v %q", name, n, n.action())
 		}
+	}
+	// AC-plugin-newer-finish-4: a version too big to compare is no candidate.
+	// The table above passes by the order of a map, so ask directly.
+	if candidateTag("v99999999999999999999.0.0", "v1.2.0") {
+		t.Error("a tag that cannot be compared was offered")
 	}
 	// A cache edited by hand must not reach a command line.
 	e, b := pinned("v1.2.0", shaA), pinned("main", shaA)
@@ -147,9 +152,11 @@ func TestPluginNoticeStatusListAndDoctor(t *testing.T) {
 		t.Errorf("%d plugin-newer findings, want 1", found)
 	}
 
-	// An answer is dropped with the ref, or the source, it was asked for.
+	// An answer is dropped with the ref, the source, or the commit, it was asked
+	// for (AC-plugin-newer-finish-3).
 	for _, move := range []func(*clientconfig.PluginEntry){
 		func(e *clientconfig.PluginEntry) { e.Ref = "v1.2.1" }, func(e *clientconfig.PluginEntry) { e.Source += "x" },
+		func(e *clientconfig.PluginEntry) { e.SHA = shaB },
 	} {
 		e := pinned("v1.2.0", shaA)
 		move(&e)
@@ -298,6 +305,86 @@ func TestPluginNoticeIsNotDelayedByRemotesThatHang(t *testing.T) {
 	start = time.Now()
 	if notice(t); time.Since(start) > time.Second {
 		t.Errorf("the second start asked again: %s", time.Since(start))
+	}
+}
+
+// movedBranch installs a plugin from the branch of a real repository, then
+// moves the branch with a commit that changes no plugin file.
+func movedBranch(t *testing.T) (home string, installed clientconfig.PluginEntry, head string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not in PATH")
+	}
+	real := pluginTipsFn
+	newerFixture(t, nil, nil)
+	pluginTipsFn = real
+	home, err := clientconfig.TargetDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := writePlugin(t, "git-forks", nil)
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", work, "-c", "user.email=test@example.com", "-c", "user.name=Test"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("add", "-A")
+	git("commit", "-q", "-m", "one")
+	if code, out := runPlugin(t, "install", fileURL(work), "--yes"); code != 0 {
+		t.Fatalf("install: %d\n%s", code, out)
+	}
+	installed = loadEntry(t, home, "git-forks")
+	git("commit", "-q", "--allow-empty", "-m", "two")
+	return home, installed, git("rev-parse", "HEAD")
+}
+
+// recordedCommit checks that an update moved the commit and nothing consented to.
+func recordedCommit(t *testing.T, home string, before clientconfig.PluginEntry, head string) {
+	t.Helper()
+	if e := loadEntry(t, home, "git-forks"); e.SHA != head || e.Approved != before.Approved || e.Installed != before.Installed {
+		t.Errorf("want commit %s and the same digests: before %+v after %+v", head, before, e)
+	}
+}
+
+func TestPluginUpdateEndsTheNotice(t *testing.T) {
+	// AC-plugin-newer-finish-1
+	home, before, head := movedBranch(t)
+	check := func() string { return withStdout(t, func() { cmdUpdate([]string{"check"}) }) }
+	if out := check(); !strings.Contains(out, "commit "+head[:7]) {
+		t.Fatalf("the moved branch is not named:\n%s", out)
+	}
+	code, out := runPlugin(t, "update", "git-forks")
+	want := "git-forks 1.0.0 is up to date: the source is at commit " + head[:7] + ", with the same plugin files"
+	if code != 0 || !strings.Contains(out, want) || strings.Contains(out, "pending") {
+		t.Fatalf("update: exit %d\n%s", code, out)
+	}
+	recordedCommit(t, home, before, head)
+	if out := check(); !strings.Contains(out, "(up to date)") {
+		t.Errorf("after the update:\n%s", out)
+	}
+	if out := notice(t); out != "" {
+		t.Errorf("the notice is still there: %q", out)
+	}
+	if code, out := runPlugin(t, "update", "git-forks"); code != 0 || !strings.Contains(out, "git-forks 1.0.0 is up to date\n") {
+		t.Errorf("second update: exit %d\n%s", code, out)
+	}
+}
+
+func TestPluginUpdateRestoresTheStoreAndRecordsTheCommit(t *testing.T) {
+	// AC-plugin-newer-finish-2
+	home, before, head := movedBranch(t)
+	tamperApproved(t, home, "git-forks")
+	code, out := runPlugin(t, "update", "git-forks")
+	if code != 0 || !strings.Contains(out, "fetched again") || !strings.Contains(out, "the source is at commit "+head[:7]) {
+		t.Fatalf("update: exit %d\n%s", code, out)
+	}
+	recordedCommit(t, home, before, head)
+	if st := pluginStateName(t, "git-forks"); st != "active" {
+		t.Errorf("state after update = %s, want active", st)
 	}
 }
 

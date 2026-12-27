@@ -81,7 +81,8 @@ func (n newerPlugin) suffix() string {
 
 // pluginProbe is the last answer of one source at one ref. It holds what the
 // remote has, not a verdict: that is judged against the config at each read, so
-// it is right as soon as the plugin moves.
+// it is right as soon as the plugin moves. An answer belongs to the installed
+// commit it was asked for.
 type pluginProbe struct {
 	CheckedAt time.Time `json:"checked_at,omitzero"`
 	Latest    string    `json:"latest,omitempty"` // highest stable version tag
@@ -92,10 +93,11 @@ type pluginProbe struct {
 	Error       string    `json:"error,omitempty"`
 }
 
-// pluginProbeKey is the cache key: the source and ref asked, hashed because the
-// source may hold a credential. A plugin that moves to another ref has no answer.
+// pluginProbeKey is the cache key: the source and ref asked and the installed
+// commit, hashed because the source may hold a credential. A plugin that moves
+// to another ref or commit has no answer: an old one could offer an older commit.
 func pluginProbeKey(e clientconfig.PluginEntry) string {
-	sum := sha256.Sum256([]byte(e.Source + "\x00" + e.Ref))
+	sum := sha256.Sum256([]byte(e.Source + "\x00" + e.Ref + "\x00" + e.SHA))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -114,9 +116,11 @@ func pluginRemote(e clientconfig.PluginEntry) string {
 
 // candidateTag reports whether tag may be offered to a plugin pinned at ref: a
 // plain X.Y.Z in the form of ref, with the v or without. Whoever controls the
-// remote chooses its tag names, and this one reaches an agent's context.
+// remote chooses its tag names, and this one reaches an agent's context. A
+// version too big to compare is none: picked first, it would hide every other.
 func candidateTag(tag, ref string) bool {
-	return updatecheck.ValidTag(tag) && !updatecheck.HasPrereleaseSuffix(tag) &&
+	_, comparable := updatecheck.Cmp(tag, ref)
+	return comparable && updatecheck.ValidTag(tag) && !updatecheck.HasPrereleaseSuffix(tag) &&
 		strings.HasPrefix(tag, "v") == strings.HasPrefix(ref, "v")
 }
 
