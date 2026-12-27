@@ -17,7 +17,7 @@ func store(pages map[string]map[string]any) *fake {
 	f.handler["concept_read"] = func(a map[string]any) client.ToolOutput {
 		p, ok := pages[a["id"].(string)]
 		if !ok {
-			return client.ToolOutput{IsError: true, Text: "concept_read: concept not found"}
+			return client.ToolOutput{IsError: true, Text: "not found"}
 		}
 		return js(p)
 	}

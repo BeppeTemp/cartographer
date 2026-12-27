@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/settingschema"
+	"github.com/BeppeTemp/cartographer/internal/surveyor/synthesis"
 	"github.com/BeppeTemp/cartographer/internal/surveyorconfig"
 )
 
@@ -238,7 +239,7 @@ func (p *promptTask) lastRun(kb string, tools ToolCaller, now time.Time) (at tim
 		return time.Time{}, false, err
 	}
 	if out.IsError {
-		if strings.Contains(out.Text, "concept not found: log.md") {
+		if synthesis.NotFound("log_tail", out.Text) {
 			return time.Time{}, false, nil
 		}
 		return time.Time{}, false, fmt.Errorf("log_tail %s: %s", path, oneLine(out.Text))

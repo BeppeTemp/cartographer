@@ -215,7 +215,7 @@ func TestTransport_RefusedHeaderNames(t *testing.T) {
 	for i := range MaxModelHeaders + 1 {
 		many["X-H"+strconv.Itoa(i)] = value
 	}
-	refuse(many, "MaxModelHeaders")
+	refuse(many, "at most 16")
 	refuse(map[string]string{"X-Long": value + strings.Repeat("v", 1025-len(value))}, "X-Long")
 
 	delete(many, "X-H0")

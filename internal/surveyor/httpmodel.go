@@ -189,7 +189,7 @@ func controlCharProblem(value string) string {
 // and never holds a value.
 func checkHeaders(headers map[string]string) error {
 	if len(headers) > MaxModelHeaders {
-		return fmt.Errorf("surveyor: %d model headers, over MaxModelHeaders (%d)", len(headers), MaxModelHeaders)
+		return fmt.Errorf("surveyor: %d model headers, at most %d", len(headers), MaxModelHeaders)
 	}
 	seen := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(headers)) {

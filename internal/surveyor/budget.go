@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/BeppeTemp/cartographer/internal/surveyor/synthesis"
 )
 
 // The budget is rebuilt from the KBs' logs, per profile, never from local disk
@@ -413,7 +415,7 @@ func (b *Budget) readKB(kb, day string) (map[string]int, int, error) {
 			return nil, 0, err
 		}
 		if out.IsError {
-			if strings.Contains(out.Text, "concept not found: log.md") {
+			if synthesis.NotFound("log_tail", out.Text) {
 				return map[string]int{}, 0, nil // the first closing entry creates the file
 			}
 			return nil, 0, fmt.Errorf("log_tail: %s", oneLine(out.Text))
