@@ -341,15 +341,25 @@ func (p *setupPlan) narrowKBs() {
 	}
 }
 
+// remoteNotShown is the text gitx.RedactRemoteURL answers when it cannot show a
+// remote.
+const remoteNotShown = "[remote not shown]"
+
 // sameRemote compares two remote URLs the way an operator means them: a
-// trailing slash or ".git" does not make a different repository.
+// trailing slash or ".git" does not make a different repository. A remote that
+// is not shown compares equal only to the very same value: all of them redact to
+// one text.
 func sameRemote(a, b string) bool {
+	if strings.TrimSpace(a) == strings.TrimSpace(b) {
+		return true
+	}
 	norm := func(s string) string {
 		// Origin is stored redacted (it is printed); the operator's value may
 		// not be, so both sides are compared in their redacted form.
 		return strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(gitx.RedactRemoteURL(strings.TrimSpace(s))), "/"), ".git")
 	}
-	return norm(a) == norm(b)
+	na, nb := norm(a), norm(b)
+	return na != remoteNotShown && nb != remoteNotShown && na == nb
 }
 
 // renderSetupPlan prints the plan as numbered steps, each saying whether it
