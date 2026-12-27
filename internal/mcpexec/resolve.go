@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -226,13 +227,14 @@ func (l Launch) String() string { return fmt.Sprintf("%+v", l.Redacted()) }
 // GoString does the same for %#v.
 func (l Launch) GoString() string { return l.String() }
 
-// ParseRef splits "<kb>/<slug>": exactly one slash, both parts valid names.
+// ParseRef splits "[<server>/]<kb>/<slug>", every part a valid name; kb keeps
+// the server when the reference carries one.
 func ParseRef(ref string) (kb, slug string, err error) {
-	kb, slug, ok := strings.Cut(ref, "/")
-	if !ok || !contract.ValidArtifactName(kb) || !contract.ValidArtifactName(slug) {
-		return "", "", fmt.Errorf("%q is not <kb>/<slug>", client.Escape(ref))
+	parts := strings.Split(ref, "/")
+	if len(parts) < 2 || len(parts) > 3 || slices.ContainsFunc(parts, func(p string) bool { return !contract.ValidArtifactName(p) }) {
+		return "", "", fmt.Errorf("%q is not [<server>/]<kb>/<slug>", client.Escape(ref))
 	}
-	return kb, slug, nil
+	return strings.Join(parts[:len(parts)-1], "/"), parts[len(parts)-1], nil
 }
 
 // approvalHashStands reports whether the stored approval hash of the descriptor

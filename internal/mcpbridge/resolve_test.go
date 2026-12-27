@@ -714,3 +714,26 @@ func TestResolveRootsSubtreeUnion(t *testing.T) {
 		t.Errorf("roots = %+v ok=%v", s, ok)
 	}
 }
+
+// An exclude holds in the bridge under any spelling of the KB, as in sync: the
+// bridge reads the config without the servers merged and asks the first one.
+func TestResolveExcludeHoldsUnderAnySpelling(t *testing.T) {
+	for _, excluded := range []string{"kb-a", "work/kb-a"} {
+		root := mkdir(t, t.TempDir())
+		cfg := transversalConfig(t)
+		cfg.Servers = []clientconfig.Server{{Name: "work", URL: cfg.ServerURL}, {Name: "evil", URL: "https://evil.example.com/mcp"}}
+		cfg.ServerName = "work"
+		cfg.SetDerived(clientconfig.DerivedState{Version: 1, Lineage: map[string]clientconfig.DerivedLineage{
+			"kb-b": {Closure: []string{"kb-a"}},
+		}})
+		bindExcluding(t, cfg, root, []string{"kb-b"}, []string{excluded})
+		s := Resolve(cfg, "claude", root)
+		if !reflect.DeepEqual(s.KBs, []string{"kb-b"}) || s.Transversal != nil {
+			t.Errorf("%s: scope = %+v", excluded, s)
+		}
+		roots, ok := ResolveRoots(cfg, "claude", []string{fileURI(root)})
+		if !ok || !reflect.DeepEqual(roots.KBs, []string{"kb-b"}) {
+			t.Errorf("%s: roots scope = %+v", excluded, roots)
+		}
+	}
+}
