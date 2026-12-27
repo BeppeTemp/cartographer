@@ -1,7 +1,7 @@
 ---
 name: cartographer-ops
 description: Configure, operate, troubleshoot, or upgrade a Cartographer server or client; connect agents and manage Knowledge Bases.
-version: "2.1"
+version: "2.2"
 ---
 # Cartographer Operations
 
@@ -88,7 +88,7 @@ Each step ends on a query for the details: `cartographer docs graph_context quer
    or a server on another machine or behind a proxy: give the address the user reaches the server
    by, with `/ui/?kb=<name>`.
 10. A certificate failure against an `https://` server (unknown authority, expired): a private CA
-    is trusted with `cartographer connect --ca-file <pem>` (recorded as `server.ca_file`) or
+    is trusted with `cartographer connect --ca-file <pem>` (recorded as `servers[].ca_file`) or
     `CARTOGRAPHER_CA_FILE` for one run; `doctor` warns when every certificate in that file has
     expired. Never answer it with `--allow-insecure-http` (query: connect ca-file private CA).
 11. TLS on and the server reported stopped or not checked: the local commands read `/health` on
@@ -129,7 +129,7 @@ Cartographers on `PATH`.
 
 **Removing it has an order**, whatever the channel: with the binary still in place, run
 `cartographer service sync-timer uninstall`, `cartographer service tray uninstall`,
-`cartographer service uninstall` and `cartographer disconnect`, then the channel's own removal.
+`cartographer service uninstall` and `cartographer disconnect --all`, then the channel's own removal.
 `install.sh uninstall` and `install.ps1 uninstall` refuse while the service or a timer is
 installed; `brew uninstall` does not check, so a launchd agent would be left pointing at a missing
 executable.

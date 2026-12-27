@@ -23,7 +23,7 @@ import (
 // under 200 bytes, a larger file is not one.
 const maxAgeKeyFile = 64 << 10
 
-const kbSecretsUsage = "Usage: cartographer kb secrets init <kb> --recipient <age-pub> [--key-file <path>] [--force] [--data <dir>] [--config <path>] [--local]"
+const kbSecretsUsage = "Usage: cartographer kb secrets init <kb> --recipient <age-pub> [--key-file <path>] [--force] [--data <dir>] [--config <path>] [--local] [--server <name>]"
 
 // cmdKBSecrets dispatches `cartographer kb secrets <subcommand>`.
 func cmdKBSecrets(args []string) int {

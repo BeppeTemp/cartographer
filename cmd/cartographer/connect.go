@@ -446,7 +446,7 @@ func cmdConnect(args []string) int {
 	var excludeKBs repeatedString
 	fs.Var(&excludeKBs, "exclude", "With --kb: KBs lineage must not bring (repeatable, or comma-separated)")
 	allowInsecure := fs.Bool("allow-insecure-http", false, "Accept a plain http:// server URL that is not loopback (the bearer token then travels in clear)")
-	caFile := fs.String("ca-file", "", "PEM file of the private CA that signed the https:// server certificate (persisted as server.ca_file; trusted for the server host only)")
+	caFile := fs.String("ca-file", "", "PEM file of the private CA that signed the https:// server certificate (persisted as servers[].ca_file; trusted for the server host only)")
 	accessFlag := fs.String("access", "", "Connection profile: read-min (read-only, minimal tool list; routed server only). Empty keeps the persisted value; clear it by removing providers.<provider>.access and providers.<provider>.tools")
 	workspaceFlag := fs.String("workspace", "", "Project the selected KBs into this repository instead of the global catalogue (D193)")
 	var pluginSrcs repeatedString

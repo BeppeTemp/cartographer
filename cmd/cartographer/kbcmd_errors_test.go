@@ -57,6 +57,20 @@ func TestTypedUnknownKB_NamesTheMountedOnes(t *testing.T) {
 	}
 }
 
+// AC-docs-before-the-candidate-1: both commands take --server, and say so.
+func TestKBUsage_NamesServerFlag(t *testing.T) {
+	var b strings.Builder
+	printKBUsage(&b)
+	for _, want := range []string{"kb repair <kb> [--server <name>]", "[--local] [--server <name>]"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("kb usage lacks %q:\n%s", want, b.String())
+		}
+	}
+	if !strings.Contains(kbSecretsUsage, "[--server <name>]") {
+		t.Errorf("kb secrets init usage lacks --server: %s", kbSecretsUsage)
+	}
+}
+
 // A name read from .cartographer.yaml keeps the stale-selection text.
 func TestConfiguredUnknownKB_KeepsStaleSelection(t *testing.T) {
 	srv := healthServer(t, "kb-a")
