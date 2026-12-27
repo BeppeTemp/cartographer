@@ -118,7 +118,7 @@ func (m *MultiKBServer) auditAPIRead(w http.ResponseWriter, r *http.Request, pre
 	tool := r.Method + " " + prefix + rt.Pattern
 	call, _, ok := sink.beginAuditCall(r.Context(), auditWhoOf(r.Context()), tool, true, apiAuditResources(r, rt, segments))
 	if !ok {
-		writeUIError(w, http.StatusServiceUnavailable, uiCodeInternal, "audit log unavailable: request rejected", "")
+		writeUIError(w, http.StatusServiceUnavailable, uiCodeUnavailable, "audit log unavailable: request rejected", "")
 		return
 	}
 	aw := &apiAuditWriter{ResponseWriter: w}

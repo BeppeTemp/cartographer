@@ -48,6 +48,8 @@ func OriginGuard(next http.Handler) http.Handler {
 		if !originAllowed(origin, r.Host) {
 			if isMCPPath(r.URL.Path) {
 				writeOriginRejected(w)
+			} else if strings.HasPrefix(r.URL.Path, "/api/") {
+				writeUIError(w, http.StatusForbidden, codeOriginNotAllowed, "origin not allowed", "")
 			} else {
 				http.Error(w, "origin not allowed", http.StatusForbidden)
 			}
@@ -110,8 +112,8 @@ func writeOriginRejected(w http.ResponseWriter) {
 // 127.0.0.0/8, or ::1), with any port. A page served from a DNS name that was
 // re-pointed at the loopback address sends that name as Host, so it is refused
 // whatever Origin it carries; a request with no Origin and a foreign Host is
-// refused too. The refusal is a 403, a JSON-RPC error on the MCP routes and
-// plain text elsewhere. The caller installs it, outermost, only under that
+// refused too. The refusal is a 403, a JSON-RPC error on the MCP routes,
+// the error envelope under /api/ and plain text elsewhere. The caller installs it, outermost, only under that
 // condition: with authentication on, or a listen address beyond loopback, the
 // Host is not the access control.
 func LoopbackHostGuard(next http.Handler) http.Handler {
@@ -119,6 +121,8 @@ func LoopbackHostGuard(next http.Handler) http.Handler {
 		if !loopbackHost(r.Host) {
 			if isMCPPath(r.URL.Path) {
 				writeOriginRejected(w)
+			} else if strings.HasPrefix(r.URL.Path, "/api/") {
+				writeUIError(w, http.StatusForbidden, "forbidden", "host not allowed", "")
 			} else {
 				http.Error(w, "host not allowed", http.StatusForbidden)
 			}

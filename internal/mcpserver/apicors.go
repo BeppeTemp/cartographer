@@ -57,7 +57,7 @@ func APICORS(allowed []string, next http.Handler) http.Handler {
 		preflight := r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != ""
 		if preflight {
 			if !listed || !corsMethod(r.Header.Get("Access-Control-Request-Method")) {
-				writeUIError(w, http.StatusForbidden, "origin_not_allowed", "origin or method not allowed for cross-origin reads", "")
+				writeUIError(w, http.StatusForbidden, codeOriginNotAllowed, "origin or method not allowed for cross-origin reads", "")
 				return
 			}
 			h := w.Header()

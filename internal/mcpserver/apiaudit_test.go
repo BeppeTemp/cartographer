@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -109,7 +110,7 @@ func TestAPIAudit_UnroutedRequestsAreNotRecorded(t *testing.T) {
 }
 
 // In required mode a read the sink cannot record is refused before the
-// handler runs, as a tool call is. Not parallel: FailAppendsForTest is global.
+// handler runs, as a tool call is (AC-api-errors-keep-promise-3). Not parallel: FailAppendsForTest is global.
 func TestAPIAudit_RequiredRefusesAnUnrecordedRead(t *testing.T) {
 	h, _, _ := apiAuditHandler(t, audit.Options{Mode: "required"})
 	restore := audit.FailAppendsForTest()
@@ -117,6 +118,10 @@ func TestAPIAudit_RequiredRefusesAnUnrecordedRead(t *testing.T) {
 	rr := getUI(t, h, UIAPIPrefix+"/kbs/docs/secrets", "whole")
 	if rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status %d, want 503: %s", rr.Code, rr.Body.String())
+	}
+	var body apiErrorEnvelope
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || body.Error.Code != uiCodeUnavailable {
+		t.Fatalf("body %s, want code %q", rr.Body.String(), uiCodeUnavailable)
 	}
 }
 

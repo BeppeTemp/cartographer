@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -61,7 +62,11 @@ func TestBootGateRefusesEverythingElseWithRetry(t *testing.T) {
 		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "5" {
 			t.Errorf("%s = %d retry-after %q", p, rec.Code, rec.Header().Get("Retry-After"))
 		}
-		if got := rec.Body.String(); got != "kb bootstrapping, retry\n" {
+		want := "kb bootstrapping, retry\n"
+		if strings.HasPrefix(p, "/api/") {
+			want = `{"error":{"code":"unavailable","message":"kb bootstrapping, retry"}}` + "\n"
+		}
+		if got := rec.Body.String(); got != want {
 			t.Errorf("%s body = %q", p, got)
 		}
 	}

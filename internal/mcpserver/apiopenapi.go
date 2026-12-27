@@ -16,7 +16,9 @@ type apiErrorEnvelope struct {
 
 // apiErrorCodes are the machine codes of uiError.Code.
 var apiErrorCodes = []string{uiCodeInvalidRequest, uiCodeNotFound, uiCodeMethodNotAllow, uiCodeInternal,
-	uiCodeTooManyStreams, uiCodeUnsupported, uiCodeUnavailable}
+	uiCodeTooManyStreams, uiCodeUnsupported, uiCodeUnavailable,
+	// The first three are internal/auth's refusals, the last is APICORS's.
+	"unauthorized", "too_many_attempts", "forbidden", codeOriginNotAllowed}
 
 const apiOpenAPIPath = "/openapi.json"
 
