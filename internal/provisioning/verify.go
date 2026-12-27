@@ -19,6 +19,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -305,13 +306,20 @@ func verifyArtifact(mf ManagedFile, provider configurator.Provider, baseDir stri
 		return finding, true
 	}
 
+	// A held hook.json (old hashes) has no registration by design. A
+	// registration drift would read as safe to prune: the hash reports it.
+	heldSpec := mf.Kind == "hook" && slices.ContainsFunc(managed, func(o ManagedFile) bool {
+		return o.Kind == mf.Kind && o.Name == mf.Name && o.ContentHash != mf.ContentHash &&
+			filepath.Clean(o.Path) == filepath.Join(destRel, "hook.json")
+	})
+
 	// A Codex hook whose files are intact but whose registration is still in
 	// config.toml is unchanged content with a stale registration: without this
 	// the migration ran only when the hook's content changed, so after an
 	// upgrade an unchanged KB hook stayed in config.toml, and doctor's
 	// suggested `sync` changed nothing (#338). Checked ahead of the hash gate
 	// for the same reason as existence: it needs no recorded hash.
-	if mf.Kind == "hook" && provider == configurator.ProviderCodex {
+	if mf.Kind == "hook" && !heldSpec && provider == configurator.ProviderCodex {
 		_, stray, err := HookRegistrations(baseDir, provider, mf.Name)
 		switch {
 		case err != nil:
@@ -327,7 +335,7 @@ func verifyArtifact(mf ManagedFile, provider configurator.Provider, baseDir stri
 	// on disk and unchanged, and still never fires: before D267 that was every
 	// hook on Windows, reported in-sync (#412). Re-registering it heals it — a
 	// sync does so for the bootstrap hook on every run (EnsureBootstrapHook).
-	if mf.Kind == "hook" && provider == configurator.ProviderClaudeCode {
+	if mf.Kind == "hook" && !heldSpec && provider == configurator.ProviderClaudeCode {
 		problem, err := claudeHookCommandProblem(baseDir, mf.Name)
 		switch {
 		case err != nil:
@@ -344,7 +352,7 @@ func verifyArtifact(mf ManagedFile, provider configurator.Provider, baseDir stri
 	// would have registered it: a hook.json that does not load, or an event the
 	// client never fires, leaves no registration by design and must not read as
 	// drift forever.
-	if mf.Kind == "hook" && hookRegistrationExpected(provider, full) {
+	if mf.Kind == "hook" && !heldSpec && hookRegistrationExpected(provider, full) {
 		managedN, _, err := HookRegistrationsScoped(baseDir, provider, scope, mf.Name)
 		switch {
 		case err != nil:

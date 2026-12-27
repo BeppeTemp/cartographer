@@ -48,6 +48,8 @@ const (
 const (
 	backupWritten = "WRITTEN"
 	backupPending = "PENDING"
+	// backupRemoved marks the copy taken before a removal: no sweep takes it.
+	backupRemoved = "REMOVED"
 )
 
 // ErrBackupFailed is the refusal of a rewrite whose copy of the edited files
@@ -61,7 +63,8 @@ var writeBackupFile = safewrite.WriteFileAtomicNoFollow
 type EditedCopy struct {
 	Kind, Name string
 	Dir        string // empty when no file could be copied
-	Reason     string // "heal", "update", "reconnect"
+	Reason     string // "heal", "update", "reconnect", "remove"
+	Unrecorded bool   // of a removal: what was installed is not recorded
 	Files      int
 	Skipped    []string // files not copied: links and files over the limits
 	Planned    bool     // a dry run: nothing was written, Dir is empty
@@ -273,6 +276,299 @@ func keepEditedCopy(opts ApplyOptions, mf ManagedFile, root, scope, reason strin
 	return cp, true, nil
 }
 
+// stayingFolders is the set of "kind/name/folder" the rows name.
+func stayingFolders(rows []ManagedFile, folderOf func(ManagedFile) string) map[string]bool {
+	stays := map[string]bool{}
+	for _, mf := range rows {
+		stays[mf.Kind+"/"+mf.Name+"/"+folderOf(mf)] = true
+	}
+	return stays
+}
+
+// keepBeforeRemoval copies, before Apply prunes them, the changed or unrecorded
+// files of the artifacts leaving their folders (those not in now). It returns
+// the rows that may be pruned and, by "kind/name", the copies to settle and the
+// artifacts not removed, whose rows move to now. A dry run only reads.
+func keepBeforeRemoval(opts ApplyOptions, prune []ManagedFile, now *[]ManagedFile, result *AppliedResult) ([]ManagedFile, map[string]string, map[string]bool) {
+	copies, blocked := map[string]string{}, map[string]bool{}
+	if opts.BackupDir == "" {
+		return prune, copies, blocked
+	}
+	folderOf := lockedFolder(opts.Provider)
+	stays := stayingFolders(*now, folderOf)
+	var keys []string
+	leaving := map[string][]ManagedFile{} // one row per folder that goes
+	for _, mf := range prune {
+		folder := folderOf(mf)
+		key := mf.Kind + "/" + mf.Name
+		if folder == "" || stays[key+"/"+folder] ||
+			slices.ContainsFunc(leaving[key], func(o ManagedFile) bool { return folderOf(o) == folder }) {
+			continue
+		}
+		if leaving[key] == nil {
+			keys = append(keys, key)
+		}
+		leaving[key] = append(leaving[key], mf)
+	}
+	for _, key := range keys {
+		rows := leaving[key]
+		cp, dir, err := copyLeaving(opts, rows, folderOf, result.EditedCopies)
+		if err != nil {
+			blocked[key] = true
+			result.Warnings = append(result.Warnings, notRemovedWarning(key, err.Error()))
+		} else if dir != "" {
+			copies[key] = dir
+		}
+		if cp.Files > 0 {
+			result.EditedCopies = append(result.EditedCopies, cp)
+		}
+	}
+	var out []ManagedFile
+	for _, mf := range prune {
+		// A file the update dropped from a folder that stays is not held back.
+		if key := mf.Kind + "/" + mf.Name; blocked[key] && !stays[key+"/"+folderOf(mf)] {
+			*now = append(*now, mf)
+			continue
+		}
+		out = append(out, mf)
+	}
+	return out, copies, blocked
+}
+
+// rehashRefused records on the refused rows of an unchanged, leaving folder the
+// hash of what they still name. A copied artifact or a kept folder keeps its own.
+func rehashRefused(opts ApplyOptions, refused []PruneRefusal, now []ManagedFile, copies map[string]string) {
+	folderOf := lockedFolder(opts.Provider)
+	stays := stayingFolders(now, folderOf)
+	var rows []ManagedFile
+	for _, r := range refused {
+		rows = append(rows, r.File)
+	}
+	for i := range refused {
+		mf := &refused[i].File
+		key, folder := mf.Kind+"/"+mf.Name, folderOf(*mf)
+		if mf.Kind == "agent" || folder == "" || mf.MaterializedHash == "" || copies[key] != "" || stays[key+"/"+folder] {
+			continue
+		}
+		base := filepath.Join(opts.BaseDir, filepath.FromSlash(folder))
+		if hash, err := contentHashDirManaged(*mf, base, ownedPaths(rows, *mf, filepath.FromSlash(folder))); err == nil {
+			mf.MaterializedHash = hash
+		}
+	}
+}
+
+// keepDropped is keepBeforeRemoval for the files (rows) an update drops from the
+// folder destRel. With a recorded hash the copy made before the rewrite covers
+// them; without one they are copied here. It returns the rows not to remove.
+func keepDropped(opts ApplyOptions, result *AppliedResult, a contract.Artifact, destRel string, rows []ManagedFile) []ManagedFile {
+	i := slices.IndexFunc(opts.Lock.Managed, func(mf ManagedFile) bool { return mf.Kind == a.Kind && mf.Name == a.Name })
+	if opts.BackupDir == "" || len(rows) == 0 || i < 0 {
+		return nil
+	}
+	var held []ManagedFile
+	var why []string
+	if opts.Lock.Managed[i].MaterializedHash == "" {
+		at := opts
+		at.Lock.Managed = rows // only the dropped files are owned
+		cp, _, err := copyLeaving(at, rows[:1], func(ManagedFile) string { return filepath.ToSlash(destRel) }, result.EditedCopies)
+		if err != nil {
+			held, why = rows, []string{err.Error()}
+		} else if cp.Files > 0 {
+			result.EditedCopies = append(result.EditedCopies, cp)
+		}
+	} else {
+		for _, c := range result.EditedCopies {
+			if c.Kind != a.Kind || c.Name != a.Name {
+				continue
+			}
+			for _, mf := range rows {
+				rel, err := filepath.Rel(destRel, mf.Path)
+				if err != nil {
+					continue
+				}
+				if j := slices.IndexFunc(c.Skipped, func(s string) bool { return strings.HasPrefix(s, filepath.ToSlash(rel)+" (") }); j >= 0 {
+					held, why = append(held, mf), append(why, c.Skipped[j])
+				}
+			}
+		}
+	}
+	if len(held) > 0 {
+		result.Warnings = append(result.Warnings, notRemovedWarning(a.Kind+"/"+a.Name, strings.Join(why, ", ")))
+	}
+	return held
+}
+
+func notRemovedWarning(key, why string) string {
+	return fmt.Sprintf("%s not removed: its files differ from what was installed and could not all be copied (%s); move or delete them, then run cartographer sync", key, why)
+}
+
+// copyLeaving copies one leaving artifact's files from the changed folders its
+// rows name; a file it would leave out is an error, and nothing is written. dir
+// is the copy to settle, "" for none. A copy in taken, made by this run, is not replaced.
+func copyLeaving(opts ApplyOptions, rows []ManagedFile, folderOf func(ManagedFile) string, taken []EditedCopy) (cp EditedCopy, dir string, err error) {
+	kind, name := rows[0].Kind, rows[0].Name
+	cp = EditedCopy{Kind: kind, Name: name, Reason: "remove", Planned: opts.DryRun}
+	var files []backupFile
+	var origin strings.Builder
+	total, changed := 0, false
+	for _, mf := range rows {
+		folder := filepath.FromSlash(folderOf(mf))
+		dirRel, owned := folder, []string(nil)
+		if kind == "agent" {
+			dirRel, owned = filepath.Dir(folder), []string{filepath.Base(folder)}
+		} else {
+			owned = slices.Sorted(maps.Keys(ownedPaths(opts.Lock.Managed, mf, folder)))
+		}
+		base := filepath.Join(opts.BaseDir, dirRel)
+		if unchangedOnDisk(opts, mf, base, owned) {
+			continue
+		}
+		changed = true
+		cp.Unrecorded = cp.Unrecorded || mf.MaterializedHash == ""
+		fmt.Fprintf(&origin, "directory: %s\n", filepath.ToSlash(dirRel))
+		for _, rel := range owned {
+			if kind == "skill" && rel == skillSourceEnvFile { // generated
+				continue
+			}
+			p := filepath.Join(base, filepath.FromSlash(rel))
+			info, err := os.Lstat(p)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return cp, "", fmt.Errorf("copy %s: %w", rel, err)
+			}
+			if !info.Mode().IsRegular() {
+				cp.Skipped = append(cp.Skipped, rel+" (not a plain file)")
+				continue
+			}
+			if len(files) == backupMaxFiles {
+				cp.Skipped = append(cp.Skipped, rel+" (too many files)")
+				continue
+			}
+			data, _, err := safewrite.ReadRegularNoFollow(opts.BaseDir, p, int64(min(backupMaxFile, backupMaxTotal-total)))
+			if errors.Is(err, safewrite.ErrTooLarge) {
+				cp.Skipped = append(cp.Skipped, rel+" (too large)")
+				continue
+			}
+			if err != nil {
+				return cp, "", fmt.Errorf("copy %s: %w", rel, err)
+			}
+			if i := slices.IndexFunc(files, func(f backupFile) bool { return f.rel == rel }); i >= 0 {
+				if !bytes.Equal(files[i].data, data) {
+					cp.Skipped = append(cp.Skipped, rel+" (differs between two folders)")
+				}
+				continue
+			}
+			total += len(data)
+			files = append(files, backupFile{rel: rel, data: data})
+		}
+	}
+	if len(cp.Skipped) > 0 {
+		return cp, "", errors.New(strings.Join(cp.Skipped, ", "))
+	}
+	if !changed {
+		return cp, "", nil
+	}
+	root := opts.BackupDir
+	anchor := filepath.Dir(root)
+	target := backupDirFor(root, opts.Provider, opts.BackupScope, kind, name)
+	// An earlier copy, the only one of an edit, is marked and kept from the sweep.
+	keepEarlier := func() (EditedCopy, string, error) {
+		if _, err := os.Lstat(filepath.Join(target, backupPending)); errors.Is(err, fs.ErrNotExist) || opts.DryRun {
+			return cp, "", nil
+		}
+		if err := writeBackupFile(anchor, filepath.Join(target, backupRemoved), nil, 0o600); err != nil {
+			return cp, "", err
+		}
+		return cp, target, nil
+	}
+	if len(files) == 0 {
+		return keepEarlier()
+	}
+	_, statErr := os.Lstat(target)
+	files, written, stands, err := keepOverPrevious(anchor, target, files, map[string][]string{})
+	if err != nil {
+		return cp, "", err
+	}
+	if stands && statErr == nil {
+		// What is on disk is what Cartographer was writing over the copy.
+		if !opts.DryRun {
+			if err := markPending(anchor, target, written); err != nil {
+				return cp, "", err
+			}
+		}
+		return keepEarlier()
+	}
+	if slices.ContainsFunc(taken, func(c EditedCopy) bool { return c.Kind == kind && c.Name == name }) {
+		return cp, "", fmt.Errorf("%s holds the copy just made of its other folder", target)
+	}
+	if opts.DryRun {
+		cp.Files = len(files)
+		return cp, "", nil
+	}
+	for _, mf := range rows {
+		rel := filepath.FromSlash(folderOf(mf))
+		if r, err := filepath.Rel(filepath.Join(opts.BaseDir, filepath.Dir(rel)), target); err == nil && filepath.IsLocal(r) {
+			return cp, "", fmt.Errorf("backup folder %s is inside %s", target, filepath.Dir(rel))
+		}
+	}
+	fmt.Fprintf(&origin, "date: %s\nreason: remove\n", time.Now().UTC().Format(time.RFC3339))
+	if opts.Lock.ScopeOf() != contract.ScopeGlobal {
+		origin.WriteString("workspace: " + opts.BaseDir + "\n")
+	}
+	meta := []backupFile{{rel: "ORIGIN.txt", data: []byte(origin.String())}, {rel: backupPending}, {rel: backupRemoved}}
+	if len(written) > 0 {
+		meta = append(meta, backupFile{rel: backupWritten, data: writtenList(written)})
+	}
+	if err := replaceBackup(root, target, files, meta); err != nil {
+		return cp, "", err
+	}
+	cp.Dir, cp.Files = target, len(files)
+	return cp, target, nil
+}
+
+// unchangedOnDisk reports whether base holds what mf records, or nothing. No
+// recorded hash, a non-plain file or a failed hash reads as changed.
+func unchangedOnDisk(opts ApplyOptions, mf ManagedFile, base string, owned []string) bool {
+	present, plain := false, true
+	for _, rel := range owned {
+		info, err := os.Lstat(filepath.Join(base, filepath.FromSlash(rel)))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		present = true
+		plain = plain && err == nil && info.Mode().IsRegular()
+	}
+	if !present {
+		return true
+	}
+	if !plain || mf.MaterializedHash == "" {
+		return false
+	}
+	if mf.Kind == "agent" {
+		full := filepath.Join(base, owned[0])
+		data, err := os.ReadFile(full)
+		if err != nil {
+			return false
+		}
+		hash := contract.HashArtifactFiles([]contract.ArtifactFile{{Path: contract.AgentHashPath(mf.Name), Content: data}})
+		return hash == mf.MaterializedHash || opts.Provider == configurator.ProviderKiro && kiroUpgradeAccepted(mf, full, data)
+	}
+	set := map[string]bool{}
+	for _, rel := range owned {
+		set[rel] = true
+	}
+	hash, err := contentHashDirManaged(mf, base, set)
+	return err == nil && hash == mf.MaterializedHash
+}
+
+// removalCopy reports whether dir holds the copy taken before a removal.
+func removalCopy(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, backupRemoved))
+	return err == nil
+}
+
 // holdsIncoming reports whether every file read from disk is already what the
 // rewrite writes: the bytes and, for a skill or hook where the filesystem has
 // one, the execute bit (a chmod is an edit).
@@ -418,11 +714,13 @@ func keepBeforeRewrite(opts ApplyOptions, result *AppliedResult, a contract.Arti
 
 // KeepEditedCopies copies every agent, skill and hook among rows, the entries of
 // one projection's lock that a caller is about to remove (reconnect), whose
-// files differ from the recorded hash. It stops at the first copy that cannot be written, naming the
-// artifact; the copies made until then are returned with the error. A dry run
-// only reads.
+// files differ from the recorded hash. It stops at the first copy that cannot be
+// written or would leave a file out, naming the artifact, and returns the copies
+// made until then. Rows outside today's folder are copied from the folders they
+// name. A dry run only reads.
 func KeepEditedCopies(lock Lock, rows []ManagedFile, provider configurator.Provider, baseDir, root, scope string, dryRun bool) ([]EditedCopy, error) {
-	opts := ApplyOptions{Provider: provider, BaseDir: baseDir, Lock: lock, DryRun: dryRun}
+	opts := ApplyOptions{Provider: provider, BaseDir: baseDir, Lock: lock, DryRun: dryRun, BackupDir: root, BackupScope: scope}
+	folderOf := lockedFolder(provider)
 	var copies []EditedCopy
 	seen := map[string]bool{}
 	for _, mf := range rows {
@@ -432,19 +730,41 @@ func KeepEditedCopies(lock Lock, rows []ManagedFile, provider configurator.Provi
 			continue
 		}
 		seen[key] = true
-		cp, ok, err := keepEditedCopy(opts, mf, root, scope, "reconnect", nil)
+		today, _, _ := managedDest(mf, provider, baseDir, lock.ScopeOf())
+		var folders []ManagedFile // one row per folder the artifact's rows name
+		moved := false
+		for _, o := range rows {
+			folder := folderOf(o)
+			if o.Kind != mf.Kind || o.Name != mf.Name || folder == "" ||
+				slices.ContainsFunc(folders, func(f ManagedFile) bool { return folderOf(f) == folder }) {
+				continue
+			}
+			folders = append(folders, o)
+			moved = moved || folder != filepath.ToSlash(today)
+		}
+		cp, ok, err := EditedCopy{}, false, error(nil)
+		if moved && root != "" {
+			cp, _, err = copyLeaving(opts, folders, folderOf, nil)
+			cp.Reason, ok = "reconnect", err == nil && cp.Files > 0
+		} else {
+			cp, ok, err = keepEditedCopy(opts, mf, root, scope, "reconnect", nil)
+		}
 		if err != nil {
 			return copies, fmt.Errorf("%s: %w", key, err)
 		}
 		if ok {
 			copies = append(copies, cp)
 		}
+		if len(cp.Skipped) > 0 {
+			return copies, fmt.Errorf("%s: not copied: %s", key, strings.Join(cp.Skipped, ", "))
+		}
 	}
 	return copies, nil
 }
 
 // SweepBackups removes the copies of provider's projection in scope whose
-// artifact is not in keep. root is the client directory's BackupDirName folder.
+// artifact is not in keep, except those taken before a removal. root is the
+// client directory's BackupDirName folder.
 func SweepBackups(root, provider, scope string, keep []ManagedFile) error {
 	kept := map[string]bool{}
 	for _, mf := range keep {
@@ -469,7 +789,7 @@ func SweepBackups(root, provider, scope string, keep []ManagedFile) error {
 			// A sibling left by a crash may hold the only copy: it goes or
 			// stays with its artifact.
 			name := strings.TrimSuffix(strings.TrimSuffix(e.Name(), backupNewSuffix), backupOldSuffix)
-			if !kept[filepath.Join(kind.Name(), name)] {
+			if !kept[filepath.Join(kind.Name(), name)] && !removalCopy(filepath.Join(kindDir, e.Name())) {
 				errs = append(errs, removeBackupTree(anchor, filepath.Join(kindDir, e.Name())))
 			}
 		}
@@ -480,10 +800,10 @@ func SweepBackups(root, provider, scope string, keep []ManagedFile) error {
 	return errors.Join(errs...)
 }
 
-// SweepLeftBackups removes the copies of the artifacts that left the lock: in
-// previous, not in now. A copy of an artifact previous never named stays: the
-// caller may hold entries out of the lock it passes, and reconnect empties it
-// before an artifact it may not reinstall.
+// SweepLeftBackups removes the copies of the artifacts that left the lock (in
+// previous, not in now), except those taken before a removal. A copy of an
+// artifact previous never named stays: the caller may hold entries out of the
+// lock it passes, and reconnect empties it before an artifact it may not reinstall.
 func SweepLeftBackups(root, provider, scope string, previous, now []ManagedFile) error {
 	kept := map[string]bool{}
 	for _, mf := range now {
@@ -500,7 +820,9 @@ func SweepLeftBackups(root, provider, scope string, previous, now []ManagedFile)
 		kindDir := filepath.Join(scopeDir, backupSegment(mf.Kind))
 		dir := filepath.Join(kindDir, backupSegment(mf.Name))
 		for _, d := range []string{dir, dir + backupNewSuffix, dir + backupOldSuffix} {
-			errs = append(errs, removeBackupTree(anchor, d))
+			if !removalCopy(d) {
+				errs = append(errs, removeBackupTree(anchor, d))
+			}
 		}
 		// Each fails while a copy is left.
 		_ = safewrite.RemoveEmptyDir(kindDir)

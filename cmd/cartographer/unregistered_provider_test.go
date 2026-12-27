@@ -483,13 +483,16 @@ func TestPluginRemoveOfAnInferredSectionKeepsOtherSources(t *testing.T) {
 	defer srv.Close()
 	home, _, _ := unfetchedMachine(t, srv.URL)
 	legacyLock(t, home)
-	keep := filepath.Join(home, "kb-owned.txt")
+	keep := filepath.Join(home, "kb-owned", "k", "notes.txt")
+	if err := os.MkdirAll(filepath.Dir(keep), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(keep, []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	lf, _ := provisioning.ReadLockFile(lockFilePath(home))
 	l := lf.Providers["fork-cli"]
-	l.Managed = append(l.Managed, provisioning.ManagedFile{Kind: "skill", Name: "k", Path: "kb-owned.txt", ContentHash: "h", Source: "kb:kb-a"})
+	l.Managed = append(l.Managed, provisioning.ManagedFile{Kind: "skill", Name: "k", Path: "kb-owned/k/notes.txt", ContentHash: "h", Source: "kb:kb-a"})
 	lf.Providers["fork-cli"] = l
 	if err := provisioning.WriteLockFile(lockFilePath(home), lf); err != nil {
 		t.Fatal(err)

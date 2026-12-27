@@ -849,7 +849,7 @@ unreachable server) and a local `dev` build say nothing.
 
 Rebuilds a provider's configuration from scratch: a full `disconnect` followed by a full `connect`,
 in one invocation, reusing both rather than being a third implementation of either
-([D142](decisions/D142-reconnect-rebuild-a-client-configuration-never.md)). With several servers, `--server <name>` (default the first) is the one the connect half runs for and whose token file is written; its sync restores every server, so all of them must answer (each other one with a valid token and its KB list) or nothing is disconnected. A skill, agent or hook edited by hand is copied to `.cartographer-backups/` before anything is removed, one `kept a copy …` line each (`--dry-run`: `would keep …`, nothing written); a copy that cannot be written stops the command with exit 2, naming the artifact and the cause, and `nothing was changed`.
+([D142](decisions/D142-reconnect-rebuild-a-client-configuration-never.md)). With several servers, `--server <name>` (default the first) is the one the connect half runs for and whose token file is written; its sync restores every server, so all of them must answer (each other one with a valid token and its KB list) or nothing is disconnected. A skill, agent or hook edited by hand is copied to `.cartographer-backups/` before anything is removed, one `kept a copy …` line each (`--dry-run`: `would keep …`, nothing written); a copy that cannot be written, or would leave a file out, stops the command with exit 2, naming the artifact and the cause, and `nothing was changed`.
 
 ```bash
 cartographer reconnect                 # every connected provider
