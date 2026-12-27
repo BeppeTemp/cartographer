@@ -1,6 +1,7 @@
 package gitx
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -84,5 +85,36 @@ func TestRemoteHeadBranchErrTellsAbsentFromAFailure(t *testing.T) {
 	notARepo := t.TempDir()
 	if _, ok, err := RemoteHeadBranchErr(filepath.Join(notARepo, "missing"), "origin"); ok || err == nil {
 		t.Fatalf("a directory git cannot read = ok %v, err %v; want an error", ok, err)
+	}
+}
+
+func TestRemoteTips(t *testing.T) {
+	if !hasGit() {
+		t.Skip("git not in PATH")
+	}
+	src := t.TempDir()
+	runIn(t, src, "init", "-b", "main")
+	runIn(t, src, "commit", "--allow-empty", "-m", "one")
+	runIn(t, src, "tag", "light")
+	runIn(t, src, "tag", "-a", "-m", "annotated", "v1.0.0")
+	runIn(t, src, "update-ref", "refs/pull/1/head", "HEAD")
+	head := runIn(t, src, "rev-parse", "HEAD")
+	tips, err := RemoteTips(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"HEAD", "refs/heads/main", "refs/tags/light", "refs/tags/v1.0.0"} {
+		if tips[ref] != head {
+			t.Errorf("%s = %q, want the commit %s", ref, tips[ref], head)
+		}
+	}
+	if len(tips) != 4 {
+		t.Errorf("only HEAD, branches and tags are asked: %v", tips)
+	}
+	if _, err := RemoteTips(context.Background(), "ext::sh -c id"); err == nil {
+		t.Error("a transport helper must be refused")
+	}
+	if _, err := RemoteTips(context.Background(), filepath.Join(src, "missing")); err == nil {
+		t.Error("a missing remote must fail")
 	}
 }

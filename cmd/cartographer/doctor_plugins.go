@@ -52,6 +52,7 @@ func checkPlugins(cfg *clientconfig.Config, only string, lock *provisioning.Lock
 	for _, n := range names {
 		out = append(out, checkOnePlugin(n, cfg.Plugins[n], store, storeErr)...)
 	}
+	out = append(out, checkPluginSources(cfg, names)...)
 	out = append(out, checkPluginCollisions(cfg, lock)...)
 	for _, is := range pluginProviderIssues {
 		out = append(out, providerIssueFinding(is))

@@ -92,13 +92,13 @@ A newer release is announced only once the channel the binary came from can inst
 names that version, `install.sh` / `install.ps1` when the release carries this platform's binary and
 `sha256sums.txt`; `go-install` and unknown ask for nothing more. Until then nothing is printed and
 no release is cached; the not-yet-installable tag is remembered for an hour (`update-check.json.pending`), so session starts do not re-ask, while `update check` always asks and prints `latest vX (not yet installable through <channel>)`. A current binary makes no extra request.
-`CARTOGRAPHER_NO_UPDATE_CHECK=1` or `update_check: false` (below) turns it off;
+`CARTOGRAPHER_NO_UPDATE_CHECK=1` or `update_check: false` (below) turns it off, the requests to the installed plugins' git sources included;
 `CARTOGRAPHER_UPDATE_API_URL` and `CARTOGRAPHER_UPDATE_CASK_URL` exist for tests only.
 
 | Command | Effect |
 |---|---|
-| `update check [--output table\|json]` | Refreshes regardless of the cache age, prints current, latest, channel and command. Always exit 0 (2 on usage errors). When the refresh failed and the answer is the cached one, the line says `(cached <date>; refresh failed: …)` and JSON carries `error`. JSON: `{current, latest, available, kind, channel, command, error}`, additive |
-| `update notice [--channel text\|antigravity]` | What the session-start hook runs. Prints **nothing** unless an update exists, then one paragraph for the agent: the versions, the upgrade command, and the instruction to tell the user once and run it only on consent. `--channel antigravity` outputs protojson (`injectSteps`, or `{}` when up to date). Always exit 0 |
+| `update check [--output table\|json]` | Refreshes regardless of the cache age, prints current, latest, channel and command. Always exit 0 (2 on usage errors). When the refresh failed and the answer is the cached one, the line says `(cached <date>; refresh failed: …)` and JSON carries `error`. JSON: `{current, latest, available, kind, channel, command, error, plugins}`, additive. It also asks the git source of every enabled plugin and prints one `plugin` line each ([plugins-updates](plugins-updates.md)) |
+| `update notice [--channel text\|antigravity]` | What the session-start hook runs. Prints **nothing** unless an update exists, then one paragraph for the agent: the versions, the upgrade command, and the instruction to tell the user once and run it only on consent. A second paragraph does the same for the installed plugins whose source has something newer, naming at most three. `--channel antigravity` outputs protojson (`injectSteps`, or `{}` when up to date). Always exit 0 |
 
 The command depends on the channel the running binary came from: `homebrew` (Caskroom, or the
 `/opt/homebrew/bin`/`/usr/local/bin` symlink into it) → `brew upgrade --cask beppetemp/tap/cartographer`;
@@ -1946,7 +1946,7 @@ placeholders:                   # how {{repo:<key>}} and {{path:<name>}} resolve
   paths: {}                     # manual name -> path mapping for {{path:<name>}} (and an override for {{repo:<key>}}); edit with `cartographer paths set`
   ignored: []                   # placeholder ids known to be absent on this machine, e.g. repo:work-tools (D282); edit with `cartographer paths ignore`
 approvals_migrated: false       # set by the first sync once it has approved what was already installed unchanged (D1166); never cleared, do not edit. Stays true after the approvals moved to the machine file (D1728)
-update_check: true              # D254, D906; written only when false. false: no update lookup at all. The client never installs a release by itself
+update_check: true              # D254, D906; written only when false. false: no update lookup at all, neither for a release nor at the plugins' sources. The client never installs a release by itself
 usage_scan: true                # D326; written only when false. false: sync reads no session transcript and reports no skill usage (docs/sync.md §Usage scan)
 ```
 
@@ -2054,7 +2054,7 @@ a failure.
 | `client bind <provider> --all` | records `kbs: all` in place of the list (and its lineage options): the provider follows every KB the server mounts. It needs no network, prints what the provider was bound to and `run cartographer sync to apply`; `--all` with a KB name or a lineage flag is a usage error. A `client bind <provider> <kb>` on a provider holding `all` replaces it with the list `[kb]`, printing the same reduction note as a first bind |
 | `client unbind <provider> <kb>[,<kb>...]` | removes; removing the last KB leaves the provider bound to **no** KBs |
 | `client reset <provider>` | deletes the binding, returning the provider to the default; for `all` it says the marker is gone and that the provider still follows the server through the default |
-| `client update [--check=true\|false]` | shows, or sets, `update_check` (D254, D906) |
+| `client update [--check=true\|false]` | shows, or sets, `update_check` (D254, D906): the release check and the check of the plugins' sources |
 | `client realign [--reorder]` | realigns `.cartographer.yaml` to the current settings table, the same pass `sync` runs (the original is kept as `.cartographer.yaml.bak-<version>`); `--reorder` also writes the keys in the table's order, leaving a mapping as it is when one of its keys aliases (or merges) an anchor another of its keys defines |
 | `client symlinks <provider> [--add <path>] [--remove <path>]` | lists, adds or removes the provider's `allow_symlinks` entries (§Symlinked config files and directories are refused unless listed); entries are compared expanded and cleaned, a `--remove` that matches nothing exits 1, and an entry that is `~`, `$HOME`, `/`, the home directory or holds a control character is refused |
 | `client kb <kb> [--artifacts=true\|false] [--access=read\|write] [--transversal=true\|false] [--trade=true\|false]` | shows, or sets, the KB's per-KB options (the `knowledge_bases` map, D1408, D1409), for every provider; `--transversal=true` makes the KB's instructions and read access reach every session of a provider in workspace scope (its artifacts stay tied to a binding), `false` removes the key, and for a transversal KB the command names each connected provider where the flag has no effect (provider scope, or a provider that cannot be scoped to a workspace); `--access=read` connects the KB read-only (below), `write` removes the key; `false` stops `sync` from provisioning that KB's skills, subagents, hooks and MCP descriptors and removes the ones installed, while the KB stays connected; `true` removes the key; a KB Meridian does not advertise is a warning, not a failure; `--trade=true` declares the KB the person's trade (exclusive with `--transversal`: both are refused), see `docs/kb-inheritance.md`; prints `run cartographer sync to apply` |

@@ -545,17 +545,57 @@ var ErrProbeTimeout = errors.New("git ls-remote timed out")
 // question `cartographer setup` asks before changing anything: it proves the
 // remote is reachable with this machine's credentials.
 func lsRemoteProbe(ctx context.Context, remote string) (RemoteRefs, error) {
-	if err := ValidateRemote(remote); err != nil {
+	out, err := lsRemoteOut(ctx, remote, "--symref", "--", remote)
+	if err != nil {
 		return RemoteRefs{}, err
 	}
-	cmd := netCommand(ctx, cloneEnv(remote, nil), "ls-remote", "--symref", "--", remote)
+	return parseLsRemoteSymref(out), nil
+}
+
+// RemoteTips asks remote for the commit of HEAD and of every branch and tag,
+// keyed by full ref name, without a local repository and without ever prompting.
+// An annotated tag maps to the commit it points at. Nothing is fetched.
+func RemoteTips(ctx context.Context, remote string) (map[string]string, error) {
+	out, err := lsRemoteOut(ctx, remote, "--", remote, "HEAD", "refs/heads/*", "refs/tags/*")
+	if err != nil {
+		return nil, err
+	}
+	tips := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		// The peeled "<tag>^{}" line follows the tag's own, so it wins.
+		if f := strings.Fields(line); len(f) == 2 {
+			tips[strings.TrimSuffix(f[1], "^{}")] = f[0]
+		}
+	}
+	return tips, nil
+}
+
+// RemoteReason says why a remote failed in words of ours only: what the remote
+// itself wrote, which Error() quotes, never reaches an agent through it.
+func RemoteReason(err error) string {
+	if errors.Is(err, ErrProbeTimeout) {
+		return ErrProbeTimeout.Error()
+	}
+	if r := remoteRemedy(RemoteText(err)); r != "" {
+		return r
+	}
+	return "git could not read it"
+}
+
+// lsRemoteOut runs "git ls-remote <args>" against remote, which args name too,
+// and returns its output; an error is redacted and carries the remedy when known.
+func lsRemoteOut(ctx context.Context, remote string, args ...string) (string, error) {
+	if err := ValidateRemote(remote); err != nil {
+		return "", err
+	}
+	cmd := netCommand(ctx, cloneEnv(remote, nil), append([]string{"ls-remote"}, args...)...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
 		shown := RedactRemoteURL(remote)
 		if ctx.Err() != nil {
-			return RemoteRefs{}, fmt.Errorf("%w for %s: %v", ErrProbeTimeout, shown, ctx.Err())
+			return "", fmt.Errorf("%w for %s: %v", ErrProbeTimeout, shown, ctx.Err())
 		}
 		output := RedactRemoteText(strings.TrimSpace(stderr.String()), remote)
 		remedy := sshRemedy(ctx, remote, output)
@@ -563,11 +603,11 @@ func lsRemoteProbe(ctx context.Context, remote string) (RemoteRefs, error) {
 			remedy = remoteRemedy(output)
 		}
 		if remedy != "" {
-			return RemoteRefs{}, remoteErrorf("git ls-remote %s: %s\n%s", shown, remedy, remoteOut(output))
+			return "", remoteErrorf("git ls-remote %s: %s\n%s", shown, remedy, remoteOut(output))
 		}
-		return RemoteRefs{}, remoteErrorf("git ls-remote %s: %w: %s", shown, redactedErr(err, remote), remoteOut(output))
+		return "", remoteErrorf("git ls-remote %s: %w: %s", shown, redactedErr(err, remote), remoteOut(output))
 	}
-	return parseLsRemoteSymref(string(out)), nil
+	return string(out), nil
 }
 
 // RemoteProbe is what `cartographer setup` learns about a remote before it

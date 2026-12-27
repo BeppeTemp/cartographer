@@ -30,6 +30,7 @@ only the pages relevant to your task.
 | [plugins-server-data.md](plugins-server-data.md) | Plugins: the server side's data families: roles (`from:` templates for `auth.roles`), presets, personal-data patterns for the `personal_data` lint check |
 | [plugins-atlas-page.md](plugins-atlas-page.md) | Plugins: the atlas side's `page/`, a plugin's own Atlas page: the sandbox, the files it may hold, the handshake, the calls to its plugin, the pin's `atlas_page` |
 | [plugins-exports.md](plugins-exports.md) | Plugins: `export` and `plugins.call` between plugins that depend on each other: the rules, whose permissions the callee runs with, what the approval preview shows |
+| [plugins-updates.md](plugins-updates.md) | Plugins: how a client learns that an installed plugin has a newer version at its git source: what is compared, when the source is asked, the switch |
 | [use-cases.md](use-cases.md) | Executable patterns for runbooks, imports, source ingest, KB conformance, binary originals, agent-kept feeds, IDs derived from an external key, provider sharing, multi-KB separation and confidential pages in a Map of their own |
 
 ## Internals & contributing
@@ -109,6 +110,7 @@ page that was not touched; the table and the file change together, and a test
 | Client provisioning/sync logic | `sync.md` |
 | Plugin manifest, contribution points or store (`internal/plugin`, `internal/plugin/core`) | `plugins.md` |
 | A plugin calling a dependency's exports: `export`, `plugins.call` (`internal/plugin/starcore`, `cmd/cartographer/pluginexports.go`) | `plugins-exports.md` |
+| The check for newer versions at a plugin's source (`cmd/cartographer/plugin_newer.go`) | `plugins-updates.md` |
 | A server plugin's script: `server.star`, its permissions, the pin keys, the served tools (`internal/pluginserver`, `internal/plugin/starcore`) | `plugins-server-scripts.md` |
 | A server plugin's data families: roles, presets, `personal_data` patterns (`internal/pluginserver`, `internal/config`, `internal/lint`) | `plugins-server-data.md` |
 | A hook point, its payload or the hook transport (`internal/hooks`, `internal/hooks/hooktest`) | `hooks.md` + its schema in `docs/schemas/hooks/` (`TestDocsHookExamplesValidate`, `TestRecordedRequestsValidate`) + `deployment.md` (the `hooks:` keys) |

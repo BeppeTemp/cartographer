@@ -101,6 +101,8 @@
 {"q": "are the permissions and settings of the callee the caller's or its own?", "want": ["using-cartographer/plugins-exports/what-the-callee-runs-with"]}
 {"q": "which pin does a server callee run with, and on which KB?", "want": ["using-cartographer/plugins-exports/on-the-server"]}
 {"q": "which call never reads kb_status for a core tool?", "want": ["using-cartographer/plugins-exports/server-plugins-tools-server-depends"]}
+{"q": "is a plugin at a version tag behind when a higher stable tag exists at the source?", "want": ["using-cartographer/plugins-updates/what-is-compared"]}
+{"q": "after a failed attempt, when is the source asked again by update notice?", "want": ["using-cartographer/plugins-updates/when-the-source-is-asked"]}
 {"q": "how do the dashboards of a preset come back as ready ops for dashboard_patch?", "want": ["using-cartographer/plugins-server-data/roles-presets-and-personal-data-patterns"]}
 {"q": "loader bounds the rest of a personal-data pattern: RE2, 300 characters, no named group", "want": ["using-cartographer/plugins-server-data/roles-presets-and-personal-data-patterns"]}
 {"q": "the files page/ may hold have which extensions?", "want": ["using-cartographer/plugins-atlas-page/the-tree"]}

@@ -47,6 +47,8 @@ type updateView struct {
 	Command   string `json:"command,omitempty"`
 	// Error is why the refresh failed when the answer comes from a stale cache.
 	Error string `json:"error,omitempty"`
+	// Plugins are the enabled plugins with a git source.
+	Plugins []pluginCheck `json:"plugins,omitempty"`
 }
 
 func cmdUpdate(args []string) int {
@@ -147,6 +149,7 @@ func updateCheck(args []string) int {
 	if refreshFailed {
 		view.Error = checkErr.Error()
 	}
+	view.Plugins = checkPluginsNow()
 	if output == "json" {
 		_ = json.NewEncoder(os.Stdout).Encode(view)
 		return 0
@@ -172,6 +175,9 @@ func updateCheck(args []string) int {
 	} else {
 		fmt.Printf("command   none for this channel — see %s\n", updatecheck.ReleasesURL)
 	}
+	for _, p := range view.Plugins {
+		fmt.Println(escapeControl("plugin    " + p.line()))
+	}
 	return 0
 }
 
@@ -185,7 +191,8 @@ func staleNote(failed bool, checked time.Time, err error) string {
 }
 
 // updateNotice is what the session-start hook runs. It prints nothing unless
-// an update exists, then exactly one paragraph addressed to the agent, and it
+// an update exists, then one paragraph addressed to the agent for Cartographer
+// and one for the plugins, and it
 // always exits 0: a hook must never break a session start. When channel is
 // "antigravity", the response is formatted as protojson with injectSteps (or
 // {} if up to date) as expected by Google Antigravity hooks.
@@ -245,7 +252,31 @@ func updateNotice(args []string) (code int) {
 	return 0
 }
 
+// noticeText asks for the release and for the plugins at the same time, so a
+// session start waits for the slower of the two, not for both.
 func noticeText() string {
+	plugins := make(chan string, 1)
+	go func() {
+		text := ""
+		defer func() {
+			// A panic here would end the process: the hook must not fail.
+			if recover() != nil {
+				text = ""
+			}
+			plugins <- text
+		}()
+		text = pluginNoticeText()
+	}()
+	release := releaseNoticeText()
+	if text := <-plugins; release == "" {
+		return text
+	} else if text != "" {
+		return release + "\n" + text
+	}
+	return release
+}
+
+func releaseNoticeText() string {
 	enabled, _ := updateSettingsFn()
 	opts, _ := updateOptions(enabled)
 	// D320: a cache that only knows the running version is re-checked, so a

@@ -97,6 +97,7 @@ nav:
       - Plugins, the server side's data: plugins-server-data.md
       - Plugins, the Atlas page: plugins-atlas-page.md
       - Plugins, exports and plugins.call: plugins-exports.md
+      - Plugins, newer versions at the source: plugins-updates.md
       - Use cases: use-cases.md
   - Internals & contributing:
       - Overview: overview.md

@@ -538,6 +538,8 @@ type pluginRow struct {
 	InvalidReason string `json:"invalid_reason,omitempty"`
 	// HookPoints are the hook points the server side lists.
 	HookPoints []string `json:"hook_points,omitempty"`
+	// What the source publishes past the installed version: `plugin list` only.
+	newerPlugin
 }
 
 func newPluginRow(name string, e clientconfig.PluginEntry, st core.Status, p core.Plugin) pluginRow {
@@ -571,9 +573,12 @@ func pluginList(args []string) int {
 	}
 	sort.Strings(names)
 	rows := []pluginRow{}
+	newer := cachedNewerPlugins(cfg)
 	for _, n := range names {
 		st, p, _ := pluginView(store, n, cfg.Plugins[n])
-		rows = append(rows, newPluginRow(n, cfg.Plugins[n], st, p))
+		row := newPluginRow(n, cfg.Plugins[n], st, p)
+		row.newerPlugin = newer[n]
+		rows = append(rows, row)
 	}
 	if output == "json" {
 		printJSON(map[string]any{"schema": pluginSchema, "plugins": rows})
@@ -599,6 +604,7 @@ func pluginList(args []string) int {
 		if r.UpdateAvailable {
 			line += "  update available: " + r.PendingVersion
 		}
+		line += r.suffix()
 		fmt.Println(escapeControl(line))
 	}
 	return 0

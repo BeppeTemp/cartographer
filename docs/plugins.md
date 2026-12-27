@@ -740,7 +740,7 @@ provider it declares adds `provider <id> (plugin <name>, base <base>): connected
 labels a plugin provider `<id> (plugin <name>, base <base>)`; with the plugin and its display name escaped.
 
 The JSON snapshot keeps its schema (`cartographer.status/v1`) and adds, additively, `plugins` (name, version, source,
-ref, sha, installed, approved, state, `update_available`) and, on a provider a plugin declares, `plugin` and `base`.
+ref, sha, installed, approved, state, `update_available`, and `newer_version` or `newer_commit` with `newer_command`) and, on a provider a plugin declares, `plugin` and `base`.
 Every string of the table output is escaped for the terminal; JSON carries it as is.
 
 **`doctor`.** Read-only like the rest of it; each finding names the command that fixes it. A disabled plugin is a
@@ -754,6 +754,7 @@ state and produces none, except for a pending or invalid installed tree.
 | `plugin-invalid` | warning | the installed tree, newer than the approved one, does not validate: it cannot be approved | `cartographer plugin update <name>` |
 | `plugin-pending` | warning | the plugin was never approved | `cartographer plugin show <name>`, then `plugin approve <name>` |
 | `plugin-pending` | info | the installed tree is newer than the approved one, which stays active | the same |
+| `plugin-newer`, `plugin-source` | info | the source has a newer version than the installed one; the source has given no answer for a day or more ([plugins-updates](plugins-updates.md)) | the command that gets it; check the source, or `cartographer plugin remove <name>` |
 | `plugin-collision` | warning | a skill, agent or hook name is claimed by an active plugin and by another plugin, the bundle or a KB file the lockfile records | rename it, or disable the plugin |
 | `plugin-provider` | warning | a provider was not registered (a name two plugins claim, colliding cells, a spec the machine cannot resolve), or is registered without a cell the resolver left out (a symlink not listed under `providers.<provider>.allow_symlinks`, a path outside its root), with the reason | fix the provider and `plugin update`; for a link, list it under `allow_symlinks` or replace it |
 

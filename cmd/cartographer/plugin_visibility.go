@@ -31,6 +31,8 @@ type pluginStatus struct {
 	State string `json:"state"`
 	// UpdateAvailable: a newer tree is installed than the approved one.
 	UpdateAvailable bool `json:"update_available"`
+	// What the source publishes past the installed version, from the cache.
+	newerPlugin
 }
 
 // pluginStateOf is core.State with the store's own failure folded in.
@@ -54,13 +56,14 @@ func snapshotPlugins(cfg *clientconfig.Config) []pluginStatus {
 	}
 	sort.Strings(names)
 	store, storeErr := pluginStoreFn()
+	newer := cachedNewerPlugins(cfg)
 	out := make([]pluginStatus, 0, len(names))
 	for _, n := range names {
 		e := cfg.Plugins[n]
 		out = append(out, pluginStatus{
 			Name: n, Version: e.Version, Source: gitx.RedactRemoteURL(e.Source), Ref: e.Ref, SHA: e.SHA,
 			Installed: e.Installed, Approved: e.Approved, State: string(pluginStateOf(store, storeErr, n, e)),
-			UpdateAvailable: e.Approved != "" && e.Installed != e.Approved,
+			UpdateAvailable: e.Approved != "" && e.Installed != e.Approved, newerPlugin: newer[n],
 		})
 	}
 	return out
@@ -95,6 +98,7 @@ func printPluginSection(w io.Writer, s statusSnapshot) {
 		if p.UpdateAvailable {
 			line += "  update available"
 		}
+		line += p.suffix()
 		fmt.Fprintln(w, escapeControl(line))
 		if p.State == string(core.StatusPending) {
 			fmt.Fprintf(w, "    pending approval: cartographer plugin approve %s\n", escapeControl(p.Name))
