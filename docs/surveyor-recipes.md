@@ -40,7 +40,7 @@ recipes:
       command: ./bin/list-changes                # a separator: relative to the config directory; else looked up on PATH
       args: ["--space", "ENG"]                   # verbatim
       env: {WIKI_TOKEN: WIKI_API_TOKEN}          # NAME the script sees: the name of the Surveyor's own variable
-      timeout: 5m                                # default 5m, at most 1h
+      timeout: 5m                                # default 5m, at most 1h, per call; a poll waits that long (twice for a system), at least 15m
       max_output_bytes: 8388608                  # default 8 MiB, at most 64 MiB
       max_content_bytes: 131072                  # per entry; default 128 KiB, at most 1 MiB
     settings: {space: ENG, limit: 50}            # optional scalars (string, number, bool), sent to the script as config
@@ -59,6 +59,8 @@ recipes:
 string (UTF-8, at most 4 KiB), a bool or a finite number in range, a name is 1 to 64 bytes and a recipe has at most
 64 settings; the load refuses anything else, naming the key and line.
 - `max_content_bytes` tops at 1 MiB, the unit executor's read cap, so the executor never truncates inline content.
+- With two replicas or more, keep a feed recipe's `timeout` under the Source's `feed_interval`: another replica takes a feed
+  that is due again, and the slower poll's cursor is then not saved.
 
 A pinned plugin can ship exec recipes of its own, under `recipes/<name>/` of its tree (`docs/plugins.md` §Surveyor side):
 same protocol, same limits, and the credential comes from the plugin's `plugins.<name>.env` mapping instead of
