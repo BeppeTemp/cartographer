@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -72,6 +74,19 @@ func appendN(t *testing.T, l *audit.Log, n int) {
 	}
 }
 
+// keepCursorInMemory replaces the save of sk's cursor, a synced write whose
+// cost is the disk's, so a test with a limit in time measures the delivery
+// alone (#3029). It returns what was saved last, "" before any save.
+func keepCursorInMemory(sk *Sink) func() string {
+	var saved atomic.Value
+	saved.Store("")
+	sk.saveCursor = func(_, hash string) error {
+		saved.Store(hash)
+		return nil
+	}
+	return func() string { return saved.Load().(string) }
+}
+
 func sinkReg(t *testing.T, url string, mut func(*Hook)) *Registry {
 	r, _ := sinkRegClock(t, url, mut)
 	return r
@@ -90,6 +105,9 @@ func sinkRegClock(t *testing.T, url string, mut func(*Hook)) (*Registry, *clock)
 
 // Delivery resumes from the persisted cursor: no duplicate and no loss across
 // a restart of the sink.
+//
+// AC-sink-tests-off-disk-1: a sink made by NewSink saves its cursor with
+// writeCursor, so this test keeps the real file.
 func TestSink_ReplayFromTheCursor(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -144,7 +162,9 @@ func TestSink_FailingHookNeverSlowsAnAppend(t *testing.T) {
 	// An append is fsynced, so its cost is the disk's (a few ms on Linux, tens
 	// of ms on Windows): the bound is the same appends on a log with no sink,
 	// not a fixed duration. A hook awaited by the append would add its timeout
-	// to each one.
+	// to each one. These writes stay in the measured part (#3029): the append is
+	// what the test times, so a disk that stalls after the baseline can still
+	// fail it.
 	const n = 40
 	bl, err := audit.OpenWithOptions(filepath.Join(t.TempDir(), "audit.jsonl"), audit.Options{})
 	if err != nil {
@@ -161,6 +181,7 @@ func TestSink_FailingHookNeverSlowsAnAppend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	keepCursorInMemory(sk)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { sk.Run(ctx); close(done) }()
@@ -195,17 +216,24 @@ func TestSink_AwaitAndAck(t *testing.T) {
 	defer l.Close()
 	rc := &sinkReceiver{}
 	s, _ := serve(t, rc.handler)
-	// One Await timeout covers both batches (BatchSize 3, 5 events): the
-	// default 2 s is too tight on a loaded runner (#2397).
-	r := sinkReg(t, s.URL, func(h *Hook) { h.Blocking = true; h.Timeout = 10 * time.Second })
+	r := sinkReg(t, s.URL, func(h *Hook) { h.Blocking = true })
 	appendN(t, l, 5)
 	last, _ := l.TailFunc(1, nil)
 	sk, err := r.NewSink("acme/siem", auditSource(l), nil, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	saved := keepCursorInMemory(sk)
+	// This limit only ends a test that hangs, it measures nothing: one Await
+	// covers both batches (BatchSize 3, 5 events), and a stalled runner passed
+	// 10 s (#3029). It is set here because a configuration stops at MaxTimeout.
+	sk.e.Timeout = time.Minute
 	if err := sk.Await(context.Background(), last[0].Hash); err != nil || len(rc.got()) != 5 {
 		t.Fatalf("await: %v, delivered %d", err, len(rc.got()))
+	}
+	// AC-sink-tests-off-disk-1: the replaced function is all that saves it.
+	if _, err := os.Stat(sk.cursorPath); saved() != last[0].Hash || !os.IsNotExist(err) {
+		t.Fatalf("cursor saved %q, file: %v", saved(), err)
 	}
 	// Already delivered: nothing to send, no error.
 	if err := sk.Await(context.Background(), last[0].Hash); err != nil {
@@ -268,8 +296,9 @@ func TestSink_AwaitIsBoundedWhileTheTailerDelivers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	keepCursorInMemory(sk)
 	ctx, cancel := context.WithCancel(context.Background())
-	// The tailer writes its cursor under dir: it must have returned before
+	// The tailer reads the log under dir: it must have returned before
 	// t.TempDir's cleanup, or Windows refuses to remove a file still open.
 	done := make(chan struct{})
 	defer func() { cancel(); <-done }()
@@ -278,7 +307,7 @@ func TestSink_AwaitIsBoundedWhileTheTailerDelivers(t *testing.T) {
 	start := time.Now()
 	err = sk.Await(context.Background(), last[0].Hash)
 	// Every step of a delivery honours the deadline (the request is built with
-	// the context; only the local cursor write does not), so the margin over
+	// the context; only the cursor's save does not, in memory here), so the margin over
 	// the 1 s timeout is for a loaded runner (2.29 s seen on Windows), not for
 	// the product: it only has to tell a bounded Await from one that waits for
 	// the 6 s backlog.
@@ -312,6 +341,7 @@ func TestSink_BackoffIgnoresWakeUps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	keepCursorInMemory(sk)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { sk.Run(ctx); close(done) }()
