@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -66,7 +67,7 @@ var (
 	// "[removed]" is not matched again (idempotence).
 	queryRE = regexp.MustCompile(`(?i)\b([A-Za-z0-9_]*(?:token|key|secret|password|sig|signature|auth|code))=([^&\s#"')>\[\]]+)`)
 	urlRE   = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*)://((?:\[[0-9A-Za-z:.%]*\]|[^\s/?#"'<>()\[\]])*)[^\s"'<>()\[\]]*`)
-	ipv4RE  = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
+	ipv4RE  = regexp.MustCompile(`\d{1,3}(?:\.\d{1,3}){2}\.\d+`)
 	// A candidate: a compressed form (with "::", an optional zone) or eight or more groups.
 	// Validated by netip, and bounded by the names around it (see ipv6).
 	// The eight-group form takes an IPv4 tail too: the leftmost match in "ipv6:fd00:0:0:0:0:0:10.0.0.7"
@@ -87,6 +88,10 @@ type redactor struct {
 	k     Known
 	sum   Summary
 	hosts map[string]string
+	// probe makes tokenB record in found what it would replace, and replace
+	// nothing (see knownSpans).
+	probe bool
+	found [][2]int
 }
 
 // Redact removes secrets and every value of k from text, in a fixed order
@@ -103,6 +108,12 @@ func Redact(text string, k Known) (string, Summary) {
 	text = r.user(text)
 	text = r.conceptIDs(text)
 	text = r.kbNames(text)
+	// bareHosts left the addresses inside known values to the passes above. One
+	// still here was in a value they did not find after all: an earlier pass
+	// rewrote a part of it. fqdns runs again for "name_<placeholder>".
+	if left := r.ipv4(text, nil); left != text {
+		text = r.fqdns(left)
+	}
 	return text, r.sum
 }
 
@@ -302,8 +313,44 @@ func (r *redactor) bareHosts(s string) string {
 	}
 	// IPv6 first: "::ffff:1.2.3.4" is one address, not an IPv4 address behind a prefix.
 	s = r.ipv6(s)
-	s = ipv4RE.ReplaceAllStringFunc(s, func(m string) string { r.sum.Hosts++; return r.host(m) })
-	return s
+	return r.ipv4(s, r.knownSpans(s))
+}
+
+// ipv4 replaces every IPv4 address, whatever is attached to it. ipv4RE has no
+// word boundary: there is none between a letter or "_" and a digit, so it would
+// miss "host_10.0.0.1" and "10.0.0.1_eth0". Its last group takes every digit:
+// four or more are no octet but a build number ("1.2.3.4567"), skipped whole so
+// that no match starts inside it.
+// An address inside one of the known spans stays. known is in pass order: if a
+// span that only overlaps the address comes first, its pass would break the
+// address apart, so it is replaced now.
+func (r *redactor) ipv4(s string, known [][2]int) string {
+	return replaceAt(ipv4RE, s, func(at int, m string) string {
+		if len(m)-strings.LastIndexByte(m, '.') > 4 {
+			return m
+		}
+		end := at + len(m)
+		i := slices.IndexFunc(known, func(k [2]int) bool { return k[0] < end && at < k[1] })
+		if i >= 0 && known[i][0] <= at && end <= known[i][1] {
+			return m
+		}
+		r.sum.Hosts++
+		return r.host(m)
+	})
+}
+
+// knownSpans is where the passes after bareHosts would find, in s, a value the
+// caller knows. They search for it literally, so an address replaced inside one
+// would leave the rest of the value in the draft. It is only a forecast, as each
+// of those passes reads what the one before wrote: Redact ends with a second
+// ipv4 pass for what it gets wrong.
+func (r *redactor) knownSpans(s string) [][2]int {
+	p := &redactor{k: r.k, probe: true}
+	p.paths(s)
+	p.user(s)
+	p.conceptIDs(s)
+	p.kbNames(s)
+	return p.found
 }
 
 // ipv6 replaces a bare IPv6 address, with or without brackets, port or zone, as
@@ -565,6 +612,11 @@ func (r *redactor) tokenB(s, needle string, fold bool, suffix string, word func(
 			m += len(suffix)
 		}
 		if i < last || word(nd[0]) && i > 0 && word(s[i-1]) || word(nd[len(nd)-1]) && m < len(s) && word(s[m]) {
+			continue
+		}
+		if r.probe {
+			r.found = append(r.found, [2]int{i, m})
+			from = m
 			continue
 		}
 		b.WriteString(s[last:i] + repl(s[i:e]))

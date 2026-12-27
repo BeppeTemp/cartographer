@@ -325,3 +325,86 @@ func TestRedactNearSystemdUnits(t *testing.T) {
 		}
 	}
 }
+
+// An IPv4 address with a name attached to it has no word boundary there (#2976).
+func TestRedactIPv4AttachedToAName(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		in, want string
+		hosts    int
+	}{
+		// AC-ipv4-attached-to-a-name-1: attached before or after.
+		{"host_10.0.0.1", "example.org", 2},
+		{"ip10.0.0.1", "example.org", 2},
+		{"rack12192.168.0.1", "example.org", 2},
+		{"é10.0.0.1", "éexample.com", 1},
+		{"10.0.0.1_eth0", "example.com_eth0", 1},
+		{"10.0.0.1x", "example.org", 2},
+		{"v0.28.1.2", "example.org", 2},
+		{"team_10.0.0.1:8080 team_10.0.0.2:8080 team_10.0.0.1:8080", "example.net:8080 example-4.com:8080 example.net:8080", 6},
+		// AC-ipv4-attached-to-a-name-2: an IPv4-mapped address stays one address.
+		{"peer ::ffff:10.0.0.7 and ip_10.0.0.8", "peer example.com and example.net", 3},
+		// AC-ipv4-attached-to-a-name-3: replaced as before.
+		{"addr 10.0.0.1", "addr example.com", 1},
+		{"10.0.0.1:8080", "example.com:8080", 1},
+		{"10.0.0.1/24", "example.com/24", 1},
+		{"1.2.3.4.5", "example.com.5", 1},
+		{"IP 10.0.0.1.51234 > 10.0.0.2.443", "IP example.com.51234 > example.org.443", 2},
+		// AC-ipv4-attached-to-a-name-4: versions stay.
+		{"1.2.3", "1.2.3", 0},
+		{"v1.2.3", "v1.2.3", 0},
+		{"10.0.26100.2314", "10.0.26100.2314", 0},
+		{"1.2.3.4567", "1.2.3.4567", 0},
+		// The long last group is skipped whole: no match starts inside it.
+		{"1.2.3.4567.10.0.0.1", "example.org", 2},
+	} {
+		got, sum := Redact(c.in, Known{})
+		if got != c.want || sum.Hosts != c.hosts {
+			t.Errorf("%q:\n got %q (%d hosts)\nwant %q (%d hosts)", c.in, got, sum.Hosts, c.want, c.hosts)
+		}
+		// AC-ipv4-attached-to-a-name-5: a second pass changes nothing.
+		if again, s := Redact(got, Known{}); again != got || s.Total() != 0 {
+			t.Errorf("%q: second pass %q (%+v)", c.in, again, s)
+		}
+	}
+}
+
+// An address inside a value the caller knows goes with the whole value: replaced
+// on its own first, the value would no longer be found and its names would stay.
+// AC-ipv4-attached-to-a-name-3
+func TestRedactIPv4InsideAKnownValue(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		k        Known
+		in, want string
+	}{
+		{Known{Workspaces: []string{"/work/acme/app-v1.2.3.4"}}, "in /work/acme/app-v1.2.3.4/x", "in $HOME/project/x"},
+		{Known{Workspaces: []string{"/work/acme/app-1.2.3.4"}}, "in -work-acme-app-1-2-3-4 and %2Fwork%2Facme%2Fapp-1.2.3.4", "in -$HOME/project and $HOME/project"},
+		{Known{Home: "/home/acme_10.0.0.1"}, "in /home/acme_10.0.0.1/x", "in $HOME/x"},
+		{Known{ConceptIDs: []string{"clients/acme/v1.2.3.4"}}, "see clients/acme/v1.2.3.4.md", "see area/page-1"},
+		{Known{KBNames: []string{"acme_10.0.0.1"}}, "kb acme_10.0.0.1", "kb kb-a"},
+		// A longer name is not the known value: the address still goes.
+		{Known{Workspaces: []string{"/work/app_10.0.0.1"}}, "/work/app_10.0.0.1x", "/work/example.org"},
+		// A host name in the value is rewritten first, so the value is not found
+		// later: the address must not be left to it.
+		{Known{Workspaces: []string{"/work/acme.io/app_10.0.0.1"}}, "/work/acme.io/app_10.0.0.1", "/work/example.com/example.net"},
+		// The same when only the text around the value makes it a host name.
+		{Known{Workspaces: []string{"/srv/10.0.0.1/app"}}, "/srv/10.0.0.1/app.old", "/srv/example.org/example.com"},
+		// An earlier pass rewrites part of the value, so it is not found later.
+		{Known{User: "alice", ConceptIDs: []string{"hosts/alice-10.0.0.1"}}, "hosts/alice-10.0.0.1", "hosts/example.org"},
+		// A value that is a piece of the address would break it apart.
+		{Known{User: "168", ConceptIDs: []string{"hosts/a-192.168.0.1"}}, "hosts/a-192.168.0.1", "hosts/example.org"},
+		// Not so when the whole value is replaced by an earlier pass than the piece.
+		{Known{User: "168", Workspaces: []string{"/work/acme/v192.168.0.1"}}, "/work/acme/v192.168.0.1", "$HOME/project"},
+		// A value that only crosses an edge of the address breaks it apart too.
+		{Known{User: "app-10", ConceptIDs: []string{"hosts/app-10.0.0.1"}}, "hosts/app-10.0.0.1", "hosts/example.org"},
+	} {
+		got, _ := Redact(c.in, c.k)
+		if got != c.want {
+			t.Errorf("Redact(%q) = %q, want %q", c.in, got, c.want)
+		}
+		if again, _ := Redact(got, c.k); again != got {
+			t.Errorf("Redact(%q) a second time = %q", got, again)
+		}
+	}
+}
