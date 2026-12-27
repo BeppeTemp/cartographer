@@ -190,7 +190,8 @@ func (p Policy) AllowsWholeKB(kbName string, write bool) bool {
 }
 
 // AllowsArtifactWrite reports whether a policy may change a KB's artifacts
-// (artifact_write, artifact_delete, artifact_move, skill_install): an
+// (artifact_write, artifact_delete, artifact_move, skill_install, the
+// dashboard writes, git_conflict_resolve on a file outside the pages): an
 // unselected write rule that does not carry ReadOnlyArtifacts.
 func (p Policy) AllowsArtifactWrite(kbName string) bool {
 	if p.Admin {

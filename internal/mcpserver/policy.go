@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/auth"
@@ -287,6 +288,9 @@ func authorizeRules(policy auth.Policy, k *kb.KB, name, tool string, args json.R
 		}
 		if artifactWriteTools[tool] && !policy.AllowsArtifactWrite(name) {
 			return deny(denyArtifactsRO)
+		}
+		if tool == "git_conflict_resolve" && !policy.AllowsArtifactWrite(name) && settlesArtifactConflict(k, args) {
+			return deny(denyArtifactsRO, artifactConflictHint)
 		}
 		if secretTools[tool] && !policy.AllowsSecrets(name) {
 			return deny(denySecretsRestr)
@@ -780,13 +784,40 @@ func VisibleCollection(ctx context.Context, k *kb.KB, name, kind string) bool {
 	return p.Policy.AllowsCollection(kbName(k), name, "", false)
 }
 
-// artifactWriteTools take a caller-chosen artifact path and content: the only
-// tools an `artifacts: r` rule withholds (#1405). Files the
+// artifactWriteTools take a caller-chosen artifact path and content: the tools
+// an `artifacts: r` rule withholds whatever their arguments (#1405). Files the
 // server writes with fixed content (templates/source.md) stay allowed.
+// git_conflict_resolve is not one: it also settles pages, so the rule withholds
+// it call by call (settlesArtifactConflict, D100050).
 var artifactWriteTools = map[string]bool{
 	"artifact_write": true, "artifact_delete": true, "artifact_move": true, "skill_install": true,
 	// A dashboard is a KB-root file of caller-chosen content, written like an artifact.
 	"dashboard_patch": true, "dashboard_delete": true,
+}
+
+const artifactConflictHint = "the token's rule for this KB carries artifacts: r, which withholds settling a conflict on a file outside the pages " +
+	"(a skill, agent, hook, template or settings file): settle it with a token that may change artifacts; a conflict on a page can still be settled"
+
+// settlesArtifactConflict reports whether a git_conflict_resolve call names an
+// open conflict on a file outside data/. The registered entry decides, never the
+// look of the id: hooks/run can be a page or a file. No entry, or an unreadable
+// registry, answers false: the tool then reports its own error. The arguments
+// are decoded as the handler decodes them.
+func settlesArtifactConflict(k *kb.KB, args json.RawMessage) bool {
+	var p struct {
+		ConceptID string `json:"concept_id"`
+	}
+	if json.Unmarshal(args, &p) != nil {
+		return false
+	}
+	open, err := k.ListConflicts()
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(open, func(c kb.Conflict) bool {
+		return c.ConceptID == p.ConceptID && c.Kind == kb.ConflictKindArtifact &&
+			!strings.HasPrefix(filepath.ToSlash(c.Path), "data/")
+	})
 }
 
 // secretTools reveal or change a KB's secrets: the whole-KB tools an
