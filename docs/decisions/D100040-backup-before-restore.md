@@ -1,6 +1,7 @@
 ---
 topic: sync-provisioning
 amends: D139
+amended_by: D100051
 ---
 
 # D100040 — A hand-edited artifact is copied before it is rewritten
