@@ -201,6 +201,41 @@ func TestMiddlewareExpiredAndUnknownAnswerAlikeAndOnlyTheEventNamesTheID(t *test
 	}
 }
 
+// AC-api-errors-keep-promise-1: under /api/ a missing, wrong or expired token
+// gets the same error envelope; /mcp keeps the plain text.
+func TestMiddlewareUnauthorizedIsTheEnvelopeUnderAPI(t *testing.T) {
+	ts, _ := mwStore(t)
+	const want = `{"error":{"code":"unauthorized","message":"unauthorized"}}` + "\n"
+	for _, path := range []string{"/api/v1/kbs", "/api/ui/v1/kbs"} {
+		for _, token := range []string{"", "unknown-token", "expired-token"} {
+			r := mwDo(ts, "GET", path, mwPeer, token, nil)
+			if r.code != 401 || r.body != want || r.hdr.Get("Content-Type") != "application/json" || r.hdr.Get("WWW-Authenticate") == "" {
+				t.Errorf("%s with token %q: %d %q %v", path, token, r.code, r.body, r.hdr)
+			}
+		}
+	}
+	r := mwDo(ts, "POST", "/mcp", mwPeer, "", nil)
+	if r.code != 401 || r.body != "unauthorized\n" || !strings.HasPrefix(r.hdr.Get("Content-Type"), "text/plain") || r.hdr.Get("WWW-Authenticate") == "" {
+		t.Errorf("/mcp: %d %q %v", r.code, r.body, r.hdr)
+	}
+}
+
+// AC-api-errors-keep-promise-2: a locked peer gets the envelope and
+// Retry-After under /api/, plain text on /mcp.
+func TestMiddlewareLockedPeerIsTheEnvelopeUnderAPI(t *testing.T) {
+	ts, _ := mwStore(t)
+	badBearers(ts, "/mcp", mwPeer, DefaultRateLimitFailures, "guess")
+	r := mwDo(ts, "GET", "/api/v1/kbs", mwPeer, "valid-token", nil)
+	if r.code != 429 || r.retry == "" || r.hdr.Get("Content-Type") != "application/json" ||
+		!strings.HasPrefix(r.body, `{"error":{"code":"too_many_attempts","message":"too many failed attempts`) {
+		t.Errorf("/api/v1: %d Retry-After %q %q", r.code, r.retry, r.body)
+	}
+	r = mwDo(ts, "POST", "/mcp", mwPeer, "valid-token", nil)
+	if r.code != 429 || r.retry == "" || !strings.HasPrefix(r.body, "too many failed attempts") {
+		t.Errorf("/mcp: %d Retry-After %q %q", r.code, r.retry, r.body)
+	}
+}
+
 // AC-auth-hardening-22: an event stream opened before the lock is not cut.
 func TestRecheckSurvivesTheLockOfItsAddress(t *testing.T) {
 	ts, _ := mwStore(t)

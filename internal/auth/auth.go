@@ -716,12 +716,12 @@ func (ts *TokenStore) Middleware(next http.Handler) http.Handler {
 		// after the lookup would let the next guess succeed. It depends on the
 		// TCP peer only, so the 429 says nothing about the bearer.
 		if retry, locked := ts.peerLocked(r.RemoteAddr); locked {
-			tooManyRequests(w, retry)
+			tooManyRequests(w, r, retry)
 			return
 		}
 		token, ok := extractBearer(r)
 		if !ok {
-			unauthorized(w) // a missing bearer is a probe, not a guess: not counted
+			unauthorized(w, r) // a missing bearer is a probe, not a guess: not counted
 			return
 		}
 		// One snapshot for the token and the mapping, so a reload between the
@@ -730,7 +730,7 @@ func (ts *TokenStore) Middleware(next http.Handler) http.Handler {
 		entry, st := ts.lookupRaw(token)
 		if st != lookupOK {
 			ts.countRefused(r.RemoteAddr, token, st, entry)
-			unauthorized(w)
+			unauthorized(w, r)
 			return
 		}
 		principal := clonePrincipal(entry.principal)
@@ -742,13 +742,13 @@ func (ts *TokenStore) Middleware(next http.Handler) http.Handler {
 			var msg string
 			if principal, status, msg = proxy.resolve(r, principal); status != 0 {
 				if status == http.StatusUnauthorized {
-					unauthorized(w)
+					unauthorized(w, r)
 					return
 				}
 				if status == http.StatusServiceUnavailable {
 					w.Header().Set("Retry-After", strconv.Itoa(hooks.RetryAfterSeconds)) // the identity hook's breaker window
 				}
-				http.Error(w, msg, status)
+				refuse(w, r, status, "forbidden", msg)
 				return
 			}
 		}
@@ -995,12 +995,30 @@ func (ts *TokenStore) countRefused(remoteAddr, token string, st lookupStatus, en
 
 // tooManyRequests answers a locked peer: 429 and Retry-After, and nothing that
 // says which kind of bearer was refused, or whether one was sent.
-func tooManyRequests(w http.ResponseWriter, retry time.Duration) {
+func tooManyRequests(w http.ResponseWriter, r *http.Request, retry time.Duration) {
 	w.Header().Set("Retry-After", strconv.Itoa(int((retry+time.Second-1)/time.Second)))
-	http.Error(w, "too many failed attempts from this address; a stale token on the same address is the usual cause", http.StatusTooManyRequests)
+	refuse(w, r, http.StatusTooManyRequests, "too_many_attempts", "too many failed attempts from this address; a stale token on the same address is the usual cause")
 }
 
-func unauthorized(w http.ResponseWriter) {
+func unauthorized(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("WWW-Authenticate", `Bearer realm="cartographer"`)
-	http.Error(w, "unauthorized", http.StatusUnauthorized)
+	refuse(w, r, http.StatusUnauthorized, "unauthorized", "unauthorized")
+}
+
+// refuse writes a refusal of the middleware. Under /api/ the body is the error
+// envelope the API promises (mcpserver's writeUIError, which this package
+// cannot import: same shape and headers); elsewhere it stays plain text, which
+// older clients print.
+func refuse(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
+	if !strings.HasPrefix(r.URL.Path, "/api/") {
+		http.Error(w, msg, status)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": msg}})
 }
