@@ -14,8 +14,9 @@ modal, download or top-level navigation. So the page:
 
 - cannot read the Atlas's token, storage, cookies or DOM;
 - cannot navigate its frame to another site: the Atlas's own policy (`default-src 'self'`) refuses it;
-- cannot open a connection of its own: no `fetch`, `XMLHttpRequest`, `WebSocket` or `EventSource`, not even to the
-  server that serves it;
+- opens no connection with `fetch`, `XMLHttpRequest`, `WebSocket` or `EventSource`, not even to the server that
+  serves it. The page is still code that runs in the reader's browser and sees what its tools answer: pin only a page
+  you have read, as you would a server script;
 - loads scripts, styles and images only from its own files (`'self'`), images also as `data:`; inline `<script>` and
   `eval` are refused, inline `style` attributes are allowed; no web font loads (it is a CORS request);
 - receives from the Atlas the KB, the theme and one `MessagePort`, and no credential; the port is its only channel, and
@@ -75,6 +76,7 @@ window.addEventListener("message", (event) => {
   const port = event.ports[0];
   port.onmessage = (m) => {
     if (m.data.type === "cartographer:theme") return document.documentElement.dataset.theme = m.data.theme;
+    if ("partial" in m.data) return;
     document.getElementById("out").textContent = m.data.error ? "failed: " + m.data.error.message : m.data.result;
   };
   port.postMessage({ id: 1, tool: "list", args: { limit: 5 } });   // the plugin acme's tool `list`
@@ -84,10 +86,14 @@ window.parent.postMessage({ type: "cartographer:ready", version: 2 }, "*");
 
 The request is `{id, tool, args?}`: `id` a string of at most 64 characters or an integer, `tool` the name the script
 registered (not the served `acme_list`), `args` an object. A message is at most 64 KiB and at most 8 requests are in flight
-(a ninth gets an error). The answer is `{id, result}` with the tool's text, or `{id, error: {message}}`, for a tool that
+(a ninth gets an error). A tool's result over 1 MiB is an error. The answer is `{id, result}` with the tool's text, or
+`{id, error: {message}}`, for a tool that
 failed, for a request the Atlas or the server refused and for one that is malformed; a status, a code or a token never
 reaches the page. The Atlas sends the call with the plugin it framed and the KB it has open, whatever the message says, as
-the signed-in user: the call is audited and authorized like an MCP call. A tool that is not `atlas=True`, or that writes, or
+the signed-in user: the call is audited and authorized like an MCP call. The relay admits a `human` token, or a server
+with auth off:
+a `client`, a `surveyor` and a plugin-bound token are refused with `wrong_token_kind`. A tool that is not `atlas=True`,
+or that writes, or
 is not the page's plugin's, or is not on the open KB, is an error.
 
 To cancel a call, the page posts its `id` over the same port:

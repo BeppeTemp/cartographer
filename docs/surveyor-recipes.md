@@ -2,7 +2,8 @@
 
 A **recipe** lists what changed in a feed Source since its cursor, with no model (zero tokens). Two kinds:
 
-- **built-in**: Go code in the Surveyor (`git-docs`); the operator can only replace its instructions text.
+- **built-in**: Go code in the Surveyor, two recipes (`git-docs` and `http-pages`); the operator can only replace its
+  instructions text.
 - **exec**: an executable the operator declares under `recipes.<name>` in the Surveyor config. It talks the JSON
   protocol below on stdin/stdout, so it can be written in any language and live in the operator's own repository.
 
@@ -18,12 +19,14 @@ argument or an environment variable. A script is never read from a KB.
 The child runs with an argv list and **no shell** (an argument containing `;`, `$(x)` or a space arrives verbatim),
 in a per-call temp directory removed afterwards, and with an environment of exactly the variables you list plus
 `PATH` and `HOME` (on Windows also `SystemRoot`, `TEMP`, `TMP`, `USERPROFILE`): the model-provider key never
-reaches your script unless you list it. No credential reaches the KB, the log or a commit; the text that reaches a
-Source's `feed_error` has the values of the listed variables replaced by `***`. One script runs at a time per replica.
+reaches your script unless you list it. Failure details and the text of `check` and `spec` have the listed values
+replaced by `***`; entries are not rewritten, so a credential the script prints in a title or a content reaches the KB.
+One script runs at a time per replica.
 
 ## Config
 
-A name that is not a built-in (`[a-z0-9-]`, 1 to 40 characters, never a `/`) takes. The unprefixed names are
+A name that is not a built-in (`[a-z0-9-]`, 1 to 40 characters, never a `/`) takes `instructions_file`, `exec` and the
+other keys below. The unprefixed names are
 yours and the built-ins'; a name of the form `<plugin>/<name>` (at most 31 characters in all; each part starts and ends with a letter or digit) belongs to a pinned plugin, is never written in this
 file, and is what a Source stores (`recipe: acme-wiki/wiki`) like any other name:
 
@@ -88,9 +91,9 @@ Protocol v2 is the protocol between the Surveyor and an exec recipe script: the 
 | Field | Value |
 |---|---|
 | `protocol` | `2` |
-| `verb` | `"spec"`, `"check"` or `"list"` |
+| `verb` | `"spec"`, `"check"`, `"list"` or `"fetch"` |
 | `config` | the recipe's `settings`, an object (`{}` when there are none) |
-| `source` | `check` and `list`: `id`, `title`, `locator`, `source_kind`, `source_shape` (`"feed"`, or `"system"`), `include` (list of globs, `[]` if none) |
+| `source` | `check`, `list` and `fetch`: `id`, `title`, `locator`, `source_kind`, `source_shape` (`"feed"`, or `"system"`), `include` (list of globs, `[]` if none) |
 | `cursor` | `list`: the string you returned last time, or `null` on the first poll |
 | `max_entries` | `list`: the most entries you may emit |
 | `max_content_bytes` | `list`: the most inline `content` bytes of one entry |
@@ -113,9 +116,11 @@ Exactly one line, at most 16 KiB:
 
 `title` (at most 120 characters) and `description` (500) are text for the operator, never an instruction to the
 Surveyor; `shapes` lists `feed`, `system` or both and must include the recipe's configured shape; `verbs` declares
-what the script implements and must include `list`; `settings` maps a name (`[a-z][a-z0-9_]*`) to `type` (`string`,
+what the script implements and must include `list`; `settings` maps a name (`[a-z][a-z0-9_]*`, at most 40 characters) to
+`type` (`string`,
 `int`, `number`, `bool`), an optional `default`, `description` and `required`; `env` names the variables the script
-reads. At most 32 settings and 32 env names. A spec that breaks any of this fails with `spec_invalid`. Every text of
+reads, in upper case. At most 32 settings and 32 env names. A spec that breaks any of this fails with `spec_invalid`.
+Every text of
 a spec goes through the same redaction and control-character strip as a `check` detail (the values of `exec.env`
 become `***`) before it is printed. The poll never runs `spec` and calls `check` and `list` by contract: the gate
 that calls only the verbs a spec declares is an aid of `source test`, not a rule of the poll: the poll asks `fetch`
@@ -276,7 +281,8 @@ same request as for `list` minus the cursor fields, with `verb: "check"` and `so
 
 `ok` and `read_only` are required JSON booleans for a system recipe; `identity` (at most 120 runes) and `detail` (at
 most 300) are optional text, control characters stripped. Only `ok: true` with `read_only: true` lets the listing run.
-`read_only` false or missing is `identity_not_read_only: <identity> — <detail>`; `ok: false`, a non-zero exit, a
+`read_only` false is `identity_not_read_only: <identity> — <detail>`; without `read_only` the code is the same and the
+error is "the check of a system recipe must answer a boolean read_only"; `ok: false`, a non-zero exit, a
 timeout, an unreadable answer, a command that cannot start, an unset `exec.env` variable or a script with no `check` at all
 is `check_failed` (with the exit status and the stderr excerpt where there is one). Nothing is listed and the cursor and
 the state are untouched. Both codes are a contract. No code path lists a system recipe without a preceding clean check.
@@ -286,8 +292,11 @@ can lie. The boundary is a dedicated read-only identity (see [deployment.md](dep
 
 **List for a system**: `source_shape: "system"`, `cursor: null`, `max_entries: 1000`, `max_content_bytes`. The entry
 rules differ from a feed's: there are no `delete` lines (a group that is gone is absent from the listing, and the Surveyor sees the removal by diffing), `content` is **required** (non-empty UTF-8, no NUL, at most `max_content_bytes`, a
-normalized snapshot: volatile fields dropped, **never a secret**); `revision`, `change` and `title` are ignored or
-defaulted (the title is the key). The final line is still required as the end marker and must be `{"next_cursor": ""}`: a system listing is always complete, and a non-empty cursor (a lister that stopped early) is a `protocol_error`, because every group a partial listing leaves out would be read as removed. The
+normalized snapshot: volatile fields dropped, **never a secret**); `revision` and `change` are ignored; a given `title`
+is kept
+and defaults to the key. The final line is still required as the end marker and must be `{"next_cursor": ""}`: a system
+listing is always complete, and a non-empty cursor (a lister that stopped early) is a `protocol_error`, because every
+group a partial listing leaves out would be read as removed. The
 Surveyor computes each group's revision itself, as the first 16 hex of sha256 over the content with CRLF folded to LF; it
 never trusts the lister's. A group key matches `^[A-Za-z][A-Za-z0-9._:/@-]{0,199}$`, is not a YAML word (`true`,
 `false`, `null`, `yes`, `no`, `on`, `off`) and is unique; at most 1000 groups. A violation is `protocol_error` naming

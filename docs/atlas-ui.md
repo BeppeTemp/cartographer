@@ -55,7 +55,7 @@ cluster asks for it once. A static snapshot always reads the flat graph. In the 
 large, dense community is a super-node (D2076; the overview is mixed: the server folds the largest communities of 10
 or more concepts until at most 200 elements are drawn, and every other community stays open as plain concepts with their real edges, so the
 picture says how large the KB is and no cluster is smaller than 10; the small communities are grouped by Map only when they alone exceed the
-budget): a flat, unlit hexagon in its colour (a fixed orientation, always facing the camera; concepts are discs and artifacts diamonds in the same language, every body one camera-facing quad shaped and given a 1.25 px darker border by the fragment shader, one program and no extra draw call), a glyph no concept has, its radius following its concept count (square-root scale, 1.6x to 2x an average concept's),
+budget): a flat, unlit hexagon in its colour (a fixed orientation, always facing the camera; concepts are discs and artifacts diamonds in the same language, every body one camera-facing quad shaped and given a 0.5 px darker border by the fragment shader, one program and no extra draw call), a glyph no concept has, its radius following its concept count (square-root scale, 1.6x to 2x an average concept's),
 named "name · count" on hover (no always-on labels), and
 coloured as its members are in the flat view (a community past the palette, or a Map group, wears its dominant Map's hue, so none is grey).
 The layout treats super-nodes as bodies: each super-edge is one spring, shorter and stiffer as it stands for more links, larger ones repel harder
@@ -77,7 +77,8 @@ gets the concept list, search and inspector, with a note where the graph would
 be. The UI follows the system's light or dark scheme until the viewer picks one
 (D233). The reading panel is resizable: drag its left edge, or focus the edge
 and use the arrow keys (Shift for larger steps, Home/End for the extremes,
-Enter or a double-click for the default 420px). The width is remembered per
+Enter or a double-click for the default,
+half the room beside the rail; 420px only before that room is measured). The width is remembered per
 browser (`cartographer.inspector.width` in localStorage) and clamped between
 320px and the smaller of what leaves 280px of graph beside the rail and what
 the concept's prose can use — its 68ch reading measure plus padding (D281).
@@ -106,8 +107,8 @@ count running to its new value -- is timed on the one `--motion-*` scale of
 longer than `--motion-deliberate` (520 ms); with reduced motion each is
 instant. The *Replay growth* control replays how the KB
 grew (D367): the concepts appear in the order their files were first committed,
-those born in one commit along their links, in 8 to 20 seconds whatever the
-KB's size, under a timeline with one bar per day that saw concepts born. It can
+those born in one commit along their links, in 12 to 40 seconds (a very small KB can take less), under a timeline with
+one bar per day that saw concepts born. It can
 be paused, dragged or stepped with the arrow keys, keeps every node in frame,
 hides the legend and the camera controls while it runs, and stays open at the
 end until closed.
@@ -116,7 +117,8 @@ end until closed.
 clip to share (D691, which replaces D677's recorder), entirely in the browser
 and in the background: the Atlas stays usable while it runs, a hidden tab does
 not slow it, and switching KB or Map does not end it. A small progress pill
-("Exporting video 42 %", Cancel) shows how far it is, and the file downloads
+("Exporting video (9:16)" and the percentage, with a × named "Cancel the export") shows how far it is, and the file
+downloads
 when it is done. The frames are not captured from the screen: a second scene,
 in a detached container, is advanced by a virtual clock of exactly 1/60 s and
 drawn at twice the export size, then downsampled, so every frame is rendered
@@ -126,10 +128,10 @@ encodes it (Chrome and Edge, Safari), else VP9 in a WebM (Firefox, Chromium
 builds without H.264), which the dialog says; no WebCodecs, no button. Sizes
 are 16:9 (1920×1080), 9:16 (1080×1920, the default) or 1:1 (1080×1080), at
 at most about 8 Mbit/s for 1080p (variable rate, a keyframe every 2 s), so a
-clip stays under some 25 MB and is far smaller on a small KB. The clip opens on a 1 s card with
+clip is about 35 MB at most and far smaller on a small KB. The clip opens on a 1 s card with
 the Cartographer mark and the KB name (frame 0, so the thumbnail a messaging
 app shows is the logo, not a black frame), then the replay at its own pace
-(8 to 20 s) with the KB name, the date being replayed and the concept count
+(12 to 30 s, less for a very small KB) with the KB name, the date being replayed and the concept count
 (no node labels), 1.5 s on the full graph, and a 2.5 s end card.
 
 ## Selection, search and the reading panel
@@ -140,14 +142,14 @@ outside its neighbourhood recedes. The skills, agents and hooks that reference
 concepts are drawn as diamonds linked to them; clicking one opens it on the
 Artifacts panel (D286). The legend colours nodes by Map, as the rail does (there is no community mode), never by
 lint findings: on a real KB a finding colour painted most of the graph one
-colour, and a KB's health is read on the Health panel (D307). The legend folds to its
-actions and counts, remembered per browser (`cartographer.panel.legend`). Ctrl/Cmd+K searches titles and ids at once and, after a
+colour, and a KB's health is read on the Health panel (D307). Ctrl/Cmd+K searches titles and ids at once and, after a
 pause in typing, the full text through the `search` tool, showing the excerpt
 that matched; it is the way to a concept, and there is no concept list beside
-the canvas. The brand in the top bar returns to the atlas on *All*, nothing selected; Meridian's version
+the canvas. The Atlas entry of the rail and the brand in the top bar open
+the whole graph (the brand with nothing selected); Meridian's version
 sits at the foot of the rail (a button: it opens the release history), and the connection status appears only when the
 server is unreachable. The rail lists the KB's Maps and Journals in two
-groups, *All* first, each with its count; a Map with a `description` shows it
+groups, each with its count; a Map with a `description` shows it
 on a second line, cut to one line, and as the row's tooltip; a click always opens the Atlas on
 that Map, and the rail marks a Map only while the Atlas is open (Work, Activity
 and Health filter by Map inside the page).
@@ -210,8 +212,9 @@ the rest clamped with a Show more, as written and not rendered as Markdown.
 
 **Surveyor** (title "What the Surveyor did", D2437) is the runs of this KB: the server keeps the last 20 per perimeter in memory, and its persisted
 daily counters (`GET /api/ui/v1/kbs/{kb}/surveyor-history`, `control-plane.md` §Surveyor runs and alarms) reach back 90 days. The hero has five tiles: *Runs* (failed ones named in its
-tooltip), *Pages written* (created plus changed, counted from the Surveyor's commits, which are durable, so right for
-every window), *Tokens*, *Tokens wasted* (spent by runs that wrote no page) and *Last run*; a **When** strip of the
+tooltip), *Pages written* (created plus changed, counted from the Surveyor's commits among the changes the page reads,
+500 at most: in a window with more it is a
+lower bound), *Tokens*, *Tokens wasted* (spent by runs that wrote no page) and *Last run*; a **When** strip of the
 runs per day by task, with failed ones apart; and the chips *What* (the task: poll, ingest, doctor, repair, synthesis)
 and *Where* (the Maps of the pages it wrote). When the counters reach back to the window's start the Runs, Tokens and failed figures are exact and carry no note;
 otherwise (a window that starts before the server began counting, 1y and All, an older server, or a caller that does not see the KB whole,
@@ -231,10 +234,13 @@ whose time falls inside the run (start to start + duration, 5 s of slack for the
 run only, the newest that claims it. No wire field carries them, so a concept
 someone changed after the run is listed under that author on Users, not under the run (the changes route keeps each
 concept's newest change). What and Where narrow the runs (Where keeps the runs that wrote a page in that Map and only
-those pages). Ages are worded against the server's clock (`server.now` of the read), not the browser's. Work carries
-nothing of the Surveyor: its replicas, budgets and alarms are in Health.
+those pages). Ages are worded against the server's clock (`server.now` of the read), not the browser's. Of the Surveyor,
+Work
+shows only the count of the report candidates; its replicas, budgets and alarms are in Settings, tab Surveyor, and
+Health has one line on who maintains the KB, plus notices.
 
-Below it, **Report candidates** (D1925) lists what the Surveyors noticed that a person might report to the
+In the view of the changes, below the timeline, **Report candidates** (D1925) lists what the Surveyors noticed that a
+person might report to the
 Cartographer project, per Surveyor: the kind in words (tool error, protocol mismatch, contract mismatch), the tool and the
 code, how many times it was seen and when it was last seen (the server's stamp, worded against the server's clock). It is
 read from `GET /api/ui/v1/feedback/candidates`, which is server-wide and already filtered by what the caller sees whole;
@@ -268,15 +274,7 @@ closed concept listed only for them); any other status a map's `open_statuses` n
 kind) and age (stale ones flagged), expands to its items, and opens the concept on the atlas; a search opens
 nothing. It is read-only: work changes through the agents' write tools. The pending sources, `kb_status` and the
 review list are each optional: without one (a caller that cannot see the whole KB has no `kb_status`) the board
-shows the rest. Above the board a strip lists, read-only, the live `cartographer surveyor` processes that declared the KB
-(perimeter and state, last run, one bar per model profile with `spent / limit` and its tier, when it was last seen,
-its next window; `GET /api/ui/v1/kbs/<kb>/components`), then the Sources whose last poll failed (title, shape, the error,
-when it was checked, a link to the concept; `.../feeds`, keyed on the `feed_error` field). On top of the strip
-come the Surveyor alarms, one `error` row each with a one-line cause and the server's time (never one a Surveyor declared): an
-the alarms the `components` read carries for this KB or for none, in words (silent, degraded, protocol skew, and the ones a
-Surveyor reported; an alarm that names another KB is left out), and a replica whose budget is spent (once per replica). Nothing renders when all three
-are empty, and a failing or `404` route leaves the page as it was.
-When the Surveyors hold report candidates for the KB, a line under the strip counts them and points to Activity
+shows the rest. When the Surveyors hold report candidates for the KB, a line counts them and points to Activity
 (nothing renders without one, or with feedback off).
 
 The components' live status (D1901) is the read-only answer to "what is deployed and healthy", and it sits at the top of
@@ -284,7 +282,9 @@ each component's Settings tab, above its configuration: Meridian (version, start
 it serves), Compass (the machines that reported, their version and last sync) and, for the picked KB, the Surveyor
 (per perimeter tab: its health state, whether the registry expects it, its replicas against `min_replicas` with version,
 protocol and skew in words, tasks, state, last beat, budgets and next window, its recent runs and its alarms; an alarm
-tied to no KB shows its code and time only; with nothing deployed or expected it says so and links here). A read that
+tied to no KB shows its code and time only; with nothing deployed or expected it says so and links to the section on
+the Surveyor of `docs/deployment.md`). Under the tab's configuration, **Sources** counts the KB's Sources by ingest
+status and lists those whose last poll failed. A read that
 fails or answers `404` (an older server) leaves the block out and the configuration stays. It starts nothing. The old
 `panel=components` link lands on Settings.
 
@@ -299,7 +299,8 @@ the registry expects a Surveyor that is silent (or short of replicas) a notice l
 is repairing the KB meanwhile when it has taken the repair back; the rail's Health mark lights too. Neither is in the
 lint report or in the counts. With a Surveyor holding the repair, the findings that fix themselves name it instead of
 Cartographer. The page is about the KB alone, with no tab bar: the issues
-are the page, and a link at the bottom, *What Health checks*, shows *What it checks* in its place, with a link back.
+are the page, and a link at the bottom, *What Health checks →*, shows the view *What Cartographer checks* in its place,
+with a link back.
 The components that serve the KB are in Settings.
 
 *Issues*: the title counts the kinds of issue found ("Cartographer found N kinds
@@ -327,9 +328,10 @@ opens the Atlas on it, and the Type and Status filters step aside.
 When nothing is found the page keeps its shape and says what was read instead of what was found: the field
 turns green, one square per page, and under it one row per family of rules says how many of its rules ran and
 found nothing; a family whose rules have nothing to read in this KB (D371) says so instead of claiming a pass.
-A row opens *What it checks* (the same view the bottom link opens).
+A row opens *What Cartographer checks* (the same view the bottom link opens).
 
-*What it checks* (`GET /api/ui/v1/kbs/<kb>/checks`): how checking works in three steps (fixed rules, no AI; the
+*What Cartographer checks* (`GET /api/ui/v1/kbs/<kb>/checks`): how checking works in three steps (fixed rules, no AI;
+the
 sure fixes applied by Cartographer; the rest shown under *Issues*), the result on
 this KB (rules that pass, that found something, that have nothing to read here),
 then one folded line per category with what its rules read and
@@ -344,7 +346,7 @@ see. The rail marks Health with a dot while there are problems. The `panel=obser
 
 ## Artifacts and secrets
 
-The **Artifacts** section, last in the rail, shows what the KB ships to agent
+The **Artifacts** section, in the rail above Settings and Extensions, shows what the KB ships to agent
 clients. It has tabs, each its own panel in the URL (D1057): **Agent kit**
 (`panel=artifacts`: skills, subagents, hooks and MCP descriptors, as tiles with
 a detail beside them), **Instructions** (`panel=instructions`: the curated
@@ -357,10 +359,10 @@ others (D339): the title counts the artifacts of the tab, the line under it
 gives the findings of the tab's artifacts ("No artifact findings" when clean) and says when no client has reported a use yet. There is
 no text filter: the hero filters the agent kit by kind (each with its own mark
 and colour) and, when there is something to show, to the recently used, the
-idle (never used, or not in the last 42 days) or those with findings. Below,
+idle (never used, or not in the last `usage_stale_days` days: 42 by default, 7 at least) or those with findings. Below,
 each kind is a section saying what that kind is — and, when all its artifacts
-go to the same clients, how many — with one tile per artifact: name, worst
-finding, two lines of description, its clients when they differ, and its last
+go to the same clients, how many — with one tile per artifact: name, how many findings it has, two lines of description,
+its clients when they differ, and its last
 use once any use has been reported. Bundled skills are not listed: they belong
 to the binary; skills left out for failing validation are listed above the
 catalog.
@@ -369,7 +371,7 @@ The **Instructions** tab is not a catalog: the instructions are one text every
 client receives as it is, so the page shows the file itself in the frame
 Settings shows its YAML in — file name and line count in the head, a copy
 button, numbered lines, Cmd/Ctrl-A selecting the file alone — under a line
-naming the clients whose instruction file it is written into. A KB without
+counting the clients whose instruction file it is written into (their names are in its tooltip). A KB without
 instructions shows the kind's empty tile. The **Templates** tab lists the
 template tiles; a template is not followed by the usage scanner, so it has no
 last-use cell, and it offers the atlas filtered to the concepts of its type.
@@ -380,9 +382,9 @@ kind chooses its tab, and a kind nobody routes there lands in the agent kit.
 
 Every kind a tab lists gets a chip (the agent kit) and a section, **whether or
 not the KB ships one** (D864): the page is also how a reader learns what a KB
-can provide to its agent clients. An empty kind is an outline tile where its first artifact would go (D948): what the kind
-is, where its files go in the KB (`skills/<name>/SKILL.md`, shown as text), the clients that receive it or "Stays in the KB: no client receives it" for a
-template, and a *Docs* link to the page that explains it on GitHub (the
+can provide to its agent clients. An empty kind is an outline tile where its first artifact would go (D948): "None yet",
+the path to add one in the KB (`skills/<name>/SKILL.md`, shown as text), "Stays in the KB" when no client receives it,
+and a *Docs* link to the page that explains it on GitHub (the
 repository's `main`, in a new tab). The kinds, their order, paths and docs come
 from Meridian (`kinds` in `GET …/artifacts`, from `contract.Kinds`); the
 blurb, the glyph and the colour of a kind are the page's own, and a kind it does
@@ -395,8 +397,8 @@ artifact, and the page-level empty state.
 Each client of an artifact carries its `mode` (D1697), the answer of the resolver a sync runs: `native` is the plain
 case and shows no tag; `degraded` (an agent a client without subagents receives as a skill), `skipped` and
 `unverified` show a tag whose title is the reason (`clients[].reason`). A requirement on an artifact the KB does not ship
-reads `unverified`, "depends on another KB": it may come from another KB bound to the same client. The kind tiles list
-the clients that receive agents as skills too. Against a server that sends no `mode` the page shows the names alone.
+reads `unverified`, "depends on another KB": it may come from another KB bound to the same client. Against a server that
+sends no `mode` the page shows the names alone.
 
 Selecting a tile opens the artifact beside the catalog, as the reading panel
 opens beside the atlas, with a close button; on a narrow screen it takes the
