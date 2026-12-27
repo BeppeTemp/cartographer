@@ -245,9 +245,32 @@ agent made can be reviewed or reverted with ordinary git.
   `.cartographer-created.json`, `.cartographer-usage-scan` with
   `.cartographer-usage-scan.lock`, `.cartographer-sync-stamp` and one
   `.cartographer-sync-stamp-<client>` for each client that syncs at session start,
-  and with `--auth` `.cartographer-token`, a copy of the token with mode `0600`.
+  and with `--auth` `.cartographer-token`, a copy of the token with mode `0600`,
+  plus `.cartographer-token.<name>` (same mode) for each server after the first.
+  `.cartographer.yaml.bak-<version>` keeps the original of a rewritten file (the
+  first `sync` of 0.34 writes one), `.cartographer.yaml.bak-pre-machine` (`0600`,
+  may hold a token) the one from before `.cartographer-machine.json`, and
+  `.cartographer-state.json.bak` an unreadable state that was replaced. Also the
+  folders `.cartographer-backups` (copies of edited artifacts) and
+  `.cartographer/run` (files of a `cartographer run`).
   In the configuration folder (`~/.config/cartographer/`): `workspace-derived.json`,
-  `workspace-consent.json` and `repos.json`. For what stays after a disconnect see
+  `workspace-consent.json`, `repos.json`, `service.env` (`0600`, the service's
+  proxy variables, which may hold credentials; in `%APPDATA%\cartographer\` on
+  Windows) and, on Linux with no systemd, `cron/`. The `server.yaml.bak-*` copies
+  of a rewritten server config stand beside `server.yaml` (on Windows in
+  `%APPDATA%\cartographer\`).
+  In the user cache folder (`~/.cache/cartographer/` on Linux,
+  `~/Library/Caches/cartographer/` on macOS, `%LOCALAPPDATA%\cartographer\` on
+  Windows): `update-check.json` (with `.pending` and `.failed` beside it),
+  `server-update-check.json` (a server with no data directory), `plugin-check.json`
+  and `plugins/`. `~/.local/state/cartographer/` (moved by an absolute
+  `XDG_STATE_HOME`) holds the cron backend's pidfile, lock, stop marker and logs;
+  for other service backends, only the marker of a binary switch. On macOS a
+  service logs in `~/Library/Logs/cartographer/`. The status icon keeps
+  `~/Library/Application Support/cartographer/tray.lock` on macOS. On Windows,
+  `%LOCALAPPDATA%\cartographer\` also holds `tasks\*.xml`, `Logs\`,
+  `tray-announced\` and, for a server in WSL, `wsl-server.json`.
+  For what stays after a disconnect see
   [`configurator.md`](configurator.md#cartographer-disconnect-providerall).
 - **Writes into your agent clients' own configuration** under `$HOME`, and only
   when you run `cartographer connect` — never before. Each destination path is
