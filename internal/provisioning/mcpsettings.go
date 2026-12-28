@@ -20,7 +20,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/BeppeTemp/cartographer/internal/blocktext"
 	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/safewrite"
@@ -202,7 +201,7 @@ func removeMCPServer(baseDir, name string, provider configurator.Provider, fileP
 				return err
 			}
 		}
-		_, err := blocktext.Remove(baseDir, fullPath, begin, end, false)
+		_, err := configurator.RemoveCodexBlock(baseDir, fullPath, begin, end, false)
 		return configurator.ChangedRefusal(fullPath, err)
 	}
 

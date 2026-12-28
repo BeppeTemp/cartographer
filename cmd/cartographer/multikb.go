@@ -1066,7 +1066,12 @@ func isEntryUnchangedIn(provider string, d configurator.Descriptor, entries []mc
 				parts = append(parts, string(r.Content))
 			}
 		}
-		body := configurator.KeepCodexPolicy(string(data), strings.Join(parts, "\n"), true)
+		emitted := strings.Join(parts, "\n")
+		// A key below the block is moved by the write: that is a change.
+		if configurator.FoldCodexLooseKeys(string(data), emitted) != string(data) {
+			return false
+		}
+		body := configurator.KeepCodexPolicy(string(data), emitted, true)
 		block := configurator.CodexMCPBlockBegin + "\n" + strings.TrimRight(body, "\n") + "\n" + configurator.CodexMCPBlockEnd + "\n"
 		rep, outcome := blocktext.ReplaceBlock(string(data), configurator.CodexMCPBlockBegin, configurator.CodexMCPBlockEnd, block)
 		return outcome == blocktext.Found && rep == string(data)

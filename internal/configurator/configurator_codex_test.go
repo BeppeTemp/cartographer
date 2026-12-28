@@ -367,18 +367,25 @@ func TestApplyCodex_DoesNotTouchAnotherManagedBlock(t *testing.T) {
 	dir := t.TempDir()
 	// A KB-sourced MCP server owns its own block (provisioning's per-name
 	// markers): it is not an orphan, even though it too is an mcp_servers table.
-	writeCodexConfig(t, dir, `model = "gpt-5.6"
+	const before = `model = "gpt-5.6"
 
 # cartographer:mcp:cartographer:begin
 [mcp_servers.cartographer]
 url = "http://elsewhere:9090/mcp"
 # cartographer:mcp:cartographer:end
-`)
+`
+	writeCodexConfig(t, dir, before)
 
-	got, _ := applyCodexEntry(t, dir)
-
-	if !strings.Contains(got, `url = "http://elsewhere:9090/mcp"`) {
-		t.Errorf("a table owned by another managed block must not be adopted: %s", got)
+	// Our block would declare the table, and its url, a second time: nothing
+	// is written.
+	r, err := configurator.Emit(&configurator.ServerConfig{Name: "cartographer", URL: "https://a.example.com/mcp"}, configurator.ProviderCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = configurator.Apply([]*configurator.EmitResult{r}, dir, false)
+	got, readErr := os.ReadFile(filepath.Join(dir, ".codex", "config.toml"))
+	if readErr != nil || !errors.Is(err, configurator.ErrUnusableConfig) || string(got) != before {
+		t.Errorf("err = %v, %v, file:\n%s", err, readErr, got)
 	}
 }
 

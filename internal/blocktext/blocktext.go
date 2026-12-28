@@ -97,14 +97,22 @@ func Merge(path, content, begin, end, body string) (string, error) {
 // error. A dry run refuses too when it would have changed something, so it
 // reports what the real run would do.
 func Remove(baseDir, path, begin, end string, dryRun bool) (removed bool, err error) {
+	return RemoveAfter(baseDir, path, begin, end, dryRun, nil)
+}
+
+// RemoveAfter is Remove with the content of a found block's file passed through
+// prepare first, so that what belongs to the block and sits outside it goes in
+// the same write. prepare must leave the marker lines alone; its error stops the
+// removal.
+func RemoveAfter(baseDir, path, begin, end string, dryRun bool, prepare func(content string) (string, error)) (removed bool, err error) {
 	err = safewrite.RetryChanged(func() error {
-		removed, err = removeOnce(baseDir, path, begin, end, dryRun)
+		removed, err = removeOnce(baseDir, path, begin, end, dryRun, prepare)
 		return err
 	})
 	return removed, err
 }
 
-func removeOnce(baseDir, path, begin, end string, dryRun bool) (bool, error) {
+func removeOnce(baseDir, path, begin, end string, dryRun bool, prepare func(string) (string, error)) (bool, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -121,6 +129,13 @@ func removeOnce(baseDir, path, begin, end string, dryRun bool) (bool, error) {
 	}
 	if outcome != Found {
 		return false, nil
+	}
+	if prepare != nil {
+		prepared, err := prepare(content)
+		if err != nil {
+			return false, err
+		}
+		stripped, _ = ReplaceBlock(prepared, begin, end, "")
 	}
 	if err := safewrite.CheckPath(baseDir, path); err != nil {
 		return false, err
