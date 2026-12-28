@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BeppeTemp/cartographer/internal/blocktext"
 	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/defaults"
 	"github.com/BeppeTemp/cartographer/internal/jsonorder"
@@ -693,7 +692,7 @@ func removeEntryOnce(cfg *ServerConfig, provider Provider, baseDir, relPath stri
 				return false, err
 			}
 		}
-		removed, err := blocktext.Remove(baseDir, fullPath, codexMCPBlockBegin, codexMCPBlockEnd, dryRun)
+		removed, err := RemoveCodexBlock(baseDir, fullPath, codexMCPBlockBegin, codexMCPBlockEnd, dryRun)
 		if err != nil {
 			return false, fmt.Errorf("remove block %s: %w", fullPath, ChangedRefusal(fullPath, err))
 		}

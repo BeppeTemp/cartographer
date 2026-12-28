@@ -276,3 +276,13 @@ func TestRemoveCodexServer_ARefusedLegacyFileLeavesBothFiles(t *testing.T) {
 		t.Errorf("removed = %v, err = %v, file:\n%s", removed, err, readText(t, path))
 	}
 }
+
+func TestFoldCodexLooseKeys_ADottedOrInlineEnvLineStays(t *testing.T) {
+	body := "[mcp_servers.s]\ncommand = \"c\"\n"
+	for _, line := range []string{`env.FOO = "x"`, `env = { FOO = "x" }`} {
+		content := "# cartographer:mcp:begin\n" + body + "# cartographer:mcp:end\n" + line + "\n"
+		if got := FoldCodexLooseKeys(content, body); got != content {
+			t.Errorf("%s: got %q", line, got)
+		}
+	}
+}
