@@ -793,9 +793,30 @@ func toolConceptPatch(k *kb.KB, facts *factFinder) Tool {
 			findings = withFacts(findings, facts, ctx, params.ID, data.Body, newFactBudget())
 			result["findings"] = findingsOrEmpty(findings)
 			applyRepairResult(result, params.ID, repaired, hashes)
+			if hint := gapOutcomeHint(data.FrontmatterRaw, fm); hint != "" {
+				result["hints"] = []string{hint}
+			}
 			return jsonResult(result), nil
 		},
 	}
+}
+
+// gapOutcomeHint is the advice on a synthesis gap that a patch closes without
+// saying what the check found; the write is accepted as it is.
+func gapOutcomeHint(before string, after *okf.Frontmatter) string {
+	old, err := okf.ParseFrontmatter(before)
+	if err != nil || !kb.IsContradictionType(after.Type()) {
+		return ""
+	}
+	if origin, _ := after.Get("origin"); origin != "synthesis" {
+		return ""
+	}
+	was, had := old.Get("resolution_status")
+	now, has := after.Get("resolution_status")
+	if _, done := after.Get("resolution_outcome"); done || !kb.IsOpenResolution(was, had) || kb.IsOpenResolution(now, has) {
+		return ""
+	}
+	return "this synthesis gap is closed with no `resolution_outcome`: set it to `confirmed`, `rejected` or `partial`"
 }
 
 // --- index_patch ---
@@ -3793,6 +3814,15 @@ func (r *batchRefusal) Error() string { return r.msg }
 
 func refusal(msg string) *batchRefusal { return &batchRefusal{msg: msg} }
 
+// withExpandHint adds the way to expand one page to a refusal that does not
+// name it already.
+func withExpandHint(msg string) string {
+	if strings.Contains(msg, "concept_expand") {
+		return msg
+	}
+	return msg + "; one page alone is expanded with concept_expand, in its own call"
+}
+
 // preparedBatch is a batch that passed batchPreflight: what batchApply writes.
 type preparedBatch struct {
 	ops          []kb.BatchWriteOp
@@ -3822,7 +3852,16 @@ func batchLogMessage(prefix string, p *preparedBatch) string {
 // batchPreflight validates every operation of a batch against the KB as it is
 // and plans the writes, touching nothing. A refusal is a *batchRefusal.
 // staged is nil for concept_batch.
-func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps batchCaps, staged stagedIDs) (*preparedBatch, error) {
+func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps batchCaps, staged stagedIDs) (_ *preparedBatch, retErr error) {
+	// Every refusal of an expand operation names concept_expand, whichever
+	// check words it: one place, so a new check cannot forget.
+	expanding := false // the operation being judged is an expand
+	defer func() {
+		var r *batchRefusal
+		if expanding && errors.As(retErr, &r) {
+			r.msg = withExpandHint(r.msg)
+		}
+	}()
 	if err := caps.checkCount(len(raws)); err != nil {
 		return nil, err
 	}
@@ -3849,6 +3888,7 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 		if err := unmarshalKeepNumbers(raw, &op); err != nil {
 			return nil, refusal(fmt.Sprintf("%s: invalid params: %v", label, err))
 		}
+		expanding = op.Op == "expand"
 		if op.ID == "" {
 			return nil, refusal(fmt.Sprintf("%s: 'id' is required", label))
 		}
@@ -3872,7 +3912,7 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 			}
 			at, ok := creating[op.ID]
 			if !ok || folded[op.ID] {
-				return nil, refusal(fmt.Sprintf("%s: duplicate id in batch", label))
+				return nil, refusal(fmt.Sprintf("%s: duplicate id in batch: an expand joins only the write that creates its page; expand an existing one with concept_expand, in its own call", label))
 			}
 			if err := checkExpandOperation(op, rawFields, label); err != nil {
 				return nil, err
@@ -4045,6 +4085,8 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 			switch strings.ToLower(op.Op) {
 			case "move", "rename", "mv":
 				msg += "; to move or rename a concept use concept_move"
+			case "concept_expand":
+				msg += "; the operation is \"expand\", and one page alone is expanded with concept_expand"
 			}
 			return nil, refusal(msg)
 		}
@@ -4084,6 +4126,7 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 		labels = append(labels, label)
 	}
 
+	expanding = false // what follows judges the deletes
 	// A delete is blocked by a link from a page the batch does not
 	// delete: the pages deleted together may link each other (D1327).
 	written := map[string]bool{} // ids of the batch's write and patch operations
@@ -4240,7 +4283,7 @@ func fieldRefusal(label, what string, bad, unknown, allowed []string) *batchRefu
 func checkExpandOperation(op batchOperationRequest, rawFields map[string]json.RawMessage, label string) *batchRefusal {
 	for key := range rawFields {
 		if key != "op" && key != "id" && key != "if_match" {
-			return refusal(fmt.Sprintf("%s: an expand operation takes only 'id' and 'if_match'", label))
+			return refusal(fmt.Sprintf("%s: an expand operation takes only 'id' and 'if_match', as concept_expand does: change the page in another call", label))
 		}
 	}
 	if n := len(strings.Split(op.ID, "/")); n != 2 {
@@ -4275,7 +4318,11 @@ func batchApply(ctx requestContext, k *kb.KB, facts *factFinder, prep *preparedB
 		return nil
 	})
 	if err != nil {
-		return nil, refusal(relabelBatchError(batchWriteError(ctx, k, ops, err), prep.labels))
+		msg := relabelBatchError(batchWriteError(ctx, k, ops, err), prep.labels)
+		if strings.Contains(msg, "already_expanded") {
+			msg = withExpandHint(msg) // only an expand operation gets it
+		}
+		return nil, refusal(msg)
 	}
 
 	entries := make([]batchResultEntry, 0, len(results)+len(prep.folded))

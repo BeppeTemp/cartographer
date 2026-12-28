@@ -1,7 +1,7 @@
 ---
 name: cartographer-kb-doctor
-description: Keep a Knowledge Base from rotting - a budgeted session that applies mechanical repairs and works through the server's ranked review list, always started by the operator, who decides each item or delegates the session. Use when the operator asks for a doctor session or to tidy or align a KB; when a tool result proposes one or kb_status reports conformance.doctor_suggested, propose it to the operator and wait.
-version: "3.10"
+description: Keep a Knowledge Base from rotting - a budgeted session that applies mechanical repairs and works through the server's ranked review list and checks the open gaps, always started by the operator, who decides each item or delegates the session. Use when the operator asks for a doctor session or to tidy or align a KB or settle its open gaps; when a tool result proposes one or kb_status reports conformance.doctor_suggested, propose it to the operator and wait.
+version: "3.11"
 ---
 # KB Doctor - Skill
 

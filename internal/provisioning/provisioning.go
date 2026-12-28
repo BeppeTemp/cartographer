@@ -770,7 +770,8 @@ func VerifiedManifest(m contract.Manifest, pins map[string][]ed25519.PublicKey) 
 			// under a pin is a stripped signature, not a legacy artifact: fail
 			// closed (D906).
 			if strings.HasPrefix(a.Source, "kb:") && len(pins[strings.TrimPrefix(a.Source, "kb:")]) > 0 {
-				return contract.Manifest{}, fmt.Errorf("provisioning: KB %q has a pinned signing key but %s/%s carries no signature: %w", strings.TrimPrefix(a.Source, "kb:"), a.Kind, a.Name, ErrSignature)
+				pinned := strings.TrimPrefix(a.Source, "kb:")
+				return contract.Manifest{}, &UnsignedPinError{KB: pinned, Unpin: pinned, Artifact: a.Kind + "/" + a.Name}
 			}
 			continue
 		}
@@ -793,6 +794,17 @@ func VerifiedManifest(m contract.Manifest, pins map[string][]ed25519.PublicKey) 
 	}
 	return contract.Manifest{Revision: m.Revision, GeneratedAt: m.GeneratedAt, Artifacts: artifacts, Skipped: skipped}, nil
 }
+
+// UnsignedPinError refuses an unsigned artifact of a KB with a pinned key.
+// Unpin is the name --unpin-key takes: a caller that verifies under another
+// name than the one the pin is stored under sets it.
+type UnsignedPinError struct{ KB, Unpin, Artifact string }
+
+func (e *UnsignedPinError) Error() string {
+	return fmt.Sprintf("provisioning: KB %q has a pinned signing key but %s carries no signature: %v; if its server does not sign, remove the pin with `cartographer connect --unpin-key %s` (docs/configurator.md, signing_keys)", e.KB, e.Artifact, ErrSignature, e.Unpin)
+}
+
+func (e *UnsignedPinError) Unwrap() error { return ErrSignature }
 
 var (
 	embeddedBundleOnce      sync.Once

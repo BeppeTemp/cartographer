@@ -89,7 +89,9 @@ cartographer connect claude --server-url https://kb.example.com/mcp --auth --tok
 server mounts several KBs and there is no `--kb`, the command stops and lists
 them. A server without a token is a private-network one: leave out `--auth` and
 `--token-env`. `cartographer status` proves the connection. No local service is
-installed.
+installed. On macOS and Windows `connect` also installs the status icon (Linux has
+none); `--no-tray` leaves it out. The token stays in your variable, and `connect`
+copies it to `~/.cartographer-token` (mode `0600`) for unattended syncs.
 
 ## 2. Set up Meridian, the first KB and your agents
 

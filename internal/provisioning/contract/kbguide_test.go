@@ -122,3 +122,13 @@ func TestWideSearchBullet(t *testing.T) {
 		t.Errorf("wideSearchBullet is %d bytes, want at most 160", n)
 	}
 }
+
+// A read-only connection is not told that kb_guide says how a gap is settled.
+func TestWholeGuideBullet_ReadOnlyPromisesNoGap(t *testing.T) {
+	for _, readOnly := range []bool{true, false} {
+		got := GuideOperational(readOnly, nil, FeedbackOff)
+		if strings.Contains(got, "how a gap is settled") == readOnly || !strings.Contains(got, "what each Map is for") {
+			t.Errorf("readOnly=%v:\n%s", readOnly, got)
+		}
+	}
+}

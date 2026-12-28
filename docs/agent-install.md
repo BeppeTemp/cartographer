@@ -93,6 +93,8 @@ Only when the answer to question 1 was a server URL: this replaces steps 2 and 3
 local service. git 2.43 or later is needed. The user puts the token the server's operator gave them
 in an environment variable that the agent's own process also sees (here `KB_TOKEN`); never write
 the value in a command or a file.
+On macOS and Windows `connect` also installs the status icon; `--no-tray` leaves it out.
+`connect` itself keeps a copy of the token in `~/.cartographer-token` (mode `0600`).
 
 ```bash
 cartographer connect claude --server-url https://kb.example.com/mcp --auth --token-env KB_TOKEN --kb kb-a

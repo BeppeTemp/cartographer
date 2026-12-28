@@ -777,7 +777,7 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 		if err != nil {
 			return contract.Manifest{}, err
 		}
-		m, err := verifiedManifest(merged, pins, cs.Qualified)
+		m, err := verifiedManifest(merged, pins, cfg.SigningKeys, cs.Qualified)
 		m.Servers = servedBy(cs.Qualified)
 		return m, err
 	}
@@ -789,7 +789,7 @@ func fetchMergedManifestFor(cfg *clientconfig.Config, kb string) (contract.Manif
 		if err != nil {
 			return err
 		}
-		m, err := verifiedManifest(merged, pins, cs.Qualified)
+		m, err := verifiedManifest(merged, pins, cfg.SigningKeys, cs.Qualified)
 		if err != nil {
 			return err
 		}
@@ -2194,7 +2194,7 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 		fmt.Fprintf(wr, "warning: %s\n", escapeControl(w))
 	}
 	if len(pending) > 0 {
-		fmt.Fprintln(wr, "Pending artifacts require an approval: cartographer approve <kind> <name> --kb <kb> (or cartographer approve --pending for all), then cartographer sync")
+		fmt.Fprintln(wr, "Pending artifacts require an approval: cartographer approve <kind> <name> --kb <kb> (or cartographer approve --pending for all; without a terminal add --yes), then cartographer sync")
 	}
 }
 
