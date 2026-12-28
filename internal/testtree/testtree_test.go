@@ -2,8 +2,11 @@ package testtree
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/execbit"
@@ -81,5 +84,46 @@ func TestCaptureRejectsSymlink(t *testing.T) {
 	}
 	if want := "link"; !bytes.Contains([]byte(err.Error()), []byte(want)) {
 		t.Errorf("error %q does not name the path %q", err, want)
+	}
+}
+
+// AC-template-built-again-1
+func TestBuildTriesAgain(t *testing.T) {
+	calls := 0
+	var log []string
+	tree, err := Build(
+		func(format string, args ...any) { log = append(log, fmt.Sprintf(format, args...)) },
+		func() (Tree, error) {
+			calls++
+			if calls == 1 {
+				return nil, errors.New("git interrupted")
+			}
+			return Tree{{Path: "a.txt"}}, nil
+		})
+	if err != nil || len(tree) != 1 || tree[0].Path != "a.txt" {
+		t.Fatalf("Build = %v, %v; want the tree of the second try", tree, err)
+	}
+	if calls != 2 {
+		t.Errorf("builder called %d times, want 2", calls)
+	}
+	if len(log) != 1 || !strings.Contains(log[0], "git interrupted") {
+		t.Errorf("log = %q, want the one failure", log)
+	}
+}
+
+// AC-template-built-again-2
+func TestBuildGivesTheLastError(t *testing.T) {
+	calls := 0
+	var last error
+	tree, err := Build(t.Logf, func() (Tree, error) {
+		calls++
+		last = fmt.Errorf("failure %d", calls)
+		return nil, last
+	})
+	if calls != 3 {
+		t.Errorf("builder called %d times, want 3", calls)
+	}
+	if tree != nil || err != last {
+		t.Errorf("Build = %v, %v; want no tree and %v", tree, err, last)
 	}
 }

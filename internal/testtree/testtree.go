@@ -29,6 +29,30 @@ type Entry struct {
 // Tree is a directory tree, parents before their children.
 type Tree []Entry
 
+// buildTries bounds Build.
+const buildTries = 3
+
+// Build calls build until it succeeds, at most three times, one after the
+// other, and returns the last error when none does. One interrupted git command
+// must not decide for a template that a sync.Once then keeps: an error stored
+// there is given to every test, so only a lasting one belongs in it.
+//
+// build must work in a new directory on each call: a failed try can leave an
+// index.lock behind. Each failure goes to logf (a test's Logf). go test shows
+// that log with -v or when the test that logged it fails: a recovered try leaves
+// no trace if that test passes, even when another one fails the package.
+func Build(logf func(format string, args ...any), build func() (Tree, error)) (Tree, error) {
+	var err error
+	for try := 1; try <= buildTries; try++ {
+		var tree Tree
+		if tree, err = build(); err == nil {
+			return tree, nil
+		}
+		logf("testtree: try %d of %d failed: %v", try, buildTries, err)
+	}
+	return nil, err
+}
+
 // Capture reads every directory and regular file under dir. Anything else
 // (symlink, socket, device) is an error naming its path: a snapshot that
 // silently dropped it would restore a different tree.

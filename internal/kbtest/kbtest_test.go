@@ -45,3 +45,11 @@ func TestNewGivesIndependentCommittedKBs(t *testing.T) {
 		t.Errorf("HEAD on %q, want %q", got, gitx.DefaultBranch)
 	}
 }
+
+// A PATH without git stands for a git command that fails inside Init.
+func TestTemplateWithoutCommitIsAnError(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if _, err := buildTemplate(); err == nil {
+		t.Fatal("buildTemplate accepted a KB with no initial commit")
+	}
+}
