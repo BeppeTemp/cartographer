@@ -20,9 +20,11 @@ package configurator
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/blocktext"
@@ -148,6 +150,14 @@ func writeCodexBlockOnce(baseDir, path string, w CodexBlockWrite) (res CodexBloc
 	}
 	// Read from the whole file, before eviction and adoption move or cut tables.
 	res.Reset = w.SameTarget != nil && !w.SameTarget(CodexEntryTarget(content, w.Body), CodexEntryTarget(w.Body, w.Body))
+	// A new entry takes none of the old one's loose keys.
+	if res.Reset {
+		names := codexServerNames(w.Body)
+		content = dropCodexLooseKeys(content, func(k codexLooseKey) bool { return slices.Contains(names, k.key[1]) })
+	}
+	// Before anything moves or cuts a table from above its loose keys.
+	unfolded := content
+	content = FoldCodexLooseKeys(content, w.Body)
 	body := KeepCodexPolicy(content, w.Body, !res.Reset)
 	if _, err := blocktext.Merge(path, content, w.Begin, w.End, body); err != nil {
 		return res, err
@@ -179,6 +189,11 @@ func writeCodexBlockOnce(baseDir, path string, w CodexBlockWrite) (res CodexBloc
 	if existed && next == string(data) {
 		return res, nil
 	}
+	if w.CheckSyntax {
+		if err := checkCodexResult(path, unfolded, next, body); err != nil {
+			return res, err
+		}
+	}
 	if !existed {
 		if err := safewrite.MkdirAllNoFollow(baseDir, filepath.Dir(path), 0o755); err != nil {
 			return res, err
@@ -186,6 +201,22 @@ func writeCodexBlockOnce(baseDir, path string, w CodexBlockWrite) (res CodexBloc
 	}
 	res.Changed, err = safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(next), 0o644, data, existed)
 	return res, err
+}
+
+// checkCodexResult refuses to write a file Codex could not read.
+func checkCodexResult(path, before, next, body string) error {
+	text := string(stripBOM([]byte(next)))
+	err := CheckTOMLSyntax(text)
+	if err == nil {
+		err = checkCodexDuplicateKeys(text)
+	}
+	if err == nil {
+		err = checkCodexLeftKeys(before, text, body)
+	}
+	if err != nil {
+		return newUnusableConfig(path, fmt.Sprintf("existing file %s cannot be rewritten: %v; nothing was written, fix the file by hand and retry", path, err))
+	}
+	return nil
 }
 
 // RemoveCodexServer cuts only server name's tables out of Cartographer's block.
@@ -206,7 +237,8 @@ func RemoveCodexServer(name, baseDir string, dryRun bool) (removed bool, err err
 			return "", false, err
 		}
 		id, _ := codexMarkerBlockID(codexMCPBlockBegin)
-		next := cutCodexTables(content, func(other string) bool { return other == id },
+		next := dropCodexLooseKeys(content, func(k codexLooseKey) bool { return k.blockID == id && k.key[1] == name })
+		next = cutCodexTables(next, func(other string) bool { return other == id },
 			func(key []string) bool { return len(key) >= 2 && key[0] == "mcp_servers" && key[1] == name })
 		if removed = next != content; !removed {
 			return "", false, nil
@@ -873,14 +905,20 @@ func evictCodexTables(content, begin, end string, ours func(key []string) bool) 
 	for i, g := range foreign {
 		relocated[i] = strings.Join(g.key, ".")
 	}
-	return evictGroupsFromSpan(content, target, foreign), relocated
+	// The keys below the end marker are the last table's: they move with it.
+	all := codexTableGroupsInRange(content, span{start: target.bodyStart, end: target.bodyEnd})
+	below := ""
+	if last := foreign[len(foreign)-1]; last.start == all[len(all)-1].start {
+		content, below = cutTrailingKeys(content, target.end)
+	}
+	return evictGroupsFromSpan(content, target, foreign, below), relocated
 }
 
 // evictGroupsFromSpan cuts foreign (in file order, all within target) out of
 // content and re-inserts their verbatim text, stitched together and onto
 // their neighbours via joinSeam's blank-line accounting, immediately before
-// target's start (the begin marker line).
-func evictGroupsFromSpan(content string, target span, foreign []codexTableGroup) string {
+// target's start (the begin marker line). below follows the last group.
+func evictGroupsFromSpan(content string, target span, foreign []codexTableGroup, below string) string {
 	spanPieces := make([]string, 0, len(foreign)+1)
 	removed := make([]string, 0, len(foreign))
 	last := target.start
@@ -890,6 +928,11 @@ func evictGroupsFromSpan(content string, target span, foreign []codexTableGroup)
 		last = g.end
 	}
 	spanPieces = append(spanPieces, content[last:target.end])
+	if below != "" {
+		group := removed[len(removed)-1]
+		kept := strings.TrimRight(group, "\r\n")
+		removed[len(removed)-1] = kept + "\n" + below + strings.TrimPrefix(group[len(kept):], "\n")
+	}
 
 	strippedSpan := spanPieces[0]
 	for _, p := range spanPieces[1:] {
