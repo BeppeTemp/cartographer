@@ -449,7 +449,7 @@ func mergeCandidates(dst *candidateSet, src candidateSet, display func(string) s
 // qualified name and rehashed, and so is an instructions section, which names
 // the MCP entry that reaches its KB instead of "cartographer". homes is built
 // here, never taken from a server.
-func verifiedManifest(m contract.Manifest, pins map[string][]ed25519.PublicKey, homes map[string]serverKB) (contract.Manifest, error) {
+func verifiedManifest(m contract.Manifest, pins map[string][]ed25519.PublicKey, stored map[string][]string, homes map[string]serverKB) (contract.Manifest, error) {
 	// lookup is the merged KB name of a, its home, and whether it needs more
 	// than the plain verification.
 	lookup := func(a contract.Artifact) (name string, home serverKB, treated bool) {
@@ -482,6 +482,14 @@ func verifiedManifest(m contract.Manifest, pins map[string][]ed25519.PublicKey, 
 		verified, err := provisioning.VerifiedManifest(one, own)
 		if err != nil {
 			if isTreated {
+				// The check ran under the bare name. --unpin-key takes the
+				// qualified one only for a pin stored under it: PinsFor
+				// also copies a bare pin there, so only stored tells.
+				var unsigned *provisioning.UnsignedPinError
+				q := clientconfig.QualifiedName(home.Server, home.KB)
+				if len(stored[q]) > 0 && errors.As(err, &unsigned) {
+					unsigned.Unpin = q
+				}
 				err = fmt.Errorf("[%s] %w", home.Server, err)
 			}
 			return contract.Manifest{}, err
@@ -1052,13 +1060,20 @@ func bareProblem(cfg *clientconfig.Config, served map[string][]string, p string)
 			}
 			for _, q := range spellings {
 				kbs := slices.Clone(b.KBs)
+				bound := slices.Contains(kbs, q)
 				kbs[slices.Index(kbs, kb)] = q
+				kbs = uniqueNames(kbs) // q may be bound already: named once
 				if b.Path == "" {
 					kbs = []string{q} // bind adds to the list
 				}
 				command := "`" + rebindCommand(p, b, kbs) + "`"
 				if b.Path == "" {
-					command = "`cartographer client unbind " + p + " " + kb + "` and then " + command
+					unbind := "`cartographer client unbind " + p + " " + kb + "`"
+					if bound {
+						command = unbind // nothing left to bind
+					} else {
+						command = unbind + " and then " + command
+					}
 				}
 				commands = append(commands, command)
 			}
@@ -1066,6 +1081,11 @@ func bareProblem(cfg *clientconfig.Config, served map[string][]string, p string)
 		}
 	}
 	return nil
+}
+
+// uniqueNames is names without repeats, in the order given.
+func uniqueNames(names []string) []string {
+	return appendUnique(nil, names...)
 }
 
 // rebindCommand binds kbs for provider, to its list or to b's folder, keeping

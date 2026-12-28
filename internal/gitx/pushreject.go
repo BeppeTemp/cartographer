@@ -218,7 +218,7 @@ func ProbePushAccess(ctx context.Context, remote string, env ...string) error {
 	}
 	tmp, err := os.MkdirTemp("", "cartographer-pushprobe-")
 	if err != nil {
-		return fmt.Errorf("probe %s: %w", RedactRemoteURL(remote), err)
+		return tempErr("probe "+RedactRemoteURL(remote), err)
 	}
 	defer os.RemoveAll(tmp)
 	ident := []string{"GIT_AUTHOR_NAME=cartographer", "GIT_AUTHOR_EMAIL=probe@example.invalid",

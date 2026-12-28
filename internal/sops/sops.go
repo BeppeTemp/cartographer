@@ -28,6 +28,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/procattr"
 )
 
@@ -170,6 +171,13 @@ func readAgeOnly(kbRoot, relativePath string) (raw []byte, inputType string, err
 	return raw, inputType, nil
 }
 
+// isDecryptFailure reports whether sops output says the key does not open the
+// file. The output is only classified, never surfaced.
+func isDecryptFailure(out string) bool {
+	low := strings.ToLower(out)
+	return strings.Contains(low, "data key") || strings.Contains(low, "no identity matched")
+}
+
 // Decrypt decrypts relativePath from kbRoot. SOPS always runs from kbRoot so
 // repository-relative creation rules have deterministic semantics. The bytes
 // that were checked for age-only master keys are the ones sops decrypts: they
@@ -227,6 +235,11 @@ func hermeticEnv(extra []string) (env []string, cleanup func(), err error) {
 	home, err := os.MkdirTemp("", "cartographer-sops-home-")
 	if err != nil {
 		// No fallback to the real home: that would reopen every ambient key.
+		if problem := gitx.TempDirProblem(); problem != nil {
+			// The caller is told what to fix, never where (D1278): the
+			// folder and the OS error go to the log only.
+			return nil, nil, newError(nil, err, "sops: cannot create an isolated home: %s", problem)
+		}
 		return nil, nil, newError(nil, err, "sops: cannot create an isolated home")
 	}
 	for _, name := range hermeticEnvAllowlist {
@@ -411,7 +424,11 @@ func Set(kbRoot, relativePath, pointer, value string, env ...string) error {
 		if isUsageError(string(out)) {
 			return newUsageError(err, "", relativePath)
 		}
-		return newError(nil, err, "sops set failed on %s", relativePath)
+		var kind error
+		if isDecryptFailure(string(out)) {
+			kind = ErrDecrypt
+		}
+		return newError(kind, err, "sops set failed on %s", relativePath)
 	}
 	updated, err := os.ReadFile(tmpName)
 	if err != nil {

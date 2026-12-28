@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"sync"
+
+	"github.com/BeppeTemp/cartographer/internal/gitx"
 )
 
 // Who a commit is by (D904, D950): a write is authored and committed by its
@@ -115,6 +117,27 @@ func (k *KB) IdentityRefusal() string {
 	}
 	if _, ok := k.hasRemote(); !ok {
 		return ""
+	}
+	if k.identityMissing != "" {
+		return k.identityMissing
+	}
+	return IdentityMissingReason()
+}
+
+// NoteIdentityMissing records, and returns, why the server found no identity
+// when it mounted the KB. The identity is read only then, so a cause repaired
+// afterwards must still be answered with that reason, restart included.
+func (k *KB) NoteIdentityMissing() string {
+	k.identityMissing = IdentityMissingReason()
+	return k.identityMissing
+}
+
+// IdentityMissingReason is IdentityMissingMessage, unless the step that reads
+// the identity could not run for want of a temporary folder: then the identity
+// may well be there, and the folder is what to fix.
+func IdentityMissingReason() string {
+	if problem := gitx.TempDirProblem(); problem != nil {
+		return "the git identity of this KB cannot be read: " + problem.Error() + "; fix it, then restart the server"
 	}
 	return IdentityMissingMessage
 }

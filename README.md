@@ -141,7 +141,9 @@ cartographer connect claude --server-url https://kb.example.com/mcp --auth --tok
 ```
 
 `--kb all` follows the server, and without a token (a private-network server) leave out `--auth` and
-`--token-env`. `cartographer status` proves it; no local service is installed. See
+`--token-env`. `cartographer status` proves it; no local service is installed. On macOS and Windows
+`connect` also installs the status icon (`--no-tray` leaves it out), and it keeps a
+copy of the token in `~/.cartographer-token` (mode `0600`). See
 [Join your team's server](docs/getting-started.md#join-your-teams-server).
 
 **Prefer to let your agent install it?** Paste this:

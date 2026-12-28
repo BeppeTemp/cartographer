@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	gopath "path"
 	"path/filepath"
@@ -123,6 +124,22 @@ func isLineBreak(r rune) bool {
 
 // --- index_get ---
 
+// folderWithoutIndex reports whether dir names a folder of the KB's data,
+// reached through no link, that holds no index.md. services/ is outside data.
+func folderWithoutIndex(k *kb.KB, dir string) bool {
+	rel := gopath.Clean(strings.Trim(dir, "/"))
+	top, _, _ := strings.Cut(rel, "/")
+	if !filepath.IsLocal(filepath.FromSlash(rel)) || top == kb.ServicesNamespace || k.RejectSymlinkedConceptPath(rel) != nil {
+		return false
+	}
+	at := filepath.Join(k.DataRoot(), filepath.FromSlash(rel))
+	if fi, err := os.Lstat(at); err != nil || !fi.IsDir() {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(at, "index.md"))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 func toolIndexGet(k *kb.KB) Tool {
 	return Tool{
 		Name:        "index_get",
@@ -163,6 +180,9 @@ func toolIndexGet(k *kb.KB) Tool {
 			}
 			content, err := k.ReadIndex(params.Path)
 			if err != nil {
+				if errors.Is(err, okf.ErrNotFound) && folderWithoutIndex(k, params.Path) {
+					return errorResult(fmt.Sprintf("index_get %q: the folder exists and has no index page: concept_list with `scope` %q lists its pages", params.Path, strings.Trim(params.Path, "/"))), nil
+				}
 				if errors.Is(err, syscall.ENOTDIR) || errors.Is(err, okf.ErrNotFound) {
 					return errorResult(fmt.Sprintf("index_get %q: no such folder: 'path' is a map or folder name (e.g. \"tasks\"), and a page id is read with concept_read", params.Path)), nil
 				}
