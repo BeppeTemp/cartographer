@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/testtree"
 )
 
@@ -30,6 +31,11 @@ func buildTemplate() (testtree.Tree, error) {
 	if _, err := Init(root); err != nil {
 		return nil, fmt.Errorf("Init: %w", err)
 	}
+	// Init ignores a failing gitx.Init: without this the try would pass with no
+	// repository or no initial commit, and every test would get that template.
+	if _, err := gitx.HeadSHA(root); err != nil {
+		return nil, fmt.Errorf("Init made no initial commit: %w", err)
+	}
 	return testtree.Capture(root)
 }
 
@@ -42,7 +48,7 @@ func buildTemplate() (testtree.Tree, error) {
 // When in doubt, call Init: a wrong switch weakens a test silently.
 func newTestKB(t testing.TB) *KB {
 	t.Helper()
-	templateOnce.Do(func() { template, templateErr = buildTemplate() })
+	templateOnce.Do(func() { template, templateErr = testtree.Build(t.Logf, buildTemplate) })
 	if templateErr != nil {
 		t.Fatalf("building the KB template: %v", templateErr)
 	}
@@ -55,4 +61,12 @@ func newTestKB(t testing.TB) *KB {
 		t.Fatalf("Open: %v", err)
 	}
 	return k
+}
+
+// A PATH without git stands for a git command that fails inside Init.
+func TestTemplateWithoutCommitIsAnError(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if _, err := buildTemplate(); err == nil {
+		t.Fatal("buildTemplate accepted a KB with no initial commit")
+	}
 }
