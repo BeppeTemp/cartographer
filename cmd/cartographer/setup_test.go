@@ -815,11 +815,11 @@ func TestRunSetup_ConnectExitThreeIsNotSetUp(t *testing.T) {
 // has no symlink to replace: setup's closing line says the KB holds it.
 func TestRunSetup_RefusedArtifactEndsWithoutSymlinkHint(t *testing.T) {
 	calls := stubSetup(t, setupFacts{})
-	t.Cleanup(func() { connectNotWired, connectLinkRefused = nil, false })
+	t.Cleanup(func() { connectNotWired, connectInvalidRefused = nil, false })
 	setupConnect = func(a []string) int {
 		*calls = append(*calls, "connect")
 		connectNotWired = append(connectNotWired, "claude (skills skipped)")
-		connectLinkRefused = false
+		connectInvalidRefused = true
 		return exitPartiallyConnected
 	}
 	var code int

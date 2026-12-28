@@ -582,6 +582,61 @@ func TestRegistryRestartWithUnreachableRegistry(t *testing.T) {
 	}
 }
 
+// AC-refusals-name-their-cause-2: a KB of a registry, at the first attempt and at
+// a retry.
+func TestReconcileAKBWithNoTokenIsLoggedOnOneLine(t *testing.T) {
+	// Before the fixture: the repositories it clones must be read under the same
+	// git config they were checked out with (core.autocrlf on Windows).
+	remote := loginRemote(t)
+	f := newFollowFixture(t)
+	f.cfg.Registry.Remotes = append(f.cfg.Registry.Remotes, remote.URL+"/group")
+	f.start(t)
+	buf := captureLog(t)
+	file := filepath.Join(f.cfg.CredentialsPath(), "kb-p1.token")
+	check := func() {
+		t.Helper()
+		var lines []string
+		for _, line := range strings.Split(buf.String(), "\n") {
+			if strings.Contains(line, `KB "kb-p1" is not mounted (next`) {
+				lines = append(lines, line)
+			}
+		}
+		if len(lines) != 1 || !strings.Contains(lines[0], "ERROR: ") || !strings.Contains(lines[0], file) || strings.Contains(lines[0], "credential helper") {
+			t.Errorf("lines %q, want one ERROR line naming %s:\n%s", lines, file, buf.String())
+		}
+	}
+	f.entry(t, "kb-p1", "remote: "+remote.URL+"/group/kb-p1.git")
+	check()
+
+	buf.Reset()
+	f.clock = f.clock.Add(f.follower.retries["kb-p1"].delay)
+	f.follower.pass()
+	check()
+}
+
+// A KB of a registry on a host that does not exist: the cause, and no word on a
+// token.
+func TestReconcileAKBOnAnUnknownHostIsLoggedWithItsCause(t *testing.T) {
+	f := newFollowFixture(t)
+	f.cfg.Registry.Remotes = append(f.cfg.Registry.Remotes, "https://nowhere.invalid/group")
+	f.start(t)
+	buf := captureLog(t)
+	check := func() {
+		t.Helper()
+		out := buf.String()
+		if !strings.Contains(out, `KB "kb-p1" is not mounted (next`) || !strings.Contains(out, "nowhere.invalid") || strings.Contains(out, "token") || strings.Contains(out, "credential") {
+			t.Errorf("want the cause and no word on a token:\n%s", out)
+		}
+	}
+	f.entry(t, "kb-p1", "remote: https://nowhere.invalid/group/kb-p1.git")
+	check()
+
+	buf.Reset()
+	f.clock = f.clock.Add(f.follower.retries["kb-p1"].delay)
+	f.follower.pass()
+	check()
+}
+
 // AC-kb-registry-26, AC-kb-registry-48: a remote that does not answer holds
 // nothing else.
 func TestReconcileSlowCloneDelaysNothing(t *testing.T) {

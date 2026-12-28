@@ -101,6 +101,9 @@ type ToolResult struct {
 	// excluded from the wire format (json:"-") and consumed solely by the
 	// audit completion event in callTool.
 	CommitSHA string `json:"-"`
+	// gitWorded marks a text that callerGitText already worded for the caller:
+	// twoKBMove.run does not scrub its roots again.
+	gitWorded bool
 	// CommitSubject, if set by a handler, replaces the commit subject gitWrap
 	// derives from the arguments: for a write whose subject needs a figure only
 	// the handler knows (kb_repair: the number of concepts changed, D290).

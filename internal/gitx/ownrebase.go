@@ -69,7 +69,7 @@ func abortOwnRebase(dir, from, onto string, env []string) (aborted bool, err err
 		return true, nil
 	}
 	return false, fmt.Errorf("a rebase is also left in progress in %s and could not be aborted (%v: %s): once the cause is gone, run `git -C %s rebase --abort`",
-		dir, aerr, BoundRemoteLines(out, 3), shellQuote(dir))
+		dir, aerr, BoundRemoteLines(out, 3), ShellQuote(dir))
 }
 
 // AbortOwnRebase undoes the rebase a server that did not finish left open in

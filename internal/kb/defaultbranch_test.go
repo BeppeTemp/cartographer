@@ -157,6 +157,30 @@ func TestSyncIn_DivergedBranchRefused(t *testing.T) {
 	}
 }
 
+// A printed command can be pasted.
+func TestBranchDivergedError_CommandCanBePasted(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{BranchSourceServer, BranchSourceSettings} {
+		e := &BranchDivergedError{Root: "kb", Branch: "side", Default: "a;b", Source: source}
+		for _, want := range []string{"checkout " + gitx.ShellQuote("a;b") + "`", "checkout -b " + gitx.ShellQuote("a;b") + "`"} {
+			if !strings.Contains(e.Error(), want) {
+				t.Errorf("source %s: %q lacks %q", source, e.Error(), want)
+			}
+		}
+	}
+}
+
+// Where the branch name cannot be quoted, no command is printed around it.
+func TestBranchDivergedError_NoCommandForUnpasteableName(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{BranchSourceServer, BranchSourceSettings} {
+		e := &BranchDivergedError{Root: "kb", Branch: "side", Default: `a"b`, Source: source}
+		if got := strings.Contains(e.Error(), "git -C"); got != gitx.Pasteable(e.Default) {
+			t.Errorf("source %s: command printed = %v: %q", source, got, e.Error())
+		}
+	}
+}
+
 // WP2: an empty remote has nothing to pull; SyncIn succeeds without error.
 func TestSyncIn_EmptyRemoteIsNoOp(t *testing.T) {
 	t.Parallel()

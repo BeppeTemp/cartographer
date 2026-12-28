@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+	"github.com/BeppeTemp/cartographer/internal/provisioning"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
 func syncExitFixture(t *testing.T, agents ...string) string {
@@ -51,6 +53,24 @@ func TestCmdSync_ACleanSyncExits0(t *testing.T) {
 	syncExitFixture(t, "claude")
 	if code, stderr := syncCode(t); code != 0 {
 		t.Errorf("sync = %d, want 0 (stderr %q)", code, stderr)
+	}
+}
+
+// AC-refusals-name-their-cause-1
+func TestSyncRefusedExit_NamesTheCause(t *testing.T) {
+	skill := contract.Artifact{Kind: "skill", Name: "s", Source: "kb:kb-a"}
+	rules := contract.Artifact{Kind: "instructions", Name: "i", Source: "kb:kb-a"}
+	applied := map[string]provisioning.AppliedResult{"claude": {
+		Refused:     []contract.Artifact{skill, rules},
+		RefusedCopy: []contract.Artifact{skill},
+	}}
+	copies := filepath.Join(t.TempDir(), "copies")
+	var w strings.Builder
+	code := syncRefusedExit(&w, syncResult{Applied: applied, Refused: skippedParts(nil, nil, applied), BackupDir: copies})
+	want := "Error: sync refused to write: claude (skills skipped) (the edited files could not be copied: close the program that holds them, or check space and write access in " + copies + ", then sync again)\n" +
+		"Error: sync refused to write: claude (instructions skipped)\n"
+	if code != exitPartiallyConnected || w.String() != want {
+		t.Errorf("exit %d, lines %q, want %q", code, w.String(), want)
 	}
 }
 

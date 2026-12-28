@@ -43,10 +43,10 @@ func (e *ErrRebaseStatePresent) Error() string {
 	if e.Kind == gitx.RebaseStateOrphanAutostash {
 		return fmt.Sprintf("%s exists but holds no rebase (only an autostash): the KB cannot sync until it is cleared. "+
 			"Inspect it with `git -C %s stash list` and `git -C %s log -1 --stat refs/stash`, then remove the directory once you are sure nothing in it is needed",
-			e.Dir, e.Root, e.Root)
+			e.Dir, gitx.ShellQuote(e.Root), gitx.ShellQuote(e.Root))
 	}
 	return fmt.Sprintf("a git rebase is in progress in %s: finish it with `git -C %s rebase --continue` or abort it with `git -C %s rebase --abort`, then retry",
-		e.Root, e.Root, e.Root)
+		e.Root, gitx.ShellQuote(e.Root), gitx.ShellQuote(e.Root))
 }
 
 // ErrMergeInProgress refuses a rebase while a merge is open in the clone, an
@@ -97,12 +97,12 @@ func (e *BranchDivergedError) Error() string {
 	switch {
 	case e.Source == BranchSourceServer:
 		msg = fmt.Sprintf("%s: %s is checked out on branch %q but `kbs[].branch` of the server file is %q, so writes are refused to keep the KB from forking on the remote. "+
-			"Check out %q in %s (`git -C %s checkout %s`, or `checkout -b %s` if it does not exist locally), or change or remove `kbs[].branch` in the server file, then restart the server",
-			ErrBranchDiverged, e.Root, e.Branch, e.Default, e.Default, e.Root, e.Root, e.Default, e.Default)
+			"Check out %q in %s%s, or change or remove `kbs[].branch` in the server file, then restart the server",
+			ErrBranchDiverged, e.Root, e.Branch, e.Default, e.Default, e.Root, e.checkoutHint())
 	case e.Source == BranchSourceSettings:
 		msg = fmt.Sprintf("%s: %s is checked out on branch %q but the KB's configured branch (`branch` in settings.yaml on the remote's default branch) is %q, so writes are refused to keep the KB from forking on the remote. "+
-			"Check out %q in %s (`git -C %s checkout %s`, or `checkout -b %s` if it does not exist locally), or change `branch` on the default branch, then restart the server",
-			ErrBranchDiverged, e.Root, e.Branch, e.Default, e.Default, e.Root, e.Root, e.Default, e.Default)
+			"Check out %q in %s%s, or change `branch` on the default branch, then restart the server",
+			ErrBranchDiverged, e.Root, e.Branch, e.Default, e.Default, e.Root, e.checkoutHint())
 	case e.Default != "":
 		msg = fmt.Sprintf("%s: %s is checked out on branch %q but the remote's default branch is %q, so writes are refused to keep the KB from forking on the remote. "+
 			"Merge %q into %q on the remote, or check out %q in %s, then restart the server",
@@ -110,7 +110,7 @@ func (e *BranchDivergedError) Error() string {
 	case e.RemoteEmpty:
 		msg = fmt.Sprintf("%s: the remote is empty and %s is checked out on branch %q; the first push of a KB only creates %q, or `kbs[].branch` of the server file when it is set. "+
 			"Rename the branch with `git -C %s branch -m %s`, then restart the server",
-			ErrBranchDiverged, e.Root, e.Branch, gitx.DefaultBranch, e.Root, gitx.DefaultBranch)
+			ErrBranchDiverged, e.Root, e.Branch, gitx.DefaultBranch, gitx.ShellQuote(e.Root), gitx.ShellQuote(gitx.DefaultBranch))
 	default:
 		msg = fmt.Sprintf("%s: %s is checked out on branch %q, which the remote does not have, and the remote names no default branch; Cartographer never creates a branch on the remote. "+
 			"Set the remote's default branch (HEAD) to the KB's branch, or check out that branch in %s, then restart the server",
@@ -120,6 +120,17 @@ func (e *BranchDivergedError) Error() string {
 		msg += ". The clone was not switched by itself: " + e.Reason
 	}
 	return msg
+}
+
+// checkoutHint is the commands that check out Default, "" when its name cannot
+// be part of one.
+func (e *BranchDivergedError) checkoutHint() string {
+	if !gitx.Pasteable(e.Default) {
+		return ""
+	}
+	branch := gitx.ShellQuote(e.Default)
+	return fmt.Sprintf(" (`git -C %s checkout %s`, or `checkout -b %s` if it does not exist locally)",
+		gitx.ShellQuote(e.Root), branch, branch)
 }
 
 // Is makes errors.Is(err, ErrBranchDiverged) hold.

@@ -13,6 +13,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/artifactsig"
 	"github.com/BeppeTemp/cartographer/internal/audit"
 	"github.com/BeppeTemp/cartographer/internal/config"
+	"github.com/BeppeTemp/cartographer/internal/gitx"
 )
 
 // loosePermissionWarned remembers the credential files already warned about, so
@@ -224,3 +225,44 @@ func credentialHint(remote, name, credDir string) string {
 	return fmt.Sprintf("no %s credential found for KB %q: if the remote needs one, create %s or %s",
 		kind, name, filepath.Join(credDir, name+"."+kind), filepath.Join(credDir, config.DefaultCredentialName+"."+kind))
 }
+
+// loginHint is credentialHint for a clone, or a scaffold push, that failed for
+// want of a login (lacksCredential for http, a refused key for ssh), "" for any
+// other failure: a name that does not resolve or a disk that cannot be written
+// is not settled by a token or a key.
+func loginHint(err error, remote, name, credDir string) string {
+	var push scaffoldPushError
+	if errors.As(err, &push) {
+		err = push.err
+	}
+	// credentialHint is "" when the KB has the file, and only an ssh remote is
+	// refused a key.
+	out := gitx.RemoteText(err)
+	if !lacksCredential(out, remote, name, credDir) && !gitx.IsSSHKeyRefusal(out) {
+		return ""
+	}
+	return credentialHint(remote, name, credDir)
+}
+
+// cloneFailureLine is the text of a failed clone on one line of the log
+// (#3049): hint, which names the file to create, comes first, and the sentence
+// of gitx that advises a credential helper is left out beside it.
+func cloneFailureLine(text, hint string) string {
+	if remedy := gitx.RemoteRemedy(text); hint != "" && strings.Contains(remedy, "credential helper") {
+		text = strings.ReplaceAll(text, ": "+remedy, ":")
+	}
+	text = strings.Join(strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }), " ")
+	if hint == "" {
+		return text
+	}
+	return hint + " (" + text + ")"
+}
+
+// hintedCloneError carries the loginHint of a failed clone to where it is
+// logged, apart from the error: the path it names is not to be shortened.
+type hintedCloneError struct {
+	error
+	hint string
+}
+
+func (e hintedCloneError) Unwrap() error { return e.error }

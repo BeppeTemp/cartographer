@@ -25,6 +25,7 @@ func refuse(result *AppliedResult, a contract.Artifact, err error) bool {
 	if errors.Is(err, ErrInvalidArtifactFile) {
 		result.RefusedInvalid = append(result.RefusedInvalid, a)
 	}
+	noteRefusalCause(result, a, err)
 	changed := configurator.ConfigChanged(err)
 	// A hook is one too: registering a Codex hook reads config.toml.
 	if changed || (a.Kind == "mcp" || a.Kind == "hook") && errors.Is(err, configurator.ErrUnusableConfig) {
@@ -37,6 +38,17 @@ func refuse(result *AppliedResult, a contract.Artifact, err error) bool {
 	}
 	result.Warnings = append(result.Warnings, fmt.Sprintf("%s/%s not installed: %v", a.Kind, a.Name, err))
 	return true
+}
+
+// noteRefusalCause records a in RefusedCopy or RefusedLink. The copy comes
+// first: a link in the folder of the copies is not one at the destination.
+func noteRefusalCause(result *AppliedResult, a contract.Artifact, err error) {
+	switch {
+	case errors.Is(err, ErrBackupFailed):
+		result.RefusedCopy = append(result.RefusedCopy, a)
+	case errors.Is(err, ErrSymlinkDestination):
+		result.RefusedLink = append(result.RefusedLink, a)
+	}
 }
 
 // ErrSymlinkDestination is the refusal internal/safewrite returns for a

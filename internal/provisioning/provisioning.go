@@ -581,6 +581,11 @@ type AppliedResult struct {
 	// invalid name), not for its destination: no symlink is involved, and the
 	// fix is in the KB, not on the client (#2531).
 	RefusedInvalid []contract.Artifact
+	// RefusedCopy and RefusedLink are the subsets of Refused whose cause is
+	// known: the copy of the edited files failed (ErrBackupFailed), or the
+	// destination is a link. A refusal in neither, nor in RefusedInvalid or
+	// RefusedChanged, gets no advice from the final line of a sync.
+	RefusedCopy, RefusedLink []contract.Artifact
 	// RefusedRemovals: managed artifacts that could not be removed because
 	// they, or their registration, sit behind a symlink (D148). Kept apart from
 	// Refused on purpose: a refused write leaves the provider unwired, a
@@ -2296,6 +2301,7 @@ hookLoop:
 					if errors.Is(err, ErrInvalidArtifactFile) {
 						result.RefusedInvalid = append(result.RefusedInvalid, a)
 					}
+					noteRefusalCause(&result, a, err)
 					result.Warnings = append(result.Warnings, heldForPromptFile(a, opts, err))
 					carryManaged(a)
 					continue

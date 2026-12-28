@@ -436,9 +436,23 @@ func TestShellQuote(t *testing.T) {
 		"/tmp/it's":  `'/tmp/it'\''s'`,
 		"":           "''",
 	} {
-		if got := shellQuote(in); got != want {
-			t.Errorf("shellQuote(%q) = %q, want %q", in, got, want)
+		if got := ShellQuote(in); got != want {
+			t.Errorf("ShellQuote(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestPasteableOn(t *testing.T) {
+	for _, s := range []string{`a"b`, "a$b", "a`b", "a%b", "a\u201cb", "a\u201db", "a\u201eb"} {
+		if pasteableOn("windows", s) {
+			t.Errorf("pasteableOn(windows, %q) = true", s)
+		}
+		if !pasteableOn("linux", s) {
+			t.Errorf("pasteableOn(linux, %q) = false", s)
+		}
+	}
+	if !pasteableOn("windows", "feature/a;b") {
+		t.Error("pasteableOn(windows, feature/a;b) = false")
 	}
 }
 
