@@ -65,34 +65,35 @@ func buildServerHooks(cfg *config.Config, plugins []*core.Plugin) (*hooks.Regist
 			return nil, fmt.Errorf("config: hooks: hook %q: plugin %q does not implement point %q: its manifest lists %s", h.Name, h.Plugin, h.Point, strings.Join(points, ", "))
 		}
 	}
-	n := 0
-	for _, h := range cfg.Hooks {
-		if h.Point == hooks.PointIdentity {
-			n++
-		}
+	identity := hookNames(cfg.Hooks, hooks.PointIdentity)
+	if n := len(identity); n > 1 {
+		return nil, fmt.Errorf("config: hooks: %d identity hooks (%s): at most one serves the point", n, strings.Join(identity, ", "))
 	}
-	if n > 1 {
-		return nil, fmt.Errorf("config: hooks: %d identity hooks: at most one serves the point", n)
-	}
-	if n == 1 && cfg.Auth.ProxyIdentity == nil {
+	if len(identity) == 1 && cfg.Auth.ProxyIdentity == nil {
 		return nil, fmt.Errorf("config: hooks: an identity hook needs auth.proxy_identity (it names the user behind a trusted proxy)")
 	}
-	grants := 0
-	for _, h := range cfg.Hooks {
-		if h.Point == hooks.PointGrants {
-			grants++
-		}
+	grants := hookNames(cfg.Hooks, hooks.PointGrants)
+	if n := len(grants); n > 1 {
+		return nil, fmt.Errorf("config: hooks: %d grants hooks (%s): at most one serves the point", n, strings.Join(grants, ", "))
 	}
-	if grants > 1 {
-		return nil, fmt.Errorf("config: hooks: %d grants hooks: at most one serves the point", grants)
-	}
-	if grants == 1 && cfg.Auth.ProxyIdentity == nil {
+	if len(grants) == 1 && cfg.Auth.ProxyIdentity == nil {
 		return nil, fmt.Errorf("config: hooks: a grants hook needs auth.proxy_identity (it grants to the person behind a trusted proxy)")
 	}
 	return hooks.NewRegistry(cfg.Hooks, hooks.Options{
 		CredentialsDir: dir,
 		Approved:       func(plugin, _ string) bool { return loaded[plugin] != nil },
 	})
+}
+
+// hookNames are the names of the entries on a point, in the order of the file.
+func hookNames(entries []hooks.Hook, point string) []string {
+	var out []string
+	for _, h := range entries {
+		if h.Point == point {
+			out = append(out, h.Name)
+		}
+	}
+	return out
 }
 
 // configuredPoints are the points the config wires to the plugin. The advice

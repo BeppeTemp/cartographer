@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"sync"
@@ -68,7 +67,7 @@ func (c *identityCache) resolve(r *http.Request, via auth.Principal, header auth
 	if err != nil {
 		peer = r.RemoteAddr
 	}
-	out := c.reg.Decide(r.Context(), c.hook.Name, hooks.Request{Fields: map[string]any{
+	out := c.reg.Decide(r.Context(), c.hook.Name, hooks.Request{Check: checkIdentityAnswer, Fields: map[string]any{
 		"peer":           peer,
 		"token_id":       via.ID,
 		"headers":        headers,
@@ -84,12 +83,8 @@ func (c *identityCache) resolve(r *http.Request, via auth.Principal, header auth
 		return auth.Identity{}, false, nil // fail_open (or observing): the header identity stays
 	}
 	id, supplied, err := parseIdentityAnswer(out.Answer)
-	if err != nil {
-		log.Printf("hook %s: malformed identity answer: %v", c.hook.Name, err)
-		if c.hook.FailurePolicy == hooks.FailClosed {
-			return auth.Identity{}, false, auth.ErrIdentityUnavailable
-		}
-		return auth.Identity{}, false, nil
+	if err != nil { // unreachable: the call's Check refused it
+		return auth.Identity{}, false, auth.ErrIdentityUnavailable
 	}
 	c.store(key, identityEntry{id: id, supplied: supplied, exp: now.Add(c.hook.CacheTTL)}, now)
 	return id, supplied, nil
@@ -109,6 +104,18 @@ func (c *identityCache) store(key [sha256.Size]byte, e identityEntry, now time.T
 		}
 	}
 	c.m[key] = e
+}
+
+// checkIdentityAnswer is the identity point's hooks.Request.Check. A deny
+// carries no identity to read.
+func checkIdentityAnswer(a hooks.Answer) error {
+	if a.Decision == hooks.Deny {
+		return nil
+	}
+	if _, _, err := parseIdentityAnswer(a); err != nil {
+		return fmt.Errorf("malformed identity answer: %w", err)
+	}
+	return nil
 }
 
 // parseIdentityAnswer reads {user, groups}; no user is no opinion. The limits

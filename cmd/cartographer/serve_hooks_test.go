@@ -30,7 +30,7 @@ func sinkRegistry(t *testing.T, blocking bool) *hooks.Registry {
 	return reg
 }
 
-// AC-grants-hook-7
+// AC-grants-hook-7, AC-grants-malformed-is-a-failure-3
 func TestBuildServerHooksGrants(t *testing.T) {
 	grants := hooks.Hook{Name: "acme/forge", Point: hooks.PointGrants}
 	second := hooks.Hook{Name: "acme/idp", Point: hooks.PointGrants}
@@ -39,7 +39,10 @@ func TestBuildServerHooksGrants(t *testing.T) {
 		cfg  config.Config
 		want string
 	}{
-		{config.Config{CredentialsDir: t.TempDir(), Auth: proxy, Hooks: []hooks.Hook{grants, second}}, "2 grants hooks: at most one serves the point"},
+		{config.Config{CredentialsDir: t.TempDir(), Auth: proxy, Hooks: []hooks.Hook{grants, second}}, "2 grants hooks (" + grants.Name + ", " + second.Name + "): at most one serves the point"},
+		{config.Config{CredentialsDir: t.TempDir(), Auth: proxy, Hooks: []hooks.Hook{
+			{Name: "acme/who", Point: hooks.PointIdentity}, {Name: "acme/also", Point: hooks.PointIdentity},
+		}}, "2 identity hooks (acme/who, acme/also): at most one serves the point"},
 		{config.Config{CredentialsDir: t.TempDir(), Hooks: []hooks.Hook{grants}}, "a grants hook needs auth.proxy_identity"},
 	} {
 		if _, err := buildServerHooks(&c.cfg, nil); err == nil || !strings.Contains(err.Error(), c.want) {
