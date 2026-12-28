@@ -198,7 +198,7 @@ func ScopedCheckVisible(k *kb.KB, ids []okf.ConceptID, visible func(okf.ConceptI
 				}
 				emitFor(u)(newFinding("broken_link", Finding{
 					Path:    okf.IDToPath(u),
-					Message: "broken link to " + okf.IDToPath(id),
+					Message: "broken link to " + brokenLinkTarget(id),
 				}))
 			}
 			// The curated index that listed it is not in the graph: a line still
@@ -384,7 +384,7 @@ func goneIndexLink(k *kb.KB, id okf.ConceptID, contractOf func(string) (kb.MapCo
 		if t == id || strings.TrimSuffix(string(t), "/index") == string(id) {
 			return newFinding("broken_link", Finding{
 				Path:    indexPath,
-				Message: "broken link to " + okf.IDToPath(id) + ": a line of the index that cites it beside other concepts is kept, edit it with index_patch, then delete",
+				Message: "broken link to " + brokenLinkTarget(id) + ": a line of the index that cites it beside other concepts is kept, edit it with index_patch, then delete",
 			}), true
 		}
 	}
@@ -441,7 +441,7 @@ func sortedIDs(set map[okf.ConceptID]struct{}) []okf.ConceptID {
 func BrokenLinkTo(relPath string, target okf.ConceptID) Finding {
 	return newFinding("broken_link", Finding{
 		Path:    relPath,
-		Message: "broken link to " + okf.IDToPath(target),
+		Message: "broken link to " + brokenLinkTarget(target),
 	})
 }
 

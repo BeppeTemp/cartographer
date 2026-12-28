@@ -696,7 +696,7 @@ func dropRetiredFromBlocks(doc *yaml.Node, retired map[string]bool) {
 			return
 		}
 		kept := filterBlock(block, prefix, retired)
-		if len(kept) == 0 {
+		if strings.TrimSpace(strings.Join(kept, "")) == "" {
 			n.FootComment = user
 			return
 		}
@@ -716,6 +716,11 @@ func dropRetiredFromBlocks(doc *yaml.Node, retired map[string]bool) {
 	}
 	walk(root, nil)
 }
+
+// DropFromBlocks takes the entries of r out of the available-settings blocks of
+// doc, for a caller about to move a mapping: a block is filtered by the path of
+// the mapping that holds it, so this runs before the move (#3065).
+func (r Registry) DropFromBlocks(doc *yaml.Node) { dropRetiredFromBlocks(doc, r.retiredPaths()) }
 
 // filterBlock drops, from the lines of a block, the entries whose path is
 // retired, and the description lines directly above each. prefix is the path of

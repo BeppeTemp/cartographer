@@ -873,7 +873,7 @@ func linkFindings(k *kb.KB, id okf.ConceptID, relPath, linkBase, body string, ex
 		if !exists(target) {
 			f := newFinding("broken_link", Finding{
 				Path:    relPath,
-				Message: fmt.Sprintf("broken link to %s", targetPath),
+				Message: "broken link to " + brokenLinkTarget(target),
 			})
 			if fix, ok := rebasable[targetPath]; ok {
 				f.Fix = fix
@@ -1553,6 +1553,15 @@ func checkCuratedIndex(k *kb.KB, folder, indexPath string, candidates []okf.Conc
 	}
 }
 
+// brokenLinkTarget names the target of a broken link: the page's path, or a
+// target ending in "/" (a folder) as written.
+func brokenLinkTarget(id okf.ConceptID) string {
+	if strings.HasSuffix(string(id), "/") {
+		return string(id)
+	}
+	return okf.IDToPath(id)
+}
+
 // checkIndexLinks reports every link in an index body whose target does not
 // resolve, as broken_link on the index itself.
 func checkIndexLinks(k *kb.KB, indexPath, body string, findings *[]Finding, exists func(okf.ConceptID) bool) {
@@ -1562,7 +1571,7 @@ func checkIndexLinks(k *kb.KB, indexPath, body string, findings *[]Finding, exis
 		if !exists(target) {
 			*findings = append(*findings, newFinding("broken_link", Finding{
 				Path:    indexPath,
-				Message: fmt.Sprintf("broken link to %s", okf.IDToPath(target)),
+				Message: "broken link to " + brokenLinkTarget(target),
 			}))
 		}
 	}

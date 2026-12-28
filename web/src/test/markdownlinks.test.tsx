@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { assetPathOf, Markdown, resolveConceptHref } from "../components/Markdown";
@@ -272,5 +272,38 @@ describe("a relative link stays in the page", () => {
     const { container } = render(<Markdown>{"[[ops/dns]]"}</Markdown>);
     expect(container.querySelector("a")).toBeNull();
     expect(container.textContent).toBe("ops/dns");
+  });
+});
+
+// AC-second-round-fixes-4
+describe("a click on a concept link", () => {
+  const cross = [{ direction: "out" as const, kb: "kb-b", id: "infra/dns", state: "resolved" as const }];
+  const show = () => {
+    const onNavigate = vi.fn();
+    const onOpenCross = vi.fn();
+    render(
+      <Markdown cross={cross} onNavigate={onNavigate} onOpenCross={onOpenCross}>
+        {"[[ops/dns]] and [[kb:kb-b/infra/dns]]"}
+      </Markdown>,
+    );
+    return [
+      [screen.getByRole("link", { name: "ops/dns" }), onNavigate],
+      [screen.getByRole("link", { name: "kb:kb-b/infra/dns" }), onOpenCross],
+    ] as const;
+  };
+
+  it("navigates and stops the browser's action when plain", () => {
+    for (const [link, open] of show()) {
+      // false: the default action was prevented.
+      expect(fireEvent.click(link)).toBe(false);
+      expect(open).toHaveBeenCalledOnce();
+    }
+  });
+
+  it.each(["ctrlKey", "metaKey", "shiftKey", "altKey"])("is left to the browser with %s", (key) => {
+    for (const [link, open] of show()) {
+      expect(fireEvent.click(link, { [key]: true })).toBe(true);
+      expect(open).not.toHaveBeenCalled();
+    }
   });
 });

@@ -15,6 +15,7 @@ import (
 
 	"github.com/BeppeTemp/cartographer/internal/audit"
 	"github.com/BeppeTemp/cartographer/internal/auth"
+	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/plugin/core"
 )
 
@@ -31,6 +32,7 @@ type relayFixture struct {
 	slowWait         time.Duration
 	// emit is the body of the tool "emit", set by the stream tests.
 	emit func(ctx context.Context, sink core.PageSink) (string, error)
+	kb   *kb.KB // the KB mounted as kb-a
 }
 
 // relayTools registers, on kb-a, the tools the relay tests call: list (atlas,
@@ -89,6 +91,7 @@ func newRelayFixture(t *testing.T, ts *auth.TokenStore) *relayFixture {
 	}
 	multi := NewMultiKBServer("test")
 	k := setupTestKB(t)
+	f.kb = k
 	f.audit = filepath.Join(t.TempDir(), "audit.jsonl")
 	l, err := audit.OpenWithOptions(f.audit, audit.Options{})
 	if err != nil {
@@ -169,6 +172,26 @@ func TestPluginRelay_CallsAnAtlasReadOnlyTool(t *testing.T) {
 	body := decodeUI(t, rr)
 	if msg, _ := body["error"].(string); rr.Code != http.StatusOK || len(msg) != relayMaxError {
 		t.Errorf("failed tool: %d, error length %d", rr.Code, len(msg))
+	}
+}
+
+// AC-second-round-fixes-3: where the doctor proposal is due, a plugin page gets
+// its tool's result alone, plain and streamed, and claims no window.
+func TestPluginRelay_NoDoctorProposalInThePagesResult(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t, auth.NewTokenStore(nil))
+	f.emit = emits("the end", nil, "part")
+	if rr := f.call(t, "list"); decodeUI(t, rr)["result"] != "the list" {
+		t.Errorf("plain answer: %s", rr.Body)
+	}
+	srv, _ := streamServer(t, f)
+	_, _, last := readStream(t, send(t, srv, streamRequest(t, context.Background(), srv.URL, "emit")))
+	if last["result"] != "the end" {
+		t.Errorf("streamed answer: %v", last)
+	}
+	next := f.multi.set().servers["kb-a"].callTool(provisionedLocal(), "search", json.RawMessage(`{"query":"runbook"}`))
+	if !nudged(next) {
+		t.Errorf("the agent's next call got no proposal: %+v", next.Content)
 	}
 }
 
