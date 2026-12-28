@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/kb"
 )
@@ -184,7 +185,7 @@ func gitWrap(k *kb.KB, t Tool) Tool {
 					previewArmed = false
 					if err := k.DiscardUncommitted(); err != nil {
 						fmt.Fprintf(os.Stderr, "cartographer: restore after a dry run of %s failed: %v\n", orig.Name, err)
-						res = errorResult(fmt.Sprintf("dry_run: could not restore the working tree: %s; %s", hideKBRoot(k, err.Error()), leftNote(k)))
+						res = errorResult(fmt.Sprintf("dry_run: could not restore the working tree: %s; %s", callerGitText(ctx, k, err.Error()), leftNote(k)))
 						// The audit pair says read_only for a dry run: mark the one
 						// that left files behind so a write filter finds it.
 						res.AuditResources = map[string]string{"dry_run_restore_failed": "true"}
@@ -215,7 +216,7 @@ func gitWrap(k *kb.KB, t Tool) Tool {
 				}
 				if commitErr != nil {
 					fmt.Fprintf(os.Stderr, "cartographer: git commit failed (%s): %v\n", orig.Name, commitErr)
-					res = commitFailureResult(k, orig.Name, commitErr, cleanBefore)
+					res = commitFailureResult(ctx, k, orig.Name, commitErr, cleanBefore)
 					return nil
 				}
 				// Step 2 / D76-WP4: push after the commit. If SyncOutDebounce
@@ -292,7 +293,7 @@ func discardFailedWrite(k *kb.KB, tool string, res *ToolResult) bool {
 // rollback); otherwise they stay uncommitted, as the error says, because the tree
 // also holds work that is not this call's. The error holds git's own text, which
 // names the lock file and says to remove it when no git runs in the clone.
-func commitFailureResult(k *kb.KB, tool string, commitErr error, cleanBefore bool) ToolResult {
+func commitFailureResult(ctx context.Context, k *kb.KB, tool string, commitErr error, cleanBefore bool) ToolResult {
 	fmt.Fprintf(os.Stderr, "cartographer: git commit failed (%s): %v\n", tool, commitErr)
 	note := "the changes are left uncommitted in the working tree"
 	if cleanBefore {
@@ -306,7 +307,7 @@ func commitFailureResult(k *kb.KB, tool string, commitErr error, cleanBefore boo
 	if note != discardedNote {
 		k.SetGitStatus("failed", fmt.Errorf("%s: %w", kb.CommitFailed, commitErr))
 	}
-	return errorResult(fmt.Sprintf("%s: not saved, the commit failed: %s; %s", tool, hideKBRoot(k, commitErr.Error()), note))
+	return errorResult(fmt.Sprintf("%s: not saved, the commit failed: %s; %s", tool, callerGitText(ctx, k, commitErr.Error()), note))
 }
 
 // leftNote words the answer of a failed restore from the tree as it is (#2265):
@@ -324,11 +325,12 @@ func leftNote(k *kb.KB) string {
 	return note
 }
 
-// hideKBRoot replaces the KB's absolute root in text a remote caller will read
-// with "<kb>" (#2262): git's errors name the lock file by its full path, which
-// is a server path. The server log keeps the full text. The root is matched as
-// given, slash-normalised and symlink-resolved, longest first.
-func hideKBRoot(k *kb.KB, text string) string {
+// replaceKBRoot replaces the KB's absolute root in text a caller will read
+// (#2262): git's errors name the lock file by its full path, which is a server
+// path. The server log keeps the full text. The root is matched as given,
+// slash-normalised and symlink-resolved, longest first. A tool words its error
+// through callerGitText, which decides who reads the folder.
+func replaceKBRoot(k *kb.KB, text, with string) string {
 	roots := []string{k.Root, filepath.ToSlash(k.Root)}
 	if r, err := filepath.EvalSymlinks(k.Root); err == nil {
 		roots = append(roots, r, filepath.ToSlash(r))
@@ -336,7 +338,7 @@ func hideKBRoot(k *kb.KB, text string) string {
 	sort.Slice(roots, func(i, j int) bool { return len(roots[i]) > len(roots[j]) })
 	for _, r := range roots {
 		if r != "" && r != "." && r != string(filepath.Separator) {
-			text = strings.ReplaceAll(text, r, "<kb>")
+			text = strings.ReplaceAll(text, r, with)
 		}
 	}
 	return text
@@ -359,7 +361,9 @@ func syncInForWrite(ctx requestContext, k *kb.KB) (ToolResult, bool) {
 		n, reserved, other := handleConflictError(k, rce)
 		return errorResult(callerConflictMessage(ctx, k, n, reserved, other) + openConflictCount(k)), true
 	}
-	return errorResult(syncFailureMessage(k, syncErr)), true
+	res := errorResult(syncFailureMessage(ctx, k, syncErr))
+	res.gitWorded = true
+	return res, true
 }
 
 // commitTrailerBlock builds the one trailer paragraph of a write's commit, in
@@ -557,8 +561,8 @@ func normalizeReason(raw string) string {
 // syncFailureMessage words a refused write: when local commits are waiting to
 // be pushed (D311 refuses a write on a base it cannot verify), say plainly that
 // nothing was written and why.
-func syncFailureMessage(k *kb.KB, syncErr error) string {
-	reason := hideKBRoot(k, hideRemote(k, syncErr.Error()))
+func syncFailureMessage(ctx context.Context, k *kb.KB, syncErr error) string {
+	reason := callerGitText(ctx, k, syncErr.Error())
 	if n := k.GitStatusSnapshot().UnpushedCommits; n != nil && *n > 0 {
 		return fmt.Sprintf("nothing was written: %d local commit(s) are not yet pushed and syncing with the remote failed: %s; fix the cause, then retry", *n, reason)
 	}
@@ -567,8 +571,9 @@ func syncFailureMessage(k *kb.KB, syncErr error) string {
 
 // statusError is the git status error a connection may be shown: the full text
 // for one that addresses the operator, the neutral rendering (no cartographer
-// command, D1101) for any other when the error offers one. Neither names a
-// path of the server's disk (#2930).
+// command, D1101) for any other when the error offers one. callerGitText then
+// words it: the clone's folder is read only by a token on the whole KB, and a
+// remote that is a directory of the server by nobody (#2930).
 func statusError(ctx context.Context, k *kb.KB, s kb.GitStatus) string {
 	text := s.LastError
 	if s.LastErrorNeutral != "" && !addressesOperator(ctx) {
@@ -577,7 +582,36 @@ func statusError(ctx context.Context, k *kb.KB, s kb.GitStatus) string {
 	if text == "" {
 		return ""
 	}
-	return hideKBRoot(k, hideRemote(k, text))
+	return callerGitText(ctx, k, text)
+}
+
+// callerGitText words a git error for the caller of a tool, never with "<kb>"
+// in place of the folder (#3050): whoever holds the whole KB reads the folder.
+// The others read the KB's name: for a rebase left open, that the operator has
+// the command in the log (written here: not every path that reports the rebase
+// logs it), and for any other error the same cause, and command, without the
+// folder.
+func callerGitText(ctx context.Context, k *kb.KB, text string) string {
+	name := kbName(k)
+	text = strings.ReplaceAll(text, "kb reauthor <kb>", "kb reauthor "+name)
+	text = hideRemote(k, text)
+	if auth.PrincipalFromContext(ctx).Policy.AllowsWholeKB(name, false) {
+		return text
+	}
+	if isOpenRebaseText(text) {
+		log.Printf("kb %q: %s", name, text)
+		return fmt.Sprintf("a git rebase was left in the clone of KB %q, which cannot sync until it is cleared: the server's operator has the command in the server log", name)
+	}
+	text = strings.ReplaceAll(text, "git -C "+gitx.ShellQuote(k.Root)+" ", "git ")
+	return replaceKBRoot(k, text, fmt.Sprintf("the clone of KB %q", name))
+}
+
+// isOpenRebaseText reports the text of kb.ErrRebaseStatePresent, or of a gitx
+// failure that says it left a rebase open.
+func isOpenRebaseText(text string) bool {
+	return strings.Contains(text, "a git rebase is in progress in ") ||
+		strings.Contains(text, "holds no rebase (only an autostash)") ||
+		strings.Contains(text, "a rebase is also left in progress in ")
 }
 
 // hideRemote redacts the credentials of origin's fetch and push URLs in text

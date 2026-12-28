@@ -194,8 +194,9 @@ func retryClones(ctx context.Context, cfg *config.Config, pending []cloneRetry, 
 				restart(r.name)
 				return
 			}
-			log.Printf("ERROR: KB %q (remote %s) is still skipped, the clone failed again (next try in %s): %v",
-				r.name, gitx.RedactRemoteURL(r.spec.Remote), min(delay*2, cloneRetryMax), err)
+			log.Printf("ERROR: KB %q (remote %s) is still skipped, the clone failed again (next try in %s): %s",
+				r.name, gitx.RedactRemoteURL(r.spec.Remote), min(delay*2, cloneRetryMax),
+				cloneFailureLine(err.Error(), loginHint(err, r.spec.Remote, r.name, cfg.CredentialsPath())))
 			skipped.Set(mcpserver.SkippedKB{Name: r.name, Reason: skipReason(err, r.spec.Remote, r.name, cfg.CredentialsPath()), Retrying: true})
 		}
 		delay = min(delay*2, cloneRetryMax)

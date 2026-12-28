@@ -475,14 +475,12 @@ func bootstrapKBs(cfg *config.Config, phase func(string)) kbBootstrap {
 			clones = clones[1:]
 			if err != nil {
 				reason := skipReason(err, spec.Remote, name, credDir)
-				if hint := credentialHint(spec.Remote, name, credDir); hint != "" {
-					err = fmt.Errorf("%w\n%s", err, hint)
-				}
+				line := cloneFailureLine(err.Error(), loginHint(err, spec.Remote, name, credDir))
 				if cfg.HTTP == "" {
-					log.Fatalf("KB remote %q: %v", gitx.RedactRemoteURL(spec.Remote), err)
+					log.Fatalf("KB remote %q: %s", gitx.RedactRemoteURL(spec.Remote), line)
 				}
 				// The others still serve (#1963): this one is reported and the clone retried.
-				log.Printf("ERROR: KB %q (remote %s) is skipped, the clone failed: %v", name, gitx.RedactRemoteURL(spec.Remote), err)
+				log.Printf("ERROR: KB %q (remote %s) is skipped, the clone failed: %s", name, gitx.RedactRemoteURL(spec.Remote), line)
 				skipped.Set(mcpserver.SkippedKB{Name: name, Reason: reason, Retrying: true})
 				retries = append(retries, cloneRetry{spec: spec, name: name})
 				continue

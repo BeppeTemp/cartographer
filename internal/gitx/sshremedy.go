@@ -163,6 +163,19 @@ func sshPassphraseHelp(goos, key string) string {
 	return fmt.Sprintf("load it once into an agent: eval \"$(ssh-agent -s)\" && ssh-add %s", key)
 }
 
+// IsSSHKeyRefusal reports whether git's output says an SSH remote refused the
+// login for want of a key, or a key's passphrase could not be asked for.
+func IsSSHKeyRefusal(output string) bool {
+	denied, pass := sshRefusal(output)
+	return denied || pass
+}
+
+func sshRefusal(output string) (denied, pass bool) {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "permission denied (publickey"),
+		strings.Contains(lower, "enter passphrase") || strings.Contains(lower, "no tty present")
+}
+
 // sshRemedy classifies an SSH authentication failure of remote from git's
 // output and this machine's agent and key files, or returns "" when output is
 // not one (the generic remoteRemedy row then applies). Three cases: no key at
@@ -173,9 +186,7 @@ func sshRemedy(ctx context.Context, remote, output string) string {
 	if host == "" {
 		return ""
 	}
-	lower := strings.ToLower(output)
-	denied := strings.Contains(lower, "permission denied (publickey")
-	pass := strings.Contains(lower, "enter passphrase") || strings.Contains(lower, "no tty present")
+	denied, pass := sshRefusal(output)
 	if !denied && !pass {
 		return ""
 	}

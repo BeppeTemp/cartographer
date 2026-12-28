@@ -27,9 +27,10 @@ const exitPartiallyConnected = 3
 var connectNotWired []string
 
 // connectLinkRefused is set when a connect run of this process had a part
-// refused for a symlink destination (not for an artifact's own content), so
-// setup's closing line gives the symlink hint only then.
-var connectLinkRefused bool
+// refused for a symlink destination, so setup's closing line gives the symlink
+// hint only then; connectCopyFailed and connectInvalidRefused do the same for a
+// copy that could not be made and for an artifact's own content.
+var connectLinkRefused, connectCopyFailed, connectInvalidRefused, connectMarkersCorrupt bool
 
 // connectUnusableConfig is set when a provider's config file was refused as not
 // valid JSON or TOML: setup's closing line gives that fix, not the symlink one.
@@ -161,34 +162,39 @@ func symlinkHint(p string) string {
 	return fmt.Sprintf(" (replace the link or list it under providers.%s.allow_symlinks with cartographer client symlinks %s --add <link>)", p, p)
 }
 
-// invalidKinds returns, per provider, the parts of skipped that are kinds of
-// artifact refused only for their own content (AppliedResult.RefusedInvalid):
-// no symlink is involved, so they get no symlink hint (#2531). A kind that also
-// has an artifact refused for its destination is not in the set.
-func invalidKinds(applied map[string]provisioning.AppliedResult) map[string][]string {
-	out := map[string][]string{}
-	for p, r := range applied {
-		invalid := map[string]bool{}
-		for _, a := range r.RefusedInvalid {
-			invalid[a.Kind+"\x00"+a.Name+"\x00"+a.Source] = true
-		}
-		link := map[string]bool{}
-		var kinds []string
-		for _, a := range r.Refused {
-			if containsArtifact(r.RefusedChanged, a) {
-				continue // neither a link nor its own content
+// partsByCause sorts the skipped parts of a provider by the cause of the
+// refusal, as the last line of sync does (#3048). A kind of artifact refused for
+// several causes is in each; a config or client file is in none.
+type partsByCause struct{ link, copy, markers, invalid, unknown []string }
+
+// corruptMCP says the MCP entry was refused for a corrupted marker block
+// (applyMCPEntriesRefusals), which is no link.
+func byCause(skipped []string, r provisioning.AppliedResult, corruptMCP bool) partsByCause {
+	var out partsByCause
+	for _, part := range skipped {
+		switch part {
+		case partChangedFile, partChangedConfig, partUnusableConfig:
+		case partMCPEntry, partBootstrapHook, partFindingsHook:
+			if part == partMCPEntry && corruptMCP {
+				out.markers = append(out.markers, part)
+				continue
 			}
-			part := pluralKind(escapeControl(a.Kind))
-			if invalid[a.Kind+"\x00"+a.Name+"\x00"+a.Source] {
-				kinds = appendUnique(kinds, part)
-			} else {
-				link[part] = true
+			// Refused by the guard on the client's own files: a link.
+			out.link = append(out.link, part)
+		default:
+			c := refusalCauses(r, part)
+			if c.link {
+				out.link = append(out.link, part)
 			}
-		}
-		kinds = slices.DeleteFunc(kinds, func(k string) bool { return link[k] })
-		sort.Strings(kinds)
-		if len(kinds) > 0 {
-			out[p] = kinds
+			if c.copy {
+				out.copy = append(out.copy, part)
+			}
+			if c.invalid {
+				out.invalid = append(out.invalid, part)
+			}
+			if c.unknown || c == (causes{}) {
+				out.unknown = append(out.unknown, part)
+			}
 		}
 	}
 	return out
@@ -197,23 +203,31 @@ func invalidKinds(applied map[string]provisioning.AppliedResult) map[string][]st
 // providerStatusLine is the line `connect` prints for one provider after a real
 // run: connected (nothing refused), partially connected (some parts refused) or
 // not connected (the MCP entry was refused, whatever else was written). The
-// second result is false when the provider is not fully wired. invalid names the
-// parts refused for their own content, which are not a symlink's.
-func providerStatusLine(p string, skipped, invalid []string) (string, bool) {
+// second result is false when the provider is not fully wired. applied tells the
+// cause of each refused kind of artifact, corruptMCP that of the MCP entry, and
+// copies is the folder of the copies of edited files.
+func providerStatusLine(p string, skipped []string, applied provisioning.AppliedResult, corruptMCP bool, copies string) (string, bool) {
 	if len(skipped) == 0 {
 		return "connected: " + p, true
 	}
-	var link []string
-	for _, part := range skipped {
-		switch {
-		case part == partChangedFile, part == partChangedConfig, part == partUnusableConfig, slices.Contains(invalid, part):
-		default:
-			link = append(link, part)
-		}
-	}
+	parts := byCause(skipped, applied, corruptMCP)
+	link := parts.link
 	var refusedClause string
-	if len(invalid) > 0 {
-		refusedClause = fmt.Sprintf("%s: refused artifact, the KB holds one this client refuses: the warning above names it and the fix", strings.Join(invalid, ", "))
+	if len(parts.invalid) > 0 {
+		refusedClause = fmt.Sprintf("%s: refused artifact, the KB holds one this client refuses: the warning above names it and the fix", strings.Join(parts.invalid, ", "))
+	}
+	var copyClause string
+	if len(parts.copy) > 0 {
+		copyClause = fmt.Sprintf("%s: the edited files could not be copied: close the program that holds them, or check space and write access in %s, then run sync again", strings.Join(parts.copy, ", "), escapeControl(copies))
+	}
+	var markerClause string
+	if len(parts.markers) > 0 {
+		markerClause = strings.Join(parts.markers, ", ") + " skipped: its marker block is corrupted: fix the markers by hand (`cartographer doctor` lists the file)"
+	}
+	// No advice for a cause nobody recognised.
+	var unknownClause string
+	if len(parts.unknown) > 0 {
+		unknownClause = strings.Join(parts.unknown, ", ") + " skipped"
 	}
 	const changedClause = "a client file was changed by another process while it was being updated: run sync again; the warnings above name what was skipped"
 	changed := slices.Contains(skipped, partChangedFile)
@@ -237,17 +251,30 @@ func providerStatusLine(p string, skipped, invalid []string) (string, bool) {
 	}
 	switch {
 	case slices.Contains(skipped, partChangedConfig):
-		return with(fmt.Sprintf("not connected: %s (its config file was changed by another process while it was being updated: run sync again)", p), linkClause+hint, refusedClause), false
+		return with(fmt.Sprintf("not connected: %s (its config file was changed by another process while it was being updated: run sync again)", p), linkClause+hint, markerClause, copyClause, refusedClause, unknownClause), false
 	case slices.Contains(skipped, partUnusableConfig):
 		line := fmt.Sprintf("not connected: %s (its config file is not valid JSON or TOML: the warning above names it; fix it, or move it aside, then run sync)", p)
 		// Parts refused for another cause in the same run are named too.
-		return with(line, linkClause+hint, refusedClause, changedToo), false
+		return with(line, linkClause+hint, markerClause, copyClause, refusedClause, unknownClause, changedToo), false
 	case slices.Contains(skipped, partMCPEntry):
-		return fmt.Sprintf("not connected: %s (%s)%s", p, with(linkClause, refusedClause, changedToo), hint), false
-	case changed && len(link) == 0 && refusedClause == "":
+		var clauses []string
+		for _, c := range []string{linkClause, markerClause, copyClause, refusedClause, unknownClause, changedToo} {
+			if c != "" {
+				clauses = append(clauses, c)
+			}
+		}
+		return fmt.Sprintf("not connected: %s (%s)%s", p, strings.Join(clauses, "; "), hint), false
+	case changed && len(link) == 0 && copyClause == "" && refusedClause == "" && unknownClause == "":
 		return fmt.Sprintf("partially connected: %s (%s)", p, changedClause), false
 	default:
+		// The unknown cause goes first: the hint at the end is not its advice.
 		var clauses []string
+		if len(parts.unknown) > 0 {
+			clauses = append(clauses, strings.Join(parts.unknown, ", "))
+		}
+		if copyClause != "" {
+			clauses = append(clauses, copyClause)
+		}
 		if len(link) > 0 {
 			clauses = append(clauses, strings.Join(link, ", ")+": destination is a symlink")
 		}
@@ -263,18 +290,21 @@ func providerStatusLine(p string, skipped, invalid []string) (string, bool) {
 // printProviderStatuses prints providerStatusLine for each provider and returns
 // the exit code the run earns: exitPartiallyConnected when any is not fully
 // wired, 0 otherwise.
-func printProviderStatuses(w io.Writer, providers []string, skipped map[string][]string, applied map[string]provisioning.AppliedResult) int {
+func printProviderStatuses(w io.Writer, providers []string, skipped map[string][]string, applied map[string]provisioning.AppliedResult, corruptMCP []string, copies string) int {
 	code := 0
-	invalid := invalidKinds(applied)
 	for _, p := range providers {
-		line, ok := providerStatusLine(p, skipped[p], invalid[p])
+		corrupt := slices.Contains(corruptMCP, p)
+		line, ok := providerStatusLine(p, skipped[p], applied[p], corrupt, copies)
+		parts := byCause(skipped[p], applied[p], corrupt)
+		connectMarkersCorrupt = connectMarkersCorrupt || len(parts.markers) > 0
+		connectLinkRefused = connectLinkRefused || len(parts.link) > 0
+		connectCopyFailed = connectCopyFailed || len(parts.copy) > 0
+		connectInvalidRefused = connectInvalidRefused || len(parts.invalid) > 0
 		for _, part := range skipped[p] {
 			if part == partChangedConfig || part == partChangedFile {
 				connectChangedConfig = true
 			} else if part == partUnusableConfig {
 				connectUnusableConfig = true
-			} else if !slices.Contains(invalid[p], part) {
-				connectLinkRefused = true
 			}
 		}
 		fmt.Fprintln(w, line)
@@ -284,6 +314,30 @@ func printProviderStatuses(w io.Writer, providers []string, skipped map[string][
 		}
 	}
 	return code
+}
+
+// setupRefusalFix is the advice of setup's closing line for the refusals of its
+// connect runs, "" when the cause is not known.
+func setupRefusalFix() string {
+	const linkFix = "Replace the symlink named in the warnings above with a regular file or directory, or list it under providers.<provider>.allow_symlinks with `cartographer client symlinks <provider> --add <link>`"
+	const unusableFix = "A client config file is not valid JSON or TOML: the warning above names it; fix it, or move it aside (it is never deleted for you)"
+	switch {
+	case connectChangedConfig && !connectUnusableConfig && !connectLinkRefused:
+		return "A client config file was changed by another process while it was being updated: the warning above names it, nothing was written"
+	case connectUnusableConfig && !connectLinkRefused:
+		return unusableFix
+	case connectUnusableConfig:
+		return unusableFix + ". Also: " + strings.ToLower(linkFix[:1]) + linkFix[1:]
+	case connectLinkRefused || len(connectNotWired) == 0:
+		return linkFix
+	case connectMarkersCorrupt:
+		return "A marker block is corrupted: fix the markers by hand (`cartographer doctor` lists the file)"
+	case connectCopyFailed:
+		return "The edited files could not be copied: close the program that holds them, or check space and write access in the folder named above"
+	case connectInvalidRefused:
+		return "The KB holds an artifact this client refuses: the warning above names it and the fix (in the KB, not on this machine)"
+	}
+	return ""
 }
 
 // notWired names the providers of skipped that are not fully connected, with

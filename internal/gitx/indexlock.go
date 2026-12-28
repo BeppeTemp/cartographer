@@ -35,10 +35,10 @@ func indexLockHint(dir, out string) string {
 	return fmt.Sprintf("\ncartographer: %s is a lock left by a git that did not finish: if no git process runs in %s, remove that file", lock, dir)
 }
 
-// shellQuote makes s one word of a command the operator pastes: untouched when it
+// ShellQuote makes s one word of a command the operator pastes: untouched when it
 // holds only safe characters, otherwise single-quoted (POSIX) or double-quoted
 // (Windows, where single quotes are not quoting).
-func shellQuote(s string) string {
+func ShellQuote(s string) string {
 	if s != "" && strings.IndexFunc(s, func(r rune) bool {
 		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-:+=@%\\", r))
 	}) < 0 {
@@ -48,6 +48,16 @@ func shellQuote(s string) string {
 		return `"` + s + `"`
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// Pasteable reports whether ShellQuote makes s one word of a command on this
+// system. On Windows cmd and PowerShell still read some characters between double
+// quotes: print no command around such a value.
+func Pasteable(s string) bool { return pasteableOn(runtime.GOOS, s) }
+
+func pasteableOn(goos, s string) bool {
+	// PowerShell takes the curly double quotes for a double quote.
+	return goos != "windows" || !strings.ContainsAny(s, "\"$`%\u201c\u201d\u201e")
 }
 
 // abortRebaseIfStarted aborts the rebase a refused pull or rebase may have begun,
@@ -66,7 +76,7 @@ func abortRebaseIfStarted(dir string) string {
 	if _, ok := RebaseInProgress(dir); !ok {
 		return ""
 	}
-	return fmt.Sprintf("\ncartographer: a rebase is also left in progress in %s: after removing the lock, run `git -C %s rebase --abort`", dir, shellQuote(dir))
+	return fmt.Sprintf("\ncartographer: a rebase is also left in progress in %s: after removing the lock, run `git -C %s rebase --abort`", dir, ShellQuote(dir))
 }
 
 // RemoveStaleIndexLock removes the index.lock a crash, a power loss or a kill left

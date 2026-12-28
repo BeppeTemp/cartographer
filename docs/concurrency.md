@@ -149,7 +149,11 @@ rebase-merge directory"* names none: `rebase --continue`/`--abort` for a real re
 instruction, never automatic deletion**: the directory may hold a real operator rebase, or an
 autostash holding the only copy of uncommitted work, and deleting another writer's state is not the
 server's call. While a state is there `kb_status` and `sync_status` say `failed`, also right after a
-start; the server's own rebase, while it runs, is not reported.
+start; the server's own rebase, while it runs, is not reported. The command names the
+clone's folder: a tool shows it to a token that holds the whole KB; any other reads the KB's name and that
+the operator has the command in the server log, where the server writes it when it answers so. Every other
+git error these texts quote (a diverged branch, the index lock) does the same with the folder: a token on the
+whole KB reads it, any other reads the KB's name in its place.
 
 **The rebase the server started is undone.** Whatever git printed, a failed rebase of the sync is ended
 with `git rebase --abort`, which gives back branch, commits and uncommitted edits, when the open state's

@@ -1,8 +1,11 @@
 package mcpserver
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/kb"
 )
@@ -540,9 +544,121 @@ func TestGitConflictResolve_ANewConflictKeepsTheOtherNotes(t *testing.T) {
 func TestSyncFailureMessage_HidesTheRemote(t *testing.T) {
 	t.Parallel()
 	d := newDivergedPages(t)
-	got := syncFailureMessage(d.k, fmt.Errorf("SyncIn fetch: fatal: '%s' does not appear to be a git repository", d.bare))
+	got := syncFailureMessage(t.Context(), d.k, fmt.Errorf("SyncIn fetch: fatal: '%s' does not appear to be a git repository", d.bare))
 	if !strings.Contains(got, "'<remote>'") || strings.Contains(got, d.bare) {
 		t.Fatalf("syncFailureMessage = %q", got)
+	}
+}
+
+// AC-refusals-name-their-cause-3
+// Not parallel: it reads the process log.
+func TestKBStatus_ARebaseLeftOpen(t *testing.T) {
+	d := newDivergedPages(t)
+	state := filepath.Join(d.k.Root, ".git", "rebase-merge")
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, "head-name"), []byte("refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.k.SyncIn(); err == nil {
+		t.Fatal("SyncIn over an open rebase succeeded")
+	}
+	s := New("test")
+	RegisterKBTools(s, d.k, Deps{})
+	status := func(p auth.Principal) string {
+		return resultText(s.callTool(ptCtx(p), "kb_status", json.RawMessage(`{}`)))
+	}
+	name := kbName(d.k)
+	whole := status(readerOf(name))
+	// The answer is JSON: a Windows path is escaped in it.
+	quoted, _ := json.Marshal(gitx.ShellQuote(d.k.Root))
+	if want := "git -C " + string(quoted[1:len(quoted)-1]) + " rebase --abort"; !strings.Contains(whole, want) {
+		t.Errorf("a whole-KB reader lacks %q: %s", want, whole)
+	}
+	// A map-limited token reads no push state in kb_status; it meets the
+	// rebase in the refusal of a write.
+	limited := auth.Principal{ID: "n", Policy: auth.Policy{Permissions: []auth.Permission{{KB: name, Write: true, Maps: []string{"notes"}}}}}
+	_, syncErr := d.k.SyncIn()
+	var logged bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logged)
+	defer log.SetOutput(previous)
+	narrow := status(limited) + syncFailureMessage(ptCtx(limited), d.k, syncErr)
+	if strings.Contains(narrow, "git -C") || strings.Contains(narrow, d.k.Root) || !strings.Contains(narrow, "the server's operator has the command in the server log") || !strings.Contains(narrow, fmt.Sprintf("KB %q", name)) {
+		t.Errorf("a map-limited token: %s", narrow)
+	}
+	if want := "git -C " + gitx.ShellQuote(d.k.Root) + " rebase --abort"; !strings.Contains(logged.String(), want) {
+		t.Errorf("the log lacks %q: %s", want, logged.String())
+	}
+	for _, got := range []string{whole, narrow} {
+		if strings.Contains(got, "<kb>") || strings.Contains(got, `\u003ckb\u003e`) {
+			t.Errorf("unfilled placeholder: %s", got)
+		}
+	}
+}
+
+// An index lock names the folder to a whole-KB token and the KB to any other,
+// with no command in the text.
+func TestSyncFailureMessage_AnIndexLock(t *testing.T) {
+	t.Parallel()
+	d := newDivergedPages(t)
+	name := kbName(d.k)
+	lock := filepath.Join(d.k.Root, ".git", "index.lock")
+	err := fmt.Errorf("cartographer: %s is a lock left by a git that did not finish: if no git process runs in %s, remove that file", lock, d.k.Root)
+	limited := auth.Principal{ID: "n", Policy: auth.Policy{Permissions: []auth.Permission{{KB: name, Write: true, Maps: []string{"notes"}}}}}
+
+	if whole := syncFailureMessage(ptCtx(readerOf(name)), d.k, err); !strings.Contains(whole, lock) || strings.Contains(whole, "<kb>") {
+		t.Errorf("a whole-KB reader lacks %q: %s", lock, whole)
+	}
+	narrow := syncFailureMessage(ptCtx(limited), d.k, err)
+	if !strings.Contains(narrow, fmt.Sprintf("runs in the clone of KB %q, remove", name)) || strings.Contains(narrow, d.k.Root) || strings.Contains(narrow, "<kb>") {
+		t.Errorf("a map-limited token: %s", narrow)
+	}
+}
+
+// A failed commit words the index lock like every other git error.
+func TestCommitFailureResult_AnIndexLock(t *testing.T) {
+	t.Parallel()
+	d := newDivergedPages(t)
+	name := kbName(d.k)
+	lock := filepath.Join(d.k.Root, ".git", "index.lock")
+	err := fmt.Errorf("git commit: cartographer: %s is a lock left by a git that did not finish", lock)
+	limited := auth.Principal{ID: "n", Policy: auth.Policy{Permissions: []auth.Permission{{KB: name, Write: true, Maps: []string{"notes"}}}}}
+	answer := func(p auth.Principal) string {
+		return resultText(commitFailureResult(ptCtx(p), d.k, "concept_write", err, true))
+	}
+
+	if whole := answer(readerOf(name)); !strings.Contains(whole, lock) || strings.Contains(whole, "<kb>") {
+		t.Errorf("a whole-KB reader lacks %q: %s", lock, whole)
+	}
+	narrow := answer(limited)
+	if !strings.Contains(narrow, fmt.Sprintf("the clone of KB %q", name)) || strings.Contains(narrow, d.k.Root) || strings.Contains(narrow, "<kb>") {
+		t.Errorf("a map-limited token: %s", narrow)
+	}
+}
+
+// A command that is not about a rebase keeps its cause, and no root, quoted or
+// not, is left as a placeholder.
+func TestSyncFailureMessage_ADivergedBranch(t *testing.T) {
+	t.Parallel()
+	for _, dir := range []string{"plain", "with space"} {
+		d := newDivergedPages(t)
+		k := d.k // its root is moved: nothing here touches the clone
+		k.Root = filepath.Join(t.TempDir(), dir)
+		name := kbName(k)
+		err := &kb.BranchDivergedError{Root: k.Root, Branch: "side", Default: "main", Source: kb.BranchSourceServer}
+		limited := auth.Principal{ID: "n", Policy: auth.Policy{Permissions: []auth.Permission{{KB: name, Write: true, Maps: []string{"notes"}}}}}
+
+		whole := syncFailureMessage(ptCtx(readerOf(name)), k, err)
+		if want := "git -C " + gitx.ShellQuote(k.Root) + " checkout main"; !strings.Contains(whole, want) || strings.Contains(whole, "<kb>") {
+			t.Errorf("a whole-KB reader lacks %q: %s", want, whole)
+		}
+		narrow := syncFailureMessage(ptCtx(limited), k, err)
+		if !strings.Contains(narrow, `branch "side"`) || !strings.Contains(narrow, fmt.Sprintf("the clone of KB %q", name)) || !strings.Contains(narrow, "`git checkout main`") ||
+			strings.Contains(narrow, "rebase") || strings.Contains(narrow, k.Root) || strings.Contains(narrow, "<kb>") {
+			t.Errorf("a map-limited token: %s", narrow)
+		}
 	}
 }
 

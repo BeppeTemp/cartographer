@@ -187,6 +187,7 @@ func connectListed(opts connectOptions, cfg *clientconfig.Config) (connectResult
 	}
 	res.Applied = synced.Applied
 	res.Skipped = markUnusable(synced.Refused, synced.UnusableConfig)
+	res.CorruptMCP = synced.CorruptMCP
 	if !opts.DryRun {
 		res.SyncExit = syncUnreadableExit(os.Stderr, synced)
 	}
