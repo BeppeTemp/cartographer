@@ -125,9 +125,11 @@ func resolveDisconnectProviders(target, csv string, connectedAgents []string) ([
 // disconnectOptions bundles the parameters of a disconnect operation, shared by
 // the CLI `disconnect` subcommand.
 type disconnectOptions struct {
-	Providers []string
-	Dir       string
-	DryRun    bool
+	// FileWarned is connectOptions.FileWarned.
+	FileWarned *bool
+	Providers  []string
+	Dir        string
+	DryRun     bool
 	// KeepToken leaves the private token file in place when the last provider
 	// goes (reconnect, D699).
 	KeepToken bool
@@ -276,6 +278,9 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 	if len(opts.Providers) == 0 {
 		return res, nil
 	}
+	if opts.FileWarned == nil {
+		opts.FileWarned = new(bool)
+	}
 
 	cfg, err := loadConfigForWrite(opts.Dir)
 	if err != nil {
@@ -285,7 +290,7 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 		// Before the lockfile is read: a removed client's section would
 		// otherwise keep len(lockFile.Providers) above zero, and the lockfile
 		// and token file of a fully disconnected client would stay (D898).
-		handleUnsupportedProviders(os.Stderr, opts.Dir, cfg, !opts.DryRun)
+		handleUnsupportedProviders(os.Stderr, opts.Dir, cfg, !opts.DryRun, opts.FileWarned)
 	}
 	lockPath := lockFilePath(opts.Dir)
 	lockFile, err := provisioning.ReadLockFile(lockPath)
@@ -459,7 +464,7 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 		delete(cfg.Workspaces, p)
 		delete(cfg.Scopes, p)
 	}
-	if err := clientconfig.Save(opts.Dir, cfg); err != nil {
+	if err := saveKeepingForm(os.Stderr, opts.Dir, cfg, opts.FileWarned); err != nil {
 		return disconnectResult{}, err
 	}
 

@@ -1011,8 +1011,13 @@ func Save(dir string, cfg *Config) error {
 	if err := writeState(dir, cfg); err != nil {
 		return err
 	}
-	if err := writeYAML(dir, doc, cfg.holdsLiteralToken()); err != nil {
-		return err
+	// A change of form only loses nothing: what is on disk already names the
+	// servers as cfg does, and a caller goes on, so the moves below still happen
+	// (the state file just written forgets the old names).
+	yamlErr := writeYAML(dir, doc, cfg.holdsLiteralToken())
+	var unwritable *UnwritableError
+	if yamlErr != nil && !(errors.As(yamlErr, &unwritable) && unwritable.FormOnly) {
+		return yamlErr
 	}
 	// Only now: a save that failed leaves every file where its server, under the
 	// old name, reads it.
@@ -1027,7 +1032,10 @@ func Save(dir string, cfg *Config) error {
 		}
 	}
 	cfg.renamedConsent, cfg.renamedDerived = false, false
-	return cfg.moveTokenFiles(dir)
+	if err := cfg.moveTokenFiles(dir); err != nil {
+		return err
+	}
+	return yamlErr
 }
 
 // SaveWouldRewrite reports whether Save would change the bytes of the YAML file

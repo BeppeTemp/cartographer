@@ -350,7 +350,7 @@ func pluginInstall(args []string) int {
 		if err := c.SetPlugin(name, entry); err != nil {
 			return err
 		}
-		return clientconfig.Save(dir, c)
+		return saveKeepingForm(os.Stderr, dir, c, nil)
 	}
 	if err := save(cfg); err != nil {
 		return pluginFail(1, "%v", err)

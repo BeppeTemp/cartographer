@@ -1510,9 +1510,6 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 	if err != nil {
 		return nil, fmt.Errorf("read lockfile: %w", err)
 	}
-	for _, d := range lockFile.Dropped {
-		fmt.Fprintf(portability.Streams.err(), "warning: %s\n", droppedEntryMessage(d))
-	}
 	// Read before an orphaned projection is pruned: its record is evidence.
 	hookRecords := provisioning.HookRecords(lockFile, targetDir)
 
@@ -1984,7 +1981,9 @@ func printResolverNotes(wr io.Writer, label string, degraded []provisioning.Degr
 // printEditedCopies says where the edits of a rewritten artifact went. The
 // copies of a restored artifact are on its "restored" line, except on a dry
 // run, where nothing was written yet.
-func printEditedCopies(wr io.Writer, label string, copies []provisioning.EditedCopy, restored map[string]bool) {
+// An artifact in refused was not written or removed (#3039): only where its
+// copy is, when one was made, is said.
+func printEditedCopies(wr io.Writer, label string, copies []provisioning.EditedCopy, restored, refused map[string]bool) {
 	for _, c := range copies {
 		key := c.Kind + "/" + c.Name
 		name := escapeControl(key)
@@ -1993,6 +1992,10 @@ func printEditedCopies(wr io.Writer, label string, copies []provisioning.EditedC
 			subject, object, unrecorded = name, "it", " (what was installed is not recorded)"
 		}
 		switch {
+		case refused[key]:
+			if !c.Planned && c.Dir != "" {
+				fmt.Fprintf(wr, "[%s] kept a copy of %s in %s%s\n", label, subject, escapeControl(c.Dir), notCopied(c))
+			}
 		case c.Reason == "remove" && c.Planned:
 			fmt.Fprintf(wr, "[%s] would keep a copy of %s before removing %s%s\n", label, subject, object, unrecorded)
 		case c.Reason == "remove":
@@ -2102,7 +2105,11 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 			}
 			fmt.Fprintf(wr, "[%s] %s %s from the server (local changes discarded)%s\n", p, verb("restored", "would restore"), escapeControl(key), kept)
 		}
-		printEditedCopies(wr, p, r.EditedCopies, healedArtifacts)
+		refusedArtifacts := map[string]bool{}
+		for _, a := range slices.Concat(r.Refused, r.RefusedRemovals) {
+			refusedArtifacts[a.Kind+"/"+a.Name] = true
+		}
+		printEditedCopies(wr, p, r.EditedCopies, healedArtifacts, refusedArtifacts)
 		for _, h := range r.Deduplicated {
 			fmt.Fprintf(wr, "[%s] %s hook/%s (it was registered more than once)\n", p, verb("re-registered", "would re-register"), escapeControl(h.Name))
 		}
@@ -2646,6 +2653,20 @@ func droppedEntryMessage(d provisioning.DroppedEntry) string {
 	}
 	return fmt.Sprintf("lockfile entry %s/%s of %s ignored: path %s (or its base dir) is not inside the client directory",
 		escapeControl(d.Kind), escapeControl(d.Name), where, escapeControl(d.Path))
+}
+
+// warnDroppedEntries prints the lockfile entries ReadLockFile ignores. It must
+// run before anything in the command writes the lockfile: a write omits them,
+// so every later read has nothing left to say (#3037). A lockfile that cannot
+// be read is reported by whoever needs it.
+func warnDroppedEntries(w io.Writer, dir string) {
+	lf, err := provisioning.ReadLockFile(lockFilePath(dir))
+	if err != nil {
+		return
+	}
+	for _, d := range lf.Dropped {
+		fmt.Fprintf(w, "warning: %s\n", droppedEntryMessage(d))
+	}
 }
 
 // mergeFeedbackMode combines the modes two KBs' sync_pull reported: off wins,

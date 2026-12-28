@@ -77,7 +77,7 @@ func cmdSync(args []string) (code int) {
 		}
 		gate = &syncGate{dir: dir, stamp: stamp, maxAge: *ifOlderThan}
 	}
-	migratedBackup := ""
+	migratedBackup, clientFileWarned := "", false
 	// The lock comes before the realignment and the load: the config saved at the end of the sync
 	// must be the one read after every other writer finished (D172). A dry run
 	// writes nothing and takes none.
@@ -106,7 +106,7 @@ func cmdSync(args []string) (code int) {
 		}
 		// Under the one lock the sync waits for: a second wait here would
 		// double the delay and repeat the message (#2238).
-		migratedBackup = realignClientConfig(dir)
+		migratedBackup, clientFileWarned = realignClientConfig(dir)
 	}
 	cfg, err := clientconfig.Load(dir)
 	if err != nil {
@@ -119,7 +119,8 @@ func cmdSync(args []string) (code int) {
 	if len(cfg.Agents) == 0 {
 		// Nothing left to sync, but a config that listed only a client the
 		// registry dropped (D898) must still be cleaned and say why.
-		handleUnsupportedProviders(os.Stderr, dir, cfg, !*dryRun)
+		warnDroppedEntries(os.Stderr, dir) // before the lockfile is rewritten
+		handleUnsupportedProviders(os.Stderr, dir, cfg, !*dryRun, &clientFileWarned)
 		fmt.Println("no agent connected (run `cartographer connect`)")
 		// Nothing was synced: no stamp.
 		return 0
@@ -128,7 +129,7 @@ func cmdSync(args []string) (code int) {
 	if *ifOlderThan > 0 && len(clients) > 0 {
 		clients = connectedOnly(cfg.Agents, clients)
 	}
-	res, err := runSync(dir, cfg, syncOptions{DryRun: *dryRun, NoHeal: *noHeal, Clients: clients, Unattended: unattendedSync(*logFile, *ifOlderThan, os.Stdout), RepairService: true, Locked: locked, Unlock: unlock, OnApplied: onApplied})
+	res, err := runSync(dir, cfg, syncOptions{DryRun: *dryRun, NoHeal: *noHeal, Clients: clients, Unattended: unattendedSync(*logFile, *ifOlderThan, os.Stdout), RepairService: true, Locked: locked, Unlock: unlock, OnApplied: onApplied, ClientFileWarned: clientFileWarned})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", syncErrorText(err, dir, migratedBackup))
 		// The exit stays 2, but the skipped workspaces are not lost with it.
@@ -331,6 +332,9 @@ type syncOptions struct {
 	// Streams is where the run reports; the zero value is the process's own
 	// stdout and stderr. A caller that must keep the terminal clean passes buffers.
 	Streams syncStreams
+	// ClientFileWarned: the warning about a client file that cannot be
+	// rewritten was already printed.
+	ClientFileWarned bool
 }
 
 // syncStreams are the two writers a sync reports to. A nil one is the
@@ -445,8 +449,10 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 			}
 		}
 	}
+	// Before the first write of the lockfile, which omits what was ignored.
+	warnDroppedEntries(errw, dir)
 	// Under the lock: it rewrites the config and the lockfile (D898).
-	handleUnsupportedProviders(errw, dir, cfg, !opts.DryRun)
+	handleUnsupportedProviders(errw, dir, cfg, !opts.DryRun, &opts.ClientFileWarned)
 	// Under the lock and before any pull, whose candidate set carries the
 	// plugins: the trees fetched above are stored (never approved).
 	storeFetchedPlugins(opts.Streams, cfg, fetchedPlugins)
@@ -455,7 +461,7 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 	// retired its last provider stops here: one with no provider continues.
 	if len(opts.Clients) == 0 {
 		connected := len(targets)
-		if targets = retirePluginProviders(opts.Streams, dir, cfg, targets, opts.DryRun); connected > 0 && len(targets) == 0 {
+		if targets = retirePluginProviders(opts.Streams, dir, cfg, targets, opts.DryRun, &opts.ClientFileWarned); connected > 0 && len(targets) == 0 {
 			return syncResult{}, nil
 		}
 	}
@@ -774,6 +780,15 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 			}
 			err := clientconfig.Save(dir, cfg)
 			cfg.KnownKBs = mounted
+			// A client file that cannot be rewritten does not stop the sync,
+			// unless a setting this run changed would be lost with it.
+			var unwritable *clientconfig.UnwritableError
+			if errors.As(err, &unwritable) && unwritable.FormOnly {
+				if !opts.ClientFileWarned {
+					warnUnwritableClientFile(errw, unwritable.Path, unwritable.Err)
+				}
+				err = nil
+			}
 			if err != nil {
 				return syncResult{}, err
 			}

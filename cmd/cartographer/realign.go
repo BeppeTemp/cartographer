@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -254,21 +256,49 @@ func realignKBSettings(k *kb.KB, name string) (refusal string) {
 // lock it cannot get is the sync's one error, not a second wait here (#2238). A
 // file it cannot write is a warning and never stops the sync. It returns the backup path when
 // it rewrote the file, "" otherwise, so a sync that fails afterwards can say the
-// file was migrated (#2221).
-func realignClientConfig(dir string) string {
+// file was migrated (#2221). warned says the warning was printed, so the save
+// that fails for the same cause says nothing more.
+func realignClientConfig(dir string) (backupPath string, warned bool) {
 	rep, backup, err := clientconfig.RealignFile(dir, version)
 	if err != nil {
 		if rep.Substantive() {
-			fmt.Fprintf(os.Stderr, "warning: %s holds removed settings and cannot be rewritten (%v): they are ignored\n", clientconfig.Path(dir), err)
+			warnUnwritableClientFile(os.Stderr, clientconfig.Path(dir), err)
+			return "", true
 		}
-		return ""
+		return "", false
 	}
 	if rep.Empty() {
-		return ""
+		return "", false
 	}
 	fmt.Fprintf(os.Stderr, "%s realigned for cartographer %s (the original is kept as %s):\n", clientconfig.Path(dir), version, backup)
 	for _, l := range rep.Lines() {
 		fmt.Fprintf(os.Stderr, "  - %s\n", l)
 	}
-	return backup
+	return backup, false
+}
+
+// warnUnwritableClientFile is the one warning of a run that goes on with a
+// client file it could not rewrite.
+func warnUnwritableClientFile(w io.Writer, path string, cause error) {
+	fmt.Fprintf(w, "warning: %s cannot be rewritten (%v): it is read as it is for this run, and the next sync tries again\n", path, cause)
+}
+
+// saveKeepingForm is clientconfig.Save for a command that needs nothing new in
+// the client file: when only its form would change and it cannot be written,
+// that is a warning. A save with a setting to keep still fails. A command that
+// saves more than once passes the same said to each, so it warns once; nil
+// for a single save.
+func saveKeepingForm(w io.Writer, dir string, cfg *clientconfig.Config, said *bool) error {
+	err := clientconfig.Save(dir, cfg)
+	var unwritable *clientconfig.UnwritableError
+	if errors.As(err, &unwritable) && unwritable.FormOnly {
+		if said == nil || !*said {
+			warnUnwritableClientFile(w, unwritable.Path, unwritable.Err)
+		}
+		if said != nil {
+			*said = true
+		}
+		return nil
+	}
+	return err
 }

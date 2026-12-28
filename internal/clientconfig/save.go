@@ -235,7 +235,82 @@ func writeYAML(dir string, doc *yaml.Node, private bool) error {
 	if private {
 		newMode = 0o600
 	}
-	return writeAtomicMode(dir, FileName, data, newMode, private)
+	err = writeAtomicMode(dir, FileName, data, newMode, private)
+	if err == nil {
+		return nil
+	}
+	old, rerr := os.ReadFile(Path(dir))
+	if rerr != nil {
+		return err // no file to go on with
+	}
+	// A literal token in an open file is refused, not warned about.
+	if private {
+		if terr := tightenFile(Path(dir)); terr != nil {
+			return terr
+		}
+		// tightenFile leaves a symlink alone: the token is still readable.
+		if !fileIsPrivate(Path(dir)) {
+			return err
+		}
+	}
+	return &UnwritableError{Path: Path(dir), Err: err, FormOnly: sameSettings(dir, data) && !stillReadFromYAML(dir, old)}
+}
+
+// UnwritableError is a Save that could not replace an existing client file.
+type UnwritableError struct {
+	Path string
+	Err  error
+	// FormOnly: the file that was not written holds the same settings as the one
+	// on disk, in another layout.
+	FormOnly bool
+}
+
+func (e *UnwritableError) Error() string {
+	return fmt.Sprintf("clientconfig: %s cannot be written: %v", e.Path, e.Err)
+}
+
+func (e *UnwritableError) Unwrap() error { return e.Err }
+
+// sameSettings reports whether next says what a save of the unchanged file in
+// dir would say, comments, order and form aside. Comparing with what Load reads,
+// not with the file's own text, leaves every value Load or Save normalises (a
+// moved key, a default, the old default URL) out of the difference.
+func sameSettings(dir string, next []byte) bool {
+	cfg, err := Load(dir)
+	if err != nil {
+		return false
+	}
+	doc, err := yamlDocument(dir, cfg)
+	if err != nil {
+		return false
+	}
+	old, err := settingschema.Encode(doc)
+	if err != nil {
+		return false
+	}
+	var a, b map[string]interface{}
+	if yaml.Unmarshal(old, &a) != nil || yaml.Unmarshal(next, &b) != nil {
+		return false
+	}
+	// A marker for older clients: the machine file holds the value.
+	delete(a, "approvals_migrated")
+	delete(b, "approvals_migrated")
+	return reflect.DeepEqual(a, b)
+}
+
+// stillReadFromYAML reports whether the next load would still take a value from
+// old, the client file that stays on disk, that the save meant to take away: the
+// file that replaces it was not written (no machine file, no agents in state).
+func stillReadFromYAML(dir string, old []byte) bool {
+	var y legacyCaches
+	if yaml.Unmarshal(old, &y) != nil {
+		return true
+	}
+	if _, err := os.Stat(MachinePath(dir)); err != nil && (len(y.MCPApprovals) > 0 || y.SyncTimerOptOut) {
+		return true
+	}
+	state, _ := loadState(dir)
+	return state.Agents == nil && y.Agents != nil && len(*y.Agents) > 0
 }
 
 // fileIsPrivate reports whether path is closed to group and others. Always true

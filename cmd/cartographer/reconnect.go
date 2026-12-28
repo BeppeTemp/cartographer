@@ -59,7 +59,7 @@ func cmdReconnect(args []string) int {
 		fmt.Printf("[%s] was not connected: building its configuration from scratch\n", p)
 	}
 	for _, c := range res.Copies {
-		printEditedCopies(os.Stdout, c.Label, c.Copies, nil)
+		printEditedCopies(os.Stdout, c.Label, c.Copies, nil, nil)
 	}
 	if res.Disconnected != nil {
 		printDisconnectSummary(*res.Disconnected, *dryRun)
@@ -263,16 +263,18 @@ func doReconnect(opts reconnectOptions) (reconnectResult, error) {
 			return res, err
 		}
 	}
+	fileWarned := new(bool)
 	connectOpts := func(rebuild []string, dry bool) connectOptions {
 		return connectOptions{
-			Providers: rebuild,
-			Dir:       opts.Dir,
-			ServerURL: view.ServerURL,
-			Name:      view.ServerName,
-			Auth:      view.Auth,
-			Token:     view.Token,
-			DryRun:    dry,
-			KBs:       dryKBs,
+			FileWarned: fileWarned,
+			Providers:  rebuild,
+			Dir:        opts.Dir,
+			ServerURL:  view.ServerURL,
+			Name:       view.ServerName,
+			Auth:       view.Auth,
+			Token:      view.Token,
+			DryRun:     dry,
+			KBs:        dryKBs,
 
 			AllowInsecureHTTP: view.AllowInsecureHTTP,
 			CAFile:            view.CAFilePath,
@@ -355,7 +357,12 @@ func doReconnect(opts reconnectOptions) (reconnectResult, error) {
 		}
 	}
 
-	disconnected, err := doDisconnectLocked(disconnectOptions{Providers: providers, Dir: opts.Dir, DryRun: opts.DryRun, KeepToken: true, KeepTray: true, KeepBindings: true, KeepBackups: true})
+	// The disconnect half rewrites the lockfile, so the connect half would have
+	// nothing to report. A dry run writes nothing: the connect half reports.
+	if !opts.DryRun {
+		warnDroppedEntries(os.Stderr, opts.Dir)
+	}
+	disconnected, err := doDisconnectLocked(disconnectOptions{Providers: providers, Dir: opts.Dir, DryRun: opts.DryRun, KeepToken: true, KeepTray: true, KeepBindings: true, KeepBackups: true, FileWarned: fileWarned})
 	if err != nil {
 		if !opts.DryRun {
 			revertSeededBindings(opts.Dir, seed)

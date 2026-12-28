@@ -65,7 +65,7 @@ func cmdStatus(args []string) int {
 		fmt.Fprintln(os.Stderr, "Error:", describeClientConfigError(dir, err))
 		return 2
 	}
-	handleUnsupportedProviders(os.Stderr, dir, cfg, false)
+	handleUnsupportedProviders(os.Stderr, dir, cfg, false, nil)
 	if len(cfg.Agents) == 0 {
 		empty := emptySnapshot()
 		empty.Plugins = snapshotPlugins(cfg)

@@ -2,6 +2,8 @@ package provisioning
 
 import (
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/configurator"
@@ -93,8 +95,12 @@ func registerCrushHookOnce(baseDir, hookName, fullDestDir string) (string, bool,
 		hooks = map[string]interface{}{}
 	}
 	list, _ := hooks[spec.Event].([]interface{})
-	list = withoutCrushHook(list, crushHookName(hookName))
-	hooks[spec.Event] = append(list, entry)
+	// The entry already as wanted stays where it is, like upsertHookEntryOwned
+	// (#3041).
+	current := func(e interface{}) bool { return reflect.DeepEqual(e, interface{}(entry)) }
+	if rest := withoutCrushHook(list, crushHookName(hookName)); len(list) != len(rest)+1 || !slices.ContainsFunc(list, current) {
+		hooks[spec.Event] = append(rest, entry)
+	}
 	settings["hooks"] = hooks
 	err = saveOrderedJSONObject(baseDir, path, settings, layout)
 	return warning, err == nil, err

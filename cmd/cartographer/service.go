@@ -216,7 +216,7 @@ func setClientOptOut(optOut bool, field func(*clientconfig.Config) *bool) bool {
 		return optOut
 	}
 	*field(cfg) = optOut
-	return clientconfig.Save(dir, cfg) == nil && optOut
+	return saveKeepingForm(os.Stderr, dir, cfg, nil) == nil && optOut
 }
 
 // realignClientConfigForInstall gives an older client config the same
