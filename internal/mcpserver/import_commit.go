@@ -212,7 +212,7 @@ func (c *importCommitter) handler(ctx requestContext, args json.RawMessage) (Too
 	var planHash string
 	if params.DryRun || params.PlanHash != "" {
 		if params.DryRun {
-			if msg := previewIgnoredPaths(c.k, ids); msg != "" {
+			if msg := previewIgnoredPaths(ctx, c.k, ids); msg != "" {
 				return errorResult(msg), nil
 			}
 		}

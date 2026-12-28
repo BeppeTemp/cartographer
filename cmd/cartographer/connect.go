@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -890,7 +891,7 @@ func printConnectResult(dir string, providers []string, opts connectOptions, res
 			fmt.Printf("[dry-run] would connect: %s\n", p)
 		}
 	} else {
-		code = cmp.Or(printProviderStatuses(os.Stdout, providers, res.Skipped, res.Applied), res.SyncExit)
+		code = cmp.Or(printProviderStatuses(os.Stdout, providers, res.Skipped, res.Applied, res.CorruptMCP, filepath.Join(dir, provisioning.BackupDirName)), res.SyncExit)
 	}
 	if !opts.DryRun {
 		printRestartHints(os.Stdout, providers)
@@ -1201,6 +1202,9 @@ type connectResult struct {
 	// Skipped: per provider, the parts of its wiring the write guard refused
 	// (D148, #1693): what the status lines and the exit code report.
 	Skipped map[string][]string
+	// CorruptMCP are the providers whose MCP entry was refused for a corrupted
+	// marker block, which the status line must not call a link.
+	CorruptMCP []string
 	// Synced says a whole sync did the writing and printed its own report
 	// (several servers); SyncExit is that run's exit code.
 	Synced   bool
@@ -1679,7 +1683,7 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 		return connectResult{}, partial(err)
 	}
 	authorWarnings := setEntryAuthors(existing, entriesByProvider, globalIdentFn)
-	configsWritten, configWarnings, refusedMCP, _, unusableMCP, err := applyMCPEntriesRefusals(entriesByProvider, opts.Providers, opts.Dir, claudeDirs, opts.Auth, opts.tokenEnvName(), opts.DryRun)
+	configsWritten, configWarnings, refusedMCP, corruptMCP, unusableMCP, err := applyMCPEntriesRefusals(entriesByProvider, opts.Providers, opts.Dir, claudeDirs, opts.Auth, opts.tokenEnvName(), opts.DryRun)
 	if err != nil {
 		return connectResult{}, partial(err)
 	}
@@ -1788,6 +1792,7 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 		res.Warnings = appendUnique(res.Warnings, manifestIssues(manifests)...)
 	}
 	res.Skipped = markUnusable(skippedParts(refusedMCP, hookRefused, res.Applied), unusableMCP)
+	res.CorruptMCP = corruptMCP
 
 	// 3. Persist .cartographer.yaml (again: it was saved before the first write).
 	if err := persist(false); err != nil {

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,6 +66,151 @@ func TestBootstrapSkipsAKBThatCannotBeMountedOrCloned(t *testing.T) {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("log lacks %q:\n%s", want, buf.String())
 		}
+	}
+}
+
+// loginRemote is an HTTP remote that asks for a login nobody on the machine
+// gives: no credential helper or askpass program answers.
+func loginRemote(t *testing.T) *httptest.Server {
+	t.Helper()
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(remote.Close)
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_ASKPASS", "")
+	t.Setenv("SSH_ASKPASS", "")
+	return remote
+}
+
+// AC-refusals-name-their-cause-2
+func TestAKBWithNoTokenIsLoggedOnOneLine(t *testing.T) {
+	if !hasGit() {
+		t.Skip("git not in PATH")
+	}
+	remote := loginRemote(t)
+	t.Setenv("K_SERVICE", "")
+	oldFirst, oldMax := cloneRetryFirst, cloneRetryMax
+	cloneRetryFirst, cloneRetryMax = 5*time.Millisecond, time.Hour
+	t.Cleanup(func() { cloneRetryFirst, cloneRetryMax = oldFirst, oldMax })
+	buf := captureLog(t)
+	cfg := config.Default()
+	cfg.Data = t.TempDir()
+	cfg.HTTP = "127.0.0.1:0"
+	if _, err := kb.Init(filepath.Join(cfg.Data, "kb-ok")); err != nil {
+		t.Fatal(err)
+	}
+	cfg.KBs = []config.KBSpec{{Name: "kb-a", Remote: remote.URL + "/kb-a.git"}}
+
+	bs := bootstrapKBs(cfg, func(string) {})
+	t.Cleanup(func() {
+		for _, ix := range bs.sqlIdxs {
+			ix.Close()
+		}
+	})
+	file := filepath.Join(cfg.CredentialsPath(), "kb-a.token")
+	check := func(phrase string) {
+		t.Helper()
+		var lines []string
+		for _, line := range strings.Split(buf.String(), "\n") {
+			if strings.Contains(line, phrase) {
+				lines = append(lines, line)
+			}
+		}
+		if len(lines) != 1 || !strings.Contains(lines[0], "ERROR: ") || !strings.Contains(lines[0], file) || strings.Contains(lines[0], "credential helper") {
+			t.Errorf("%s: lines %q, want one ERROR line naming %s:\n%s", phrase, lines, file, buf.String())
+		}
+	}
+	check("is skipped, the clone failed")
+
+	// One retry, then the loop waits for an hour and is stopped.
+	buf.Reset()
+	ctx, cancel := context.WithCancel(t.Context())
+	cloneRetryFirst = time.Second
+	time.AfterFunc(1500*time.Millisecond, cancel)
+	retryClones(ctx, cfg, bs.retries, bs.skipped, func(string) {})
+	check("is still skipped")
+}
+
+// A clone that fails for another reason than a login, here a host that does not
+// exist, is logged with its cause and no word on a token, at start and at a retry.
+func TestAKBOnAnUnknownHostIsLoggedWithItsCause(t *testing.T) {
+	if !hasGit() {
+		t.Skip("git not in PATH")
+	}
+	t.Setenv("K_SERVICE", "")
+	oldFirst, oldMax := cloneRetryFirst, cloneRetryMax
+	cloneRetryFirst, cloneRetryMax = time.Second, time.Hour
+	t.Cleanup(func() { cloneRetryFirst, cloneRetryMax = oldFirst, oldMax })
+	buf := captureLog(t)
+	cfg := config.Default()
+	cfg.Data = t.TempDir()
+	cfg.HTTP = "127.0.0.1:0"
+	cfg.KBs = []config.KBSpec{{Name: "kb-a", Remote: "https://nowhere.invalid/kb-a.git"}}
+
+	bs := bootstrapKBs(cfg, func(string) {})
+	check := func(phrase string) {
+		t.Helper()
+		out := buf.String()
+		if !strings.Contains(out, phrase) || !strings.Contains(out, "nowhere.invalid") || strings.Contains(out, "token") || strings.Contains(out, "credential") {
+			t.Errorf("%s: want the cause and no word on a token:\n%s", phrase, out)
+		}
+	}
+	check("is skipped, the clone failed")
+
+	buf.Reset()
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(1500*time.Millisecond, cancel)
+	retryClones(ctx, cfg, bs.retries, bs.skipped, func(string) {})
+	check("is still skipped")
+}
+
+// An ssh remote refused for want of a key names the key file first on the ERROR
+// line; a name that does not resolve or a timeout gives no word on keys.
+func TestAKBOnSSHIsToldAboutKeysOnlyWhenRefused(t *testing.T) {
+	if !hasGit() {
+		t.Skip("git not in PATH")
+	}
+	t.Setenv("K_SERVICE", "")
+	t.Setenv("GIT_SSH_VARIANT", "ssh")
+	for name, c := range map[string]struct {
+		says string
+		key  bool
+	}{
+		"refused":    {"git@example.com: Permission denied (publickey).", true},
+		"passphrase": {"Enter passphrase for key: no tty present", true},
+		"no name":    {"ssh: Could not resolve hostname example.com: Name or service not known", false},
+		"timeout":    {"ssh: connect to host example.com port 22: Connection timed out", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// A shell function in place of ssh: git runs the value through sh.
+			t.Setenv("GIT_SSH_COMMAND", "f() { echo '"+c.says+"' >&2; exit 255; }; f")
+			buf := captureLog(t)
+			cfg := config.Default()
+			cfg.Data = t.TempDir()
+			cfg.HTTP = "127.0.0.1:0"
+			cfg.KBs = []config.KBSpec{{Name: "kb-a", Remote: "ssh://git@example.com/user/kb-a.git"}}
+			bootstrapKBs(cfg, func(string) {})
+
+			var line string
+			for _, l := range strings.Split(buf.String(), "\n") {
+				if strings.Contains(l, "is skipped, the clone failed: ") {
+					line = l
+				}
+			}
+			_, said, _ := strings.Cut(line, "the clone failed: ")
+			file := filepath.Join(cfg.CredentialsPath(), "kb-a.ssh")
+			fallback := filepath.Join(cfg.CredentialsPath(), "default.ssh")
+			if c.key {
+				if !strings.HasPrefix(said, "no ssh credential found") || !strings.Contains(said, file) || !strings.Contains(said, fallback) {
+					t.Errorf("want the key files first:\n%s", buf.String())
+				}
+			} else if said == "" || strings.Contains(said, "credential") || strings.Contains(said, "kb-a.ssh") || strings.Contains(said, "default.ssh") {
+				t.Errorf("want the cause and no word on keys:\n%s", buf.String())
+			}
+		})
 	}
 }
 

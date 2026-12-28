@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -2328,7 +2329,7 @@ func applyConceptMoves(k *kb.KB, moves []conceptMoveEntry, rewriteLinks bool, op
 	for _, vm := range valid {
 		files, err := moveTargets(k, vm.source, vm.target)
 		if err != nil {
-			return nil, errRes(errorResult(fmt.Sprintf("concept_move: check target %q: %v", vm.targetID, hideKBRoot(k, err.Error()))))
+			return nil, errRes(errorResult(fmt.Sprintf("concept_move: check target %q: %v", vm.targetID, relPathErr(err, k.Root))))
 		}
 		targets = append(targets, files...)
 	}
@@ -3743,7 +3744,7 @@ func toolConceptBatch(k *kb.KB, facts *factFinder) Tool {
 			if params.DryRun || params.PlanHash != "" {
 				ids := batchOperationIDs(params.Operations)
 				if params.DryRun {
-					if msg := previewIgnoredPaths(k, ids); msg != "" {
+					if msg := previewIgnoredPaths(ctx, k, ids); msg != "" {
 						return errorResult(msg), nil
 					}
 				}
@@ -4415,20 +4416,20 @@ func batchOperationIDs(raw []json.RawMessage) []string {
 // previewIgnoredPaths refuses a dry run that would write a git-ignored path:
 // the restore (reset --hard, clean -fd) keeps ignored files, so a previewed
 // page there would survive and an existing one would be overwritten for good.
-func previewIgnoredPaths(k *kb.KB, ids []string) string {
+func previewIgnoredPaths(ctx context.Context, k *kb.KB, ids []string) string {
 	paths := make([]string, 0, len(ids))
 	for _, id := range ids {
 		rel, _ := k.ConceptRelPath(okf.ConceptID(id))
 		r, err := filepath.Rel(k.Root, filepath.Join(k.DataRoot(), rel))
 		if err != nil {
-			return "dry_run: cannot place " + id + " in the KB to check it against the ignore rules: " + hideKBRoot(k, err.Error())
+			return "dry_run: cannot place " + id + " in the KB to check it against the ignore rules: " + callerGitText(ctx, k, err.Error())
 		}
 		paths = append(paths, filepath.ToSlash(r))
 	}
 	ignored, err := gitx.IgnoredPaths(k.Root, paths)
 	if err != nil {
 		// Fail closed: a path nobody could check may be one the restore keeps.
-		return "dry_run: cannot check the ignore rules: " + hideKBRoot(k, err.Error())
+		return "dry_run: cannot check the ignore rules: " + callerGitText(ctx, k, err.Error())
 	}
 	if len(ignored) == 0 {
 		return ""

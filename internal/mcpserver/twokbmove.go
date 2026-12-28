@@ -77,8 +77,10 @@ func (m *twoKBMove) run(ctx context.Context) ToolResult {
 	_ = first.WithGitLock(func() error {
 		return second.WithGitLock(func() error {
 			res = m.runLocked(ctx)
-			if res.IsError {
-				// Copy, rename and git errors carry host paths of both KBs.
+			if res.IsError && !res.gitWorded {
+				// Copy, rename and git errors carry host paths of both KBs. A
+				// text of callerGitText is left as worded: a scrubbed clone
+				// folder would print as "git -C .".
 				for i := range res.Content {
 					res.Content[i].Text = scrubRoots(res.Content[i].Text, m.Src.Root, m.Dst.Root)
 				}

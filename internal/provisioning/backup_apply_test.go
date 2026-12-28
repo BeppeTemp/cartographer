@@ -256,6 +256,9 @@ func TestApply_BackupFailureRefusesOnlyThatArtifact(t *testing.T) {
 	if !IsRefusal(ErrBackupFailed) || !strings.Contains(strings.Join(res.Warnings, "\n"), ErrBackupFailed.Error()) {
 		t.Errorf("warnings = %v", res.Warnings)
 	}
+	if len(res.RefusedCopy) != 1 || res.RefusedCopy[0].Kind != "skill" || len(res.RefusedLink) != 0 {
+		t.Errorf("RefusedCopy = %+v, RefusedLink = %+v, want the skill as a failed copy", res.RefusedCopy, res.RefusedLink)
+	}
 	if got := readFileString(t, f.skill); got != "mine\n" {
 		t.Errorf("refused skill was rewritten: %q", got)
 	}

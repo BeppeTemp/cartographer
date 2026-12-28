@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -182,31 +181,23 @@ func TestSyncRefusedExit_RefusedFilePathIsNoSymlink(t *testing.T) {
 	if strings.Contains(line, "link") || strings.Contains(line, "symlink") {
 		t.Errorf("a refused path is no link:\n%s", line)
 	}
-	status, ok := providerStatusLine("claude", res.Refused["claude"], invalidKinds(res.Applied)["claude"])
+	status, ok := providerStatusLine("claude", res.Refused["claude"], res.Applied["claude"], false, "")
 	if ok || !strings.HasPrefix(status, "partially connected: claude (skipped: skills: refused artifact") || strings.Contains(status, "symlink") {
 		t.Errorf("status = %q (%v)", status, ok)
 	}
 }
 
-// A kind refused both for its content and for a link keeps the link hint.
+// A kind refused both for its content and for a link keeps the link hint, and
+// names the other cause too.
 func TestProviderStatusLine_MixedCausesKeepTheLinkHint(t *testing.T) {
-	line, _ := providerStatusLine("claude", []string{"hooks", "skills"}, []string{"skills"})
-	if !strings.Contains(line, "hooks: destination is a symlink") || !strings.Contains(line, "allow_symlinks") || !strings.Contains(line, "skills: refused artifact") {
-		t.Errorf("status = %q", line)
-	}
-}
-
-// (a) A kind with one artifact refused for a link and one for its content is a
-// link refusal: it is not in the invalid set, so the hint stays.
-func TestInvalidKinds_AKindWithALinkRefusalIsNotInvalid(t *testing.T) {
 	link := contract.Artifact{Kind: "skill", Name: "linked", Source: "kb:one"}
 	bad := contract.Artifact{Kind: "skill", Name: "bad", Source: "kb:one"}
-	hook := contract.Artifact{Kind: "hook", Name: "h", Source: "kb:one"}
-	got := invalidKinds(map[string]provisioning.AppliedResult{"claude": {
-		Refused:        []contract.Artifact{link, bad, hook},
-		RefusedInvalid: []contract.Artifact{bad, hook},
-	}})
-	if want := []string{"hooks"}; !slices.Equal(got["claude"], want) {
-		t.Errorf("invalid kinds = %v, want %v", got["claude"], want)
+	line, _ := providerStatusLine("claude", []string{"skills"}, provisioning.AppliedResult{
+		Refused:        []contract.Artifact{link, bad},
+		RefusedLink:    []contract.Artifact{link},
+		RefusedInvalid: []contract.Artifact{bad},
+	}, false, "")
+	if !strings.Contains(line, "skills: destination is a symlink") || !strings.Contains(line, "allow_symlinks") || !strings.Contains(line, "skills: refused artifact") {
+		t.Errorf("status = %q", line)
 	}
 }

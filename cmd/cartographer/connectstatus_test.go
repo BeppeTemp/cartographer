@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
@@ -77,8 +78,10 @@ func TestPrintConnectResult_StatesByWhatWasRefused(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			var code int
 			claude := []string{"claude"}
+			skill := []contract.Artifact{{Kind: "skill", Name: "s"}}
+			applied := map[string]provisioning.AppliedResult{"claude": {Refused: skill, RefusedLink: skill}}
 			out := withStdout(t, func() {
-				code = printConnectResult(t.TempDir(), claude, connectOptions{}, connectResult{Providers: claude, Skipped: c.skipped})
+				code = printConnectResult(t.TempDir(), claude, connectOptions{}, connectResult{Providers: claude, Skipped: c.skipped, Applied: applied})
 			})
 			if code != c.code || !strings.Contains(out, c.want) {
 				t.Errorf("code %d, output %q; want code %d containing %q", code, out, c.code, c.want)
@@ -117,7 +120,7 @@ func TestDoConnect_ARefusedHookAloneIsPartial(t *testing.T) {
 	if len(res.MCPEntries) == 0 {
 		t.Errorf("MCPEntries empty: the written entry must still be announced")
 	}
-	line, ok := providerStatusLine("claude", skipped, nil)
+	line, ok := providerStatusLine("claude", skipped, provisioning.AppliedResult{}, false, "")
 	if ok || !strings.HasPrefix(line, "partially connected: claude") {
 		t.Errorf("status = %q (%v), want partially connected", line, ok)
 	}
@@ -153,7 +156,7 @@ func TestSkippedParts_ARefusedRemovalIsNotASkippedPart(t *testing.T) {
 	if len(skipped["claude"]) != 0 {
 		t.Fatalf("skipped = %v, want none", skipped["claude"])
 	}
-	if line, ok := providerStatusLine("claude", skipped["claude"], nil); !ok || line != "connected: claude" {
+	if line, ok := providerStatusLine("claude", skipped["claude"], provisioning.AppliedResult{}, false, ""); !ok || line != "connected: claude" {
 		t.Errorf("status = %q (%v), want connected", line, ok)
 	}
 	// A refused write of the same kind still counts.
@@ -182,6 +185,7 @@ func TestConnectStatus_EachCauseHasItsOwnWords(t *testing.T) {
 		}, []string{changedWords}},
 		"changed and symlink": {provisioning.AppliedResult{
 			Refused: []contract.Artifact{changed, link}, RefusedChanged: []contract.Artifact{changed}, ChangedFile: "f",
+			RefusedLink: []contract.Artifact{link},
 		}, []string{changedWords, linkWords}},
 		"changed and invalid of the same kind": {provisioning.AppliedResult{
 			Refused: []contract.Artifact{changed, invalid}, RefusedChanged: []contract.Artifact{changed},
@@ -198,7 +202,7 @@ func TestConnectStatus_EachCauseHasItsOwnWords(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			applied := map[string]provisioning.AppliedResult{"claude": tc.applied}
 			skipped := skippedParts(nil, nil, applied)
-			line, ok := providerStatusLine("claude", skipped["claude"], invalidKinds(applied)["claude"])
+			line, ok := providerStatusLine("claude", skipped["claude"], tc.applied, false, "")
 			if tc.want == nil {
 				if !ok || line != "connected: claude" {
 					t.Errorf("line = %q, connected = %v", line, ok)
@@ -233,7 +237,7 @@ func TestConnectStatus_AHookOverAnInvalidConfigTomlIsNotASymlink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	line, ok := providerStatusLine("codex", refused["codex"], nil)
+	line, ok := providerStatusLine("codex", refused["codex"], provisioning.AppliedResult{}, false, "")
 	if ok || !strings.Contains(line, "not valid JSON or TOML") || strings.Contains(line, "symlink") {
 		t.Errorf("parts = %v, line = %q (%v)", refused["codex"], line, ok)
 	}
@@ -322,11 +326,95 @@ func TestSkippedParts_InstructionsIsNotPluralizedTwice(t *testing.T) {
 
 func TestProviderStatusLine_AConfigFileRefusalKeepsTheOtherCauses(t *testing.T) {
 	for _, config := range []string{partChangedConfig, partUnusableConfig} {
-		line, _ := providerStatusLine("claude", []string{config, "skills", "agents"}, []string{"skills"})
+		line, _ := providerStatusLine("claude", []string{config, "skills", "agents"}, provisioning.AppliedResult{
+			Refused:        []contract.Artifact{{Kind: "skill", Name: "s"}, {Kind: "agent", Name: "a"}},
+			RefusedInvalid: []contract.Artifact{{Kind: "skill", Name: "s"}},
+			RefusedLink:    []contract.Artifact{{Kind: "agent", Name: "a"}},
+		}, false, "")
 		for _, want := range []string{"skills: refused artifact", "agents skipped: destination is a symlink (replace the link"} {
 			if !strings.Contains(line, want) {
 				t.Errorf("%s: line %q lacks %q", config, line, want)
 			}
 		}
 	}
+}
+
+// #3048 in connect: a copy that could not be made has its own words, in the
+// status line and in setup's closing advice, and no word on links.
+func TestConnectStatus_ACopyThatCouldNotBeMadeIsNotALink(t *testing.T) {
+	a := contract.Artifact{Kind: "skill", Name: "s", Source: "kb:kb-a"}
+	applied := map[string]provisioning.AppliedResult{"claude": {Refused: []contract.Artifact{a}, RefusedCopy: []contract.Artifact{a}}}
+	resetConnectRefusals(t)
+	copies := filepath.Join(t.TempDir(), "copies")
+	var out strings.Builder
+	code := printProviderStatuses(&out, []string{"claude"}, skippedParts(nil, nil, applied), applied, nil, copies)
+	want := "partially connected: claude (skipped: skills: the edited files could not be copied: close the program that holds them, or check space and write access in " + copies + ", then run sync again)\n"
+	if code != exitPartiallyConnected || out.String() != want {
+		t.Errorf("exit %d, line %q, want %q", code, out.String(), want)
+	}
+	if fix := setupRefusalFix(); !strings.Contains(fix, "could not be copied") || strings.Contains(fix, "link") {
+		t.Errorf("setup advice = %q", fix)
+	}
+}
+
+// An unknown cause gets no advice.
+func TestConnectStatus_AnUnknownCauseGetsNoAdvice(t *testing.T) {
+	a := contract.Artifact{Kind: "skill", Name: "s", Source: "kb:kb-a"}
+	applied := map[string]provisioning.AppliedResult{"claude": {Refused: []contract.Artifact{a}}}
+	resetConnectRefusals(t)
+	var out strings.Builder
+	printProviderStatuses(&out, []string{"claude"}, skippedParts(nil, nil, applied), applied, nil, t.TempDir())
+	if want := "partially connected: claude (skipped: skills)\n"; out.String() != want {
+		t.Errorf("line %q, want %q", out.String(), want)
+	}
+	if fix := setupRefusalFix(); fix != "" {
+		t.Errorf("setup advice = %q, want none", fix)
+	}
+}
+
+// An MCP entry refused for a corrupted marker block is no link, in the status
+// line of connect and in setup's closing advice.
+func TestCmdConnect_ACorruptedMarkerBlockIsNotALink(t *testing.T) {
+	srv := multiKBServer(t, `{"status":"ok","kbs":[{"name":"alpha"}]}`)
+	defer srv.Close()
+	dir := t.TempDir()
+	setHome(t, dir)
+	resetConnectRefusals(t)
+	path := filepath.Join(dir, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	begin := configurator.CodexMCPBlockBegin + "\n"
+	if err := os.WriteFile(path, []byte(begin+begin+configurator.CodexMCPBlockEnd+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var code int
+	var errOut string
+	out := withStdout(t, func() {
+		errOut = withStderr(t, func() {
+			code = cmdConnect([]string{"codex", "--no-input", "--server-url", srv.URL + "/mcp"})
+		})
+	})
+	if code != exitPartiallyConnected || !strings.Contains(out, "not connected: codex (MCP entry skipped: its marker block is corrupted: fix the markers by hand") {
+		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
+	}
+	if strings.Contains(out, "symlink") {
+		t.Errorf("output = %q, calls a corrupted block a link", out)
+	}
+	if fix := setupRefusalFix(); !strings.Contains(fix, "fix the markers by hand") || strings.Contains(fix, "link") {
+		t.Errorf("setup advice = %q", fix)
+	}
+}
+
+// resetConnectRefusals clears what connect remembers for setup's closing line,
+// now and after the test.
+func resetConnectRefusals(t *testing.T) {
+	t.Helper()
+	reset := func() {
+		connectNotWired = nil
+		connectLinkRefused, connectCopyFailed, connectInvalidRefused, connectMarkersCorrupt = false, false, false, false
+		connectUnusableConfig, connectChangedConfig = false, false
+	}
+	reset()
+	t.Cleanup(reset)
 }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -213,6 +214,29 @@ func syncUnreadableExit(w io.Writer, res syncResult) int {
 	return exitPartiallyConnected
 }
 
+// causes are those of the refused artifacts of one kind.
+type causes struct{ copy, link, invalid, unknown bool }
+
+func refusalCauses(r provisioning.AppliedResult, part string) causes {
+	var c causes
+	for _, a := range r.Refused {
+		if pluralKind(escapeControl(a.Kind)) != part || containsArtifact(r.RefusedChanged, a) {
+			continue
+		}
+		switch {
+		case containsArtifact(r.RefusedInvalid, a):
+			c.invalid = true
+		case containsArtifact(r.RefusedCopy, a):
+			c.copy = true
+		case containsArtifact(r.RefusedLink, a):
+			c.link = true
+		default:
+			c.unknown = true
+		}
+	}
+	return c
+}
+
 // syncRefusedExit is exitPartiallyConnected when the run refused to write
 // something, 0 otherwise; its line names provider and parts, which is what tells
 // it from the same code as "client lock denied" (#2099, D1722).
@@ -223,12 +247,13 @@ func syncRefusedExit(w io.Writer, res syncResult) int {
 	// Grouped by cause (#2422): a corrupted marker block is no link, and the
 	// allow_symlinks hint would send the operator after one that is not there.
 	// An artifact refused for its own content (#2531) is no link either: the
-	// fix is in the KB.
+	// fix is in the KB. A cause nobody recognised gets no advice (#3048).
+	copies := map[string][]string{}
+	unknown := map[string][]string{}
 	links := map[string][]string{}
 	markers := map[string][]string{}
 	invalid := map[string][]string{}
 	unusable := map[string][]string{}
-	invalidParts := invalidKinds(res.Applied)
 	for p, parts := range res.Refused {
 		for _, part := range parts {
 			switch {
@@ -236,15 +261,32 @@ func syncRefusedExit(w io.Writer, res syncResult) int {
 				unusable[p] = append(unusable[p], part)
 			case part == partMCPEntry && slices.Contains(res.CorruptMCP, p):
 				markers[p] = append(markers[p], part)
-			case slices.Contains(invalidParts[p], part):
-				invalid[p] = append(invalid[p], part)
-			default:
+			case part == partMCPEntry || part == partBootstrapHook || part == partFindingsHook:
+				// Refused by the guard on the client's own files: a link.
 				links[p] = append(links[p], part)
+			default:
+				// A kind of artifact may hold refusals of several causes.
+				c := refusalCauses(res.Applied[p], part)
+				if c.copy {
+					copies[p] = append(copies[p], part)
+				}
+				if c.link {
+					links[p] = append(links[p], part)
+				}
+				if c.invalid {
+					invalid[p] = append(invalid[p], part)
+				}
+				if c.unknown || c == (causes{}) {
+					unknown[p] = append(unknown[p], part)
+				}
 			}
 		}
 	}
 	if len(links) > 0 {
 		fmt.Fprintf(w, "Error: sync refused to write: %s (replace the link, or list it under providers.<client>.allow_symlinks)\n", notWired(slices.Sorted(maps.Keys(links)), links))
+	}
+	if len(copies) > 0 {
+		fmt.Fprintf(w, "Error: sync refused to write: %s (the edited files could not be copied: close the program that holds them, or check space and write access in %s, then sync again)\n", notWired(slices.Sorted(maps.Keys(copies)), copies), escapeControl(res.BackupDir))
 	}
 	for _, p := range slices.Sorted(maps.Keys(unusable)) {
 		if refChanged(res.UnusableConfig[p]) {
@@ -258,6 +300,9 @@ func syncRefusedExit(w io.Writer, res syncResult) int {
 	}
 	if len(invalid) > 0 {
 		fmt.Fprintf(w, "Error: sync refused to write: %s (the KB holds an artifact this client refuses: the warning above names it and the fix)\n", notWired(slices.Sorted(maps.Keys(invalid)), invalid))
+	}
+	if len(unknown) > 0 {
+		fmt.Fprintf(w, "Error: sync refused to write: %s\n", notWired(slices.Sorted(maps.Keys(unknown)), unknown))
 	}
 	return exitPartiallyConnected
 }
@@ -374,6 +419,9 @@ type syncResult struct {
 	// UnusableConfig is, per provider, the config file refused as not valid JSON
 	// or TOML (never a link): the final line names it.
 	UnusableConfig map[string]string
+	// BackupDir is the folder of the copies of edited files, named when one
+	// could not be written (#3048).
+	BackupDir string
 	// Unreadable are the bound workspaces this run skipped because their
 	// directory cannot be listed (#2135), sorted: every other projection was
 	// applied, and the sync exits 3.
@@ -898,9 +946,9 @@ func runSync(dir string, cfg *clientconfig.Config, opts syncOptions) (syncResult
 		}
 	}
 	if len(pullFailures) > 0 || len(providerFailures) > 0 || len(unreachable) > 0 {
-		return syncResult{Revision: commonRevision(results, targets), Applied: results, Refused: refused, CorruptMCP: corruptMCP, UnusableConfig: unusableMCP, Unreadable: unreadable, PruneDenied: slices.Sorted(slices.Values(pruneDenied)), WriteDenied: denialLines(writeDenied)}, partialSyncError{Failures: pullFailures, Skipped: skipped, Providers: providerFailures, Unreachable: unreachable, Why: why}
+		return syncResult{Revision: commonRevision(results, targets), Applied: results, Refused: refused, BackupDir: filepath.Join(dir, provisioning.BackupDirName), CorruptMCP: corruptMCP, UnusableConfig: unusableMCP, Unreadable: unreadable, PruneDenied: slices.Sorted(slices.Values(pruneDenied)), WriteDenied: denialLines(writeDenied)}, partialSyncError{Failures: pullFailures, Skipped: skipped, Providers: providerFailures, Unreachable: unreachable, Why: why}
 	}
-	return syncResult{Revision: commonRevision(results, targets), Applied: results, Refused: refused, CorruptMCP: corruptMCP, UnusableConfig: unusableMCP, Unreadable: unreadable, PruneDenied: slices.Sorted(slices.Values(pruneDenied)), WriteDenied: denialLines(writeDenied)}, nil
+	return syncResult{Revision: commonRevision(results, targets), Applied: results, Refused: refused, BackupDir: filepath.Join(dir, provisioning.BackupDirName), CorruptMCP: corruptMCP, UnusableConfig: unusableMCP, Unreadable: unreadable, PruneDenied: slices.Sorted(slices.Values(pruneDenied)), WriteDenied: denialLines(writeDenied)}, nil
 }
 
 // partialSyncError reports a sync that went ahead without some KBs (#350):

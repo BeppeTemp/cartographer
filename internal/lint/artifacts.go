@@ -444,16 +444,16 @@ func checkLegacyToolNames(files []artifactText, kbNames []string) []Finding {
 			}
 			seen[m] = true
 			prefix, bare, _ := strings.Cut(m, "__")
-			kbArg := "<kb>"
+			kbArg := "the `kb` argument"
 			for _, n := range kbNames {
 				if strings.ReplaceAll(n, "-", "_") == prefix {
-					kbArg = n
+					kbArg = fmt.Sprintf("kb: %q", n)
 					break
 				}
 			}
 			findings = append(findings, newFinding("legacy_tool_name", Finding{
 				Path:    f.rel,
-				Message: fmt.Sprintf("references pre-D288 prefixed tool name %q; the prefix no longer exists — use the bare tool name with kb: %q", m, kbArg),
+				Message: fmt.Sprintf("references pre-D288 prefixed tool name %q; the prefix no longer exists — use the bare tool name with %s", m, kbArg),
 				Fix:     &Fix{Kind: FixStripToolPrefix, Field: m, To: bare},
 			}))
 		}

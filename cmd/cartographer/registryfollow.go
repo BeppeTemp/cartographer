@@ -553,8 +553,8 @@ func (f *registryFollower) cloneEntry(e kbregistry.Entry) (dest, reason string, 
 	spec := config.KBSpec{Name: e.Name, Remote: e.Remote, BranchOverride: e.Branch}
 	dest, _, _, err = f.clone(spec, e.Name, f.cfg)
 	if err != nil {
-		if hint := credentialHint(e.Remote, e.Name, f.cfg.CredentialsPath()); hint != "" {
-			err = fmt.Errorf("%w\n%s", err, hint)
+		if hint := loginHint(err, e.Remote, e.Name, f.cfg.CredentialsPath()); hint != "" {
+			err = hintedCloneError{err, hint}
 		}
 		return "", skipReason(err, e.Remote, e.Name, f.cfg.CredentialsPath()), err
 	}
@@ -603,6 +603,9 @@ func (f *registryFollower) fail(e kbregistry.Entry, key, reason string, err erro
 	if f.cfg.Data != "" {
 		text = strings.ReplaceAll(text, f.cfg.Data+string(os.PathSeparator), "")
 	}
+	var hinted hintedCloneError
+	errors.As(err, &hinted)
+	text = cloneFailureLine(text, hinted.hint)
 	state := "is not mounted"
 	if _, mounted := f.lm.kbByName(e.Name); mounted {
 		state = "stays as it was"

@@ -215,7 +215,7 @@ func TestSyncRefusedExit_AChangedFileIsNotASymlink(t *testing.T) {
 	skipped := skippedParts(nil, nil, results)
 	var out strings.Builder
 	syncRefusedExit(&out, syncResult{Applied: results, Refused: skipped, UnusableConfig: map[string]string{"claude": "settings.json" + changedSuffix}})
-	status, ok := providerStatusLine("claude", skipped["claude"], nil)
+	status, ok := providerStatusLine("claude", skipped["claude"], provisioning.AppliedResult{}, false, "")
 	for _, got := range []string{out.String(), status} {
 		if ok || !strings.Contains(got, "changed by another process") || strings.Contains(got, "symlink") {
 			t.Errorf("line = %q, connected = %v", got, ok)
@@ -245,7 +245,7 @@ func TestEnsureBootstrapRefusals_AChangedFileIsNotASymlink(t *testing.T) {
 	}
 	// Alone, and beside an MCP entry refused for a symlink.
 	for _, skipped := range [][]string{refused["claude"], append([]string{partMCPEntry}, refused["claude"]...)} {
-		line, ok := providerStatusLine("claude", skipped, nil)
+		line, ok := providerStatusLine("claude", skipped, provisioning.AppliedResult{}, false, "")
 		if ok || strings.Contains(line, partChangedFile) || (len(skipped) == len(refused["claude"]) && (!strings.Contains(line, "changed by another process") || strings.Contains(line, "symlink"))) {
 			t.Errorf("line = %q, connected = %v", line, ok)
 		}
@@ -261,7 +261,7 @@ func TestSyncRefusedExit_AnInvalidConfigIsNotASymlink(t *testing.T) {
 	skipped := skippedParts(nil, nil, results)
 	var out strings.Builder
 	syncRefusedExit(&out, syncResult{Applied: results, Refused: skipped, UnusableConfig: map[string]string{"codex": "config.toml"}})
-	status, ok := providerStatusLine("codex", skipped["codex"], nil)
+	status, ok := providerStatusLine("codex", skipped["codex"], provisioning.AppliedResult{}, false, "")
 	for _, got := range []string{out.String(), status} {
 		if ok || !strings.Contains(got, "not valid JSON or TOML") || strings.Contains(got, "symlink") {
 			t.Errorf("line = %q, connected = %v", got, ok)
