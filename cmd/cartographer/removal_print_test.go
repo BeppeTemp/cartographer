@@ -15,7 +15,7 @@ func TestPrintRemovalCopiesAndMisplacedEntries(t *testing.T) {
 	unrecorded.Unrecorded = true
 	planned, plannedUnrecorded := edited, unrecorded
 	planned.Planned, plannedUnrecorded.Planned = true, true
-	printEditedCopies(&out, "claude", []provisioning.EditedCopy{edited, unrecorded, planned, plannedUnrecorded}, nil)
+	printEditedCopies(&out, "claude", []provisioning.EditedCopy{edited, unrecorded, planned, plannedUnrecorded}, nil, nil)
 	want := "[claude] kept a copy of your edits to skill/x in d before removing them\n" +
 		"[claude] kept a copy of skill/x in d before removing it (what was installed is not recorded)\n" +
 		"[claude] would keep a copy of your edits to skill/x before removing them\n" +

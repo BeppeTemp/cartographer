@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 )
@@ -31,7 +33,7 @@ func withClientConfig(dir string, fn func(cfg *clientconfig.Config) error) error
 	if err := fn(cfg); err != nil {
 		return err
 	}
-	return clientconfig.Save(dir, cfg)
+	return saveKeepingForm(os.Stderr, dir, cfg, nil)
 }
 
 // lockClient takes the client lock for a command that loads, works and saves in

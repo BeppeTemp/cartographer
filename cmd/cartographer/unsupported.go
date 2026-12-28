@@ -23,7 +23,7 @@ import (
 // report, and the first command that writes does the rest. The notice is
 // derived from the lockfile too, so a name already gone from the config but
 // still in the lock is cleaned without a second message.
-func handleUnsupportedProviders(errw io.Writer, dir string, cfg *clientconfig.Config, write bool) {
+func handleUnsupportedProviders(errw io.Writer, dir string, cfg *clientconfig.Config, write bool, said *bool) {
 	lf, lockErr := provisioning.ReadLockFile(lockFilePath(dir))
 	if lockErr != nil {
 		// A broken lockfile is reported by the code that needs it; here it only
@@ -42,7 +42,7 @@ func handleUnsupportedProviders(errw io.Writer, dir string, cfg *clientconfig.Co
 		return
 	}
 	if cfg != nil && len(cfg.Unsupported) > 0 {
-		if err := clientconfig.Save(dir, cfg); err != nil {
+		if err := saveKeepingForm(errw, dir, cfg, said); err != nil {
 			fmt.Fprintf(errw, "warning: could not remove the unsupported agent clients from %s: %v\n", clientconfig.Path(dir), err)
 		}
 		cfg.Unsupported = nil

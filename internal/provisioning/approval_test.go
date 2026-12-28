@@ -1,8 +1,11 @@
 package provisioning
 
 import (
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/BeppeTemp/cartographer/internal/configurator"
@@ -39,6 +42,68 @@ func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 // installedAt is where a provider puts an artifact's files.
 func installedAt(p configurator.Provider, base string, a contract.Artifact) string {
 	return filepath.Join(base, contract.DestDirScoped(a.Kind, a.Name, p, contract.ScopeGlobal))
+}
+
+// AC-client-rc-fixes-4: the second sync writes no byte of settings.json with a
+// KB that has a session start hook.
+func TestEnsureBootstrapHook_SecondSyncWithKBHookKeepsSettingsBytes(t *testing.T) {
+	for _, p := range []configurator.Provider{configurator.ProviderClaudeCode, configurator.ProviderCodex, configurator.ProviderCrush} {
+		base := t.TempDir()
+		var lock Lock
+		approved := map[string]string{"kb:kb-a\x00hook/greet": "h1"}
+		a := hookArtifact("h1", "#!/bin/sh\nexit 0\n")
+		if p == configurator.ProviderCrush {
+			// Crush fires only PreToolUse.
+			a.Files[0].Content = []byte(`{"event":"PreToolUse","command":"./run.sh"}` + "\n")
+		}
+		sync := func() {
+			t.Helper()
+			var err error
+			if lock, err = EnsureBootstrapHook(base, p, lock, false); err != nil {
+				t.Fatal(err)
+			}
+			lock = applyArtifact(t, p, base, lock, approved, a).NewLock
+		}
+		snapshot := func() map[string]string {
+			files := map[string]string{}
+			if err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
+				// The lockfile and the other records of Cartographer are not settings.
+				if err != nil || d.IsDir() || filepath.Ext(path) != ".json" || strings.HasPrefix(d.Name(), ".cartographer") {
+					return err
+				}
+				data, err := os.ReadFile(path)
+				files[path] = string(data)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return files
+		}
+		sync()
+		if p == configurator.ProviderCrush {
+			// The person's entry after ours shows ours being moved.
+			path := crushSettingsPath(base, "")
+			settings, layout, err := loadOrderedJSONObject(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hooks := settings["hooks"].(map[string]interface{})
+			hooks["PreToolUse"] = append(hooks["PreToolUse"].([]interface{}), map[string]interface{}{"name": "mine", "command": "true"})
+			if err := saveOrderedJSONObject(base, path, settings, layout); err != nil {
+				t.Fatal(err)
+			}
+		}
+		first := snapshot()
+		if p == configurator.ProviderCrush {
+			// An unchanged hook is not registered again: bring a new version.
+			a.ContentHash, a.Files[1].Content = "h2", []byte("#!/bin/sh\nexit 1\n")
+			approved["kb:kb-a\x00hook/greet"] = "h2"
+		}
+		sync()
+		if second := snapshot(); !maps.Equal(first, second) {
+			t.Errorf("%s: the second sync changed the hooks:\n%v\nwas\n%v", p, second, first)
+		}
+	}
 }
 
 func TestApply_UnapprovedKBHookIsPendingAndNotInstalled(t *testing.T) {

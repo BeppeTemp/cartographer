@@ -1123,6 +1123,9 @@ func describeHookless(hookless []string) string {
 // connectOptions bundles the parameters of a connect operation, shared by the
 // CLI `connect` subcommand and the connect form (connectform.go, run by cmdConnect).
 type connectOptions struct {
+	// FileWarned: the warning about a client file that cannot be rewritten
+	// was printed; shared by the steps of one command so it is said once.
+	FileWarned *bool
 	// Out is where doConnect reports what it would otherwise print (the KB
 	// scope note, the unsupported-client notice, the portability warnings). Nil
 	// is the process: stdout for the note, stderr for the notices. A caller
@@ -1327,6 +1330,9 @@ func doConnect(opts connectOptions) (connectResult, error) {
 // doConnectLocked is doConnect for a caller that already holds the client lock
 // (reconnect, which spans disconnect and connect with one).
 func doConnectLocked(opts connectOptions) (connectResult, error) {
+	if opts.FileWarned == nil {
+		opts.FileWarned = new(bool)
+	}
 	if len(opts.Providers) == 0 {
 		return connectResult{}, fmt.Errorf("no providers to connect")
 	}
@@ -1377,7 +1383,7 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 	if _, statErr := os.Stat(clientconfig.Path(opts.Dir)); statErr == nil {
 		// connect saves the config itself, which drops the name; the lockfile
 		// section goes with the next sync.
-		handleUnsupportedProviders(opts.errw(), opts.Dir, existing, false)
+		handleUnsupportedProviders(opts.errw(), opts.Dir, existing, false, nil)
 	}
 	// A client that installed nothing yet has no pre-approval install for the
 	// first sync to migrate: connect writes the marker itself, so that sync
@@ -1644,7 +1650,7 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 		if opts.DryRun {
 			return nil
 		}
-		if err := clientconfig.Save(opts.Dir, existing); err != nil {
+		if err := saveKeepingForm(opts.errw(), opts.Dir, existing, opts.FileWarned); err != nil {
 			return err
 		}
 		return syncTokenFile(opts)
@@ -1702,6 +1708,7 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 	// written on those), but still when the fetch is deferred (server down at
 	// connect time), since it is exactly what lets a later session self-heal once
 	// the server comes back.
+	warnDroppedEntries(opts.errw(), opts.Dir)
 	hookWarnings, hookRefused, err := ensureBootstrapRefusals(opts.Providers, opts.Dir, opts.DryRun)
 	if err != nil {
 		return connectResult{}, partial(fmt.Errorf("ensure bootstrap hook: %w", err))

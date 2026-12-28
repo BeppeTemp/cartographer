@@ -221,7 +221,7 @@ func runDoctor(dir, only string) doctorReport {
 
 	cfg, cfgErr := clientconfig.Load(dir)
 	if cfgErr == nil {
-		handleUnsupportedProviders(os.Stderr, dir, cfg, false)
+		handleUnsupportedProviders(os.Stderr, dir, cfg, false, nil)
 	}
 	findings := checkClientConfig(dir, cfg, cfgErr, only)
 	if cfgErr == nil {
