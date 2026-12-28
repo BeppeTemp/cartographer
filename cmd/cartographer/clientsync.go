@@ -1508,7 +1508,7 @@ func materializeForProviders(manifests map[string]contract.Manifest, projections
 	lockPath := lockFilePath(targetDir)
 	lockFile, err := provisioning.ReadLockFile(lockPath)
 	if err != nil {
-		return nil, fmt.Errorf("read lockfile: %w", err)
+		return nil, readLockError(lockPath, err)
 	}
 	// Read before an orphaned projection is pruned: its record is evidence.
 	hookRecords := provisioning.HookRecords(lockFile, targetDir)
@@ -1871,7 +1871,7 @@ func ensureBootstrap(providers []string, targetDir string, dryRun bool, denied *
 	lockPath := lockFilePath(targetDir)
 	lockFile, err := provisioning.ReadLockFile(lockPath)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read lockfile: %w", err)
+		return nil, nil, readLockError(lockPath, err)
 	}
 
 	var warnings []string
@@ -2194,7 +2194,7 @@ func printApplySummary(wr io.Writer, dir string, results map[string]provisioning
 		fmt.Fprintf(wr, "warning: %s\n", escapeControl(w))
 	}
 	if len(pending) > 0 {
-		fmt.Fprintln(wr, "Pending artifacts require an approval: cartographer approve <kind> <name> --kb <kb> (or cartographer approve --pending for all; without a terminal add --yes), then cartographer sync")
+		fmt.Fprintln(wr, "Pending artifacts require an approval: cartographer approve <kind> <name> --kb <kb> (or cartographer approve --pending for all but the MCP descriptors and what needs a per-item review; without a terminal add --yes), then cartographer sync")
 	}
 }
 

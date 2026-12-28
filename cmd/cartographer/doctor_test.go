@@ -171,7 +171,7 @@ func TestRunDoctor_Checks(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			check: "lockfile", severity: doctorError, wantFix: "cartographer reconnect",
+			check: "lockfile", severity: doctorError, wantFix: "<move the lockfile aside>",
 		},
 		{
 			name: "mcp entry for a KB that is gone", provider: "claude", installed: []string{"claude"},
@@ -265,8 +265,9 @@ func TestRunDoctor_Checks(t *testing.T) {
 			if f.Severity != tc.severity {
 				t.Errorf("severity = %q, want %q (%+v)", f.Severity, tc.severity, f)
 			}
-			if f.Fix != tc.wantFix {
-				t.Errorf("fix = %q, want %q", f.Fix, tc.wantFix)
+			wantFix := strings.ReplaceAll(tc.wantFix, "<move the lockfile aside>", lockRecovery(lockFilePath(dir)))
+			if f.Fix != wantFix {
+				t.Errorf("fix = %q, want %q", f.Fix, wantFix)
 			}
 			if tc.wantMsg2 != "" && !strings.Contains(f.Message, tc.wantMsg2) {
 				t.Errorf("message %q does not name %q", f.Message, tc.wantMsg2)

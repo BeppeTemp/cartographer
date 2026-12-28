@@ -453,6 +453,18 @@ func checkClientConfig(dir string, cfg *clientconfig.Config, loadErr error, only
 	return out
 }
 
+// lockRecovery is the way out of a lockfile that cannot be read (#3064): every
+// command that rebuilds one reads it first, so the file is moved aside, by the
+// user, and the next sync writes a new one.
+func lockRecovery(path string) string {
+	return "move " + path + " aside, then run `cartographer sync`; a skill or an agent it then reports as not its own was installed from the KB: move or remove it and sync again"
+}
+
+// readLockError is the error of a command that stops on such a lockfile.
+func readLockError(path string, err error) error {
+	return fmt.Errorf("read lockfile: %w; %s", err, lockRecovery(path))
+}
+
 // checkLockfile: present, readable, and in the v2 format. ReadLockFile
 // migrates a v1 file in memory, but the file itself stays v1 until something
 // rewrites it — doctor is not that something.
@@ -462,7 +474,7 @@ func checkLockfile(dir string, providers []string, readErr error) []doctorFindin
 		return []doctorFinding{{
 			Check: "lockfile", Severity: doctorError, Path: path,
 			Message: "lockfile cannot be read: " + readErr.Error(),
-			Fix:     "cartographer reconnect",
+			Fix:     lockRecovery(path),
 		}}
 	}
 	format, err := provisioning.InspectLockFile(path)
@@ -471,7 +483,7 @@ func checkLockfile(dir string, providers []string, readErr error) []doctorFindin
 		return []doctorFinding{{
 			Check: "lockfile", Severity: doctorError, Path: path,
 			Message: "lockfile cannot be inspected: " + err.Error(),
-			Fix:     "cartographer reconnect",
+			Fix:     lockRecovery(path),
 		}}
 	case format == provisioning.LockFileAbsent:
 		if len(providers) == 0 {

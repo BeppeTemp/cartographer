@@ -76,6 +76,10 @@ func relayPlugin(path string) (string, bool) {
 	return "", false
 }
 
+// relayCallKey marks the call of a plugin page: the page decodes the result, so
+// no notice is appended to it.
+type relayCallKey struct{}
+
 type uiPluginCallRequest struct {
 	KB   string          `json:"kb"`
 	Tool string          `json:"tool"`
@@ -158,7 +162,8 @@ func (m *MultiKBServer) uiPluginCall(w http.ResponseWriter, r *http.Request, plu
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
 	}
-	ctx, cancel := context.WithCancel(r.Context())
+	// The page gets the tool's result alone (relayCallKey).
+	ctx, cancel := context.WithCancel(context.WithValue(r.Context(), relayCallKey{}, true))
 	defer cancel()
 	var stream *relayStream
 	if acceptsRelayStream(r.Header) {

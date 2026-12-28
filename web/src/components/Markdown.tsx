@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
@@ -74,7 +74,7 @@ export function Markdown({
                   href={crossHrefOf ? crossHrefOf(kb, id) : `?kb=${encodeURIComponent(kb)}&concept=${encodeURIComponent(id)}`}
                   className="markdown__wikilink"
                   onClick={(event) => {
-                    if (!onOpenCross) return;
+                    if (!onOpenCross || leftToBrowser(event)) return;
                     event.preventDefault();
                     onOpenCross(kb, id);
                   }}
@@ -100,7 +100,7 @@ export function Markdown({
                   href={hrefOf ? hrefOf(target) : `?concept=${encodeURIComponent(target)}`}
                   className="markdown__wikilink"
                   onClick={(event) => {
-                    if (!onNavigate) return;
+                    if (!onNavigate || leftToBrowser(event)) return;
                     event.preventDefault();
                     onNavigate(target);
                   }}
@@ -135,6 +135,12 @@ export function Markdown({
       </ReactMarkdown>
     </div>
   );
+}
+
+/** A modified click, or another button, is the browser's: a new tab or window,
+ *  a download. */
+function leftToBrowser(e: MouseEvent): boolean {
+  return e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey;
 }
 
 /** A relative link that is no page of the KB: its text and the path it names. */

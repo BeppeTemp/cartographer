@@ -146,13 +146,13 @@ type projectionCopies struct {
 func keepReconnectCopies(dir string, cfg *clientconfig.Config, providers []string, dryRun bool) ([]projectionCopies, error) {
 	lockFile, err := provisioning.ReadLockFile(lockFilePath(dir))
 	if err != nil {
-		return nil, fmt.Errorf("reconnect stopped: read lockfile: %w; nothing was changed", err)
+		return nil, fmt.Errorf("reconnect stopped: %w; nothing was changed", readLockError(lockFilePath(dir), err))
 	}
 	root := filepath.Join(dir, provisioning.BackupDirName)
 	// What the lockfile still records once the disconnect half is done.
 	after, err := provisioning.ReadLockFile(lockFilePath(dir))
 	if err != nil {
-		return nil, fmt.Errorf("reconnect stopped: read lockfile: %w; nothing was changed", err)
+		return nil, fmt.Errorf("reconnect stopped: %w; nothing was changed", readLockError(lockFilePath(dir), err))
 	}
 	for _, p := range after.Projections() {
 		if !p.Global() && slices.Contains(providers, p.Provider) && untrustedSection(cfg, p, after.ForProjection(p), dir) == "" {

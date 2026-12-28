@@ -1925,3 +1925,31 @@ func TestRun_MachinePath_RemotePathPrefixesBySegment(t *testing.T) {
 		}
 	}
 }
+
+// AC-second-round-fixes-2: a broken link to a folder is named as written, in a
+// page and in an index; a link to a page keeps its text.
+func TestLint_BrokenLinkToAFolderIsNamedAsWritten(t *testing.T) {
+	t.Parallel()
+	k := tempKB(t)
+	writeFile(t, k.DataRoot(), "m/_map.md", "---\ntype: Map\nkind: map\ntitle: M\n---\n# M\n")
+	writeFile(t, k.DataRoot(), "m/index.md", "---\ntype: Index\ntitle: M\n---\n- [p](p.md)\n- [o](../ops/)\n- [g](gone.md)\n")
+	writeFile(t, k.DataRoot(), "m/p.md", "---\ntype: Note\ntitle: P\n---\n[o](../ops/) [g](gone.md)\n")
+	findings, err := Run(k, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range findings {
+		if f.Check == "broken_link" {
+			got[f.Path+": "+f.Message] = true
+		}
+	}
+	for _, want := range []string{
+		"m/p.md: broken link to ops/", "m/p.md: broken link to m/gone.md",
+		"m/index.md: broken link to ops/", "m/index.md: broken link to m/gone.md",
+	} {
+		if !got[want] {
+			t.Errorf("missing %q in %v", want, got)
+		}
+	}
+}

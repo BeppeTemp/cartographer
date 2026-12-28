@@ -28,7 +28,7 @@ const guideSkillDescMax = 240
 
 // gapGuide says how a gap is settled. Only kb_guide carries it: `initialize`
 // is paid at every session start.
-const gapGuide = "\nSettle a gap with `concept_patch`: `resolution_status: resolved` or `wontfix`, `resolution`, `resolution_date`; the `cartographer-kb-doctor` skill has the steps.\n" +
+const gapGuide = "\nSettle a gap with `concept_patch`: `resolution_status: resolved` or `wontfix`, `resolution`, `resolution_date`; the `cartographer-kb-doctor` skill, if the client has it, has the steps.\n" +
 	"With `origin: synthesis` add `resolution_outcome`: `confirmed` (write the proposal first), `rejected` (reason in `resolution`), `partial` (write the confirmed half; new gap for the rest, `contradiction_kind: open_question` or `missing_context`, else it blocks commits) or `unverifiable` (do not close: `status: blocked`, `waiting_on`, `review_after`).\n"
 
 // procedurePreface precedes a procedure body. It says nothing KB-specific.

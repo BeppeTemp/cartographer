@@ -115,6 +115,11 @@ func cmdSync(args []string) (code int) {
 		return 2
 	}
 	for _, w := range cfg.Warnings {
+		// A file that cannot be rewritten has its warning already, with the
+		// cause: no rewrite is promised beside it.
+		if clientFileWarned && w == clientconfig.SingleServerFormWarning {
+			continue
+		}
 		fmt.Fprintf(os.Stderr, "warning: %s: %s\n", clientconfig.Path(dir), escapeControl(w))
 	}
 	if len(cfg.Agents) == 0 {
