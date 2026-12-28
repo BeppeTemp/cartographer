@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/testtree"
 )
@@ -39,6 +40,11 @@ func buildTemplate() (testtree.Tree, error) {
 	root := filepath.Join(tmp, DirName)
 	if _, err := kb.Init(root); err != nil {
 		return nil, fmt.Errorf("kb.Init: %w", err)
+	}
+	// Init ignores a failing gitx.Init: without this the try would pass with no
+	// repository or no initial commit, and every test would get that template.
+	if _, err := gitx.HeadSHA(root); err != nil {
+		return nil, fmt.Errorf("kb.Init made no initial commit: %w", err)
 	}
 	return testtree.Capture(root)
 }
@@ -80,7 +86,7 @@ func tempDir(t testing.TB) string {
 // a path of its own (a command's --kb flag) passes k.Root.
 func New(t testing.TB) *kb.KB {
 	t.Helper()
-	templateOnce.Do(func() { template, templateErr = buildTemplate() })
+	templateOnce.Do(func() { template, templateErr = testtree.Build(t.Logf, buildTemplate) })
 	if templateErr != nil {
 		t.Fatalf("kbtest: building the KB template: %v", templateErr)
 	}
