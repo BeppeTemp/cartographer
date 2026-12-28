@@ -52,8 +52,9 @@ in tests (`TestRecordedRequestsValidate`, `TestDocsHookExamplesValidate`).
 ## Failure policy, circuit breaker, dry run
 
 A failure is a timeout, a connection error, a non-`2xx` status, a body that is not a JSON object or
-is over 64 KiB, or a wrong `version`. What it means is the operator's choice, required in every
-entry (`failure_policy`, no default):
+is over 64 KiB, or a wrong `version`. An answer the point cannot use (a malformed `grants` or
+`identity` answer, or a `grants` one out of bounds) is a failure too, in `dry_run` as well. What a failure
+means is the operator's choice, required in every entry (`failure_policy`, no default):
 
 | `failure_policy` | `mode: enforce` | `mode: dry_run` |
 |---|---|---|

@@ -16,8 +16,8 @@ never exceed the token, and the same limits apply (a violation is a `400`). The 
 failed call is not cached and the hook's circuit breaker bounds a hook that is down. A failure (including an answer that
 does not parse) under `fail_open` keeps the header identity; under `fail_closed` it is a `503` with `Retry-After: 30`. A
 `deny` answer is a `403`; a `dry_run` hook is only observed. The `Retry-After` is the breaker's open window
-(`hooks.RetryAfterSeconds`). A `deny` answer and an answer that does not parse are never cached and do not count as a
-breaker failure: only a failed call does, so a hook that keeps denying is asked again on every request. Every listed
+(`hooks.RetryAfterSeconds`). A `deny` answer and an answer that does not parse are never cached. An answer that does
+not parse counts as a breaker failure, a `deny` does not, so a hook that keeps denying is asked again on every request. Every listed
 header reaches the plugin as sent: a listed `Cookie` hands it the person's session cookie, so list only what the plugin
 needs. The header identity is checked against the limits before the hook sees it.
 

@@ -310,6 +310,11 @@ func (r *Registry) call(ctx context.Context, e *entry, req Request) (Answer, err
 		return Answer{}, err
 	}
 	e.calls.Add(1)
+	// Judged before the breaker hears of a success: an endpoint that answers
+	// something unusable is as broken as one that does not answer.
+	if err == nil && req.Check != nil {
+		err = req.Check(ans)
+	}
 	if err != nil {
 		e.failures.Add(1)
 		if e.br.failure(r.now(), probe) {

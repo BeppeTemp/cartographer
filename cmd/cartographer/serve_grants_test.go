@@ -31,7 +31,9 @@ func grantsFixture(t *testing.T, mut func(*hooks.Hook), script hooktest.Script) 
 	if mut != nil {
 		mut(&h)
 	}
-	reg, err := hooks.NewRegistry([]hooks.Hook{h}, hooks.Options{CredentialsDir: dir, Approved: func(string, string) bool { return true }})
+	now := time.Unix(1_700_000_000, 0)
+	clock := func() time.Time { return now } // the cache's and the breaker's
+	reg, err := hooks.NewRegistry([]hooks.Hook{h}, hooks.Options{CredentialsDir: dir, Now: clock, Approved: func(string, string) bool { return true }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,8 +41,7 @@ func grantsFixture(t *testing.T, mut func(*hooks.Hook), script hooktest.Script) 
 		t.Fatal("no hook")
 	}
 	c := newGrantsCache(reg, reg.ForPoint(hooks.PointGrants)[0])
-	now := time.Unix(1_700_000_000, 0)
-	c.now = func() time.Time { return now }
+	c.now = clock
 	return c, srv, &now
 }
 
@@ -278,5 +279,66 @@ func TestGrantsHookAbsentAndLogQuoting(t *testing.T) {
 	grantsRequest(t, c, "alice", "staff")
 	if s := buf.String(); strings.Contains(s, "\x1b") || !strings.Contains(s, fmt.Sprintf("kb-a:r/%q", "m\x1b")) {
 		t.Fatalf("log: %q", s)
+	}
+}
+
+// AC-grants-malformed-is-a-failure-1
+func TestGrantsHookMalformedAnswersOpenTheBreaker(t *testing.T) {
+	for _, mode := range []string{hooks.ModeEnforce, hooks.ModeDryRun} {
+		t.Run(mode, func(t *testing.T) {
+			c, srv, now := grantsFixture(t, func(h *hooks.Hook) { h.Mode = mode },
+				hooktest.Answer(`{"version":1,"grants":[{"kb":"kb-a","access":"root","maps":["body-marker"]}]}`))
+			buf := reloadLog(t)
+			for range 20 {
+				if code, p := grantsRequest(t, c, "alice", "staff"); code != 200 || p.Policy.HasKBAccess("kb-a", true) {
+					t.Fatalf("%d %+v", code, p)
+				}
+			}
+			if n := len(srv.Requests()); n != hooks.BreakerThreshold {
+				t.Fatalf("%d calls, want %d", n, hooks.BreakerThreshold)
+			}
+			if n := strings.Count(buf.String(), "circuit breaker open"); n != 1 {
+				t.Fatalf("%d breaker lines:\n%s", n, buf)
+			}
+			if !strings.Contains(buf.String(), "malformed grants answer: grant 0") || strings.Contains(buf.String(), "body-marker") {
+				t.Fatalf("want the reason and not the body:\n%s", buf)
+			}
+			*now = now.Add(hooks.BreakerOpenFor)
+			for range 3 {
+				grantsRequest(t, c, "alice", "staff")
+			}
+			if n := len(srv.Requests()); n != hooks.BreakerThreshold+1 {
+				t.Fatalf("%d calls after the window, want one probe", n-hooks.BreakerThreshold)
+			}
+		})
+	}
+}
+
+// AC-grants-malformed-is-a-failure-2
+func TestGrantsHookGoodAnswerResetsTheMalformedCount(t *testing.T) {
+	var mu sync.Mutex
+	body := ""
+	c, srv, _ := grantsFixture(t, nil, func(hooktest.Recorded) (int, any) {
+		mu.Lock()
+		defer mu.Unlock()
+		return 200, body
+	})
+	buf := reloadLog(t)
+	calls := 0
+	send := func(answer string, times int) {
+		mu.Lock()
+		body = answer
+		mu.Unlock()
+		for range times {
+			calls++
+			grantsRequest(t, c, fmt.Sprintf("user%d", calls), "staff") // never cached
+		}
+	}
+	const bad = `{"version":1,"grants":"all"}`
+	send(bad, hooks.BreakerThreshold-1)
+	send(grantsRW, 1)
+	send(bad, hooks.BreakerThreshold-1)
+	if n := len(srv.Requests()); n != calls || strings.Contains(buf.String(), "circuit breaker open") {
+		t.Fatalf("%d of %d calls went out:\n%s", n, calls, buf)
 	}
 }
