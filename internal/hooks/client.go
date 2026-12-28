@@ -37,6 +37,11 @@ const (
 type Request struct {
 	KB     string
 	Fields map[string]any
+	// Check, when set, says whether the point can use the answer. Its error is a
+	// failure of the hook: it feeds the breaker and the failure policy, also in
+	// dry_run. The error is logged, so it must never quote the body. Only the
+	// Registry runs it, not Client.Call.
+	Check func(Answer) error
 }
 
 // Answer is a parsed response. Raw holds every field of the body, so a point

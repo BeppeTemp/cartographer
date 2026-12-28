@@ -121,7 +121,7 @@ func (c *grantsCache) fly(r *http.Request, via auth.Principal, user string, grou
 	}
 	// Taken before the call, so a slow answer does not lengthen the revocation bound.
 	now := c.now()
-	out := c.reg.Decide(r.Context(), c.hook.Name, hooks.Request{Fields: map[string]any{
+	out := c.reg.Decide(r.Context(), c.hook.Name, hooks.Request{Check: checkGrantsAnswer, Fields: map[string]any{
 		"peer":      peer,
 		"token_id":  via.ID,
 		"principal": map[string]any{"id": "user:" + user, "user": user, "groups": groups},
@@ -129,7 +129,8 @@ func (c *grantsCache) fly(r *http.Request, via auth.Principal, user string, grou
 	f.canceled = errors.Is(out.Err, hooks.ErrCanceled)
 	switch {
 	case out.Decision == hooks.Deny && out.Unavailable:
-		// The registry logs the failure and the breaker transitions.
+		// The registry logs the failure and the breaker transitions, a
+		// malformed answer included (checkGrantsAnswer).
 	case out.Decision == hooks.Deny:
 		f.err = auth.ErrGrantsDenied
 	case out.Err != nil:
@@ -140,15 +141,13 @@ func (c *grantsCache) fly(r *http.Request, via auth.Principal, user string, grou
 		}
 		perms, err := parseGrantsAnswer(out.Observed)
 		if err != nil {
-			log.Printf("hook %s: dry run, malformed grants answer: %v", c.hook.Name, err)
-			return
+			return // unreachable: the call's Check refused it
 		}
 		c.logChange(key, user, " (dry run, not applied)", perms)
 	default:
 		perms, err := parseGrantsAnswer(out.Answer)
 		if err != nil {
-			log.Printf("hook %s: malformed grants answer, none of it applies: %v", c.hook.Name, err)
-			return
+			return // unreachable: the call's Check refused it
 		}
 		f.perms = perms
 		c.store(key, grantsEntry{perms: perms, exp: now.Add(c.hook.CacheTTL)})
@@ -206,6 +205,18 @@ func (c *grantsCache) logChange(key [sha256.Size]byte, user, note string, perms 
 		set = "none"
 	}
 	log.Printf("auth: grants for user %q via hook %s%s: %s", user, c.hook.Name, note, set)
+}
+
+// checkGrantsAnswer is the grants point's hooks.Request.Check. A deny carries
+// no grants to read.
+func checkGrantsAnswer(a hooks.Answer) error {
+	if a.Decision == hooks.Deny {
+		return nil
+	}
+	if _, err := parseGrantsAnswer(a); err != nil {
+		return fmt.Errorf("malformed grants answer: %w", err)
+	}
+	return nil
 }
 
 // parseGrantsAnswer reads {grants: [{kb, access, maps?}]}. No grants field is

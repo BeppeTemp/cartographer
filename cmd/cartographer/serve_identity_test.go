@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -160,5 +161,20 @@ func TestIdentityHookRequestMatchesTheSchema(t *testing.T) {
 	}
 	if err := hooktest.Validate(dir, "identity", "response", []byte(reply)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIdentityHookMalformedAnswersOpenTheBreaker(t *testing.T) {
+	c, calls, _ := identityFixture(t, hooks.FailClosed, func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, map[string]any{"version": 1, "user": 7})
+	})
+	for range 20 {
+		_, _, err := c.resolve(identityReq("s"), auth.Principal{ID: "sso"}, auth.Identity{User: "user"})
+		if !errors.Is(err, auth.ErrIdentityUnavailable) {
+			t.Fatal(err)
+		}
+	}
+	if n := calls.Load(); n != hooks.BreakerThreshold {
+		t.Fatalf("%d calls, want %d", n, hooks.BreakerThreshold)
 	}
 }
