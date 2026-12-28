@@ -327,7 +327,7 @@ func AnonymousReadEnv(home string) []string {
 func CloneAnonymous(ctx context.Context, remote, dest string) error {
 	home, err := os.MkdirTemp("", "cartographer-git-home-*")
 	if err != nil {
-		return fmt.Errorf("no temporary directory: %w", err)
+		return tempErr("no temporary directory", err)
 	}
 	defer os.RemoveAll(home)
 	return cloneAnonymous(ctx, remote, dest, AnonymousReadEnv(home)...)
@@ -640,7 +640,7 @@ func ProbeRemoteContent(ctx context.Context, remote string) (RemoteProbe, error)
 	}
 	tmp, err := os.MkdirTemp("", "cartographer-probe-")
 	if err != nil {
-		return probe, fmt.Errorf("probe %s: %w", RedactRemoteURL(remote), err)
+		return probe, tempErr("probe "+RedactRemoteURL(remote), err)
 	}
 	defer os.RemoveAll(tmp)
 	if out, err := runGit(tmp, "init", "--quiet"); err != nil {
@@ -736,7 +736,7 @@ func CommitPaths(dir string, paths []string, message, authorName, authorEmail st
 
 	index, err := os.CreateTemp("", "cartographer-git-index-*")
 	if err != nil {
-		return fmt.Errorf("create temporary git index: %w", err)
+		return tempErr("create temporary git index", err)
 	}
 	indexPath := index.Name()
 	if err := index.Close(); err != nil {
@@ -3210,7 +3210,7 @@ func MergeBase(dir, a, b string) (string, error) {
 func MergeFileUnion(base, ours, theirs string) (string, error) {
 	dir, err := os.MkdirTemp("", "cartographer-merge-file-*")
 	if err != nil {
-		return "", fmt.Errorf("merge-file temp dir: %w", err)
+		return "", tempErr("merge-file temp dir", err)
 	}
 	defer os.RemoveAll(dir)
 	paths := make([]string, 3)

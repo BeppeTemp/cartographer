@@ -12,6 +12,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/feedback"
 	"github.com/BeppeTemp/cartographer/internal/kb"
+	"github.com/BeppeTemp/cartographer/internal/kbregistry"
 	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 	"github.com/BeppeTemp/cartographer/internal/skill"
 	"github.com/BeppeTemp/cartographer/internal/skillbundle"
@@ -25,6 +26,11 @@ import (
 // guideSkillDescMax cuts a KB skill's description in the listing.
 const guideSkillDescMax = 240
 
+// gapGuide says how a gap is settled. Only kb_guide carries it: `initialize`
+// is paid at every session start.
+const gapGuide = "\nSettle a gap with `concept_patch`: `resolution_status: resolved` or `wontfix`, `resolution`, `resolution_date`; the `cartographer-kb-doctor` skill has the steps.\n" +
+	"With `origin: synthesis` add `resolution_outcome`: `confirmed` (write the proposal first), `rejected` (reason in `resolution`), `partial` (write the confirmed half; new gap for the rest, `contradiction_kind: open_question` or `missing_context`, else it blocks commits) or `unverifiable` (do not close: `status: blocked`, `waiting_on`, `review_after`).\n"
+
 // procedurePreface precedes a procedure body. It says nothing KB-specific.
 const procedurePreface = "This procedure was written for an agent that can also run commands; you are reading it through `kb_guide`. " +
 	"A step that runs a `cartographer` command, a shell command, a script or a subagent needs a provisioned client or the server's host: skip it and use the tool route the step gives. " +
@@ -32,7 +38,7 @@ const procedurePreface = "This procedure was written for an agent that can also 
 	"A skill it names that is not in the \"Procedures\" list is not available; a `references/<file>` it cites is read with `kb_guide`, `procedure` and `file`. " +
 	"\"The operator\" is the person you are working with: put to them what it asks you to put to the operator.\n\n"
 
-func toolKBGuide(k *kb.KB, deps Deps, fb func() feedback.Destination) Tool {
+func toolKBGuide(k *kb.KB, deps Deps, fb func() feedback.Destination, registry func(context.Context) bool) Tool {
 	return Tool{
 		Name: "kb_guide",
 		Description: "The operating guide, the procedures and the KB's skills. " +
@@ -55,14 +61,22 @@ func toolKBGuide(k *kb.KB, deps Deps, fb func() feedback.Destination) Tool {
 				if params.File != "" {
 					return errorResult("file belongs to a procedure: pass procedure too (" + strings.Join(names, ", ") + ")"), nil
 				}
-				return textResult(renderKBGuide(ctx, k, deps.BundleFS, fb().Mode())), nil
+				text := renderKBGuide(ctx, k, deps.BundleFS, fb().Mode())
+				if registry(ctx) {
+					text += kbregistry.GuideText
+				}
+				return textResult(text), nil
 			}
 			if deps.BundleFS == nil {
 				return errorResult("no bundled procedures on this server"), nil
 			}
 			p, ok := skillbundle.FindProcedure(params.Procedure)
 			if !ok {
-				return errorResult(fmt.Sprintf("unknown procedure %q; available: %s", params.Procedure, strings.Join(names, ", "))), nil
+				msg := fmt.Sprintf("unknown procedure %q; available: %s", params.Procedure, strings.Join(names, ", "))
+				if strings.EqualFold(strings.TrimSpace(params.Procedure), "registry") && registry(ctx) {
+					msg += ". This KB is the registry: `kb_guide` without arguments says how an entry is written."
+				}
+				return errorResult(msg), nil
 			}
 			if params.File != "" {
 				text, ok := p.Reference(deps.BundleFS, params.File)
@@ -112,16 +126,20 @@ func renderKBGuide(ctx requestContext, k *kb.KB, bundle fs.FS, feedbackMode feed
 		// Here and never in GuideKB, which `initialize` shares: g.Archives is
 		// already what this caller may see.
 		g.ArchiveNotes = archiveNotes(k, g.Archives)
+		// #2836: a KB this request reaches read-only (readonly=, reach=)
+		// is guided as read-only, whatever the token may write.
+		readOnly := !writesAnyKB(ctx, []string{name}) || containsString(routedReadOnly(ctx), name)
 		sb.WriteString(contract.RenderGuide([]contract.GuideKB{g}, contract.GuideOptions{
-			Routed: len(routedSetFrom(ctx)) >= 2,
-			// #2836: a KB this request reaches read-only (readonly=, reach=)
-			// is guided as read-only, whatever the token may write.
-			ReadOnly:   !writesAnyKB(ctx, []string{name}) || containsString(routedReadOnly(ctx), name),
+			Routed:     len(routedSetFrom(ctx)) >= 2,
+			ReadOnly:   readOnly,
 			CrossLinks: readableServed(ctx) >= 2,
 			Relations:  anyDeclaresRelations(ctx, readableServedKBs(ctx, k), map[*kb.KB][]string{k: g.Under}),
 			Procedures: procedureLines(bundle),
 			Feedback:   string(feedbackMode),
 		}))
+		if !readOnly {
+			sb.WriteString(gapGuide)
+		}
 	}
 	if WholeVisible(ctx, k, false) {
 		if lines := kbSkillLines(k); len(lines) > 0 {

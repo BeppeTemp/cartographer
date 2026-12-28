@@ -225,7 +225,7 @@ func TestSync_SignedKBStampsQualifiedAfterVerify(t *testing.T) {
 	for _, name := range []string{"s1/shared", "only-a"} {
 		arts = append(arts, cs.Named[name]...)
 	}
-	got, err := verifiedManifest(contract.Manifest{Artifacts: arts}, pins, cs.Qualified)
+	got, err := verifiedManifest(contract.Manifest{Artifacts: arts}, pins, nil, cs.Qualified)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,12 +237,12 @@ func TestSync_SignedKBStampsQualifiedAfterVerify(t *testing.T) {
 	}
 	// A pin under the qualified name wins over the bare one.
 	pins["s1/shared"] = []ed25519.PublicKey{other}
-	if _, err := verifiedManifest(contract.Manifest{Artifacts: arts}, pins, cs.Qualified); err == nil {
+	if _, err := verifiedManifest(contract.Manifest{Artifacts: arts}, pins, nil, cs.Qualified); err == nil {
 		t.Error("the qualified pin did not win")
 	}
 	delete(pins, "s1/shared")
 	pins["s1/only-a"] = []ed25519.PublicKey{other}
-	if _, err := verifiedManifest(contract.Manifest{Artifacts: arts}, pins, cs.Qualified); err == nil {
+	if _, err := verifiedManifest(contract.Manifest{Artifacts: arts}, pins, nil, cs.Qualified); err == nil {
 		t.Error("the qualified pin of a KB that does not collide was ignored")
 	}
 }
@@ -255,7 +255,7 @@ func TestQualifiedKBNameNeverBecomesPathSeparator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := verifiedManifest(contract.MergeArtifacts(cs.Named["s1/shared"]), nil, cs.Qualified)
+	m, err := verifiedManifest(contract.MergeArtifacts(cs.Named["s1/shared"]), nil, nil, cs.Qualified)
 	if err != nil {
 		t.Fatal(err)
 	}

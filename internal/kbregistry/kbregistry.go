@@ -18,6 +18,15 @@ const entryType, entryPrefix, maxText = "kb-entry", "kbs/", 200
 
 var lifecycles, visibilities = []string{"active", "archived", "revoked"}, []string{"private", "internal", "public"}
 
+// GuideText is what the guide of the registry KB says of an entry: the format
+// Read accepts. Its addresses are placeholders, never one from a configuration.
+const GuideText = "\n## This KB is the registry\n\n" +
+	"Each served KB is one page `kbs/<name>` (`<name>` is the mount name) of type `" + entryType + "`. " +
+	"Required: `type`, and `remote` (the git remote, with no password, under a prefix of the server's `registry.remotes`) while `lifecycle` is `active` (the default). " +
+	"`grants` lists `<role>:<r|rw>` and opens the KB to those roles. Example frontmatter:\n\n" +
+	"```yaml\ntype: " + entryType + "\nremote: https://git.example.com/projects/kb-p1\ngrants: [\"app:rw\"]\n```\n\n" +
+	"The server mounts it on its next pass: `kb_status` `registry` shows `entries`, `mounted` and the `findings` of a refused entry.\n"
+
 type Grant struct{ Role, Access string } // Access is "r" or "rw"
 
 type Entry struct {

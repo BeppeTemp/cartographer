@@ -222,7 +222,10 @@ const conflictBullet = "- a write blocked by a git conflict is settled with `con
 
 const // #1316: the last line of the guide. The managed block does not carry any of
 // it; kb_guide {} stays whole for a host that drops `initialize` (D1100).
-wholeGuideBullet = "- these instructions are the whole guide: `kb_guide` without arguments repeats them, plus what each Map is for;\n"
+wholeGuideBullet = "- these instructions are the whole guide: `kb_guide` without arguments repeats them, plus what each Map is for and how a gap is settled;\n"
+
+// A read-only kb_guide says nothing of gaps, so neither does this line.
+const wholeGuideReadOnlyBullet = "- these instructions are the whole guide: `kb_guide` without arguments repeats them, plus what each Map is for;\n"
 
 const readOnlyBullet = "- this connection is read-only: write tools are not listed and are refused.\n"
 
@@ -712,7 +715,7 @@ func GuideOperational(readOnly bool, procs []ProcedureLine, feedbackMode string)
 		sb.WriteString(placeholderBullet)
 		sb.WriteString(procedureBullets(procs))
 		sb.WriteString(FeedbackBullet(feedbackMode))
-		sb.WriteString(wholeGuideBullet)
+		sb.WriteString(wholeGuideReadOnlyBullet)
 		sb.WriteString(readOnlyBullet)
 		return sb.String()
 	}

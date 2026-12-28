@@ -1610,7 +1610,7 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 	if errors.Is(pullErr, provisioning.ErrSignature) {
 		// The server answered; what failed is a pin. Nothing was written, so the
 		// wrong key is not kept in .cartographer.yaml (#1282).
-		return connectResult{}, fmt.Errorf("skill signatures do not verify against the pinned keys (fix or remove the pin with --pin-key / --unpin-key <kb>; knowledge_bases.<kb>.signing_keys in %s): %w; the server is reachable; nothing was written", clientconfig.FileName, pullErr)
+		return connectResult{}, fmt.Errorf("skill signatures do not verify against the pinned keys (fix or remove the pin with --pin-key / --unpin-key <kb>; knowledge_bases.<kb>.signing_keys in %s); the server is reachable; nothing was written: %w", clientconfig.FileName, pullErr)
 	} else if isRejectedCredential(pullErr) {
 		// The server answered and refused the credential: not "unreachable", and
 		// saving a config that cannot sync would hide it (#1299).

@@ -79,10 +79,12 @@ func mountOne(cfg *config.Config, m kbMount, credDir string, local bool, opts mo
 		if n, e, ok := localIdentFn(m.Path); ok {
 			k.SetDefaultIdentity(n, e)
 			log.Printf("KB %q commits as %s <%s>, the git identity of the user running the server", name, n, e)
-		} else if _, remote := k.HasRemote(); remote {
+		} else if reason := k.NoteIdentityMissing(); reason != "" {
 			// Only a KB with a remote refuses a write for the missing identity
 			// (IdentityRefusal): for one without, the warning would be false.
-			log.Printf("warning: KB %q has no git identity: %s", name, kb.IdentityMissingMessage)
+			if _, remote := k.HasRemote(); remote {
+				log.Printf("warning: KB %q has no git identity: %s", name, reason)
+			}
 		}
 	}
 	k.SetBranchOverride(m.Spec.BranchOverride)

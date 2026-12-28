@@ -41,6 +41,19 @@ func (s *Server) SetRegistryInfo(info func(name string) (RegistryInfo, bool)) {
 	s.registryInfo = info
 }
 
+// isRegistryGuide reports whether kb_guide says how an entry is written: this
+// KB is the registry and the caller reads it whole, as for its kb_status block.
+func (s *Server) isRegistryGuide(ctx context.Context) bool {
+	s.mu.Lock()
+	source, name := s.registryInfo, s.kbName
+	s.mu.Unlock()
+	if source == nil {
+		return false
+	}
+	info, ok := source(name)
+	return ok && info.Registry && WholeVisible(ctx, s.kbRef, false)
+}
+
 // registryStatus is the `registry` block for this caller, nil when the KB has
 // none. The registry KB's block is for a caller who reads it whole, as its
 // entry pages are what it sums up. Neither block shows another KB's name to a
