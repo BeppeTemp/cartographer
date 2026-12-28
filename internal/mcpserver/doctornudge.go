@@ -77,7 +77,8 @@ func callerClient(ctx context.Context) string {
 //
 // The cheap gates come first and the window is claimed before the lint is
 // read, so a KB with no debt costs at most one lint per window on this path.
-// Neither a plugin script's kb.call (it decodes the result as JSON) nor the
+// Neither a plugin script's kb.call (it decodes the result as JSON), a plugin
+// page's relayed call nor the
 // CLI receives the block: client.Call turns a multi-block answer
 // into a JSON array, which every CLI command would fail to decode.
 func (s *Server) withDoctorNudge(ctx context.Context, tool string, res ToolResult) ToolResult {
@@ -87,7 +88,8 @@ func (s *Server) withDoctorNudge(ctx context.Context, tool string, res ToolResul
 	}
 	// A plugin script's kb.call: its result is JSON the script decodes, and a
 	// script is not the operator. It claims no window either.
-	if ctx.Value(scriptCallKey{}) != nil {
+	// The relay of a plugin page is the same: the page reads the result.
+	if ctx.Value(scriptCallKey{}) != nil || ctx.Value(relayCallKey{}) != nil {
 		return res
 	}
 	// D1101: only a connection that may address the operator's tools is

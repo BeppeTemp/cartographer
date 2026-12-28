@@ -109,6 +109,25 @@ func TestSync_DroppedLockEntryWarnsOnce(t *testing.T) {
 	}
 }
 
+// AC-second-round-fixes-1: a dry run writes nothing, and its warning about the
+// single-server form names the file once.
+func TestSync_DryRunNamesTheSingleServerFileOnce(t *testing.T) {
+	srv := multiKBServer(t, `{"status":"ok","kbs":[{"name":"alpha"}]}`)
+	defer srv.Close()
+	dir := t.TempDir()
+	setHome(t, dir)
+	old := "server:\n  url: " + srv.URL + "/mcp\n  name: wiki\n  token: ${TOKEN}\nagents: [claude]\n"
+	if err := os.WriteFile(clientconfig.Path(dir), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var code int
+	stderr := withStderr(t, func() { withStdout(t, func() { code = cmdSync([]string{"--dry-run"}) }) })
+	want := "warning: " + clientconfig.Path(dir) + ": " + clientconfig.SingleServerFormWarning + "\n"
+	if code != 0 || strings.Count(stderr, want) != 1 {
+		t.Fatalf("dry run = %d:\n%s", code, stderr)
+	}
+}
+
 // AC-client-rc-fixes-2: a client file in a folder with no write permission does
 // not stop the sync, which warns once.
 func TestSync_UnwritableClientFileWarnsOnce(t *testing.T) {
@@ -135,6 +154,10 @@ func TestSync_UnwritableClientFileWarnsOnce(t *testing.T) {
 	stderr := withStderr(t, func() { withStdout(t, func() { code = cmdSync(nil) }) })
 	if code != 0 || strings.Count(stderr, "cannot be rewritten") != 1 || strings.Contains(stderr, "Error:") {
 		t.Fatalf("sync = %d:\n%s", code, stderr)
+	}
+	// AC-second-round-fixes-1: the warning with the cause is the only one.
+	if strings.Contains(stderr, "single-server form") {
+		t.Errorf("a rewrite is promised beside the failure:\n%s", stderr)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".claude.json")); err != nil {
 		t.Errorf("nothing was installed: %v", err)
@@ -530,5 +553,30 @@ func TestDisconnect_UnwritableClientFileWarnsOnce(t *testing.T) {
 	})
 	if n := strings.Count(stderr, "cannot be rewritten"); err != nil || n != 1 {
 		t.Errorf("warnings = %d, %v:\n%s", n, err, stderr)
+	}
+}
+
+// #3065: the warning on a literal token others can read names the file first,
+// and the path is otherwise only in the command.
+func TestSync_LiteralTokenWarningNamesTheFileOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs POSIX permissions")
+	}
+	srv := multiKBServer(t, `{"status":"ok","kbs":[{"name":"alpha"}]}`)
+	defer srv.Close()
+	dir := t.TempDir()
+	setHome(t, dir)
+	body := "servers:\n  - url: " + srv.URL + "/mcp\n    name: wiki\n    token: literal-token\n"
+	if err := os.WriteFile(clientconfig.Path(dir), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(clientconfig.Path(dir), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stderr := withStderr(t, func() { withStdout(t, func() { cmdSync([]string{"--dry-run"}) }) })
+	path := clientconfig.Path(dir)
+	want := "warning: " + path + ": holds a literal token and is readable by other users: run `chmod 600 " + path + "`\n"
+	if !strings.Contains(stderr, want) {
+		t.Errorf("want %q in:\n%s", want, stderr)
 	}
 }

@@ -28,6 +28,10 @@ import (
 // directory (see TargetDir).
 const FileName = ".cartographer.yaml"
 
+// SingleServerFormWarning is the warning of Load about a file still in the
+// single-server form. It names no file: the caller that prints it does.
+const SingleServerFormWarning = "still has the single-server form; the next sync rewrites it into servers:"
+
 // Config is the on-disk client configuration.
 type Config struct {
 	ServerURL  string `yaml:"server_url"`
@@ -841,7 +845,7 @@ func Load(dir string) (*Config, error) {
 		cfg.loadDefaulted["server.token"] = cfg.Token
 	}
 	if cfg.holdsLiteralToken() && !fileIsPrivate(Path(dir)) {
-		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s holds a literal token and is readable by other users: run `chmod 600 %s`", Path(dir), Path(dir)))
+		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("holds a literal token and is readable by other users: run `chmod 600 %s`", Path(dir)))
 	}
 	state, ok := loadState(dir)
 	if ok {
@@ -903,7 +907,7 @@ func Load(dir string) (*Config, error) {
 		}
 	}
 	if !list && root != nil && hasServerForm(root) {
-		cfg.Warnings = append(cfg.Warnings, Path(dir)+" still has the single-server form; the next sync rewrites it into servers:")
+		cfg.Warnings = append(cfg.Warnings, SingleServerFormWarning)
 	}
 	cfg.Warnings = append(cfg.Warnings, cfg.identityWarnings()...)
 	warnLegacyOnce(Path(dir), legacyTransversalWarnings(data))

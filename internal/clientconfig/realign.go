@@ -172,6 +172,10 @@ func foldServerIntoList(root *yaml.Node) ([]settingschema.Change, error) {
 	if pairIndex(root, "servers") >= 0 {
 		return nil, errors.New("both servers: and the single-server keys (server:, server_url, ...) are set: keep servers: and remove the others")
 	}
+	// The block of unset settings of server: lists keys that end here, and no
+	// list entry carries one: left in the entry, the next rewrite moved its
+	// blank lines and wrote the file, and a backup, again (#3065).
+	settingschema.Registry{Removed: legacyServerRemoved}.DropFromBlocks(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{root}})
 	entry := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	at := -1
 	var head, foot string
@@ -277,6 +281,7 @@ func migrateLayout(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	if len(folded) > 0 {
+		Schema.Render(&doc) // as in prepareRealign (#3065)
 		if data, err = settingschema.Encode(&doc); err != nil {
 			return nil, err
 		}
@@ -459,6 +464,9 @@ func prepareRealign(dir string, data []byte) ([]byte, []settingschema.Change, er
 	if !edited && len(folded) == 0 {
 		return data, changes, nil
 	}
+	// Rendered before it is encoded: the parser reads a block the emitter wrote
+	// after a moved key back at another node, and it was written twice (#3065).
+	Schema.Render(&doc)
 	out, err := settingschema.Encode(&doc)
 	if err != nil {
 		return data, nil, err
