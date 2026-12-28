@@ -68,6 +68,9 @@ var (
 	queryRE = regexp.MustCompile(`(?i)\b([A-Za-z0-9_]*(?:token|key|secret|password|sig|signature|auth|code))=([^&\s#"')>\[\]]+)`)
 	urlRE   = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*)://((?:\[[0-9A-Za-z:.%]*\]|[^\s/?#"'<>()\[\]])*)[^\s"'<>()\[\]]*`)
 	ipv4RE  = regexp.MustCompile(`\d{1,3}(?:\.\d{1,3}){2}\.\d+`)
+	portRE  = regexp.MustCompile(`^\.\d{1,5}`)
+	// What marks a line as a connection listing or a packet capture.
+	networkLineRE = regexp.MustCompile(`\b(?:IP|(?i:tcp[46]{0,2}|udp[46]{0,2})|ESTABLISHED|LISTEN|TIME_WAIT|CLOSE_WAIT|SYN_SENT|SYN_RCVD|FIN_WAIT_?[12]|LAST_ACK)\b|\*\.\*| -> | > | < `)
 	// A candidate: a compressed form (with "::", an optional zone) or eight or more groups.
 	// Validated by netip, and bounded by the names around it (see ipv6).
 	// The eight-group form takes an IPv4 tail too: the leftmost match in "ipv6:fd00:0:0:0:0:0:10.0.0.7"
@@ -321,22 +324,82 @@ func (r *redactor) bareHosts(s string) string {
 // miss "host_10.0.0.1" and "10.0.0.1_eth0". Its last group takes every digit:
 // four or more are no octet but a build number ("1.2.3.4567"), skipped whole so
 // that no match starts inside it.
+// Five or more dotted groups are a version or an identifier, not an address: a
+// match with a group of one to three digits next to it, on either side, is
+// skipped, unless it is an address.port in network output (see addressPort).
+// A match that starts inside a long group and has a group after it took that
+// group for an octet ("20241228.10.0.0.7"): the search restarts after it.
 // An address inside one of the known spans stays. known is in pass order: if a
 // span that only overlaps the address comes first, its pass would break the
 // address apart, so it is replaced now.
 func (r *redactor) ipv4(s string, known [][2]int) string {
-	return replaceAt(ipv4RE, s, func(at int, m string) string {
+	var b strings.Builder
+	last := 0
+	replace := func(at, end int) string {
+		m := s[at:end]
 		if len(m)-strings.LastIndexByte(m, '.') > 4 {
 			return m
 		}
-		end := at + len(m)
+		longer := octetBefore(s[:at]) || octetAfter(s[end:])
+		if longer && !addressPort(s, at, end) {
+			return m
+		}
 		i := slices.IndexFunc(known, func(k [2]int) bool { return k[0] < end && at < k[1] })
 		if i >= 0 && known[i][0] <= at && end <= known[i][1] {
 			return m
 		}
 		r.sum.Hosts++
 		return r.host(m)
-	})
+	}
+	for pos := 0; ; {
+		loc := ipv4RE.FindStringIndex(s[pos:])
+		if loc == nil {
+			return b.String() + s[last:]
+		}
+		at, end := pos+loc[0], pos+loc[1]
+		if at > 0 && isDigits(s[at-1:at]) && octetAfter(s[end:]) {
+			pos = at + strings.IndexByte(s[at:end], '.') + 1
+			continue
+		}
+		b.WriteString(s[last:at] + replace(at, end))
+		last, pos = end, end
+	}
+}
+
+// octetBefore reports whether s ends in a group of one to three digits and a
+// dot. A longer group is no octet but a build number, and hides no address.
+func octetBefore(s string) bool {
+	s, dot := strings.CutSuffix(s, ".")
+	digits := len(s) - len(strings.TrimRight(s, "0123456789"))
+	return dot && digits >= 1 && digits <= 3
+}
+
+// octetAfter is octetBefore on the other side: s starts with a dot and a group
+// of one to three digits. A longer group is a port, a date or a build number
+// after an address.
+func octetAfter(s string) bool {
+	s, dot := strings.CutPrefix(s, ".")
+	digits := len(s) - len(strings.TrimLeft(s, "0123456789"))
+	return dot && digits >= 1 && digits <= 3
+}
+
+// addressPort reports whether s[at:end] and the group after it are an address
+// and a port, as tcpdump and BSD netstat write them: exactly five groups, on a
+// line that reads as network output. Elsewhere five groups are a version.
+func addressPort(s string, at, end int) bool {
+	port := portRE.FindString(s[end:])
+	if port == "" || octetBefore(s[:at]) {
+		return false
+	}
+	after := s[end+len(port):]
+	if after != "" && isDigits(after[:1]) || len(after) > 1 && after[0] == '.' && isDigits(after[1:2]) {
+		return false
+	}
+	line := s[strings.LastIndexByte(s[:at], '\n')+1:]
+	if i := strings.IndexByte(line, '\n'); i >= 0 {
+		line = line[:i]
+	}
+	return networkLineRE.MatchString(line)
 }
 
 // knownSpans is where the passes after bareHosts would find, in s, a value the

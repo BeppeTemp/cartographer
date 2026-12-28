@@ -164,7 +164,10 @@ func TestRealignClientConfigTakesNoLockOfItsOwn(t *testing.T) {
 	}
 	defer release()
 	done := make(chan string, 1)
-	go func() { done <- realignClientConfig(home) }()
+	go func() {
+		backup, _ := realignClientConfig(home)
+		done <- backup
+	}()
 	select {
 	case backup := <-done:
 		if backup == "" {
@@ -182,7 +185,7 @@ func TestRealignClientConfigConvergesInOnePass(t *testing.T) {
 	home := t.TempDir()
 	setHome(t, home)
 	writeClientConfig(t, home, "update: {check: false}\n")
-	if backup := realignClientConfig(home); backup == "" {
+	if backup, _ := realignClientConfig(home); backup == "" {
 		t.Fatal("the first realignment did not migrate the file")
 	}
 	cfg, err := clientconfig.Load(home)
@@ -192,7 +195,7 @@ func TestRealignClientConfigConvergesInOnePass(t *testing.T) {
 	if err := clientconfig.Save(home, cfg); err != nil { // the end of the sync
 		t.Fatal(err)
 	}
-	if backup := realignClientConfig(home); backup != "" {
+	if backup, _ := realignClientConfig(home); backup != "" {
 		t.Errorf("the second realignment rewrote the file again (backup %s)", backup)
 	}
 	baks, _ := filepath.Glob(clientconfig.Path(home) + ".bak-*")

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -84,6 +87,73 @@ func TestSyncIfOlderThan_StaleRunsAndOnlySuccessStamps(t *testing.T) {
 	}
 	if !syncStampFresh(stamp, 10*time.Minute, version) {
 		t.Error("a successful sync did not stamp")
+	}
+}
+
+// AC-client-rc-fixes-1: a lockfile entry out of its place gives one warning on
+// sync and on sync --dry-run, although the sync rewrites the lockfile.
+func TestSync_DroppedLockEntryWarnsOnce(t *testing.T) {
+	srv := multiKBServer(t, `{"status":"ok","kbs":[{"name":"alpha"}]}`)
+	defer srv.Close()
+	for _, args := range [][]string{{"--dry-run"}, nil} {
+		dir := syncStampHome(t, srv.URL+"/mcp")
+		lock := `{"providers":{"claude":{"provider":"claude","managed":[{"kind":"skill","name":"x","path":"notes/todo.txt"}]}}}`
+		if err := os.WriteFile(lockFilePath(dir), []byte(lock), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var code int
+		stderr := withStderr(t, func() { withStdout(t, func() { code = cmdSync(args) }) })
+		if code != 0 || strings.Count(stderr, "warning: lockfile entry skill/x of claude ignored") != 1 {
+			t.Errorf("sync %v = %d:\n%s", args, code, stderr)
+		}
+	}
+}
+
+// AC-client-rc-fixes-2: a client file in a folder with no write permission does
+// not stop the sync, which warns once.
+func TestSync_UnwritableClientFileWarnsOnce(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder the test cannot write")
+	}
+	srv := multiKBServer(t, `{"status":"ok","kbs":[{"name":"alpha"}]}`)
+	defer srv.Close()
+	dir, locked := t.TempDir(), t.TempDir()
+	setHome(t, dir)
+	old := "server:\n  url: " + srv.URL + "/mcp\n  name: wiki\n  token: ${TOKEN}\nagents: [claude]\n"
+	target := filepath.Join(locked, "client.yaml")
+	if err := os.WriteFile(target, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, clientconfig.Path(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	var code int
+	stderr := withStderr(t, func() { withStdout(t, func() { code = cmdSync(nil) }) })
+	if code != 0 || strings.Count(stderr, "cannot be rewritten") != 1 || strings.Contains(stderr, "Error:") {
+		t.Fatalf("sync = %d:\n%s", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".claude.json")); err != nil {
+		t.Errorf("nothing was installed: %v", err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != old {
+		t.Errorf("the file changed: %q %v", data, err)
+	}
+	if left, err := os.ReadDir(locked); err != nil || len(left) != 1 {
+		t.Errorf("a backup or temporary file was left: %v %v", left, err)
+	}
+
+	// A command that has a new setting to keep fails and names the cause.
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ServerURL = "https://other.example.com/mcp"
+	if err := saveKeepingForm(io.Discard, dir, cfg, nil); err == nil {
+		t.Error("a change that was not written was reported as done")
 	}
 }
 
@@ -239,5 +309,226 @@ func TestSyncIfOlderThan_StampIsWrittenBeforeTheLockIsReleased(t *testing.T) {
 	}
 	if scans != 1 || !lockFree || !stampedAtRelease {
 		t.Errorf("scans=%d lockFree=%v stampedAtRelease=%v: the stamp must exist once the lock is released", scans, lockFree, stampedAtRelease)
+	}
+}
+
+// An approval is kept in the machine file: a client file that cannot be
+// rewritten in the new form does not fail the command.
+func TestWithClientConfig_UnwritableOldForm(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder the test cannot write")
+	}
+	dir, locked := t.TempDir(), t.TempDir()
+	setHome(t, dir)
+	target := filepath.Join(locked, "client.yaml")
+	old := "server:\n  url: https://wiki.example.com/mcp\n  name: wiki\nagents: [claude]\n"
+	if err := os.WriteFile(target, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, clientconfig.Path(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	var err error
+	withStderr(t, func() {
+		err = withClientConfig(dir, func(c *clientconfig.Config) error { return nil })
+	})
+	if err != nil {
+		t.Errorf("a change of form only failed: %v", err)
+	}
+
+	// A literal token in an open symlinked file is refused, not warned about.
+	if err := os.Chmod(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte(strings.Replace(old, "name: wiki\n", "name: wiki\n  token: literal-value\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unwritable *clientconfig.UnwritableError
+	if err := clientconfig.Save(dir, cfg); err == nil || errors.As(err, &unwritable) {
+		t.Errorf("an open literal token must be refused, got %v", err)
+	}
+}
+
+// A sync that drops a binding cannot go on as if the client file were written.
+func TestSync_UnwritableClientFileWithAChangeFails(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder the test cannot write")
+	}
+	_, _, dir, run := syncedFleet(t)
+	providerKBs(t, dir, "s1/kb-a")
+	dropServer(t, dir, "s1")
+	locked := t.TempDir()
+	target := filepath.Join(locked, "client.yaml")
+	if err := os.Rename(clientconfig.Path(dir), target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, clientconfig.Path(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	out, err := run()
+	var unwritable *clientconfig.UnwritableError
+	if !errors.As(err, &unwritable) {
+		t.Fatalf("sync = %v, want the file that cannot be written:\n%s", err, out)
+	}
+}
+
+// Connect saves more than once and warns once about a client file it cannot
+// rewrite, with one server or with several.
+func TestConnect_UnwritableClientFileWarnsOnce(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder the test cannot write")
+	}
+	srv := multiKBServer(t, `{"status":"ok","kbs":[{"name":"alpha"}]}`)
+	defer srv.Close()
+	one := "server:\n  url: " + srv.URL + "/mcp\n  name: wiki\n"
+	second := multiKBServer(t, `{"status":"ok","kbs":[{"name":"beta"}]}`)
+	defer second.Close()
+	for name, list := range map[string]string{
+		"one server":      one,
+		"several servers": "servers:\n  - {name: wiki, url: \"" + srv.URL + "/mcp\"}\n  - {name: other, url: \"" + second.URL + "/mcp\"}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, locked := t.TempDir(), t.TempDir()
+			setHome(t, dir)
+			connect := func(agent string) (code int, out string) {
+				var stdout string
+				stderr := withStderr(t, func() {
+					stdout = withStdout(t, func() {
+						code = cmdConnect([]string{"--agents", agent, "--server-url", srv.URL + "/mcp", "--server-name", "wiki"})
+					})
+				})
+				return code, stdout + stderr
+			}
+			if err := os.WriteFile(clientconfig.Path(dir), []byte(list), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if code, out := connect("claude,codex"); code != 0 {
+				t.Fatalf("first connect = %d:\n%s", code, out)
+			}
+			// The same settings without the comments: a change of form only.
+			data, err := os.ReadFile(clientconfig.Path(dir))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var bare []string
+			for _, l := range strings.Split(string(data), "\n") {
+				if !strings.HasPrefix(strings.TrimSpace(l), "#") {
+					bare = append(bare, l)
+				}
+			}
+			target := filepath.Join(locked, "client.yaml")
+			if err := os.WriteFile(target, []byte(strings.Join(bare, "\n")), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(clientconfig.Path(dir)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, clientconfig.Path(dir)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(locked, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+			if code, out := connect("codex"); code != 0 || strings.Count(out, "cannot be rewritten") != 1 {
+				t.Errorf("connect = %d:\n%s", code, out)
+			}
+			var code int
+			var stdout string
+			stderr := withStderr(t, func() {
+				stdout = withStdout(t, func() { code = cmdReconnect([]string{"--agents", "codex"}) })
+			})
+			if out := stdout + stderr; code != 0 || strings.Count(out, "cannot be rewritten") != 1 {
+				t.Errorf("reconnect = %d:\n%s", code, out)
+			}
+		})
+	}
+}
+
+// A sync with no connected agent and a reconnect rewrite the lockfile too: the
+// ignored entry is reported before that (#3037).
+func TestDroppedLockEntryReportedBeforeOtherRewrites(t *testing.T) {
+	const want = "warning: lockfile entry skill/x of claude ignored"
+	const entry = `{"kind":"skill","name":"x","path":"notes/todo.txt"}`
+	write := func(dir, lock string) {
+		t.Helper()
+		if err := os.WriteFile(lockFilePath(dir), []byte(lock), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dir := t.TempDir()
+	setHome(t, dir)
+	if err := os.WriteFile(clientconfig.Path(dir), []byte("agents: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The unknown provider's section makes the sync rewrite the lockfile.
+	write(dir, `{"providers":{"claude":{"provider":"claude","managed":[`+entry+`]},"gone":{"provider":"gone"}}}`)
+	stderr := withStderr(t, func() { withStdout(t, func() { cmdSync(nil) }) })
+	if strings.Count(stderr, want) != 1 {
+		t.Errorf("sync with no agent:\n%s", stderr)
+	}
+
+	srv := multiKBServer(t, `{"status":"ok","kbs":[{"name":"alpha"}]}`)
+	defer srv.Close()
+	for _, dry := range []bool{true, false} {
+		dir := syncStampHome(t, srv.URL+"/mcp")
+		write(dir, `{"providers":{"claude":{"provider":"claude","managed":[`+entry+`]}}}`)
+		var err error
+		stderr := withStderr(t, func() {
+			withStdout(t, func() {
+				_, err = doReconnect(reconnectOptions{AgentsCSV: "claude", Dir: dir, DryRun: dry})
+			})
+		})
+		// A dry run reports through the connect half, on its own output.
+		if err != nil || (!dry && strings.Count(stderr, want) != 1) || strings.Count(stderr, want) > 1 {
+			t.Errorf("reconnect dry=%v: %v\n%s", dry, err, stderr)
+		}
+	}
+}
+
+// A plain disconnect saves the client file twice and warns once (#3038).
+func TestDisconnect_UnwritableClientFileWarnsOnce(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder the test cannot write")
+	}
+	dir, locked := t.TempDir(), t.TempDir()
+	setHome(t, dir)
+	target := filepath.Join(locked, "client.yaml")
+	// Two saves: the one that drops the unknown client and the final one.
+	old := "server:\n  url: https://example.com/mcp\n  name: wiki\n  token: ${TOKEN}\nagents: [claude, gone]\n"
+	if err := os.WriteFile(target, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, clientconfig.Path(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	var err error
+	stderr := withStderr(t, func() {
+		withStdout(t, func() {
+			_, err = doDisconnectLocked(disconnectOptions{Providers: []string{"claude"}, Dir: dir, KeepToken: true, KeepTray: true})
+		})
+	})
+	if n := strings.Count(stderr, "cannot be rewritten"); err != nil || n != 1 {
+		t.Errorf("warnings = %d, %v:\n%s", n, err, stderr)
 	}
 }

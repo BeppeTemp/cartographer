@@ -583,7 +583,14 @@ func upsertHookEntry(settings map[string]interface{}, marker, baseDir, event, ma
 }
 
 // upsertHookEntryOwned is upsertHookEntry with the ownership rule to apply.
+// The one entry of ours that is already as wanted is left where it stands:
+// appending it again would move the hook a sync registers every time (the
+// bootstrap) behind the ones it leaves alone, and every other sync would rewrite
+// the file (#3041).
 func upsertHookEntryOwned(settings map[string]interface{}, owns func(string) bool, event, matcher, command string) {
+	if hookEntryCurrent(settings, owns, event, matcher, command) {
+		return
+	}
 	stripHookEntriesFunc(settings, owns)
 
 	hooksMap, _ := settings["hooks"].(map[string]interface{})
@@ -604,6 +611,31 @@ func upsertHookEntryOwned(settings map[string]interface{}, owns func(string) boo
 
 	hooksMap[event] = append(groups, entry)
 	settings["hooks"] = hooksMap
+}
+
+// hookEntryCurrent reports whether settings holds exactly one entry owns takes,
+// under event and matcher, running command.
+func hookEntryCurrent(settings map[string]interface{}, owns func(string) bool, event, matcher, command string) bool {
+	hooksMap, _ := settings["hooks"].(map[string]interface{})
+	owned, current := 0, false
+	for name, groupsRaw := range hooksMap {
+		groups, _ := groupsRaw.([]interface{})
+		for _, groupRaw := range groups {
+			group, _ := groupRaw.(map[string]interface{})
+			entries, _ := group["hooks"].([]interface{})
+			for _, entryRaw := range entries {
+				entry, _ := entryRaw.(map[string]interface{})
+				cmd, _ := entry["command"].(string)
+				if entry == nil || !owns(cmd) {
+					continue
+				}
+				owned++
+				m, _ := group["matcher"].(string)
+				current = name == event && m == matcher && cmd == command && entry["type"] == "command"
+			}
+		}
+	}
+	return owned == 1 && current
 }
 
 // stripHookEntries removes, from settings["hooks"], every hook entry whose command

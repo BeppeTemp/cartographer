@@ -149,12 +149,14 @@ func connectListed(opts connectOptions, cfg *clientconfig.Config) (connectResult
 	var before []byte
 	if !opts.DryRun {
 		// The single-server form is rewritten here, with its backup.
-		realignClientConfig(opts.Dir)
+		if !*opts.FileWarned {
+			_, *opts.FileWarned = realignClientConfig(opts.Dir)
+		}
 		var err error
 		if before, err = os.ReadFile(clientconfig.Path(opts.Dir)); err != nil {
 			return res, err
 		}
-		if err := clientconfig.Save(opts.Dir, cfg); err != nil {
+		if err := saveKeepingForm(opts.errw(), opts.Dir, cfg, opts.FileWarned); err != nil {
 			return res, err
 		}
 		if cfg, err = clientconfig.Load(opts.Dir); err != nil {
@@ -168,6 +170,7 @@ func connectListed(opts connectOptions, cfg *clientconfig.Config) (connectResult
 			return res, err
 		}
 	}
+	run.ClientFileWarned = opts.FileWarned != nil && *opts.FileWarned
 	synced, err := runSync(opts.Dir, cfg, run)
 	if errors.Is(err, provisioning.ErrSignature) && before != nil {
 		// A wrong pin is not kept, as with one server (#1282).

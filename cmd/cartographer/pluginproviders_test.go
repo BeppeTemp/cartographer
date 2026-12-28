@@ -124,7 +124,7 @@ func TestPurgedStoreDropsNothingFromConfigOrLock(t *testing.T) {
 	if got := strings.Join(cfg.Agents, ","); got != "claude,fork-cli" || len(cfg.Clients) != 1 || len(cfg.Unsupported) != 0 {
 		t.Errorf("the config lost the provider: agents %q clients %v unsupported %v", got, cfg.Clients, cfg.Unsupported)
 	}
-	handleUnsupportedProviders(&bytes.Buffer{}, home, cfg, true)
+	handleUnsupportedProviders(&bytes.Buffer{}, home, cfg, true, nil)
 	if lf, err := provisioning.ReadLockFile(lockFilePath(home)); err != nil || len(lf.Providers) != 1 {
 		t.Errorf("the lock section was dropped: %v %+v", err, lf.Providers)
 	}

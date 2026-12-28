@@ -291,7 +291,7 @@ func retiredPluginProviders(cfg *clientconfig.Config, lf provisioning.LockFile) 
 // registered inactive until the plugin is removed or enabled again. A
 // refused prune keeps the provider connected and is reported, as a disconnect
 // does. cfg is updated in memory to what the disconnect saved.
-func retirePluginProviders(st syncStreams, dir string, cfg *clientconfig.Config, targets []string, dryRun bool) []string {
+func retirePluginProviders(st syncStreams, dir string, cfg *clientconfig.Config, targets []string, dryRun bool, said *bool) []string {
 	lf, err := provisioning.ReadLockFile(lockFilePath(dir))
 	if err != nil {
 		return targets // a broken lockfile is reported by the code that needs it
@@ -300,7 +300,7 @@ func retirePluginProviders(st syncStreams, dir string, cfg *clientconfig.Config,
 	if len(retired) == 0 {
 		return targets
 	}
-	res, err := doDisconnectLocked(disconnectOptions{Providers: retired, Dir: dir, DryRun: dryRun, KeepToken: true})
+	res, err := doDisconnectLocked(disconnectOptions{Providers: retired, Dir: dir, DryRun: dryRun, KeepToken: true, FileWarned: said})
 	if err != nil {
 		fmt.Fprintf(st.err(), "warning: could not retire the providers of a disabled plugin: %v\n", err)
 		return targets

@@ -248,7 +248,7 @@ func TestReconnect_CopiesEditedArtifactsFirst(t *testing.T) {
 	}
 	var out bytes.Buffer
 	for _, c := range res.Copies {
-		printEditedCopies(&out, c.Label, c.Copies, nil)
+		printEditedCopies(&out, c.Label, c.Copies, nil, nil)
 	}
 	for key, f := range files {
 		path, server, _ := strings.Cut(f, "\x00")
@@ -303,7 +303,7 @@ func TestReconnect_DryRunCopiesNothing(t *testing.T) {
 	}
 	var out bytes.Buffer
 	for _, c := range res.Copies {
-		printEditedCopies(&out, c.Label, c.Copies, nil)
+		printEditedCopies(&out, c.Label, c.Copies, nil, nil)
 	}
 	if !strings.Contains(out.String(), "would keep a copy of your edits to skill/example\n") {
 		t.Errorf("no would keep line:\n%s", out.String())

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -74,6 +75,39 @@ func TestSync_DryRunSaysWouldKeep(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(file); string(data) != "# mine" {
 		t.Errorf("a dry run rewrote the skill: %q", data)
+	}
+}
+
+// AC-client-rc-fixes-3: an agent file replaced by a symlink prints the refusal
+// only.
+func TestSync_RefusedAgentPrintsTheRefusalOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need a privilege on Windows")
+	}
+	dir := t.TempDir()
+	run := func(body string) string {
+		t.Helper()
+		m := contract.Manifest{Revision: body, Artifacts: []contract.Artifact{{Kind: "agent", Name: "helper", Source: "kb:homelab", ContentHash: body,
+			Files: []contract.ArtifactFile{{Path: "helper.md", Content: []byte("---\nname: helper\ndescription: d\n---\n" + body)}}}}}
+		results, err := materializeForProviders(uniformManifests(m, []string{"claude"}), globalProjections([]string{"claude"}, dir), dir, "", false, false, portabilityOptions{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		printApplySummary(&out, dir, results, false, nil)
+		return out.String()
+	}
+	run("one")
+	file := filepath.Join(dir, ".claude", "agents", "helper.md")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "elsewhere.md"), file); err != nil {
+		t.Fatal(err)
+	}
+	out := run("two")
+	if !strings.Contains(out, "refused") || strings.Contains(out, "replaced") || strings.Contains(out, "replacing") {
+		t.Errorf("want the refusal only:\n%s", out)
 	}
 }
 

@@ -447,6 +447,34 @@ func prepareRealign(dir string, data []byte) ([]byte, []settingschema.Change, er
 			Detail: "the flag exists only under knowledge_bases." + kb + ".transversal; run `cartographer client kb " + kb + " --transversal=true` to set it"})
 		edited = true
 	}
+	carried := carryRetired(&doc, root)
+	changes = append(changes, carried...)
+	edited = edited || len(carried) > 0
+	// Last: the token_env step looks for token at the root or under server.
+	folded, err := foldServerIntoList(root)
+	if err != nil {
+		return data, nil, err
+	}
+	changes = append(changes, folded...)
+	if !edited && len(folded) == 0 {
+		return data, changes, nil
+	}
+	out, err := settingschema.Encode(&doc)
+	if err != nil {
+		return data, nil, err
+	}
+	// An alias that the move put before its anchor must not reach the disk.
+	var check yaml.Node
+	if err := yaml.Unmarshal(out, &check); err != nil {
+		return data, nil, fmt.Errorf("the rewrite would not parse (%w): nothing is written", err)
+	}
+	return out, changes, nil
+}
+
+// carryRetired moves, in doc, the values of token_env and update to the keys
+// that replaced them, and returns what it did. It touches no file.
+func carryRetired(doc, root *yaml.Node) []settingschema.Change {
+	var changes []settingschema.Change
 	// token_env: NAME becomes token: ${NAME}, in place, comments kept. It is
 	// never dropped without a word: when token already holds a value, or NAME
 	// cannot be an environment variable, the key is removed here with a change
@@ -455,7 +483,7 @@ func prepareRealign(dir string, data []byte) ([]byte, []settingschema.Change, er
 		v := root.Content[i+1]
 		// The token sits at the root or, in the grouped layout, under server.
 		tokParent, j := root, pairIndex(root, "token")
-		if g := lookup(&doc, "server"); j < 0 && g != nil && g.Kind == yaml.MappingNode {
+		if g := lookup(doc, "server"); j < 0 && g != nil && g.Kind == yaml.MappingNode {
 			if k := pairIndex(g, "token"); k >= 0 {
 				tokParent, j = g, k
 			}
@@ -468,18 +496,15 @@ func prepareRealign(dir string, data []byte) ([]byte, []settingschema.Change, er
 			root.Content[i].Value = "token"
 			v.Value, v.Tag, v.Style = EnvRefToken(name), "!!str", 0
 			changes = append(changes, settingschema.Change{Kind: settingschema.ChangeMoved, Path: "token_env", Detail: "now token: ${…}, the variable token_env named"})
-			edited = true
 		case valid && tokenEmpty:
 			tv := tokParent.Content[j+1]
 			ref := EnvRefToken(v.Value)
 			tv.Kind, tv.Value, tv.Tag, tv.Style = yaml.ScalarNode, ref, "!!str", 0
-			removePair(&doc, root, i)
+			removePair(doc, root, i)
 			changes = append(changes, settingschema.Change{Kind: settingschema.ChangeMoved, Path: "token_env", Detail: "now token: ${…}, the variable token_env named (token was empty)"})
-			edited = true
 		case valid && tokParent.Content[j+1].Value == EnvRefToken(v.Value):
-			removePair(&doc, root, i)
+			removePair(doc, root, i)
 			changes = append(changes, settingschema.Change{Kind: settingschema.ChangeRemoved, Path: "token_env", Detail: "token already is " + EnvRefToken(v.Value)})
-			edited = true
 		default:
 			// The value is never echoed: someone may have pasted the token itself
 			// into token_env, and an alphanumeric token passes as a name.
@@ -492,9 +517,8 @@ func prepareRealign(dir string, data []byte) ([]byte, []settingschema.Change, er
 					detail += fmt.Sprintf(" (token stays %s)", tokenLabel(tokParent.Content[j+1].Value))
 				}
 			}
-			removePair(&doc, root, i)
+			removePair(doc, root, i)
 			changes = append(changes, settingschema.Change{Kind: settingschema.ChangeRemoved, Path: "token_env", Detail: detail})
-			edited = true
 		}
 	}
 	// update: {check, policy}: update_check, in the block's place.
@@ -519,29 +543,10 @@ func prepareRealign(dir string, data []byte) ([]byte, []settingschema.Change, er
 				root.Content[i+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: want}
 				changes = append(changes, settingschema.Change{Kind: settingschema.ChangeMoved, Path: "update", Detail: "now update_check: " + want + "; a client never replaces itself"})
 			} else {
-				removePair(&doc, root, i)
+				removePair(doc, root, i)
 				changes = append(changes, settingschema.Change{Kind: settingschema.ChangeRemoved, Path: "update", Detail: "a client never replaces itself; update_check is true unless set"})
 			}
-			edited = true
 		}
 	}
-	// Last: the token_env step looks for token at the root or under server.
-	folded, err := foldServerIntoList(root)
-	if err != nil {
-		return data, nil, err
-	}
-	changes = append(changes, folded...)
-	if !edited && len(folded) == 0 {
-		return data, changes, nil
-	}
-	out, err := settingschema.Encode(&doc)
-	if err != nil {
-		return data, nil, err
-	}
-	// An alias that the move put before its anchor must not reach the disk.
-	var check yaml.Node
-	if err := yaml.Unmarshal(out, &check); err != nil {
-		return data, nil, fmt.Errorf("the rewrite would not parse (%w): nothing is written", err)
-	}
-	return out, changes, nil
+	return changes
 }
