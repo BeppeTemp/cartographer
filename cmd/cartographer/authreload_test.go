@@ -47,6 +47,7 @@ func reloadFixture(t *testing.T, body string) (*authReloader, *auth.TokenStore, 
 	proxy := proxyConfigFrom(cfg.Auth.ProxyIdentity, cfg.Auth.Roles)
 	store := auth.NewScopedTokenStore(scoped).SetProxy(proxy).RequireAuth()
 	store.SetRateLimit(rateLimitFrom(cfg.Auth.RateLimit))
+	store.SetResourceMetadata(resourceMetadataFrom(cfg.Auth.ResourceMetadata))
 	r := newAuthReloader(store, load, path, scoped, proxy, cfg.Auth.Mode)
 	r.files = tokenFiles
 	last := cfg.Auth
@@ -517,5 +518,52 @@ func TestAuthReloadAppliesTheRateLimit(t *testing.T) {
 	r.poll()
 	if !store.RateLimitConfig().Off || !strings.Contains(buf.String(), "refused") {
 		t.Errorf("a refused edit changed the limit or was silent:\n%s", buf)
+	}
+}
+
+// AC-sso-metadata-5: a changed section applies without a restart, a removed one
+// brings back the answers of before, an invalid one changes nothing.
+func TestAuthReloadAppliesResourceMetadata(t *testing.T) {
+	r, store, path := reloadFixture(t, reloadBase)
+	buf := reloadLog(t)
+	rewrite := func(section string) {
+		t.Helper()
+		buf.Reset()
+		if err := os.WriteFile(path, []byte(reloadBase+section), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r.poll()
+	}
+	section := func(issuer string) string {
+		return "  resource_metadata:\n    public_url: https://kb.example.com\n    authorization_servers: [" + issuer + "]\n"
+	}
+	issuers := func() string {
+		m := store.ResourceMetadataConfig()
+		if m == nil {
+			return ""
+		}
+		return strings.Join(m.AuthorizationServers, " ")
+	}
+
+	for _, issuer := range []string{"https://login.example.com/a", "https://login.example.com/b"} {
+		rewrite(section(issuer))
+		if issuers() != issuer || !strings.Contains(buf.String(), "login metadata changed: true") || strings.Contains(buf.String(), "non-auth") {
+			t.Fatalf("%s was not applied (%q):\n%s", issuer, issuers(), buf)
+		}
+	}
+
+	rewrite("  resource_metadata:\n    scopes_supported: []\n    authorization_servers:\n      - https://login.example.com/b\n    public_url: https://kb.example.com\n")
+	if buf.Len() != 0 {
+		t.Errorf("an unchanged section logged:\n%s", buf)
+	}
+
+	rewrite(section("https://login.example.com/secret?x=1"))
+	if issuers() != "https://login.example.com/b" || !strings.Contains(buf.String(), "refused") || strings.Contains(buf.String(), "secret?") {
+		t.Errorf("an invalid section (%q):\n%s", issuers(), buf)
+	}
+
+	rewrite("")
+	if store.ResourceMetadataConfig() != nil || !strings.Contains(buf.String(), "login metadata changed: true") {
+		t.Errorf("the section was not removed:\n%s", buf)
 	}
 }

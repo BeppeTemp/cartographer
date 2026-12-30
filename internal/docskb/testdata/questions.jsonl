@@ -110,3 +110,5 @@
 {"q": "is there an SSO reverse proxy for the Atlas token prompt?", "want": ["using-cartographer/deployment/deployment-and-packaging-behind-a-sign-on-proxy"]}
 {"q": "what does the Work panel of the Atlas list?", "want": ["using-cartographer/atlas-ui/work-and-component-status"]}
 {"q": "how does the Atlas export a growth replay video?", "want": ["using-cartographer/atlas-ui/opening-a-kb-growth-replay-and-video-export"]}
+{"q": "how do I log in through an identity provider?", "want": ["internals-contributing/transport-sso", "internals-contributing/transport-auth/roles-and-fine-grained-permissions-login-through-an-identity-provider"]}
+{"q": "which WWW-Authenticate header must the proxy keep?", "want": ["internals-contributing/transport-sso/what-the-proxy-must-do"]}

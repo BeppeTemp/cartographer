@@ -71,7 +71,7 @@ every commit names the application. Meridian can take the person from the applic
 (`auth.proxy_identity`, [transport-auth.md](transport-auth.md) §Identity and audit boundaries), so the
 confinement is the server's and the person is in the audit and the history.
 
-The whole deployment, readers behind a web UI and one curator, is assembled in [deployment.md](deployment.md) §Central read-only server for many users behind a web UI.
+The whole deployment, readers behind a web UI and one curator, is assembled in [deployment.md](deployment.md) §Central read-only server for many users behind a web UI. People whose MCP client logs in by itself go through the identity provider instead: [transport-sso.md](transport-sso.md).
 
 **Meridian's side.**
 

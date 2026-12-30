@@ -537,6 +537,10 @@ const MaxBareToolNameLen = 20
 // X-Forwarded-Proto is client-controlled when no proxy overwrites it, so only
 // the two schemes this server can actually be reached on are honoured, and
 // only the first hop of a proxy chain ("https, http") is read.
+//
+// This is the answer of a server without auth.resource_metadata. With the
+// section and authentication on, the auth middleware answers from the
+// operator's values and nothing of the request (D100052).
 func resourceBaseURL(r *http.Request) string {
 	scheme := "http"
 	if r.TLS != nil {
@@ -555,8 +559,9 @@ func resourceBaseURL(r *http.Request) string {
 // Handler returns the HTTP handler that routes MCP requests to the correct
 // KB server, plus /health, /ready, /clients and the RFC 9728
 // well-known/oauth-protected-resource metadata endpoint (D132; auth.go's
-// isPublicPath exempts the same path from authentication). Three ways to
-// select a KB:
+// isPublicPath exempts the same path from authentication). With
+// auth.resource_metadata and authentication on, the auth middleware answers
+// that path first and this route is not reached. Three ways to select a KB:
 //   - bare /mcp: auto-routes when exactly one KB is mounted;
 //   - /mcp?kb=<name>: explicit selection by query parameter;
 //   - /mcp/<name>: explicit selection by path.

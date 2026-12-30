@@ -373,6 +373,8 @@ type TokenStore struct {
 	// on every changed reload (token files' included) and must not reset what
 	// the brake keeps. Nil: the defaults of DefaultRateLimit.
 	rateLimit atomic.Pointer[RateLimit]
+	// resourceMeta is auth.resource_metadata; nil without the section.
+	resourceMeta atomic.Pointer[ResourceMetadata]
 	// limit is the brake's table, and onLockout what a lockout calls. Like
 	// rateLimit they live on the store and never in tokenSnapshot: the
 	// counters and the locks survive Replace and ReplaceAll (AC-auth-hardening-14).
@@ -684,11 +686,20 @@ func (ts *TokenStore) PrincipalOf(token string) (Principal, bool) {
 // If auth is disabled, passes through as the local admin. On failure, returns 401 with WWW-Authenticate header.
 // On success, injects the token's principal into the request context. A public
 // path (isPublicPath) is never refused: it carries the principal of a valid
-// bearer when there is one and no principal otherwise.
+// bearer when there is one and no principal otherwise. With
+// auth.resource_metadata the middleware itself answers the protected-resource
+// document, before anything reads a token, and the 401 of an MCP endpoint
+// points to it.
 func (ts *TokenStore) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !ts.IsEnabled() {
 			next.ServeHTTP(w, r.WithContext(ContextWithPrincipal(r.Context(), LocalAdminPrincipal())))
+			return
+		}
+		// Read once: a reload between the document and the refusal must not mix
+		// two sections.
+		resource := ts.resourceMeta.Load()
+		if resource.serve(w, r) {
 			return
 		}
 		if isPublicRequest(r.Method, r.URL.Path) {
@@ -722,7 +733,7 @@ func (ts *TokenStore) Middleware(next http.Handler) http.Handler {
 		}
 		token, ok := extractBearer(r)
 		if !ok {
-			unauthorized(w, r) // a missing bearer is a probe, not a guess: not counted
+			unauthorized(w, r, resource) // a missing bearer is a probe, not a guess: not counted
 			return
 		}
 		// One snapshot for the token and the mapping, so a reload between the
@@ -731,7 +742,7 @@ func (ts *TokenStore) Middleware(next http.Handler) http.Handler {
 		entry, st := ts.lookupRaw(token)
 		if st != lookupOK {
 			ts.countRefused(r.RemoteAddr, token, st, entry)
-			unauthorized(w, r)
+			unauthorized(w, r, resource)
 			return
 		}
 		principal := clonePrincipal(entry.principal)
@@ -743,7 +754,7 @@ func (ts *TokenStore) Middleware(next http.Handler) http.Handler {
 			var msg string
 			if principal, status, msg = proxy.resolve(r, principal); status != 0 {
 				if status == http.StatusUnauthorized {
-					unauthorized(w, r)
+					unauthorized(w, r, resource)
 					return
 				}
 				if status == http.StatusServiceUnavailable {
@@ -810,8 +821,9 @@ func (ts *TokenStore) recheck(r *http.Request, token string) Recheck {
 
 // WellKnownProtectedResourcePath is the RFC 9728 discovery path for OAuth
 // Protected Resource Metadata. It is exempted from authentication here (by
-// definition it must be public) and served by mcpserver.MultiKBServer.Handler
-// using ProtectedResourceMetadata.
+// definition it must be public). Without auth.resource_metadata it is served
+// by mcpserver.MultiKBServer.Handler using ProtectedResourceMetadata; with the
+// section, the middleware answers it and the paths below it.
 const WellKnownProtectedResourcePath = "/.well-known/oauth-protected-resource"
 
 // isPublicPath reports whether a request path must be reachable without a token
@@ -1001,8 +1013,8 @@ func tooManyRequests(w http.ResponseWriter, r *http.Request, retry time.Duration
 	refuse(w, r, http.StatusTooManyRequests, "too_many_attempts", "too many failed attempts from this address; a stale token on the same address is the usual cause")
 }
 
-func unauthorized(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("WWW-Authenticate", `Bearer realm="cartographer"`)
+func unauthorized(w http.ResponseWriter, r *http.Request, resource *ResourceMetadata) {
+	w.Header().Set("WWW-Authenticate", resource.challenge(r.URL.Path))
 	refuse(w, r, http.StatusUnauthorized, "unauthorized", "unauthorized")
 }
 

@@ -103,6 +103,7 @@ nav:
       - Overview: overview.md
       - Concurrency and git: concurrency.md
       - Transport and auth: transport-auth.md
+      - Login through an identity provider: transport-sso.md
       - Identity hook and grants: external-identity.md
       - Operating loop: loop.md
       - KB relations: kb-relations.md
