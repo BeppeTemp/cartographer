@@ -305,13 +305,32 @@ func (c *Config) NoteBound(perServer map[string][]string) {
 // $CARTOGRAPHER_TOKENS. The file counts whatever the environment holds: the
 // save forgets the order, and a later run without the variable would read it.
 // A later server whose url another name had, or has now, while a token file
-// still carries its name. A renamed server is told by its url.
+// still carries its name. A renamed server is told by its url. While the state
+// remembers a departed first server, $CARTOGRAPHER_TOKENS is its token.
 func (c *Config) checkFirstServer(dir string, state stateFile) error {
 	names, urls := state.ServerNames, state.ServerURLs
 	if s := state.SoleServer; len(names) == 0 && s != nil && len(c.entries()) > 1 {
 		names, urls = []string{s.Name}, map[string]string{s.Name: s.URL}
 	}
+	// $CARTOGRAPHER_TOKENS is the token of the first server that left, while the
+	// state remembers it: also when the save that removed it failed after the
+	// state file, so the names above no longer say who was first. A removal that
+	// went through gave the new first a variable of its own.
+	back := false // the departed first is listed first, with its own token
+	if i := slices.IndexFunc(state.Departed, func(d DepartedServer) bool { return d.First }); i >= 0 {
+		gone := state.Departed[i]
+		if sameURL(gone.URL, c.ServerURL) {
+			// Still listed first: a token file that is there is another's, below.
+			_, err := os.Lstat(TokenPath(dir))
+			back = errors.Is(err, os.ErrNotExist)
+		} else if c.readsTokenVariable() {
+			return fmt.Errorf("[%s] is now the first of servers: and would be sent the token of %s: give %s its own token: ${NAME}, or put %s first again", c.ServerName, gone.Name, c.ServerName, gone.Name)
+		}
+	}
 	if len(names) == 0 {
+		if back {
+			return nil
+		}
 		return c.checkUnnamedToken(dir)
 	}
 	was := c.ServerName
@@ -323,7 +342,7 @@ func (c *Config) checkFirstServer(dir string, state stateFile) error {
 			}
 		}
 	}
-	if was != names[0] {
+	if was != names[0] && !back {
 		if _, err := os.Lstat(TokenPath(dir)); err == nil {
 			return fmt.Errorf("[%s] is now the first of servers: and %s still holds the token of %s: remove that file, or put %s first again (without the file, give %s its own token: ${NAME})", c.ServerName, TokenPath(dir), names[0], names[0], c.ServerName)
 		}

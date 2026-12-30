@@ -156,8 +156,9 @@ func (p parentOut) Write(raw []byte) (int, error) {
 }
 
 // soleCall is a tools/call with one server listed: <server>/<kb> is <kb> to it,
-// and a bare name another server had is refused as with several (Moved). It
-// returns raw and params as they are when no name changes.
+// and a bare name another server had is refused as with several (Moved), as is
+// <server>/<kb> of a server that is not listed. It returns raw and params as
+// they are when no name changes.
 func (b *Bridge) soleCall(scope Scope, raw []byte, params json.RawMessage) ([]byte, json.RawMessage, error) {
 	var msg, p, args map[string]json.RawMessage
 	if json.Unmarshal(raw, &msg) != nil || json.Unmarshal(params, &p) != nil {
@@ -173,6 +174,10 @@ func (b *Bridge) soleCall(scope Scope, raw []byte, params json.RawMessage) ([]by
 		named = true
 		out := b.Cfg.RunName(name)
 		changed = changed || out != name
+		// Still <server>/<kb>: the server it names is not the one listed.
+		if gone, _, ok := clientconfig.SplitQualified(out); ok {
+			refused = cmp.Or(refused, fmt.Errorf("no server named %q in the client file (the one listed is %s): nothing was sent", gone, b.Cfg.ServerName))
+		}
 		// A call picks the server of a read itself, as with several.
 		if write || b.Picked == nil {
 			// The name as typed: <server>/<kb> says which server, and never moves.
