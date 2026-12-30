@@ -161,6 +161,23 @@ auth:
   #     grant; 1 to 64 printable characters, no whitespace, < or >.
   #     prefix: ""
 
+  # Where an MCP client behind single sign-on logs in (RFC 9728). Set it when a
+  # proxy in front of the server checks the tokens of an identity provider: the
+  # server publishes these values to anyone, and never checks those tokens
+  # itself. A running server picks up a change without a restart.
+  # resource_metadata:
+  #   The address clients use, https://host[:port] in lower case, with no path and
+  #   no default port; required. It must be the one written in the clients.
+  #   public_url: ""
+  #
+  #   The issuer addresses of the identity provider, exactly as it publishes them,
+  #   1 to 8; required.
+  #   authorization_servers: [https://login.example.com/realms/staff]
+  #
+  #   The scopes a client asks for at login: only those the login needs, and not
+  #   offline_access. Empty: the client decides.
+  #   scopes_supported: [openid, profile]
+
 # The KBs to clone and mount: each entry has a remote. A KB that is a folder
 # under data is discovered and needs no entry. KBs from
 # CARTOGRAPHER_KB_REMOTES are added to this list (bare remotes: name and

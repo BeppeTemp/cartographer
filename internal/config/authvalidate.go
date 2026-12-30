@@ -47,6 +47,9 @@ func ValidateAuthAt(a AuthConfig, now time.Time) error {
 	if err := validateRateLimit(a.RateLimit); err != nil {
 		return err
 	}
+	if err := validateResourceMetadata(a.ResourceMetadata); err != nil {
+		return err
+	}
 	proxyTokens := 0
 	seenToken := make(map[string]string, len(a.Tokens))
 	for i, tok := range a.Tokens {

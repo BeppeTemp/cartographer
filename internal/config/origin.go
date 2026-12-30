@@ -288,6 +288,20 @@ func (c *Config) serverValue(path string) (any, bool) {
 		return c.Auth.RateLimit.SharedAddresses, len(c.Auth.RateLimit.SharedAddresses) > 0
 	case "auth.tokens":
 		return len(c.Auth.Tokens), len(c.Auth.Tokens) > 0
+	case "auth.resource_metadata":
+		return c.Auth.ResourceMetadata != nil, c.Auth.ResourceMetadata != nil
+	case "auth.resource_metadata.public_url", "auth.resource_metadata.authorization_servers", "auth.resource_metadata.scopes_supported":
+		rm := c.Auth.ResourceMetadata
+		if rm == nil {
+			return nil, false
+		}
+		switch path {
+		case "auth.resource_metadata.public_url":
+			return str(rm.PublicURL)
+		case "auth.resource_metadata.authorization_servers":
+			return rm.AuthorizationServers, len(rm.AuthorizationServers) > 0
+		}
+		return rm.ScopesSupported, len(rm.ScopesSupported) > 0
 	case "auth.proxy_identity":
 		return c.Auth.ProxyIdentity != nil, c.Auth.ProxyIdentity != nil
 	case "auth.proxy_identity.trusted_addresses", "auth.proxy_identity.user_header", "auth.proxy_identity.groups_header",

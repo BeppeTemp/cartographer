@@ -40,6 +40,7 @@ only the pages relevant to your task.
 | [overview.md](overview.md) | Current architecture, runtime shapes, principles and component diagram |
 | [concurrency.md](concurrency.md) | Single-writer boundary, git sync, `if_match` and conflict registry |
 | [transport-auth.md](transport-auth.md) | stdio / HTTP transport, static bearer tokens, per-KB scopes and statelessness |
+| [transport-sso.md](transport-sso.md) | putting an identity provider in front of the server: the section, the proxy's duties |
 | [external-identity.md](external-identity.md) | The `identity` hook and grants (group-name convention, `grants` hook): what an external system says about a person behind a proxy, under the proxy token's ceiling |
 | [loop.md](loop.md) | Current read, write, validate and lint workflow |
 | [kb-relations.md](kb-relations.md) | `depends_on` and `contains` in a KB's `settings.yaml`: declaration, remote guard, default-branch read |
@@ -103,6 +104,7 @@ page that was not touched; the table and the file change together, and a test
 | A public API route, its tier or `docs/openapi.json` (`internal/mcpserver/apiroutes.go`) | `control-plane.md` §The public API document + `make openapi`; a stable route also `api.md` (its table and §Changes to the stable routes) |
 | Change to the KB model / OKF / filesystem layout | `data-plane.md` |
 | Change to transport, auth or scopes | `transport-auth.md` |
+| `auth.resource_metadata`, its document or the `401` challenge (`internal/auth/resourcemetadata.go`) | `transport-sso.md` |
 | New or changed lint check | `internal/lint/registry.go` (the one spec), then regenerate the `lint.md` §Check catalogue (`CONTRIBUTING.md` §Adding a lint check) |
 | Change to concurrency / git-sync logic | `concurrency.md` |
 | New skill, service or secret handling | `skills-services-secrets.md` |

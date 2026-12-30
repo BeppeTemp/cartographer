@@ -283,3 +283,60 @@ func TestValidateProxyIdentity(t *testing.T) {
 		})
 	}
 }
+
+// AC-sso-metadata-1: each wrong value is refused with its text and without the
+// value.
+func TestValidateResourceMetadata(t *testing.T) {
+	const (
+		urlErr    = "resource_metadata: public_url must be https://host[:port] in lower case, with no path, no final slash and no default port"
+		noneErr   = "resource_metadata: authorization_servers needs at least one address"
+		manyErr   = "resource_metadata: authorization_servers has more than 8 addresses"
+		serverErr = "resource_metadata: authorization_servers[0] must be an https address with no user, no query and no fragment"
+		scopeErr  = "resource_metadata: scopes_supported[0] is not a valid scope"
+		longErr   = "resource_metadata: scopes_supported is over 1024 bytes in all"
+	)
+	const pub, iss = "https://kb.example.com", "https://login.example.com/realms/staff"
+	check := func(m *config.ResourceMetadataSpec, want, value string) {
+		t.Helper()
+		err := config.ValidateAuthAt(config.AuthConfig{ResourceMetadata: m}, time.Time{})
+		switch {
+		case want == "" && err != nil:
+			t.Errorf("%q refused: %v", value, err)
+		case want != "" && (err == nil || err.Error() != want):
+			t.Errorf("%q: error %v, want %q", value, err, want)
+		}
+	}
+	check(nil, "", "nil")
+	for _, v := range []string{"", "http://kb.example.com", "https://KB.example.com", "HTTPS://kb.example.com", pub + ":443",
+		pub + "/", pub + "/mcp", pub + "?", pub + "#", "https://user@kb.example.com", `https://kb".example.com`,
+		"https://kb<.example.com", pub + ":", pub + ":0", pub + ":65536", "http://localhost:80", "https://[fe80::1%25en0]",
+		"https://[1.2.3.4]", "https://[2001:0db8::1]", "https://[2001:db8:0:0::1]", "http://[0:0::1]", "ftp://kb.example.com"} {
+		check(&config.ResourceMetadataSpec{PublicURL: v, AuthorizationServers: []string{iss}}, urlErr, v)
+	}
+	for _, v := range []string{pub, pub + ":8443", pub + ":65535", "https://[2001:db8::1]:8443", "http://localhost:8080", "http://127.0.0.2", "http://[::1]:8080"} {
+		check(&config.ResourceMetadataSpec{PublicURL: v, AuthorizationServers: []string{iss}}, "", v)
+	}
+	for _, v := range []string{"", "login.example.com", "http://login.example.com", "https://user@login.example.com", iss + "?a=1",
+		iss + "?", iss + "#", iss + `"`, iss + `\`, iss + "<", iss + ">", iss + " ", iss + "é", "https:///realms", "https://:8443"} {
+		check(&config.ResourceMetadataSpec{PublicURL: pub, AuthorizationServers: []string{v}}, serverErr, v)
+	}
+	for _, v := range []string{iss + "/", "http://localhost:8080/realms/staff", "http://[::1]/r"} {
+		check(&config.ResourceMetadataSpec{PublicURL: pub, AuthorizationServers: []string{v}}, "", v)
+	}
+	check(&config.ResourceMetadataSpec{PublicURL: pub}, noneErr, "none")
+	nine := make([]string, 9)
+	for i := range nine {
+		nine[i] = iss
+	}
+	check(&config.ResourceMetadataSpec{PublicURL: pub, AuthorizationServers: nine}, manyErr, "nine")
+	check(&config.ResourceMetadataSpec{PublicURL: pub, AuthorizationServers: nine[:8]}, "", "eight")
+	scoped := func(s ...string) *config.ResourceMetadataSpec {
+		return &config.ResourceMetadataSpec{PublicURL: pub, AuthorizationServers: []string{iss}, ScopesSupported: s}
+	}
+	for _, v := range []string{"", "a b", `a"b`, `a\b`, "a\n", "é"} {
+		check(scoped(v), scopeErr, v)
+	}
+	check(scoped("!", "#[", "]~", "offline_access"), "", "edges")
+	check(scoped(strings.Repeat("a", 1024)), "", "1024")
+	check(scoped(strings.Repeat("a", 512), strings.Repeat("a", 512)), longErr, "1025")
+}
