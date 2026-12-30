@@ -835,6 +835,9 @@ func Load(path string) (*Config, error) {
 	cfg := Default()
 	var specs []KBSpec
 	for i, r := range raw.KBs {
+		if strings.ContainsAny(r.Name, `/\:@?#`) {
+			return nil, fmt.Errorf("config: kbs[%d].name: not a KB name (the value is not shown: it may hold a credential); a URL goes in remote", i)
+		}
 		override := ""
 		if r.Branch != "" {
 			// Whitespace only is a mistake, not "unset": it must not quietly

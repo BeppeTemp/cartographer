@@ -383,7 +383,7 @@ not configured. A KB name that would point outside the directory has no file of 
 
 Every `kbs: [{remote: ...}]` entry (YAML) or `CARTOGRAPHER_KB_REMOTES` (env, CSV of URLs) is
 cloned by `cartographer serve` at startup into `<data>/<name>` (name derived from the last segment
-of the remote, without `.git` — or the explicit `kbs[].name`, if set, see D53 below), **only if
+of the remote, without `.git` — or the explicit `kbs[].name`, if set, see D53 below; a remote whose last segment is part of a credential (a query or fragment, or a password with no path) gets the name of its redacted form, and one that is not shown gets none, so the entry is skipped), **only if
 the destination doesn't already exist** — an existing clone is left untouched: the existing
 sync that follows the remote handles fetch/push on subsequent writes
 (`cmd/cartographer/bootstrap.go`). Requires `--data`/`CARTOGRAPHER_DATA`/`data:` as the destination
@@ -463,7 +463,7 @@ re-authors the token-authored ones on the server host and pushes them; it never 
 that exists on a remote, and a range with a merge is refused there too.
 
 **Explicit KB name and its credential files (D53, D905)**: `kbs[].name` fixes the
-KB's name (overrides the name derived from remote/path) — it's the name used everywhere: the HTTP
+KB's name (overrides the name derived from remote/path; a value holding `/`, `\`, `:`, `@`, `?` or `#` is refused at load, naming `kbs[<i>].name` and never the value, which may be a URL with a credential, [D100053](decisions/D100053-kb-name-is-not-a-url.md)) — it's the name used everywhere: the HTTP
 endpoint (`/mcp/<name>`, see below), the token scope (`kb:<name>:r|rw`), the clone directory (`<data>/<name>`), and the
 KB's files in the credentials directory (§Credentials directory). With an `http(s)://` remote, if
 `<name>.token` or `default.token` exists there (content: the token, trimmed), Meridian uses it as the HTTPS

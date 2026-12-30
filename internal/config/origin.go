@@ -3,6 +3,7 @@ package config
 import (
 	"cmp"
 	"fmt"
+	neturl "net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -41,8 +42,30 @@ func (s KBSpec) MountName() string {
 	return filepath.Base(strings.TrimRight(s.Path, `/\`)) // a --kb mount
 }
 
-// RemoteKBName derives a KB name from a git remote URL or path.
+// RemoteKBName derives a KB name from a git remote URL or path. The name is
+// logged and shown, so it never holds a credential of the URL: when the last
+// segment is part of one, the name is that of the redacted URL, "" when the URL
+// cannot be shown.
 func RemoteKBName(remote string) string {
+	name := lastSegment(remote)
+	shown := gitx.RedactRemoteURL(remote)
+	if shown == remote {
+		return name
+	}
+	if strings.HasPrefix(shown, "[") {
+		return ""
+	}
+	clean := lastSegment(shown)
+	// Only the spelling differs (url.URL escapes a space): the name stays.
+	if a, err := neturl.PathUnescape(clean); err == nil {
+		if b, err := neturl.PathUnescape(name); err == nil && a == b {
+			return name
+		}
+	}
+	return clean
+}
+
+func lastSegment(remote string) string {
 	r := strings.TrimSuffix(strings.TrimRight(remote, "/\\"), ".git")
 	// Backslash is a separator too: a local Windows path used as a remote
 	// (file:///C:/... or C:\repos\kb.git) would otherwise yield a name that

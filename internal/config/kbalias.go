@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 // KBAlias records that a KB was renamed: a routed `?kbs=<From>` still names it
@@ -25,6 +26,10 @@ var kbNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 func ValidateKBName(name string) error {
 	if name == "" {
 		return fmt.Errorf("KB name must not be empty")
+	}
+	if strings.ContainsAny(name, `/\:@?#`) {
+		// A URL, or a part of one, typed as a name may hold a credential: it is not repeated.
+		return fmt.Errorf("invalid KB name (it reads like a URL and is not shown): only letters, digits, '-', and '_' are allowed")
 	}
 	if !kbNameRe.MatchString(name) {
 		return fmt.Errorf("invalid KB name %q: only letters, digits, '-', and '_' are allowed", name)

@@ -189,7 +189,7 @@ func runGitNet(dir, remote string, timeout time.Duration, env []string, args ...
 	cmd := netCommand(ctx, env, append([]string{"-C", dir}, args...)...)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() == context.DeadlineExceeded {
-		return string(out), &RemoteTimeoutError{Remote: RedactRemoteURL(remote), After: timeout}
+		return scrubRepoOutput(dir, string(out)), &RemoteTimeoutError{Remote: RedactRemoteURL(remote), After: timeout}
 	}
 	if err != nil {
 		// remote may be a name; git echoes its URL, and the credentials in it.
