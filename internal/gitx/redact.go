@@ -166,42 +166,104 @@ func redactUnparsable(raw string) string {
 // returned unchanged. A remote that is not shown is replaced whole, without its
 // userinfo and cut at its first "?" or "#", then by the parts of everything up
 // to its last "@".
-func RedactRemoteText(text, remote string) string {
-	remote = strings.TrimSpace(remote)
+func RedactRemoteText(text, remote string) string { return RedactRemotesText(text, remote) }
+
+// RedactRemotesText is RedactRemoteText for several remotes at once (the fetch
+// and the push URL of one remote, or every remote of a clone). Every form of
+// every remote is looked for in the text as it came: replacing for one remote
+// first would split the credential of another, which is then never found.
+func RedactRemotesText(text string, remotes ...string) string {
+	var forms []echoForm
+	for _, r := range remotes {
+		forms = append(forms, echoForms(strings.TrimSpace(r))...)
+	}
+	return replaceForms(text, forms)
+}
+
+// echoForm is a text that must not be shown and what stands for it. keep is how
+// many leading bytes of find are only context and stay.
+type echoForm struct {
+	find, with string
+	keep       int
+}
+
+// echoForms lists what RedactRemoteText replaces for remote.
+func echoForms(remote string) []echoForm {
 	if remote == "" {
-		return text
+		return nil
 	}
 	red := RedactRemoteURL(remote)
 	if red == remote {
-		return text
+		return nil
 	}
+	forms := []echoForm{{find: remote, with: red}}
 	if red == remoteNotShown {
-		text = strings.ReplaceAll(text, remote, red)
 		for _, f := range echoedWithoutUserinfo(remote) {
-			text = strings.ReplaceAll(text, f, red)
+			forms = append(forms, echoForm{find: f, with: red})
 		}
 		if i := strings.IndexAny(remote, "?#"); i > 0 {
-			text = strings.ReplaceAll(text, remote[:i], red)
+			forms = append(forms, echoForm{find: remote[:i], with: red})
 		}
-		return scrubNotShown(text, remote)
+		return append(forms, notShownForms(remote)...)
 	}
-	forms := []string{remote}
 	if i := strings.Index(remote, "://"); i >= 0 {
 		if noUser := remote[:i+3] + afterUserinfo(remote[i+3:]); noUser != remote && noUser != red {
-			forms = append(forms, noUser)
+			forms = append(forms, echoForm{find: noUser, with: red})
 		}
 	}
-	for _, f := range forms {
-		text = strings.ReplaceAll(text, f, red)
+	return append(forms, userinfoForms(remote)...)
+}
+
+// replaceForms replaces every occurrence of forms in text. Occurrences that
+// overlap go as one stretch: the text of the one that covers it all, else "***".
+func replaceForms(text string, forms []echoForm) string {
+	type span struct {
+		from, to int
+		with     string
 	}
-	return scrubUserinfo(text, remote)
+	var spans []span
+	for _, f := range forms {
+		if f.find == "" {
+			continue
+		}
+		for at := 0; ; at++ {
+			i := strings.Index(text[at:], f.find)
+			if i < 0 {
+				break
+			}
+			at += i
+			spans = append(spans, span{at + f.keep, at + len(f.find), f.with})
+		}
+	}
+	// The longest of those that start together comes first.
+	sort.SliceStable(spans, func(a, b int) bool {
+		if spans[a].from != spans[b].from {
+			return spans[a].from < spans[b].from
+		}
+		return spans[a].to > spans[b].to
+	})
+	var out strings.Builder
+	done := 0
+	for i := 0; i < len(spans); {
+		s := spans[i]
+		for i++; i < len(spans) && spans[i].from < s.to; i++ {
+			if spans[i].to > s.to {
+				s.to, s.with = spans[i].to, "***"
+			}
+		}
+		out.WriteString(text[done:s.from])
+		out.WriteString(s.with)
+		done = s.to
+	}
+	out.WriteString(text[done:])
+	return out.String()
 }
 
 // echoedWithoutUserinfo lists the shapes of a URL not shown as git echoes it:
 // userinfo removed and query kept, where a credential may sit. Where the
 // userinfo ends cannot be told, so every "@" is tried, longest form first. A
 // form that only begins the remote, as given or percent-decoded, is left out: it
-// would split the userinfo before scrubNotShown sees it.
+// would split the userinfo before notShownForms does.
 func echoedWithoutUserinfo(remote string) []string {
 	i := strings.Index(remote, "://")
 	if i < 0 {
@@ -269,13 +331,13 @@ func unescaped(v string) string {
 	return v
 }
 
-// scrubUserinfo removes the userinfo of remote from text: "userinfo@" goes
+// userinfoForms are the forms of the userinfo of remote: "userinfo@" goes
 // whole, and the user (http(s) only: an ssh user is not a secret) and the
 // password go wherever they appear, raw and percent-decoded.
-func scrubUserinfo(text, remote string) string {
+func userinfoForms(remote string) (forms []echoForm) {
 	ui := userinfoOf(remote)
 	if ui == "" {
-		return text
+		return nil
 	}
 	user, pass, hasPass := strings.Cut(ui, ":")
 	secrets := []string{ui}
@@ -286,16 +348,21 @@ func scrubUserinfo(text, remote string) string {
 		if hasPass {
 			// A user name is no secret by itself and is often a common word
 			// ("github", "oauth2"): it goes only where it is a userinfo.
-			for _, f := range []string{user, unescaped(user)} {
-				text = strings.ReplaceAll(text, "://"+f+"@", "://")
-				text = strings.ReplaceAll(text, "://"+f+":", "://")
-			}
+			forms = append(forms, userForms(user)...)
 		} else {
 			// Token-only: the user is the token.
 			secrets = append(secrets, user)
 		}
 	}
-	return scrubSecrets(text, secrets)
+	return append(forms, secretForms(secrets)...)
+}
+
+// userForms are the places where a user name is a userinfo.
+func userForms(user string) (forms []echoForm) {
+	for _, u := range []string{user, unescaped(user)} {
+		forms = append(forms, echoForm{find: "://" + u + "@", keep: 3}, echoForm{find: "://" + u + ":", keep: 3})
+	}
+	return forms
 }
 
 func httpScheme(scheme string) bool {
@@ -303,12 +370,12 @@ func httpScheme(scheme string) bool {
 	return strings.HasSuffix(scheme, "http") || strings.HasSuffix(scheme, "https")
 }
 
-// scrubNotShown is scrubUserinfo for a remote that is not shown: where its
+// notShownForms is userinfoForms for a remote that is not shown: where its
 // userinfo ends cannot be told, so it is read up to every "@" (the last may sit
 // in a query, leaving an earlier one to end a token), and a "?" or "#" inside it
 // also splits it, since git and net/url end the authority there and echo what
 // precedes.
-func scrubNotShown(text, remote string) string {
+func notShownForms(remote string) (forms []echoForm) {
 	rest, httpLike := remote, false
 	if i := strings.Index(remote, "://"); i >= 0 {
 		// A "helper::" prefix is part of what precedes "://", not of the scheme.
@@ -337,20 +404,17 @@ func scrubNotShown(text, remote string) string {
 				secret = user
 			}
 		} else if httpLike && user != "" {
-			for _, f := range []string{user, unescaped(user)} {
-				text = strings.ReplaceAll(text, "://"+f+"@", "://")
-				text = strings.ReplaceAll(text, "://"+f+":", "://")
-			}
+			forms = append(forms, userForms(user)...)
 		}
 		secrets = append(secrets, ui, secret)
 		secrets = append(secrets, strings.FieldsFunc(secret, func(r rune) bool { return r == '?' || r == '#' })...)
 	}
-	return scrubSecrets(text, secrets)
+	return append(forms, secretForms(secrets)...)
 }
 
-// scrubSecrets removes each secret from text, raw and percent-decoded, with the
+// secretForms are the forms of each secret, raw and percent-decoded, with the
 // tails git echoes of it.
-func scrubSecrets(text string, secrets []string) string {
+func secretForms(secrets []string) (out []echoForm) {
 	var all []string
 	for _, v := range secrets {
 		forms := []string{v}
@@ -368,18 +432,16 @@ func scrubSecrets(text string, secrets []string) string {
 			}
 		}
 	}
-	// Longest first, so a whole userinfo goes before its parts.
-	sort.Slice(all, func(a, b int) bool { return len(all[a]) > len(all[b]) })
 	for _, v := range all {
 		if v == "" {
 			continue
 		}
-		text = strings.ReplaceAll(text, v+"@", "")
+		out = append(out, echoForm{find: v + "@"})
 		if len(v) >= minBareSecret {
-			text = strings.ReplaceAll(text, v, "***")
+			out = append(out, echoForm{find: v, with: "***"})
 		}
 	}
-	return text
+	return out
 }
 
 // repoRemoteURLs lists every URL (fetch and push, insteadOf rewrites applied)
@@ -433,10 +495,7 @@ func scrubRepoOutput(dir, text string) string {
 		// git could not list the remotes: fail closed, drop every userinfo.
 		return redactAnyUserinfo(text)
 	}
-	for _, u := range urls {
-		text = RedactRemoteText(text, u)
-	}
-	return text
+	return RedactRemotesText(text, urls...)
 }
 
 // scrubWriter forwards what git writes to w with the remote redacted. Output

@@ -618,15 +618,17 @@ func isOpenRebaseText(text string) bool {
 // and, for one that is a directory of the server, replaces its path with
 // "<remote>".
 func hideRemote(k *kb.KB, text string) string {
-	var forms []string
+	var forms, raws []string
 	for _, remoteURL := range []func(string, string) (string, error){gitx.RemoteURL, gitx.RemotePushURL} {
 		raw, err := remoteURL(k.Root, "origin")
 		if raw = strings.TrimSpace(raw); err != nil || raw == "" {
 			continue
 		}
-		text = gitx.RedactRemoteText(text, raw)
+		raws = append(raws, raw)
 		forms = append(forms, localRemoteForms(raw)...)
 	}
+	// One pass for both URLs: redacting the first would split the other.
+	text = gitx.RedactRemotesText(text, raws...)
 	// Longest first: one directory's path can begin the other's.
 	sort.Slice(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
 	for _, f := range forms {
