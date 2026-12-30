@@ -915,6 +915,10 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		proxy := proxyConfigFrom(authCfg.ProxyIdentity, authCfg.Roles)
 		store = auth.NewScopedTokenStore(scoped).SetProxy(proxy).RequireAuth()
 		store.SetRateLimit(rateLimitFrom(authCfg.RateLimit))
+		if m := resourceMetadataFrom(authCfg.ResourceMetadata); m != nil {
+			store.SetResourceMetadata(m)
+			log.Printf("auth: MCP clients are sent to log in at %d authorization server(s) for %s; this server does not check their tokens, the proxy in front must", len(m.AuthorizationServers), m.PublicURL)
+		}
 		if auditLog != nil {
 			store.OnLockout(func(ev auth.LockoutEvent) { mcpserver.AuditAuthLockout(auditLog, ev) })
 		}
@@ -1414,6 +1418,19 @@ func rolePermissions(byName map[string]config.RoleSpec, names []string) []auth.P
 		}
 	}
 	return perms
+}
+
+// resourceMetadataFrom compiles auth.resource_metadata (nil when absent).
+// Empty lists come out nil, so two spellings of one value compare equal.
+func resourceMetadataFrom(spec *config.ResourceMetadataSpec) *auth.ResourceMetadata {
+	if spec == nil {
+		return nil
+	}
+	return &auth.ResourceMetadata{
+		PublicURL:            spec.PublicURL,
+		AuthorizationServers: append([]string(nil), spec.AuthorizationServers...),
+		Scopes:               append([]string(nil), spec.ScopesSupported...),
+	}
 }
 
 // proxyConfigFrom compiles auth.proxy_identity (nil when off) with the roles

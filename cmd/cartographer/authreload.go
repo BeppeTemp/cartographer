@@ -137,6 +137,8 @@ type authReloader struct {
 	proxy string
 	// rate is the digest of the rate limit configuration in force.
 	rate string
+	// resource is the digest of the resource_metadata section in force.
+	resource string
 	// fileHash is the content last applied (or found to change nothing); a
 	// refused content is not recorded, so the poll retries it. refused is the
 	// last refused content, so the retry does not repeat the log line.
@@ -172,6 +174,7 @@ type authReloader struct {
 func newAuthReloader(store *auth.TokenStore, load func() (config.AuthConfig, error), path string, started []auth.ScopedToken, proxy *auth.ProxyConfig, mode string) *authReloader {
 	r := &authReloader{store: store, load: load, path: path, now: time.Now, mode: mode, tokens: tokenFingerprints(started), proxy: proxyFingerprint(proxy)}
 	r.rate = rateLimitFingerprint(store.RateLimitConfig())
+	r.resource = resourceMetadataFingerprint(store.ResourceMetadataConfig())
 	r.admins = tokenFingerprints(adminTokens(started, r.now()))
 	r.rebase()
 	return r
@@ -448,7 +451,10 @@ func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, f
 	// auth.rate_limit is an applied change, not "only non-auth keys".
 	rate := rateLimitFrom(cfg.RateLimit)
 	rateChanged := rateLimitFingerprint(rate) != r.rate
-	if added+removed+changed == 0 && !proxyChanged && !rateChanged {
+	resource := resourceMetadataFrom(cfg.ResourceMetadata)
+	resourceNext := resourceMetadataFingerprint(resource)
+	resourceChanged := resourceNext != r.resource
+	if added+removed+changed == 0 && !proxyChanged && !rateChanged && !resourceChanged {
 		if other != r.other {
 			log.Printf("auth reload (%s): only non-auth keys changed, restart required for non-auth keys", why)
 			r.other = other
@@ -466,13 +472,15 @@ func (r *authReloader) reloadTokens(why string, file, other [sha256.Size]byte, f
 		return false
 	}
 	r.store.SetRateLimit(rate)
+	r.store.SetResourceMetadata(resource)
+	r.resource = resourceNext
 	r.tokens, r.proxy, r.rate = next, proxyNext, rateLimitFingerprint(rate)
 	r.other = other
 	r.fileHash = file
 	if fresh {
 		r.refused = [sha256.Size]byte{}
 	}
-	log.Printf("auth reloaded (%s): %d token(s) added, %d removed, %d changed; %d in force; proxy identity changed: %t, rate limit changed: %t", why, added, removed, changed, r.store.TokenCount(), proxyChanged, rateChanged)
+	log.Printf("auth reloaded (%s): %d token(s) added, %d removed, %d changed; %d in force; proxy identity changed: %t, rate limit changed: %t, login metadata changed: %t", why, added, removed, changed, r.store.TokenCount(), proxyChanged, rateChanged, resourceChanged)
 	logExpiringTokens(scoped, r.now())
 	// The admin-exposure warning (R171) and the implicit-secrets warning are
 	// hooked here, after a successful reload (or one that found nothing to
@@ -558,6 +566,15 @@ func proxyFingerprint(p *auth.ProxyConfig) string {
 		return ""
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%#v", *p))))
+}
+
+// resourceMetadataFingerprint digests the compiled resource_metadata section
+// ("" when absent).
+func resourceMetadataFingerprint(m *auth.ResourceMetadata) string {
+	if m == nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%#v", *m))))
 }
 
 // rateLimitFingerprint digests the compiled rate limit configuration.

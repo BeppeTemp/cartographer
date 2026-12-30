@@ -47,7 +47,7 @@ publishes RFC 9728 Protected Resource Metadata, unauthenticated, so clients can
 discover the protected resource; `resource` and `authorization_servers` both
 name this server's own externally-visible base URL (scheme + `Host`, from the
 request itself), since it validates its own static bearer tokens rather than
-delegating to a separate authorization server. Cartographer does **not**
+delegating to a separate authorization server. That is the answer without `auth.resource_metadata`; with it the document names the operator's public address and the identity provider, is also served below the path of `/mcp` and `/mcp/<name>`, and the `401` of those endpoints points to it (§Login through an identity provider). Cartographer does **not**
 implement an OAuth authorization server, dynamic client registration or JWT
 validation; configured tokens are opaque static bearer values.
 
@@ -405,7 +405,8 @@ stops startup rather than being reinterpreted (D179). Refused:
 - a reference to an undeclared role, a duplicate principal id, an unknown auth
   mode;
 - an unknown token `kind`, an `expires_at` that is not an RFC 3339 timestamp, and the
-  non-human rules of §Token kinds and expiry.
+  non-human rules of §Token kinds and expiry;
+- a malformed `auth.resource_metadata` (§Login through an identity provider), without printing the value.
 
 Validation runs for every mode, `off` included, so a latent typo does not become
 an exposure the day authentication is enabled. Diagnostics name the offending
@@ -620,7 +621,7 @@ reloads never run at once. Without a config file (environment and flags only)
 `SIGHUP` re-reads the environment of the running process, which does not change,
 so only the file route is useful in practice.
 
-`auth.rate_limit` (the brake on failed authentications, `docs/deployment.md` §Configuration: flags, env, YAML) reloads with the auth section: an edit of only that key is an applied reload (the log line says `rate limit changed`), not a non-auth change, and the swap of the token set does not touch it. A reload that does not apply keeps the configuration in force like the tokens. An error in the `registry` block never refuses a reload: it is logged, the registry in force is kept and the tokens are applied (at the start it stops the server).
+`auth.resource_metadata` (§Login through an identity provider) reloads with the auth section too, its removal included (the log line says `login metadata changed`). `auth.rate_limit` (the brake on failed authentications, `docs/deployment.md` §Configuration: flags, env, YAML) reloads with the auth section: an edit of only that key is an applied reload (the log line says `rate limit changed`), not a non-auth change, and the swap of the token set does not touch it. A reload that does not apply keeps the configuration in force like the tokens. An error in the `registry` block never refuses a reload: it is logged, the registry in force is kept and the tokens are applied (at the start it stops the server).
 
 The grants of the KB registry's entries ([kb-registry.md](kb-registry.md) §Access) are rules added to the roles each time
 the configuration is loaded, so every later reload keeps them, a rotation of token files included. The registry forces a
@@ -629,6 +630,10 @@ reload when its grants change.
 The same reload covers the secrets read from files: the `token_file` entries of `auth.tokens` and the hooks' credential files (`docs/hooks.md`). They are reread on `SIGHUP`, on a reload of the configuration and by a poll every 10 seconds (`config.TokenFilePollInterval`), on while `auth.reload_interval` is not `0` (the interval then decides only whether the polling is on; `0` leaves `SIGHUP`). The change is seen by the bytes of each file read through its path, never by mtime or inode, so the atomic swap of a Kubernetes projected volume (the `..data` link flipped to a new directory) is noticed at the next tick. A file that is bad after start (missing, not a regular file, empty, over 4096 bytes, an inner whitespace) keeps that entry's previous token (a hook, its previous credential): it is logged once per state with the id or hook name, the class and the rule it breaks (never a value; a path only in a refused reload, whose error also names the file), the other entries and the rest of the same reload still apply, and the line comes again only after recovery. A rotation is also applied when the configuration file itself cannot be loaded, against the configuration in force. Deleting a token file does not revoke the token; removing its entry from the configuration does. `/health` stays `ok` and `ready` unchanged, and an admin caller sees `auth_reload: {token_files, hook_credentials}` while anything is bad (`control-plane.md`). Hook credentials reload with the auth reload, so they need authentication on.
 
 The TLS certificate (`tls.crt`, `tls.key` of the credentials directory) reloads the same way, by poll and `SIGHUP`, keeping the certificate in force on a failure: see §Credentials directory in `docs/deployment.md`.
+
+### Login through an identity provider
+
+With `auth.resource_metadata` an MCP client behind single sign-on learns where to log in: [transport-sso.md](transport-sso.md).
 
 ### How a permission is enforced
 

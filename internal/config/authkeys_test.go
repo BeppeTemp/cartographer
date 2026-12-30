@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -379,5 +380,26 @@ func TestPluginTokenNameHasNoSeparator(t *testing.T) {
 		Tokens: []TokenSpec{{Token: "abc", Kind: "client", Plugin: "a/b", ExpiresAt: "2999-01-01T00:00:00Z", Roles: []string{"r"}}}}
 	if err := ValidateAuth(a); err == nil || !strings.Contains(err.Error(), "plugin name") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// AC-sso-metadata-1: the example loads, and an unknown key under the section
+// stops the load and names its line.
+func TestLoadResourceMetadata(t *testing.T) {
+	const example = "auth:\n  resource_metadata:\n    public_url: https://kb.example.com\n    authorization_servers: [https://login.example.com/realms/staff]\n    scopes_supported: [openid, profile]\n"
+	cfg, err := loadAuthYAML(t, example)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &ResourceMetadataSpec{
+		PublicURL:            "https://kb.example.com",
+		AuthorizationServers: []string{"https://login.example.com/realms/staff"},
+		ScopesSupported:      []string{"openid", "profile"},
+	}
+	if !reflect.DeepEqual(cfg.Auth.ResourceMetadata, want) {
+		t.Errorf("loaded %+v", cfg.Auth.ResourceMetadata)
+	}
+	if _, err := loadAuthYAML(t, example+"    resource_name: x\n"); err == nil || !strings.Contains(err.Error(), "resource_name") || !strings.Contains(err.Error(), "line 6") {
+		t.Errorf("an unknown key: %v", err)
 	}
 }

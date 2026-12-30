@@ -173,6 +173,9 @@ type AuthConfig struct {
 	// ProxyIdentity turns on per-user identity from a trusted SSO proxy
 	// (D1894); nil: off.
 	ProxyIdentity *ProxyIdentitySpec `yaml:"proxy_identity,omitempty"`
+	// ResourceMetadata says where an MCP client behind single sign-on logs in
+	// (RFC 9728, D100052); nil: the section is absent.
+	ResourceMetadata *ResourceMetadataSpec `yaml:"resource_metadata,omitempty"`
 	// ReloadInterval is how often a running server looks at the config file for
 	// a changed auth section (tokens, roles) and applies it without a restart.
 	// Zero stops the polling; SIGHUP reloads at any time, whatever this says.
@@ -184,6 +187,14 @@ type AuthConfig struct {
 	// only; Default fills it, so a zero field of a hand-built value reads as
 	// the default too (see auth.RateLimit users).
 	RateLimit RateLimitSpec `yaml:"-"`
+}
+
+// ResourceMetadataSpec is the auth.resource_metadata section: what the server
+// publishes about the login, never what it checks.
+type ResourceMetadataSpec struct {
+	PublicURL            string   `yaml:"public_url"`
+	AuthorizationServers []string `yaml:"authorization_servers"`
+	ScopesSupported      []string `yaml:"scopes_supported,omitempty"`
 }
 
 // ProxyIdentitySpec is the auth.proxy_identity section: where a person's name
@@ -642,6 +653,8 @@ type rawAuth struct {
 	Tokens        []TokenSpec        `yaml:"tokens"`
 	Roles         []RoleSpec         `yaml:"roles"`
 	ProxyIdentity *ProxyIdentitySpec `yaml:"proxy_identity"`
+	// ResourceMetadata is auth.resource_metadata.
+	ResourceMetadata *ResourceMetadataSpec `yaml:"resource_metadata"`
 	// ReloadInterval is a duration string; a pointer so that 0 differs from absent.
 	ReloadInterval *string `yaml:"reload_interval"`
 	// RateLimit is `off` or a mapping (see rawRateLimit).
@@ -913,6 +926,7 @@ func Load(path string) (*Config, error) {
 	}
 	cfg.Auth.Roles = raw.Auth.Roles
 	cfg.Auth.ProxyIdentity = raw.Auth.ProxyIdentity
+	cfg.Auth.ResourceMetadata = raw.Auth.ResourceMetadata
 	if raw.Auth.ReloadInterval != nil {
 		d, err := time.ParseDuration(strings.TrimSpace(*raw.Auth.ReloadInterval))
 		if err != nil {
