@@ -26,6 +26,8 @@ internal/configurator/*.go	docs/configurator.md	Client subcommands
 internal/provisioning/*.go	docs/sync.md	Client provisioning/sync logic
 internal/auth/*.go	docs/transport-auth.md	Change to transport, auth or scopes
 internal/auth/resourcemetadata.go	docs/transport-sso.md	auth.resource_metadata, its document or the 401 challenge
+internal/kbregistry/*.go	docs/kb-registry.md	The KB registry: entries, allowed remotes
+cmd/cartographer/registry*.go	docs/kb-registry.md	The KB registry: plan, grants, how the server follows it
 internal/sops/*.go	docs/transport-auth.md	Token/scope format or enforcement, git identity or SOPS
 internal/gitx/realign.go	docs/concurrency.md	Change to concurrency / git-sync logic
 internal/mcpserver/gitwrap.go	docs/concurrency.md	Change to concurrency / git-sync logic

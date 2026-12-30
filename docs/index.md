@@ -105,6 +105,7 @@ page that was not touched; the table and the file change together, and a test
 | Change to the KB model / OKF / filesystem layout | `data-plane.md` |
 | Change to transport, auth or scopes | `transport-auth.md` |
 | `auth.resource_metadata`, its document or the `401` challenge (`internal/auth/resourcemetadata.go`) | `transport-sso.md` |
+| The KB registry: its entries, the plan, the remotes it allows, how the server follows it (`internal/kbregistry`, `cmd/cartographer/registry*.go`) | `kb-registry.md` |
 | New or changed lint check | `internal/lint/registry.go` (the one spec), then regenerate the `lint.md` §Check catalogue (`CONTRIBUTING.md` §Adding a lint check) |
 | Change to concurrency / git-sync logic | `concurrency.md` |
 | New skill, service or secret handling | `skills-services-secrets.md` |
