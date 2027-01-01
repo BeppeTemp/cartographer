@@ -221,8 +221,12 @@ func logRealignment(what string, rep settingschema.Report, tail string) {
 }
 
 // realignKBSettings brings a mounted KB's settings.yaml up to date (D903),
-// as one commit of the server's, so it is revertible. It returns a non-empty
-// message when the KB must not mount: its settings.yaml still asks for the
+// as one commit of the server's, so it is revertible. A file that would only
+// change the schema's comments is left as it is: no write, no commit, no push
+// and no log line, the rule the server's own file follows
+// (`docs/deployment.md` §Configuration: flags, env, YAML, the paragraph
+// "Upgrading: realignment (D903)"). It returns a non-empty message when the KB
+// must not mount: its settings.yaml still asks for the
 // server git profile, which was removed, and mounting it would write straight to
 // the branch that profile protected. Any other failure is a warning, never fatal
 // (D746: a bad KB file costs its entries, not the server).
