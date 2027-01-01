@@ -447,7 +447,9 @@ writes (`cartographer config --all` lists them). The keys bound to one machine (
 `settings.yaml` is a finding. `branch` has both homes: the KB's is the team's, and the server's `kbs[].branch` overrides it for that server alone (D1093). A key that is not a setting any more is a removed key (`kb.SettingsRetired` lists each with what to use instead: the server git profile and its forge keys, the `author_*` and `committer_*` identity keys, the machine secrets of the server's credentials directory, the always-on artifact-write and MCP-allowlist keys, `secrets`, `write_gate`, `auto_repair`, `repair_on_write` and the `doctor_*` keys). Each is ignored with a finding that names what to use, and
 dropped when the server realigns the file; `git_profile: server`, which cannot be honoured, makes
 the KB refuse to mount. The realignment is one commit by the server, through the normal write
-path, so it is revertible (`docs/deployment.md` §Upgrades, schema migration, and repo growth); a KB created by
+path, so it is revertible (`docs/deployment.md` §Upgrades, schema migration, and repo growth); the commit is made
+for a removed key or a reset value, and a file that would only change the schema's comments is left as
+it is; a KB created by
 `kb create` starts with no key set.
 
 **One home (D906).** The effective value is the KB's `settings.yaml` if it sets the key, else the
@@ -467,8 +469,8 @@ a refused push, the merge that ends a conflict) and before a write (`KB.RefreshS
 
 No MCP tool writes `settings.yaml` (`artifact_write` does not whitelist it): it changes the
 behaviour of every mount, so it goes through git review like a Map contract. `kb create` writes
-it commented out, rendered from the schema and already in the form the server's realignment would write, so the first `serve` makes no commit. The server itself rewrites an existing file only to realign
-it (D903): at mount, when it holds a removed key, in one commit of the server's, and never when the file has
+it commented out, rendered from the schema and already in the form the server's realignment would write, so the first `serve` makes no commit. The server itself rewrites an existing file only to drop or correct a setting
+(D903): at mount, when it holds a removed key or a value to reset, in one commit of the server's, and never when the file has
 uncommitted edits.
 
 ## The glossary (`glossary.yaml`)

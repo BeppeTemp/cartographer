@@ -56,7 +56,10 @@ func TestRealignSettingsIsOneRevertibleCommit(t *testing.T) {
 	}
 	data, _ := os.ReadFile(filepath.Join(k.Root, SettingsFile))
 	text := string(data)
-	if strings.Contains(text, "git_profile:") || strings.Contains(text, "git_branch:") || !strings.Contains(text, "usage_stale_days: 30") {
+	// AC-comment-only-settings-3: a substantive report rewrites the file whole,
+	// the removed keys gone and the schema's comments there.
+	if strings.Contains(text, "git_profile:") || strings.Contains(text, "git_branch:") ||
+		!strings.Contains(text, "usage_stale_days: 30") || !strings.Contains(text, "available settings") {
 		t.Errorf("settings.yaml after the realignment:\n%s", text)
 	}
 	if st := gitHere(t, k.Root, "status", "--short"); st != "" {
@@ -92,6 +95,70 @@ func TestRealignSettingsSecondRunIsANoOp(t *testing.T) {
 	}
 	if gitHere(t, k.Root, "rev-parse", "HEAD") != head {
 		t.Error("the second run committed")
+	}
+}
+
+// AC-comment-only-settings-1: a settings.yaml that only lacks the schema's
+// comments is the operator's. The realignment leaves its bytes and the HEAD
+// alone, and reports nothing.
+func TestRealignSettingsCommentOnlyWritesNothing(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, _ := initGitKB(t)
+	writeSettings(t, k, "usage_stale_days: 30\n")
+	before, _ := os.ReadFile(filepath.Join(k.Root, SettingsFile))
+	head := gitHere(t, k.Root, "rev-parse", "HEAD")
+
+	rep, sha, err := k.RealignSettings(realignBytes, "test run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.Empty() || sha != "" {
+		t.Fatalf("report %v, sha %q: want an empty report and no commit", rep.Lines(), sha)
+	}
+	if after, _ := os.ReadFile(filepath.Join(k.Root, SettingsFile)); string(after) != string(before) {
+		t.Errorf("the file was rewritten:\n%s", after)
+	}
+	if got := gitHere(t, k.Root, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD is %s, want %s: a comment-only realignment committed", got, head)
+	}
+	if st := gitHere(t, k.Root, "status", "--short"); st != "" {
+		t.Errorf("the tree is dirty:\n%s", st)
+	}
+}
+
+// AC-comment-only-settings-2: the same KB with a remote pushes nothing at the
+// mount, so a read-only remote sees no error. The settings commit is left where
+// it is: nothing realigned means nothing to push it along with.
+func TestRealignSettingsCommentOnlyPushesNothing(t *testing.T) {
+	t.Parallel()
+	if !haveGit() {
+		t.Skip("git not in PATH")
+	}
+	k, bare := setupKBWithRemote(t)
+	// Inline, so a push the realignment did not make cannot land later.
+	k.SyncOutDebounce = 0
+	if err := k.SyncOut(); err != nil {
+		t.Fatal(err)
+	}
+	writeSettings(t, k, "usage_stale_days: 30\n")
+	branch, _ := gitx.Branch(k.Root)
+	pushed := gitHere(t, bare, "rev-parse", branch)
+	head := gitHere(t, k.Root, "rev-parse", "HEAD")
+
+	if _, sha, err := k.RealignSettings(realignBytes, "test run"); err != nil || sha != "" {
+		t.Fatalf("sha %q, err %v: want no commit", sha, err)
+	}
+	if got := gitHere(t, bare, "rev-parse", branch); got != pushed {
+		t.Errorf("the remote's %s moved to %s, want %s", branch, got, pushed)
+	}
+	if got := gitHere(t, k.Root, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD is %s, want %s", got, head)
+	}
+	if !k.NotPushed() {
+		t.Error("the unpushed settings commit went out with the realignment")
 	}
 }
 
