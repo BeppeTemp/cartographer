@@ -6,8 +6,12 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/BeppeTemp/cartographer/internal/kb"
+	"github.com/BeppeTemp/cartographer/internal/provisioning/contract"
 )
 
 // TestBundledReferencesAreEmbedded guards the routing model the onboarding
@@ -510,17 +514,44 @@ func TestDocsSkillNamesItsProcedure(t *testing.T) {
 
 // TestCreateSkillRoutesTheOntologyGuide pins the design guide of
 // cartographer-kb-create: the starting path, the rule that depends_on is not
-// belonging, and the convergence check the ingest planner reuses.
+// belonging — the parent declares "sits under" with `contains` — and the
+// convergence check the ingest planner reuses.
 func TestCreateSkillRoutesTheOntologyGuide(t *testing.T) {
 	t.Parallel()
 	guide, err := fs.ReadFile(FS, "bundled/cartographer-kb-create/references/ontology.md")
 	if err != nil {
 		t.Fatal(err)
 	}
+	text := string(guide)
 	for _, want := range []string{"## Where to start", "## Convergence check", "depends_on", "declared by the **parent**", "Two hierarchies", "[[kb:<name>/<id>]]"} {
-		if !strings.Contains(string(guide), want) {
+		if !strings.Contains(text, want) {
 			t.Errorf("the ontology guide lost %q", want)
 		}
+	}
+	// AC-kb-create-contains-1: the guide teaches the declaration that exists and
+	// the limits that hold today; the subtree cap is named from its constant, so
+	// a change of the constant fails here until the guide follows.
+	for _, gone := range []string{"no such declaration", "until the parent can declare it"} {
+		if strings.Contains(text, gone) {
+			t.Errorf("the ontology guide still says %q: the parent declares its children with contains", gone)
+		}
+	}
+	for _, want := range []string{"contains:", "subtree: true", "remote_mismatch", strconv.Itoa(contract.SearchMaxKBs) + " KBs"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the ontology guide lacks %q", want)
+		}
+	}
+	// AC-kb-create-contains-2: the guide's example parses as the settings.yaml it
+	// is shown as: two contained items and no finding.
+	settings, bad, perr := kb.ParseSettings([]byte(yamlExample(t, text)))
+	if perr != nil {
+		t.Fatalf("the ontology guide's contains example does not parse as settings.yaml: %v", perr)
+	}
+	if len(bad) != 0 {
+		t.Errorf("the ontology guide's contains example carries %d findings: %v", len(bad), bad)
+	}
+	if got := settings.Contained(); len(got) != 2 {
+		t.Errorf("the ontology guide's contains example declares %d items, want 2", len(got))
 	}
 	plan, err := fs.ReadFile(FS, "bundled/cartographer-kb-ingest-plan/SKILL.md")
 	if err != nil {
@@ -529,6 +560,57 @@ func TestCreateSkillRoutesTheOntologyGuide(t *testing.T) {
 	if !strings.Contains(string(plan), "convergence check") {
 		t.Error("the ingest-plan skill no longer runs the convergence check")
 	}
+}
+
+// yamlExample returns the first fenced ```yaml block of a skill text, dedented:
+// an example the server parses is the file it is shown as, indent aside.
+func yamlExample(t *testing.T, text string) string {
+	t.Helper()
+	var block []string
+	in := false
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case !in && strings.HasPrefix(trimmed, "```yaml"):
+			in = true
+		case in && strings.HasPrefix(trimmed, "```"):
+			return dedentBlock(strings.Join(block, "\n"))
+		case in:
+			block = append(block, line)
+		}
+	}
+	t.Fatal("the skill text carries no ```yaml example")
+	return ""
+}
+
+// dedentBlock strips the common leading whitespace of the block's non-empty
+// lines: a fenced example inside a list item carries the item's indent.
+func dedentBlock(s string) string {
+	lines := strings.Split(s, "\n")
+	min := -1
+	for _, l := range lines {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		if n := len(l) - len(strings.TrimLeft(l, " \t")); min < 0 || n < min {
+			min = n
+		}
+	}
+	if min <= 0 {
+		return s
+	}
+	var b strings.Builder
+	for i, l := range lines {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		if len(l) >= min {
+			b.WriteString(l[min:])
+		} else {
+			b.WriteString(strings.TrimLeft(l, " \t"))
+		}
+	}
+	return b.String()
 }
 
 // TestSourceAuthorityIsOnTheSource pins the trust convention: the authority
