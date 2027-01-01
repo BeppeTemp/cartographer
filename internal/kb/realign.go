@@ -19,9 +19,9 @@ import (
 //
 // It does nothing, and says so with an empty report, when the KB is not a git
 // repository (nothing would be reviewable), has no settings.yaml, holds one
-// that is not a YAML mapping, already is in the realigned form, or has local
-// edits to it that are not committed yet (committing would take a person's
-// pending change along). reason goes into the commit's Reason trailer.
+// that is not a YAML mapping, would only change the schema's comments, or has
+// local edits to it that are not committed yet (committing would take a
+// person's pending change along). reason goes into the commit's Reason trailer.
 func (k *KB) RealignSettings(realign func([]byte) ([]byte, settingschema.Report, error), reason string) (rep settingschema.Report, sha string, err error) {
 	if !gitx.IsRepo(k.Root) {
 		return rep, "", nil
@@ -52,7 +52,9 @@ func (k *KB) RealignSettings(realign func([]byte) ([]byte, settingschema.Report,
 const settingsRealignSubject = "settings: realign settings.yaml"
 
 // realignSettingsLocked is RealignSettings without the lock and without the
-// push, for a caller that holds the git lock and pushes itself.
+// push, for a caller that holds the git lock and pushes itself. A report that
+// is not substantive commits nothing, so every path that realigns a KB's
+// settings.yaml goes through the same rule.
 func (k *KB) realignSettingsLocked(realign func([]byte) ([]byte, settingschema.Report, error), reason string) (rep settingschema.Report, sha string, err error) {
 	if err := k.checkRebaseState(); err != nil {
 		return rep, "", err
@@ -76,7 +78,14 @@ func (k *KB) realignSettingsLocked(realign func([]byte) ([]byte, settingschema.R
 		return rep, "", err
 	}
 	out, r, err := realign(data)
-	if err != nil || r.Empty() {
+	// Only a substantive report is written. A file that would only change the
+	// schema's comments — gaining them, dropping the fossils of retired keys or
+	// refreshing old wordings — is the operator's, not rewritten for its
+	// comments alone (the rule the server file follows,
+	// config.RealignServerFileKeeping): no write, so no commit, no push
+	// (RealignSettings skips it on the empty sha) and no log line
+	// (realignKBSettings logs a non-empty report only).
+	if err != nil || !r.Substantive() {
 		return rep, "", err
 	}
 	if err := writeFileAtomic(path, out); err != nil {

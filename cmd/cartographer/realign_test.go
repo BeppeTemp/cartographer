@@ -362,6 +362,30 @@ func gitCommitAll(t *testing.T, k *kb.KB) {
 	}
 }
 
+// AC-comment-only-settings-4: a settings.yaml that only lacks the schema's
+// comments is the operator's. The mount leaves its bytes and its HEAD alone and
+// logs nothing about it.
+func TestRealignKBSettingsCommentOnlyIsSilent(t *testing.T) {
+	buf := captureLog(t)
+	k := policyKB(t, "usage_stale_days: 30\n")
+	gitCommitAll(t, k)
+	head := gitOut(t, k.Root, "rev-parse", "HEAD")
+	before, _ := os.ReadFile(filepath.Join(k.Root, kb.SettingsFile))
+
+	if refusal := realignKBSettings(k, "kb-a"); refusal != "" {
+		t.Fatalf("refused: %s", refusal)
+	}
+	if strings.Contains(buf.String(), "realigned for cartographer") {
+		t.Errorf("a comment-only realignment was logged:\n%s", buf.String())
+	}
+	if after, _ := os.ReadFile(filepath.Join(k.Root, kb.SettingsFile)); string(after) != string(before) {
+		t.Errorf("the file was rewritten:\n%s", after)
+	}
+	if got := gitOut(t, k.Root, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD is %s, want %s: the realignment committed", got, head)
+	}
+}
+
 // The mount loop: the KB that asks for the profile is skipped, loudly, and the
 // others mount; the sync timings are the constants, and Cloud Run pushes inline.
 func TestBootstrapRefusesTheProfileKBAndSetsTheConstants(t *testing.T) {
