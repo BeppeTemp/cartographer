@@ -1285,6 +1285,27 @@ func TestHostedCheckDispatchesLinuxShards(t *testing.T) {
 	}
 }
 
+// The Windows shards the script dispatches: eight with internal/mcpserver, the pre-check's count
+// otherwise (D-new-hosted-windows-shards), each index one digit as the workflow's validation wants.
+func TestHostedCheckDispatchesWindowsShards(t *testing.T) {
+	needBash(t)
+	for _, c := range []struct{ pkgs, want string }{
+		{"./internal/a", "[0]"},
+		{"./cmd/cartographer ./internal/tray", "[0,1,2,3]"},
+		{"./cmd/cartographer ./internal/mcpserver", "[0,1,2,3,4,5,6,7]"},
+		{"./...", "[0,1,2,3,4,5,6,7]"},
+	} {
+		repo, _, state, path, env, _ := hostedToyRepo(t, nil)
+		code, out := runHostedCheck(t, repo, path, append(env, "HOSTED_CHECK_TEST_WIN_PKGS="+c.pkgs), "check-run", "CHECK_PKGS=./internal/a")
+		if code != 0 {
+			t.Fatalf("%q: exit %d\n%s", c.pkgs, code, out)
+		}
+		if d := readFileAbs(t, filepath.Join(state, "dispatch")); !strings.Contains(d, " -f win_shards="+c.want+" -f shards=[0] ") {
+			t.Errorf("%q: the dispatch does not carry win_shards=%s (and one Linux shard): %s", c.pkgs, c.want, d)
+		}
+	}
+}
+
 // A red Linux shard is named with its own log excerpt, beside the check job's.
 func TestHostedCheckNamesARedLinuxShard(t *testing.T) {
 	needBash(t)
