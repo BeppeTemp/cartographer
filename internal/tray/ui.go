@@ -55,7 +55,10 @@ type UI interface {
 	Run(menu Menu, updates <-chan Snapshot, onAction func(Action)) error
 }
 
-// StatusLine is the first, disabled line of the menu and the tooltip.
+// StatusLine is the one-line summary of a snapshot, one line because a tooltip
+// holds one: the Windows tooltip, and on macOS the accessibility label of the
+// icon's button, which carries no tooltip (macUI.apply says why). The menu does
+// not repeat it: InfoItems says the same facts, one row each.
 func StatusLine(s Snapshot) string {
 	if s.Restarting {
 		return "restarting…"
@@ -177,12 +180,20 @@ func withV(v string) string {
 
 // InfoItems are the rows above the actions: the server's state with its
 // version, KBs and address, a newer release, and the connected agent clients.
-// The tooltip keeps the one-line StatusLine.
+// The one-line StatusLine stays for the Windows tooltip and the macOS
+// accessibility label; the facts only it carried — a rejected token, another
+// program answering on an address, no KB mounted, the state before the first
+// probe — have a row or a badge here too, so nothing is lost where no line is
+// shown.
 func InfoItems(s Snapshot) []MenuItem {
 	head := MenuItem{Status: true, Header: true, Text: "Cartographer", Badge: "Running", Tone: ToneOK}
 	switch {
 	case s.Restarting:
 		head.Badge, head.Tone = "Restarting…", ToneBusy
+	case !s.Checked:
+		// The line reads "checking…" before the first probe; the badge says
+		// it too, not the zero Snapshot's "Stopped".
+		head.Badge, head.Tone = "Checking…", ToneIdle
 	case s.State == StateStarting:
 		head.Badge, head.Tone = "Starting…", ToneBusy
 	case s.NotReady:
@@ -210,6 +221,18 @@ func InfoItems(s Snapshot) []MenuItem {
 	}
 	head.Detail = strings.Join(detail, " · ")
 	items := []MenuItem{head}
+	// The facts the status line carries and no row said: a client whose token
+	// was refused, the address another program answers on, and a server that
+	// answers with nothing mounted.
+	if s.Mode == ModeClient && s.Rejected && s.State == StateStopped {
+		items = append(items, MenuItem{Status: true, Text: "Run `cartographer reconnect` to renew the token", Tone: ToneIdle})
+	}
+	if s.State == StateStopped && s.Foreign != "" {
+		items = append(items, MenuItem{Status: true, Text: "Another program answers on " + s.Foreign, Tone: ToneDown})
+	}
+	if s.NotReady && s.KBCount == 0 {
+		items = append(items, MenuItem{Status: true, Text: "No KB mounted", Tone: ToneIdle})
+	}
 	if s.TokenMissing {
 		items = append(items, MenuItem{Status: true, Text: "Token not available", Tone: ToneIdle})
 	}

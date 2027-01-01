@@ -459,6 +459,41 @@ func TestClientModeTokenRejected(t *testing.T) {
 	}
 }
 
+// AC-tray-no-tooltip-on-macos-1: the refusal the status line names is a row of
+// the menu too, right after the header, in client mode with the server stopped
+// and in no other state.
+func TestInfoItemsRejectedTokenRow(t *testing.T) {
+	const want = "Run `cartographer reconnect` to renew the token"
+	rejected := Snapshot{Checked: true, Mode: ModeClient, State: StateStopped, Rejected: true, Server: "example.com", KBCount: -1}
+	items := InfoItems(rejected)
+	if len(items) < 2 {
+		t.Fatalf("InfoItems gave %d rows, want the refusal row after the header", len(items))
+	}
+	if items[1].Text != want {
+		t.Errorf("the row after the header = %q, want %q", items[1].Text, want)
+	}
+	if row := items[1]; !row.Status || row.Tone != ToneIdle {
+		t.Errorf("row = %+v, want an information row in the idle tone", row)
+	}
+	local := rejected
+	local.Mode = ModeLocal // a local server has no client token to refuse
+	if hasStatusRow(InfoItems(local), want) {
+		t.Error("a local snapshot shows the client's refusal row")
+	}
+	for _, s := range []Snapshot{
+		{}, // checking…
+		{Checked: true, Mode: ModeClient, State: StateStopped, Server: "example.com", KBCount: -1}, // unreachable, never refused
+		{Checked: true, Mode: ModeClient, State: StateStarting, Rejected: true, KBCount: -1},
+		{Checked: true, Mode: ModeClient, State: StateRunning, Rejected: true, KBCount: 1},
+		{Checked: true, State: StateNotInstalled, KBCount: -1},
+		{Checked: true, State: StateRunning, NotReady: true, KBCount: 0},
+	} {
+		if hasStatusRow(InfoItems(s), want) {
+			t.Errorf("%+v shows the refusal row", s)
+		}
+	}
+}
+
 // AC-tls-native-17: with TLS on the local probe reads the health listener, not
 // the public address; with the health listener off nothing is probed.
 func TestProbeReadsTheHealthListenerWithTLS(t *testing.T) {
