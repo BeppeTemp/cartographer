@@ -74,13 +74,34 @@ The decisions are the operator's; your job is to propose a design, show it as te
   its rules and skills apply here. A client's KB depends on the platform KB; a project's KB depends
   on the KB of a technology it uses. Binding a KB brings what it depends on (lineage).
 - **Belonging is not depending.** "Sits under" (a project under a client, a team KB under a
-  person's view of their work) is declared by the **parent**, which lists its children. This
-  version has no such declaration: do not fake it with `depends_on` in the child, which would commit
-  into a team's repository a dependency on a personal KB. Leave the grouping in the parent's
-  `index.md` as `[[kb:<name>/index]]` links until the parent can declare it.
+  person's view of their work) is declared by the **parent**, which lists its children in
+  `contains`, in the parent's own `settings.yaml`, a list of `{name, remote}` items:
+
+  ```yaml
+  contains:
+    - name: kb-a
+      remote: git.example.com/team/kb-a
+    - name: kb-b
+      remote: git.example.com/team/kb-b
+  ```
+
+  The list groups and nothing else. Nothing binds through it, nothing is fetched or inherited.
+  The child's repository stays as it is; a child cannot decline being listed. Do not stand in for
+  it with `depends_on` in the child. The team's repository would then carry a dependency on
+  somebody's own KB. What it buys: `search` with `subtree: true`, `kb_status` `relations` and the
+  Atlas KB map. Limits today:
+
+  - The `settings.yaml` that counts is the one on the remote's default branch.
+  - Each name carries one `remote`, checked against the origin of the KB mounted under that name.
+    A repeated name is ignored. A KB mounted from a mirror does not resolve (`remote_mismatch`).
+  - A `file://` or local remote cannot be named.
+  - `search` with `subtree: true` reads at most 16 KBs, the named one included. Past the cap the
+    answer sets `lineage.truncated`, notes that the farthest KBs were not searched, and lists the
+    ones it read in `lineage.searched`; a bare `truncated` is another fact: hits cut by `limit`.
 - **Two hierarchies, kept apart.** The **organizational** one (company, sector, client, project) is
   shared and belongs to the team KBs. The **personal** one ("my work") lives in the person's own
-  KB, which groups the team KBs it follows; a team KB never points up to a personal one.
+  KB, which lists the shared team KBs it follows in its `contains`; a team KB never points up to a
+  personal one.
 - **Trade or technology.** A trade KB holds a person's craft and travels with the person (the
   client binds it). A technology KB holds what a product or library is and is a `depends_on` of the
   projects that use it. Say which one you are creating; they are bound differently.
