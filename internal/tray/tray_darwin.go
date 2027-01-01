@@ -284,10 +284,17 @@ func (u *macUI) stop() {
 	u.app.Send(s("postEvent:atStart:"), ev, true)
 }
 
-// apply redraws the icon, tooltip and menu for a snapshot (main thread only).
+// apply redraws the icon, its accessibility label and the menu for a snapshot
+// (main thread only).
 func (u *macUI) apply(sn Snapshot) {
 	u.button.Send(s("setImage:"), u.images[sn.State])
-	u.button.Send(s("setToolTip:"), nsString(StatusLine(sn)))
+	// No tooltip on the button: AppKit decides when and where the box of one
+	// shows, and on macOS 27 it has been seen leaving that box on the screen,
+	// away from the icon, where nothing of the tray is. The line is the
+	// button's accessibility label instead: the button carries an image and no
+	// title, so without it a screen reader has nothing to read, and the menu
+	// says everything the line said.
+	u.button.Send(s("setAccessibilityLabel:"), nsString(StatusLine(sn)))
 
 	prev := u.snap
 	u.snap = sn // the menu is filled from it when it opens (menuNeedsUpdate:)

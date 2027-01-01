@@ -72,6 +72,33 @@ func TestClassifyForeignIsStoppedEvenWhenNothingIsInstalled(t *testing.T) {
 	}
 }
 
+// The address a foreign program answers on is a row of the menu too, so the
+// menu carries everything the status line said where no line is shown (macOS
+// has no tooltip; the header's detail only holds the Atlas URL, which local
+// mode sets just for an installed service with the web UI enabled).
+func TestInfoItemsForeignListenerRow(t *testing.T) {
+	const want = "Another program answers on 127.0.0.1:39273"
+	snap := Classify(nil, ErrForeignListener, service.Status{HTTPAddr: "127.0.0.1:39273"})
+	items := InfoItems(snap)
+	if len(items) < 2 {
+		t.Fatalf("InfoItems gave %d rows, want the foreign row after the header", len(items))
+	}
+	if row := items[1]; row.Text != want || !row.Status || row.Tone != ToneDown {
+		t.Errorf("row after the header = %+v, want %q in the down tone", row, want)
+	}
+	// The row follows the line's condition: only a stopped snapshot with a
+	// foreign answer, never another state.
+	plain := Classify(nil, errors.New("refused"), service.Status{Installed: true, HTTPAddr: "127.0.0.1:39273"})
+	if hasStatusRow(InfoItems(plain), want) {
+		t.Error("a plain stop shows the foreign row")
+	}
+	running := Classify(&client.Health{Version: "1.0"}, nil, service.Status{HTTPAddr: "127.0.0.1:39273"})
+	running.Foreign = "127.0.0.1:39273" // a state the poll never produces: the guard still holds
+	if hasStatusRow(InfoItems(running), want) {
+		t.Error("a snapshot that is not stopped shows the foreign row")
+	}
+}
+
 func TestForeignCheckLeavesOtherErrorsAlone(t *testing.T) {
 	starting := &client.RemoteError{State: client.RemoteUnavailable, Code: client.CodeStarting}
 	if _, err := foreignCheck(nil, starting); errors.Is(err, ErrForeignListener) || err != error(starting) {

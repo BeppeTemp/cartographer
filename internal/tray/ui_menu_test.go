@@ -33,7 +33,7 @@ func TestMenuItems(t *testing.T) {
 	agents := Agents{Known: true, N: 2}
 	agents.Rows[0] = AgentRow{Name: "Claude Code", Sync: SyncOK}
 	agents.Rows[1] = AgentRow{Name: "Codex CLI", Sync: SyncDrift}
-	full := Snapshot{State: StateRunning, Version: "1.0", KBCount: 2, KBNames: "kb-a\nwork-kb", LatestVersion: "1.1",
+	full := Snapshot{Checked: true, State: StateRunning, Version: "1.0", KBCount: 2, KBNames: "kb-a\nwork-kb", LatestVersion: "1.1",
 		UIURL: "http://127.0.0.1:1/ui/", LogPath: "l", Installed: true, Agents: agents}
 	if got, want := rows(MenuItems(m, full)), []string{
 		"Cartographer — Running | v1.0 · 127.0.0.1:1", "Update available — v1.1", "-",
@@ -51,7 +51,7 @@ func TestMenuItems(t *testing.T) {
 		t.Errorf("second KB action = %d, want %d", kb.Children[1].Action, ActionOpenKB+1)
 	}
 
-	bare := Snapshot{State: StateStopped, KBCount: -1}
+	bare := Snapshot{Checked: true, State: StateStopped, KBCount: -1}
 	if got, want := rows(MenuItems(m, bare)), []string{
 		"Cartographer — Stopped", "-",
 		"Open Atlas (off)", "Restart Service (off)", "Open Log (off)", "-", "Quit",
@@ -69,7 +69,7 @@ func TestMenuItems(t *testing.T) {
 	if got[10] != "Restart Service (off)" {
 		t.Error("Restart must be disabled while a restart is in flight")
 	}
-	none := Snapshot{State: StateNotInstalled, KBCount: -1, Agents: Agents{Known: true}}
+	none := Snapshot{Checked: true, State: StateNotInstalled, KBCount: -1, Agents: Agents{Known: true}}
 	if got := rows(MenuItems(m, none)); got[0] != "Cartographer — Not installed" || got[3] != "None connected" {
 		t.Errorf("not installed, no agents = %q", got)
 	}

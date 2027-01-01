@@ -2,7 +2,9 @@
 
 package tray
 
-import "testing"
+import (
+	"testing"
+)
 
 // Every menu action that can be chosen has exactly one target selector, and the
 // selectors are distinct (a duplicate would silently route two rows to one).
