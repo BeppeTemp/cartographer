@@ -1,7 +1,7 @@
 ---
 name: cartographer-kb-create
 description: Operator procedure to declare and provision a new Knowledge Base GitOps-style, so it survives pod restarts; also covers authoring the KB's artifacts (skills, subagents, hooks, MCP descriptors) and the SOPS encryption flow.
-version: "3.6"
+version: "3.7"
 ---
 # KB Create — Skill
 
@@ -154,8 +154,9 @@ and a structural mistake made now becomes long-lived knowledge debt. So **before
 ### Content: Maps and Journals
 - **Design before creating.** Read `references/ontology.md` and propose a layout from its
   "Where to start" path (purpose, subjects and events, two to four Maps, the `sources` journal),
-  with the relations to other KBs it names: `depends_on` only for "needs", never for "sits under".
-  Show it as text and wait for the user's choice before the first `map_create`.
+  with the relations to other KBs it names: `depends_on` only for "needs", never for "sits under" —
+  that is `contains`, in the parent. Show it as text and wait for the user's choice before the
+  first `map_create`.
 - Ask the user to describe the **Maps** (thematic, mixed concept types) or **Journals**
   (chronological logs, e.g. incidents/notes) they need: `name`, `title`, `kind`
   (`map`/`journal`), `concept_types` (a non-empty list makes the map strict: a page of another
