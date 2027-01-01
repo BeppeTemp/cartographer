@@ -156,11 +156,16 @@ git error these texts quote (a diverged branch, the index lock) does the same wi
 whole KB reads it, any other reads the KB's name in its place.
 
 **The rebase the server started is undone.** Whatever git printed, a failed rebase of the sync is ended
-with `git rebase --abort`, which gives back branch, commits and uncommitted edits, when the open state's
-`orig-head` and `onto` are the two commits the server started with; the sync then logs git's error and
+with `git rebase --abort`, which gives back branch, commits and uncommitted edits, when the open state is
+proven the server's: its `orig-head` and `onto` are the two commits the server started with, and the
+state folder records the flag the server's rebase starts with (`--no-rerere-autoupdate`, as the file
+`allow_rerere_autoupdate`), which a rebase started by hand lacks; the sync then logs git's error and
 retries. Those commits are also written to `cartographer-rebase` in the git dir, so a start after the
-server was killed mid-rebase undoes it too (after removing a leftover `index.lock`). A state that does
-not match, has no marker or holds only an autostash is never changed (D100047).
+server was killed mid-rebase undoes it too (after removing a leftover `index.lock`). The rebase runs
+where git finds the repository, so in a KB that is a folder of a larger one the marker, the state and
+the abort share the top level's git dir and a failed rebase there is undone too. A state that does not
+match, has no marker, was started without the flag or holds only an autostash is never changed
+(D100047, D-new-own-rebase-flag).
 
 ## The advisory client lock
 
@@ -610,3 +615,6 @@ for storage or remote failures.
 
 A clone left with an open rebase by a server that wrote no marker is not undone by itself: run
 `git -C <clone> rebase --abort`, then `git -C <clone> fsck`. The commits are pushed by the next write.
+A rebase left open by a server older than 0.34, which recorded no flag for a start to prove it the
+server's, and one found at start in a KB that is a folder of a larger repository, which a start does not
+look into, are left for the operator as well.

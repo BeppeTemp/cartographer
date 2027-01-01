@@ -1487,26 +1487,38 @@ func Ancestors(dir, rev string, paths []string) (map[string]bool, error) {
 	return set, nil
 }
 
-// RebaseOntoAutostash rebases the checked-out branch onto remote/branch. It
-// preserves a dirty tree with Git's autostash and returns the same structured
-// conflict error used by PullRebaseAutostash. A rebase state already there makes
-// it refuse without running git; any failure of the rebase it starts is undone
-// (abortOwnRebase), and only one that could not be undone stays open.
+// RebaseOntoAutostash rebases the checked-out branch onto remote/branch, with
+// the flag git records (rebaseFlag), the proof of ownership ownRebaseOpen
+// checks. It preserves a dirty tree with Git's autostash and returns the same
+// structured conflict error used by PullRebaseAutostash. A rebase state already
+// there makes it refuse without running git; any failure of the rebase it starts
+// is undone (abortOwnRebase), and only one that could not be undone stays open.
 func RebaseOntoAutostash(dir, remote, branch string, env ...string) error {
 	if remote == "" {
 		remote = "origin"
 	}
 	target := remote + "/" + branch
-	if _, open := RebaseInProgress(dir); open {
+	// The rebase runs where git finds the repository, which for a KB that is a
+	// folder of a larger one is the top level, not the folder: the marker, the
+	// state and the abort are resolved there too, so all three share the git dir
+	// (D-new-own-rebase-flag). An operator's rebase open in that larger
+	// repository makes the sync refuse, and is not touched.
+	stateDir := dir
+	if out, err := runGitEnv(dir, env, "rev-parse", "--show-toplevel"); err == nil {
+		if top := strings.TrimSpace(out); top != "" {
+			stateDir = top
+		}
+	}
+	if _, open := RebaseInProgress(stateDir); open {
 		return fmt.Errorf("git rebase --autostash %s: a rebase is already in progress in the clone", target)
 	}
 	localSHA, _ := HeadSHA(dir)
 	// Empty when the target does not resolve: the rebase then fails before it starts.
 	ontoSHA, _ := HeadSHAAt(dir, target+"^{commit}")
-	writeRebaseMarker(dir, localSHA, ontoSHA)
-	defer removeRebaseMarker(dir)
+	writeRebaseMarker(stateDir, localSHA, ontoSHA)
+	defer removeRebaseMarker(stateDir)
 	stashBefore := stashTip(dir, env)
-	out, err := runGitEnv(dir, env, "rebase", "--autostash", target)
+	out, err := runGitEnv(dir, env, "rebase", "--autostash", rebaseFlag, target)
 	if err == nil {
 		return settleAutostashReapply(dir, remote, branch, localSHA, stashBefore, env)
 	}
@@ -1518,7 +1530,7 @@ func RebaseOntoAutostash(dir, remote, branch string, env ...string) error {
 	if conflict {
 		files, _ = UnmergedFiles(dir)
 	}
-	if _, aerr := abortOwnRebase(dir, localSHA, ontoSHA, env); aerr != nil {
+	if _, aerr := abortOwnRebase(stateDir, localSHA, ontoSHA, env); aerr != nil {
 		return remoteErrorf("git rebase --autostash %s: %w: %s%s\ncartographer: %w", target, err, remoteOut(out), lockHint, aerr)
 	}
 	if conflict {

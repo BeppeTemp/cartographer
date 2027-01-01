@@ -16,6 +16,18 @@ import (
 // after a restart. A rebase that does not match them is never touched (D155).
 const rebaseMarker = "cartographer-rebase"
 
+// rebaseFlag is the flag the server's rebase starts with, and the rest of the
+// proof of ownership: git writes it into the state folder as the file
+// rebaseFlagFile, holding exactly this text, and a rebase started without the
+// flag has no such file. An operator who starts the same rebase by hand meets
+// the marker's two commits but not the flag, so their rebase is never undone
+// (D100047, D-new-own-rebase-flag).
+const rebaseFlag = "--no-rerere-autoupdate"
+
+// rebaseFlagFile is the file in the rebase state folder where git writes
+// rebaseFlag when the rebase was started with it.
+const rebaseFlagFile = "allow_rerere_autoupdate"
+
 // rebaseProgressRe is git's progress line, which would crowd its own error out of
 // a bounded message.
 var rebaseProgressRe = regexp.MustCompile(`Rebasing \(\d+/\d+\)[\r\n]*`)
@@ -38,8 +50,11 @@ func removeRebaseMarker(dir string) {
 	}
 }
 
-// ownRebaseOpen reports whether the rebase open in dir starts from the commit
-// from and goes onto the commit onto. An autostash-only state never does.
+// ownRebaseOpen reports whether the rebase open in dir is the server's: it
+// starts from the commit from, goes onto the commit onto, and the state folder
+// records the flag the server's rebase starts with (rebaseFlag). An operator's
+// rebase between the same two commits, started by hand, has no such file and is
+// never undone; an autostash-only state never is either.
 func ownRebaseOpen(dir, from, onto string) bool {
 	if kind, open := RebaseInProgress(dir); !open || kind != RebaseStateNormal || from == "" || onto == "" {
 		return false
@@ -52,7 +67,7 @@ func ownRebaseOpen(dir, from, onto string) bool {
 		}
 		return strings.TrimSpace(string(b))
 	}
-	return read("orig-head") == from && read("onto") == onto
+	return read("orig-head") == from && read("onto") == onto && read(rebaseFlagFile) == rebaseFlag
 }
 
 // abortOwnRebase undoes the open rebase when it is the one from `from` onto
@@ -73,8 +88,9 @@ func abortOwnRebase(dir, from, onto string, env []string) (aborted bool, err err
 }
 
 // AbortOwnRebase undoes the rebase a server that did not finish left open in
-// dir, proven its own by the marker: for the start-up, under the KB's exclusive
-// lock. No marker, other commits or only an autostash: nothing is touched.
+// dir, proven its own by the marker and the flag git records: for the start-up,
+// under the KB's exclusive lock. No marker, other commits, a rebase started
+// without the flag or only an autostash: nothing is touched.
 func AbortOwnRebase(dir string) (aborted bool, err error) {
 	defer removeRebaseMarker(dir)
 	b, err := os.ReadFile(gitStatePath(dir, rebaseMarker))
