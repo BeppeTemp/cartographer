@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { Activity } from "../components/Activity";
+import { runDate } from "../components/Surveyors";
 import { componentRow, componentsAnswer, json, stubApi } from "./fixtures";
 
 const DAY = 86_400_000;
@@ -95,7 +96,7 @@ describe("Activity: the persisted run trend", () => {
     serve(() => json({ error: { code: "not_found", message: "no" } }, 404));
     render(<App />);
     await surveyorTab();
-    const since = new Date(Date.now() - 2 * DAY).toLocaleDateString("en", { month: "short", day: "numeric" });
+    const since = runDate(new Date(Date.now() - 2 * DAY));
     expect(runs()).toHaveTextContent("2");
     expect(runs()).toHaveAttribute("title", `since ${since}`);
     expect(screen.queryByRole("region", { name: "Runs per day" })).not.toBeInTheDocument();
@@ -107,7 +108,7 @@ describe("Activity: the persisted run trend", () => {
     render(<App />);
     await surveyorTab();
     const [y, m, d] = first.split("-").map(Number);
-    const label = new Date(y!, m! - 1, d!, 12).toLocaleDateString("en", { month: "short", day: "numeric" });
+    const label = runDate(new Date(y!, m! - 1, d!, 12));
     expect(await screen.findByRole("region", { name: "Runs per day" })).toBeInTheDocument();
     expect(runs()).toHaveAttribute("title", `since ${label}`);
   });
@@ -130,7 +131,7 @@ describe("Activity: the persisted run trend", () => {
     const user = await surveyorTab();
     await waitFor(() => expect(runs()).toHaveTextContent("5"));
     await user.click(screen.getByRole("button", { name: "30d" }));
-    const since = new Date(Date.now() - 2 * DAY).toLocaleDateString("en", { month: "short", day: "numeric" });
+    const since = runDate(new Date(Date.now() - 2 * DAY));
     await waitFor(() => expect(runs()).toHaveAttribute("title", `since ${since}`));
     expect(runs()).toHaveTextContent("2");
   });
@@ -165,5 +166,16 @@ describe("Activity: the persisted run trend", () => {
     rerender(<Activity kb="kb-b" components={comp("kb-b")} {...props} />);
     await waitFor(() => expect(runs()).not.toHaveTextContent("30"));
     expect(screen.queryByRole("region", { name: "Runs per day" })).not.toBeInTheDocument();
+  });
+});
+
+describe("runDate", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("says the year only of a day that is not in this one", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2027, 0, 1, 12));
+    expect(runDate(new Date(2027, 0, 1, 9))).toBe("Jan 1");
+    expect(runDate(new Date(2026, 11, 30, 12))).toBe("Dec 30, 2026");
   });
 });
