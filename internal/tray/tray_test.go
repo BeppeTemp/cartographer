@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"syscall"
@@ -661,8 +662,80 @@ func TestInfoItemsNotReady(t *testing.T) {
 	}
 }
 
+// hasStatusRow says whether items holds an information row with that text.
+func hasStatusRow(items []MenuItem, text string) bool {
+	for _, it := range items {
+		if it.Status && it.Text == text {
+			return true
+		}
+	}
+	return false
+}
+
+// AC-tray-no-tooltip-on-macos-2: a server that answers while nothing is mounted
+// says it in a row of the menu too, and no other state does.
+func TestInfoItemsNoKBMountedRow(t *testing.T) {
+	const want = "No KB mounted"
+	empty := InfoItems(Snapshot{Checked: true, State: StateRunning, NotReady: true, KBCount: 0})
+	if len(empty) < 2 {
+		t.Fatalf("InfoItems gave %d rows, want the row after the header", len(empty))
+	}
+	if empty[1].Text != want {
+		t.Errorf("the row after the header = %q, want %q", empty[1].Text, want)
+	}
+	if row := empty[1]; !row.Status || row.Tone != ToneIdle {
+		t.Errorf("row = %+v, want an information row in the idle tone", row)
+	}
+	for _, s := range []Snapshot{
+		{Checked: true, State: StateRunning, NotReady: true, KBCount: 2},  // KBs, not ready
+		{Checked: true, State: StateRunning, NotReady: true, KBCount: -1}, // the count is unknown
+		{Checked: true, State: StateRunning, KBCount: 0},                  // ready, with no KB
+		{Checked: true, Mode: ModeClient, State: StateStopped, KBCount: 0},
+		{Checked: true, State: StateStarting, KBCount: 0},
+	} {
+		if hasStatusRow(InfoItems(s), want) {
+			t.Errorf("%+v shows the no-KB row", s)
+		}
+	}
+}
+
+// Before the first probe the status line reads "checking…", and the menu's
+// header badge says it too: the zero Snapshot's state is StateStopped, and a
+// menu opened before the first probe must not read "Stopped".
+func TestInfoItemsCheckingBadge(t *testing.T) {
+	if head := InfoItems(Snapshot{})[0]; head.Badge != "Checking…" || head.Tone != ToneIdle {
+		t.Errorf("header before the first probe = %+v, want Checking… in the idle tone", head)
+	}
+	if head := InfoItems(Snapshot{Mode: ModeClient})[0]; head.Badge != "Checking…" {
+		t.Errorf("client header before the first probe = %+v, want Checking…", head)
+	}
+	stopped := Snapshot{Checked: true, State: StateStopped, KBCount: -1}
+	if head := InfoItems(stopped)[0]; head.Badge != "Stopped" || head.Tone != ToneDown {
+		t.Errorf("header after a probe = %+v, want Stopped", head)
+	}
+}
+
+// AC-tray-no-tooltip-on-macos-4: the button carries no tooltip. AppKit decides
+// when and where its box shows, and on macOS 27 it has been seen leaving the box
+// on the screen away from the icon; the status line is the button's
+// accessibility label instead (macUI.apply). Windows keeps its tooltip. The
+// check reads tray_darwin.go as text, so it lives in this untagged file and
+// runs in the Linux gate too: no CI job runs go test on a Mac.
+func TestNoTooltipOnTheDarwinButton(t *testing.T) {
+	src, err := os.ReadFile("tray_darwin.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(src), "setToolTip:") {
+		t.Error("tray_darwin.go sets a tooltip on the status button")
+	}
+	if !strings.Contains(string(src), "setAccessibilityLabel:") {
+		t.Error("tray_darwin.go sets no accessibility label on the status button")
+	}
+}
+
 // A server that reports KBs with unpushed commits shows it in the tray's
-// state: the tooltip line and an information row.
+// state: the status line and an information row.
 func TestTrayShowsPushLag(t *testing.T) {
 	kbs := []client.HealthKB{
 		{Name: "kb-a", Push: &client.HealthPush{State: "failed", UnpushedCommits: 2}},
