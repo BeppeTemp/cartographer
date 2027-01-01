@@ -20,7 +20,9 @@
 #           TestSourceSitesAreClassified, a reader the Windows leg (--code) leaves out (#2437)
 #
 # `ready-check-plan.sh --count <packages...>` prints only the count for those packages: the
-# hosted check (scripts/hosted-check.sh) splits its Windows leg by the same rule.
+# hosted check (scripts/hosted-check.sh) splits its Linux tests by the same rule.
+# `ready-check-plan.sh --count-windows <packages...>` prints the count of the hosted check's Windows
+# leg: the same, but 8 when internal/mcpserver is in (D100055).
 #
 # The legs are the ones the build host's `make check` does not run and that turned trains
 # red: the lander reads the verdict on a unit's tip and gates a red unit alone instead
@@ -41,7 +43,13 @@ count_of() { # $* = the packages
     echo 1
   fi
 }
+# The Windows leg decides how long a hosted check takes only when internal/mcpserver runs in it: with
+# cmd/cartographer alone, four shards already end with the Linux legs.
+count_windows_of() { # $* = the packages
+  case " $* " in *" ./... "* | *" ./internal/mcpserver "*) echo 8 ;; *) count_of "$@" ;; esac
+}
 if [ "${1:-}" = --count ]; then shift; count_of "$@"; exit 0; fi
+if [ "${1:-}" = --count-windows ]; then shift; count_windows_of "$@"; exit 0; fi
 
 paths=$(cat)
 pkgs=$(printf '%s\n' "$paths" | "$here/affected-pkgs.sh" --code | tr '\n' ' ')

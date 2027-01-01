@@ -261,9 +261,9 @@ list_runs() {
 existing=$(list_runs 2>/dev/null) || unavailable "cannot list the runs of $branch"
 before=$(printf '%s\n' "$existing" | sort -n | tail -n 1)
 before=${before:-0}
-# The Windows shards, as many as the pre-check would use for these packages (ready-check-plan.sh).
+# The Windows shards: the pre-check's count, or 8 with internal/mcpserver (ready-check-plan.sh).
 # shellcheck disable=SC2086  # the packages are a word list on purpose
-nshard=$("$here/ready-check-plan.sh" --count $winpkgs) || nshard=6
+nshard=$("$here/ready-check-plan.sh" --count-windows $winpkgs) || nshard=8
 shards=[$(seq 0 $((nshard - 1)) | paste -sd, -)]
 gh workflow run hosted-check.yml -R "$repo" --ref "$branch" -f pkgs="$pkgs" -f win_pkgs="$winpkgs" -f e2e="$e2e" -f win_shards="$shards" -f shards="$lin_shards" \
   -f usage="$usage_script" -f timeout="${tmin:-30}" -f web="$web" >/dev/null ||

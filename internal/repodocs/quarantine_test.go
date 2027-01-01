@@ -6,12 +6,15 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -465,6 +468,73 @@ func TestFlaky(t *testing.T) { t.Fatal("flaky") }
 	setList("x\n")
 	if out, code := run("scripts/test-shard.sh", "1", "all"); code != 2 {
 		t.Errorf("a list that does not parse fails the shard with 2: exit %d\n%s", code, out)
+	}
+}
+
+// Whatever the count, the shards together run every test of every package exactly once: eight (the
+// hosted check's Windows leg), and more shards than a package has tests. A fake go lists the tests
+// and logs each `go test -run`; each name is then matched against every shard's pattern.
+func TestTheShardsRunEveryTestOnce(t *testing.T) {
+	needBash(t)
+	dir := quarantineTree(t, "", map[string]string{"scripts/test-shard.sh": readFile(t, repoRoot(t), "scripts/test-shard.sh")})
+	// TestA is a prefix of others: the patterns must be anchored.
+	tests := map[string][]string{"example.com/m/big": {"TestA", "ExampleA", "FuzzA"}, "example.com/m/small": {"TestA", "TestAB"}, "example.com/m/none": nil}
+	for i := range 40 {
+		tests["example.com/m/big"] = append(tests["example.com/m/big"], fmt.Sprintf("TestA%d", i))
+	}
+	var pkgs, list string
+	for _, p := range slices.Sorted(maps.Keys(tests)) {
+		pkgs += p + "\n"
+		for _, n := range tests[p] {
+			list += n + "\n"
+		}
+		list += "ok  \t" + p + "\t0.1s\n"
+	}
+	for f, s := range map[string]string{"pkgs": pkgs, "list": list} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// go test -count=1 -timeout 20m -run <re> <pkg>: one log file per call, as the calls are parallel.
+	stubs := stubBin(t, map[string]string{"go": `case "$1 $2" in
+"list "*) cat pkgs ;;
+"test -list") cat list ;;
+*) printf '%s %s\n' "$7" "$6" > "$(mktemp "$RUNS/XXXXXX")" ;;
+esac`})
+	for _, count := range []int{1, 4, 8, 50} {
+		runs := t.TempDir()
+		for i := range count {
+			cmd := exec.Command("bash", "scripts/test-shard.sh", strconv.Itoa(count), strconv.Itoa(i))
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "RUNS="+runs, "PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("shard %d of %d: %v\n%s", i, count, err, out)
+			}
+		}
+		files, err := os.ReadDir(runs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ran := map[string]int{}
+		for _, f := range files {
+			b, err := os.ReadFile(filepath.Join(runs, f.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pkg, re, _ := strings.Cut(strings.TrimSpace(string(b)), " ")
+			for _, n := range tests[pkg] {
+				if regexp.MustCompile(re).MatchString(n) {
+					ran[pkg+"."+n]++
+				}
+			}
+		}
+		for p, names := range tests {
+			for _, n := range names {
+				if got := ran[p+"."+n]; got != 1 {
+					t.Errorf("%d shards run %s.%s %d times, want once", count, p, n, got)
+				}
+			}
+		}
 	}
 }
 

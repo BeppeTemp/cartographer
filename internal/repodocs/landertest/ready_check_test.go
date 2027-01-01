@@ -216,23 +216,28 @@ func (r *chainRepo) replay(head string) (stdout, stderr, dir string, ok bool) {
 // The pre-check tests a queued change's chain (it and the queued changes its Lander-After
 // trailers name), replayed on the current main: the unit the lander would land, with what
 // landed since its changes were queued. The paths the plan reads are those of each queued commit's own diff.
-// TestReadyCheckPlanCountsGivenPackages pins `--count`: the hosted check splits its
-// Windows leg by the pre-check's rule, so the two cannot drift.
+// TestReadyCheckPlanCountsGivenPackages pins `--count`, by which the hosted check splits its Linux
+// tests, and `--count-windows`, its Windows leg: the pre-check's rule, but eight shards when
+// internal/mcpserver is in (D-new-hosted-windows-shards).
 func TestReadyCheckPlanCountsGivenPackages(t *testing.T) {
 	needBash(t)
 	for _, c := range []struct {
-		pkgs []string
-		want string
+		pkgs          []string
+		want, windows string
 	}{
-		{nil, "1"},
-		{[]string{"./internal/kb"}, "1"},
-		{[]string{"./..."}, "4"},
-		{[]string{"./internal/kb", "./cmd/cartographer"}, "4"},
-		{[]string{"./a", "./b", "./c", "./d", "./e"}, "2"},
+		{nil, "1", "1"},
+		{[]string{"./internal/kb"}, "1", "1"},
+		{[]string{"./..."}, "4", "8"},
+		{[]string{"./internal/kb", "./cmd/cartographer"}, "4", "4"},
+		{[]string{"./cmd/cartographer", "./internal/mcpserver"}, "4", "8"},
+		{[]string{"./internal/mcpserver/sub"}, "1", "1"},
+		{[]string{"./a", "./b", "./c", "./d", "./e"}, "2", "2"},
 	} {
-		out, err := exec.Command("bash", append([]string{filepath.Join(repoRoot(t), "scripts", "ready-check-plan.sh"), "--count"}, c.pkgs...)...).Output()
-		if err != nil || strings.TrimSpace(string(out)) != c.want {
-			t.Errorf("--count %v = %q (%v), want %s", c.pkgs, out, err, c.want)
+		for flag, want := range map[string]string{"--count": c.want, "--count-windows": c.windows} {
+			out, err := exec.Command("bash", append([]string{filepath.Join(repoRoot(t), "scripts", "ready-check-plan.sh"), flag}, c.pkgs...)...).Output()
+			if err != nil || strings.TrimSpace(string(out)) != want {
+				t.Errorf("%s %v = %q (%v), want %s", flag, c.pkgs, out, err, want)
+			}
 		}
 	}
 }
