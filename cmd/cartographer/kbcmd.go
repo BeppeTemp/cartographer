@@ -94,7 +94,7 @@ func cmdKB(args []string) int {
 }
 
 func printKBUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: cartographer kb create <name> (--remote <url> [--branch <name>] | --no-remote) [--readme generate|keep] [--data <dir>] [--restart]\n       cartographer kb clone <remote> [name] [--branch <name>] [--data <dir>] [--config <path>] [--timeout <d>] [--restart]\n       cartographer kb list [--data <dir>] [--config <path>] [--json]\n       cartographer kb rename <old> <new> [--data <dir>] [--config <path>] [--restart]\n       cartographer kb repair <kb> [--server <name>] [--apply] [--json]\n       cartographer kb reauthor <kb> [--apply] [--json] [--data <dir>] [--config <path>]\n       cartographer kb attach <kb> --remote <url> [--data <dir>] [--config <path>]\n       cartographer kb secrets init <kb> --recipient <age-pub> [--key-file <path>] [--force] [--data <dir>] [--config <path>] [--local] [--server <name>]\n       cartographer kb unmount <name> [--delete-clone] [--force] [--dry-run] [--data <dir>] [--config <path>] [--restart]")
+	fmt.Fprintln(w, "usage: cartographer kb create <name> (--remote <url> [--branch <name>] | --no-remote) [--readme generate|keep] [--data <dir>] [--restart]\n       cartographer kb clone <remote> [name] [--branch <name>] [--data <dir>] [--config <path>] [--timeout <d>] [--restart]\n       cartographer kb clone <remote> [name] --tree --dry-run [--data <dir>] [--config <path>] [--timeout <d>]\n       cartographer kb list [--data <dir>] [--config <path>] [--json]\n       cartographer kb rename <old> <new> [--data <dir>] [--config <path>] [--restart]\n       cartographer kb repair <kb> [--server <name>] [--apply] [--json]\n       cartographer kb reauthor <kb> [--apply] [--json] [--data <dir>] [--config <path>]\n       cartographer kb attach <kb> --remote <url> [--data <dir>] [--config <path>]\n       cartographer kb secrets init <kb> --recipient <age-pub> [--key-file <path>] [--force] [--data <dir>] [--config <path>] [--local] [--server <name>]\n       cartographer kb unmount <name> [--delete-clone] [--force] [--dry-run] [--data <dir>] [--config <path>] [--restart]")
 }
 
 // validateKBName returns an error describing why name is not a usable KB
@@ -806,12 +806,15 @@ func cmdKBClone(args []string) int {
 	timeoutFlag := fs.Duration("timeout", defaultCloneTimeout, "Time budget for the whole clone")
 	branchFlag := fs.String("branch", "", "Branch this server alone commits and pushes to: checked out in the clone and written as kbs[].branch in the server config (--config), which must exist")
 	restartFlag := fs.Bool("restart", false, "Restart the local service and wait until healthy after mounting the KB")
+	treeFlag := fs.Bool("tree", false, "Look at this KB and the KBs it groups (`contains`); needs --dry-run")
+	dryRunFlag := fs.Bool("dry-run", false, "With --tree: list the KBs and what would happen to each, changing nothing")
+	yesFlag := fs.Bool("yes", false, "With --tree: do not ask about the KBs of the root's group")
 	if code := bindPositionals("kb clone", parseFlagsAnywhere(fs, args), &remote, &name); code != 0 {
 		return code
 	}
 
 	if remote == "" {
-		fmt.Fprintln(os.Stderr, "Usage: cartographer kb clone <remote> [name] [--branch <name>] [--data <dir>] [--config <path>] [--restart]")
+		fmt.Fprintln(os.Stderr, "Usage: cartographer kb clone <remote> [name] [--branch <name>] [--data <dir>] [--config <path>] [--restart] [--tree --dry-run]")
 		return 2
 	}
 	if name == "" {
@@ -824,6 +827,22 @@ func cmdKBClone(args []string) int {
 	branch, code := checkBranchFlag(fs, *branchFlag)
 	if code != 0 {
 		return code
+	}
+	if *treeFlag {
+		switch {
+		case branch != "":
+			fmt.Fprintln(os.Stderr, "Error: --tree does not take --branch")
+			return 2
+		case !*dryRunFlag:
+			fmt.Fprintln(os.Stderr, "Error: --tree cannot mount yet: add --dry-run to list the KBs")
+			return 2
+		}
+		return cmdKBTree(kbTreeOptions{remote: remote, name: name, data: *dataFlag, config: *configFlag,
+			local: *localFlag, timeout: *timeoutFlag})
+	}
+	if *dryRunFlag || *yesFlag {
+		fmt.Fprintln(os.Stderr, "Error: --dry-run and --yes need --tree")
+		return 2
 	}
 
 	if code := checkLocalTarget("kb clone", *dataFlag, *localFlag); code != 0 {
