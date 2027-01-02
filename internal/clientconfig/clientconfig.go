@@ -144,6 +144,8 @@ type Config struct {
 	BoundAt map[string]string `yaml:"-"`
 	// named are the servers the state knew at Load (TokenFileFrom).
 	named []DepartedServer
+	// added is the server PutServer appended (ReadTokenFile); never saved.
+	added string
 	// renamedConsent and renamedDerived: ApplyRenames changed them.
 	renamedConsent, renamedDerived bool
 	// HeldServers are servers a sync holds though they answer: its pull skips them.

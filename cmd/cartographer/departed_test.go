@@ -349,3 +349,85 @@ func TestUnbindDeparted_ListsThatNameNoKBStay(t *testing.T) {
 		t.Errorf("bindings = %+v, were %+v", cfg.Clients, before)
 	}
 }
+
+// AC-token-file-own-server-7
+func TestDeparted_ARenameOnlyInCaseSavedBeforeTheSyncKeepsTheToken(t *testing.T) {
+	a, b := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b")
+	dir, _ := renamedServerDir(t, a, b, "S2", "s2")
+	if err := clientconfig.Save(dir, loadFor(t, dir)); err != nil {
+		t.Fatal(err)
+	}
+	syncListed(t, dir)
+	if got, err := clientconfig.ReadServerToken(dir, "S2"); err != nil || got != "secret-two" {
+		t.Errorf("the token of S2 is %q, %v", got, err)
+	}
+}
+
+// AC-token-file-own-server-8
+func TestDeparted_AServerReplacedByOneDifferingInCaseLosesItsFile(t *testing.T) {
+	a, b, c := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b"), newPullFixture(t, nil, "kb-c")
+	dir, run := fleetSync(t, a, b)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	writeTokens(t, dir, map[string]string{"s2": "secret-two"})
+	editByHand(t, dir, "s2", "S2", b.url, c.url)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	for name, content := range treeSnapshot(t, dir) {
+		if strings.HasPrefix(name, clientconfig.TokenFileName) && strings.Contains(content, "secret-two") {
+			t.Errorf("%s still holds the token of s2", name)
+		}
+	}
+}
+
+// AC-token-file-own-server-9
+func TestDeparted_AnAddedServerDifferingInCaseKeepsItsOwnToken(t *testing.T) {
+	a, b, c := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b"), newPullFixture(t, nil, "kb-c")
+	dir, run := fleetSync(t, a, b)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	writeTokens(t, dir, map[string]string{"s2": "secret-two"})
+	// s2 is the last entry of the list.
+	raw, err := os.ReadFile(clientconfig.Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut := strings.LastIndex(string(raw), "- url: "+b.url)
+	if cut < 0 {
+		t.Fatalf("no entry of s2 in %s", raw)
+	}
+	cut = strings.LastIndex(string(raw[:cut]), "\n") + 1
+	if err := os.WriteFile(clientconfig.Path(dir), raw[:cut], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CARTOGRAPHER_TEST_TOKEN", "token-of-the-new")
+	if out, err := connectServerAuthed(dir, "S2", c.url+"/mcp", true); err != nil {
+		t.Fatal(err, out)
+	}
+	t.Setenv("CARTOGRAPHER_TEST_TOKEN", "")
+	c.set(func() { c.seen = nil })
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	if !sawToken(c, "token-of-the-new") || sawToken(c, "secret-two") {
+		t.Errorf("S2 received %q", c.seen)
+	}
+}
+
+// editByHand replaces strings in the client file as a person would: a Load and a
+// Save would forget the server that left.
+func editByHand(t *testing.T, dir string, oldnew ...string) {
+	t.Helper()
+	raw, err := os.ReadFile(clientconfig.Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(clientconfig.Path(dir), []byte(strings.NewReplacer(oldnew...).Replace(string(raw))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

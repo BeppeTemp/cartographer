@@ -192,7 +192,14 @@ func (c *Config) TokenFileFrom(name string) string {
 
 // ReadTokenFile is the token in the file of the server c views.
 func (c *Config) ReadTokenFile(dir string) (string, error) {
-	tok, err := ReadServerToken(dir, c.TokenServer())
+	var tok string
+	var err error
+	// A file under the name of a server being added is not its token: a
+	// leftover, which the real run removes before the save. A dry run removes
+	// nothing, so the file is skipped here to answer as the real run does.
+	if c.added == "" || c.ServerName != c.added {
+		tok, err = ReadServerToken(dir, c.TokenServer())
+	}
 	if from := c.TokenFileFrom(c.ServerName); tok == "" && err == nil && from != "" {
 		return ReadServerToken(dir, from)
 	}
@@ -214,10 +221,15 @@ func (c *Config) moveTokenFiles(dir string) error {
 			to = ""
 		}
 		old, now := ServerTokenPath(dir, from), ServerTokenPath(dir, to)
-		if _, err := os.Lstat(old); err != nil {
+		was, err := os.Lstat(old)
+		if err != nil {
 			continue
 		}
-		if _, err := os.Lstat(now); errors.Is(err, os.ErrNotExist) {
+		// Where the file system ignores the case, a rename only in case finds
+		// its own file at the new path: it takes the new spelling, and removing
+		// it as stale would lose the token.
+		is, err := os.Lstat(now)
+		if errors.Is(err, os.ErrNotExist) || (err == nil && os.SameFile(was, is)) {
 			moves[old] = now
 		} else if !slices.Contains(names, from) {
 			moves[old] = ""

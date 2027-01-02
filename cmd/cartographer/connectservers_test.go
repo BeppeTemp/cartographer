@@ -394,3 +394,122 @@ func TestConnect_ProbeOfAnAddedServerReadsNoTokenFile(t *testing.T) {
 		t.Errorf("s3 received %q", c.seen)
 	}
 }
+
+// dryRunAdd is two synced servers, a token file left under s3 in the home, which
+// is where it is looked for, and the options of a dry run that adds s3 with
+// authentication on.
+func dryRunAdd(t *testing.T) (dir, left string, b, c *pullFixture, opts connectOptions) {
+	t.Helper()
+	a, b, c := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b"), newPullFixture(t, nil, "kb-c")
+	dir, run := fleetSync(t, a, b)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	left = "secret-left-in-a-killed-run"
+	writeTokens(t, dir, map[string]string{"s3": left})
+	opts = connectOptions{Providers: []string{"claude"}, Dir: dir, Name: "s3", ServerURL: c.url + "/mcp",
+		AddServer: true, Auth: true, Token: clientconfig.EnvRefToken("TOKEN_THREE"), DryRun: true, Out: &bytes.Buffer{}}
+	return dir, left, b, c, opts
+}
+
+// AC-token-file-own-server-1
+func TestConnect_DryRunOfAnAddedServerReadsNoTokenFile(t *testing.T) {
+	dir, left, _, c, opts := dryRunAdd(t)
+	t.Setenv("TOKEN_THREE", "")
+	_, dryErr := doConnect(opts)
+	if dryErr == nil {
+		t.Fatal("the dry run ended with no error")
+	}
+	wantAll(t, dryErr.Error(), "TOKEN_THREE")
+	if sawToken(c, left) {
+		t.Errorf("s3 received %q", c.seen)
+	}
+	if got, err := clientconfig.ReadServerToken(dir, "s3"); err != nil || got != left {
+		t.Errorf("the dry run changed the file: %q, %v", got, err)
+	}
+	opts.DryRun = false
+	_, realErr := doConnect(opts)
+	if realErr == nil || !strings.HasPrefix(realErr.Error(), dryErr.Error()) {
+		t.Errorf("real run: %v\ndry run: %v", realErr, dryErr)
+	}
+}
+
+// AC-token-file-own-server-2
+func TestConnect_DryRunOfAnAddedServerUsesItsVariable(t *testing.T) {
+	_, left, _, c, opts := dryRunAdd(t)
+	t.Setenv("TOKEN_THREE", "token-three")
+	if _, err := doConnect(opts); err != nil {
+		t.Fatal(err)
+	}
+	if !sawToken(c, "token-three") || sawToken(c, left) {
+		t.Errorf("s3 received %q", c.seen)
+	}
+}
+
+// AC-token-file-own-server-3
+func TestConnect_AListedServerStillReadsItsTokenFile(t *testing.T) {
+	a, b := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b")
+	dir, run := fleetSync(t, a, b)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("TOKEN_TWO", "")
+	editConfig(t, dir, func(cfg *clientconfig.Config) {
+		cfg.Servers[1].Auth, cfg.Servers[1].Token = true, clientconfig.EnvRefToken("TOKEN_TWO")
+	})
+	writeTokens(t, dir, map[string]string{"s2": "token-of-the-file"})
+	for name, do := range map[string]func() (string, error){
+		"connect": func() (string, error) {
+			var out bytes.Buffer
+			_, err := doConnect(connectOptions{Providers: []string{"claude"}, Dir: dir, Name: "s2", ServerURL: b.url + "/mcp",
+				Auth: true, Token: clientconfig.EnvRefToken("TOKEN_TWO"), Out: &out})
+			return out.String(), err
+		},
+		"sync": run,
+	} {
+		b.set(func() { b.seen = nil })
+		if out, err := do(); err != nil {
+			t.Fatal(name, err, out)
+		}
+		if !sawToken(b, "token-of-the-file") {
+			t.Errorf("%s: s2 received %q", name, b.seen)
+		}
+	}
+}
+
+// AC-token-file-own-server-5
+func TestSync_ARenameOnlyInCaseKeepsTheTokenFile(t *testing.T) {
+	a, b := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b")
+	dir, _ := renamedServerDir(t, a, b, "S2", "s2")
+	for i := range 2 {
+		syncListed(t, dir)
+		if got, err := clientconfig.ReadServerToken(dir, "S2"); err != nil || got != "secret-two" {
+			t.Fatalf("after sync %d the token of S2 is %q, %v", i+1, got, err)
+		}
+	}
+}
+
+// AC-token-file-own-server-6
+func TestSync_ARenameMovesTheTokenFile(t *testing.T) {
+	a, b := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b")
+	dir, old := renamedServerDir(t, a, b, "other", "s2")
+	syncListed(t, dir)
+	if got, err := clientconfig.ReadServerToken(dir, "other"); err != nil || got != "secret-two" {
+		t.Errorf("the token of other is %q, %v", got, err)
+	}
+	if _, err := os.Lstat(clientconfig.ServerTokenPath(dir, old)); !os.IsNotExist(err) {
+		t.Errorf("a file is left under the old name: %v", err)
+	}
+}
+
+func syncListed(t *testing.T, dir string) {
+	t.Helper()
+	var out bytes.Buffer
+	if _, err := runSync(dir, loadFor(t, dir), syncOptions{Streams: syncStreams{Out: &out, Err: &out}}); err != nil {
+		t.Fatal(err, out.String())
+	}
+}
