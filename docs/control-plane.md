@@ -534,8 +534,9 @@ absent or not positive is `400` naming `protocol`. A sender at N+1 is served as 
 fields and none is required) and its stored replica is marked `protocol_skew: "ahead"`, one at N-1 `"behind"`,
 one at N `""`. The obligation that makes N+1 safe is the newer sender's: it must speak the server's N, which is
 its own N-1, read from the heartbeat answer (`protocol`, `min_protocol`) or from `/health`
-(`component_protocol`, `component_min_protocol`, public: no secret, no inventory; `/health` stays liveness and
-never reports a component). For an identified caller `/health` also lists `skipped_kbs: [{name, reason, retrying?}]`, the KBs Meridian was told to serve and did not mount (a moved path, an uncloneable remote, settings the server refuses, a name equal to the path of the routed endpoint), only those the caller reads, with a reason that names no server path; omitted when there are none (#1963). A KB can appear and disappear while the server runs: `kbs` and `skipped_kbs` follow the live set, and a request already dispatched finishes on the KB it resolved. For an **admin** caller `/health` also carries `auth_reload: {token_files?, hook_credentials?}` while a `token_file` entry or a hook's credential file is bad and the server runs on the previous secret: the token ids (`#<index>` with none) and hook names, sorted, no path, error text or value; absent when healthy and for every other caller, and it never changes `status` or `ready` (`transport-auth.md` §Reloading tokens and roles without a restart). Additive optional fields never bump `protocol`; removing or re-typing a field, or
+(`component_protocol`, `component_min_protocol`, public: no secret, no inventory; `/health` stays liveness:
+`status` and `ready` never depend on a component, and the one thing it says of one is the `surveyor` object of a KB,
+while its Surveyor fails, for whoever can write the whole KB (`docs/deployment.md` §Observability)). For an identified caller `/health` also lists `skipped_kbs: [{name, reason, retrying?}]`, the KBs Meridian was told to serve and did not mount (a moved path, an uncloneable remote, settings the server refuses, a name equal to the path of the routed endpoint), only those the caller reads, with a reason that names no server path; omitted when there are none (#1963). A KB can appear and disappear while the server runs: `kbs` and `skipped_kbs` follow the live set, and a request already dispatched finishes on the KB it resolved. For an **admin** caller `/health` also carries `auth_reload: {token_files?, hook_credentials?}` while a `token_file` entry or a hook's credential file is bad and the server runs on the previous secret: the token ids (`#<index>` with none) and hook names, sorted, no path, error text or value; absent when healthy and for every other caller, and it never changes `status` or `ready` (`transport-auth.md` §Reloading tokens and roles without a restart). Additive optional fields never bump `protocol`; removing or re-typing a field, or
 changing the meaning of one, does. A Surveyor refuses an unsupported server at start-up from `/health`, and at
 run time never exits on a `426`: it logs once per distinct window, treats the activity as unknown and keeps
 beating, since its budget is enforced locally and Meridian may be upgraded under it.
@@ -622,15 +623,22 @@ reads "idle since `server_started_at`". `now` is Meridian's clock, so the Survey
 `activity_known` is `false` when authentication is off: every caller is the local admin and Meridian cannot
 tell the Surveyor from a person. It also carries `settings_wanted`: `true` when Meridian holds no settings report
 for the beat's principal and perimeter (§Surveyor settings reports), and `runs_wanted`: `true` when Meridian holds
-no runs for them (§Surveyor runs and alarms), so a restarted Meridian is refilled.
+no runs for them (§Surveyor runs and alarms), so a restarted Meridian is refilled. `failing` names, per accepted KB,
+the task kinds of the perimeter whose last run failed, omitted when there is none. An accepted beat that is not
+`stopped` drops the last outcomes of the tasks (missing from a non-empty `tasks`) and KBs (missing from `kbs` as sent)
+its perimeter no longer declares, only for KBs its principal may write.
 
 ### Surveyor runs and alarms (`POST /api/component/v1/runs`, D1901)
 
 The runs a Surveyor finished and the alarms it raises travel on their own route, not in the heartbeat: the
 beat is liveness and must never fail or grow because of a report (the reason the settings have their own
 route). The Surveyor posts the runs finished since the last acknowledged post, at most 20, when a run ends
-and otherwise with the next beat; on `runs_wanted` it posts its whole recent history (20 at most). A task
-abandoned on shutdown, and a model-less task that did nothing, are not reported; a 4xx on this route (an older
+and otherwise with the next beat; the ones still pending at the end are sent before the closing `stopped` beat,
+ignoring the pause below, and the two share one 5-second timeout (a beat with no time left is not sent and the
+declaration lapses). An error while looking for work is a failed run, at most one an hour per KB and task kind.
+A full queue of 20 drops first what Meridian has, then a run superseded by a newer one of the same KB and task; on `runs_wanted` it posts its whole recent history (20 at most). A task
+abandoned on shutdown is not reported, and a model-less task that did nothing only when the heartbeat answer names
+it as `failing`; a 4xx on this route (an older
 Meridian, a refused protocol, a declaration Meridian does not hold) pauses the posts for ten beats, logged once
 per status until a post succeeds.
 
@@ -642,7 +650,9 @@ closing entries) carry none. An additive field: `Protocol` stays 1, and a server
 simply ignores it.
 
 Body (32 KiB cap): `protocol`, `id` (the replica, as in the heartbeat's `surveyor`), `perimeter`, `runs`
-(at most 20 `{run_id, task, kb, started_at, duration_ms, outcome, error?, tokens_spent}`: `outcome` one of
+(at most 20 `{run_id, task, kb, started_at, duration_ms, outcome, error?, tokens_spent, code?, model_answered?}`:
+`code` the alarm code of a failed run (an unknown one is read as none), `model_answered` whether the model answered
+a call of the task (an older Surveyor sends neither); `outcome` one of
 `ok`, `failed`, `skipped`, `budget_exhausted`, `error` 200 characters, `tokens_spent` the tokens the task
 spent, never zero for a task that called a model) and `alarms` (at most 16 `{code, kb?, source?, since,
 detail?}`, `code` one of `feed_failing`, `auth_refused`, `model_unreachable`; a post carries the whole current
@@ -657,6 +667,18 @@ goes with the live declaration of the same principal and perimeter. Every record
 `received_at`, Meridian's clock: the ages the Atlas shows are computed from it, never from the Surveyor's
 own `started_at`/`since` (clamped to at most a day ahead and 30 days behind), so a skewed Surveyor clock
 cannot make a run look recent or stale.
+
+**Last outcomes.** Beside the daily counters (`surveyor-history.json`) Meridian keeps one entry per KB, perimeter
+and task kind: failures in a row, code, start of the series, last good run, last run, all at Meridian's receipt
+time and with no error text. A run counted once updates it, even past the cap on daily rows. `failed` adds a
+failure and sets the code (`auth_refused` stays unless the model answered); `ok` ends the series, except that an
+`auth_refused` or `model_unreachable` one stays when the run says `model_answered: false`; `skipped` and
+`budget_exhausted` change nothing: a Surveyor sends them for a task that did no work (not started, refused,
+unit not taken, budget below its floor). An entry last written by a principal that writes the whole KB cannot be
+changed or dropped, by a run or a beat, by one that does not. An entry is **failing** when the series is open and either the code is
+`auth_refused`, or there are at least 3 failures, the last at least 24 hours after the last good run (after the
+start when none is known), and the last run is less than 14 days old. An entry is dropped 90 days after its last
+run, and a KB keeps at most 32 (those of principals narrowed to part of the KB go first, then the least recent).
 
 Beside those 20, every accepted run is also counted in **daily counters** kept in the server's data directory,
 `<data>/.cartographer/surveyor-history.json`, for 90 UTC days (D2359): one row per (day, KB,

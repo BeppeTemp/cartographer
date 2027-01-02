@@ -523,6 +523,11 @@ func (m *MultiKBServer) handleSurveyors(w http.ResponseWriter, r *http.Request) 
 		}
 		m.surveyors.put(d)
 		m.components.noteBeat(componentproto.KindSurveyor, beat.Perimeter, accepted, now.UTC(), declaresRepair(tasks))
+		if m.runHistory != nil {
+			m.runHistory.dropUndeclared(beat.Perimeter, beat.KBs, tasks, func(kb string, whole bool) bool {
+				return p.ID != "" && surveyorMayWrite(p.Policy, kb) && (!whole || writesWholeKB(p, kb))
+			})
+		}
 	}
 
 	type kbIdle struct {
@@ -542,7 +547,7 @@ func (m *MultiKBServer) handleSurveyors(w http.ResponseWriter, r *http.Request) 
 		}
 		kbs[name] = e
 	}
-	writeUIJSON(w, http.StatusOK, map[string]interface{}{
+	answer := map[string]interface{}{
 		"accepted": accepted,
 		// The server's side of the negotiation (componentproto): a component
 		// at N+1 reads its own N-1 here and must speak it.
@@ -560,7 +565,15 @@ func (m *MultiKBServer) handleSurveyors(w http.ResponseWriter, r *http.Request) 
 		"activity_known":    !p.Local,
 		"server_started_at": processStartedAt,
 		"now":               now.UTC().Format(time.RFC3339Nano),
-	})
+	}
+	// The task kinds whose last run failed: the Surveyor then reports a good run
+	// of a model-less one that did nothing.
+	if m.runHistory != nil {
+		if failing := m.runHistory.failingTasks(beat.Perimeter, accepted); failing != nil {
+			answer["failing"] = failing
+		}
+	}
+	writeUIJSON(w, http.StatusOK, answer)
 }
 
 // surveyorMayWrite reports whether a Surveyor may report for the KB under the

@@ -1,7 +1,7 @@
 ---
 topic: control-plane
 amends: D1096
-amended_by: D2674
+amended_by: D2674, D100061
 ---
 
 # D1901 — One versioned route family for what components report

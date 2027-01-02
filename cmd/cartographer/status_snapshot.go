@@ -609,6 +609,9 @@ type statusSnapshot struct {
 	// omitted when empty): "KB kb-a: 3 commits not pushed, <remedy>". It never
 	// changes State: the server is up and the commits are safe locally.
 	PushLag []string `json:"push_lag,omitempty"`
+	// SurveyorFailing lists, per KB, the failing Surveyor (additive, omitted
+	// when empty). Like PushLag it never changes State.
+	SurveyorFailing []string `json:"surveyor_failing,omitempty"`
 	// Servers is one entry per server, only when the client follows two or
 	// more (additive); the fields above are then the first answering one's,
 	// and kbs, skipped_kbs and push_lag those of all.
@@ -626,6 +629,7 @@ type statusServer struct {
 	ConfiguredMountMode string             `json:"configured_mount_mode,omitempty"`
 	SkippedKBs          []client.SkippedKB `json:"skipped_kbs,omitempty"`
 	PushLag             []string           `json:"push_lag,omitempty"`
+	SurveyorFailing     []string           `json:"surveyor_failing,omitempty"`
 	ServerLatest        string             `json:"server_latest_version,omitempty"`
 	Error               *statusError       `json:"error,omitempty"`
 }
@@ -666,6 +670,9 @@ func snapshotFleet(f *serverFleet) []statusServer {
 			for _, kb := range *h.KBs {
 				if kb.Push != nil {
 					srv.PushLag = append(srv.PushLag, pushLagLine(f.merged(srv.Name, kb.Name), *kb.Push))
+				}
+				if kb.Surveyor.Failing() {
+					srv.SurveyorFailing = append(srv.SurveyorFailing, surveyorFailingLine(f.merged(srv.Name, kb.Name), *kb.Surveyor))
 				}
 			}
 		}
@@ -922,6 +929,9 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 			if kb.Push != nil {
 				s.PushLag = append(s.PushLag, pushLagLine(kb.Name, *kb.Push))
 			}
+			if kb.Surveyor.Failing() {
+				s.SurveyorFailing = append(s.SurveyorFailing, surveyorFailingLine(kb.Name, *kb.Surveyor))
+			}
 		}
 	}
 	// What sync would pull is what the server lists now: a KB the last sync knew
@@ -938,10 +948,11 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 	if several {
 		s.KBs, knownBefore = cfg.KnownKBs, fleet.previous
 		lockHeld = heldNames(fleet.lockHeld(facts.held))
-		s.SkippedKBs, s.PushLag = nil, nil
+		s.SkippedKBs, s.PushLag, s.SurveyorFailing = nil, nil, nil
 		for _, srv := range s.Servers {
 			s.SkippedKBs = append(s.SkippedKBs, srv.SkippedKBs...)
 			s.PushLag = append(s.PushLag, srv.PushLag...)
+			s.SurveyorFailing = append(s.SurveyorFailing, srv.SurveyorFailing...)
 		}
 		s.KBsNotReceived = kbsNotReceived(cfg, s.KBs)
 		s.notReceived = notReceivedLine(cfg, s.KBsNotReceived)
@@ -1923,6 +1934,12 @@ func setupHint(s *statusSnapshot) string {
 // already dropped by HealthPush.Line, and the KB name is checked above.
 func pushLagLine(name string, p client.HealthPush) string {
 	return "KB " + name + ": " + p.Line()
+}
+
+// surveyorFailingLine is the status line of a KB whose Surveyor is failing; the
+// words are the client's own and the KB name is checked above.
+func surveyorFailingLine(name string, s client.HealthSurveyor) string {
+	return "Surveyor on " + name + ": " + s.Label() + ". " + s.Sentence()
 }
 
 // mcpNotReceivedStatus is one MCP descriptor a projection of the provider does
