@@ -68,7 +68,10 @@ groups, as `{name, remote}` items with the shape, the validation, the remote gua
 (`contains[<i>]`) of `depends_on`, read from the remote's default branch only (`KB.Contains`, the
 same memoized read as `KB.Relations`). It is a grouping and nothing else: a contained KB is never
 fetched, bound or added to a routed set because of it, and nothing descends along it
-(inheritance, kinds, lineage and the closure above follow `depends_on` only; the one reader of
+(inheritance, kinds, lineage and the closure above follow `depends_on` only; the server and sync never
+act on `contains`, while a person can mount what it names with `cartographer kb clone --tree`
+(`deployment.md` §Example: native local service), and a KB mounted under another name than the item's
+does not resolve; the one reader of
 `contains` is `search` with `subtree: true` (and `wide: true`, through the same walk), which walks the descendants (`kb.Descendants`, at most
 64 KBs) and, for a descendant the caller reads whole, expands the query with its glossary, as
 `lineage` does for an ancestor: docs/control-plane.md §Searching a lineage or a subtree); sync_pull's

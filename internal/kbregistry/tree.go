@@ -118,6 +118,18 @@ func (r TreeRoot) rootForm(p string) string {
 	return u.String()
 }
 
+// HTTPOrigin is the scheme, host and port of an http(s) address, "" for another.
+func HTTPOrigin(address string) string {
+	scheme, _, host, port, _, _ := remoteParts(address)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	if port == "" {
+		port = defaultPorts[scheme]
+	}
+	return scheme + "://" + net.JoinHostPort(host, port)
+}
+
 // remoteParts splits an address into its scheme ("ssh" for the scp-like form,
 // "" for a bare host/owner/name), user, host, port and path.
 func remoteParts(raw string) (scheme, user, host, port, p string, scp bool) {

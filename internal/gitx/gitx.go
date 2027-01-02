@@ -274,13 +274,19 @@ var ErrCloneTimeout = errors.New("git clone timed out")
 // indistinguishable from a hang — while a copy is kept to translate a failure
 // into something actionable.
 func Clone(ctx context.Context, remote, dest string, env ...string) error {
+	return CloneTo(ctx, os.Stderr, remote, dest, env...)
+}
+
+// CloneTo is Clone with git's live progress written to progress: clones running
+// in parallel would interleave theirs.
+func CloneTo(ctx context.Context, progress io.Writer, remote, dest string, env ...string) error {
 	if err := ValidateRemote(remote); err != nil {
 		return err
 	}
 	cmd := netCommand(ctx, cloneEnv(remote, env), "clone", "--progress", "--", remote, dest)
 	var stderr strings.Builder
 	// The progress shown live is scrubbed of the remote's credentials too.
-	tee := &scrubWriter{w: os.Stderr, remote: remote}
+	tee := &scrubWriter{w: progress, remote: remote}
 	cmd.Stderr = io.MultiWriter(tee, &stderr)
 	out, err := cmd.Output()
 	tee.Flush()

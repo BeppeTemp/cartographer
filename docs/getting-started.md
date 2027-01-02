@@ -158,6 +158,7 @@ cartographer setup --remote <url> --dry-run      # print the plan, change nothin
 cartographer service install                               # the native service
 cartographer kb create my-kb --remote <git-remote-url> --restart   # a KB in an empty repository (or one holding only a forge's initial commit)
 cartographer kb clone <git-remote-url> --restart           # …or mount one that already exists
+cartographer kb clone <git-remote-url> --tree              # …or that KB and the ones it groups
 cartographer connect claude                                # one agent client
 ```
 
