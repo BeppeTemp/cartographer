@@ -519,6 +519,11 @@ func cmdKBTree(o kbTreeOptions) int {
 	interrupted := ctx.Err() != nil
 	stop()
 	p.record()
+	for _, n := range p.nodes {
+		if n.state == treeMounted {
+			kbTreeMounted = append(kbTreeMounted, n.local)
+		}
+	}
 
 	if len(pending) == 0 {
 		fmt.Println("Nothing left to mount.")
@@ -547,6 +552,8 @@ func cmdKBTree(o kbTreeOptions) int {
 		switch {
 		case base == "":
 			fmt.Println(noHealthListenerHint)
+		case !kbTreeRestarts:
+			fmt.Println("Restart the server by hand to mount them.")
 		case !interrupted && (o.restart || asked):
 			// The first start indexes every new KB: longer than one restart.
 			ok, failed := restartLocalServiceWithin(base, o.config, setupReadyTimeout)
@@ -564,7 +571,7 @@ func cmdKBTree(o kbTreeOptions) int {
 	}
 	if root.state == treeMounted && code == 0 && !interrupted {
 		folder := o.workspace
-		if folder == "" && restarted && terminal {
+		if folder == "" && restarted && terminal && kbTreeAsksFolder {
 			folder = askTreeFolder(prompter, root.local)
 		}
 		if folder != "" && !bindTreeFolder(folder, root.local) {

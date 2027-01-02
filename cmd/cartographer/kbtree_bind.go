@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
@@ -14,6 +15,17 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 )
+
+// kbTreeAsksFolder is false inside `setup`, which binds its own folder after
+// the agents are connected.
+var kbTreeAsksFolder = true
+
+// kbTreeRestarts is false when `setup` runs a server it cannot restart.
+var kbTreeRestarts = true
+
+// kbTreeMounted are the local names of the tree's KBs the last run found or
+// left mounted, for `setup` to check that the server serves them.
+var kbTreeMounted []string
 
 // kbTreeSync is the sync that follows the bindings. A variable so a test has no
 // server to reach.
@@ -76,9 +88,17 @@ func askTreeFolder(prompter setupPrompter, root string) string {
 }
 
 // bindTreeFolder binds every connected agent that can be to root in folder,
-// with its subtree, and syncs once. It reports false when something failed.
+// with its subtree, and syncs once. It reports false when something failed. A
+// folder binding is left as it is, except for the agents in fresh, whose
+// binding this run made: root is added to its KBs.
 // Approvals are neither used nor changed.
-func bindTreeFolder(folder, root string) bool {
+func bindTreeFolder(folder, root string, fresh ...string) bool {
+	return bindTreeFolderFor(nil, folder, root, fresh...)
+}
+
+// bindTreeFolderFor is bindTreeFolder for the agents in only; nil is every one.
+// `setup` binds no agent it was not asked about.
+func bindTreeFolderFor(only []string, folder, root string, fresh ...string) bool {
 	// An answer typed at a prompt was not expanded by a shell.
 	if folder == "~" || strings.HasPrefix(folder, "~/") {
 		if home, err := os.UserHomeDir(); err == nil {
@@ -90,6 +110,15 @@ func bindTreeFolder(folder, root string) bool {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return false
 	}
+	if only != nil {
+		other := func(agent string) bool { return !slices.Contains(only, agent) }
+		bindable = slices.DeleteFunc(bindable, other)
+		// A refusal starts with the agent's name.
+		refused = slices.DeleteFunc(refused, func(line string) bool {
+			agent, _, _ := strings.Cut(line, " ")
+			return other(agent)
+		})
+	}
 	for _, line := range refused {
 		fmt.Println(line)
 	}
@@ -99,11 +128,16 @@ func bindTreeFolder(folder, root string) bool {
 	ok, bound := true, 0
 	for _, agent := range bindable {
 		// A bind replaces the folder's binding: an existing one is the person's.
-		if _, exists := cfg.StoredWorkspace(agent, folder); exists {
+		kbs := root
+		if w, exists := cfg.StoredWorkspace(agent, folder); exists && slices.Contains(fresh, agent) {
+			if !slices.Contains(w.KBs, root) {
+				kbs = strings.Join(append(slices.Clone(w.KBs), root), ",")
+			}
+		} else if exists {
 			fmt.Printf("%s already has a binding for this folder, left as it is; to replace it: %s\n", show(agent), treeBindCommand(agent, folder, root))
 			continue
 		}
-		if cmdWorkspaceBind([]string{agent, folder, "--kb", root, "--subtree"}) != 0 {
+		if cmdWorkspaceBind([]string{agent, folder, "--kb", kbs, "--subtree"}) != 0 {
 			ok = false
 			continue
 		}

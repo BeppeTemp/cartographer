@@ -72,6 +72,8 @@ type setupOptions struct {
 	// Plugins are the --plugin sources; ApprovePlugins is --approve-plugins.
 	Plugins        []string
 	ApprovePlugins bool
+	// Tree also mounts the KBs the first KB groups (`kb clone --tree`).
+	Tree bool
 	// AgentsDeferred: Agents holds names that are not all validated, because
 	// --plugin may register a provider by that name; runSetupPlan checks them
 	// after the plugins step.
@@ -115,6 +117,9 @@ type setupFacts struct {
 	// RemoteForgeInit: the refs are only a forge's initial commit, which kb
 	// create adopts (D710): planned as create, not mount.
 	RemoteForgeInit bool
+	// TreeGrouped is how many KBs the remote's `contains` lists, 0 when it was
+	// not read or the tree of this KB was already listed.
+	TreeGrouped int
 }
 
 // setupPlan is the decided sequence, rendered before it runs.
@@ -141,6 +146,9 @@ type setupPlan struct {
 	// agents change after the plugins step.
 	NarrowKB       bool
 	BoundProviders []string
+	// Tree: the KB step is `kb clone --tree`; TreeYes passes it --yes.
+	Tree    bool
+	TreeYes bool
 	// AskPlugins: the plugins step may ask for consent (a terminal, no --no-input).
 	AskPlugins bool
 	KBs        []string // the --kb selection handed to connect; nil lets connect decide
@@ -281,6 +289,13 @@ func planSetup(f setupFacts, o setupOptions) (setupPlan, error) {
 		p.KB = kbKeepExisting
 	}
 
+	if o.Tree {
+		if p.Remote == "" || (p.KB != kbClone && p.KB != kbAlreadyThere) {
+			return p, errors.New("--tree needs --remote with a repository that already holds a KB")
+		}
+		p.Tree = true
+	}
+
 	p.Agents = o.Agents
 	if len(p.Agents) == 0 {
 		p.Agents = f.Detected
@@ -303,6 +318,10 @@ func planSetup(f setupFacts, o setupOptions) (setupPlan, error) {
 	switch {
 	case len(o.KBs) > 0:
 		p.KBs = o.KBs
+	case p.Tree && !f.ProvidersBound:
+		// The tree mounts many KBs: the agents are bound to its root alone.
+		p.NarrowKB, p.BoundProviders = true, f.BoundProviders
+		p.narrowKBs()
 	case len(total) <= 1 || f.ProvidersBound:
 		// One KB binds itself; an existing binding stands (D190).
 	case p.KB == kbCreate || p.KB == kbClone:
@@ -405,6 +424,12 @@ func renderSetupPlan(w io.Writer, p setupPlan, f setupFacts) {
 		}
 	case kbClone:
 		line("KB           mount %q from %s (the repository already has content)", p.KBName, p.Remote)
+	}
+	switch {
+	case p.Tree && p.TreeYes:
+		line("KB tree      the KBs that %q groups are listed at the KB step; those of its group are mounted without asking", p.KBName)
+	case p.Tree:
+		line("KB tree      the KBs that %q groups are listed and asked at the KB step", p.KBName)
 	}
 	if len(p.Plugins) > 0 {
 		shown := make([]string, len(p.Plugins))
@@ -663,6 +688,9 @@ func gatherSetupFacts(o setupOptions) (setupFacts, error) {
 			}
 		}
 		f.RemoteProbed, f.RemoteHasRefs, f.RemoteForgeInit = true, probe.HasRefs, probe.ForgeInit
+		if probe.HasRefs && !probe.ForgeInit && !treeRecorded(f, o.Remote) {
+			f.TreeGrouped = setupReadContains(sigCtx, o.Remote)
+		}
 	}
 	return f, nil
 }
@@ -723,6 +751,7 @@ func cmdSetup(args []string) int {
 	var kbSel repeatedString
 	fs.Var(&kbSel, "kb", "KB the agents receive (repeatable, or comma-separated; 'all' records kbs: all and follows every KB the server mounts, now and later)")
 	workspace := fs.String("workspace", "", "Confine the KBs to this repository instead of every directory (D193)")
+	tree := fs.Bool("tree", false, "Also mount the KBs that the first KB groups (`kb clone --tree`); with --yes, or no terminal, those of its group only")
 	yes := fs.Bool("yes", false, "Do not ask for confirmation before running the plan")
 	dryRun := fs.Bool("dry-run", false, "Print the plan and stop, changing nothing")
 	noInput := fs.Bool("no-input", false, "Never ask questions, even in a terminal")
@@ -731,7 +760,7 @@ func cmdSetup(args []string) int {
 	approvePlugins := fs.Bool("approve-plugins", false, "Approve the plugins installed by this run, after printing what each one runs")
 	pluginFlags := " [--plugin <src>] [--approve-plugins]"
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Usage: cartographer setup [--remote <url> | --no-remote] [--name <kb>] [--agents a,b] [--kb <name>] [--workspace <repo>]"+pluginFlags+" [--yes] [--dry-run] [--no-input]")
+		fmt.Fprintln(os.Stderr, "Usage: cartographer setup [--remote <url> | --no-remote] [--name <kb>] [--agents a,b] [--kb <name>] [--workspace <repo>] [--tree]"+pluginFlags+" [--yes] [--dry-run] [--no-input]")
 		fs.PrintDefaults()
 	}
 	fs.Parse(args)
@@ -747,6 +776,7 @@ func cmdSetup(args []string) int {
 		KBs:       splitCommaList(kbSel),
 		Workspace: *workspace,
 		Plugins:   pluginSrcs,
+		Tree:      *tree,
 	}
 	o.ApprovePlugins = *approvePlugins
 	if *agentsCSV != "" {
@@ -851,6 +881,22 @@ func runSetup(o setupOptions, interactive, yes, dryRun bool, ask setupPrompter) 
 		}
 	}
 
+	if facts.TreeGrouped > 0 && !o.Tree && (plan.KB == kbClone || plan.KB == kbAlreadyThere) {
+		switch {
+		case !interactive || yes:
+			if cmd := treeCommand(plan.Remote); cmd != "" {
+				fmt.Fprintf(ask.out, "This KB groups %d other KB(s); to mount them too: %s\n", facts.TreeGrouped, cmd)
+			}
+		case ask.confirm(fmt.Sprintf("This KB groups %d other KB(s); look for them?", facts.TreeGrouped)):
+			o.Tree = true
+			if plan, err = planSetup(facts, o); err != nil {
+				fmt.Fprintln(os.Stderr, "Error:", err)
+				return 2
+			}
+		}
+	}
+	plan.TreeYes = plan.Tree && (yes || !interactive)
+
 	// The plan and the prompt that follows it go through the one writer the
 	// prompter uses, so the prompt always starts on its own line after the
 	// plan (#415 saw "…reports readyProceed?" on Windows).
@@ -916,8 +962,14 @@ func runSetupPlan(p setupPlan) int {
 		restart = nil
 	}
 	fmt.Println("==> knowledge base")
-	switch p.KB {
-	case kbCreate:
+	switch {
+	case p.Tree:
+		// 3: the root is mounted and a rerun may mount more; setup goes on.
+		if code := setupTreeStep(p, restart); code != 0 && code != 3 {
+			fmt.Fprintln(os.Stderr, "Setup stopped at the KB step: fix the cause above, then rerun `cartographer setup`.")
+			return 1
+		}
+	case p.KB == kbCreate:
 		args := append([]string{p.KBName}, restart...)
 		if p.Remote != "" {
 			args = append(args, "--remote", p.Remote)
@@ -928,12 +980,12 @@ func runSetupPlan(p setupPlan) int {
 			fmt.Fprintln(os.Stderr, "Setup stopped at the KB step: fix the cause above, then rerun `cartographer setup`.")
 			return 1
 		}
-	case kbClone:
+	case p.KB == kbClone:
 		if code := setupKBClone(append([]string{p.Remote, p.KBName}, restart...)); code != 0 {
 			fmt.Fprintln(os.Stderr, "Setup stopped at the KB step: fix the cause above, then rerun `cartographer setup`.")
 			return 1
 		}
-	case kbAlreadyThere:
+	case p.KB == kbAlreadyThere:
 		fmt.Printf("%q is already mounted\n", p.KBName)
 	default:
 		fmt.Printf("using %s\n", strings.Join(p.Existing, ", "))
@@ -944,6 +996,9 @@ func runSetupPlan(p setupPlan) int {
 		want := p.Existing
 		if p.KB == kbAlreadyThere {
 			want = []string{p.KBName}
+			if p.Tree {
+				want = append(want, kbTreeMounted...)
+			}
 		}
 		if mounted, listed := setupMountedKBs(); listed {
 			if missing := slices.DeleteFunc(slices.Clone(want), func(n string) bool { return slices.Contains(mounted, n) }); len(missing) > 0 {
@@ -1035,6 +1090,10 @@ func runSetupPlan(p setupPlan) int {
 			return setupConnect(args)
 		}
 		receiving := slices.DeleteFunc(slices.Clone(p.Agents), func(a string) bool { return slices.Contains(p.KeepAgents, a) })
+		var unbound []string // agents with no binding of the folder before this run
+		if p.Tree && p.Workspace != "" {
+			unbound = agentsWithoutFolder(p.Agents, p.Workspace)
+		}
 		groups := [][]string{receiving}
 		if len(p.KeepAgents) > 0 {
 			groups = append(groups, p.KeepAgents)
@@ -1052,6 +1111,12 @@ func runSetupPlan(p setupPlan) int {
 			} else if code != 0 {
 				fmt.Fprintln(os.Stderr, "Setup stopped at the connect step: fix the cause above, then rerun `cartographer setup`.")
 				return 1 // not the step's own code: 2 means "nothing changed", and the service and the KB exist now
+			}
+		}
+		if p.Tree && p.Workspace != "" {
+			fmt.Println("==> folder")
+			if !bindTreeFolderFor(p.Agents, p.Workspace, p.KBName, unbound...) {
+				partial = true
 			}
 		}
 	}
@@ -1087,6 +1152,13 @@ func runSetupPlan(p setupPlan) int {
 		return 0
 	}
 	fmt.Println("Cartographer is set up.")
+	if p.Tree && p.Workspace == "" {
+		// Only then is it true: a kept or asked-for binding may hold more.
+		if slices.Equal(p.KBs, []string{p.KBName}) && len(p.KeepAgents) == 0 {
+			fmt.Printf("  The agents receive %s only.\n", p.KBName)
+		}
+		fmt.Printf("  To read the KBs below %s from a folder:\n    %s\n", p.KBName, treeBindCommand("<agent>", "<folder>", p.KBName))
+	}
 	if st.UIURL != "" {
 		fmt.Printf("  Atlas (read-only view of your KBs): %s\n", st.UIURL)
 	}

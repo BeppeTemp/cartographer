@@ -571,6 +571,9 @@ type statusSnapshot struct {
 	// KBChange is what the last sync that changed the mounted KBs added and
 	// removed (additive); absent when nothing was recorded.
 	KBChange *clientconfig.KBChange `json:"kb_change,omitempty"`
+	// NewTreeKBs are the KBs added below a mounted tree since it was last
+	// listed (additive, information only); absent when there are none.
+	NewTreeKBs []treeAddition `json:"new_tree_kbs,omitempty"`
 	// KBsNotReceived are the mounted KBs no agent on this machine receives
 	// (additive, information only); notReceived is the line printed for them.
 	KBsNotReceived []string `json:"kbs_not_received,omitempty"`
@@ -866,6 +869,7 @@ func snapshotForConfig(dir string, cfg *clientconfig.Config, includeService bool
 		if st, err := statusServiceFn(); err == nil {
 			s.Service = newServiceSnapshot(st)
 		}
+		s.NewTreeKBs = treeAdditions()
 	}
 	var health *client.Health
 	var err error

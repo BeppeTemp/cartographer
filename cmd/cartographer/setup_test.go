@@ -192,7 +192,7 @@ func stubSetup(t *testing.T, facts setupFacts) *[]string {
 	savedNotWired := connectNotWired
 	connectNotWired = nil // a test starts from a clean list, whatever an earlier connect left (#1757)
 	saved := []any{setupProbeRemote, setupLookGit, setupServiceStatus, setupInstallSvc, setupStartSvc,
-		setupKBCreate, setupKBClone, setupConnect, setupDetected, setupWaitReady, setupProbeAuth, setupWaitBootstrapped, setupBackend, setupProbeListener, setupFailureHint, setupMountedKBs, setupProbePush}
+		setupKBCreate, setupKBClone, setupConnect, setupDetected, setupWaitReady, setupProbeAuth, setupWaitBootstrapped, setupBackend, setupProbeListener, setupFailureHint, setupMountedKBs, setupProbePush, setupReadContains}
 	t.Cleanup(func() {
 		connectNotWired = savedNotWired
 		setupProbeRemote = saved[0].(func(context.Context, string) (gitx.RemoteProbe, error))
@@ -212,6 +212,7 @@ func stubSetup(t *testing.T, facts setupFacts) *[]string {
 		setupFailureHint = saved[14].(func() string)
 		setupMountedKBs = saved[15].(func() ([]string, bool))
 		setupProbePush = saved[16].(func(context.Context, string) error)
+		setupReadContains = saved[17].(func(context.Context, string) int)
 	})
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", t.TempDir())
@@ -247,6 +248,7 @@ func stubSetup(t *testing.T, facts setupFacts) *[]string {
 		return service.ListenerNone
 	}
 	setupMountedKBs = func() ([]string, bool) { return nil, false }
+	setupReadContains = func(context.Context, string) int { return 0 }
 	setupFailureHint = func() string { return "stub hint for " + string(facts.Backend) }
 	return calls
 }

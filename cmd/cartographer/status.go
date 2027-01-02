@@ -250,6 +250,9 @@ func renderStatus(output string, s statusSnapshot, code int) int {
 	if s.notReceived != "" {
 		fmt.Println(s.notReceived)
 	}
+	for _, a := range s.NewTreeKBs {
+		fmt.Println(a.line())
+	}
 	printPendingDerivedStatus(os.Stdout, s.PendingDerived)
 	// One block for the approvals every provider waits for; the provider lists
 	// below keep a count and every other line.
