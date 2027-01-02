@@ -14,9 +14,12 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
+	"github.com/BeppeTemp/cartographer/internal/componentproto"
 	"github.com/BeppeTemp/cartographer/internal/service"
 )
 
@@ -81,6 +84,16 @@ type Snapshot struct {
 	// PushLagKBs is how many KBs the server reports with a failed push or
 	// commits unpushed past a few minutes; 0 when none or unknown.
 	PushLagKBs int
+	// SurveyorKBs is how many KBs have a failing Surveyor; SurveyorKB,
+	// SurveyorCode and SurveyorSince describe the one failing for longest.
+	SurveyorKBs int
+	SurveyorKB  string
+	// SurveyorCode is "" or an alarm code this build knows.
+	SurveyorCode string
+	// SurveyorSince is in Unix seconds, 0 when it could not be read. Not a
+	// time.Time: Snapshot is compared with ==, which tells two equal instants
+	// apart by their location pointer, and the icon would redraw at every poll.
+	SurveyorSince int64
 	// LatestVersion is a newer release the server knows of (D254). It only
 	// changes the status line, never the icon.
 	LatestVersion string
@@ -207,8 +220,32 @@ func (snap *Snapshot) fillHealth(health *client.Health, err error) {
 			if kb.Push != nil {
 				snap.PushLagKBs++
 			}
+			if s := kb.Surveyor; s.Failing() {
+				var since int64
+				if t, terr := time.Parse(time.RFC3339, s.Since); terr == nil {
+					since = t.Unix()
+				}
+				code := ""
+				if slices.Contains(componentproto.ReportedAlarms(), s.Code) {
+					code = s.Code
+				}
+				snap.addSurveyor(1, kb.Name, code, since)
+			}
 		}
 	}
+}
+
+// addSurveyor counts n more KBs with a failing Surveyor, of which kb is the
+// oldest. The oldest known start wins; an unknown one (0) only when none is
+// known; on a tie the first.
+func (snap *Snapshot) addSurveyor(n int, kb, code string, since int64) {
+	if n == 0 {
+		return
+	}
+	if snap.SurveyorKBs == 0 || (since != 0 && (snap.SurveyorSince == 0 || since < snap.SurveyorSince)) {
+		snap.SurveyorKB, snap.SurveyorCode, snap.SurveyorSince = kb, code, since
+	}
+	snap.SurveyorKBs += n
 }
 
 // ClassifyClient turns one probe of the client's server into a snapshot. Only
@@ -266,13 +303,18 @@ func (s Snapshot) rank() int {
 }
 
 // worstOf is what the icon shows for several servers: the first of the worst
-// ones. When all are well, it lists the KBs of all of them.
+// ones, with the Surveyor warnings of every server: one that is down must not
+// hide what the others report. When all are well, it lists the KBs of all of them.
 func worstOf(snaps []Snapshot) Snapshot {
 	worst := snaps[0]
 	for _, s := range snaps[1:] {
 		if s.rank() > worst.rank() {
 			worst = s
 		}
+	}
+	worst.SurveyorKBs, worst.SurveyorKB, worst.SurveyorCode, worst.SurveyorSince = 0, "", "", 0
+	for _, s := range snaps {
+		worst.addSurveyor(s.SurveyorKBs, s.SurveyorKB, s.SurveyorCode, s.SurveyorSince)
 	}
 	if worst.rank() > 0 {
 		return worst

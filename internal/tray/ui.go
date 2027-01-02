@@ -5,7 +5,10 @@ import (
 	"net/url"
 	"runtime"
 	"strings"
+	"time"
 	"unicode/utf16"
+
+	"github.com/BeppeTemp/cartographer/internal/client"
 )
 
 // Action is a menu entry the user chose.
@@ -102,6 +105,12 @@ func StatusLine(s Snapshot) string {
 			noun = "KB"
 		}
 		parts = append(parts, fmt.Sprintf("%d %s", s.KBCount, noun))
+	}
+	// Before the update and push parts: the Windows tooltip cuts the end.
+	if s.SurveyorKBs == 1 {
+		parts = append(parts, "Surveyor not working on "+s.SurveyorKB)
+	} else if s.SurveyorKBs > 1 {
+		parts = append(parts, fmt.Sprintf("Surveyor not working on %d KBs", s.SurveyorKBs))
 	}
 	if s.LatestVersion != "" {
 		parts = append(parts, "update available: "+withV(s.LatestVersion))
@@ -220,7 +229,7 @@ func InfoItems(s Snapshot) []MenuItem {
 		detail = append(detail, u.Host)
 	}
 	head.Detail = strings.Join(detail, " · ")
-	items := []MenuItem{head}
+	items := append([]MenuItem{head}, surveyorItems(s)...)
 	// The facts the status line carries and no row said: a client whose token
 	// was refused, the address another program answers on, and a server that
 	// answers with nothing mounted.
@@ -281,6 +290,30 @@ func InfoItems(s Snapshot) []MenuItem {
 		}
 		items = append(items, MenuItem{Separator: true},
 			MenuItem{Text: fmt.Sprintf("Knowledge Bases (%d)", len(kbs)), Enabled: true, Children: sub})
+	}
+	return items
+}
+
+// surveyorItems are the rows of a failing Surveyor: the KB failing for
+// longest, what to do about it and how many other KBs there are.
+func surveyorItems(s Snapshot) []MenuItem {
+	if s.SurveyorKBs == 0 {
+		return nil
+	}
+	h := client.HealthSurveyor{Code: s.SurveyorCode}
+	if s.SurveyorSince != 0 {
+		h.Since = time.Unix(s.SurveyorSince, 0).UTC().Format(time.RFC3339)
+	}
+	items := []MenuItem{
+		{Status: true, Text: "Surveyor on " + s.SurveyorKB, Badge: h.Label(), Tone: ToneBusy},
+		{Status: true, Text: h.Sentence(), Tone: ToneIdle},
+	}
+	if more := s.SurveyorKBs - 1; more > 0 {
+		noun := "KBs"
+		if more == 1 {
+			noun = "KB"
+		}
+		items = append(items, MenuItem{Status: true, Text: fmt.Sprintf("and %d more %s", more, noun), Tone: ToneIdle})
 	}
 	return items
 }

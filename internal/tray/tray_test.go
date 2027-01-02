@@ -247,7 +247,7 @@ func TestLatestKeepsOnlyTheNewest(t *testing.T) {
 }
 
 func alphaMask(state State, size int) []uint8 {
-	img := Render(state, size, color.White)
+	img := Render(state, size, color.White, false)
 	out := make([]uint8, 0, size*size)
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
@@ -262,7 +262,7 @@ func TestRenderShapes(t *testing.T) {
 	for _, size := range []int{16, 32, 36} {
 		masks := map[State][]uint8{}
 		for _, s := range states {
-			img := Render(s, size, color.NRGBA{R: 10, G: 20, B: 30, A: 255})
+			img := Render(s, size, color.NRGBA{R: 10, G: 20, B: 30, A: 255}, false)
 			if b := img.Bounds(); b.Dx() != size || b.Dy() != size {
 				t.Fatalf("%v: bounds %v", s, b)
 			}
@@ -296,7 +296,7 @@ func TestRenderShapes(t *testing.T) {
 		}
 		// The C's stroke at its leftmost point, and the centre of the point.
 		at := func(st State, x, y float64) uint8 {
-			return Render(st, size, color.White).NRGBAAt(int(x*float64(size)), int(y*float64(size))).A
+			return Render(st, size, color.White, false).NRGBAAt(int(x*float64(size)), int(y*float64(size))).A
 		}
 		if at(StateRunning, arcX-arcR, arcY) != 255 {
 			t.Errorf("size %d: running mark has no C stroke", size)
@@ -332,7 +332,7 @@ func TestRenderShapes(t *testing.T) {
 
 func TestPNGDecodesToTheBlackIcon(t *testing.T) {
 	for _, s := range []State{StateRunning, StateStarting, StateStopped, StateNotInstalled} {
-		img, err := png.Decode(bytes.NewReader(PNG(s, 36)))
+		img, err := png.Decode(bytes.NewReader(PNG(s, 36, false)))
 		if err != nil {
 			t.Fatalf("%v: %v", s, err)
 		}

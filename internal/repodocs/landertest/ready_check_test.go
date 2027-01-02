@@ -515,3 +515,16 @@ func TestReadyCheckJobsReplayTheChain(t *testing.T) {
 		t.Errorf("ready-check.yml has %d checkouts, want 4 (plan, windows, web, readers)", checkouts)
 	}
 }
+
+// A match on the first of more packages than a pipe holds: a `printf | grep -q` under pipefail
+// loses it to SIGPIPE, every time here and now and then with two packages.
+func TestReadyCheckPlanCountsALongList(t *testing.T) {
+	args := []string{filepath.Join(repoRoot(t), "scripts", "ready-check-plan.sh"), "--count", "./cmd/cartographer"}
+	for i := 0; i < 2000; i++ {
+		args = append(args, fmt.Sprintf("./internal/a-package-with-a-long-name-to-fill-the-pipe-%04d", i))
+	}
+	out, err := exec.Command("bash", args...).Output()
+	if got := strings.TrimSpace(string(out)); err != nil || got != "4" {
+		t.Errorf("count = %q (%v), want 4", got, err)
+	}
+}
