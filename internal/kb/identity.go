@@ -9,7 +9,8 @@ import (
 )
 
 // Who a commit is by (D904, D950): a write is authored and committed by its
-// writer (mcpserver.gitWrap); every other commit Cartographer makes (sync
+// writer (mcpserver.gitWrap), unless git.identities_only (SetIdentitiesOnly)
+// makes it the default identity below (D100059); every other commit Cartographer makes (sync
 // merges, the external-changes commit, conflict resolution, a rebase's
 // replayed commits), and a write that names no writer, by the KB's default
 // identity — the one the operator configured for it (git.identities in
@@ -97,6 +98,14 @@ func (k *KB) ConfiguredIdentity() (name, email string, ok bool) {
 	}
 	return k.defaultName, k.defaultEmail, true
 }
+
+// SetIdentitiesOnly makes every write to this KB a commit by DefaultIdentity,
+// whoever the request says it is by (git.identities_only). The server calls it
+// once, when it mounts the KB.
+func (k *KB) SetIdentitiesOnly(on bool) { k.identitiesOnly = on }
+
+// IdentitiesOnly reports whether SetIdentitiesOnly is on.
+func (k *KB) IdentitiesOnly() bool { return k != nil && k.identitiesOnly }
 
 // SetIdentityRequired marks this KB as served by a local server (a personal
 // install: no tokens, or stdio), where a write that would be committed as the

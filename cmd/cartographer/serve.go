@@ -317,6 +317,11 @@ func loadServeConfigState(fs *flag.FlagSet, overrides config.FlagOverrides, conf
 	if err := cfg.RefusalError(); err != nil {
 		return nil, err
 	}
+	// git.identities_only waits for a restart, so a mistake in it stops a start
+	// and never a reload, which must still revoke a token.
+	if !reload && cfg.GitIdentitiesOnlyErr != nil {
+		return nil, fmt.Errorf("config: %w", cfg.GitIdentitiesOnlyErr)
+	}
 	// The registry block needs a restart and must not refuse a token reload.
 	refused := ""
 	if err := kbregistry.CheckConfig(cfg); err != nil {

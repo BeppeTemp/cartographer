@@ -216,7 +216,7 @@ still be able to log to two files.
 
 `serve` reads the `service.env` beside its `--config` (or the file `--env-file <path>` names) before anything else runs; the implicit read keeps any variable the process already has, so a hand-run `serve` beside an installed service keeps its shell's proxy settings, while an explicit `--env-file` replaces them: `NAME=value` lines that set the proxy and CA variables `service install` records (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `SSL_CERT_FILE` and lowercase forms) and, on Windows, the `CARTOGRAPHER_SUPERVISED=1` marker; any other line is ignored and logged by its key. It exists for the Windows task and the cron backend, whose start has no environment of its own, and needs no flag in their definitions; see [configurator](configurator.md) §`cartographer service <action>`.
 
-Every key (listen address `http`, `auth`, `data`, `credentials_dir`, `audit`, `git.identities`,
+Every key (listen address `http`, `auth`, `data`, `credentials_dir`, `audit`, `git.identities`, `git.identities_only`,
 `web.enabled`, `update_check`, `feedback.destination`, `kbs[]`, `components[]`) is in `config.example.yaml`, with its default and its environment variable
 and flag. Notes the example cannot carry: `data` is a directory whose subfolders are auto-discovered as KBs, and
 paths already mounted explicitly (`kbs[]`, including remote KBs cloned into it) are excluded from discovery, so
@@ -440,6 +440,16 @@ not influence any of it. A KB's own SSH key, `<kb>.ssh`, and its token helper (`
 `default.token`) **override** Meridian's process environment (the reverse of the "environment wins" rule that
 applies to `default.ssh` and `GIT_SSH_COMMAND` above) — see `internal/gitx.runGitEnv`.
 
+**Only the configured identities (`git.identities_only`, D100059).** A boolean, default `false`. On,
+every commit Meridian makes, writes included, has the KB's configured identity as author and committer, and the
+`Cartographer-Author` of a request is ignored, without a warning. Use it on a server with one service account whose
+forge accepts only that account; who wrote stays in the `Cartographer-Token` trailer. The start is refused, in one line,
+when `git.identities.default` is missing or any entry of `git.identities` is empty or invalid (a KB the registry mounts
+later takes the default). The key needs a restart, and a mistake in it never stops a token reload. Commits already
+waiting under a person's name are not touched by the restart and hold back the later ones: after turning the key on,
+run `cartographer kb reauthor <kb>` (preview, then `--apply`) on the server host. `kb create`, `kb attach` and
+`import --commit` still author as the operator.
+
 **A personal install (D1974)** — a local server, stdio or HTTP with authentication off — never commits as the
 technical `local-admin`: a KB without a `git.identities` entry takes the git identity of the user running the server
 (`git config user.name`/`user.email`, read as `gitx.GlobalIdent` does and, when the global config picks the identity by
@@ -453,7 +463,7 @@ request that sends a valid `Cartographer-Author` is not refused. A present empty
 
 If your forge enforces author or committer push rules (GitLab `member_check`), the server identity and the
 token-id author are not forge accounts and the push is refused: set `git.identities.default` (or an entry per KB) to
-a real account. Commits already pushed under another identity stay as they are. Commits that are still
+a real account; with `git.identities_only` on as well, no person's header reaches the forge. Commits already pushed under another identity stay as they are. Commits that are still
 only local when a `git.identities` entry is set are another matter, and two cases (D1063): the sync itself
 re-authors those made by exactly the server identity (`gitx.RealignCommitters`, D950), but leaves a
 commit authored by a token alone, and refuses to touch a range that holds a merge. The refusal is
@@ -491,7 +501,7 @@ and the generated instructions block, not those. `cartographer kb rename` never 
 
 ### Environment variables
 
-The options listed here have an environment variable (the CLI flag takes precedence over it). The YAML-only options (`auth.roles`, `git.identities`, the `audit.*` retention and segment keys, `kbs[].*`) have none: the Schema lists every key with its variable and flag (§Configuration: flags, env, YAML, and `config.example.yaml`):
+The options listed here have an environment variable (the CLI flag takes precedence over it). The YAML-only options (`auth.roles`, `git.identities`, `git.identities_only`, the `audit.*` retention and segment keys, `kbs[].*`) have none: the Schema lists every key with its variable and flag (§Configuration: flags, env, YAML, and `config.example.yaml`):
 
 | Variable | Equivalent flag | Description |
 |---|---|---|

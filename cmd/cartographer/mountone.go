@@ -69,6 +69,7 @@ func mountOne(cfg *config.Config, m kbMount, credDir string, local bool, opts mo
 	k.SyncInWindow = kb.DefaultSyncInWindow
 	k.SyncOutDebounce = kb.SyncOutDebounceFor(os.Getenv)
 	k.GitEnv = gitEnvForKB(name, credDir)
+	k.SetIdentitiesOnly(cfg.GitIdentitiesOnly)
 	if n, e, ok := cfg.IdentityFor(name); ok {
 		k.SetDefaultIdentity(n, e)
 	} else if local && !cfg.HasIdentityEntry(name) {

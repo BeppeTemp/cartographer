@@ -193,7 +193,7 @@ audit trail, with every write a revertible commit. Repository review policy belo
 hosting workflow, and a remote that protects the branch Cartographer writes to is answered in
 §Remote synchronization.
 
-Each commit names the writer as author and committer (D904, D950): the request's
+Each commit names the writer as author and committer (D904, D950). With `git.identities_only` off, that is the request's
 `Cartographer-Author` header, else the identity configured for the KB in the server file
 (`git.identities`), else, on a local server, the git identity of the user running it (a KB with a remote and none is refused, D1974), else the token (`<token id> <cartographer@<host>>`). A forge with a membership push rule checks the
 committer too, so it is the writer, not Meridian; the instance that recorded the commit is in a
@@ -201,7 +201,7 @@ committer too, so it is the writer, not Meridian; the instance that recorded the
 trailer, both appended by Meridian. A call that commits to two KBs (`concept_transfer`,
 `artifact_move`) gives both commits the writer of its header; without one each KB's own configured identity applies. A commit that is not a write (the `external
 changes` commit, a sync merge, conflict resolution) is by the KB's configured identity, else the
-server. A sync that rebases local commits onto the remote gives each its author back as committer
+server. With `git.identities_only` on (D100059) only the configured identity applies, each KB's own in a call that commits to two. A sync that rebases local commits onto the remote gives each its author back as committer
 (`gitx.RealignCommitters`). Format and validation: [control plane](control-plane.md).
 
 A KB syncs exactly when it has a remote, and that branch must be the KB's **canonical branch**:
