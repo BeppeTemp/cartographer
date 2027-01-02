@@ -191,7 +191,10 @@ Below the hero the timeline groups the concepts by the day each one last changed
 in its Map's colour: time, title, Map, the kind of change when it is not a plain edit, the first recorded reason
 (upkeep reasons dropped when there is another) and the author of that time (`last_author`; every author of the window when
 the server sends none), with the window's earlier authors apart, muted, as "also" (when the newest change was the Surveyor's the
-row names no one as its author and the people are "also"). Changing the window keeps the current answer on
+row names no one as its author and the people are "also"). Beside the author of that time the row shows the token behind
+the change (`last_token`, a second disc, its initials taken without `user:`) when it adds something: not when it is
+absent, equal to the author, `local-admin`, or on a Surveyor's row; the *Who* filter stays by author, and a page's History
+tab follows the same rule for each revision's `token`. Changing the window keeps the current answer on
 screen, dimmed, until the new one arrives. A window with no change shows a quiet notice with a button to the next wider
 window in place of the hero, followed by *Earlier*: the newest 20 earlier changes on the same timeline, read in the same
 round as the window.

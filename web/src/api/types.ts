@@ -417,9 +417,13 @@ export interface ConceptChange {
   last_edit_at?: string;
   /** The author of the commit the row's time belongs to; absent on an older server. */
   last_author?: string;
+  /** The token of the commit `last_author` belongs to; absent when it has none, and on an older server. */
+  last_token?: string;
   /** Created inside the window, whatever its newest change was. */
   added?: boolean;
   authors?: string[];
+  /** The tokens that wrote in the window, distinct, newest first, at most 8. */
+  tokens?: string[];
   ops?: string[];
   reasons?: string[];
   /** Run ids of the `Surveyor-Run` trailers of the window's commits that touched it, newest first; absent when none (a self-declared hint). */
@@ -870,6 +874,8 @@ export interface ConceptRevision {
   /** RFC3339, UTC. */
   at: string;
   author: string;
+  /** The token that made the write; absent when the commit records none. */
+  token?: string;
   subject: string;
   /** The file's path at that commit. */
   path: string;

@@ -1,4 +1,4 @@
-import { changeKind, journalMap, journalShape, mostWorked, parseJournal, rowAuthors, shownReasons } from "./activity";
+import { changeKind, journalMap, journalShape, mostWorked, parseJournal, rowAuthors, shownReasons, shownToken } from "./activity";
 
 describe("changeKind", () => {
   it("tells the reader's changes from the server's upkeep", () => {
@@ -17,6 +17,18 @@ describe("changeKind", () => {
     expect(
       changeKind({ change: "modified", ops: ["auto-repair (background)"], last_edit_at: "2026-01-01T00:00:00Z" }),
     ).toBe("edited");
+  });
+});
+
+describe("shownToken", () => {
+  // AC-K103-11, AC-K103-13
+  it("gives the token only when it adds something to the author", () => {
+    expect(shownToken("Service Account", "user:ada")).toBe("user:ada");
+    expect(shownToken("Service Account", undefined)).toBeUndefined();
+    expect(shownToken("Service Account", "")).toBeUndefined();
+    expect(shownToken("person-a", "person-a")).toBeUndefined();
+    expect(shownToken("Service Account", "local-admin")).toBeUndefined();
+    expect(shownToken("surveyor/ops/w-1", "surveyor-token")).toBeUndefined();
   });
 });
 
