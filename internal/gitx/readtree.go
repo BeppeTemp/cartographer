@@ -45,8 +45,9 @@ type TreeLimits struct {
 // symlink, a gitlink, a blob over MaxFileSize or more than MaxEntries entries
 // is refused naming the path, before any blob is read; so is a listing whose
 // blobs add up to more than MaxTotal (0: no cap). The fetch runs under the
-// caller's deadline, else FetchTimeout.
-func FetchTree(ctx context.Context, remote, ref, tmpParent string, lim TreeLimits) ([]TreeEntry, string, error) {
+// caller's deadline, else FetchTimeout. extraEnv is layered on the
+// environment of every git command of the call.
+func FetchTree(ctx context.Context, remote, ref, tmpParent string, lim TreeLimits, extraEnv ...string) ([]TreeEntry, string, error) {
 	if err := ValidateRemote(remote); err != nil {
 		return nil, "", err
 	}
@@ -68,7 +69,7 @@ func FetchTree(ctx context.Context, remote, ref, tmpParent string, lim TreeLimit
 	}
 	defer os.RemoveAll(tmp)
 
-	env := cloneEnv(remote, nil)
+	env := cloneEnv(remote, extraEnv)
 	local := func(args ...string) *exec.Cmd {
 		cmd := procattr.Hide(exec.CommandContext(ctx, "git", append([]string{"-C", tmp, "-c", "core.autocrlf=false"}, args...)...))
 		cmd.Env = env

@@ -163,6 +163,49 @@ func IsRemoteUnreachable(err error) bool {
 	return false
 }
 
+// ReadFailure sorts why a remote could not be read.
+type ReadFailure int
+
+const (
+	ReadNotChecked  ReadFailure = iota // TLS, unknown host key, 5xx, anything else
+	ReadRefused                        // the remote answered no
+	ReadUnreachable                    // no answer
+	ReadMoved                          // a redirect that was not followed
+	ReadEmpty                          // no commit on the remote
+)
+
+// ClassifyReadFailure sorts the error of a clone or a fetch.
+func ClassifyReadFailure(err error) ReadFailure {
+	if errors.Is(err, ErrCloneTimeout) {
+		return ReadUnreachable
+	}
+	lower := strings.ToLower(RemoteText(err))
+	has := func(phrases ...string) bool {
+		for _, p := range phrases {
+			if strings.Contains(lower, p) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("couldn't find remote ref head"):
+		return ReadEmpty
+	// Not a bare "redirect": the text names the URL, and with it the repository.
+	case has("returned error: 30", "from redirection"):
+		return ReadMoved
+	case has("host key verification failed", "not found in the known hosts", "x509:", "ssl certificate"):
+		return ReadNotChecked
+	case has("returned error: 401", "returned error: 403", "returned error: 404", "repository not found", "' not found",
+		"could not be found", "does not appear to be a git repository", "access denied", "permission denied",
+		"authentication failed", "could not read username", "could not read password", "terminal prompts disabled"):
+		return ReadRefused
+	case IsRemoteUnreachable(err):
+		return ReadUnreachable
+	}
+	return ReadNotChecked
+}
+
 // credentialVerdictPhrases are the lines (besides PermanentPushRejection's) with
 // which a remote that ANSWERED says the credential is not accepted for a push:
 // a login it refused, no login at all (git could not ask for one), a key it

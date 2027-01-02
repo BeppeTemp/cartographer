@@ -146,6 +146,29 @@ func (s Settings) Relations() []Relation { return append([]Relation(nil), s.rela
 // for display; KB.Contains is the reader consumers use.
 func (s Settings) Contained() []Relation { return append([]Relation(nil), s.contained...) }
 
+// ContainedAsWritten returns, index-aligned with Contained, the remote of each
+// item as the file writes it: a Relation keeps only host/owner/name, which has
+// lost the protocol, the user and the port. The text can carry a credential.
+func (s Settings) ContainedAsWritten() []string { return append([]string(nil), s.containedAt...) }
+
+// writtenRemotes pairs each of rels with the remote of the item of v it was
+// parsed from.
+func writtenRemotes(v *yaml.Node, rels []Relation) []string {
+	var out []string
+	for _, item := range v.Content {
+		r, reason := parseRelationItem(item)
+		if reason != "" || len(out) >= len(rels) || r != rels[len(out)] {
+			continue
+		}
+		for i := 0; i+1 < len(item.Content); i += 2 {
+			if item.Content[i].Value == "remote" {
+				out = append(out, strings.TrimSpace(item.Content[i+1].Value))
+			}
+		}
+	}
+	return out
+}
+
 // RelationsAt reads `depends_on` as committed on ref. Like `branch` (D903), the
 // working copy is not read, so a working branch cannot widen a binding. An
 // absent file or key is none; a git failure is an error, never "none"; a file

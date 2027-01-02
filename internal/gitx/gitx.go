@@ -290,6 +290,27 @@ func Clone(ctx context.Context, remote, dest string, env ...string) error {
 	return nil
 }
 
+// NoRedirectEnv returns the variables that stop git following a redirect of
+// remote, so that it stays on the address that was judged. Both keys are
+// needed: a person's own http.<url>.followRedirects wins over the plain key,
+// and only the same key written for the full address of the repository wins
+// over that one. They go through GIT_CONFIG_PARAMETERS, after what the process
+// already has there (GIT_CONFIG_COUNT may be in use).
+func NoRedirectEnv(remote string) []string {
+	quote := func(s string) string {
+		return "'" + strings.NewReplacer("'", `'\''`, "!", `'\!'`).Replace(s) + "'"
+	}
+	keys := []string{"http.followRedirects"}
+	if l := strings.ToLower(remote); strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://") {
+		keys = append(keys, "http."+remote+".followRedirects")
+	}
+	params := os.Getenv("GIT_CONFIG_PARAMETERS")
+	for _, k := range keys {
+		params = strings.TrimSpace(params + " " + quote(k) + "=" + quote("false"))
+	}
+	return []string{"GIT_CONFIG_PARAMETERS=" + params}
+}
+
 // AnonymousEnv is the environment of a clone that must carry no identity of the
 // operator: no global or system git config (so no credential helper, extra
 // header, proxy or URL rewrite), no askpass program, no prompt, and no redirect
