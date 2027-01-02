@@ -10,8 +10,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/BeppeTemp/cartographer/internal/procattr"
 )
 
 // MaxIdentBytes bounds an identity: a name and an email, not a document.
@@ -85,7 +83,7 @@ func WorkTreeIdent(dir string) string {
 	git := func(args ...string) (string, bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), workTreeIdentCallTimeout)
 		defer cancel()
-		cmd := procattr.Hide(exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "user.useConfigOnly=true"}, args...)...))
+		cmd := gitCommandContext(ctx, append([]string{"-C", dir, "-c", "user.useConfigOnly=true"}, args...)...)
 		cmd.Env = identEnv()
 		out, err := cmd.Output()
 		return strings.TrimSpace(string(out)), err == nil
@@ -122,7 +120,7 @@ func GlobalIdent() (ident string, perFolder bool) {
 	git := func(args ...string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), globalIdentCallTimeout)
 		defer cancel()
-		cmd := procattr.Hide(exec.CommandContext(ctx, "git", append([]string{"config"}, args...)...))
+		cmd := gitCommandContext(ctx, append([]string{"config"}, args...)...)
 		cmd.Env = identEnv()
 		cmd.Dir = os.TempDir()
 		return cmd.Output()

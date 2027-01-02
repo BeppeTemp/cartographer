@@ -1327,6 +1327,11 @@ func serveHTTP(addr string, boot func(phase func(string)) kbBootstrap, authCfg c
 		for i, k := range *kbs {
 			flushers[i] = namedFlusher{name: k.Root, f: k}
 		}
+		// A read sync still queued must not start a fetch in front of the
+		// last push.
+		for _, k := range *kbs {
+			k.Seal(true)
+		}
 		flushPushes(flushers, shutdownPushFlushTimeout)
 	}
 	if restarting {

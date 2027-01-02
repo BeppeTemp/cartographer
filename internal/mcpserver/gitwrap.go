@@ -741,9 +741,18 @@ func readRefreshFor(k *kb.KB) *readRefresh {
 	return v.(*readRefresh)
 }
 
-// startReadRefresh holds k with Use for as long as its goroutine runs, so an
-// unmount waits for it before it closes the index the sync reconciles; a sealed
-// KB starts nothing.
+// maxReadRefreshes bounds the background syncs of reads running at once in the
+// process, whatever the number of KBs: processes are what the KBs share.
+const maxReadRefreshes = 4
+
+// readRefreshLimit holds their places. A place is taken before the KB's git
+// lock, never under it: a write must not wait for another KB's sync.
+var readRefreshLimit = make(repairLimiter, maxReadRefreshes)
+
+// startReadRefresh holds k with Use while its sync runs, so an unmount waits
+// for it before it closes the index the sync reconciles; a sealed KB starts
+// nothing. One that has to wait for a place holds nothing of the KB meanwhile,
+// and takes it again at its turn, unless the KB was unmounted or sealed.
 func startReadRefresh(k *kb.KB, op string) {
 	done, ok := k.Use()
 	if !ok {
@@ -755,10 +764,30 @@ func startReadRefresh(k *kb.KB, op string) {
 		return
 	}
 	r.wg.Add(1)
+	limit := readRefreshLimit
+	queued := false
+	select {
+	case limit <- struct{}{}:
+	default:
+		queued = true
+		done()
+	}
 	go func() {
 		defer r.wg.Done()
-		defer done()
 		defer r.running.Store(false)
+		if queued {
+			limit.acquire(context.Background())
+		}
+		defer limit.release()
+		if queued {
+			if v, ok := readRefreshes.Load(k); !ok || v != r {
+				return
+			}
+			if done, ok = k.Use(); !ok {
+				return
+			}
+		}
+		defer done()
 		start := time.Now()
 		var fetchRan bool
 		_ = k.WithGitLock(func() error { // inner func always returns nil

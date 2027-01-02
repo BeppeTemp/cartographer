@@ -5,13 +5,10 @@ import (
 	"context"
 	"io"
 	neturl "net/url"
-	"os/exec"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/BeppeTemp/cartographer/internal/procattr"
 )
 
 // RedactRemoteURL strips credential material from a remote URL. For http(s)
@@ -446,10 +443,12 @@ func secretForms(secrets []string) (out []echoForm) {
 
 // repoRemoteURLs lists every URL (fetch and push, insteadOf rewrites applied)
 // of the repository at dir's remotes. ok is false when git cannot say.
+//
+// Never remembered: a URL it misses would be printed with its credential.
 func repoRemoteURLs(dir string) (urls []string, ok bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := procattr.Hide(exec.CommandContext(ctx, "git", "-C", dir, "remote", "-v"))
+	cmd := gitCommandContext(ctx, "-C", dir, "remote", "-v")
 	cmd.Env = gitEnv(nil)
 	out, err := cmd.Output()
 	if err != nil {

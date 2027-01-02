@@ -264,6 +264,14 @@ var relationsMaxAge = 3 * time.Second
 // NormalizedOrigin (tests only: it is how they assert the memo holds).
 var relationsGitReads atomic.Int64
 
+// SetRelationsMaxAge sets relationsMaxAge, for the tests of other packages that
+// need it expired, and returns what puts it back.
+func SetRelationsMaxAge(d time.Duration) (restore func()) {
+	old := relationsMaxAge
+	relationsMaxAge = d
+	return func() { relationsMaxAge = old }
+}
+
 // RelationsGitReads is relationsGitReads for the tests of other packages.
 func RelationsGitReads() int64 { return relationsGitReads.Load() }
 

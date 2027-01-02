@@ -15,6 +15,7 @@ import (
 	"github.com/BeppeTemp/cartographer/internal/audit"
 	"github.com/BeppeTemp/cartographer/internal/auth"
 	"github.com/BeppeTemp/cartographer/internal/config"
+	"github.com/BeppeTemp/cartographer/internal/gitx"
 	"github.com/BeppeTemp/cartographer/internal/kb"
 	"github.com/BeppeTemp/cartographer/internal/mcpserver"
 	"github.com/BeppeTemp/cartographer/internal/skillbundle"
@@ -153,6 +154,8 @@ func (lm *liveMounter) Unmount(name string) {
 	if !ok {
 		return
 	}
+	// Before returning: another clone may be put on this path.
+	defer gitx.Forget(e.kb.Root)
 	e.stop()
 	lm.multi.UnmountKB(name)
 	lm.remove(name)

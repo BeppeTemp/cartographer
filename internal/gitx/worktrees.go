@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-
-	"github.com/BeppeTemp/cartographer/internal/procattr"
 )
 
 // worktreeListTimeout bounds one `git worktree list`: it reads local metadata
@@ -35,7 +33,7 @@ const worktreeListTimeout = 10 * time.Second
 func LinkedWorktrees(dir string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), worktreeListTimeout)
 	defer cancel()
-	cmd := procattr.Hide(exec.CommandContext(ctx, "git", "-C", dir, "worktree", "list", "--porcelain", "-z"))
+	cmd := gitCommandContext(ctx, "-C", dir, "worktree", "list", "--porcelain", "-z")
 	// -C names the repository: a hook's GIT_DIR must not. LC_ALL=C keeps the
 	// "not a git repository" message below recognisable.
 	cmd.Env = append(Env(), "LC_ALL=C")

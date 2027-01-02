@@ -534,10 +534,9 @@ func TestImportCommitHoldTime(t *testing.T) {
 		t.Fatal(msg)
 	}
 	// The work done under the lock, counted instead of timed. gitx.RunCount
-	// sees only the git runs of the counted runner (runGitEnv), not the
-	// direct exec paths, and is process-global: it holds because this test is
-	// serial and the ceiling leaves a margin of 17 over the measured 23. The
-	// graph-validation bound is the one that catches a lintWrittenOnce
+	// counts every git gitx starts and is process-global: it holds because this
+	// test is serial and the ceiling leaves a margin of 13 over the measured 27.
+	// The graph-validation bound is the one that catches a lintWrittenOnce
 	// regression (a pass per page, 125 or more against a measured 3).
 	if gitRuns > importCommitMaxGitRuns {
 		t.Fatalf("the commit ran git %d times under the lock, over %d: a call per page?", gitRuns, importCommitMaxGitRuns)
