@@ -2140,3 +2140,36 @@ func TestApprove_StoresTheServerThatServedIt(t *testing.T) {
 		t.Errorf("approvals = %v", cfg.MCPApprovals)
 	}
 }
+
+// AC-no-lost-data-4: with Codex bound to no KB the sync clears both servers'
+// entries. The Codex block is one unit, so the first server's removal owns the
+// whole block: the second server's tables are not evicted as foreign and left
+// live outside it for its own removal never to find.
+func TestSync_EmptyCodexBindingClearsEveryServersTables(t *testing.T) {
+	a, b := newPullFixture(t, nil, "kb-a"), newPullFixture(t, nil, "kb-b")
+	dir, run := fleetSync(t, a, b)
+	editConfig(t, dir, func(c *clientconfig.Config) {
+		c.Agents = []string{"claude", "codex"}
+	})
+	out, err := run()
+	if err != nil {
+		t.Fatal(err, out)
+	}
+	config := filepath.Join(dir, ".codex", "config.toml")
+	wantAll(t, readFile(t, config), "[mcp_servers.s1]\n", "[mcp_servers.s2]\n")
+	editConfig(t, dir, func(c *clientconfig.Config) {
+		c.Clients = map[string]clientconfig.ClientBinding{"codex": {KBs: []string{}, KBsSet: true}}
+	})
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	got, err := os.ReadFile(config)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	// The block left empty is removed with the file; what must never happen is a
+	// server's table surviving outside it.
+	if strings.Contains(string(got), "[mcp_servers.s1") || strings.Contains(string(got), "[mcp_servers.s2") {
+		t.Errorf("a server's table stayed live after the empty binding:\n%s", got)
+	}
+}

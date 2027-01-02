@@ -940,11 +940,16 @@ func (f *serverFleet) entries(targets []string) (map[string][]mcpEntry, error) {
 func (f *serverFleet) removeEntries(providers []string, dir string, claudeDirs []string, dryRun bool, reemit map[string][]mcpEntry) (map[string][]string, error) {
 	removed := map[string][]string{}
 	var refused []error
+	// One block, one unit: the removal owns every listed server's names, or the others' tables move out as foreign.
+	blockNames := []string{}
+	for _, s := range f.servers {
+		blockNames = append(blockNames, managedEntryNames(s.view.ServerName, s.previous)...)
+	}
 	for _, s := range f.servers {
 		if s.answer.healthErr != nil {
 			continue
 		}
-		names, _, err := removeMCPEntries(s.view.ServerName, s.previous, providers, dir, claudeDirs, s.view.Auth, s.view.TokenEnv(), dryRun, reemit)
+		names, _, err := removeMCPEntries(s.view.ServerName, s.previous, providers, dir, claudeDirs, s.view.Auth, s.view.TokenEnv(), dryRun, reemit, blockNames...)
 		if provisioning.IsRefusal(err) {
 			s.retained = refusedEntryKBs(err, s.view.ServerName, s.previous)
 			refused = append(refused, err)

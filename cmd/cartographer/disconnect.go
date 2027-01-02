@@ -501,12 +501,19 @@ func doDisconnectLocked(opts disconnectOptions) (disconnectResult, error) {
 func removeEveryServerEntries(cfg *clientconfig.Config, provider, dir string, claudeDirs []string, dryRun bool) (map[string]bool, error) {
 	removed := map[string]bool{}
 	var refused []error
+	// The Codex block is one unit every listed server shares (AC-no-lost-data-4).
+	views := make([]*clientconfig.Config, 0, len(cfg.ServerNames()))
+	blockNames := []string{}
 	for _, name := range cfg.ServerNames() {
 		view, err := serverView(cfg, name)
 		if err != nil {
 			return nil, err
 		}
-		_, r, err := removeMCPEntries(view.ServerName, view.KnownKBs, []string{provider}, dir, claudeDirs, view.Auth, view.TokenEnv(), dryRun, nil)
+		views = append(views, view)
+		blockNames = append(blockNames, managedEntryNames(view.ServerName, view.KnownKBs)...)
+	}
+	for _, view := range views {
+		_, r, err := removeMCPEntries(view.ServerName, view.KnownKBs, []string{provider}, dir, claudeDirs, view.Auth, view.TokenEnv(), dryRun, nil, blockNames...)
 		if provisioning.IsRefusal(err) {
 			refused = append(refused, err)
 		} else if err != nil {
@@ -736,7 +743,8 @@ func untrustedSection(cfg *clientconfig.Config, key provisioning.Projection, loc
 // verifiedPrunable splits a workspace section's managed files into the ones a
 // prune may remove and the reasons the others stay. Fail closed: a file is
 // removed only when it is gone, or still hashes to what the sync wrote; a path
-// outside the repository, modified or unverifiable content stays.
+// outside the repository, modified or unverifiable content stays. An artifact
+// whose rows name another folder is judged there (provisioning.FolderDrift).
 // unverifiable is true when a file could not be read at all (an unreadable
 // folder: chmod 000, a TCC denial): a caller that retries later keeps the
 // entry instead of dropping it (#2218).
@@ -763,6 +771,17 @@ func verifiedPrunable(managed []provisioning.ManagedFile, lock provisioning.Lock
 				unverifiable = true
 			}
 			why[f.Kind+"\x00"+f.Name] = f.Reason
+		}
+	}
+	for _, f := range provisioning.FolderDrift(lock, inside, configurator.Provider(provider), base) {
+		key := f.Kind + "\x00" + f.Name
+		if _, stays := modified[key]; stays {
+			continue // today's folder already says why it stays
+		}
+		modified[key] = filepath.ToSlash(f.Path)
+		why[key] = f.Reason
+		if f.Reason == provisioning.DriftError {
+			unverifiable = true
 		}
 	}
 	toPrune = make([]provisioning.ManagedFile, 0, len(inside))

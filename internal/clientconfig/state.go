@@ -76,6 +76,10 @@ type stateFile struct {
 type soleServer struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
+	// NoAuth says the server is not sent a token: no later list is refused over it.
+	NoAuth bool `json:"no_auth,omitempty"`
+	// unsaid says the file names none: the default one, or one of an older state file.
+	unsaid bool
 }
 
 // DepartedServer is what is remembered of a server that left the list.
@@ -89,6 +93,8 @@ type DepartedServer struct {
 	RenamedTo string `json:"renamed_to,omitempty"`
 	// Announced says a run has already said its entries are removed.
 	Announced bool `json:"announced,omitempty"`
+	// Sole says a different server took its place: only its entries go (Moved, boundDeparted, QualifyApprovals).
+	Sole bool `json:"sole,omitempty"`
 	// Pending says a bare binding of one of KBs waits for a server nothing is
 	// known of; it is set by the run that looked, never stored.
 	Pending bool `json:"-"`
@@ -122,7 +128,28 @@ func (s stateFile) departed(list []Server) []DepartedServer {
 	for i, n := range s.ServerNames {
 		add(DepartedServer{Name: n, URL: s.ServerURLs[n], KBs: s.Servers[n].KnownKBs, First: i == 0})
 	}
+	// A sole server leaves no name in ServerNames; its KBs are the top-level cache's.
+	if sole := s.SoleServer; sole != nil && s.soleRenamed(list) {
+		add(DepartedServer{Name: sole.Name, URL: sole.URL, KBs: s.KnownKBs, First: !sole.NoAuth, Announced: sole.unsaid})
+	}
 	return out
+}
+
+// soleRenamed says a new name of the list has the sole server's url.
+func (s stateFile) soleRenamed(list []Server) bool {
+	return slices.ContainsFunc(list, func(e Server) bool {
+		return !slices.Contains(s.ServerNames, e.Name) && sameURL(e.URL, s.SoleServer.URL)
+	})
+}
+
+// replaced is the sole server whose name and url both left the list: only its
+// entries go, and its KBs' bindings are held by nothing.
+func (s stateFile) replaced(list []Server) []DepartedServer {
+	sole := s.SoleServer
+	if sole == nil || s.soleRenamed(list) || slices.ContainsFunc(list, func(e Server) bool { return e.Name == sole.Name }) {
+		return nil
+	}
+	return []DepartedServer{{Name: sole.Name, URL: sole.URL, KBs: s.KnownKBs, Announced: sole.unsaid, Sole: true}}
 }
 
 // named are the servers the state knows, which the token files are named after.
@@ -309,7 +336,8 @@ func (c *Config) NoteBound(perServer map[string][]string) {
 // remembers a departed first server, $CARTOGRAPHER_TOKENS is its token.
 func (c *Config) checkFirstServer(dir string, state stateFile) error {
 	names, urls := state.ServerNames, state.ServerURLs
-	if s := state.SoleServer; len(names) == 0 && s != nil && len(c.entries()) > 1 {
+	// An auth-less sole server is not remembered above a new first: no token is behind it to refuse over.
+	if s := state.SoleServer; len(names) == 0 && s != nil && !s.NoAuth && len(c.entries()) > 1 {
 		names, urls = []string{s.Name}, map[string]string{s.Name: s.URL}
 	}
 	// $CARTOGRAPHER_TOKENS is the token of the first server that left, while the
@@ -477,6 +505,9 @@ func loadState(dir string) (s stateFile, ok bool) {
 	data, err := os.ReadFile(StatePath(dir))
 	if err == nil {
 		if err = json.Unmarshal(data, &s); err == nil {
+			if s.SoleServer == nil && len(s.ServerNames) == 0 {
+				s.SoleServer = &soleServer{Name: defaultServerName, URL: defaultServerURL(), NoAuth: true, unsaid: true}
+			}
 			return s, true
 		}
 	}
@@ -522,11 +553,10 @@ func writeStateChanged(dir string, cfg *Config) (bool, error) {
 	}
 	// A server listed again has not left.
 	departed := slices.DeleteFunc(slices.Clone(cfg.Departed), func(d DepartedServer) bool { return slices.Contains(cfg.ServerNames(), d.Name) })
-	// A sole server's name and url, when it is sent a token: what tells that
-	// another one was later added above it.
+	// A sole server's name and url: what tells that another one was later added above it.
 	var sole *soleServer
-	if first := cfg.entries()[0]; names == nil && first.Auth {
-		sole = &soleServer{Name: first.Name, URL: PublicURL(first.URL)}
+	if first := cfg.entries()[0]; names == nil && (first.Auth || first.Name != defaultServerName || first.URL != defaultServerURL()) {
+		sole = &soleServer{Name: first.Name, URL: PublicURL(first.URL), NoAuth: !first.Auth}
 	}
 	s := stateFile{BoundAt: cfg.BoundAt, SoleServer: sole, Servers: caches, ServerNames: names, ServerURLs: urls, Departed: departed, KnownKBs: first.KnownKBs, KBChange: first.KBChange, UnnamedKBs: cfg.UnnamedKBs, UnnamedLoggedKBs: cfg.UnnamedLoggedKBs, ServerMountMode: first.ServerMountMode, ServerRoutedPath: first.ServerRoutedPath, SyncTimerOptOut: cfg.SyncTimerOptOut, TrayOptOut: cfg.TrayOptOut}
 	if cfg.Agents != nil {

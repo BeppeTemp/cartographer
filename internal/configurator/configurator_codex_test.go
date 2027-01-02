@@ -161,6 +161,131 @@ func TestRemoveCodex_PreservesUserContent(t *testing.T) {
 	}
 }
 
+// AC-no-lost-data-3: disconnecting keeps, byte for byte, the tables of another
+// server and of the person that were inside Cartographer's block, and the file
+// stays valid TOML with no table given twice.
+func TestRemoveCodex_KeepsTablesOfOthersInsideTheBlock(t *testing.T) {
+	const (
+		approval = "[mcp_servers.other.tools.search]\napproval_mode = \"approve\"\n"
+		projects = "[projects.\"/home/user/a\"]\ntrust_level = \"trusted\"\n"
+		tui      = "[tui]\ntheme = \"dark\"\n"
+	)
+	dir := t.TempDir()
+	path := writeCodexConfig(t, dir, tui+"\n"+
+		"# cartographer:mcp:begin\n"+
+		"[mcp_servers.cartographer]\nurl = \"https://mcp.example.test/mcp\"\n\n"+
+		approval+"\n"+projects+
+		"# cartographer:mcp:end\n")
+	cfg := &configurator.ServerConfig{Name: "cartographer", URL: "https://mcp.example.test/mcp"}
+	removed, err := configurator.Remove(cfg, configurator.ProviderCodex, dir, false)
+	if err != nil || !removed {
+		t.Fatalf("removed = %v, err = %v; want the block removed", removed, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("the file should still hold the person's tables: %v", err)
+	}
+	got := string(data)
+	for _, keep := range []string{approval, projects, tui} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("the file lost %q:\n%s", keep, got)
+		}
+		if n := strings.Count(got, keep[:strings.Index(keep, "\n")+1]); n != 1 {
+			t.Errorf("the table header of %q is given %d times:\n%s", keep, n, got)
+		}
+	}
+	if strings.Contains(got, "mcp_servers.cartographer") || strings.Contains(got, "cartographer:mcp") {
+		t.Errorf("our entry or its markers are left:\n%s", got)
+	}
+	if err := configurator.CheckTOMLSyntax(got); err != nil {
+		t.Errorf("the file is not valid TOML: %v\n%s", err, got)
+	}
+}
+
+// AC-no-lost-data-4: the block holds one entry per KB and is one unit, so a
+// disconnect takes the per-KB names of the entry with it and leaves no
+// [mcp_servers] table of ours behind, while the table of another server that was
+// inside the block stays.
+func TestRemoveCodex_LeavesNoTableOfOurs_WithPerKBEntries(t *testing.T) {
+	dir := t.TempDir()
+	path := writeCodexConfig(t, dir,
+		"[mcp_servers.other]\nurl = \"https://example.com/mcp\"\n\n"+
+			"# cartographer:mcp:begin\n"+
+			"[mcp_servers.cartographer]\nurl = \"https://mcp.example.test/mcp\"\n\n"+
+			"[mcp_servers.cartographer-kb-a]\nurl = \"https://mcp.example.test/kb-a\"\n\n"+
+			"[mcp_servers.cartographer-kb-a.tools.search]\napproval_mode = \"approve\"\n\n"+
+			"[mcp_servers.cartographer-kb-b]\nurl = \"https://mcp.example.test/kb-b\"\n\n"+
+			"[mcp_servers.third.tools.search]\napproval_mode = \"approve\"\n"+
+			"# cartographer:mcp:end\n")
+	cfg := &configurator.ServerConfig{Name: "cartographer", URL: "https://mcp.example.test/mcp"}
+	removed, err := configurator.Remove(cfg, configurator.ProviderCodex, dir, false)
+	if err != nil || !removed {
+		t.Fatalf("removed = %v, err = %v; want the block removed", removed, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if strings.Contains(got, "mcp_servers.cartographer") {
+		t.Errorf("a table of ours is left behind:\n%s", got)
+	}
+	if !strings.Contains(got, "[mcp_servers.other]\nurl = \"https://example.com/mcp\"\n") ||
+		!strings.Contains(got, "[mcp_servers.third.tools.search]\napproval_mode = \"approve\"\n") {
+		t.Errorf("a table that is not ours went with the block:\n%s", got)
+	}
+	if err := configurator.CheckTOMLSyntax(got); err != nil {
+		t.Errorf("the file is not valid TOML: %v\n%s", err, got)
+	}
+}
+
+// AC-no-lost-data-5: the marker lines of Cartographer's block inside a
+// multi-line string are text a client wrote, not a block of ours. Disconnecting
+// succeeds and the file is byte-identical.
+func TestRemoveCodex_QuotedMarkersAreText(t *testing.T) {
+	for _, tc := range []struct{ name, content string }{
+		{"both markers", "model = \"gpt-5\"\n\nnote = \"\"\"\n# cartographer:mcp:begin\nsome text of the person\n# cartographer:mcp:end\n\"\"\"\n"},
+		{"one marker", "model = \"gpt-5\"\n\nnote = \"\"\"\n# cartographer:mcp:begin\nsome text of the person\n\"\"\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := writeCodexConfig(t, dir, tc.content)
+			cfg := &configurator.ServerConfig{Name: "cartographer", URL: "https://mcp.example.test/mcp"}
+			removed, err := configurator.Remove(cfg, configurator.ProviderCodex, dir, false)
+			if err != nil {
+				t.Errorf("the disconnect refused: %v", err)
+			}
+			if removed {
+				t.Errorf("removed = true, want false: there is no block")
+			}
+			if data, _ := os.ReadFile(path); string(data) != tc.content {
+				t.Errorf("the file changed:\n%s", data)
+			}
+		})
+	}
+}
+
+// AC-no-lost-data-6: a real block and a quoted marker of the same block in the
+// same file: the disconnect is refused with a reason naming the file, and the
+// file is byte-identical.
+func TestRemoveCodex_RefusesAMarkerInsideAString(t *testing.T) {
+	dir := t.TempDir()
+	content := "# cartographer:mcp:begin\n[mcp_servers.cartographer]\nurl = \"x\"\n# cartographer:mcp:end\n" +
+		"note = \"\"\"\n# cartographer:mcp:begin\n# cartographer:mcp:end\n\"\"\"\n"
+	path := writeCodexConfig(t, dir, content)
+	cfg := &configurator.ServerConfig{Name: "cartographer", URL: "https://mcp.example.test/mcp"}
+	_, err := configurator.Remove(cfg, configurator.ProviderCodex, dir, false)
+	if !errors.Is(err, configurator.ErrUnusableConfig) {
+		t.Fatalf("err = %v, want ErrUnusableConfig", err)
+	}
+	if !strings.Contains(err.Error(), path) {
+		t.Errorf("the reason does not name the file: %v", err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != content {
+		t.Errorf("the file changed:\n%s", data)
+	}
+}
+
 func TestRemoveCodex_DryRunDoesNotWrite(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &configurator.ServerConfig{Name: "cartographer", URL: "https://mcp.example.test/mcp"}
@@ -191,6 +316,91 @@ func TestRemoveCodex_DryRunDoesNotWrite(t *testing.T) {
 	if string(before) != string(after) {
 		t.Error("dry-run must not modify the file")
 	}
+}
+
+// F4: the record that a config.toml was there and blank is dropped only when a
+// removal actually leaves the file empty. Dropping it while another table still
+// stands would tell the next removal the file was never the person's blank one,
+// and it would delete what is left of it.
+func TestRemoveCodex_ForgetsTheWasEmptyRecordOnlyWhenTheFileIsLeftEmpty(t *testing.T) {
+	owns := func(server string) bool { return server == "cartographer" }
+	block := configurator.CodexMCPBlockBegin + "\n" +
+		"[mcp_servers.cartographer]\nurl = \"https://mcp.example.test/mcp\"\n" +
+		configurator.CodexMCPBlockEnd + "\n"
+
+	t.Run("other content stands: the record stays", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, ".codex", "config.toml")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		rel := filepath.ToSlash(mustRel(t, dir, path))
+		if err := configurator.NoteEmpty(dir, rel, false, true); err != nil {
+			t.Fatal(err)
+		}
+		const foreign = "[tui]\ntheme = \"dark\"\n"
+		if err := os.WriteFile(path, []byte(foreign+"\n"+block), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		removed, err := configurator.RemoveCodexBlock(dir, path, configurator.CodexMCPBlockBegin, configurator.CodexMCPBlockEnd, owns, false)
+		if err != nil || !removed {
+			t.Fatalf("removed = %v, err = %v; want the block removed", removed, err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("the file should still be there: %v", err)
+		}
+		got := string(data)
+		if !strings.Contains(got, foreign) {
+			t.Errorf("the content that is not ours went with the block:\n%s", got)
+		}
+		if strings.Contains(got, "cartographer:mcp") {
+			t.Errorf("the markers are left:\n%s", got)
+		}
+		if !configurator.WasEmpty(dir, rel) {
+			t.Errorf("the was-empty record was dropped while the file still holds %q:\n%s", foreign, got)
+		}
+	})
+
+	t.Run("nothing stands: the record is dropped and the file stays empty", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, ".codex", "config.toml")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		rel := filepath.ToSlash(mustRel(t, dir, path))
+		if err := configurator.NoteEmpty(dir, rel, false, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(block), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		removed, err := configurator.RemoveCodexBlock(dir, path, configurator.CodexMCPBlockBegin, configurator.CodexMCPBlockEnd, owns, false)
+		if err != nil || !removed {
+			t.Fatalf("removed = %v, err = %v; want the block removed", removed, err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("the file should stay, empty: %v", err)
+		}
+		if strings.TrimSpace(string(data)) != "" {
+			t.Errorf("the file should be empty:\n%s", data)
+		}
+		if configurator.WasEmpty(dir, rel) {
+			t.Errorf("the record should end with the write that kept the file empty")
+		}
+	})
+}
+
+func mustRel(t *testing.T, base, path string) string {
+	t.Helper()
+	rel, err := filepath.Rel(base, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rel
 }
 
 func TestRemoveCodex_LegacyConfigJSON_Cleanup(t *testing.T) {

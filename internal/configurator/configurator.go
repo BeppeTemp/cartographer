@@ -32,6 +32,9 @@ type ServerConfig struct {
 	// Cartographer-Author header, so the server authors this client's commits
 	// with it (D904). Empty sends none, and the server falls back to the token.
 	Author string
+	// BlockNames are the other MCP entry names sharing Cartographer's Codex block
+	// here, with their per-KB names <name>-<kb>, which a removal owns too (AC-no-lost-data-4).
+	BlockNames []string
 }
 
 // DefaultConfig returns a ServerConfig with reasonable defaults.
@@ -692,7 +695,14 @@ func removeEntryOnce(cfg *ServerConfig, provider Provider, baseDir, relPath stri
 				return false, err
 			}
 		}
-		removed, err := RemoveCodexBlock(baseDir, fullPath, codexMCPBlockBegin, codexMCPBlockEnd, dryRun)
+		// The removal owns cfg.Name and cfg.BlockNames, each with the per-KB names
+		// <name>-<kb> under it, so their tables go with the block (D126, AC-no-lost-data-4); any other server's table moves out first.
+		names := append(slices.Clone(cfg.BlockNames), cfg.Name)
+		removed, err := RemoveCodexBlock(baseDir, fullPath, codexMCPBlockBegin, codexMCPBlockEnd, func(server string) bool {
+			return slices.ContainsFunc(names, func(name string) bool {
+				return server == name || strings.HasPrefix(server, name+"-")
+			})
+		}, dryRun)
 		if err != nil {
 			return false, fmt.Errorf("remove block %s: %w", fullPath, ChangedRefusal(fullPath, err))
 		}

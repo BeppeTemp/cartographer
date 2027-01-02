@@ -109,9 +109,10 @@ func (c *Config) Moved(name string, perServer map[string][]string) error {
 		return nil
 	}
 	if !slices.Contains(c.ServerNames(), was) {
-		// Renamed by hand and not synced yet: the same server under its new name.
 		i := slices.IndexFunc(c.Departed, func(d DepartedServer) bool { return d.Name == was })
-		if i < 0 || c.Departed[i].RenamedTo == now {
+		// Renamed by hand and not synced yet: the same server under its new
+		// name. Replaced and kept for its entries: the binding is the new server's.
+		if i < 0 || c.Departed[i].RenamedTo == now || c.Departed[i].Sole {
 			return nil
 		}
 	}

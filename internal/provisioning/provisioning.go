@@ -4454,7 +4454,15 @@ func writeInstructionsBlockOnce(baseDir, path, body, header string) (bool, error
 		if err := mkdirAllNoFollow(baseDir, filepath.Dir(path), 0o755); err != nil {
 			return false, err
 		}
-		return safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(header+block), 0o644, nil, false)
+		changed, err := safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(header+block), 0o644, nil, false)
+		if err != nil {
+			return changed, err
+		}
+		// This write made the file: it is ours (D63); a stale blank record goes too.
+		if err := noteLedgerEmpty(baseDir, path, true, false); err != nil {
+			return changed, err
+		}
+		return changed, nil
 	}
 	if err != nil {
 		return false, err
@@ -4486,7 +4494,15 @@ func writeInstructionsBlockOnce(baseDir, path, body, header string) (bool, error
 	if next == content {
 		return false, nil
 	}
-	return safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(next), 0o644, data, true)
+	changed, err := safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(next), 0o644, data, true)
+	if err != nil || !changed || strings.TrimSpace(content) != "" {
+		return changed, err
+	}
+	// The file was there and held nothing before this write: the blank was the person's (AC-no-lost-data-7).
+	if err := noteLedgerEmpty(baseDir, path, false, true); err != nil {
+		return changed, err
+	}
+	return changed, nil
 }
 
 // recordedBlockPaths are the files the lock says hold the block (slash form):
@@ -4585,7 +4601,8 @@ func removeMovedBlocks(destRel string, opts ApplyOptions, result *AppliedResult)
 // file path, if present. If the file doesn't exist, no-op. If after removal the
 // file is empty or whitespace-only (or holds only Antigravity's empty
 // trigger-always frontmatter on .agents/rules/cartographer.md), the file itself
-// is removed; otherwise the residual content is kept.
+// is removed; otherwise the residual content is kept. A file the ledger holds as
+// there and blank stays (AC-no-lost-data-7).
 func removeInstructionsBlock(baseDir, path string) error {
 	return configurator.GuardedEdit(path, func() error { return removeInstructionsBlockOnce(baseDir, path) })
 }
@@ -4621,14 +4638,26 @@ func removeInstructionsBlockOnce(baseDir, path string) error {
 	if strings.HasSuffix(filepath.ToSlash(path), "/"+AntigravityLocalInstructions) || filepath.ToSlash(path) == AntigravityLocalInstructions {
 		residual = strings.TrimPrefix(residual, strings.TrimRight(antigravityRulesFrontmatter, "\n"))
 	}
-	if strings.TrimSpace(residual) == "" {
+	rel := configurator.LedgerRel(baseDir, path)
+	keepEmpty := rel != "" && configurator.WasEmpty(baseDir, rel)
+	empty := strings.TrimSpace(residual) == ""
+	if keepEmpty && empty {
+		// What is left is the person's text: the Antigravity frontmatter shell went with our block.
+		stripped = residual
+	}
+	if empty && !keepEmpty {
 		// A listed leaf link is never removed: the file is rewritten through it.
 		if err := safewrite.RemoveIfUnchanged(baseDir, path, data); !errors.Is(err, safewrite.ErrLinkedLeaf) {
 			return err
 		}
 	}
-	_, err = safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(stripped), 0o644, data, true)
-	return err
+	if _, err := safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(stripped), 0o644, data, true); err != nil {
+		return err
+	}
+	if keepEmpty {
+		return configurator.ForgetEmpty(baseDir, rel)
+	}
+	return nil
 }
 
 // replaceBetweenMarkers returns content with the instructions block (markers

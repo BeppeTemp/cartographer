@@ -73,8 +73,8 @@ func (c *Config) QualifyApprovals() {
 		}
 		at := c.serversOf(source)
 		for _, d := range c.Departed {
-			// A renamed server is the same one, under a name listed now.
-			if d.RenamedTo == "" && !slices.Contains(servers, d.Name) && slices.Contains(d.KBs, source) {
+			// A renamed server is the same one, under a name listed now; a replaced sole server is not.
+			if d.RenamedTo == "" && !d.Sole && !slices.Contains(servers, d.Name) && slices.Contains(d.KBs, source) {
 				at = append(at, d.Name)
 			}
 		}

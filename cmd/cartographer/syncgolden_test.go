@@ -70,9 +70,12 @@ synced to revision e2e5503eb72d37b7be92f7496b4b888b35003ec0bff3db0a8293bd0f856c8
 
 const goldenSyncErr = ""
 
+// The state file's digest moved with AC-no-lost-data-4: a sole server that is
+// not sent a token is recorded in sole_server too, so that a hand-rename of it
+// still leaves a departed entry for the cleanup to find.
 const goldenSyncFiles = `.cartographer-created.json 94b1be7b7d370529
 .cartographer-machine.json 3e1721ada2301e34
-.cartographer-state.json 19047e861b855c26
+.cartographer-state.json 0a65714807b2616a
 .cartographer-sync.lock.json 3383fe22639d2af3
 .claude.json 040ce8e62564e3b0
 .claude/hooks/cartographer-bootstrap/bootstrap.sh 64a4698eb55384e2

@@ -573,6 +573,10 @@ func boundDeparted(cfg *clientconfig.Config) string {
 		}
 	}
 	for _, d := range cfg.Departed {
+		// A replaced sole server holds nothing: its KBs' bindings are the new server's.
+		if d.Sole {
+			continue
+		}
 		if slices.ContainsFunc(names, func(n string) bool {
 			s, _, qualified := clientconfig.SplitQualified(n)
 			return qualified && s == d.Name || slices.Contains(d.KBs, n)
