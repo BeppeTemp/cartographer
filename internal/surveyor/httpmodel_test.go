@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,6 +18,25 @@ import (
 )
 
 const canary = "sk-canary-0123456789"
+
+// logSink collects what a model client writes to the Surveyor's log: the one
+// place the endpoint's own text of a failed call may be quoted.
+type logSink struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logSink) logf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	fmt.Fprintf(&l.b, format+"\n", args...)
+}
+
+func (l *logSink) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
 
 func TestRetryWait(t *testing.T) {
 	tr := &transport{retryDelay: time.Second}
@@ -374,14 +394,16 @@ func TestTransport_ErrorsNeverHoldAHeaderValue(t *testing.T) {
 	}
 
 	// One character, and a value Go trims before sending it.
-	short := newTestTransport(t, srv.URL, WithHeaders(map[string]string{"X-Example-Tenant": "7"}))
+	var sink logSink
+	short := newTestTransport(t, srv.URL, WithLogf(sink.logf), WithHeaders(map[string]string{"X-Example-Tenant": "7"}))
 	_, err := short.post(context.Background(), "/whole", nil, nil)
-	if err == nil || strings.Contains(err.Error(), "7") || !strings.Contains(err.Error(), "[redacted]") {
-		t.Errorf("one-character value: %v", err)
+	if err == nil || strings.Contains(err.Error(), "7") || strings.Contains(sink.String(), "7 ") || !strings.Contains(sink.String(), "[redacted]") {
+		t.Errorf("one-character value: %v, log %q", err, sink.String())
 	}
-	padded := newTestTransport(t, srv.URL, WithHeaders(map[string]string{"X-Example-Tenant": " padded-canary "}))
-	if _, err := padded.post(context.Background(), "/whole", nil, nil); err == nil || strings.Contains(err.Error(), "padded-canary") {
-		t.Errorf("trimmed value: %v", err)
+	sink = logSink{}
+	padded := newTestTransport(t, srv.URL, WithLogf(sink.logf), WithHeaders(map[string]string{"X-Example-Tenant": " padded-canary "}))
+	if _, err := padded.post(context.Background(), "/whole", nil, nil); err == nil || strings.Contains(err.Error(), "padded-canary") || strings.Contains(sink.String(), "padded-canary") {
+		t.Errorf("trimmed value: %v, log %q", err, sink.String())
 	}
 }
 
@@ -427,6 +449,7 @@ func TestTransport_EscapedErrorBodiesAreScrubbed(t *testing.T) {
 		_, _ = w.Write([]byte(body))
 	}))
 	defer srv.Close()
+	var sink logSink
 	header := WithHeaders(map[string]string{"X-Example-Tenant": secret})
 	clients := map[string]func(key string, opts ...Option) (Model, error){
 		"anthropic": func(key string, opts ...Option) (Model, error) { return NewAnthropic(srv.URL, key, "m", opts...) },
@@ -437,7 +460,7 @@ func TestTransport_EscapedErrorBodiesAreScrubbed(t *testing.T) {
 			key  string
 			opts []Option
 		}{"key": {secret, nil}, "header": {"", []Option{header}}} {
-			model, err := build(args.key, append(args.opts, WithRetryDelay(time.Millisecond))...)
+			model, err := build(args.key, append(args.opts, WithRetryDelay(time.Millisecond), WithLogf(sink.logf))...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -446,14 +469,20 @@ func TestTransport_EscapedErrorBodiesAreScrubbed(t *testing.T) {
 					// The second echo straddles the cut.
 					for _, pad := range []int{0, maxErrorBody - 30} {
 						status, body = code, `{"error":"`+strings.Repeat("x", pad)+echo+`"}`
+						sink = logSink{}
 						_, err := model.Complete(context.Background(), Request{})
+						// The error is the KB's text: the status and nothing of the body.
+						if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("HTTP %d;", code)) || strings.Contains(err.Error(), "error") ||
+							strings.Contains(err.Error(), "canary") || strings.Contains(err.Error(), "xxx") {
+							t.Errorf("%s %s %s %d pad %d: %v", provider, where, form, code, pad, err)
+						}
+						// The log is where the scrubbed body is.
 						want := fmt.Sprintf(`HTTP %d: {"error":"%s`, code, strings.Repeat("x", pad))
 						if pad == 0 {
 							want += `[redacted]"}`
 						}
-						if err == nil || !strings.Contains(err.Error(), want) ||
-							strings.Contains(err.Error(), "canary") || strings.Contains(err.Error(), `\u00`) {
-							t.Errorf("%s %s %s %d pad %d: %v", provider, where, form, code, pad, err)
+						if got := sink.String(); !strings.Contains(got, want) || strings.Contains(got, "canary") || strings.Contains(got, `\u00`) {
+							t.Errorf("%s %s %s %d pad %d: log %q", provider, where, form, code, pad, got)
 						}
 					}
 				}
@@ -499,26 +528,28 @@ func TestTransport_NestedEscapedEchoesAreScrubbed(t *testing.T) {
 func TestTransport_BlankPaddedKeyEchoesAreScrubbed(t *testing.T) {
 	const bare = `canary"key`
 	var body string
+	var sink logSink
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(400)
 		_, _ = w.Write([]byte(body))
 	}))
 	defer srv.Close()
 	for name, key := range map[string]string{"trailing space": bare + " ", "trailing tab": bare + "\t", "leading space": " " + bare} {
-		anthropic, err := NewAnthropic(srv.URL, key, "m")
+		anthropic, err := NewAnthropic(srv.URL, key, "m", WithLogf(sink.logf))
 		if err != nil {
 			t.Fatal(err)
 		}
-		openai, err := NewOpenAI(srv.URL, key, "m")
+		openai, err := NewOpenAI(srv.URL, key, "m", WithLogf(sink.logf))
 		if err != nil {
 			t.Fatal(err)
 		}
 		for provider, model := range map[string]Model{"anthropic": anthropic, "openai": openai} {
 			for form, echo := range map[string]string{"plain": "<" + bare + ">", "json": `{"error":"<canary\"key>"}`} {
 				body = echo
+				sink = logSink{}
 				_, err := model.Complete(context.Background(), Request{})
-				if err == nil || !strings.Contains(err.Error(), "<[redacted]>") || strings.Contains(err.Error(), "canary") {
-					t.Errorf("%s %s %s: %v", name, provider, form, err)
+				if err == nil || strings.Contains(err.Error(), "canary") || !strings.Contains(sink.String(), "<[redacted]>") || strings.Contains(sink.String(), "canary") {
+					t.Errorf("%s %s %s: %v, log %q", name, provider, form, err, sink.String())
 				}
 			}
 		}
@@ -532,12 +563,13 @@ func TestTransport_KeyStraddlingTheErrorCutIsScrubbed(t *testing.T) {
 		_, _ = w.Write([]byte(strings.Repeat("x", maxErrorBody-8) + canary))
 	}))
 	defer srv.Close()
-	_, err := newTestTransport(t, srv.URL).post(context.Background(), "/x", nil, nil)
+	var sink logSink
+	_, err := newTestTransport(t, srv.URL, WithLogf(sink.logf)).post(context.Background(), "/x", nil, nil)
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	if strings.Contains(err.Error(), canary[:6]) {
-		t.Errorf("a prefix of the key survived the cut: %v", err)
+	if strings.Contains(err.Error(), canary[:6]) || strings.Contains(sink.String(), canary[:6]) {
+		t.Errorf("a prefix of the key survived the cut: %v, log %q", err, sink.String())
 	}
 }
 

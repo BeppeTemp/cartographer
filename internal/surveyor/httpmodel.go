@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io"
+	"log"
 	"maps"
 	"net/http"
 	"net/url"
@@ -13,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf16"
@@ -35,6 +38,12 @@ var ErrModelUnavailable = errors.New("surveyor: model API unavailable")
 // modelError carries what the loop needs of a failed call without changing its
 // text: whether the provider was unavailable, and how many attempts timed out
 // on our side (the provider may still bill a request it was answering).
+//
+// Two texts leave a failed call, and they never mix. Error is the text for the
+// KB: the unit's note, the feed_error of a Source and the run report all quote
+// it, so it says the class of the failure and the status, never what the
+// endpoint or the network wrote. That text, scrubbed, goes to the Surveyor's
+// log (transport.failed and the status branch of once) and nowhere else.
 type modelError struct {
 	err         error
 	unavailable bool
@@ -103,6 +112,11 @@ func WithRetryDelay(d time.Duration) Option { return func(t *transport) { t.retr
 
 // WithTimeout sets the limit of one attempt; 0 keeps the default.
 func WithTimeout(d time.Duration) Option { return func(t *transport) { t.timeout = d } }
+
+// WithLogf sets where the text an endpoint answered with is written: the
+// Surveyor's log, and nowhere else (an error carries only the status). The
+// default is the standard logger.
+func WithLogf(f func(format string, args ...any)) Option { return func(t *transport) { t.logf = f } }
 
 // WithHeaders adds headers (name to value) to every request of the client. The
 // values are secrets: they are scrubbed from every error text and are not sent
@@ -222,6 +236,7 @@ type transport struct {
 	retryDelay    time.Duration
 	timeout       time.Duration
 	hc            *http.Client
+	logf          func(format string, args ...any)
 
 	configured map[string]string // as given by WithHeaders
 	extra      []headerField     // configured, checked and sorted by name
@@ -252,6 +267,9 @@ func newTransport(baseURL, key, model string, opts []Option) (*transport, error)
 		t.extra = append(t.extra, headerField{name, t.configured[name]})
 	}
 	t.secrets = secretsOf(t.key, t.extra)
+	if t.logf == nil {
+		t.logf = log.Printf
+	}
 	if t.timeout == 0 {
 		t.timeout = defaultTimeout
 	}
@@ -303,8 +321,31 @@ func secretsOf(key string, extra []headerField) []string {
 	}
 	var secrets []string
 	for _, v := range values {
+		secrets = append(secrets, v)
 		// The wire form too: Go trims the blanks around a value it sends.
-		secrets = append(secrets, v, strings.Trim(v, " \t"))
+		v = strings.Trim(v, " \t")
+		secrets = append(secrets, v)
+		// "<scheme> <secret>": a server may echo the second word alone.
+		if scheme, rest, ok := strings.Cut(v, " "); ok && scheme != "" && !strings.Contains(rest, " ") {
+			secrets = append(secrets, rest)
+		}
+	}
+	// scrub decodes the text it searches, and with it what a secret itself holds
+	// (a key with a literal "%41" reads "A" once the text is decoded): list each
+	// secret as the decoder leaves it after every layer.
+	for _, s := range slices.Clone(secrets) {
+		for depth := 0; depth < maxUnescapeDepth; depth++ {
+			next, _, _ := unescape(s)
+			if len(next) == len(s) {
+				break
+			}
+			s = next
+			secrets = append(secrets, s)
+		}
+	}
+	// The query form writes a space as "+".
+	for _, s := range slices.Clone(secrets) {
+		secrets = append(secrets, strings.ReplaceAll(s, " ", "+"))
 	}
 	for _, s := range slices.Clone(secrets) {
 		// What a JSON encoder makes of a value that is not valid UTF-8.
@@ -352,7 +393,7 @@ func (t *transport) scrub(s string) string {
 	// Byte i of text, decoded depth times, was read from s[starts[i]:ends[i]].
 	text := s
 	var starts, ends []int32
-	for depth := 1; strings.ContainsRune(text, '\\'); depth++ {
+	for depth := 1; strings.ContainsAny(text, `\%&`); depth++ {
 		next, from, to := unescape(text)
 		if len(next) == len(text) {
 			break // every escape makes the text shorter: none was left
@@ -380,6 +421,9 @@ func (t *transport) scrub(s string) string {
 	return out.String()
 }
 
+// entityRE is an HTML entity: numeric, or one of the five every encoder writes.
+var entityRE = regexp.MustCompile(`^&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|amp|lt|gt|quot|apos);`)
+
 // unescape decodes the backslash escapes of JSON and of Go's %q wherever they
 // are in s, which need not be valid JSON. Byte i of the result was read from
 // s[starts[i]:ends[i]].
@@ -401,6 +445,18 @@ func unescape(s string) (text string, starts, ends []int32) {
 // unescapeOne appends to out what the start of s stands for and returns how many
 // bytes of s that took: one plain byte when s does not start with an escape.
 func unescapeOne(out []byte, s string) ([]byte, int) {
+	switch {
+	case len(s) >= 3 && s[0] == '%':
+		if v, err := strconv.ParseUint(s[1:3], 16, 8); err == nil {
+			return append(out, byte(v)), 3
+		}
+	case s[0] == '&':
+		if m := entityRE.FindString(s[:min(len(s), 12)]); m != "" {
+			if d := html.UnescapeString(m); len(d) < len(m) {
+				return append(out, d...), len(m)
+			}
+		}
+	}
 	if len(s) < 2 || s[0] != '\\' {
 		return append(out, s[0]), 1
 	}
@@ -552,7 +608,7 @@ func (t *transport) once(ctx context.Context, path string, headers map[string]st
 		if ctx.Err() != nil {
 			return nil, "", false, ctx.Err()
 		}
-		return nil, "", true, &modelError{err: fmt.Errorf("surveyor: model request failed: %s", t.scrub(err.Error())), unavailable: true, timedOut: b2i(timedOutErr(err))}
+		return nil, "", true, t.failed("model request", err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
@@ -560,7 +616,7 @@ func (t *transport) once(ctx context.Context, path string, headers map[string]st
 		if ctx.Err() != nil {
 			return nil, "", false, ctx.Err()
 		}
-		return nil, "", true, &modelError{err: fmt.Errorf("surveyor: read model response: %s", t.scrub(err.Error())), unavailable: true, timedOut: b2i(timedOutErr(err))}
+		return nil, "", true, t.failed("read of the model response", err)
 	}
 	if len(data) > maxResponseBytes {
 		return nil, "", false, fmt.Errorf("surveyor: model response over %d bytes", maxResponseBytes)
@@ -569,20 +625,38 @@ func (t *transport) once(ctx context.Context, path string, headers map[string]st
 		return data, "", false, nil
 	}
 	// Scrub the whole body before cutting it: a secret echoed across the cut
-	// would otherwise leave a prefix of itself.
-	snippet := t.scrub(string(data))
-	if len(snippet) > maxErrorBody {
-		snippet = snippet[:maxErrorBody]
+	// would otherwise leave a prefix of itself. The text goes to the log and
+	// not into the error, which the KB receives: the endpoint chooses its words,
+	// and no list of spellings of a secret is complete.
+	detail := t.scrub(string(data))
+	if len(detail) > maxErrorBody {
+		detail = detail[:maxErrorBody]
 	}
-	msg := fmt.Sprintf("model API returned HTTP %d: %s", resp.StatusCode, snippet)
+	detail = oneLine(detail)
+	t.logf("surveyor: model API answered HTTP %d: %s", resp.StatusCode, detail)
+	msg := fmt.Sprintf("model API answered HTTP %d; the Surveyor's log has its text", resp.StatusCode)
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, "", false, fmt.Errorf("%w: %s", ErrModelAuth, msg)
+		return nil, "", false, &modelError{err: fmt.Errorf("%w: %s", ErrModelAuth, msg)}
 	}
-	herr := errors.New("surveyor: " + msg)
-	if resp.StatusCode >= 500 {
-		herr = &modelError{err: herr, unavailable: true}
-	}
+	herr := &modelError{err: errors.New("surveyor: " + msg), unavailable: resp.StatusCode >= 500}
 	return nil, resp.Header.Get("Retry-After"), retryable(resp.StatusCode), herr
+}
+
+// failed is the error of a call that got no answer, or no whole one. Go's text
+// for it can quote what the endpoint chose (a redirect's Location that cannot be
+// parsed or dialled), so Error says the class, which is certain, and where the
+// text is; the text goes to the log, scrubbed.
+func (t *transport) failed(what string, err error) *modelError {
+	class := what + " failed"
+	switch {
+	case timedOutErr(err):
+		class = what + " timed out"
+	// Windows answers WSAECONNREFUSED (10061), which is not its syscall.ECONNREFUSED.
+	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.Errno(10061)):
+		class = what + " was refused: connection refused"
+	}
+	t.logf("surveyor: %s: %s", class, oneLine(t.scrub(err.Error())))
+	return &modelError{err: errors.New("surveyor: " + class + "; the Surveyor's log has its text"), unavailable: true, timedOut: b2i(timedOutErr(err))}
 }
 
 func b2i(b bool) int {

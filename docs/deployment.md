@@ -877,6 +877,20 @@ case: `Authorization` and `x-api-key` (the key goes in `api_key_env`); `anthropi
 port drops the headers, `x-api-key` and `Authorization` for that hop and every later one of the chain, a return to the
 first host included.
 
+**What a failed model call says.** The error of a model call that the API answered says the status and nothing the
+endpoint wrote: `model API answered HTTP 400; the Surveyor's log has its text` (a 401 or 403 says `model API rejected
+the credential: model API answered HTTP 401; …`; a call with no answer says `model request failed`, `timed out` or `was
+refused: connection refused`, with the same pointer to the log, since Go's text for a redirect quotes the `Location` the
+endpoint chose). That is the text the unit's `Surveyor note`, a Source's `feed_error`,
+the run report to the server and the log's `run ended` lines quote, so the KB and the server never hold a word of the
+endpoint ([D100060](decisions/D100060-model-error-text-stays-out-of-the-kb.md)). The
+Surveyor's log has it, one line per attempt, `surveyor: model API answered HTTP <status>: <text>`, cut at 512 bytes and
+scrubbed of the key and of every header value, also when the endpoint repeats one escaped: as JSON (`\/`, `\u003d`,
+Go's `%q`), in a URL (`%2B`, and `+` for a space), as an HTML entity (numeric, `&amp;`, `&lt;`, `&gt;`, `&quot;`,
+`&apos;`), in any nesting of them up to eight layers, and for a header value of the form `<scheme> <secret>` the second
+word alone. A secret that itself holds `%41` or `&amp;` is searched as written and as decoded. Any other spelling
+(base64, say) is not recognised: that is why the log is the only place the text goes.
+
 The key table is `internal/surveyorconfig`. A task `kind` must be registered in the binary; a config can
 name only the kinds the binary registers: `ingest` (D1260), `poll` (§The `poll` task), `prompt` (§Prompt tasks), `synthesis` (D1263), `doctor` (§The `doctor` task) and `repair` (§The `repair` task).
 
@@ -1071,7 +1085,7 @@ skips the finished entries. Removed entries are counted, never acted on. A feed 
 `feed_error: <code>: <detail>` (`bad_field`, `recipe_shape`, `host_not_allowed`, `no_ingest_plan`,
 `ambiguous_ingest_plan`, `list_failed`, `fetch_failed`, `protocol_error`, `cursor_invalid`, `unit_refused`, `grant_exhausted`,
 `model_failed`) with the values of the connectors' credential variables replaced by `***`, and is retried at its interval. A Source whose `recipe` this Surveyor does not know, or that names none, is not such a feed (none is valid: a feed kept by an agent has no recipe, and no Surveyor owns it): it may be another perimeter's, and a stamp would delay that perimeter's poll and make its Source look broken, so it is left alone, never written, with one `poll leaves <kb>/<id> alone` log line per Source and per recipe name (a change of the name logs again, D2736); `source test --source <id>` still reports `recipe_unknown`.
-`model_failed` is a model call that failed (the API's error, one line, with the entry): the Source also gets
+`model_failed` is a model call that failed (the status of the API's answer, one line, with the entry; never the endpoint's own text, which only the Surveyor's log has, §Extra model headers): the Source also gets
 `feed_retry_after`, 15 minutes later, and the feed is polled again then if its interval is longer; a second failure of
 the same streak waits the interval. A 401 or 403 is written too, with no early retry, and still turns the profile off
 for the run. A system Source's model call, one per changed group, fails the same way (the entry is the group's key). The Atlas feeds view lists the code like any other.
@@ -1988,6 +2002,7 @@ What is promised across releases, the notice before a removal and the supported 
 - **0.33: new warnings, and `doctor` exits 1 more often**: the start log warns of an admin token on a non-loopback listener, a shared age identity, and `client` tokens with implicit secrets; `doctor` adds the checks `admin-token-exposed`, `shared-age-key`, `client-token-secrets`, `mcp-secret-binding` and `isolation not enforced`. A health script that treats a `doctor` warning as a failure needs the finding fixed or accepted.
 - **0.33: for a caller who cannot read the whole KB the ancestor chain is read from memory**: a `settings.yaml` changed outside the server (a `git pull` or an edit in the clone) shows to such a caller only at the next refresh.
 - **0.33: `import_session` carries a session of at most 125 operations and 1 MiB**, and a `concept_batch` refused for its size now points to `import_session`: split a larger import into sessions.
+- **0.34: a failed model call no longer quotes the endpoint in the KB**: the `Surveyor note` of a unit, a Source's `feed_error` and the run report say `model API answered HTTP <status>; the Surveyor's log has its text`, where they quoted the start of the answer; the log has the text, scrubbed ([D100060](decisions/D100060-model-error-text-stays-out-of-the-kb.md)). A 401 or 403 still says that the credential is refused. A script that matched the old words (`model API returned HTTP`) matches `model API answered HTTP`.
 - **0.34: `workspace bind` keeps the instructions block out of versioned files**: a new bind stores `instructions: local` and never writes a block into a file git tracks (`--instructions tracked` restores that, `none` writes no block). Bindings stored before keep `tracked` until `cartographer workspace bind …` is repeated; `cartographer doctor` names the command (`instructions_tracked`). A client older than 0.34 drops the key at its next sync and writes the block into the tracked file again: the binding is `tracked` once more and must be bound again (the next newer sync removes the block that stayed in an untracked local file).
 - **0.33: Helm chart**: a `token_file` entry is accepted without `extraEnvFrom`, and an entry that carries both `token` and `token_file` is refused at render.
 - **0.34: breaking: a `kind: client` token holds no secrets unless a rule says `secrets: allow`** ([D100033](decisions/D100033-client-secrets-default-none.md)). An omitted key now means `none` on its rules, read-only ones included, and legacy `scopes:` hold none: a refused call answers `secrets_restricted` and the KB's secret files are hidden in the Atlas. `human` tokens are untouched, except that the people behind a `kind: client` token with `proxy: true` lose secrets with it until the proxy token's rule says `secrets: allow`. In order: (1) on 0.33 the start log and `cartographer doctor` (`client-token-secrets`) name the tokens (`doctor` only on a machine that also has a client configuration, as without one it stops at `client-config`; elsewhere read the start log); (2) for each one that needs secrets (a service token that runs `cartographer mcp exec`, a hook or integration that calls `secret_resolve`, a dashboard that shows the secret files) write `secrets: allow` on its role rule, giving a role first to a token that has only `scopes:`, while one that does not need them writes `secrets: none`, or nothing; (3) write `allow` only once every replica runs 0.33, and remove it before a rollback to 0.32; (4) then upgrade to 0.34: during a rolling upgrade a 0.33 replica still allows what a 0.34 replica refuses for a token that did not write the key, so write the key first and upgrade after; (5) a rollback from 0.34 to 0.33 needs nothing, as 0.33 accepts the key and keeps the old default.
