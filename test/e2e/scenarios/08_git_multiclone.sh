@@ -103,6 +103,42 @@ CONCEPT_IN_B="${KBB}/data/shared/notes/from-a.md"
 assert_file_exists "$CONCEPT_IN_B"
 assert_file_contains "$CONCEPT_IN_B" "instance A"
 
+# --- A person removes a page from the history and force-pushes (AC-rewritten-remote-1) ---
+echo "[08] rewrite the remote's history, then restart A and write"
+mcp "$PORT_A" "kbA" '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"concept_write","arguments":{"id":"shared/notes/from-a","frontmatter":{"type":"note","title":"From A"},"body":"Concept created on instance A. CANARY","force":true}}}'
+for _ in $(seq 1 100); do
+    [[ -n "$(git -C "$BARE" log --oneline -SCANARY main)" ]] && break
+    sleep 0.2
+done
+if [[ -z "$(git -C "$BARE" log --oneline -SCANARY main)" ]]; then
+    echo "[FAIL] setup: the page to remove never reached the remote"
+    E2E_FAILURES=$((E2E_FAILURES + 1))
+fi
+PERSON="${DIR}/person"
+git clone "$BARE" "$PERSON" >/dev/null 2>&1
+git -C "$PERSON" reset -q --hard HEAD~1
+git -C "$PERSON" push -q --force origin main
+# A restart rather than waiting out the freshness window: the record is on disk.
+kill "$PID_A" 2>/dev/null
+wait "$PID_A" 2>/dev/null
+CARTOGRAPHER_AUTH=false K_SERVICE=e2e \
+    e2e_serve "${DIR}/srvA2.log" --config "$IDENT_CFG" --kb "$KBA" || { echo "[ERROR] server A not responding"; exit 1; }
+PID_A="$E2E_SERVE_PID"; PORT_A="$E2E_SERVE_PORT"
+mcp "$PORT_A" "kbA" '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"map_create","arguments":{"name":"after-rewrite","title":"After"}}}'
+for _ in $(seq 1 100); do
+    git -C "$BARE" cat-file -e "main:data/after-rewrite" 2>/dev/null && break
+    sleep 0.2
+done
+assert_file_exists "${KBA}/data/after-rewrite/index.md"
+assert_file_contains "${DIR}/srvA2.log" "history was rewritten"
+if git -C "$BARE" cat-file -e "main:data/after-rewrite/index.md" 2>/dev/null &&
+    [[ -z "$(git -C "$BARE" log --oneline -SCANARY main)" ]]; then
+    echo "[PASS] the removed commit stayed off the remote"
+else
+    echo "[FAIL] the remote: the write did not land, or the removed commit came back"
+    E2E_FAILURES=$((E2E_FAILURES + 1))
+fi
+
 # --- Report ---
 echo ""
 if [[ "$E2E_FAILURES" -eq 0 ]]; then

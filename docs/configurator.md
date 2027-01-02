@@ -1048,7 +1048,7 @@ subject, marked `*` when it would change; nothing is written. `--json` prints
 `{kb, branch, upstream, no_upstream?, identity, commits:[{sha, author, committer, subject, rewrite}], apply, rewritten, pushed, error?}` (`no_upstream: true` with an empty `upstream` on a branch never pushed, below; after a failed push, `rewritten` says the rewrite worked, `pushed` is `false` and `error` says why). With `--apply`, commits that already carry the identity are pushed without being rewritten.
 `--apply` replaces author and committer, keeping message (so the `Cartographer-Author`, `Cartographer-Token` and `Cartographer-Host` trailers stay as the record of who really wrote), tree and dates, logs the old → new count on stderr (the branch reflog records the command), and pushes through the normal path. A running service recomputes its sync status at its next sync or write.
 
-It refuses, with exit `2` and a one-line reason, when: there is no identity configured; the directory is
+It refuses, with exit `2` and a one-line reason, when: the remote's history was rewritten and the clone still holds the removed commits, or a published branch is gone ([concurrency](concurrency.md#remote-synchronization); the preview refuses too); there is no identity configured; the directory is
 not a git clone with an `origin`; `HEAD` is detached; a rebase or merge is in progress; the fetch fails (what
 is only local must be proven against the remote); the commits ahead of the upstream hold a merge
 or a root commit (a never-pushed branch accepts its root commit, below); any of them is already reachable from another remote ref (published history is never

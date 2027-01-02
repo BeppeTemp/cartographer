@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -653,6 +654,113 @@ func pushRemoteFile(t *testing.T, bare, branch, relPath, content, message string
 	run(clone, "add", relPath)
 	run(clone, "-c", "user.email=test@test", "-c", "user.name=test", "commit", "-m", message)
 	run(clone, "push", "origin", branch)
+}
+
+// AC-rewritten-remote-2
+// AC-rewritten-remote-3
+// AC-rewritten-remote-10
+func TestRewrittenRemote_SearchAndAnswersOfAStoppedKB(t *testing.T) {
+	t.Parallel()
+	k, bare := setupGitKBWithRemote(t)
+	k.SetDefaultIdentity("Ada Example", "ada@example.test")
+	if err := k.SyncOut(); err != nil {
+		t.Fatalf("seed SyncOut: %v", err)
+	}
+	branch, _ := gitx.Branch(k.Root)
+	sqlIdx, err := sqlindex.Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlIdx.Close()
+	s := New("test")
+	RegisterKBTools(s, k, Deps{SQLIndex: sqlIdx})
+	defer waitReadRefresh(k)
+	sync := func() {
+		t.Helper()
+		syncInForTest(t, k)
+	}
+	rewrite := func() {
+		t.Helper()
+		clone := filepath.Join(t.TempDir(), "person")
+		for _, args := range [][]string{{"clone", "-q", "-b", branch, bare, clone}, {"-C", clone, "reset", "-q", "--hard", "HEAD~1"}, {"-C", clone, "push", "-q", "--force", "origin", "HEAD:" + branch}} {
+			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+	}
+	page := "---\ntype: Note\ntitle: Person\n---\ncanaryword\n"
+
+	// Nothing waits: a read's background sync and the retry are enough.
+	pushRemoteFile(t, bare, branch, "data/notes/person.md", page, "person")
+	sync()
+	if res := callTool(t, s, "search", `{"query":"canaryword"}`); !strings.Contains(resultText(res), "notes/person") {
+		t.Fatalf("search before the rewrite: %s", resultText(res))
+	}
+	waitReadRefresh(k) // its refresh must not be the one that misses the rewrite
+	rewrite()
+	left := bareTip(t, bare, branch)
+	callTool(t, s, "concept_read", `{"id":"notes/person"}`)
+	waitReadRefresh(k)
+	k.RetryPush(time.Now())
+	if got := bareTip(t, bare, branch); got != left {
+		t.Errorf("the remote moved: %s, want %s", got, left)
+	}
+	if res := callTool(t, s, "search", `{"query":"canaryword"}`); strings.Contains(resultText(res), "notes/person") {
+		t.Errorf("search still finds the removed page: %s", resultText(res))
+	}
+
+	// A commit waits.
+	pushRemoteFile(t, bare, branch, "data/notes/person.md", page, "person")
+	sync()
+	if err := k.WriteFileAtomic("notes/waiting.md", []byte("---\ntype: Note\ntitle: Waiting\n---\nw\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.CommitOpAs("write waiting", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	rewrite()
+	k.SyncInWindow = time.Hour
+	if err := k.SyncOut(); !errors.Is(err, kb.ErrHistoryRewritten) {
+		t.Fatalf("SyncOut = %v", err)
+	}
+	write := json.RawMessage(`{"name":"later","title":"Later"}`)
+	for who, ctx := range map[string]context.Context{"operator": withOperator(authLocalContext()), "other": authLocalContext()} {
+		refused := s.callTool(ctx, "map_create", write)
+		status := s.callTool(ctx, "sync_status", json.RawMessage(`{}`))
+		for tool, res := range map[string]ToolResult{"map_create": refused, "sync_status": status} {
+			text := resultText(res)
+			if !strings.Contains(text, "rewritten") || strings.Contains(text, "rebase --onto") != (who == "operator") {
+				t.Errorf("%s, %s: %s", who, tool, text)
+			}
+		}
+		if !refused.IsError || !strings.Contains(resultText(status), "degraded") {
+			t.Errorf("%s: write refused=%v, status %s", who, refused.IsError, resultText(status))
+		}
+	}
+	if res := callTool(t, s, "concept_read", `{"id":"notes/waiting"}`); res.IsError {
+		t.Errorf("concept_read: %s", resultText(res))
+	}
+
+	multi := NewMultiKBServer("test")
+	multi.MountKB("kb-a", func(s *Server) { RegisterKBTools(s, k, Deps{}) })
+	store := auth.NewScopedTokenStore([]auth.ScopedToken{{Token: tokAdmin, Policy: auth.Policy{Admin: true}}})
+	multi.refreshPushHealth(context.Background())
+	_, body := healthAs(t, store.Middleware(multi.Handler()), tokAdmin)
+	entry := body["kbs"].([]any)[0].(map[string]any)
+	push, _ := entry["push"].(map[string]any)
+	remedy, _ := push["remedy"].(string)
+	if push["push_state"] != "degraded" || !strings.Contains(remedy, "rewritten") || strings.Contains(remedy, "git ") || strings.Contains(remedy, k.Root) {
+		t.Errorf("push = %v", push)
+	}
+}
+
+func bareTip(t *testing.T, bare, branch string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", bare, "rev-parse", branch).Output()
+	if err != nil {
+		t.Fatalf("git rev-parse: %v", err)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // waitReadRefresh blocks until k's background read-side SyncIn, if one is

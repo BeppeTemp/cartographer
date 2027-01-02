@@ -1,6 +1,7 @@
 ---
 topic: concurrency-git
 amends: D76, D721
+amended_by: D-new-rewritten-remote
 ---
 
 # D100025 — The push-health refresher pushes the commits left behind
