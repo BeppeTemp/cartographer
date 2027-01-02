@@ -2,6 +2,7 @@ package system
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -64,8 +66,11 @@ const verdictRules = `{"groups":[{"name":"g","rules":[
 
 // promStub answers the three endpoints the lister calls, each field being the
 // data of the answer. status replaces every answer; redirect sends the queries away.
+// base is the METRICS_URL of its lister: a path of its own, because another package's
+// test can dial this port after its server closed, and its request is not judged here.
 type promStub struct {
 	*httptest.Server
+	base             string
 	mu               sync.Mutex
 	flags, rules     string
 	ratio, days      string // the result arrays of the two queries of checks.json
@@ -80,11 +85,18 @@ func vector(value string) string {
 func newPromStub(t *testing.T) *promStub {
 	t.Helper()
 	s := &promStub{flags: cleanFlags, rules: verdictRules, ratio: vector("2.25"), days: vector("43.75")}
+	prefix := "/" + rand.Text()
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, own := strings.CutPrefix(r.URL.Path, prefix)
+		if !own {
+			t.Logf("the metrics stub got a stranger's request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.auth = append(s.auth, r.Header.Get("Authorization"))
-		if s.redirect != "" && r.URL.Path == "/api/v1/query" {
+		if s.redirect != "" && path == "/api/v1/query" {
 			http.Redirect(w, r, s.redirect, http.StatusFound)
 			return
 		}
@@ -95,7 +107,7 @@ func newPromStub(t *testing.T) *promStub {
 			return
 		}
 		var data string
-		switch r.URL.Path {
+		switch path {
 		case "/api/v1/status/flags":
 			data = s.flags
 		case "/api/v1/rules":
@@ -112,8 +124,37 @@ func newPromStub(t *testing.T) *promStub {
 		}
 		fmt.Fprintf(w, `{"status":"success","data":%s}`, data)
 	}))
+	s.base = s.URL + prefix
 	t.Cleanup(s.Close)
 	return s
+}
+
+// unauthorized are the Authorization headers of the recorded requests that lack the token.
+func (s *promStub) unauthorized() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(s.auth), func(h string) bool { return h == "Bearer "+verdictToken })
+}
+
+func TestPromStubJudgesOnlyItsOwnRequests(t *testing.T) {
+	s := newPromStub(t)
+	for _, tc := range []struct {
+		url    string
+		status int
+		want   []string
+	}{
+		{s.URL + "/api/v1/rules", http.StatusNotFound, []string{}}, // another test's request
+		{s.base + "/api/v1/rules", http.StatusOK, []string{""}},    // the lister's, had it lost its token
+	} {
+		resp, err := http.Get(tc.url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := s.unauthorized(); resp.StatusCode != tc.status || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: HTTP %d, recorded %q, want %d and %q", tc.url, resp.StatusCode, got, tc.status, tc.want)
+		}
+	}
 }
 
 func (s *promStub) set(f func()) {
@@ -124,7 +165,7 @@ func (s *promStub) set(f func()) {
 
 func verdictLister(t *testing.T, s *promStub, checks string) recipe.SystemRecipe {
 	t.Helper()
-	t.Setenv("METRICS_URL", s.URL)
+	t.Setenv("METRICS_URL", s.base)
 	t.Setenv("METRICS_TOKEN", verdictToken)
 	script, err := filepath.Abs(filepath.Join(verdictDir, "lister.py")) // the child runs in a temp directory
 	if err != nil {
@@ -190,10 +231,8 @@ func TestExampleVerdictsListingHoldsNoValue(t *testing.T) {
 			t.Errorf("%s holds a number: %q", e.Key, e.Content)
 		}
 	}
-	for _, h := range s.auth {
-		if h != "Bearer "+verdictToken {
-			t.Fatalf("a request went with Authorization %q", h)
-		}
+	if bad := s.unauthorized(); len(bad) > 0 || len(s.auth) == 0 {
+		t.Fatalf("requests without the token: %q of %d", bad, len(s.auth))
 	}
 	before, _ := ValidateListing(l.Entries, 8<<10)
 
@@ -289,10 +328,13 @@ func TestExampleVerdictsFailuresNameTheSignal(t *testing.T) {
 func TestExampleVerdictsFollowsNoRedirect(t *testing.T) {
 	var hits int
 	var mu sync.Mutex
-	away := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	landing := "/" + rand.Text() // another test's request to this port is not a followed redirect
+	away := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
-		hits++
+		if r.URL.Path == landing {
+			hits++
+		}
 	}))
 	defer away.Close()
 	s := newPromStub(t)
@@ -301,7 +343,7 @@ func TestExampleVerdictsFollowsNoRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.set(func() { s.redirect = away.URL })
+	s.set(func() { s.redirect = away.URL + landing })
 	_, err = r.ListSystem(context.Background(), v, recipe.Request{ID: "s/m"})
 	mu.Lock()
 	defer mu.Unlock()
