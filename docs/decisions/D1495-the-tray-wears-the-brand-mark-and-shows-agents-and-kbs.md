@@ -1,6 +1,6 @@
 ---
 topic: client-configurator
-amended_by: D1862
+amended_by: D1862, D-new-surveyor-failure-on-health
 ---
 
 # D1495 — The tray wears the brand mark and shows the agents and the KBs

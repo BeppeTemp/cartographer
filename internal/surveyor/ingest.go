@@ -400,7 +400,7 @@ func (in *ingestInstance) run(ctx context.Context, c ingestCand, rt Runtime) (Re
 	today := in.now().UTC().Format("2006-01-02")
 	if !claimable(str(fm, "status"), str(fm, "review_after"), today) {
 		in.skip(rt.KB, c.unit, "")
-		return Result{Summary: "unit " + c.unit + " taken meanwhile"}, nil
+		return Result{Summary: "unit " + c.unit + " taken meanwhile", Idle: true}, nil
 	}
 	// The connector of the Source is started before the claim: one that cannot
 	// start skips the unit for this run and leaves it open for another surveyor.
@@ -414,7 +414,7 @@ func (in *ingestInstance) run(ctx context.Context, c ingestCand, rt Runtime) (Re
 			if in.logf != nil {
 				in.logf("surveyor: unit %s skipped: connector %s unavailable: %v", c.unit, c.connector, err)
 			}
-			return Result{Summary: "unit " + c.unit + " skipped: connector " + c.connector + " unavailable"}, nil
+			return Result{Summary: "unit " + c.unit + " skipped: connector " + c.connector + " unavailable", Idle: true}, nil
 		}
 	}
 	claimArgs := map[string]any{
@@ -428,7 +428,7 @@ func (in *ingestInstance) run(ctx context.Context, c ingestCand, rt Runtime) (Re
 	_, err = callOK(rt.Tools, "concept_patch", claimArgs)
 	if isStale(err) {
 		in.skip(rt.KB, c.unit, "") // another replica won: the next candidate
-		return Result{Summary: "unit " + c.unit + " claimed by another replica"}, nil
+		return Result{Summary: "unit " + c.unit + " claimed by another replica", Idle: true}, nil
 	}
 	if err != nil {
 		in.skip(rt.KB, c.unit, "") // a refusal that is not stale leaves the unit as it was: do not offer it again at once
@@ -440,13 +440,13 @@ func (in *ingestInstance) run(ctx context.Context, c ingestCand, rt Runtime) (Re
 		// An empty Source block would run the loop blind: give the unit back for a
 		// later tick (it was readable in Next, so the failure is transient).
 		in.release(rt, c.unit, "source unreadable: "+brief(srcErr.Error()), nil)
-		return Result{Summary: "unit " + c.unit + " released (source unreadable)"}, nil
+		return Result{Summary: "unit " + c.unit + " released (source unreadable)", Idle: true}, nil
 	}
 	var inline *string
 	if c.asset != "" {
 		text, err := in.readAsset(rt.Tools, c.unit, c.asset)
 		if err != nil {
-			res := Result{Summary: "unit " + c.unit + " released (content asset unreadable)"}
+			res := Result{Summary: "unit " + c.unit + " released (content asset unreadable)", Idle: true}
 			in.release(rt, c.unit, "content asset unreadable: "+brief(err.Error()), nil)
 			return res, nil
 		}

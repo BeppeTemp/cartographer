@@ -58,6 +58,29 @@ func TestStatus_TwoServersBlocks(t *testing.T) {
 	}
 }
 
+// AC-surveyor-tray-warning-22
+func TestStatus_TwoServersSurveyorFailing(t *testing.T) {
+	a, b := newPullFixture(t, nil, "shared", "kb-a"), newPullFixture(t, nil, "shared", "kb-b")
+	b.skill, b.failing = "other", "shared"
+	dir, run := fleetSync(t, a, b)
+	if out, err := run(); err != nil {
+		t.Fatal(err, out)
+	}
+	s := serversStatus(t, dir)
+	if len(s.Servers[0].SurveyorFailing) != 0 || len(s.Servers[1].SurveyorFailing) != 1 || len(s.SurveyorFailing) != 1 {
+		t.Fatalf("servers = %+v", s.Servers)
+	}
+	line := s.SurveyorFailing[0]
+	if !strings.HasPrefix(line, "Surveyor on ") || strings.HasPrefix(line, "Surveyor on shared:") {
+		t.Fatalf("not the merged name: %q", line)
+	}
+	var out, errw bytes.Buffer
+	printServerLines(&out, &errw, s)
+	if i := strings.Index(out.String(), "server s2:"); i < 0 || strings.Index(out.String(), "  "+line) < i {
+		t.Errorf("line outside its server's block:\n%s", out.String())
+	}
+}
+
 // AC-client-multi-server-20
 func TestStatus_OneServerUnchanged(t *testing.T) {
 	var out, errw bytes.Buffer

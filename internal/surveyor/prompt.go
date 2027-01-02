@@ -273,7 +273,7 @@ func (p *promptTask) lastRun(kb string, tools ToolCaller, now time.Time) (at tim
 // Run drives the loop with the operator's instructions and writes the marker.
 func (p *promptTask) Run(ctx context.Context, _ *WorkItem, rt Runtime) (Result, error) {
 	if rt.Grant < promptMinGrant {
-		return Result{}, nil // not started: no marker, no stamp, still due
+		return Result{Idle: true}, nil // not started: no marker, no stamp, still due
 	}
 	start := p.now().UTC()
 	p.mu.Lock()

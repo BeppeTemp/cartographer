@@ -153,6 +153,9 @@ func printServerLines(w, errw io.Writer, s statusSnapshot) {
 	for _, line := range s.PushLag {
 		fmt.Fprintln(w, line)
 	}
+	for _, line := range s.SurveyorFailing {
+		fmt.Fprintln(w, line)
+	}
 }
 
 // printServerBlocks is printServerLines with two servers or more: one block per
@@ -188,6 +191,9 @@ func printServerBlocks(w, errw io.Writer, s statusSnapshot) {
 			fmt.Fprintf(w, "  KB not mounted: %s — %s\n", escapeControl(k.Name), escapeControl(k.Reason))
 		}
 		for _, line := range srv.PushLag {
+			fmt.Fprintln(w, "  "+line)
+		}
+		for _, line := range srv.SurveyorFailing {
 			fmt.Fprintln(w, "  "+line)
 		}
 	}

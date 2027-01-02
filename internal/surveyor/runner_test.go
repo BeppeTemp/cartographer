@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/BeppeTemp/cartographer/internal/componentproto"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -596,6 +600,65 @@ func TestRunnerModelAuthFailureRaisesAnAlarmOnTheRun(t *testing.T) {
 	}
 }
 
+// AC-surveyor-tray-warning-4
+func TestRunnerReportsAnErrorOfNextOnceAnHour(t *testing.T) {
+	k := &noopKind{nextFn: func() (*WorkItem, error) { return nil, errors.New("boom") }}
+	rb := &reporterBeat{beatFunc: func(State) {}}
+	f := newFixture(t, []string{"local"}, []*noopKind{k}, func(_ *Config, o *RunnerOptions) { o.Heartbeat = rb })
+	f.r.Run(context.Background(), true)
+	f.r.Run(context.Background(), true)
+	if len(rb.runs) != 1 || rb.runs[0].Outcome != "failed" || rb.runs[0].KB != "kb-a" || rb.runs[0].Task != "noop0" || rb.runs[0].ID == "" {
+		t.Fatalf("runs = %+v", rb.runs)
+	}
+	f.clock.set(f.clock.Now().Add(nextReportEvery))
+	f.r.Run(context.Background(), true)
+	if len(rb.runs) != 2 || rb.runs[0].ID == rb.runs[1].ID {
+		t.Fatalf("after an hour: %+v", rb.runs)
+	}
+}
+
+// AC-surveyor-tray-warning-6
+func TestRunnerModelUnreachableIsTheModelsOutageOnly(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	_, refused := newTestTransport(t, srv.URL).post(context.Background(), "/x", nil, []byte("{}"))
+	rb := &reporterBeat{beatFunc: func(State) {}}
+	f := newFixture(t, []string{"local"}, []*noopKind{{}}, func(_ *Config, o *RunnerOptions) { o.Heartbeat = rb })
+	meridian := fmt.Errorf("call: %w", &net.OpError{Op: "dial", Err: errors.New("connection refused")})
+	for _, err := range []error{refused, meridian} {
+		f.r.finished(context.Background(), TaskSpec{Kind: "prompt"}, "kb-a", "run-x", time.Now(), Result{}, err, false)
+	}
+	if rb.runs[0].Alarm != "model_unreachable" || rb.runs[1].Alarm != "" {
+		t.Fatalf("runs = %+v", rb.runs)
+	}
+}
+
+type failingBeat struct {
+	reporterBeat
+	names string
+}
+
+func (b *failingBeat) Failing(kb, task string) bool { return kb+"/"+task == b.names }
+
+// AC-surveyor-tray-warning-7
+func TestRunnerReportsAnIdleRepairOnlyWhileItIsFailing(t *testing.T) {
+	rb := &failingBeat{reporterBeat: reporterBeat{beatFunc: func(State) {}}}
+	f := newFixture(t, []string{"local"}, []*noopKind{{}}, func(_ *Config, o *RunnerOptions) { o.Heartbeat = rb })
+	idle := func() {
+		f.r.finished(context.Background(), TaskSpec{Kind: "repair"}, "kb-a", "run-x", time.Now(), Result{}, nil, true)
+	}
+	idle()
+	rb.names = "kb-a/repair"
+	idle()
+	if len(rb.runs) != 1 || rb.runs[0].Outcome != "ok" {
+		t.Fatalf("runs = %+v", rb.runs)
+	}
+	b := &Beater{answer: &client.HeartbeatAnswer{Failing: map[string][]string{"kb-a": {"repair"}}}}
+	if !b.Failing("kb-a", "repair") || b.Failing("kb-b", "repair") {
+		t.Fatal("the Beater does not read the answer")
+	}
+}
+
 func TestRunnerDoesNotReportAbandonedOrIdleNoModelTasks(t *testing.T) {
 	// A task cut by shutdown is not a failure to report.
 	ctx, cancel := context.WithCancel(context.Background())
@@ -714,5 +777,25 @@ func TestRunnerBackoffSurvivesARunThatSpentTokensWithoutAnAnswer(t *testing.T) {
 	f.r.Run(context.Background(), true)
 	if _, down := f.r.down["local"]; down {
 		t.Error("an answered run left the backoff set")
+	}
+}
+
+type idleRuns struct {
+	Heartbeat
+	got []Run
+}
+
+func (r *idleRuns) Finished(run Run) { r.got = append(r.got, run) }
+
+// A task that did no work is not a good run: it would end a failing series.
+func TestRunnerReportsATaskThatDidNoWorkAsNotOK(t *testing.T) {
+	rec := &idleRuns{}
+	r := &Runner{opt: RunnerOptions{Heartbeat: rec, Now: time.Now}}
+	for _, res := range []Result{{Idle: true}, {Budget: true}} {
+		r.finished(context.Background(), TaskSpec{Kind: "ingest"}, "kb-a", "run", time.Now(), res, nil, false)
+	}
+	if len(rec.got) != 2 || rec.got[0].Outcome != componentproto.OutcomeSkipped ||
+		rec.got[1].Outcome != componentproto.OutcomeBudgetExhausted {
+		t.Fatalf("runs = %+v", rec.got)
 	}
 }

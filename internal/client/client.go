@@ -311,6 +311,9 @@ type HealthKB struct {
 	// Push is set while the KB's push failed or its commits stay unpushed past
 	// a few minutes; absent otherwise and on a server that predates it.
 	Push *HealthPush `json:"push,omitempty"`
+	// Surveyor is set while a Surveyor task on the KB is failing, for a caller
+	// that writes the whole KB.
+	Surveyor *HealthSurveyor `json:"surveyor,omitempty"`
 }
 
 // HealthPush is the push state of one KB as /health reports it.
@@ -1168,6 +1171,9 @@ type HeartbeatAnswer struct {
 	RunsWanted      bool      `json:"runs_wanted"`
 	Protocol        int       `json:"protocol"`
 	MinProtocol     int       `json:"min_protocol"`
+	// Failing names, per accepted KB, the task kinds of the perimeter whose
+	// last run failed; absent when there is none.
+	Failing map[string][]string `json:"failing,omitempty"`
 }
 
 // Heartbeat posts a surveyor's declaration (a JSON-encodable object that
