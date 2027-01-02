@@ -105,14 +105,20 @@ func Remove(baseDir, path, begin, end string, dryRun bool) (removed bool, err er
 // the same write. prepare must leave the marker lines alone; its error stops the
 // removal.
 func RemoveAfter(baseDir, path, begin, end string, dryRun bool, prepare func(content string) (string, error)) (removed bool, err error) {
+	return RemoveAfterKeepEmpty(baseDir, path, begin, end, dryRun, prepare, false)
+}
+
+// RemoveAfterKeepEmpty is RemoveAfter with keepEmpty: the caller's decision that a
+// file the removal leaves empty stays, written with what is left, instead of going.
+func RemoveAfterKeepEmpty(baseDir, path, begin, end string, dryRun bool, prepare func(content string) (string, error), keepEmpty bool) (removed bool, err error) {
 	err = safewrite.RetryChanged(func() error {
-		removed, err = removeOnce(baseDir, path, begin, end, dryRun, prepare)
+		removed, err = removeOnce(baseDir, path, begin, end, dryRun, prepare, keepEmpty)
 		return err
 	})
 	return removed, err
 }
 
-func removeOnce(baseDir, path, begin, end string, dryRun bool, prepare func(string) (string, error)) (bool, error) {
+func removeOnce(baseDir, path, begin, end string, dryRun bool, prepare func(string) (string, error), keepEmpty bool) (bool, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -143,7 +149,7 @@ func removeOnce(baseDir, path, begin, end string, dryRun bool, prepare func(stri
 	if dryRun {
 		return true, nil
 	}
-	if strings.TrimSpace(stripped) == "" {
+	if strings.TrimSpace(stripped) == "" && !keepEmpty {
 		// A listed leaf link is never removed: the file is rewritten through it.
 		if err := safewrite.RemoveIfUnchanged(baseDir, path, data); !errors.Is(err, safewrite.ErrLinkedLeaf) {
 			return err == nil, err

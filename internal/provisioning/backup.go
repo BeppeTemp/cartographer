@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -531,36 +532,119 @@ func copyLeaving(opts ApplyOptions, rows []ManagedFile, folderOf func(ManagedFil
 // unchangedOnDisk reports whether base holds what mf records, or nothing. No
 // recorded hash, a non-plain file or a failed hash reads as changed.
 func unchangedOnDisk(opts ApplyOptions, mf ManagedFile, base string, owned []string) bool {
+	return diskStateOf(opts.Provider, mf, base, owned) == diskUnchanged
+}
+
+// diskState is what base holds of the files a lockfile row names, against its recorded hash.
+type diskState int
+
+const (
+	diskUnchanged  diskState = iota // nothing is there, or what is there is what was recorded
+	diskNoHash                      // something is there and no hash was recorded to compare it with
+	diskEdited                      // what is there differs from what was recorded
+	diskUnreadable                  // a file could not be read at all
+)
+
+// diskStateOf is unchangedOnDisk with the reason it says no.
+func diskStateOf(provider configurator.Provider, mf ManagedFile, base string, owned []string) diskState {
 	present, plain := false, true
 	for _, rel := range owned {
 		info, err := os.Lstat(filepath.Join(base, filepath.FromSlash(rel)))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
+		if err != nil {
+			// Not even a stat: an unreadable folder, not an edit (#2218).
+			return diskUnreadable
+		}
 		present = true
-		plain = plain && err == nil && info.Mode().IsRegular()
+		plain = plain && info.Mode().IsRegular()
 	}
 	if !present {
-		return true
+		return diskUnchanged
 	}
-	if !plain || mf.MaterializedHash == "" {
-		return false
+	// A link or special file is an edit: hashing it would follow or wait on it.
+	if !plain {
+		return diskEdited
+	}
+	if mf.MaterializedHash == "" {
+		return diskNoHash
 	}
 	if mf.Kind == "agent" {
 		full := filepath.Join(base, owned[0])
 		data, err := os.ReadFile(full)
 		if err != nil {
-			return false
+			return diskUnreadable
 		}
 		hash := contract.HashArtifactFiles([]contract.ArtifactFile{{Path: contract.AgentHashPath(mf.Name), Content: data}})
-		return hash == mf.MaterializedHash || opts.Provider == configurator.ProviderKiro && kiroUpgradeAccepted(mf, full, data)
+		if hash == mf.MaterializedHash || provider == configurator.ProviderKiro && kiroUpgradeAccepted(mf, full, data) {
+			return diskUnchanged
+		}
+		return diskEdited
 	}
 	set := map[string]bool{}
 	for _, rel := range owned {
 		set[rel] = true
 	}
 	hash, err := contentHashDirManaged(mf, base, set)
-	return err == nil && hash == mf.MaterializedHash
+	if err != nil {
+		return diskUnreadable
+	}
+	if hash == mf.MaterializedHash {
+		return diskUnchanged
+	}
+	return diskEdited
+}
+
+// FolderDrift returns one finding per artifact of rows whose files a prune of
+// today's destination must not take from a folder the lockfile names besides it
+// (AC-no-lost-data-9): gone or unchanged the prune takes them; edited stays as
+// DriftModified, recorded with no hash as DriftUnknown, unreadable as DriftError.
+func FolderDrift(lock Lock, rows []ManagedFile, provider configurator.Provider, baseDir string) []DriftFinding {
+	var out []DriftFinding
+	// One judgment per artifact and folder: the rows of a moved artifact name more than one.
+	done := map[string]bool{}
+	for _, mf := range rows {
+		if mf.Kind != "agent" && mf.Kind != "skill" && mf.Kind != "hook" {
+			continue
+		}
+		// lockedFolder answers "" for a path no cell of the provider names.
+		folder := lockedFolder(provider)(mf)
+		key := mf.Kind + "\x00" + mf.Name + "\x00" + folder
+		if done[key] {
+			continue
+		}
+		done[key] = true
+		today, _, ok := managedDest(mf, provider, baseDir, lock.ScopeOf())
+		if ok && mf.Kind == "agent" {
+			// managedDest answers the recorded path back for an agent; the destination is the cell (AC-no-lost-data-9).
+			today = contract.DestDirScoped("agent", mf.Name, provider, lock.ScopeOf())
+			ok = today != ""
+		}
+		if !ok || folder == "" || folder == today {
+			continue
+		}
+		dirRel := folder
+		owned := slices.Sorted(maps.Keys(ownedPaths(lock.Managed, mf, folder)))
+		if mf.Kind == "agent" {
+			// The agent's file is the only thing it owns in its folder.
+			dirRel, owned = path.Dir(folder), []string{path.Base(folder)}
+		}
+		base := filepath.Join(baseDir, filepath.FromSlash(dirRel))
+		var reason string
+		switch diskStateOf(provider, mf, base, owned) {
+		case diskUnchanged:
+			continue
+		case diskNoHash:
+			reason = DriftUnknown
+		case diskEdited:
+			reason = DriftModified
+		case diskUnreadable:
+			reason = DriftError
+		}
+		out = append(out, DriftFinding{Kind: mf.Kind, Name: mf.Name, Path: filepath.ToSlash(dirRel), Reason: reason})
+	}
+	return out
 }
 
 // removalCopy reports whether dir holds the copy taken before a removal.

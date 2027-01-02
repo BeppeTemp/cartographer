@@ -309,19 +309,29 @@ func TestCodexLooseKey_EnvKeyInTheBlockAndBelowIsNotLost(t *testing.T) {
 	}
 }
 
-func TestRemoveCodexBlock_RefusesAKeyThatWouldChangeTable(t *testing.T) {
+// A table in the block that is not the removed server's moves out with the keys
+// below the block that belong to it, instead of going with the block or making
+// the removal refuse (AC-no-lost-data-3).
+func TestRemoveCodexBlock_MovesATableThatIsNotOursOut(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, ".codex", "config.toml")
 	before := "[tui]\ntheme = \"dark\"\n" + codexMCPBlockBegin + "\n[profiles.p]\nmodel = \"m\"\n" + codexMCPBlockEnd + "\nmy_key = \"x\"\n"
 	writeText(t, path, before)
+	none := func(string) bool { return false }
 	for _, dryRun := range []bool{true, false} {
-		removed, err := RemoveCodexBlock(dir, path, codexMCPBlockBegin, codexMCPBlockEnd, dryRun)
-		if removed || err == nil || !strings.Contains(err.Error(), `"my_key"`) {
-			t.Fatalf("removed = %v, err = %v, want a refusal naming the key", removed, err)
+		removed, err := RemoveCodexBlock(dir, path, codexMCPBlockBegin, codexMCPBlockEnd, none, dryRun)
+		if err != nil || !removed {
+			t.Fatalf("removed = %v, err = %v, want the block removed", removed, err)
 		}
-	}
-	if got := readText(t, path); got != before {
-		t.Errorf("the file changed:\n%s", got)
+		if dryRun {
+			if got := readText(t, path); got != before {
+				t.Errorf("a dry run wrote:\n%s", got)
+			}
+			continue
+		}
+		if got, want := readText(t, path), "[tui]\ntheme = \"dark\"\n[profiles.p]\nmodel = \"m\"\nmy_key = \"x\"\n"; got != want {
+			t.Errorf("the file is\n%q\nwant\n%q", got, want)
+		}
 	}
 }
 

@@ -412,6 +412,70 @@ func TestApply_Codex_Hook_MigrationKeepsForeignTablesInsideTheBlock(t *testing.T
 	}
 }
 
+// AC-no-lost-data-5: the marker lines of a hook block inside a multi-line string
+// are text a client wrote, not a block of ours. Pruning the hook succeeds and
+// config.toml is byte-identical: cutting by line would have taken the string
+// with it, and blocktext alone calls a lone marker line corrupted.
+func TestPruneManaged_Codex_Hook_QuotedMarkersAreText(t *testing.T) {
+	const (
+		begin = "# cartographer:hook:notify:begin\n"
+		end   = "# cartographer:hook:notify:end\n"
+	)
+	for _, tc := range []struct{ name, content string }{
+		{"both markers", "note = \"\"\"\n" + begin + "some text of the person\n" + end + "\"\"\"\n"},
+		{"one marker", "note = \"\"\"\n" + begin + "some text of the person\n\"\"\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseDir := t.TempDir()
+			configPath := filepath.Join(baseDir, ".codex", "config.toml")
+			content := "model = \"gpt-5\"\n\n" + tc.content
+			if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			managed := []provisioning.ManagedFile{{Kind: "hook", Name: "notify", Path: ".codex/hooks/notify/hook.json", ContentHash: "h"}}
+			if _, err := provisioning.PruneManaged(managed, baseDir, false); err != nil {
+				t.Errorf("prune refused: %v", err)
+			}
+			if data, err := os.ReadFile(configPath); err != nil || string(data) != content {
+				t.Errorf("config.toml changed (%v):\n%s", err, data)
+			}
+		})
+	}
+}
+
+// AC-no-lost-data-6: a real hook block and a quoted marker of the same block in
+// the same file: the prune is refused with a reason naming the file, and
+// config.toml is byte-identical.
+func TestPruneManaged_Codex_Hook_RefusesAMarkerInsideAString(t *testing.T) {
+	baseDir := t.TempDir()
+	configPath := filepath.Join(baseDir, ".codex", "config.toml")
+	content := "# cartographer:hook:notify:begin\n" +
+		"[[hooks.PostToolUse]]\n" +
+		"matcher = \"concept_write\"\n" +
+		"# cartographer:hook:notify:end\n" +
+		"note = \"\"\"\n" +
+		"# cartographer:hook:notify:begin\n" +
+		"# cartographer:hook:notify:end\n" +
+		"\"\"\"\n"
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	managed := []provisioning.ManagedFile{{Kind: "hook", Name: "notify", Path: ".codex/hooks/notify/hook.json", ContentHash: "h"}}
+	_, err := provisioning.PruneManaged(managed, baseDir, false)
+	if err == nil || !strings.Contains(err.Error(), configPath) {
+		t.Fatalf("err = %v, want a refusal naming %s", err, configPath)
+	}
+	if data, _ := os.ReadFile(configPath); string(data) != content {
+		t.Errorf("config.toml changed:\n%s", data)
+	}
+}
+
 // An inline one-liner carries no path marker: its D58 orphan is recognized by
 // its command alone (D127), and a user's identical-looking hook elsewhere with
 // a different command is not taken.

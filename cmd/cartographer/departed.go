@@ -191,7 +191,7 @@ func removeDepartedEntries(out io.Writer, cfg *clientconfig.Config, providers []
 	prefix := dryPrefix(dryRun)
 	all := !slices.ContainsFunc(cfg.Agents, func(p string) bool { return !slices.Contains(providers, p) })
 	var left []clientconfig.DepartedServer
-	for _, gone := range cfg.Departed {
+	for _, gone := range slices.Concat(cfg.Departed, cfg.Replaced) {
 		server := escapeControl(gone.Name)
 		if !gone.Announced {
 			fmt.Fprintf(out, "%s[%s] no longer in servers: its entries are removed\n", prefix, server)
@@ -244,7 +244,7 @@ func removeDepartedEntries(out io.Writer, cfg *clientconfig.Config, providers []
 		}
 	}
 	if !dryRun {
-		cfg.Departed = left
+		cfg.Departed, cfg.Replaced = left, nil
 	}
 	return nil
 }

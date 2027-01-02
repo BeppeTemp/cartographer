@@ -7,6 +7,7 @@ package configurator
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -314,18 +315,48 @@ func checkCodexDuplicateKeys(content string) error {
 }
 
 // RemoveCodexBlock is blocktext.Remove for a block of config.toml: the loose
-// keys of its server tables go with it, in the same write. A result Codex could
-// not read, or that gives a key another table, is refused.
-func RemoveCodexBlock(baseDir, path, begin, end string, dryRun bool) (bool, error) {
+// keys of its server tables go with it, in the same write. owns says which
+// server names the block holds; every other table inside it moves out just
+// before the block, with the keys below the block that belong to it (D126), so
+// a removal never takes text Cartographer did not write. A result Codex could
+// not read, or that gives a key another table, is refused. An empty config.toml
+// the ledger holds is the person's: it stays, empty, when the block leaves (AC-no-lost-data-7).
+func RemoveCodexBlock(baseDir, path, begin, end string, owns func(server string) bool, dryRun bool) (bool, error) {
 	id, _ := codexMarkerBlockID(begin)
-	return blocktext.RemoveAfter(baseDir, path, begin, end, dryRun, func(content string) (string, error) {
-		content = dropCodexLooseKeys(content, func(k codexLooseKey) bool { return k.blockID == id })
+	if data, err := os.ReadFile(path); err == nil {
+		// Before blocktext looks for the block: a marker line inside a string is a client's text.
+		quoted, err := WhereCodexMarkers(path, string(data), begin, end)
+		if err != nil {
+			return false, err
+		}
+		if quoted {
+			return false, nil
+		}
+	}
+	rel := LedgerRel(baseDir, path)
+	keepEmpty := rel != "" && WasEmpty(baseDir, rel)
+	// The record is forgotten only once this removal leaves the file empty.
+	var leftEmpty bool
+	removed, err := blocktext.RemoveAfterKeepEmpty(baseDir, path, begin, end, dryRun, func(content string) (string, error) {
+		content, _ = evictCodexTables(content, begin, end, func(key []string) bool {
+			return len(key) >= 2 && key[0] == "mcp_servers" && owns(key[1])
+		})
+		content = dropCodexLooseKeys(content, func(k codexLooseKey) bool {
+			return k.blockID == id && owns(k.key[1])
+		})
 		next, _ := blocktext.ReplaceBlock(content, begin, end, "")
+		leftEmpty = strings.TrimSpace(next) == ""
 		if err := checkCodexRemoval(content, id, string(stripBOM([]byte(next)))); err != nil {
 			return "", newUnusableConfig(path, fmt.Sprintf("existing file %s cannot be rewritten: %v; nothing was written, fix the file by hand and retry", path, err))
 		}
 		return content, nil
-	})
+	}, keepEmpty)
+	if err == nil && keepEmpty && leftEmpty && !dryRun {
+		if ferr := ForgetEmpty(baseDir, rel); ferr != nil {
+			return removed, ferr
+		}
+	}
+	return removed, err
 }
 
 // checkCodexRemoval checks next, content without the block id. The keys below a
