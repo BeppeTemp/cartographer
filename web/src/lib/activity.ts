@@ -127,6 +127,14 @@ export function isSurveyorAuthor(author: string): boolean {
   return author === "surveyor" || author.startsWith("surveyor/");
 }
 
+/** The token to show beside an author, or nothing when it says nothing: absent,
+ *  the author again, `local-admin` (a server with auth off, or its own upkeep:
+ *  it names nobody) or a Surveyor's, whose author label already names it. */
+export function shownToken(author: string, token: string | undefined): string | undefined {
+  if (!token || token === author || token === "local-admin" || isSurveyorAuthor(author)) return undefined;
+  return token;
+}
+
 /** Who a timeline row names: `by` made the change the row's time belongs to
  *  (`last_author`), `also` changed the concept earlier in the window. `authors`
  *  is what the tab shows (the people tab has dropped the Surveyor's). When the

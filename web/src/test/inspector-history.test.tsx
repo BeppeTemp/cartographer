@@ -67,6 +67,39 @@ describe("the Inspector History tab", () => {
     expect(screen.queryByText("Assets")).not.toBeInTheDocument();
   });
 
+  // AC-K103-11, AC-K103-13
+  it("shows the token beside the author only when it adds something", async () => {
+    const rev = (n: number, author: string, token?: string) => ({
+      sha: `${n}`.repeat(40),
+      at: "2026-01-02T10:00:00Z",
+      author,
+      token,
+      subject: `Revision ${n}`,
+      path: "infra/a.md",
+    });
+    const revisions = [
+      rev(1, "Service Account", "user:ada"),
+      rev(2, "Service Account"),
+      rev(3, "person-a", "person-a"),
+      rev(4, "user", "local-admin"),
+      rev(5, "surveyor/ops/w-1", "surveyor-token"),
+    ];
+    setup({ "/history": () => history({ revisions }), "/assets": notExpanded });
+    await userEvent.setup().click(screen.getByRole("tab", { name: "History" }));
+    await screen.findByText("Revision 1");
+    const named = [...document.querySelectorAll(".concept-history__meta")].map((m) =>
+      [...m.querySelectorAll("span")].map((s) => s.textContent),
+    );
+    expect(named).toEqual([
+      ["Service Account", "user:ada"],
+      ["Service Account"],
+      ["person-a"],
+      ["user"],
+      ["surveyor/ops/w-1"],
+    ]);
+    expect(screen.getByTitle("The token that made the write")).toHaveTextContent("user:ada");
+  });
+
   it("says when the list is truncated and shows the server's note", async () => {
     setup({ "/history": () => history({ truncated: true, note: "no git history here" }), "/assets": notExpanded });
     await userEvent.setup().click(screen.getByRole("tab", { name: "History" }));

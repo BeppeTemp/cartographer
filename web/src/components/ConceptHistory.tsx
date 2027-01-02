@@ -3,6 +3,7 @@ import { fetchAssets, fetchHistory } from "../api/client";
 import type { AssetEntry, ConceptHistory as History } from "../api/types";
 import { EntriesSkeleton, relativeDay } from "./Page";
 import { ErrorState } from "./States";
+import { shownToken } from "../lib/activity";
 
 interface Props {
   kb: string;
@@ -59,18 +60,22 @@ export function ConceptHistory({ kb, conceptId }: Props) {
           </p>
         ) : (
           <ol className="concept-history__list">
-            {history.revisions.map((r) => (
-              <li key={r.sha} className="concept-history__rev">
-                <p className="concept-history__subject">{r.subject}</p>
-                <p className="concept-history__meta">
-                  <time dateTime={r.at} title={new Date(r.at).toLocaleString("en")}>
-                    {relativeDay(r.at)}
-                  </time>
-                  <span>{r.author}</span>
-                  <code>{r.sha.slice(0, 7)}</code>
-                </p>
-              </li>
-            ))}
+            {history.revisions.map((r) => {
+              const token = shownToken(r.author, r.token);
+              return (
+                <li key={r.sha} className="concept-history__rev">
+                  <p className="concept-history__subject">{r.subject}</p>
+                  <p className="concept-history__meta">
+                    <time dateTime={r.at} title={new Date(r.at).toLocaleString("en")}>
+                      {relativeDay(r.at)}
+                    </time>
+                    <span>{r.author}</span>
+                    {token && <span title="The token that made the write">{token}</span>}
+                    <code>{r.sha.slice(0, 7)}</code>
+                  </p>
+                </li>
+              );
+            })}
           </ol>
         )}
         {history.truncated && <p className="inspector__hint">Older revisions are not shown.</p>}
