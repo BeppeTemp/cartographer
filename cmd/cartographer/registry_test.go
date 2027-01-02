@@ -42,6 +42,63 @@ func TestServeRefusesUnusableRegistry(t *testing.T) {
 	}
 }
 
+// git.identities_only without a usable identity stops the start, in one line.
+func TestServeRefusesGitIdentitiesOnlyWithoutIdentity(t *testing.T) {
+	for _, name := range []string{"CARTOGRAPHER_DATA", "CARTOGRAPHER_HTTP", "CARTOGRAPHER_CONFIG"} {
+		t.Setenv(name, "")
+	}
+	head := "data: '" + filepath.ToSlash(t.TempDir()) + "'\ngit:\n"
+	const on = "  identities_only: true\n"
+	const def = "  identities:\n    default: \"Service Account <service@example.com>\"\n"
+	for _, c := range []struct{ yaml, want string }{
+		// AC-git-identities-only-1
+		{head + "  identities:\n    kb-a: \"\"\n", ""},
+		{head + "  identities_only: false\n  identities:\n    kb-a: \"no email\"\n", ""},
+		// AC-git-identities-only-2
+		{head + on, "git.identities.default"},
+		// AC-git-identities-only-3
+		{head + on + def + "    kb-a: \"\"\n", "git.identities.kb-a"},
+		{head + on + def + "    kb-a: \"no email\"\n", "git.identities.kb-a"},
+		// AC-git-identities-only-4
+		{head + on + def, ""},
+		{head + on + "  identity: \"Ada <ada@example.com>\"\n", ""},
+		{head + on + "  author_name: Ada\n  author_email: ada@example.com\n", ""},
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(c.yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := loadServeConfig(serveFlagSet(), config.FlagOverrides{}, path)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%q: %v", c.yaml, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), "git.identities_only") ||
+			!strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "\n")):
+			t.Errorf("%q: got %v, want one line with %q", c.yaml, err, c.want)
+		}
+	}
+}
+
+// A mistyped git.identities_only stops the start too, in one line: the key
+// cannot be honoured, so the server must not run on the wrong reading of it.
+func TestServeRefusesGitIdentitiesOnlyBadValue(t *testing.T) {
+	for _, name := range []string{"CARTOGRAPHER_DATA", "CARTOGRAPHER_HTTP", "CARTOGRAPHER_CONFIG"} {
+		t.Setenv(name, "")
+	}
+	head := "data: '" + filepath.ToSlash(t.TempDir()) + "'\ngit:\n"
+	for _, bad := range []string{"  identities_only: \"true\"\n", "  identities_only: maybe\n", "  identities_only: [1]\n"} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(head+bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := loadServeConfig(serveFlagSet(), config.FlagOverrides{}, path)
+		if err == nil || !strings.Contains(err.Error(), "git.identities_only") ||
+			!strings.Contains(err.Error(), "true or false") || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%q: got %v, want one line naming git.identities_only", bad, err)
+		}
+	}
+}
+
 func TestReloadRevokesATokenDespiteABadRegistry(t *testing.T) {
 	for _, name := range []string{"CARTOGRAPHER_DATA", "CARTOGRAPHER_HTTP", "CARTOGRAPHER_CONFIG"} {
 		t.Setenv(name, "")
@@ -66,6 +123,35 @@ func TestReloadRevokesATokenDespiteABadRegistry(t *testing.T) {
 		}
 		if _, err := loadServeConfig(serveFlagSet(), config.FlagOverrides{}, path); err == nil {
 			t.Errorf("%q: the server starts", bad)
+		}
+	}
+}
+
+// AC-git-identities-only-5: a reload of a file the start would refuse for
+// git.identities_only still revokes a token — for an unusable identity and for
+// a value that is not a boolean, which must not fail the parse either (T9).
+func TestReloadRevokesATokenDespiteUnusableGitIdentitiesOnly(t *testing.T) {
+	for _, name := range []string{"CARTOGRAPHER_DATA", "CARTOGRAPHER_HTTP", "CARTOGRAPHER_CONFIG"} {
+		t.Setenv(name, "")
+	}
+	for _, gitBlock := range []string{
+		"git:\n  identities_only: true\n",     // on, but no default identity
+		"git:\n  identities_only: \"true\"\n", // not a boolean
+		"git:\n  identities_only: maybe\n",    // not a boolean
+	} {
+		r, store, path := reloadFixture(t, reloadBase+"    - {id: leaked, token: tok-leaked-0123456789, scopes: [\"kb:kb-a:rw\"]}\n")
+		if err := os.WriteFile(path, []byte(reloadBase+gitBlock), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r.Reload("test")
+		if _, ok := store.Validate("tok-leaked-0123456789"); ok {
+			t.Errorf("%q: the revoked token still validates", gitBlock)
+		}
+		if _, ok := store.Validate("tok-aaaa-0123456789"); !ok {
+			t.Errorf("%q: the kept token was refused", gitBlock)
+		}
+		if _, err := loadServeConfig(serveFlagSet(), config.FlagOverrides{}, path); err == nil {
+			t.Errorf("%q: the server starts", gitBlock)
 		}
 	}
 }

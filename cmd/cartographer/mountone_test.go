@@ -59,6 +59,32 @@ func TestMountOneSkipReasons(t *testing.T) {
 	}
 }
 
+// AC-git-identities-only-11: a KB with no entry of its own mounts with
+// git.identities_only on and the default identity.
+func TestMountOneGitIdentitiesOnly(t *testing.T) {
+	if !hasGit() {
+		t.Skip("git not in PATH")
+	}
+	captureLog(t)
+	k, err := kb.Init(filepath.Join(t.TempDir(), "kb-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.GitIdentitiesOnly = true
+	cfg.GitIdentities = map[string]string{config.IdentityDefault: "Service Account <service@example.com>"}
+	mounted, skip, fatal := mountOne(cfg, kbMount{Name: "kb-a", Path: k.Root}, "", false, mountOptions{})
+	if mounted.kb == nil || skip != nil || fatal != nil {
+		t.Fatalf("mounted=%+v skip=%+v fatal=%v", mounted, skip, fatal)
+	}
+	// Windows cannot delete the index file while it is open.
+	mounted.index.Close()
+	name, email, ok := mounted.kb.ConfiguredIdentity()
+	if !mounted.kb.IdentitiesOnly() || !ok || name != "Service Account" || email != "service@example.com" {
+		t.Errorf("identitiesOnly=%v identity=%q <%q> %v", mounted.kb.IdentitiesOnly(), name, email, ok)
+	}
+}
+
 // A mount after the start indexes itself; one that is not admitted leaves
 // nothing behind, and a bad signing seed is the caller's to judge.
 func TestMountOneIndexAdmissionAndFatal(t *testing.T) {

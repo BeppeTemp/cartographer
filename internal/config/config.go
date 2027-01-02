@@ -75,6 +75,12 @@ type Config struct {
 	// one per KB name and "default" for every KB without an entry (D950). Read
 	// it through IdentityFor. Without an entry the server identity applies.
 	GitIdentities map[string]string
+	// GitIdentitiesOnly is git.identities_only: every commit the server makes
+	// is by a configured identity, whatever a request says.
+	GitIdentitiesOnly bool
+	// GitIdentitiesOnlyErr is why GitIdentitiesOnly cannot be used. It does not
+	// fail Load: serve refuses to start on it, a reload ignores it.
+	GitIdentitiesOnlyErr error
 	// legacyAliases are the kb_aliases the server YAML still carries (D906):
 	// the list moved to the server state file, and the realignment moves
 	// what the file holds. Until it has, they still resolve (KBAliases).
@@ -608,6 +614,39 @@ type rawFeedback struct {
 type rawGit struct {
 	Identity   string            `yaml:"identity"`
 	Identities map[string]string `yaml:"identities"`
+	// IdentitiesOnly is git.identities_only. Its type never fails the whole
+	// decode: a value that is not a boolean is a mistake in the key, collected
+	// in Problem and reported through GitIdentitiesOnlyErr, which the start
+	// refuses and a reload ignores (the key waits for a restart, and a
+	// reload must still revoke a token).
+	IdentitiesOnly lenientBool `yaml:"identities_only"`
+}
+
+// lenientBool decodes a boolean key that must never fail the file's decode:
+// the mistake it holds is the caller's to report (Problem), the way the
+// registry block is reported through RegistryErr rather than as a parse error.
+type lenientBool struct {
+	Value   bool
+	Problem string // non-empty when the value is not a boolean
+}
+
+// UnmarshalYAML never fails: a value that is not a boolean lands in Problem.
+// An absent or empty value stays false, as the plain bool decoded it.
+func (b *lenientBool) UnmarshalYAML(n *yaml.Node) error {
+	if n.ShortTag() == "!!null" {
+		return nil
+	}
+	var v bool
+	if err := n.Decode(&v); err != nil {
+		if n.Kind == yaml.ScalarNode {
+			b.Problem = fmt.Sprintf("must be true or false, not %q", n.Value)
+		} else {
+			b.Problem = "must be true or false"
+		}
+		return nil
+	}
+	b.Value = v
+	return nil
 }
 
 // rawKB is a kbs[] entry of the server file: the machine's side of a KB, its

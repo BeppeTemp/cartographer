@@ -713,7 +713,8 @@ with the request; without a valid one the writer is the identity the operator
 configured for the KB in the server file (`git.identities`),
 else, on a local server, the git identity of the user running it (D1974), else `<token id> <cartographer@<host>>`. Every write carries `Cartographer-Host`
 and `Cartographer-Token: <token id>` trailers that Meridian appends itself.
-The configured identity is attribution, never authorization. The author line is therefore a claim by the caller, and the
+With `git.identities_only` on the header is ignored and the author line is the configured identity, no claim by the caller; the `Cartographer-Token` trailer is the attribution. Neither authorizes anything (D-new-git-identities-only).
+The configured identity is attribution, never authorization. With the key off the author line is therefore a claim by the caller, and the
 trailer is what Meridian knows: attribution, not a signature, since whoever
 holds the token can write under any name. Format, validation and the warning on
 a rejected header → [control plane](control-plane.md). A token's `author_name`

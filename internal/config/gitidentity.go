@@ -22,8 +22,12 @@ const IdentityDefault = "default"
 // applies to that KB. The retired git.identity, and the retired git.author_name
 // and git.author_email, are read as git.identities.default until the
 // realignment has written the new key (Retired.Moved); a file that sets both
-// with different values is refused by Load before this runs.
+// with different values is refused by Load before this runs. With
+// git.identities_only, a value that is not a boolean, an empty or invalid
+// entry and a missing default are also collected in GitIdentitiesOnlyErr.
 func (c *Config) loadGitIdentities(data []byte, g rawGit) {
+	c.GitIdentitiesOnly = g.IdentitiesOnly.Value
+	var unusable []string
 	valid := func(key, v string) (string, bool) {
 		if strings.TrimSpace(v) == "" {
 			return "", true
@@ -54,10 +58,30 @@ func (c *Config) loadGitIdentities(data []byte, g rawGit) {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		if v, ok := valid("git.identities."+k, g.Identities[k]); ok {
+		raw := g.Identities[k]
+		if v, ok := valid("git.identities."+k, raw); ok {
 			// A present empty entry is kept: it says this KB has none.
 			c.setIdentity(k, v)
+			if v == "" {
+				unusable = append(unusable, "git.identities."+k+" is empty")
+			}
+		} else {
+			_, _, problem := gitx.ParseIdent(raw)
+			unusable = append(unusable, "git.identities."+k+" is invalid: "+problem)
 		}
+	}
+	// A default read from a retired key above is set by now.
+	if _, set := c.GitIdentities[IdentityDefault]; !set && !hasDefault {
+		unusable = append(unusable, "git.identities."+IdentityDefault+" is missing")
+	}
+	switch {
+	case g.IdentitiesOnly.Problem != "":
+		// The key cannot be read, so it stays off and the identities are not
+		// judged against it; the start refuses the mistake and a reload ignores
+		// it (serve.go, loadServeConfigState).
+		c.GitIdentitiesOnlyErr = fmt.Errorf("git.identities_only: %s", g.IdentitiesOnly.Problem)
+	case c.GitIdentitiesOnly && len(unusable) > 0:
+		c.GitIdentitiesOnlyErr = fmt.Errorf("git.identities_only needs a usable identity: %s (want Name <email>)", strings.Join(unusable, "; "))
 	}
 }
 

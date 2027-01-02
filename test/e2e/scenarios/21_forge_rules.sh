@@ -18,7 +18,9 @@
 #      of the allowed user is set; `kb reauthor` re-authors it, and after a restart a
 #      header-less write publishes with it;
 #   d. a commit made with no writer (server identity) is re-committed by that
-#      identity and publishes with the next write.
+#      identity and publishes with the next write;
+#   e. with git.identities_only a person's header decides nothing, and `kb reauthor` publishes the
+#      commit made under a person's name before the key was on.
 #
 # Expected environment variables: E2E_TMP_DIR, E2E_HTTP_PORT, REPO_ROOT.
 
@@ -182,6 +184,49 @@ if grep -q -- 'sync_state' <<<"$OUT"; then _assert_fail "the push failed with an
 git -C "$BARE" show main:data/rules/unattended.md >/dev/null 2>&1 && _assert_pass "the unattended commit reached the remote" || _assert_fail "the unattended commit did not reach the remote"
 BAD="$(git -C "$BARE" log "${SEED}..main" --format='%ae %ce' | grep -vc '^ada@example.test ada@example.test$')"
 [[ "$BAD" == "0" ]] && _assert_pass "every published commit has the member as author and committer" || _assert_fail "${BAD} published commit(s) by someone else"
+
+echo ""
+echo "--- e. git.identities_only: no header decides an author, and kb reauthor settles what waits ---"
+# AC-git-identities-only-12. The member is now a service account, and Grace, who
+# is none, writes under their own name with the key off: the commit waits. With
+# the key on the next write is the service account's but stays behind it.
+SERVICE='Service Account <service@example.test>'
+GRACE='Grace Example <grace@example.test>'
+MEMBER='Service Account <service@example.test> | Service Account <service@example.test>'
+printf '# members\nservice@example.test\n' > "${BARE}/hooks/allowed-identities"
+server_stop
+printf 'http: "127.0.0.1:%s"\ngit:\n  identities:\n    default: "%s"\n' "$E2E_HTTP_PORT" "$SERVICE" > "$CONFIG"
+E2E_CONFIG="$CONFIG" server_start "$KB_DIR"
+server_wait_health 20
+HEAD_E="$(remote_head %H)"
+page five "Written under a person's name." "$GRACE" >/dev/null
+[[ "$(git -C "$KB_DIR" log -1 --format='%ae')" == "grace@example.test" && "$(remote_head %H)" == "$HEAD_E" ]] \
+    && _assert_pass "with the key off the person's commit waits" \
+    || _assert_fail "the person's commit did not wait"
+server_stop
+printf '  identities_only: true\n' >> "$CONFIG"
+E2E_CONFIG="$CONFIG" server_start "$KB_DIR"
+server_wait_health 20
+page six "After the key is on." "$GRACE" >/dev/null
+[[ "$(git -C "$KB_DIR" log -1 --format='%an <%ae> | %cn <%ce>')" == "$MEMBER" ]] \
+    && _assert_pass "the new commit is the service account's" \
+    || _assert_fail "new commit = $(git -C "$KB_DIR" log -1 --format='%an <%ae> | %cn <%ce>')"
+[[ "$(remote_head %H)" == "$HEAD_E" ]] && _assert_pass "the waiting commit still holds back the push" || _assert_fail "the remote moved"
+if "${REAUTHOR[@]}" --apply >"${DIR}/reauthor-e.log" 2>&1; then _assert_pass "kb reauthor --apply succeeds"; else _assert_fail "kb reauthor --apply failed: $(cat "${DIR}/reauthor-e.log")"; fi
+BAD="$(git -C "$BARE" log "${HEAD_E}..main" --format='%an <%ae> | %cn <%ce>' | grep -vFxc "$MEMBER")"
+[[ "$(remote_head %H)" != "$HEAD_E" && "$BAD" == "0" ]] \
+    && _assert_pass "the waiting commits are published by the service account" \
+    || _assert_fail "${BAD} published commit(s) by someone else"
+FIVE="$(git -C "$BARE" log -1 --format=%H main -- data/rules/five)"
+[[ -n "$(git -C "$BARE" log -1 --format='%(trailers:key=Cartographer-Token,valueonly)' "${FIVE:-main}")" && -n "$FIVE" ]] \
+    && _assert_pass "the re-authored commit keeps its token trailer" \
+    || _assert_fail "the token trailer is gone"
+HEAD_E="$(remote_head %H)"
+OUT="$(page seven "A person's header, ignored." "$GRACE")"
+if grep -q -- 'sync_state' <<<"$OUT"; then _assert_fail "the push failed with the key on: ${OUT}"; else _assert_pass "no sync warning with a person's header"; fi
+[[ "$(remote_head %H)" != "$HEAD_E" && "$(remote_head '%an <%ae> | %cn <%ce>')" == "$MEMBER" ]] \
+    && _assert_pass "the write with a person's header lands as the service account" \
+    || _assert_fail "remote head = $(remote_head '%an <%ae> | %cn <%ce>')"
 
 echo ""
 if [[ "$E2E_FAILURES" -eq 0 ]]; then

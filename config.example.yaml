@@ -289,6 +289,15 @@ api:
 #   identities:
 #     kb-a: Ada Example <ada@work.example.com>
 #     default: Ada Example <ada@example.com>
+#
+#   Every commit the server makes, writes included, has the configured identity
+#   of the KB (git.identities) as author and committer, and the
+#   Cartographer-Author of a request is ignored. For a server with one service
+#   account whose forge accepts only that account. Who wrote stays in the
+#   Cartographer-Token trailer. It needs git.identities.default, and no empty or
+#   invalid entry, or the server does not start.
+#   Needs a restart
+#   identities_only: false
 
 # audit:
 #   Path of the append-only operation log, which is always on and signed with

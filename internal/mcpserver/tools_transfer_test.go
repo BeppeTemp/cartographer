@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -289,6 +292,49 @@ func TestConceptTransfer_SourceFailureRevertsTarget(t *testing.T) {
 	}
 	xferClean(t, f.a)
 	xferClean(t, f.b)
+}
+
+// AC-git-identities-only-10: with git.identities_only each KB's commit, the
+// revert included, is by that KB's own identity, whatever the header says.
+func TestConceptTransfer_IdentitiesOnly(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		f := newTransferFixture(t)
+		for k, email := range map[*kb.KB]string{f.a: "a@example.test", f.b: "b@example.test"} {
+			k.SetDefaultIdentity("Service Account", email)
+			k.SetIdentitiesOnly(true)
+		}
+		xferWrite(t, f.a, "notes/a.md", "---\ntype: Note\ntitle: A\n---\n# A\nbody of a\n")
+		xferCommit(t, f.a)
+		headB := xferHead(t, f.b)
+		if fail {
+			transferSourceHook = func() error { return errors.New("injected") }
+			t.Cleanup(func() { transferSourceHook = nil })
+		}
+		h := http.Header{}
+		h.Set(authorHeader, adaHeader)
+		res := f.srvA.callTool(withAuthorHeader(authLocalContext(), h), "concept_transfer", json.RawMessage(flatMoves))
+		if res.IsError != fail {
+			t.Fatalf("fail=%v: %q", fail, xferText(res))
+		}
+		check := func(k *kb.KB, rng, email string, want int) {
+			t.Helper()
+			out, err := exec.Command("git", "-C", k.Root, "log", "--format=%ae %ce", rng).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Split(strings.TrimSpace(string(out)), "\n")
+			if len(got) != want || slices.ContainsFunc(got, func(l string) bool { return l != email+" "+email }) {
+				t.Errorf("fail=%v %s: commits by %q, want %d by %s", fail, k.AuthName, got, want, email)
+			}
+		}
+		if fail {
+			// The copy and its revert.
+			check(f.b, headB+"..HEAD", "b@example.test", 2)
+		} else {
+			check(f.b, headB+"..HEAD", "b@example.test", 1)
+			check(f.a, "-1", "a@example.test", 1)
+		}
+	}
 }
 
 func TestConceptTransfer_ReportsUndeclaredPlaceholders(t *testing.T) {

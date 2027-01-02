@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -53,6 +54,80 @@ func TestIdentityFor_Precedence(t *testing.T) {
 	}
 	if _, _, ok := loadGitYAML(t, "http: \":1\"\n").IdentityFor("kb-a"); ok {
 		t.Error("nothing configured: the server identity applies")
+	}
+}
+
+// With git.identities_only every identity must be usable and the default set;
+// with it off nothing is collected. The warnings are the same either way.
+func TestLoad_GitIdentitiesOnly(t *testing.T) {
+	t.Parallel()
+	const def = "    default: \"Service Account <service@example.com>\"\n"
+	const ids = "git:\n  identities:\n"
+	for _, c := range []struct {
+		name, yaml string
+		want       []string // the keys the problem names; none: usable
+	}{
+		// AC-git-identities-only-2
+		{"no default", "git:\n", []string{"git.identities.default is missing"}},
+		// AC-git-identities-only-3
+		{"empty entry", ids + def + "    kb-a: \"\"\n", []string{"git.identities.kb-a is empty"}},
+		{"blank entry", ids + def + "    kb-a: \"  \"\n", []string{"git.identities.kb-a is empty"}},
+		{"invalid entry", ids + def + "    kb-a: \"no email\"\n", []string{"git.identities.kb-a is invalid"}},
+		{"empty default", ids + "    default: \"\"\n", []string{"git.identities.default is empty"}},
+		{"invalid default", ids + "    default: \"no email\"\n", []string{"git.identities.default is invalid"}},
+		// AC-git-identities-only-4
+		{"valid default", ids + def, nil},
+		{"retired git.identity", "git:\n  identity: \"Ada <ada@example.com>\"\n", nil},
+		{"retired author keys", "git:\n  author_name: Ada\n  author_email: ada@example.com\n", nil},
+	} {
+		on := loadGitYAML(t, c.yaml+"  identities_only: true\n")
+		err := on.GitIdentitiesOnlyErr
+		if (err != nil) != (c.want != nil) {
+			t.Errorf("%s: problem = %v, want %v", c.name, err, c.want)
+		}
+		for _, want := range append([]string{"git.identities_only", "Name <email>"}, c.want...) {
+			if err != nil && (!strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "\n")) {
+				t.Errorf("%s: %q, want one line with %q", c.name, err, want)
+			}
+		}
+		// AC-git-identities-only-1
+		for _, tail := range []string{"", "  identities_only: false\n"} {
+			off := loadGitYAML(t, c.yaml+tail)
+			if off.GitIdentitiesOnly || off.GitIdentitiesOnlyErr != nil {
+				t.Errorf("%s: off: on=%v problem=%v", c.name, off.GitIdentitiesOnly, off.GitIdentitiesOnlyErr)
+			}
+			if !slices.Equal(off.Warnings, on.Warnings) {
+				t.Errorf("%s: warnings differ: off %q, on %q", c.name, off.Warnings, on.Warnings)
+			}
+		}
+	}
+}
+
+// A value that is not a boolean is a mistake in git.identities_only itself:
+// it must not fail the whole file's decode (a reload has to stay able to
+// revoke a token), so the key reads off and the mistake lands in
+// GitIdentitiesOnlyErr, which the start refuses (serve.go).
+func TestLoad_GitIdentitiesOnlyBadValue(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []string{`  identities_only: "true"`, "  identities_only: maybe", "  identities_only: [true]"} {
+		cfg := loadGitYAML(t, "git:\n  identities:\n    default: \"Service Account <service@example.com>\"\n"+bad+"\n")
+		if cfg.GitIdentitiesOnly {
+			t.Errorf("%s: the key reads as on", bad)
+		}
+		err := cfg.GitIdentitiesOnlyErr
+		if err == nil || !strings.Contains(err.Error(), "git.identities_only") ||
+			!strings.Contains(err.Error(), "true or false") || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%s: problem = %v, want one line naming git.identities_only", bad, err)
+		}
+		// The identities still load: the mistake is the key's, not theirs.
+		if n, _, ok := cfg.IdentityFor("kb-a"); !ok || n != "Service Account" {
+			t.Errorf("%s: the default identity was dropped: %q %v", bad, n, ok)
+		}
+	}
+	// An empty key stays off, as the plain bool decoded it, with no problem.
+	cfg := loadGitYAML(t, "git:\n  identities_only:\n")
+	if cfg.GitIdentitiesOnly || cfg.GitIdentitiesOnlyErr != nil {
+		t.Errorf("empty: on=%v problem=%v", cfg.GitIdentitiesOnly, cfg.GitIdentitiesOnlyErr)
 	}
 }
 

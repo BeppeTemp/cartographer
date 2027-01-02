@@ -42,7 +42,7 @@ The tools and the gate are in [control-plane.md](control-plane.md).
 
 ## Who is the author
 
-The token `id`. A host that can send a per-user header sets `Cartographer-Author: Name <email>` and the commit is authored as that person; the format and validation are in [control-plane.md](control-plane.md) (the "Who wrote it" paragraph).
+The token `id`. A host that can send a per-user header sets `Cartographer-Author: Name <email>` and the commit is authored as that person; the format and validation are in [control-plane.md](control-plane.md) (the "Who wrote it" paragraph). A server with `git.identities_only` ignores the header: the author is the KB's configured identity.
 
 ## Hosts
 
@@ -116,7 +116,8 @@ auth:
 - To make the person the git author too, it sends `Cartographer-Author: Name <email>` (control-plane.md,
   "Who wrote it"). Without it the author is the KB's configured identity (`git.identities`) when there
   is one, else `user:<name>` at the server's host; the `Cartographer-Token` trailer and the audit name
-  `user:<name>` either way.
+  `user:<name>` either way. A server with `git.identities_only` ignores the header and authors as the
+  configured identity; the trailer and the audit still name `user:<name>`.
 - It does not need to force a `kb` argument to keep a person out of a KB: a KB the person cannot read
   answers as if it did not exist.
 
