@@ -235,7 +235,7 @@ func removeDepartedEntries(out io.Writer, cfg *clientconfig.Config, providers []
 		// Nor is one a listed server still reads (TokenFileFrom).
 		read := slices.ContainsFunc(cfg.ServerNames(), func(s string) bool { return cfg.TokenFileFrom(s) == gone.Name })
 		if !dryRun && !read && configurator.ValidServerName(gone.Name) {
-			if err := clientconfig.RemoveServerToken(dir, gone.Name); err != nil {
+			if err := clientconfig.RemoveDepartedToken(dir, gone.Name); err != nil {
 				return err
 			}
 		}

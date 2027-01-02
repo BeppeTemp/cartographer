@@ -301,3 +301,33 @@ func TestKBOptions_SurviveACollisionStartingOrEnding(t *testing.T) {
 		}
 	}
 }
+
+// AC-token-file-own-server-4
+func TestPutServer_AServerPutBackUnderANewNameReadsItsOldFile(t *testing.T) {
+	dir := t.TempDir()
+	first := Server{Name: "s1", URL: "https://one.example.com/mcp"}
+	second := Server{Name: "s2", URL: "https://two.example.com/mcp", Auth: true}
+	cfg := &Config{Servers: []Server{first, second}, ServerName: first.Name, ServerURL: first.URL, Agents: []string{"claude"}}
+	if err := Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteServerToken(dir, "s2", "secret-two"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Servers = cfg.Servers[:1]
+	second.Name = "other"
+	if err := cfg.PutServer(second); err != nil {
+		t.Fatal(err)
+	}
+	view, err := cfg.ForServer("other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := view.ReadTokenFile(dir); err != nil || got != "secret-two" {
+		t.Errorf("token = %q, %v", got, err)
+	}
+}
