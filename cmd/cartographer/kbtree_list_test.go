@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -14,6 +17,11 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/BeppeTemp/cartographer/internal/config"
+	"github.com/BeppeTemp/cartographer/internal/gitx"
+	"github.com/BeppeTemp/cartographer/internal/kb"
+	"github.com/BeppeTemp/cartographer/internal/kbregistry"
 )
 
 // treeForge is a forge of bare repositories, served as
@@ -97,10 +105,30 @@ const teamURL = "https://git.example.com/team/"
 // run is `kb clone <root> --tree --dry-run` with the data directory of the forge.
 func (f *treeForge) run(root string, extra ...string) (int, string) {
 	f.t.Helper()
-	args := append([]string{root, "--tree", "--dry-run", "--data", f.data, "--config", filepath.Join(f.data, "..", "server.yaml")}, extra...)
+	return f.tree(root, "", append([]string{"--dry-run"}, extra...)...)
+}
+
+// tree is `kb clone <root> --tree`; answer "" means no terminal.
+func (f *treeForge) tree(root, answer string, extra ...string) (int, string) {
+	f.t.Helper()
+	old := kbTreePrompter
+	kbTreePrompter = func() (setupPrompter, bool) {
+		return setupPrompter{in: bufio.NewReader(strings.NewReader(answer + "\n")), out: io.Discard}, answer != ""
+	}
+	defer func() { kbTreePrompter = old }()
+	args := append([]string{root, "--tree", "--data", f.data, "--config", filepath.Join(f.data, "..", "server.yaml")}, extra...)
 	var code int
 	out := captureTree(f.t, func() { code = cmdKBClone(args) })
 	return code, out
+}
+
+func (f *treeForge) mounted() []string {
+	entries, _ := os.ReadDir(f.data)
+	var out []string
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+	return out
 }
 
 // captureTree returns what fn writes to stdout and stderr.
@@ -173,6 +201,107 @@ func TestKBTreeList(t *testing.T) {
 	}
 }
 
+func TestKBTreeMount(t *testing.T) {
+	f := newTreeForge(t)
+	threeLevels(f)
+
+	// AC-kb-tree-clone-13
+	code, out := f.tree(teamURL+"root-kb", "")
+	if code != 2 || len(f.mounted()) != 0 {
+		t.Fatalf("no terminal: code %d, mounted %v:\n%s", code, f.mounted(), out)
+	}
+	code, out = f.tree(teamURL+"root-kb", "n")
+	if code != 1 || len(f.mounted()) != 0 {
+		t.Fatalf("declined: code %d, mounted %v:\n%s", code, f.mounted(), out)
+	}
+
+	// AC-kb-tree-clone-9
+	restarts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"ok","started_at":"` + strings.Repeat("x", restarts+1) + `"}`))
+	}))
+	defer srv.Close()
+	oldRestart := restartServiceFn
+	restartServiceFn = func() error { restarts++; return nil }
+	defer func() { restartServiceFn = oldRestart }()
+	server := "http: \"" + strings.TrimPrefix(srv.URL, "http://") + "\"\n"
+	if err := os.WriteFile(filepath.Join(f.data, "..", "server.yaml"), []byte(server), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out = f.tree(teamURL+"root-kb", "y")
+	if code != 0 || restarts != 1 {
+		t.Fatalf("code %d, restarts %d:\n%s", code, restarts, out)
+	}
+	if got := f.mounted(); !slices.Equal(got, []string{"kb-a", "kb-b", "kb-c", "root-kb"}) {
+		t.Fatalf("mounted %v:\n%s", got, out)
+	}
+	record, err := gitx.LocalConfig(filepath.Join(f.data, "root-kb"), treeRecordKey)
+	if err != nil || !strings.Contains(record, "git.example.com/team/sub/kb-c") {
+		t.Errorf("record %q, %v", record, err)
+	}
+	if v, err := gitx.LocalConfig(filepath.Join(f.data, "kb-a"), "http.followRedirects"); err != nil || strings.TrimSpace(v) != "false" {
+		t.Errorf("followRedirects of a child = %q, %v", v, err)
+	}
+
+	byName := map[string]*kb.KB{}
+	for _, name := range f.mounted() {
+		k, err := kb.Open(filepath.Join(f.data, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		byName[name] = k
+	}
+	env := kb.DescendantEnv{RelationEnv: kb.RelationEnv{Mounts: kb.NewMounts(byName, nil, nil)}}
+	below, err := kb.Descendants(env, byName["root-kb"])
+	// The fixture has a cycle, so the root can be listed among its own.
+	var names []string
+	for _, d := range below {
+		if d.Name != "root-kb" {
+			names = append(names, d.Name)
+		}
+	}
+	if err != nil || !slices.Equal(names, []string{"kb-a", "kb-b", "kb-c"}) {
+		t.Errorf("descendants of the root: %v, %v", below, err)
+	}
+
+	// AC-kb-tree-clone-12: nothing left, no restart.
+	code, out = f.tree(teamURL+"root-kb", "y")
+	if code != 0 || restarts != 1 {
+		t.Fatalf("again: code %d, restarts %d:\n%s", code, restarts, out)
+	}
+	wantOutput(t, out, "Nothing left to mount.")
+}
+
+func TestKBTreeInterrupted(t *testing.T) {
+	// AC-kb-tree-clone-12
+	f := newTreeForge(t)
+	threeLevels(f)
+	root := &treeNode{name: "root-kb", tries: []string{teamURL + "root-kb"}, address: teamURL + "root-kb", key: "git.example.com/team/root-kb"}
+	rules, err := kbregistry.NewTreeRoot(root.address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &treePlan{root: rules, dataDir: f.data}
+	walkTree(context.Background(), p, root, nil, nil, time.Minute)
+	if err := os.MkdirAll(f.data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	captureTree(t, func() {
+		p.clone(ctx, p.nodes[:2], time.Minute, &config.Config{})
+		cancel()
+		p.clone(ctx, p.nodes[2:], time.Minute, &config.Config{})
+	})
+	if got := f.mounted(); !slices.Equal(got, []string{"kb-a", "root-kb"}) {
+		t.Fatalf("after the interrupt: %v", got)
+	}
+	code, out := f.tree(teamURL+"root-kb", "", "--yes")
+	if code != 0 || len(f.mounted()) != 4 {
+		t.Fatalf("second run: code %d, %v:\n%s", code, f.mounted(), out)
+	}
+	wantOutput(t, out, "[2/2]", "already mounted")
+}
+
 func TestKBTreeWhatIsLeftOut(t *testing.T) {
 	f := newTreeForge(t)
 	f.kbRepo("team/root-kb", "kb-a", teamURL+"kb-a", "code", teamURL+"code", "empty", teamURL+"empty",
@@ -200,6 +329,72 @@ func TestKBTreeWhatIsLeftOut(t *testing.T) {
 		}
 	}
 	wantOutput(t, out, "kb-a  "+teamURL+"second  (in kb-a)  name taken", "`cartographer kb rename`")
+}
+
+// AC-kb-tree-clone-10, AC-kb-tree-clone-11
+func TestKBTreeMountLeavesOut(t *testing.T) {
+	f := newTreeForge(t)
+	f.kbRepo("team/root-kb", "kb-a", teamURL+"kb-a", "code", teamURL+"code", "gone", teamURL+"gone",
+		"far", "https://other.example.com/team/far")
+	f.kbRepo("team/kb-a", "kb-a", teamURL+"second", "kb-b", teamURL+"kb-b")
+	f.repo("team/code", map[string]string{"main.go": "package main\n"})
+	f.kbRepo("team/second")
+	f.kbRepo("team/kb-b")
+	// A different KB already mounted under a name of the tree stays as it is.
+	keep := filepath.Join(f.data, "kb-b")
+	if err := os.MkdirAll(keep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, out := f.tree(teamURL+"root-kb", "", "--yes")
+	if code != 0 {
+		t.Fatalf("code %d:\n%s", code, out)
+	}
+	if got := f.mounted(); !slices.Equal(got, []string{"kb-a", "kb-b", "root-kb"}) {
+		t.Fatalf("mounted %v:\n%s", got, out)
+	}
+	if entries, _ := os.ReadDir(keep); len(entries) != 0 {
+		t.Error("the folder that was there was written into")
+	}
+	wantOutput(t, out, "Not mounted:", "not a KB", "not readable", "outside the group", "name taken", "`cartographer kb rename`")
+}
+
+// AC-kb-tree-clone-14
+func TestKBTreeTokenRule(t *testing.T) {
+	p := &treePlan{rootAddress: teamURL + "root-kb", credDir: t.TempDir()}
+	far := &treeNode{name: "far", address: "https://git.example.com:8443/team/far"}
+	near := &treeNode{name: "near", address: teamURL + "near"}
+	p.nodes = []*treeNode{{}, far, near}
+	write := func(name string) {
+		if err := os.WriteFile(filepath.Join(p.credDir, name), []byte("t"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("default.token")
+	p.checkTokens()
+	if far.state != treeNeedsToken || near.state != treeToMount {
+		t.Errorf("with default.token: far %v, near %v", far.state, near.state)
+	}
+	far.state = treeToMount
+	write("far.token")
+	p.checkTokens()
+	if far.state != treeToMount || !strings.Contains(far.describe(), "far.token") {
+		t.Errorf("with its own token: %v %q", far.state, far.describe())
+	}
+}
+
+// AC-kb-tree-clone-15
+func TestKBTreeNamesTheAgents(t *testing.T) {
+	f := newTreeForge(t)
+	threeLevels(f)
+	state := filepath.Join(os.Getenv("HOME"), ".cartographer.yaml")
+	if err := os.WriteFile(state, []byte("agents: [claude]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, out := f.tree(teamURL+"root-kb", "n")
+	wantOutput(t, out, "claude will receive the skills, agents and instructions of all 4")
+	if after, err := os.ReadFile(state); err != nil || string(after) != "agents: [claude]\n" {
+		t.Errorf("the client file changed: %q, %v", after, err)
+	}
 }
 
 func TestKBTreeLimitsAndForgedText(t *testing.T) {
@@ -330,7 +525,6 @@ func TestKBTreeUsage(t *testing.T) {
 	f := newTreeForge(t)
 	threeLevels(f)
 	for _, args := range [][]string{
-		{teamURL + "root-kb", "--tree"},
 		{teamURL + "root-kb", "--tree", "--dry-run", "--branch", "b"},
 		{teamURL + "root-kb", "--dry-run"},
 		{teamURL + "root-kb", "--yes"},
@@ -361,6 +555,7 @@ func TestKBTreeUsage(t *testing.T) {
 		}
 	}
 
+	// AC-kb-tree-clone-16
 	withClientServerURL(t, "https://cartographer.example.com")
 	var code int
 	out := captureTree(t, func() { code = cmdKBClone([]string{teamURL + "root-kb", "--tree", "--dry-run"}) })

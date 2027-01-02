@@ -1,7 +1,7 @@
 ---
 name: cartographer-ops
 description: Configure, operate, troubleshoot, or upgrade a Cartographer server or client; connect agents and manage Knowledge Bases.
-version: "2.2"
+version: "2.3"
 ---
 # Cartographer Operations
 
@@ -59,7 +59,8 @@ Each step ends on a query for the details: `cartographer docs graph_context quer
 1. `cartographer doctor`, then `cartographer status`: they name what is missing or stale.
 2. `GET /health` (`status`, `version`, `ready`) tells a live process from a usable server.
 3. `ready` false or no KB mounted: ask for the git remote, then `cartographer kb create` or
-   `cartographer kb clone` (query: kb create remote).
+   `cartographer kb clone` (query: kb create remote). For a KB that groups others, propose
+   `kb clone <url> --tree`; never run it unasked.
 4. Stale or missing client artifacts: `cartographer sync`, then restart the agent session.
 5. Concepts degraded after a git conflict: the `cartographer-kb-conflict-resolve` skill; never
    repair their files outside Cartographer.
