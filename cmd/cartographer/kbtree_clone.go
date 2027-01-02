@@ -51,9 +51,18 @@ func (p *treePlan) checkTokens() {
 }
 
 // agentLines names the agents of this machine that will receive what the KBs in
-// names can install: those that follow the server, and those already bound to
-// one of them.
+// names can install.
 func agentLines(names []string) []string {
+	var out []string
+	for _, agent := range receivingAgents(names) {
+		out = append(out, fmt.Sprintf("%s will receive the skills, agents and instructions of all %d at its next sync; hooks, MCP servers and executables will wait for approval as always.", show(agent), len(names)))
+	}
+	return out
+}
+
+// receivingAgents are those that follow the server, and those already bound to
+// one of names.
+func receivingAgents(names []string) []string {
 	dir, err := clientconfig.TargetDir()
 	if err != nil {
 		return nil
@@ -66,7 +75,7 @@ func agentLines(names []string) []string {
 	for _, agent := range cfg.Agents {
 		bound, explicit := cfg.BoundKBs(agent)
 		if !explicit || slices.ContainsFunc(bound, func(b string) bool { return slices.Contains(names, b) }) {
-			out = append(out, fmt.Sprintf("%s will receive the skills, agents and instructions of all %d at its next sync; hooks, MCP servers and executables will wait for approval as always.", show(agent), len(names)))
+			out = append(out, agent)
 		}
 	}
 	return out

@@ -556,7 +556,7 @@ activated in a HomeLab session.
 
 `cartographer workspace bind <provider> <path> --kb <name>…` switches that provider to **workspace
 scope**: each bound directory receives its own KBs, in that directory's own project-local
-configuration, and **nothing KB-sourced is written globally**.
+configuration, and **nothing KB-sourced is written globally**. **A tree bound by `kb clone --tree --workspace`** is an ordinary binding of its root with `--subtree`. The root, and what it `depends_on`, install skills, agents and instructions as any bound KB does (hooks, MCP servers and executables only after `approve`). A KB joined by subtree installs nothing: it is read-only and never pulled; one that the root also depends on arrives by lineage. An agent that follows the server (no binding, or `kbs: all`) is not narrowed by a tree: it receives what every mounted KB installs.
 
 | | provider scope (default) | workspace scope |
 |---|---|---|
