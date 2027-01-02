@@ -777,7 +777,7 @@ work tree, never guesses `user@host` (`user.useConfigOnly`), and is asked once p
 session (a folder with no identity again after 30s). A call that writes to two KBs (`target_kb`)
 carries one author for both commits, so it is sent only when both KBs resolve to the same one. The
 `knowledge_bases` keys are Compass's KB names: a renamed KB's old name, which Meridian resolves through its state file, is not one.
-Without a header Meridian authors the write as the identity configured for the KB in the server file (`git.identities`), else the token.
+Without a header Meridian authors the write as the identity configured for the KB in the server file (`git.identities`), else the token. The bridge sends the header whatever the server's settings; a server with `git.identities_only` ignores it and authors as its configured identity.
 Only a write names an author: the bridge sends the header when `client.ToolRequiresWrite(<tool>)` holds (the read-only list shared with Meridian; an unknown or plugin tool counts as a write) and never asks git for a read, so a one-shot `cartographer call` of a read spends no ~140 ms on it (#1803). The bridge of a `call` also drops "then start a new agent session" from `kb_status.connection.hint`, which ends at `run cartographer sync`.
 
 **Who an HTTP entry's writes are authored as (D904).** A provider without a workspace binding (or
@@ -791,7 +791,7 @@ an identity (`user`, `author` or `committer` `name`/`email`, or a file that is m
 or has an `includeIf` of its own; see [D2016](decisions/D2016-includeif-without-identity.md)) is not read for it, since a folder may get another identity there; an `includeIf` that
 only switches something else, such as `core.sshCommand`, changes no identity and is ignored. Set `knowledge_bases.default.identity` (empty to send none) or
 bind a workspace, whose bridge reads each folder. Either case prints a warning on every `connect` and
-`sync`. Which clients take the header: [harness ledger](harnesses.md).
+`sync`. The client sends it anyway, and a server with `git.identities_only` ignores it. Which clients take the header: [harness ledger](harnesses.md).
 
 **A projection is not an authorization boundary.** `?kbs=` is a scope filter, not a security
 boundary: the token in the session's environment can reach every KB it allows. Hard isolation needs a

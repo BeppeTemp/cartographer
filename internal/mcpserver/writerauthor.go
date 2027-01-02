@@ -19,7 +19,9 @@ import (
 // client that knows who it acts for sends it in the Cartographer-Author request
 // header as "Name <email>" (base64 in the SEP-2243 form when it is not plain
 // ASCII, client.EncodeAuthor); without a valid one the write is by the identity
-// configured for the KB in the server file, else by the token that made it. The
+// configured for the KB in the server file, else by the token that made it.
+// With git.identities_only the header is ignored and every write is by the KB's
+// configured identity (D100059). The
 // token id is recorded in the Cartographer-Token trailer, which a client cannot
 // forge, and the instance in the Cartographer-Host trailer.
 const (
@@ -83,13 +85,21 @@ func hasLetterOrDigit(s string) bool {
 }
 
 // writerAuthor is the writer of a write made under ctx on k, its author and
-// committer (D950): the header's identity when valid; else the identity the
+// committer (D950): with git.identities_only, the KB's default identity and
+// nothing else; otherwise the header's identity when valid; else the identity the
 // operator configured for k (git.identities), which is what makes
 // a client that cannot send the header publishable; else the calling token's id
 // at the server's email; else (a context with no principal id) "" so the commit
 // takes the server identity. The Cartographer-Token trailer names the token
 // whichever way the author was decided.
+//
+// TRAP: a new path that commits a write must take its identity from here. A
+// forge's membership rule judges the whole pushed range, so one commit by
+// someone else holds back every later write.
 func writerAuthor(ctx context.Context, k *kb.KB) (name, email string) {
+	if k.IdentitiesOnly() {
+		return k.DefaultIdentity()
+	}
 	if a, _ := ctx.Value(callerAuthorKey{}).(callerAuthor); a.problem == "" && a.name != "" {
 		return a.name, a.email
 	}
@@ -179,9 +189,11 @@ func isTrailerLine(l, key string) bool {
 
 // appendAuthorWarning tells the caller, in one line, that its
 // Cartographer-Author header was ignored and whom the write was authored as.
+// Silent with git.identities_only: every normal client sends the header, and
+// there is nothing for the caller to fix.
 func appendAuthorWarning(ctx context.Context, k *kb.KB, res *ToolResult) {
 	a, _ := ctx.Value(callerAuthorKey{}).(callerAuthor)
-	if a.problem == "" {
+	if a.problem == "" || k.IdentitiesOnly() {
 		return
 	}
 	as, _ := writerAuthor(ctx, k)

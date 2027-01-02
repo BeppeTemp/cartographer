@@ -399,6 +399,8 @@ func (c *Config) serverValue(path string) (any, bool) {
 		return names, len(names) > 0
 	case "git.identities":
 		return c.GitIdentities, len(c.GitIdentities) > 0
+	case "git.identities_only":
+		return c.GitIdentitiesOnly, true
 	case "audit.log":
 		return str(c.Audit.Log)
 	case "audit.mode":

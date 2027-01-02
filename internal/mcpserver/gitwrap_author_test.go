@@ -3,10 +3,12 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -316,6 +318,83 @@ func TestGitWrap_ConfiguredIdentityPassesAMembershipRule(t *testing.T) {
 	if got := remoteIdents(t, k, bare)[0]; got != adaEmail+" "+adaEmail {
 		t.Errorf("remote head author/committer = %q, want both %s", got, adaEmail)
 	}
+}
+
+// git.identities_only: whatever a request says, a write is authored and
+// committed by the KB's configured identity (D-new-git-identities-only).
+func TestGitWrap_IdentitiesOnly(t *testing.T) {
+	t.Parallel()
+	const service = "service@example.test"
+	setup := func(t *testing.T, only bool) (*kb.KB, string) {
+		k, bare := setupMemberRemote(t)
+		installForgeHook(t, bare, service)
+		k.SetDefaultIdentity("Service Account", service)
+		k.SetIdentitiesOnly(only)
+		return k, bare
+	}
+	message := func(t *testing.T, k *kb.KB) string {
+		out, err := exec.Command("git", "-C", k.Root, "log", "-1", "--format=%B").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	// AC-git-identities-only-6 and AC-git-identities-only-9
+	for _, p := range []auth.Principal{botPrincipal, {ID: "user:ada", Policy: auth.Policy{Admin: true}}} {
+		t.Run("on, "+p.ID, func(t *testing.T) {
+			t.Parallel()
+			k, bare := setup(t, true)
+			res := wrappedWriteCtx(t, k, authorHeaderCtx(p, "Other Person <other@example.test>"), `{}`)
+			if len(res.Content) != 1 {
+				t.Fatalf("a landed push adds no warning, got %+v", res.Content)
+			}
+			if got := remoteIdents(t, k, bare)[0]; got != service+" "+service {
+				t.Errorf("remote head author/committer = %q, want both %s", got, service)
+			}
+			msg := message(t, k)
+			if !strings.HasSuffix(msg, "\n"+commitTokenKey+": "+p.ID) {
+				t.Errorf("message does not end with the token trailer:\n%s", msg)
+			}
+			if strings.Contains(msg, "Other Person") || strings.Contains(msg, "other@example.test") {
+				t.Errorf("message holds the header's identity:\n%s", msg)
+			}
+		})
+	}
+
+	// AC-git-identities-only-7
+	t.Run("off", func(t *testing.T) {
+		t.Parallel()
+		k, bare := setup(t, false)
+		before := remoteIdents(t, k, bare)
+		res := wrappedWriteCtx(t, k, authorHeaderCtx(botPrincipal, "Other Person <other@example.test>"), `{}`)
+		if warning := syncWarning(t, res); warning["sync_state"] != "failed" {
+			t.Fatalf("warning = %+v, want a refused push", warning)
+		}
+		out, err := exec.Command("git", "-C", k.Root, "log", "-1", "--format=%ae %ce").Output()
+		if err != nil || strings.TrimSpace(string(out)) != "other@example.test other@example.test" {
+			t.Errorf("local head author/committer = %q (%v), want the header's", out, err)
+		}
+		if after := remoteIdents(t, k, bare); len(after) != len(before) {
+			t.Errorf("the remote moved: %q -> %q", before, after)
+		}
+	})
+
+	// AC-git-identities-only-8
+	t.Run("no author warning", func(t *testing.T) {
+		t.Parallel()
+		k, _ := setup(t, true)
+		var results []ToolResult
+		for i, header := range []string{adaHeader, "broken", ""} {
+			results = append(results, wrappedWriteCtx(t, k, authorHeaderCtx(botPrincipal, header), fmt.Sprintf(`{"n":%d}`, i)))
+		}
+		for _, res := range results[1:] {
+			// The commit sha is the only part that names the write.
+			if !reflect.DeepEqual(res.Content, results[0].Content) || res.IsError || len(res.Content) != 1 {
+				t.Errorf("results differ: %+v, want %+v", res, results[0])
+			}
+		}
+	})
 }
 
 // The stuck-commit case of 4d88a51: a write the rule refused stays a local
