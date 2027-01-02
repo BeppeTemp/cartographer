@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -289,6 +290,39 @@ func TestAPIEvents_NarrowedCursorAdvances(t *testing.T) {
 	}
 	if strings.Contains(ch.data, "secret") {
 		t.Fatalf("a hidden concept leaked: %s", ch.data)
+	}
+}
+
+// AC-K103-8: a changes event gives a narrowed principal no token from behind
+// the point where the page left its perimeter.
+func TestAPIEvents_NarrowedTokensStopAtThePerimeter(t *testing.T) {
+	fastStreams(t)
+	f := newStreamFixture(t, APIConfig{MaxStreamsPerToken: 4, MaxStreams: 8}, wideToken, narrowToken)
+	commit := func(subject, token string) {
+		f.c.commitMsg(subject + "\n\n" + commitTokenKey + ": " + token)
+	}
+	f.write("ops/seed")
+	base := f.head()
+	f.c.write("ops/page", "one\n")
+	commit("concept_write: ops/page", "tok-early")
+	f.c.write("hidden/seed", "x\n")
+	f.c.rename("ops/page", "hidden/page")
+	commit("concept_move: ops/page -> hidden/page", "tok-out")
+	f.c.rename("hidden/page", "ops/page")
+	commit("concept_move: hidden/page -> ops/page", "tok-back")
+
+	ev := f.open(t, "narrow", base, "").next(t, "changes")
+	var d struct {
+		Changes changesSinceResult `json:"changes"`
+	}
+	if err := json.Unmarshal([]byte(ev.data), &d); err != nil {
+		t.Fatalf("changes data %q: %v", ev.data, err)
+	}
+	if len(d.Changes.Concepts) != 1 {
+		t.Fatalf("changes = %s", ev.data)
+	}
+	if got := d.Changes.Concepts[0]; got.LastToken != "tok-back" || !slices.Equal(got.Tokens, []string{"tok-back"}) {
+		t.Fatalf("row = %+v", got)
 	}
 }
 

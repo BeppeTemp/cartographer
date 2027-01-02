@@ -258,3 +258,9 @@
 /kbs/{kb}/overview	$.collections[].description	string
 /kbs/{kb}/search	$.total_at_least	integer
 /kbs/{kb}/search	$.truncated	boolean
+/kbs/{kb}/changes	$.concepts[].last_token	string
+/kbs/{kb}/changes	$.concepts[].tokens	array
+/kbs/{kb}/changes	$.concepts[].tokens[]	string
+/kbs/{kb}/events	$event:changes.changes.concepts[].last_token	string
+/kbs/{kb}/events	$event:changes.changes.concepts[].tokens	array
+/kbs/{kb}/events	$event:changes.changes.concepts[].tokens[]	string

@@ -142,6 +142,8 @@ func readStableGolden(t *testing.T) (keys []string, types map[string]string) {
 	return keys, types
 }
 
+// AC-K103-10: the pinned list holds last_token, tokens and tokens[] of /changes
+// and of the changes event.
 func TestAPIContract_StableFieldsArePinned(t *testing.T) {
 	derived := stableFieldLines(t)
 	keys, golden := readStableGolden(t)
