@@ -66,7 +66,8 @@ func (k *KB) RetryPush(now time.Time) bool {
 	if s.FailedCommit() {
 		return false
 	}
-	if !k.NotPushed() && !k.neverPushed() {
+	// SyncOut judges a stop again, also with nothing left to push.
+	if !s.rewritten && !k.NotPushed() && !k.neverPushed() {
 		return false
 	}
 	if conflicts, err := k.ListConflicts(); err != nil || len(conflicts) > 0 {
@@ -97,6 +98,9 @@ func (k *KB) neverPushed() bool {
 	return err == nil && !known
 }
 
+// Rewritten reports the stop of a rewritten remote: no retry sends anything.
+func (s GitStatus) Rewritten() bool { return s.rewritten }
+
 // FailedCommit reports that the status error is a commit failure, not a push's.
 func (s GitStatus) FailedCommit() bool {
 	return strings.HasPrefix(s.LastError, CommitFailed+": ")
@@ -116,6 +120,6 @@ func (k *KB) failureIsOver(s GitStatus, ahead int) bool {
 // withoutFailure is s as clean, with nothing of the failure left.
 func (s GitStatus) withoutFailure() GitStatus {
 	s.State, s.LastError, s.LastErrorNeutral, s.LastRemedy, s.refused = "clean", "", "", "", false
-	s.openRebase = false
+	s.openRebase, s.rewritten = false, false
 	return s
 }

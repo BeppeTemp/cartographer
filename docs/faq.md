@@ -86,6 +86,12 @@ Cartographer does not sign commits, and it ignores your global `commit.gpgsign` 
 requires signed commits cannot be pushed to: lift that rule for the KB's branch, or set `branch` to one it does not
 cover. A TLS error (`x509`, `SSL certificate problem`) names `SSL_CERT_FILE` and git's `http.sslCAInfo`.
 
+## I removed something from a KB's history: will the server put it back?
+
+No. It follows the rewritten remote when nothing of its own waits to be pushed, and otherwise stops and asks the
+operator. It is not an erasure: copies stay on the server's disk. See
+[concurrency](concurrency.md#remote-synchronization).
+
 ## A write fails with "Unable to create '…/.git/index.lock': File exists". What do I do?
 
 Git keeps a lock file while it changes the index. The server removes a leftover one by itself when it starts (a

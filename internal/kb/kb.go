@@ -147,6 +147,10 @@ type KB struct {
 	// ownRebase is set while the server's own rebase runs (pullRebase).
 	ownRebase atomic.Bool
 
+	// stopped is the last rewritten-remote stop, until a sync or a push succeeds.
+	// While set, SyncIn is due inside its window.
+	stopped atomic.Pointer[RewrittenHistoryError]
+
 	// crossDigest memoizes CrossInboundDigest (crosslink_resolve.go).
 	crossDigest crossDigestMemo
 
@@ -367,6 +371,7 @@ type GitStatus struct {
 	LastRemedy      string     `json:"-"`
 	refused         bool       // only a person can settle the push: RetryPush waits longer
 	openRebase      bool       // LastError refuses an open rebase: it ends with it
+	rewritten       bool       // the stop of a rewritten remote (RewrittenHistoryError)
 	LastAttemptAt   *time.Time `json:"last_attempt_at,omitempty"`
 	HeadSHA         string     `json:"head_sha,omitempty"`
 	UnpushedCommits *int       `json:"unpushed_commits"`
@@ -410,7 +415,8 @@ func (k *KB) setGitStatus(state string, err error, attempts int) {
 		var identity *ErrIdentityRejected
 		var refused *ErrPushRefused
 		var diverged *BranchDivergedError
-		s.refused = errors.As(err, &protected) || errors.As(err, &identity) || errors.As(err, &refused) || errors.As(err, &diverged)
+		s.rewritten = errors.Is(err, ErrHistoryRewritten)
+		s.refused = s.rewritten || errors.As(err, &protected) || errors.As(err, &identity) || errors.As(err, &refused) || errors.As(err, &diverged)
 		var rebase *ErrRebaseStatePresent
 		s.openRebase = errors.As(err, &rebase)
 	}

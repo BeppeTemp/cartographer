@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -671,5 +672,43 @@ func TestStatusError_HidesThePushURL(t *testing.T) {
 	got := statusError(t.Context(), d.k, kb.GitStatus{LastError: "fatal: '" + push + "' does not appear to be a git repository"})
 	if !strings.Contains(got, "'<remote>'") || strings.Contains(got, push) {
 		t.Fatalf("statusError = %q", got)
+	}
+}
+
+// A KB stopped by a rewritten remote takes no merge commit either.
+func TestGitConflictResolve_ARewrittenRemoteStopsTheMerge(t *testing.T) {
+	t.Parallel()
+	d := resolvedInWindow(t)
+	// The same tree with none of the history: what was published is gone.
+	out, err := exec.Command("git", "-C", d.bare, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit-tree", "-m", "clean", d.branch+"^{tree}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.git(t, d.bare, "update-ref", "refs/heads/"+d.branch, strings.TrimSpace(string(out)))
+	head := xferHead(t, d.k)
+
+	args, err := json.Marshal(map[string]string{"concept_id": "notes/beta", "strategy": "edit", "body": pageText("merged")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := toolGitConflictResolve(d.k).Handler(authLocalContext(), args)
+	if err != nil || !res.IsError || !strings.Contains(res.Content[0].Text, "nothing was merged") || !strings.Contains(res.Content[0].Text, "rewritten") {
+		t.Fatalf("resolve = %+v, %v", res, err)
+	}
+	if got := xferHead(t, d.k); got != head {
+		t.Fatalf("HEAD moved on a stopped KB: %s", got)
+	}
+}
+
+// Git's words name pages: only a token on the whole KB reads them.
+func TestCallerGitText_RewrittenReasonNamesNoPage(t *testing.T) {
+	t.Parallel()
+	k, _ := setupGitKBWithRemote(t)
+	stop := &kb.RewrittenHistoryError{Root: k.Root, Branch: "main", Removed: 1, Reason: "Entry 'data/hidden/page.md' not uptodate"}
+	if got := callerGitText(context.Background(), k, stop.Error()); strings.Contains(got, "hidden") || !strings.Contains(got, "commit or undo") {
+		t.Errorf("narrowed caller reads %q", got)
+	}
+	if got := callerGitText(authLocalContext(), k, stop.Error()); !strings.Contains(got, "hidden/page.md") {
+		t.Errorf("whole KB reads %q", got)
 	}
 }

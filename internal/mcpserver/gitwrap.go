@@ -562,7 +562,12 @@ func normalizeReason(raw string) string {
 // be pushed (D311 refuses a write on a base it cannot verify), say plainly that
 // nothing was written and why.
 func syncFailureMessage(ctx context.Context, k *kb.KB, syncErr error) string {
-	reason := callerGitText(ctx, k, syncErr.Error())
+	text := syncErr.Error()
+	var rewritten *kb.RewrittenHistoryError
+	if errors.As(syncErr, &rewritten) && !addressesOperator(ctx) {
+		text = rewritten.NeutralText()
+	}
+	reason := callerGitText(ctx, k, text)
 	if n := k.GitStatusSnapshot().UnpushedCommits; n != nil && *n > 0 {
 		return fmt.Sprintf("nothing was written: %d local commit(s) are not yet pushed and syncing with the remote failed: %s; fix the cause, then retry", *n, reason)
 	}
@@ -597,6 +602,10 @@ func callerGitText(ctx context.Context, k *kb.KB, text string) string {
 	text = hideRemote(k, text)
 	if auth.PrincipalFromContext(ctx).Policy.AllowsWholeKB(name, false) {
 		return text
+	}
+	if head, _, found := strings.Cut(text, kb.RewrittenGitSaid); found && strings.HasPrefix(text, kb.ErrHistoryRewritten.Error()) {
+		log.Printf("kb %q: %s", name, text)
+		text = head + "Git's error is in the server's log"
 	}
 	if isOpenRebaseText(text) {
 		log.Printf("kb %q: %s", name, text)
@@ -672,7 +681,7 @@ func appendSyncWarning(ctx context.Context, res *ToolResult, k *kb.KB, queued bo
 	if s.State == "failed" || s.State == "degraded" {
 		cs, err := k.ListConflicts()
 		files, ferr := gitx.UnmergedFiles(k.Root)
-		pushFailed = err == nil && len(cs) == 0 && ferr == nil && len(files) == 0
+		pushFailed = err == nil && len(cs) == 0 && ferr == nil && len(files) == 0 && !s.Rewritten()
 	}
 	// Not for "degraded": its error is the fetch of this very write (D311).
 	previous := queued && s.State == "failed" && !s.FailedCommit()

@@ -1639,6 +1639,11 @@ func toolGitConflictResolve(k *kb.KB) Tool {
 				var rce *gitx.RebaseConflictError
 				if _, serr := k.SyncInNow(); errors.As(serr, &rce) {
 					handleConflictError(k, rce)
+				} else if errors.Is(serr, kb.ErrHistoryRewritten) {
+					// A stopped KB takes no write: no merge, no commit.
+					result = errorResult("git_conflict_resolve: nothing was merged and the recorded resolutions are kept: " + syncFailureMessage(ctx, k, serr))
+					result.gitWorded = true
+					return nil
 				} else if serr != nil {
 					fmt.Fprintf(os.Stderr, "cartographer: git_conflict_resolve: sync: %v\n", serr)
 				}

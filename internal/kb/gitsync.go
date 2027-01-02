@@ -436,15 +436,17 @@ func (k *KB) divergedError(err *BranchDivergedError, attempts int) error {
 	return err
 }
 
-// clearDivergedStatus drops a "degraded" status set by a branch divergence,
-// or by a write on the local base after a failed fetch (D311), once a sync
+// clearDivergedStatus drops a "degraded" status set by a branch divergence, a
+// rewritten remote or by a write on the local base after a failed fetch (D311), once a sync
 // finds the KB back on its canonical branch with the remote reachable, so
 // sync_status does not keep reporting a condition that has passed.
 func (k *KB) clearDivergedStatus() {
+	k.stopped.Store(nil)
 	k.gitStatusMu.RLock()
 	diverged := k.gitStatus.State == "degraded" &&
 		(strings.HasPrefix(k.gitStatus.LastError, ErrBranchDiverged.Error()) || strings.HasPrefix(k.gitStatus.LastError, FetchFailedLocalBase) ||
-			strings.HasPrefix(k.gitStatus.LastError, ErrMergeInProgress.Error()))
+			strings.HasPrefix(k.gitStatus.LastError, ErrMergeInProgress.Error()) ||
+			strings.HasPrefix(k.gitStatus.LastError, ErrHistoryRewritten.Error()))
 	k.gitStatusMu.RUnlock()
 	if diverged {
 		k.setGitStatus("clean", nil, 0)
@@ -604,7 +606,7 @@ func (k *KB) ReadFetchBackingOff() bool {
 }
 
 func (k *KB) syncInWithinWindow() bool {
-	if k.SyncInWindow <= 0 {
+	if k.SyncInWindow <= 0 || k.stopped.Load() != nil {
 		return false
 	}
 	k.lastSyncInMu.RLock()
@@ -657,6 +659,8 @@ func (k *KB) SyncIn() (bool, error) {
 	remote := "origin"
 	branch, _ := gitx.Branch(k.Root)
 	headBefore, _ := gitx.HeadSHA(k.Root)
+	pub := k.publication(branch)
+	pub.beforeFetch()
 	// Fetch first to update remote refs.
 	if err := gitx.Fetch(k.Root, remote, k.gitEnv()...); err != nil {
 		k.lastSyncInMu.Lock()
@@ -666,6 +670,10 @@ func (k *KB) SyncIn() (bool, error) {
 		// current as the last successful fetch left it, so the write commits
 		// locally and its push is deferred. With unpushed commits, or no
 		// tracking ref to compare against, it still fails.
+		if stop := pub.offline(); stop != nil {
+			k.stopRewritten(stop, 0)
+			return true, stop
+		}
 		if k.localBaseIsCurrent(remote, branch) {
 			k.setGitStatus("degraded", fmt.Errorf("%s: %w", FetchFailedLocalBase, err), 0)
 			return true, nil
@@ -683,6 +691,10 @@ func (k *KB) SyncIn() (bool, error) {
 		return true, rerr
 	}
 	k.setCanonical(canonical, source)
+	if err := pub.gone(refs, canonical); err != nil {
+		k.stopRewritten(err, 0)
+		return true, err
+	}
 	if !refs.HasRefs {
 		// An empty remote has nothing to pull (pulling it fails on the missing
 		// ref); SyncOut makes the first push of main.
@@ -707,6 +719,13 @@ func (k *KB) SyncIn() (bool, error) {
 		return true, nil
 	}
 	if err := k.AbortInterruptedResolution(); err != nil {
+		return true, err
+	}
+	if branch != pub.branch {
+		pub = k.publication(branch)
+	}
+	if err := pub.judge(refs.HasBranch(branch)); err != nil {
+		k.stopRewritten(err, 0)
 		return true, err
 	}
 	if err := k.pullRebase(remote, branch); err != nil {
@@ -807,15 +826,27 @@ func (k *KB) SyncOut() error {
 		}
 		// A commit made before its writer was known (a 0.25.0 commit by the
 		// server, D950) is re-committed by its writer before it leaves.
-		if attempt == 1 && gitx.RemoteBranchExists(k.Root, remote, branch) {
-			k.realignCommitters(remote, branch)
+		pub := k.publication(branch)
+		if attempt == 1 {
+			// Before realignCommitters, which gives commits new ids.
+			if err := k.judgeOut(pub, false, attempt); err != nil {
+				return err
+			}
+			if gitx.RemoteBranchExists(k.Root, remote, branch) {
+				k.realignCommitters(remote, branch)
+			}
 		}
 
-		pushErr, diverged := k.pushLocal(remote, branch)
+		pushErr, diverged := k.pushLocal(remote, branch, pub)
 		if diverged != nil {
 			return k.divergedError(diverged, attempt)
 		}
+		if k.stopRewritten(pushErr, attempt) {
+			return pushErr
+		}
 		if pushErr == nil {
+			pub.pushed()
+			k.stopped.Store(nil)
 			k.recordPushSuccess()
 			k.setGitStatus("clean", nil, attempt)
 			return nil
@@ -894,7 +925,16 @@ func (k *KB) SyncOut() error {
 			continue
 		}
 
+		// A stale tip (PushExpecting) may be a deleted branch.
+		if strings.Contains(errMsg, "stale info") {
+			refs, err := gitx.LsRemote(k.Root, remote, k.gitEnv()...)
+			if gone := pub.gone(refs, ""); err == nil && k.stopRewritten(gone, attempt) {
+				return gone
+			}
+		}
+
 		// Non-fast-forward: fetch + pull --rebase, then retry push.
+		pub.beforeFetch()
 		if fetchErr := gitx.Fetch(k.Root, remote, k.gitEnv()...); fetchErr != nil {
 			if attempt == maxAttempts {
 				err := fmt.Errorf("SyncOut: push failed after %d attempts: %w", maxAttempts, pushErr)
@@ -904,6 +944,10 @@ func (k *KB) SyncOut() error {
 			syncOutSleep(backoff)
 			backoff *= 2
 			continue
+		}
+
+		if err := k.judgeOut(pub, true, attempt); err != nil {
+			return err
 		}
 
 		headBefore, _ := gitx.HeadSHA(k.Root)
@@ -968,9 +1012,9 @@ func syncOutRebaseFatal(err error) bool {
 // With a `branch` setting on the remote's default branch (D335, D903) the
 // configured branch is the only one pushed, and the first push creates it on the
 // remote when it is missing.
-func (k *KB) pushLocal(remote, branch string) (pushErr error, diverged *BranchDivergedError) {
+func (k *KB) pushLocal(remote, branch string, pub publication) (pushErr error, diverged *BranchDivergedError) {
 	if configured := k.ConfiguredBranch(); configured != "" {
-		return k.pushConfigured(remote, branch, configured)
+		return k.pushConfigured(remote, branch, configured, pub)
 	}
 	canonical := k.RemoteDefaultBranch()
 	if canonical != "" && branch != canonical {
@@ -980,7 +1024,7 @@ func (k *KB) pushLocal(remote, branch string) (pushErr error, diverged *BranchDi
 	// canonical branch is unresolved (right after a start, before the first
 	// sync) the remote is asked below.
 	if canonical != "" && gitx.RemoteBranchExists(k.Root, remote, branch) {
-		return gitx.Push(k.Root, remote, branch, k.gitEnv()...), nil
+		return pub.push(), nil
 	}
 	// No remote-tracking ref, or nothing resolved yet: ask the remote itself,
 	// since the ref may just be stale (SyncIn skipped by the freshness window,
@@ -995,7 +1039,10 @@ func (k *KB) pushLocal(remote, branch string) (pushErr error, diverged *BranchDi
 	}
 	k.setCanonical(canonical, source)
 	if source != BranchSourceRemote {
-		return k.pushConfigured(remote, branch, canonical)
+		return k.pushConfigured(remote, branch, canonical, pub)
+	}
+	if err := pub.gone(refs, canonical); err != nil {
+		return err, nil
 	}
 	switch {
 	case !refs.HasRefs && branch == gitx.DefaultBranch:
@@ -1005,7 +1052,7 @@ func (k *KB) pushLocal(remote, branch string) (pushErr error, diverged *BranchDi
 	case canonical != "" && branch != canonical:
 		return nil, &BranchDivergedError{Root: k.Root, Branch: branch, Default: canonical}
 	case refs.HasBranch(branch):
-		return gitx.Push(k.Root, remote, branch, k.gitEnv()...), nil
+		return pub.push(), nil
 	default:
 		return nil, &BranchDivergedError{Root: k.Root, Branch: branch}
 	}
@@ -1013,12 +1060,12 @@ func (k *KB) pushLocal(remote, branch string) (pushErr error, diverged *BranchDi
 
 // pushConfigured is pushLocal for a KB whose branch the operator chose: the
 // server's override or the settings.yaml's `branch`.
-func (k *KB) pushConfigured(remote, branch, configured string) (pushErr error, diverged *BranchDivergedError) {
+func (k *KB) pushConfigured(remote, branch, configured string, pub publication) (pushErr error, diverged *BranchDivergedError) {
 	if branch != configured {
 		return nil, &BranchDivergedError{Root: k.Root, Branch: branch, Default: configured, Source: k.BranchSource()}
 	}
 	if gitx.RemoteBranchExists(k.Root, remote, branch) {
-		return gitx.Push(k.Root, remote, branch, k.gitEnv()...), nil
+		return pub.push(), nil
 	}
 	// No remote-tracking ref: it may just be stale, so ask the remote.
 	refs, err := gitx.LsRemote(k.Root, remote, k.gitEnv()...)
@@ -1026,7 +1073,10 @@ func (k *KB) pushConfigured(remote, branch, configured string) (pushErr error, d
 		return err, nil
 	}
 	if refs.HasBranch(branch) {
-		return gitx.Push(k.Root, remote, branch, k.gitEnv()...), nil
+		return pub.push(), nil
+	}
+	if err := pub.gone(refs, ""); err != nil {
+		return err, nil
 	}
 	if !refs.HasRefs {
 		return k.pushFirst(remote, branch), nil

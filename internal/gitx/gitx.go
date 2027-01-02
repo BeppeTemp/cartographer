@@ -1952,7 +1952,20 @@ func ResetHardTo(dir, ref string, env ...string) error {
 // Returns error on non-fast-forward (caller should rebase and retry).
 // env carries extra per-KB variables (e.g. GIT_SSH_COMMAND) — see runGitEnv.
 func Push(dir, remote, branch string, env ...string) error {
-	out, err := runGitNet(dir, remote, PushTimeout, env, "push", "--", remote, branch)
+	return push(dir, remote, branch, env)
+}
+
+// PushExpecting is Push, refused ("stale info") unless the branch is at tip.
+//
+// TRAP: --force-with-lease allows an overwrite. The caller checks, right before,
+// that tip is an ancestor of what it pushes: a fast-forward by construction.
+func PushExpecting(dir, remote, branch, tip string, env ...string) error {
+	return push(dir, remote, branch, env, "--force-with-lease=refs/heads/"+branch+":"+tip)
+}
+
+func push(dir, remote, branch string, env []string, opts ...string) error {
+	args := append(append([]string{"push"}, opts...), "--", remote, branch)
+	out, err := runGitNet(dir, remote, PushTimeout, env, args...)
 	if err != nil {
 		return pushError(fmt.Sprintf("git push %s %s", RedactRemoteURL(remote), branch), err, out)
 	}

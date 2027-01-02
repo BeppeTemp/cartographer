@@ -280,8 +280,17 @@ func planKBReauthor(k *kb.KB, name, idName, idEmail string, errOut io.Writer) (*
 	if branch == "" {
 		return refuse("HEAD is detached")
 	}
+	k.RecordPublished()
 	if err := gitx.Fetch(root, "origin", k.GitEnv...); err != nil {
 		return refuse("git fetch origin failed, so what is only local cannot be proven: %v", err)
+	}
+	// Removed commits must not get new ids, nor be rebased onto the rewrite.
+	if err := k.CheckRewritten(); err != nil {
+		var rewritten *kb.RewrittenHistoryError
+		if errors.As(err, &rewritten) && !rewritten.Gone && rewritten.Waiting == 0 {
+			return refuse("%v, and the clone still has the removed commits: let the server sync first (any read or write), then run this again", kb.ErrHistoryRewritten)
+		}
+		return refuse("%v", err)
 	}
 	// A branch never pushed has no upstream: every local commit is unpublished
 	// and the range is the whole history, from the root (upstream "").

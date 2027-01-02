@@ -1,6 +1,7 @@
 ---
 topic: concurrency-git
 amends: D1063
+amended_by: D100064
 ---
 
 # D100006 — `kb reauthor --apply` rebases a branch that is only behind, and `doctor` flags a KB whose writes carry no author
