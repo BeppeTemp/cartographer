@@ -41,6 +41,57 @@ function renderActivity(list: ConceptChange[], onOpen: (id: string) => void = ()
 const summary = async () => screen.findByRole("region", { name: "Summary and filters" });
 const entries = () => document.querySelectorAll(".timeline__entry").length;
 
+describe("the token beside a row's author", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const authorsOf = async () => {
+    await summary();
+    await waitFor(() => expect(entries()).toBe(1));
+    return document.querySelector(".timeline__entry .timeline__authors")!;
+  };
+
+  // AC-K103-12
+  it("names the author and the token, each with its disc", async () => {
+    renderActivity([
+      change("infra/alpha", { authors: ["Service Account"], last_author: "Service Account", last_token: "user:ada" }),
+    ]);
+    const group = await authorsOf();
+    expect(group).toHaveAttribute("aria-label", "By Service Account, token user:ada");
+    expect([...group.querySelectorAll("[title]")].map((d) => d.getAttribute("title"))).toEqual([
+      "Service Account",
+      "user:ada",
+    ]);
+    expect([...group.querySelectorAll(".avatar")].map((d) => d.textContent)).toEqual(["SA", "A"]);
+  });
+
+  // AC-K103-13
+  it("draws a row without a token as before", async () => {
+    renderActivity([change("infra/alpha", { authors: ["Service Account"], last_author: "Service Account" })]);
+    const group = await authorsOf();
+    expect(group).toHaveAttribute("aria-label", "By Service Account");
+    expect(group.querySelectorAll(".avatar")).toHaveLength(1);
+  });
+
+  // AC-K103-13
+  it("shows no token on a row whose newest change is a Surveyor's", async () => {
+    renderActivity([
+      change("infra/alpha", {
+        authors: ["surveyor/ops/w-1", "agent-a"],
+        last_author: "surveyor/ops/w-1",
+        last_token: "surveyor-token",
+      }),
+    ]);
+    await summary();
+    await waitFor(() => expect(entries()).toBe(1));
+    expect(document.querySelector('.timeline__entry [title="surveyor-token"]')).toBeNull();
+    expect(document.querySelector('.timeline__entry [aria-label*="token"]')).toBeNull();
+  });
+});
+
 /** The hero above the timeline: figure tiles, the When strip, then Where and Who. */
 describe("the Activity summary", () => {
   beforeEach(() => {

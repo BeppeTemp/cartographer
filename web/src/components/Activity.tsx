@@ -30,6 +30,7 @@ import {
   parseJournal,
   rowAuthors,
   shownReasons,
+  shownToken,
   type ChangeKind,
 } from "../lib/activity";
 import { collectionVar } from "../lib/palette";
@@ -954,6 +955,8 @@ function Entry({
   const reasons = retired ? retiredReasons(retired) : shownReasons(c);
   const [first, ...more] = reasons;
   const who = rowAuthors(c);
+  // Only beside the author of the row's time: `tokens` does not say whose each one is.
+  const token = c.last_author && who.by.length ? shownToken(c.last_author, c.last_token) : undefined;
   const span = useContext(DiffSpan);
   // Back from the page this row opened: its diff is open again.
   const [open, setOpen] = useState(() => span?.reopen === c.id);
@@ -996,12 +999,17 @@ function Entry({
         {who.by.length || who.also.length ? (
           <span className="timeline__who">
             {who.by.length > 0 && (
-              <span className="timeline__authors" aria-label={`By ${who.by.join(", ")}`}>
+              <span className="timeline__authors" aria-label={`By ${who.by.join(", ")}${token ? `, token ${token}` : ""}`}>
                 {who.by.map((a) => (
                   <span key={a} title={a}>
                     <Avatar name={a} size="small" />
                   </span>
                 ))}
+                {token && (
+                  <span title={token}>
+                    <Avatar name={token.replace(/^user:/, "")} size="small" />
+                  </span>
+                )}
               </span>
             )}
             {who.also.length > 0 && (
