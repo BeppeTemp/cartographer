@@ -153,3 +153,4 @@ Additive changes only, as the rules above allow:
 | next release | `/kbs/{kb}/overview` `collections[]` rows gain `description` (omitted when the Map has none) |
 | next release | `/kbs/{kb}/search` gains `truncated` and `total_at_least` (only when `limit` cut the hits) |
 | next release | a refusal of authentication (`401`, `429`, a refused proxied person) is the error envelope, no longer plain text; a read that cannot be audited has code `unavailable`, no longer `internal`; the other refusals under `/api/` are the envelope too: a server still bootstrapping (`503` `unavailable`), a state-changing request from a foreign origin (`403` `origin_not_allowed`) and a foreign `Host` on a loopback server with auth off (`403` `forbidden`) |
+| next release | `/changes` concepts, and the concepts of the `changes` event, gain `last_token` and `tokens` (omitted when empty) |

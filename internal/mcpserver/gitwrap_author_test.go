@@ -105,6 +105,53 @@ func TestGitWrap_AuthorFallsBackToTokenID(t *testing.T) {
 	}
 }
 
+// AC-K103-9: what the trailer, and so changes_since, holds for each writer.
+func TestGitWrap_TokenTrailerPerWriter(t *testing.T) {
+	t.Parallel()
+	admin := auth.Policy{Admin: true}
+	surveyor := http.Header{}
+	surveyor.Set(client.SurveyorHeader, "perimeter/replica")
+	for name, tc := range map[string]struct {
+		ctx    context.Context
+		token  string
+		author string
+	}{
+		"static token":   {ctx: authorHeaderCtx(botPrincipal, ""), token: "reviewer-bot"},
+		"proxied person": {ctx: authorHeaderCtx(auth.Principal{ID: "user:ada", Policy: admin}, ""), token: "user:ada"},
+		"plugin token":   {ctx: authorHeaderCtx(auth.Principal{ID: auth.PluginPrefix + "demo/t1", Policy: admin}, ""), token: "plugin:demo/t1"},
+		"local":          {ctx: authorHeaderCtx(auth.LocalAdminPrincipal(), ""), token: "local-admin"},
+		"surveyor": {ctx: withSurveyorHeader(authorHeaderCtx(botPrincipal, ""), surveyor),
+			token: "reviewer-bot", author: "surveyor/perimeter/replica"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			k, _ := setupGitKB(t)
+			wrappedWriteCtx(t, k, tc.ctx, `{}`)
+			res, err := toolChangesSince(k).Handler(authLocalContext(), json.RawMessage(`{"since":"1d"}`))
+			if err != nil || res.IsError {
+				t.Fatalf("changes_since: %+v %v", res, err)
+			}
+			var out changesSinceResult
+			if err := json.Unmarshal([]byte(res.Content[0].Text), &out); err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range out.Concepts {
+				if c.ID != "data/wrapped" {
+					continue
+				}
+				if c.LastToken != tc.token {
+					t.Errorf("last_token = %q, want %q", c.LastToken, tc.token)
+				}
+				if tc.author != "" && c.LastAuthor != tc.author {
+					t.Errorf("last_author = %q, want %q", c.LastAuthor, tc.author)
+				}
+				return
+			}
+			t.Fatalf("no row: %+v", out)
+		})
+	}
+}
+
 // An invalid header is as if absent, plus one line saying so: it never turns
 // into an author, and never fails the write.
 func TestGitWrap_InvalidAuthorHeaderWarns(t *testing.T) {

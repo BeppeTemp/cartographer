@@ -11,6 +11,7 @@ import (
 )
 
 type historyEntry struct {
+	Token   string `json:"token"`
 	SHA     string `json:"sha"`
 	Subject string `json:"subject"`
 	Path    string `json:"path"`

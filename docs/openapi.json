@@ -129,6 +129,9 @@
           "last_edit_at": {
             "type": "string"
           },
+          "last_token": {
+            "type": "string"
+          },
           "ops": {
             "items": {
               "type": "string"
@@ -142,6 +145,12 @@
             "type": "array"
           },
           "surveyor_runs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tokens": {
             "items": {
               "type": "string"
             },

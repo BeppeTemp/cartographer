@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -175,6 +177,110 @@ func TestChangesSinceSkipsCommitsMadeOutsideThePerimeter(t *testing.T) {
 	if text := rawResult(res); strings.Contains(text, "hidden") {
 		t.Fatalf("changes_since names a hidden path: %s", text)
 	}
+}
+
+// A limited caller gets from changes_since the tokens concept_history gives it,
+// and every other field of the row as without them.
+func TestChangesSinceTokensStopAtThePerimeter(t *testing.T) {
+	t.Parallel()
+	commit := func(c *changesLinksKB, subject, token string) {
+		c.t.Helper()
+		c.commitMsg(subject + "\n\n" + commitTokenKey + ": " + token)
+	}
+	row := func(c *changesLinksKB, ctx requestContext, id string) changesSinceConcept {
+		c.t.Helper()
+		for _, r := range c.call(ctx, `{"since":"7d"}`).Concepts {
+			if r.ID == id {
+				r.LastAt, r.LastEditAt = "", ""
+				return r
+			}
+		}
+		c.t.Fatalf("no row for %s", id)
+		return changesSinceConcept{}
+	}
+	historyTokens := func(c *changesLinksKB, ctx requestContext, id string) []string {
+		c.t.Helper()
+		res := c.s.callTool(ctx, "concept_history", json.RawMessage(`{"id":"`+id+`"}`))
+		var got historyResult
+		if err := json.Unmarshal([]byte(res.Content[0].Text), &got); err != nil {
+			c.t.Fatal(err)
+		}
+		var out []string
+		for _, r := range got.Revisions {
+			if r.Token != "" && !slices.Contains(out, r.Token) {
+				out = append(out, r.Token)
+			}
+		}
+		return out
+	}
+	check := func(c *changesLinksKB, ctx requestContext, id string, tokens []string, want changesSinceConcept) {
+		c.t.Helper()
+		got := row(c, ctx, id)
+		if !slices.Equal(got.Tokens, tokens) || got.LastToken != tokens[0] || !slices.Equal(historyTokens(c, ctx, id), tokens) {
+			c.t.Errorf("%s: tokens = %v, last %q, history %v, want %v", id, got.Tokens, got.LastToken, historyTokens(c, ctx, id), tokens)
+		}
+		got.LastToken, got.Tokens = "", nil
+		// AC-K103-7
+		if !reflect.DeepEqual(got, want) {
+			c.t.Errorf("%s: other fields = %+v, want %+v", id, got, want)
+		}
+	}
+
+	// AC-K103-5
+	t.Run("commit touching a hidden page", func(t *testing.T) {
+		c := newChangesLinksKB(t)
+		c.write("ops/page", "one\n")
+		c.write("hidden/other", "one\n")
+		commit(c, "concept_batch: both", "tok-both")
+		c.write("hidden/other", "two\n")
+		commit(c, "concept_write: hidden/other", "tok-hidden")
+		check(c, opsOnlyCtx(), "ops/page", []string{"tok-both"}, changesSinceConcept{
+			ID: "ops/page", Change: "added", Added: true, LastAuthor: "Tester",
+			Authors: []string{"Tester"}, Ops: []string{"concept_batch"},
+		})
+		if text := rawResult(c.s.callTool(opsOnlyCtx(), "changes_since", json.RawMessage(`{"since":"7d"}`))); strings.Contains(text, "tok-hidden") {
+			t.Errorf("the token of a hidden commit is named: %s", text)
+		}
+	})
+
+	// AC-K103-6
+	t.Run("moved out and back", func(t *testing.T) {
+		c := newChangesLinksKB(t)
+		c.write("ops/page", "one\n")
+		commit(c, "concept_write: ops/page", "tok-early")
+		c.write("hidden/seed", "x\n")
+		c.rename("ops/page", "hidden/page")
+		commit(c, "concept_move: ops/page -> hidden/page", "tok-out")
+		c.rename("hidden/page", "ops/page")
+		commit(c, "concept_move: hidden/page -> ops/page", "tok-back")
+		check(c, opsOnlyCtx(), "ops/page", []string{"tok-back"}, changesSinceConcept{
+			ID: "ops/page", Change: "moved", Added: true, LastAuthor: "Tester",
+			Authors: []string{"Tester"}, Ops: []string{"concept_move", "concept_write"},
+		})
+		if got := row(c, authLocalContext(), "ops/page").Tokens; !slices.Equal(got, []string{"tok-back", "tok-out", "tok-early"}) {
+			t.Errorf("whole-KB tokens = %v", got)
+		}
+	})
+
+	// AC-K103-6
+	t.Run("retyped to a hidden type and back", func(t *testing.T) {
+		c := newChangesLinksKB(t)
+		ctx := restrictedContext(auth.Policy{Permissions: []auth.Permission{{KB: "docs", Maps: []string{"ops"}, Types: []string{"Note"}}}})
+		c.typed("ops/doc", "Note", "one\n")
+		commit(c, "concept_write: ops/doc", "tok-early")
+		c.typed("ops/doc", "Secret", "two\n")
+		commit(c, "concept_write: ops/doc", "tok-secret")
+		c.typed("ops/doc", "Note", "three\n")
+		commit(c, "concept_write: ops/doc", "tok-back")
+		// AC-K103-7: the retyping commit's text is cut; its token is still given.
+		check(c, ctx, "ops/doc", []string{"tok-back"}, changesSinceConcept{
+			ID: "ops/doc", Change: "modified", Added: true, LastAuthor: "Tester",
+			Authors: []string{"Tester"}, Ops: []string{"concept_write"},
+		})
+		if got := row(c, authLocalContext(), "ops/doc").Tokens; !slices.Equal(got, []string{"tok-back", "tok-secret", "tok-early"}) {
+			t.Errorf("whole-KB tokens = %v", got)
+		}
+	})
 }
 
 // concept_move with rewrite_links=false reports what the move left behind
