@@ -300,6 +300,134 @@ func TestRoundTrip_ConnectDisconnect_NessunResiduo(t *testing.T) {
 	}
 }
 
+// roundTripWrittenFiles are the files the connect writes into, in the scope the
+// round trips below use: the instructions file of each provider, Codex's
+// config.toml (the MCP block) and its hooks.json (the bootstrap hook).
+var roundTripWrittenFiles = []string{
+	".claude/CLAUDE.md",
+	".codex/AGENTS.md",
+	".codex/config.toml",
+	".codex/hooks.json",
+}
+
+// roundTripHookOn connects Claude Code and Codex into base over a KB that
+// carries a hook, and disconnects them again the way doConnect and doDisconnect
+// do. The hook is what makes both register in their own hooks file, the MCP
+// block what fills Codex's config.toml. Between the two it checks the files
+// really hold our content: a round trip over a file nothing was written into
+// would prove nothing.
+func roundTripHookOn(t *testing.T, base string) {
+	t.Helper()
+	kbRoot := t.TempDir()
+	hookDir := filepath.Join(kbRoot, "hooks", "rt-hook")
+	if err := os.MkdirAll(hookDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hookDir, "hook.json"),
+		[]byte(`{"event":"PostToolUse","command":"./notify.sh"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hookDir, "notify.sh"), []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m, err := contract.BuildManifest(nil, map[string]string{"kb": kbRoot}, contract.BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers := []configurator.Provider{configurator.ProviderClaudeCode, configurator.ProviderCodex}
+	scfg := &configurator.ServerConfig{Name: "cartographer", URL: "https://mcp.example.test/mcp"}
+	lf := provisioning.LockFile{Providers: map[string]provisioning.Lock{}}
+	for _, p := range providers {
+		r, err := configurator.Emit(scfg, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := configurator.Apply([]*configurator.EmitResult{r}, base, false); err != nil {
+			t.Fatal(err)
+		}
+		lock, err := provisioning.EnsureBootstrapHook(base, p, lf.ForProvider(string(p)), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lf.SetProvider(string(p), lock)
+		res, err := provisioning.Apply(m, provisioning.ApplyOptions{KBRoots: map[string]string{"kb": kbRoot}, Provider: p, BaseDir: base, Lock: lf.ForProvider(string(p)), SkipLockWrite: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lf.SetProvider(string(p), res.NewLock)
+	}
+	for _, rel := range roundTripWrittenFiles {
+		data, err := os.ReadFile(filepath.Join(base, filepath.FromSlash(rel)))
+		if err != nil || strings.TrimSpace(string(data)) == "" {
+			t.Fatalf("connect: %s holds nothing (%v): the round trip would prove nothing", rel, err)
+		}
+	}
+	for _, p := range providers {
+		if _, err := configurator.Remove(scfg, p, base, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := provisioning.PruneManaged(lf.Providers[string(p)].Managed, base, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// AC-no-lost-data-7: a blank CLAUDE.md, AGENTS.md and config.toml, and a
+// hooks.json with `{}`, were the person's files: they are still there after the
+// connect and the disconnect, still hold nothing, and the ledger is gone with
+// its last entry.
+func TestRoundTrip_ConnectDisconnect_BlankFilesKept(t *testing.T) {
+	base := t.TempDir()
+	for _, rel := range roundTripWrittenFiles {
+		content := ""
+		if filepath.Base(rel) == "hooks.json" {
+			content = "{}\n" // a hooks.json holds `{}`, never nothing at all
+		}
+		if err := os.MkdirAll(filepath.Join(base, filepath.Dir(rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(base, filepath.FromSlash(rel)), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roundTripHookOn(t, base)
+	for _, rel := range roundTripWrittenFiles {
+		data, err := os.ReadFile(filepath.Join(base, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Errorf("%s: the file that was there and empty is gone: %v", rel, err)
+			continue
+		}
+		if filepath.Base(rel) == "hooks.json" {
+			var obj map[string]any
+			if err := json.Unmarshal(data, &obj); err != nil || len(obj) != 0 {
+				t.Errorf("%s: expected an empty JSON object, got %q (%v)", rel, data, err)
+			}
+			continue
+		}
+		if strings.TrimSpace(string(data)) != "" {
+			t.Errorf("%s: holds more than it did before the connect: %q", rel, data)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(base, configurator.CreatedLedgerName)); err == nil {
+		t.Error("the ledger survived with its last entry gone")
+	}
+}
+
+// AC-no-lost-data-8: with none of those files before, the same round trip leaves
+// none of them: a file Cartographer created is its own and goes (D63).
+func TestRoundTrip_ConnectDisconnect_CreatedFilesGone(t *testing.T) {
+	base := t.TempDir()
+	roundTripHookOn(t, base)
+	for _, rel := range roundTripWrittenFiles {
+		if _, err := os.Stat(filepath.Join(base, filepath.FromSlash(rel))); err == nil {
+			t.Errorf("%s: created by the connect and left behind", rel)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(base, configurator.CreatedLedgerName)); err == nil {
+		t.Error("the ledger survived with its last entry gone")
+	}
+}
+
 // jsonEqual compares two JSON-decoded values for structural equality
 // (via re-marshaling: normalizes map key order, irrelevant for the
 // intended comparison).

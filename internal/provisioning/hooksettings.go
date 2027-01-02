@@ -854,6 +854,14 @@ func registerCodexHookOwned(baseDir, hookName, fullDestDir string, strict bool) 
 	})
 }
 
+// noteLedgerEmpty is NoteEmpty for a path: no record for a path outside baseDir.
+func noteLedgerEmpty(baseDir, path string, created, blank bool) error {
+	if rel := configurator.LedgerRel(baseDir, path); rel != "" {
+		return configurator.NoteEmpty(baseDir, rel, created, blank)
+	}
+	return nil
+}
+
 func registerCodexHookOwnedOnce(baseDir, hookName, fullDestDir string, strict bool, migrated *int) (string, bool, error) {
 	spec, specErr := loadHookSpec(fullDestDir)
 	if specErr != nil {
@@ -880,12 +888,17 @@ func registerCodexHookOwnedOnce(baseDir, hookName, fullDestDir string, strict bo
 	if err != nil {
 		return "", false, err
 	}
+	// Read before the entry goes in: a hooks.json there and `{}` before this write is the person's (AC-no-lost-data-7).
+	blank := layout.existed && len(settings) == 0
 	owns := func(c string) bool { return commandOwnedIn(c, marker, baseDir) }
 	if strict {
 		owns = hookStrictOwner(baseDir, marker, command)
 	}
 	upsertHookEntryOwned(settings, owns, codexHookEvent(spec.Event), spec.Matcher, command)
 	if err := saveOrderedJSONObject(baseDir, path, settings, layout); err != nil {
+		return "", false, err
+	}
+	if err := noteLedgerEmpty(baseDir, path, !layout.existed, blank); err != nil {
 		return "", false, err
 	}
 	if *migrated == 0 {
@@ -943,6 +956,12 @@ func removeCodexHookFrom(baseDir, path, hookName string) error {
 	// empty object is no configuration at all, so the file goes rather than
 	// staying behind as `{}` after a disconnect. Any other key keeps it.
 	if len(settings) == 0 {
+		if rel := configurator.LedgerRel(baseDir, path); rel != "" && configurator.WasEmpty(baseDir, rel) {
+			if err := saveOrderedJSONObject(baseDir, path, settings, layout); err != nil {
+				return err
+			}
+			return configurator.ForgetEmpty(baseDir, rel)
+		}
 		if err := safewrite.RemoveIfUnchanged(baseDir, path, layout.base); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("provisioning: remove %s: %w", path, err)
 		}
@@ -969,6 +988,16 @@ func removeLegacyCodexHookTOML(baseDir, hookName, command string) (int, error) {
 	// Each step refuses (D148) only when it has something to write or remove, so
 	// a config.toml with no registration of ours is a no-op under a link too.
 	begin, end := codexHookMarkers(hookName)
+	// Before blocktext looks for the block: a marker line inside a string is a client's text (AC-no-lost-data-5).
+	if data, readErr := os.ReadFile(path); readErr == nil {
+		quoted, whereErr := configurator.WhereCodexMarkers(path, string(data), begin, end)
+		if whereErr != nil {
+			return 0, fmt.Errorf("provisioning: migrate %s: %w", path, whereErr)
+		}
+		if quoted {
+			return 0, nil
+		}
+	}
 	if err := blocktext.CheckFile(path, begin, end); err != nil {
 		return 0, fmt.Errorf("provisioning: migrate %s: %w", path, err)
 	}
@@ -1055,6 +1084,8 @@ func registerAntigravityHookOnce(baseDir, hookName, fullDestDir string) (string,
 	if err != nil {
 		return "", false, err
 	}
+	// The blank-ledger record, as in registerCodexHookOwnedOnce (AC-no-lost-data-7).
+	blank := layout.existed && len(settings) == 0
 	handler := map[string]interface{}{
 		"type":    "command",
 		"command": resolveHookCommand(spec.Command, fullDestDir),
@@ -1071,7 +1102,13 @@ func registerAntigravityHookOnce(baseDir, hookName, fullDestDir string) (string,
 	}
 	settings[antigravityHookKey(hookName)] = definition
 	err = saveOrderedJSONObject(baseDir, path, settings, layout)
-	return "", err == nil, err
+	if err != nil {
+		return "", false, err
+	}
+	if err := noteLedgerEmpty(baseDir, path, !layout.existed, blank); err != nil {
+		return "", false, err
+	}
+	return "", true, nil
 }
 
 var antigravityHookEvents = map[string]bool{
@@ -1133,13 +1170,22 @@ func removeAntigravityHookFrom(baseDir, path, hookName string, roots *[]string) 
 	// Only a regular file reached through real directories is deleted: a
 	// hooks.json that is, or sits under, a symlink (a dotfiles checkout) is
 	// someone else's, so it keeps its link and gets the emptied object instead.
-	if rel, relErr := filepath.Rel(baseDir, path); len(settings) == 0 && relErr == nil && ensureSafeDir(baseDir, filepath.Dir(rel)) == nil {
-		if fi, statErr := os.Lstat(path); statErr == nil && fi.Mode().IsRegular() {
-			if err := safewrite.RemoveIfUnchanged(baseDir, path, layout.base); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if len(settings) == 0 {
+		// The ledger records a file there and `{}` before the first write: it stays, as `{}` (AC-no-lost-data-7).
+		if rel := configurator.LedgerRel(baseDir, path); rel != "" && configurator.WasEmpty(baseDir, rel) {
+			if err := saveOrderedJSONObject(baseDir, path, settings, layout); err != nil {
 				return err
 			}
-			noteRoots(roots, pruneEmptyDirs(baseDir, rel))
-			return nil
+			return configurator.ForgetEmpty(baseDir, rel)
+		}
+		if rel, relErr := filepath.Rel(baseDir, path); relErr == nil && ensureSafeDir(baseDir, filepath.Dir(rel)) == nil {
+			if fi, statErr := os.Lstat(path); statErr == nil && fi.Mode().IsRegular() {
+				if err := safewrite.RemoveIfUnchanged(baseDir, path, layout.base); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+				noteRoots(roots, pruneEmptyDirs(baseDir, rel))
+				return nil
+			}
 		}
 	}
 	return saveOrderedJSONObject(baseDir, path, settings, layout)

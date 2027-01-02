@@ -224,3 +224,131 @@ func TestLoad_OneServerReadsWhatTwoWrote(t *testing.T) {
 		t.Error("the explicit transversal: false of b/shared is lost")
 	}
 }
+
+// AC-no-lost-data-4: a sole server renamed by hand. The state file keeps the
+// sole server's name and url while it is sent a token, so the old name is a
+// departed server like any other's, with the top-level cache's KBs and the new
+// name as its RenamedTo: its entries are removed by the next sync or
+// disconnect instead of being left live in the client.
+func TestLoad_ARenamedSoleServerDeparts(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(DefaultTokenEnv, "")
+	const url = "https://wiki.example.com/mcp"
+	write := func(name string) {
+		if err := os.WriteFile(Path(dir), []byte("servers:\n  - {name: "+name+", url: \""+url+"\", auth: true}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("wiki")
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Departed) != 0 {
+		t.Fatalf("Departed = %v, want none while the sole server is listed", cfg.Departed)
+	}
+	cfg.KnownKBs = []string{"kb-a"}
+	if err := Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	write("wiki2")
+	cfg, err = Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Departed) != 1 {
+		t.Fatalf("Departed = %v, want the sole server that left the list", cfg.Departed)
+	}
+	if d := cfg.Departed[0]; d.Name != "wiki" || d.RenamedTo != "wiki2" || !d.First || !slices.Equal(d.KBs, []string{"kb-a"}) {
+		t.Errorf("Departed[0] = %+v, want {Name: wiki, RenamedTo: wiki2, First: true, KBs: [kb-a]}", d)
+	}
+}
+
+// The converse of the rename: a sole server replaced by hand, another name and
+// another url, is not the old one under a new name and does not depart. Were it
+// added, a disconnect would keep and store it as a departed first whose url is
+// another's, and the next load would refuse the list (checkFirstServer): the
+// config would no longer load.
+func TestLoad_AReplacedSoleServerDoesNotDepart(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(DefaultTokenEnv, "")
+	const oldURL = "https://wiki.example.com/mcp"
+	const newURL = "https://work.example.com/mcp"
+	write := func(name, url string) {
+		if err := os.WriteFile(Path(dir), []byte("servers:\n  - {name: "+name+", url: \""+url+"\", auth: true}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("wiki", oldURL)
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.KnownKBs = []string{"kb-a"}
+	if err := Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	write("work", newURL)
+	cfg, err = Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Departed) != 0 {
+		t.Fatalf("Departed = %v, want none: the replaced server is not the old one renamed", cfg.Departed)
+	}
+	// What disconnect does before it removes: every departed server is marked,
+	// and the save stores them. The config still loads after it.
+	for i := range cfg.Departed {
+		cfg.Departed[i].Pending = true
+	}
+	if err := Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(dir); err != nil {
+		t.Fatalf("the config no longer loads after a disconnect: %v", err)
+	}
+}
+
+// AC-no-lost-data-4: a sole server not sent a token, renamed by hand, departs
+// as no First: nothing of it is in the token file or the variable for a new
+// first to take by mistake. A server sent a token taking the list over is not
+// refused over the renamed one (checkFirstServer): the config keeps loading.
+func TestLoad_ARenamedSoleServerWithoutAuthIsNoFirst(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(DefaultTokenEnv, "")
+	const url = "https://wiki.example.com/mcp"
+	const otherURL = "https://work.example.com/mcp"
+	write := func(list string) {
+		if err := os.WriteFile(Path(dir), []byte("servers:\n"+list), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("  - {name: wiki, url: \"" + url + "\", auth: false}\n")
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.KnownKBs = []string{"kb-a"}
+	if err := Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	write("  - {name: wiki2, url: \"" + url + "\", auth: false}\n")
+	cfg, err = Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Departed) != 1 {
+		t.Fatalf("Departed = %v, want the sole server that left the list", cfg.Departed)
+	}
+	if d := cfg.Departed[0]; d.Name != "wiki" || d.First {
+		t.Errorf("Departed[0] = %+v, want the renamed sole server and no First", d)
+	}
+	if err := Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	write("  - {name: work, url: \"" + otherURL + "\", auth: true}\n" +
+		"  - {name: wiki2, url: \"" + url + "\", auth: false}\n")
+	if _, err := Load(dir); err != nil {
+		t.Fatalf("the config no longer loads: %v", err)
+	}
+}

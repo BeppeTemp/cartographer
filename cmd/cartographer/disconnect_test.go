@@ -3,9 +3,11 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -612,6 +614,590 @@ func TestRemoveMCPEntries_ASymlinkedConfigIsReportedAfterTheOtherProvidersArePro
 	}
 }
 
+// AC-no-lost-data-4: the Codex block is one unit every listed server shares. A
+// client with two servers, each with its own per-KB entries in the block,
+// leaves no mcp_servers table of ours behind when it disconnects: the first
+// server's removal must not read the second's tables as foreign and move them
+// out of the block, and the table of a server that is not Cartographer's stays.
+func TestRemoveEveryServerEntries_TwoServersLeaveNoTableOfOurs(t *testing.T) {
+	dir := t.TempDir()
+	yaml := "server_url: http://localhost:8080/mcp\n" +
+		"server_name: wiki\n" +
+		"servers:\n" +
+		"  - name: wiki\n" +
+		"    url: http://localhost:8080/mcp\n" +
+		"  - name: work\n" +
+		"    url: http://localhost:8081/mcp\n"
+	if err := os.WriteFile(filepath.Join(dir, clientconfig.FileName), []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The state file caches each server's own KB names, as a sync leaves them.
+	state := `{"server_names":["wiki","work"],"servers":` +
+		`{"wiki":{"known_kbs":["kb-a"]},"work":{"known_kbs":["kb-b"]}}}`
+	if err := os.WriteFile(clientconfig.StatePath(dir), []byte(state), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := cfg.ServerNames(); !slices.Equal(names, []string{"wiki", "work"}) {
+		t.Fatalf("ServerNames() = %v, want [wiki work]", names)
+	}
+
+	codexDir := filepath.Join(dir, ".codex")
+	if err := os.MkdirAll(codexDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(codexDir, "config.toml")
+	const foreign = "[mcp_servers.foreign]\nurl = \"https://other.example.com/mcp\"\n"
+	const content = foreign +
+		"\n# cartographer:mcp:begin\n" +
+		"[mcp_servers.wiki]\nurl = \"http://localhost:8080/mcp\"\n\n" +
+		"[mcp_servers.wiki-kb-a]\nurl = \"http://localhost:8080/kb-a\"\n\n" +
+		"[mcp_servers.work]\nurl = \"http://localhost:8081/mcp\"\n\n" +
+		"[mcp_servers.work-kb-b]\nurl = \"http://localhost:8081/kb-b\"\n\n" +
+		"[mcp_servers.foreign.tools.search]\napproval_mode = \"approve\"\n" +
+		"# cartographer:mcp:end\n"
+	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := removeEveryServerEntries(cfg, "codex", dir, nil, false)
+	if err != nil {
+		t.Fatalf("removeEveryServerEntries: %v", err)
+	}
+	if !removed["codex"] {
+		t.Error("removed[codex] = false, want the block removed")
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	for _, header := range []string{"[mcp_servers.wiki]\n", "[mcp_servers.wiki-kb-a]\n", "[mcp_servers.work]\n", "[mcp_servers.work-kb-b]\n"} {
+		if strings.Contains(got, header) {
+			t.Errorf("a table of ours is left behind (%q):\n%s", header, got)
+		}
+	}
+	if strings.Contains(got, "cartographer:mcp") {
+		t.Errorf("the markers of the block are left:\n%s", got)
+	}
+	if !strings.Contains(got, foreign) || !strings.Contains(got, "[mcp_servers.foreign.tools.search]\n") {
+		t.Errorf("a table that is not ours went with the block:\n%s", got)
+	}
+	if err := configurator.CheckTOMLSyntax(got); err != nil {
+		t.Errorf("the file is not valid TOML: %v\n%s", err, got)
+	}
+}
+
+// AC-no-lost-data-4: the names that own the block are the ones the caller
+// lists, not the ones the state cache happens to remember. With that cache
+// stale — a KB the second server gained after the last sync — or lost with the
+// file, the per-KB names of every listed server are still owned: their tables
+// go with the block instead of being moved out of it by the first server's
+// removal and left live in the client, and the table of a server that is not
+// ours still stays.
+func TestRemoveEveryServerEntries_ACacheThatRemembersTooFewNames(t *testing.T) {
+	const yaml = "server_url: http://localhost:8080/mcp\n" +
+		"server_name: wiki\n" +
+		"servers:\n" +
+		"  - name: wiki\n" +
+		"    url: http://localhost:8080/mcp\n" +
+		"  - name: work\n" +
+		"    url: http://localhost:8081/mcp\n"
+	const foreign = "[mcp_servers.foreign]\nurl = \"https://other.example.com/mcp\"\n"
+	const content = foreign +
+		"\n# cartographer:mcp:begin\n" +
+		"[mcp_servers.wiki]\nurl = \"http://localhost:8080/mcp\"\n\n" +
+		"[mcp_servers.wiki-kb-a]\nurl = \"http://localhost:8080/kb-a\"\n\n" +
+		"[mcp_servers.work]\nurl = \"http://localhost:8081/mcp\"\n\n" +
+		"[mcp_servers.work-kb-b]\nurl = \"http://localhost:8081/kb-b\"\n\n" +
+		"# cartographer:mcp:end\n"
+	for _, tc := range []struct {
+		name  string
+		state string // the state file's content; "" is no state file at all
+	}{
+		{"stale", `{"server_names":["wiki","work"],"servers":{"wiki":{"known_kbs":["kb-a"]}}}`},
+		{"lost", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, clientconfig.FileName), []byte(yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.state != "" {
+				if err := os.WriteFile(clientconfig.StatePath(dir), []byte(tc.state), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg, err := clientconfig.Load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if names := cfg.ServerNames(); !slices.Equal(names, []string{"wiki", "work"}) {
+				t.Fatalf("ServerNames() = %v, want [wiki work]", names)
+			}
+			codexDir := filepath.Join(dir, ".codex")
+			if err := os.MkdirAll(codexDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			configPath := filepath.Join(codexDir, "config.toml")
+			if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			removed, err := removeEveryServerEntries(cfg, "codex", dir, nil, false)
+			if err != nil {
+				t.Fatalf("removeEveryServerEntries: %v", err)
+			}
+			if !removed["codex"] {
+				t.Error("removed[codex] = false, want the block removed")
+			}
+			data, err := os.ReadFile(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := string(data)
+			for _, header := range []string{"[mcp_servers.wiki]\n", "[mcp_servers.wiki-kb-a]\n", "[mcp_servers.work]\n", "[mcp_servers.work-kb-b]\n"} {
+				if strings.Contains(got, header) {
+					t.Errorf("a table of ours is left behind (%q):\n%s", header, got)
+				}
+			}
+			if strings.Contains(got, "cartographer:mcp") {
+				t.Errorf("the markers of the block are left:\n%s", got)
+			}
+			if !strings.Contains(got, foreign) {
+				t.Errorf("a table that is not ours went with the block:\n%s", got)
+			}
+			if err := configurator.CheckTOMLSyntax(got); err != nil {
+				t.Errorf("the file is not valid TOML: %v\n%s", err, got)
+			}
+		})
+	}
+}
+
+// AC-no-lost-data-4: a sole server renamed by hand before the next sync. The
+// state file keeps the sole server's name and url while it is sent a token, so
+// the old name departs like any server's and its tables are removed from the
+// Codex block — instead of the block moving them out and leaving them live
+// behind it, which is what happens when no one owns them.
+func TestDisconnect_ARenamedSoleServerLeavesNoTableBehind(t *testing.T) {
+	const url = "http://localhost:8080/mcp"
+	dir := t.TempDir()
+	write := func(name string) {
+		if err := os.WriteFile(filepath.Join(dir, clientconfig.FileName), []byte(
+			"servers:\n  - name: "+name+"\n    url: "+url+"\n    auth: true\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("wiki")
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.KnownKBs = []string{"kb-a"}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	write("wiki2")
+	cfg, err = clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Departed) != 1 || cfg.Departed[0].Name != "wiki" {
+		t.Fatalf("Departed = %v, want the old sole name", cfg.Departed)
+	}
+	const foreign = "[mcp_servers.foreign]\nurl = \"https://other.example.com/mcp\"\n"
+	const content = foreign +
+		"\n# cartographer:mcp:begin\n" +
+		"[mcp_servers.wiki]\nurl = \"" + url + "\"\n\n" +
+		"[mcp_servers.wiki-kb-a]\nurl = \"http://localhost:8080/mcp?kb=kb-a\"\n\n" +
+		"# cartographer:mcp:end\n"
+	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dir, ".codex", "config.toml")
+	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// What disconnect does, in order: what the server that left still has, then
+	// every listed server.
+	if err := removeDepartedEntries(io.Discard, cfg, []string{"codex"}, dir, nil, false); err != nil {
+		t.Fatalf("removeDepartedEntries: %v", err)
+	}
+	if _, err := removeEveryServerEntries(cfg, "codex", dir, nil, false); err != nil {
+		t.Fatalf("removeEveryServerEntries: %v", err)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if strings.Contains(got, "[mcp_servers.wiki") {
+		t.Errorf("a table of the old sole name is left behind:\n%s", got)
+	}
+	if strings.Contains(got, "cartographer:mcp") {
+		t.Errorf("the markers of the block are left:\n%s", got)
+	}
+	if !strings.Contains(got, foreign) {
+		t.Errorf("a table that is not ours went with the block:\n%s", got)
+	}
+	if err := configurator.CheckTOMLSyntax(got); err != nil {
+		t.Errorf("the file is not valid TOML: %v\n%s", err, got)
+	}
+}
+
+// AC-no-lost-data-4: the same, for a sole server that is not sent a token. The
+// state file keeps the sole server's name and url whether or not it is sent a
+// token, so the old name still departs and its tables are removed from the
+// Codex block instead of being left live behind it.
+func TestDisconnect_ARenamedSoleServerWithoutAuthLeavesNoTableBehind(t *testing.T) {
+	const url = "http://localhost:8080/mcp"
+	dir := t.TempDir()
+	write := func(name string) {
+		if err := os.WriteFile(filepath.Join(dir, clientconfig.FileName), []byte(
+			"servers:\n  - name: "+name+"\n    url: "+url+"\n    auth: false\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("wiki")
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.KnownKBs = []string{"kb-a"}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	write("wiki2")
+	cfg, err = clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Departed) != 1 || cfg.Departed[0].Name != "wiki" {
+		t.Fatalf("Departed = %v, want the old sole name", cfg.Departed)
+	}
+	const foreign = "[mcp_servers.foreign]\nurl = \"https://other.example.com/mcp\"\n"
+	const content = foreign +
+		"\n# cartographer:mcp:begin\n" +
+		"[mcp_servers.wiki]\nurl = \"" + url + "\"\n\n" +
+		"[mcp_servers.wiki-kb-a]\nurl = \"http://localhost:8080/mcp?kb=kb-a\"\n\n" +
+		"# cartographer:mcp:end\n"
+	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dir, ".codex", "config.toml")
+	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// What disconnect does, in order: what the server that left still has, then
+	// every listed server.
+	if err := removeDepartedEntries(io.Discard, cfg, []string{"codex"}, dir, nil, false); err != nil {
+		t.Fatalf("removeDepartedEntries: %v", err)
+	}
+	if _, err := removeEveryServerEntries(cfg, "codex", dir, nil, false); err != nil {
+		t.Fatalf("removeEveryServerEntries: %v", err)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if strings.Contains(got, "[mcp_servers.wiki") {
+		t.Errorf("a table of the old sole name is left behind:\n%s", got)
+	}
+	if strings.Contains(got, "cartographer:mcp") {
+		t.Errorf("the markers of the block are left:\n%s", got)
+	}
+	if !strings.Contains(got, foreign) {
+		t.Errorf("a table that is not ours went with the block:\n%s", got)
+	}
+	if err := configurator.CheckTOMLSyntax(got); err != nil {
+		t.Errorf("the file is not valid TOML: %v\n%s", err, got)
+	}
+}
+
+// A sole server replaced by hand, then disconnect: the new server is not the
+// old one under a new name, so nothing departs, no departed first is stored,
+// and the config still loads after the disconnect (the state would otherwise
+// remember a departed first whose url is another's, which checkFirstServer
+// refuses). The replaced server's tables leave the Codex block too, only its
+// entries removed: a departed entry would hold its bindings and the new first.
+func TestDoDisconnect_AReplacedSoleServerLeavesTheConfigLoading(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(clientconfig.DefaultTokenEnv, "")
+	const oldURL = "http://localhost:8080/mcp"
+	const newURL = "http://localhost:8081/mcp"
+	write := func(name, url string) {
+		if err := os.WriteFile(filepath.Join(dir, clientconfig.FileName), []byte(
+			"servers:\n  - name: "+name+"\n    url: "+url+"\n    auth: true\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("wiki", oldURL)
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.KnownKBs = []string{"kb-a"}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	const foreign = "[mcp_servers.foreign]\nurl = \"https://other.example.com/mcp\"\n"
+	const content = foreign +
+		"\n# cartographer:mcp:begin\n" +
+		"[mcp_servers.wiki]\nurl = \"" + oldURL + "\"\n\n" +
+		"[mcp_servers.wiki-kb-a]\nurl = \"" + oldURL + "?kb=kb-a\"\n\n" +
+		"# cartographer:mcp:end\n"
+	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dir, ".codex", "config.toml")
+	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Replaced by hand: another name and another url.
+	write("work", newURL)
+	if _, err := doDisconnect(disconnectOptions{Providers: []string{"codex"}, Dir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if strings.Contains(got, "[mcp_servers.wiki") {
+		t.Errorf("a table of the replaced sole server is left behind:\n%s", got)
+	}
+	if strings.Contains(got, "cartographer:mcp") {
+		t.Errorf("the markers of the block are left:\n%s", got)
+	}
+	if !strings.Contains(got, foreign) {
+		t.Errorf("a table that is not ours went with the block:\n%s", got)
+	}
+	if err := configurator.CheckTOMLSyntax(got); err != nil {
+		t.Errorf("the file is not valid TOML: %v\n%s", err, got)
+	}
+	cfg, err = clientconfig.Load(dir)
+	if err != nil {
+		t.Fatalf("the config no longer loads after a disconnect: %v", err)
+	}
+	if len(cfg.Departed) != 0 {
+		t.Errorf("Departed = %v, want none: the replaced server is not the old one renamed", cfg.Departed)
+	}
+}
+
+// A replaced sole server with two clients connected: the first disconnect does
+// not cover the second, so the replaced server is kept — stored as departed —
+// for it, and the second disconnect removes its tables instead of leaving them
+// live behind a state that now names the new server as sole.
+func TestDoDisconnect_AReplacedSoleServerIsKeptForTheOtherClient(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(clientconfig.DefaultTokenEnv, "")
+	const oldURL = "http://localhost:8080/mcp"
+	const newURL = "http://localhost:8081/mcp"
+	write := func(name, url string) {
+		if err := os.WriteFile(filepath.Join(dir, clientconfig.FileName), []byte(
+			"servers:\n  - name: "+name+"\n    url: "+url+"\n    auth: true\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("wiki", oldURL)
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.KnownKBs = []string{"kb-a"}
+	cfg.Agents = []string{"claude", "codex"}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	const foreign = "[mcp_servers.foreign]\nurl = \"https://other.example.com/mcp\"\n"
+	const content = foreign +
+		"\n# cartographer:mcp:begin\n" +
+		"[mcp_servers.wiki]\nurl = \"" + oldURL + "\"\n\n" +
+		"[mcp_servers.wiki-kb-a]\nurl = \"" + oldURL + "?kb=kb-a\"\n\n" +
+		"# cartographer:mcp:end\n"
+	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dir, ".codex", "config.toml")
+	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Replaced by hand: another name and another url.
+	write("work", newURL)
+	// The first disconnect covers claude only: codex is connected and not
+	// covered, so the replaced server is kept for it rather than dropped with
+	// the state now naming work as the sole server.
+	if _, err := doDisconnect(disconnectOptions{Providers: []string{"claude"}, Dir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = clientconfig.Load(dir)
+	if err != nil {
+		t.Fatalf("the config no longer loads after the first disconnect: %v", err)
+	}
+	if len(cfg.Departed) != 1 || cfg.Departed[0].Name != "wiki" || cfg.Departed[0].URL != oldURL {
+		t.Fatalf("Departed = %v, want the replaced sole server kept for the other client", cfg.Departed)
+	}
+	if _, err := doDisconnect(disconnectOptions{Providers: []string{"codex"}, Dir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if strings.Contains(got, "[mcp_servers.wiki") {
+		t.Errorf("a table of the replaced sole server is left behind:\n%s", got)
+	}
+	if strings.Contains(got, "cartographer:mcp") {
+		t.Errorf("the markers of the block are left:\n%s", got)
+	}
+	if !strings.Contains(got, foreign) {
+		t.Errorf("a table that is not ours went with the block:\n%s", got)
+	}
+	if err := configurator.CheckTOMLSyntax(got); err != nil {
+		t.Errorf("the file is not valid TOML: %v\n%s", err, got)
+	}
+	cfg, err = clientconfig.Load(dir)
+	if err != nil {
+		t.Fatalf("the config no longer loads after the second disconnect: %v", err)
+	}
+	// The tables are gone, but what to unbind of the server is a later sync's
+	// to decide, so it is still remembered.
+	if len(cfg.Departed) != 1 || cfg.Departed[0].Name != "wiki" {
+		t.Fatalf("Departed = %v, want the replaced server still remembered for a sync", cfg.Departed)
+	}
+}
+
+// A replaced sole server a disconnect kept for a provider it did not cover is
+// remembered for its entries, not as a departed server: the bare binding of a
+// KB the new server also serves is not held (Moved), reconnect is not refused
+// over it (boundDeparted) and no provider is held for it (holdBare).
+func TestDoDisconnect_AKeptReplacedSoleServerHoldsNoBinding(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(clientconfig.DefaultTokenEnv, "")
+	const oldURL = "http://localhost:8080/mcp"
+	const newURL = "http://localhost:8081/mcp"
+	write := func(name, url string) {
+		if err := os.WriteFile(filepath.Join(dir, clientconfig.FileName), []byte(
+			"servers:\n  - name: "+name+"\n    url: "+url+"\n    auth: true\n"+
+				"clients:\n  codex:\n    kbs: [kb-a]\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("wiki", oldURL)
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.KnownKBs = []string{"kb-a"}
+	cfg.Agents = []string{"claude", "codex"}
+	cfg.BoundAt = map[string]string{"kb-a": "wiki"}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	const content = "\n# cartographer:mcp:begin\n" +
+		"[mcp_servers.wiki]\nurl = \"" + oldURL + "\"\n\n" +
+		"[mcp_servers.wiki-kb-a]\nurl = \"" + oldURL + "?kb=kb-a\"\n\n" +
+		"# cartographer:mcp:end\n"
+	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".codex", "config.toml"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Replaced by hand: another name and another url, serving kb-a as well.
+	write("work", newURL)
+	// The disconnect covers claude only: codex is connected and not covered, so
+	// the replaced server is kept, stored as departed for the next run.
+	if _, err := doDisconnect(disconnectOptions{Providers: []string{"claude"}, Dir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = clientconfig.Load(dir)
+	if err != nil {
+		t.Fatalf("the config no longer loads after the disconnect: %v", err)
+	}
+	if len(cfg.Departed) != 1 || cfg.Departed[0].Name != "wiki" || !cfg.Departed[0].Sole {
+		t.Fatalf("Departed = %+v, want the replaced sole server kept and marked Sole", cfg.Departed)
+	}
+	if err := cfg.Moved("kb-a", map[string][]string{"work": {"kb-a"}}); err != nil {
+		t.Errorf("the kept replaced server holds the binding of a KB work also serves: %v", err)
+	}
+	if got := boundDeparted(cfg); got != "" {
+		t.Errorf("boundDeparted = %q, want none: reconnect must not be refused over the kept server", got)
+	}
+	if _, failed := holdBare(cfg, map[string][]string{"work": {"kb-a"}}, cfg.Agents, nil, nil); len(failed) > 0 {
+		t.Errorf("a sync holds %v: the kept replaced server holds a binding it should not", failed)
+	}
+}
+
+// The default server, renamed by hand: the state file names no sole server,
+// the default one without a token not being recorded (AC-cad-18), and what
+// loadState synthesizes for it is what says the old name departs. Its tables
+// leave the Codex block with the disconnect instead of being left live behind
+// it, and the config still loads.
+func TestDoDisconnect_ARenamedDefaultSoleServerLeavesNoTableBehind(t *testing.T) {
+	def := clientconfig.Default()
+	dir := t.TempDir()
+	t.Setenv(clientconfig.DefaultTokenEnv, "")
+	write := func(name string) {
+		if err := os.WriteFile(filepath.Join(dir, clientconfig.FileName), []byte(
+			"servers:\n  - name: "+name+"\n    url: "+def.ServerURL+"\n    auth: false\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(def.ServerName)
+	cfg, err := clientconfig.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.KnownKBs = []string{"kb-a"}
+	if err := clientconfig.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	// Renamed by hand: another name, the same url.
+	write("wiki2")
+	const foreign = "[mcp_servers.foreign]\nurl = \"https://other.example.com/mcp\"\n"
+	content := foreign +
+		"\n# cartographer:mcp:begin\n" +
+		"[mcp_servers." + def.ServerName + "]\nurl = \"" + def.ServerURL + "\"\n\n" +
+		"[mcp_servers." + def.ServerName + "-kb-a]\nurl = \"" + def.ServerURL + "?kb=kb-a\"\n\n" +
+		"# cartographer:mcp:end\n"
+	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dir, ".codex", "config.toml")
+	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := doDisconnect(disconnectOptions{Providers: []string{"codex"}, Dir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if strings.Contains(got, "[mcp_servers."+def.ServerName) {
+		t.Errorf("a table of the renamed default sole server is left behind:\n%s", got)
+	}
+	if strings.Contains(got, "cartographer:mcp") {
+		t.Errorf("the markers of the block are left:\n%s", got)
+	}
+	if !strings.Contains(got, foreign) {
+		t.Errorf("a table that is not ours went with the block:\n%s", got)
+	}
+	if err := configurator.CheckTOMLSyntax(got); err != nil {
+		t.Errorf("the file is not valid TOML: %v\n%s", err, got)
+	}
+	if _, err := clientconfig.Load(dir); err != nil {
+		t.Fatalf("the config no longer loads after a disconnect: %v", err)
+	}
+}
+
 // Managed files behind a symlink are refused by the prune as well: what can be
 // pruned is, the provider stays connected with its lockfile section, and the
 // command exits 1 (D148).
@@ -951,6 +1537,89 @@ func TestDoDisconnect_WorkspacePruneKeepsEditedFilesAndStaysInside(t *testing.T)
 		if !strings.Contains(out, want) {
 			t.Errorf("summary missing %q:\n%s", want, out)
 		}
+	}
+}
+
+// codexOlderFolderWorkspace projects one Codex workspace whose skill rows name
+// the folder Codex used before the project half of the destination matrix
+// (D192: .codex/skills, while today's project cell is .agents/skills), and
+// writes and hashes those files in that older folder. It returns the repository
+// and the rows, so a caller can leave one of them edited.
+func codexOlderFolderWorkspace(t *testing.T, dir string, names ...string) (string, []provisioning.ManagedFile) {
+	t.Helper()
+	canon, _ := clientconfig.CanonicalWorkspacePath(t.TempDir())
+	var managed []provisioning.ManagedFile
+	for _, name := range names {
+		folder := filepath.Join(canon, ".codex", "skills", name)
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := "---\nname: " + name + "\n---\nbody\n"
+		if err := os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		h, err := provisioning.ContentHashDirOSForKind(folder, "skill")
+		if err != nil {
+			t.Fatal(err)
+		}
+		managed = append(managed, provisioning.ManagedFile{Kind: "skill", Name: name,
+			Path:        filepath.ToSlash(filepath.Join(".codex", "skills", name, "SKILL.md")),
+			ContentHash: h, MaterializedHash: h})
+	}
+	lf, err := provisioning.ReadLockFile(lockFilePath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindWorkspaceInConfig(t, dir, "codex", canon)
+	lf.SetProjection(provisioning.Projection{Provider: "codex", Workspace: canon}, provisioning.Lock{Managed: managed})
+	if err := provisioning.WriteLockFile(lockFilePath(dir), lf); err != nil {
+		t.Fatal(err)
+	}
+	return canon, managed
+}
+
+// The lockfile names the folder an artifact is in and the provider puts it
+// somewhere else today, so VerifyManaged reports it missing at today's
+// destination — while the prune removes the recorded paths, the edit in the
+// older folder goes with them (AC-no-lost-data-9).
+func TestDoDisconnect_WorkspacePruneKeepsASkillInTheFolderTheLockNames(t *testing.T) {
+	dir := setupDisconnectFixture(t, "codex")
+	canon, _ := codexOlderFolderWorkspace(t, dir, "edited")
+	if err := os.WriteFile(filepath.Join(canon, ".codex/skills/edited/SKILL.md"), []byte("mine now\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := doDisconnect(disconnectOptions{Providers: []string{"codex"}, Dir: dir})
+	if err != nil {
+		t.Fatalf("doDisconnect: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(canon, ".codex/skills/edited/SKILL.md")); err != nil {
+		t.Errorf("the edited skill was removed from the folder the lockfile names: %v", err)
+	}
+	out := withStdout(t, func() { printDisconnectSummary(res, false) })
+	if !strings.Contains(out, "kept .codex/skills/edited: changed since sync") {
+		t.Errorf("summary does not report the skill that stays:\n%s", out)
+	}
+}
+
+// The same skill in the same older folder, holding what the sync wrote, is the
+// sync's own bytes: the prune takes it, and the folder it leaves goes with it
+// (AC-no-lost-data-10).
+func TestDoDisconnect_WorkspacePruneRemovesAnOlderFolderSkillItWrote(t *testing.T) {
+	dir := setupDisconnectFixture(t, "codex")
+	canon, _ := codexOlderFolderWorkspace(t, dir, "pristine")
+	res, err := doDisconnect(disconnectOptions{Providers: []string{"codex"}, Dir: dir})
+	if err != nil {
+		t.Fatalf("doDisconnect: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(canon, ".codex/skills/pristine/SKILL.md")); !os.IsNotExist(err) {
+		t.Errorf("the untouched skill survived: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(canon, ".codex/skills/pristine")); !os.IsNotExist(err) {
+		t.Errorf("the folder the skill leaves was not removed: %v", err)
+	}
+	out := withStdout(t, func() { printDisconnectSummary(res, false) })
+	if !strings.Contains(out, "pruned .codex/skills/pristine/SKILL.md") {
+		t.Errorf("summary does not report the skill that went:\n%s", out)
 	}
 }
 

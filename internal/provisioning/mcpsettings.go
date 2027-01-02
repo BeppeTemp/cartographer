@@ -74,10 +74,12 @@ func registerMCPServerOwned(baseDir, name string, spec configurator.ServerSpec, 
 			}
 		}
 		warnings := r.Warnings
-		// Codex moves tables: a lone marker goes, the table is taken by key (D99, D2474).
+		// Codex moves tables: a lone marker goes, the table is taken by key (D99, D2474),
+		// and a table of another server inside the block moves out before the rewrite (D126).
 		res, err := configurator.WriteCodexBlock(baseDir, path, configurator.CodexBlockWrite{
 			Begin: begin, End: end, Body: string(r.Content),
 			RepairLoneMarker: provider == configurator.ProviderCodex,
+			EvictForeign:     provider == configurator.ProviderCodex,
 			Check:            check,
 			CheckSyntax:      true,
 			SameTarget:       same,
@@ -88,6 +90,10 @@ func registerMCPServerOwned(baseDir, name string, spec configurator.ServerSpec, 
 		if res.Repaired {
 			warnings = append(warnings, fmt.Sprintf(
 				"codex: removed a lone marker line of the cartographer:mcp:%s block left by Codex's own config.toml rewrite", name))
+		}
+		for _, key := range res.Evicted {
+			warnings = append(warnings, fmt.Sprintf(
+				"codex: moved a Codex-owned [%s] table out of the managed block so it would not be lost on rewrite", key))
 		}
 		fate := "took the [%s] table that Codex's own config.toml rewrite left outside the managed block back into the block"
 		if res.Reset {
@@ -201,7 +207,8 @@ func removeMCPServer(baseDir, name string, provider configurator.Provider, fileP
 				return err
 			}
 		}
-		_, err := configurator.RemoveCodexBlock(baseDir, fullPath, begin, end, false)
+		// The block holds this server alone: a table of another server inside it moves out first (D126).
+		_, err := configurator.RemoveCodexBlock(baseDir, fullPath, begin, end, func(server string) bool { return server == name }, false)
 		return configurator.ChangedRefusal(fullPath, err)
 	}
 

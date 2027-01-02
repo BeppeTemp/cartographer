@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/BeppeTemp/cartographer/internal/safewrite"
@@ -26,6 +27,9 @@ type createdLedger struct {
 	// directory that existed before, or that another process made first, is
 	// never listed; one created by an older version is unknown, so never removed.
 	Dirs []string `json:"dirs,omitempty"`
+	// Empty lists the files that were there and held nothing when Cartographer
+	// first wrote in them: a removal leaves such a file (AC-no-lost-data-7).
+	Empty []string `json:"empty,omitempty"`
 }
 
 func readCreated(baseDir string) createdLedger {
@@ -38,23 +42,39 @@ func readCreated(baseDir string) createdLedger {
 		l.Files = map[string][]string{}
 	}
 	// Untrusted input: drop what is not a valid root, keep sorted and unique.
+	l.Dirs = ledgerPaths(l.Dirs)
+	l.Empty = ledgerPaths(l.Empty)
+	return l
+}
+
+// LedgerRel is the file at path's slash path relative to baseDir, "" if outside.
+func LedgerRel(baseDir, path string) string {
+	rel, err := filepath.Rel(baseDir, path)
+	if err != nil {
+		return ""
+	}
+	return filepath.ToSlash(rel)
+}
+
+// ledgerPaths keeps the entries of one ledger list that validLedgerDir accepts, sorted and unique.
+func ledgerPaths(rels []string) []string {
 	set := map[string]bool{}
-	for _, d := range l.Dirs {
-		if validLedgerDir(d) {
-			set[d] = true
+	for _, r := range rels {
+		if validLedgerDir(r) {
+			set[r] = true
 		}
 	}
-	l.Dirs = nil
-	for d := range set {
-		l.Dirs = append(l.Dirs, d)
+	out := make([]string, 0, len(set))
+	for r := range set {
+		out = append(out, r)
 	}
-	sort.Strings(l.Dirs)
-	return l
+	sort.Strings(out)
+	return out
 }
 
 func writeCreated(baseDir string, l createdLedger) error {
 	path := filepath.Join(baseDir, CreatedLedgerName)
-	if len(l.Files) == 0 && len(l.Dirs) == 0 {
+	if len(l.Files) == 0 && len(l.Dirs) == 0 && len(l.Empty) == 0 {
 		if err := safewrite.Remove(baseDir, path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -229,14 +249,48 @@ func DropOwner(baseDir, rel, owner string) error {
 	return writeCreated(baseDir, l)
 }
 
-// ForgetCreated drops rel from the ledger (the file was deleted).
+// ForgetCreated drops rel from the ledger (the file was deleted), blank record included.
 func ForgetCreated(baseDir, rel string) error {
 	rel = filepath.ToSlash(rel)
 	l := readCreated(baseDir)
-	if _, ok := l.Files[rel]; !ok {
+	_, listed := l.Files[rel]
+	kept := slices.DeleteFunc(l.Empty, func(f string) bool { return f == rel })
+	if !listed && len(kept) == len(l.Empty) {
 		return nil
 	}
 	delete(l.Files, rel)
+	l.Empty = kept
+	return writeCreated(baseDir, l)
+}
+
+// NoteEmpty records that rel was there and held nothing when Cartographer first
+// wrote in it; blank says the file held nothing, created says this write made it.
+func NoteEmpty(baseDir, rel string, created, blank bool) error {
+	rel = filepath.ToSlash(rel)
+	if created {
+		return ForgetEmpty(baseDir, rel)
+	}
+	l := readCreated(baseDir)
+	if !blank || slices.Contains(l.Empty, rel) {
+		return nil
+	}
+	l.Empty = append(l.Empty, rel)
+	return writeCreated(baseDir, l)
+}
+
+// WasEmpty reports whether rel was there and held nothing before Cartographer first wrote in it.
+func WasEmpty(baseDir, rel string) bool {
+	return slices.Contains(readCreated(baseDir).Empty, filepath.ToSlash(rel))
+}
+
+// ForgetEmpty drops rel from the ledger's list of files that were there and held nothing.
+func ForgetEmpty(baseDir, rel string) error {
+	rel = filepath.ToSlash(rel)
+	l := readCreated(baseDir)
+	if !slices.Contains(l.Empty, rel) {
+		return nil
+	}
+	l.Empty = slices.DeleteFunc(l.Empty, func(f string) bool { return f == rel })
 	return writeCreated(baseDir, l)
 }
 

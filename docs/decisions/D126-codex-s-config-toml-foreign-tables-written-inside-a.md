@@ -1,5 +1,6 @@
 ---
 topic: client-configurator
+amended_by: D100058
 ---
 
 # D126 — Codex's `config.toml`: foreign tables written inside a managed block are relocated, not lost

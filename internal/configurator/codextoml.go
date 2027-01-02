@@ -169,6 +169,10 @@ func writeCodexBlockOnce(baseDir, path string, w CodexBlockWrite) (res CodexBloc
 		})
 	}
 	content, res.Adopted = stripCodexOrphanTables(content, CodexMCPTableOwner(body))
+	// An eviction moved out and then adopted back as the server's own is one event, not two.
+	if len(res.Evicted) > 0 && len(res.Adopted) > 0 {
+		res.Evicted = slices.DeleteFunc(res.Evicted, func(key string) bool { return slices.Contains(res.Adopted, key) })
+	}
 	// A sub-table in a neighbour's block would be declared twice (D99 keeps mains).
 	if id, ok := codexMarkerBlockID(w.Begin); ok {
 		owned := CodexMCPTableOwner(body)
@@ -200,7 +204,16 @@ func writeCodexBlockOnce(baseDir, path string, w CodexBlockWrite) (res CodexBloc
 		}
 	}
 	res.Changed, err = safewrite.WriteFileAtomicNoFollowIfUnchanged(baseDir, path, []byte(next), 0o644, data, existed)
-	return res, err
+	if err != nil {
+		return res, err
+	}
+	// The write found this state: record it, so a later removal leaves a person's empty file (AC-no-lost-data-7).
+	if rel := LedgerRel(baseDir, path); rel != "" {
+		if err := NoteEmpty(baseDir, rel, !existed, strings.TrimSpace(string(data)) == ""); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
 }
 
 // checkCodexResult refuses to write a file Codex could not read.
@@ -269,6 +282,34 @@ func checkTOMLFile(path string, data []byte) error {
 	return nil
 }
 
+// WhereCodexMarkers says whether the begin and end lines of the block in the file at path sit
+// inside a multi-line string, and returns the refusal for a file with one marker line quoted and
+// another outside. It runs before blocktext looks for the block: a marker line inside a string is
+// text a client wrote, and cutting by line would take it with the block.
+func WhereCodexMarkers(path, content, begin, end string) (quoted bool, err error) {
+	content = strings.TrimPrefix(content, "\ufeff") // it would hide the first line's key
+	stable := codexBlockMarkerPrefix(begin)
+	var inside, outside bool
+	for _, l := range codexLines(content) {
+		// l.end reaches past the "\n": the compared line is that, less the terminator and trailing blanks.
+		line := strings.TrimRight(content[l.start:l.end], "\r\n \t")
+		isBegin := strings.HasPrefix(line, stable) && (len(line) == len(stable) || line[len(stable)] == ' ' || line[len(stable)] == '\t')
+		if !isBegin && line != end {
+			continue
+		}
+		if l.inString {
+			inside = true
+		} else {
+			outside = true
+		}
+	}
+	if inside && outside {
+		id, _ := codexMarkerBlockID(begin)
+		return true, newUnusableConfig(path, fmt.Sprintf("existing file %s cannot be rewritten: a cartographer:%s marker line is inside a multi-line string and another is not, so the block cannot be cut; nothing was written, fix the file by hand and retry", path, id))
+	}
+	return inside, nil
+}
+
 // RepairCodexLoneMarker removes from Codex's config.toml at path the one
 // marker line of the block begin/end when it has no partner (a begin without
 // its end, an end without its begin) and reports whether it did. Only that
@@ -288,6 +329,14 @@ func RepairCodexLoneMarker(baseDir, path, begin, end string) (bool, error) {
 // DropCodexLoneMarkerAndTables removes a lone marker and the owned tables in one write.
 func DropCodexLoneMarkerAndTables(baseDir, path, begin, end string, owned func(key []string, body string) bool) (dropped bool, err error) {
 	err = editCodexConfig(baseDir, path, func(content string) (string, bool, error) {
+		// Before the marker count below: a marker line inside a string is a client's text, not a block.
+		quoted, whereErr := WhereCodexMarkers(path, content, begin, end)
+		if whereErr != nil {
+			return "", false, whereErr
+		}
+		if quoted {
+			return "", false, nil
+		}
 		var next string
 		next, dropped = repairLoneMarker(content, begin, end)
 		if !dropped {

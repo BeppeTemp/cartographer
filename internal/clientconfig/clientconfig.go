@@ -136,8 +136,10 @@ type Config struct {
 	// handed is what the pulls of a merged run got handed down, by server.
 	handed map[string][]string
 	// Departed are the servers that left the list and still have entries to
-	// remove (the state file keeps them).
+	// remove (the state file keeps them), a replaced sole server a run kept included.
 	Departed []DepartedServer `yaml:"-"`
+	// Replaced is the sole server another one took the place of; never stored itself.
+	Replaced []DepartedServer `yaml:"-"`
 	// BoundAt is the server each bare bound name last resolved to (NoteBound).
 	BoundAt map[string]string `yaml:"-"`
 	// named are the servers the state knew at Load (TokenFileFrom).
@@ -852,7 +854,7 @@ func Load(dir string) (*Config, error) {
 		if err := cfg.checkFirstServer(dir, state); err != nil {
 			return nil, fmt.Errorf("clientconfig: %s: %w", Path(dir), err)
 		}
-		cfg.Departed = state.departed(cfg.entries())
+		cfg.Departed, cfg.Replaced = state.departed(cfg.entries()), state.replaced(cfg.entries())
 		// A renamed server keeps its cache.
 		for _, d := range cfg.Departed {
 			if old, ok := state.Servers[d.Name]; ok && d.RenamedTo != "" {

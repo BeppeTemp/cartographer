@@ -1196,7 +1196,9 @@ func applyMCPEntriesRefusals(entriesByProvider map[string][]mcpEntry, providers 
 // name in it is not removed, because the merge replaces a same-named entry
 // whole and drops the other shapes, and deleting it first would erase the
 // on-disk shape D2056 keeps when OpenCode's version is unreadable (#2102).
-func removeMCPEntries(baseName string, kbs []string, providers []string, dir string, claudeDirs []string, auth bool, tokenEnv string, dryRun bool, reemit map[string][]mcpEntry) (map[string][]string, map[string]bool, error) {
+//
+// blockNames is the whole set of entry names the caller manages for the client's shared Codex block (AC-no-lost-data-4).
+func removeMCPEntries(baseName string, kbs []string, providers []string, dir string, claudeDirs []string, auth bool, tokenEnv string, dryRun bool, reemit map[string][]mcpEntry, blockNames ...string) (map[string][]string, map[string]bool, error) {
 	removed := make(map[string]bool, len(providers))
 	names := make(map[string][]string, len(providers))
 	var refused []error
@@ -1251,7 +1253,7 @@ func removeMCPEntries(baseName string, kbs []string, providers []string, dir str
 					// person set on them is read from it: only name's tables go.
 					ok, err = configurator.RemoveCodexServer(name, base, dryRun)
 				} else {
-					ok, err = configurator.Remove(&configurator.ServerConfig{Name: name, AuthEnabled: auth, TokenEnv: tokenEnv}, configurator.Provider(provider), base, dryRun)
+					ok, err = configurator.Remove(&configurator.ServerConfig{Name: name, AuthEnabled: auth, TokenEnv: tokenEnv, BlockNames: blockNames}, configurator.Provider(provider), base, dryRun)
 				}
 				if provisioning.IsRefusal(err) {
 					refused = append(refused, &entryRefusal{Name: name, Provider: provider, Err: err})
