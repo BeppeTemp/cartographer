@@ -1,5 +1,6 @@
 ---
 topic: concurrency-git
+amended_by: D-new-git-answers-remembered
 ---
 
 # D258 — Reads refresh in the background, and never wait for the remote

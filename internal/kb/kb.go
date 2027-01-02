@@ -452,13 +452,15 @@ func (k *KB) GitStatusSnapshot() GitStatus {
 			s.State = ""
 		}
 	}
+	// A remote that answers proves a repository: a clone whose answers are not
+	// remembered pays one process less per reading.
 	if s.State == "" {
-		if !gitx.IsRepo(k.Root) {
-			s.State = "disabled"
-		} else if _, ok := k.hasRemote(); !ok {
-			s.State = "no_remote"
-		} else {
+		if _, ok := k.hasRemote(); ok {
 			s.State = "clean"
+		} else if !gitx.IsRepo(k.Root) {
+			s.State = "disabled"
+		} else {
+			s.State = "no_remote"
 		}
 	}
 	if sha, err := gitx.HeadSHA(k.Root); err == nil {
@@ -472,7 +474,8 @@ func (k *KB) GitStatusSnapshot() GitStatus {
 		}
 	}
 	s.UnpushedCommits, s.BehindCommits = nil, nil
-	if branch, _ := gitx.Branch(k.Root); branch != "" {
+	branch, _ := gitx.Branch(k.Root)
+	if branch != "" {
 		if n, b, known, err := gitx.AheadBehind(k.Root, "origin", branch); err == nil && known {
 			s.UnpushedCommits, s.BehindCommits = &n, &b
 			if k.failureIsOver(s, n) {
@@ -494,7 +497,7 @@ func (k *KB) GitStatusSnapshot() GitStatus {
 		utc := t.UTC()
 		s.LastSyncInAt = &utc
 	}
-	s.Branch, _ = gitx.Branch(k.Root)
+	s.Branch = branch
 	s.RemoteDefaultBranch = k.RemoteDefaultBranch()
 	s.BranchSource = k.BranchSource()
 	return k.withOpenRebase(s)
@@ -562,6 +565,9 @@ func Open(root string) (*KB, error) {
 	_ = ensureInfoExclude(abs, LockFileName)
 	excludeAgentStateDirs(abs)
 	excludeJunk(abs)
+	// Git's answers about this clone are remembered until its files change; the
+	// unmount forgets them.
+	gitx.Remember(abs)
 	return &KB{Root: abs}, nil
 }
 

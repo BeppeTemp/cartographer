@@ -279,11 +279,27 @@ begins with `-` is a name.
 A KB with an `origin` remote syncs; one without never contacts anything (D903). The two timings
 below are constants, not settings: a 30s freshness window and a 3s push debounce.
 
+The server remembers git's answers about the clone of a mounted KB that depend only on its files:
+whether it is a repository, the remote's address, a commit and whether a ref exists, the commits
+ahead and behind, the current and the remote's default branch. An answer lasts while the files
+behind it (`.git/HEAD`, `config`, the refs asked about, `packed-refs`, and for the counts `shallow`
+and `info/grafts`) keep the same content, so a change made in the clone by hand is seen at the next
+call. A failure of git is never remembered. Git is always asked for a worktree or a submodule, a
+reftable clone, a `config` with an `include` or `includeIf`, `extensions.worktreeConfig` or
+`refStorage`, a symbolic branch, a remote defined under `.git/remotes` or `branches`, replace refs
+(for the counts), and a file that is a link, unreadable or over 64 KiB; also to check that a
+repository opens and which address a push goes to. What git reads outside the clone is not
+watched: a global `insteadOf`, a remote of the global configuration or a changed owner of the
+folder show after a restart or a change in the clone's configuration. A fetch or a push always
+lets git resolve the address itself (D-new-git-answers-remembered).
+
 1. `SyncIn` fetches and runs pull/rebase/autostash before a write. A freshness
    window of 30s skips repeated fetches in a burst. A read-only tool
    never waits for it (D258): when the window has expired it is served at once from the
    local clone and starts the same refresh in the background, one per KB at a time, under
-   the same KB lock; what that refresh pulls is visible from the next call on, and a
+   the same KB lock, and at most four in the whole server: a queued one takes its place before
+   the lock and holds nothing of the KB meanwhile, so writes, unmounts and the stop do not wait
+   for it; what that refresh pulls is visible from the next call on, and a
    failure there is non-fatal. Every fetch is bounded (15s, plus the separately bounded `core.sshCommand` probe (5s plus a 1s pipe wait) that runs before the deadline and is skipped when `GIT_SSH_COMMAND`/`GIT_SSH` is set; on Unix the whole git process
    group is killed on expiry, on Windows git is killed and `WaitDelay` bounds the pipes).
    A push is bounded the same way (60s plus that probe, `gitx.PushTimeout`) and a timed-out push is not
@@ -306,7 +322,9 @@ below are constants, not settings: a 30s freshness window and a 3s push debounce
    setting to turn on (D903).
    A commit that did not leave (an outage, a stop before its push, a commit made by hand in the
    server's clone) does not wait for a write: the refresher of the push health (below) calls
-   `KB.RetryPush` for every mounted KB, so a restart pushes at its first pass; over stdio, which
+   `KB.RetryPush` for every mounted KB where something may be waiting (not for one with no
+   repository, no remote or nothing ahead of its tracking ref, unless its stored state is `failed`
+   or `degraded`), so a restart pushes at its first pass; over stdio, which
    has no push health, `StartPushRetry` calls it for the one KB served, at the same period and
    only while the session lasts. It waits two
    minutes after a push that failed and an hour after one the remote refused (protected branch,
