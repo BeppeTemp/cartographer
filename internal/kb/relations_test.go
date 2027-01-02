@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -262,6 +263,24 @@ func TestRelationsKnownAfterTheFirstSyncIn(t *testing.T) {
 	got, err := k.Relations()
 	if err != nil || len(got) != 1 || got[0].Name != "core-kb" {
 		t.Fatalf("after the first SyncIn: %v, %v", got, err)
+	}
+}
+
+// A Relation has lost the protocol, the user and the port: the text stays beside
+// it, index-aligned, past the items that are ignored.
+func TestSettingsContainedAsWritten(t *testing.T) {
+	t.Parallel()
+	s, _, err := ParseSettings([]byte("contains:\n" +
+		"  - {name: kb-a, remote: \"ssh://git@git.example.com:2222/team/kb-a.git\"}\n" +
+		"  - {name: kb-a, remote: git.example.com/team/twice}\n" +
+		"  - {name: bad, remote: \"file:///srv/bad\"}\n" +
+		"  - {remote: git.example.com/team/kb-b, name: kb-b}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"ssh://git@git.example.com:2222/team/kb-a.git", "git.example.com/team/kb-b"}
+	if got := s.ContainedAsWritten(); !slices.Equal(got, want) || len(s.Contained()) != len(want) {
+		t.Errorf("ContainedAsWritten() = %v beside %v", got, s.Contained())
 	}
 }
 
