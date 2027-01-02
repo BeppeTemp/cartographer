@@ -227,12 +227,14 @@ func (m SettingsMalformed) String() string {
 type Settings struct {
 	keys      []string
 	mapping   *yaml.Node
-	relations []Relation       // the well-formed items of depends_on
-	contained []Relation       // the well-formed items of contains
-	prefixes  []string         // the well-formed items of remote_path_prefixes
-	descent   Descent          // the descent, "" when absent or left out
-	personal  PersonalDataMode // the personal_data mode, "" when absent or left out
-	language  string           // the language, "" when absent or left out
+	relations []Relation // the well-formed items of depends_on
+	contained []Relation // the well-formed items of contains
+	// containedAt is the remote of each item of contained as written.
+	containedAt []string
+	prefixes    []string         // the well-formed items of remote_path_prefixes
+	descent     Descent          // the descent, "" when absent or left out
+	personal    PersonalDataMode // the personal_data mode, "" when absent or left out
+	language    string           // the language, "" when absent or left out
 }
 
 // RemotePathPrefixes returns the well-formed items of remote_path_prefixes,
@@ -329,6 +331,7 @@ func ParseSettings(data []byte) (Settings, []SettingsMalformed, error) {
 			}
 			if key == containsKey {
 				out.contained = rels
+				out.containedAt = writtenRemotes(v, rels)
 			} else {
 				out.relations = rels
 			}
