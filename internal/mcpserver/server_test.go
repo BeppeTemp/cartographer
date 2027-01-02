@@ -6278,6 +6278,103 @@ func TestChangesSinceLastAuthor(t *testing.T) {
 	}
 }
 
+// TestChangesSinceTokens: a row names the token behind its newest content
+// change and the tokens that wrote in the window, beside the commit's author.
+func TestChangesSinceTokens(t *testing.T) {
+	t.Parallel()
+	rows := func(t *testing.T, k *kb.KB) (map[string]changesSinceConcept, string) {
+		t.Helper()
+		tr, err := toolChangesSince(k).Handler(authLocalContext(), json.RawMessage(`{"since":"1d"}`))
+		if err != nil || tr.IsError {
+			t.Fatalf("changes_since: %+v %v", tr, err)
+		}
+		var result changesSinceResult
+		if err := json.Unmarshal([]byte(tr.Content[0].Text), &result); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		byID := map[string]changesSinceConcept{}
+		for _, c := range result.Concepts {
+			byID[c.ID] = c
+		}
+		return byID, tr.Content[0].Text
+	}
+	step := func(c *changesLinksKB, id, body, subject string, tokens ...string) {
+		c.t.Helper()
+		c.write(id, body)
+		msg := subject
+		if len(tokens) > 0 {
+			msg += "\n\n"
+			for _, tok := range tokens {
+				msg += commitTokenKey + ": " + tok + "\n"
+			}
+		}
+		c.commitMsg(msg)
+	}
+
+	// AC-K103-1
+	t.Run("one identity", func(t *testing.T) {
+		k, _ := setupGitKB(t)
+		k.SetDefaultIdentity("Service Account", "service@example.com")
+		k.SetIdentitiesOnly(true)
+		for _, who := range []string{"user:ada", "user:bob"} {
+			p := auth.Principal{ID: who, Policy: auth.Policy{Admin: true}}
+			wrappedWriteCtx(t, k, authorHeaderCtx(p, ""), `{"by":"`+who+`"}`)
+		}
+		byID, _ := rows(t, k)
+		got := byID["data/wrapped"]
+		if !slices.Equal(got.Authors, []string{"Service Account"}) || got.LastToken != "user:bob" || !slices.Equal(got.Tokens, []string{"user:bob", "user:ada"}) {
+			t.Errorf("row = %+v", got)
+		}
+	})
+
+	// AC-K103-2
+	t.Run("upkeep after an edit", func(t *testing.T) {
+		c := newChangesLinksKB(t)
+		step(c, "who/after", "a\n", "concept_write: who/after", "editor")
+		step(c, "who/after", "b\n", "auto-repair (background)", "local-admin")
+		byID, _ := rows(t, c.k)
+		got := byID["who/after"]
+		if got.LastToken != "editor" || !slices.Equal(got.Tokens, []string{"local-admin", "editor"}) {
+			t.Errorf("row = %+v", got)
+		}
+	})
+
+	// AC-K103-3
+	t.Run("no trailer", func(t *testing.T) {
+		c := newChangesLinksKB(t)
+		step(c, "who/hand", "a\n", "concept_write: who/hand", "older")
+		step(c, "who/hand", "b\n", "external changes")
+		step(c, "who/hand", "c\n", "auto-repair (background)", "local-admin")
+		byID, _ := rows(t, c.k)
+		if got := byID["who/hand"]; got.LastToken != "" || !slices.Equal(got.Tokens, []string{"local-admin", "older"}) {
+			t.Errorf("row = %+v", got)
+		}
+
+		none := newChangesLinksKB(t)
+		step(none, "who/none", "a\n", "external changes")
+		if _, text := rows(t, none.k); strings.Contains(text, `"last_token"`) || strings.Contains(text, `"tokens"`) {
+			t.Errorf("keys present without a trailer: %s", text)
+		}
+	})
+
+	// AC-K103-4
+	t.Run("distinct and capped", func(t *testing.T) {
+		c := newChangesLinksKB(t)
+		for i, tok := range []string{"t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t8"} {
+			step(c, "who/many", fmt.Sprintf("%d\n", i), "concept_write: who/many", tok)
+		}
+		step(c, "who/twice", "a\n", "concept_write: who/twice", "first", "last")
+		byID, _ := rows(t, c.k)
+		want := []string{"t8", "t9", "t7", "t6", "t5", "t4", "t3", "t2"}
+		if got := byID["who/many"].Tokens; !slices.Equal(got, want) {
+			t.Errorf("tokens = %v, want %v", got, want)
+		}
+		if got := byID["who/twice"]; got.LastToken != "last" || !slices.Equal(got.Tokens, []string{"last"}) {
+			t.Errorf("two trailers: row = %+v", got)
+		}
+	})
+}
+
 // TestChangesSinceLastEditAt: the Atlas places a concept on the day its
 // content last changed, not on the day the background auto-repair last
 // touched it, so changes_since says when that was.

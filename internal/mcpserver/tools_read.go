@@ -956,6 +956,8 @@ const (
 	maxChangesSinceLimit      = 500
 	// maxSurveyorRuns caps changesSinceConcept.SurveyorRuns.
 	maxSurveyorRuns = 8
+	// maxChangeTokens caps changesSinceConcept.Tokens.
+	maxChangeTokens = 8
 )
 
 type changesSinceConcept struct {
@@ -970,11 +972,18 @@ type changesSinceConcept struct {
 	// one that set LastEditAt, or, when only upkeep touched the concept, the
 	// newest commit's. Authors is the aggregate of the whole window.
 	LastAuthor string `json:"last_author,omitempty"`
+	// LastToken is the Cartographer-Token: trailer of the commit LastAuthor
+	// belongs to. Attribution, never authorization.
+	LastToken string `json:"last_token,omitempty"`
 	// Added says the concept was created inside the window, whatever its
 	// newest change was: over a long window most new concepts have been
 	// edited since, and Change only reports that newest one.
 	Added   bool     `json:"added,omitempty"`
 	Authors []string `json:"authors"`
+	// Tokens are the distinct Cartographer-Token: trailers of the commits that
+	// touched the concept, newest first, at most 8. A caller of a partial view
+	// gets none from behind the point where concept_history stops.
+	Tokens []string `json:"tokens,omitempty"`
 	// Agents are the distinct Agent: trailers (D718) of the commits that
 	// touched the concept, newest first: which agent clients wrote here.
 	Agents []string `json:"agents,omitempty"`
@@ -1085,6 +1094,8 @@ func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 	agentSeen := map[string]map[string]bool{}
 	opSeen := map[string]map[string]bool{}
 	reasonSeen := map[string]map[string]bool{}
+	// tokenStopped marks the pages whose older commits give no token.
+	tokenStopped := map[string]bool{}
 	// movedTo maps an old concept ID to its final one. Commits come
 	// newest first, so a rename's target is resolved before it is
 	// stored, and a rename back to where the page started (A→B, then
@@ -1136,7 +1147,19 @@ func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 			// The id above is the page's final one; the file as this
 			// commit wrote it may have lain outside the perimeter.
 			if !guard.pathVisible(commit.SHA, file.Path, file.Status) {
+				tokenStopped[id] = true
 				continue
+			}
+			// The other fields go on past a commit made outside the
+			// perimeter; the token stops there, as historyGuard.revisions
+			// does, or it would name a writer concept_history hides.
+			token := commit.Token
+			if tokenStopped[id] {
+				token = ""
+			}
+			// The commit that moved the page in still gives its token.
+			if guard != nil && guard.renamedFromHidden(commit.SHA, file.Path) {
+				tokenStopped[id] = true
 			}
 			if lastObservable != commit.SHA {
 				lastObservable = commit.SHA
@@ -1159,6 +1182,7 @@ func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 					Change:     changeSinceStatus(file.Status),
 					LastAt:     commit.At.UTC().Format(time.RFC3339),
 					LastAuthor: commit.Author,
+					LastToken:  token,
 					Authors:    []string{},
 					Ops:        []string{},
 				}
@@ -1181,10 +1205,16 @@ func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 			if info.LastEditAt == "" && !isUpkeepCommit(commit.Subject) {
 				info.LastEditAt = commit.At.UTC().Format(time.RFC3339)
 				info.LastAuthor = commit.Author
+				// Assigned even when empty: the token of a later upkeep
+				// commit must not stay beside this author.
+				info.LastToken = token
 			}
 			if !authorSeen[id][commit.Author] {
 				authorSeen[id][commit.Author] = true
 				info.Authors = append(info.Authors, commit.Author)
+			}
+			if token != "" && len(info.Tokens) < maxChangeTokens && !slices.Contains(info.Tokens, token) {
+				info.Tokens = append(info.Tokens, token)
 			}
 			if commit.Agent != "" && !agentSeen[id][commit.Agent] {
 				agentSeen[id][commit.Agent] = true
@@ -1297,7 +1327,7 @@ func buildChangesSince(ctx requestContext, k *kb.KB, commits []gitx.CommitChange
 func toolChangesSince(k *kb.KB) Tool {
 	return Tool{
 		Name:        "changes_since",
-		Description: "Concept changes from git history since a timestamp or duration, or after a commit (from, the head an earlier answer returned): each concept's newest change, authors, agent clients, operations and reasons. links: true also reports links added/removed and pages that became or stopped being orphans.",
+		Description: "Concept changes from git history since a timestamp or duration, or after a commit (from, the head an earlier answer returned): each concept's newest change, authors, tokens, agent clients, operations and reasons. links: true also reports links added/removed and pages that became or stopped being orphans.",
 		ReadOnly:    true,
 		InputSchema: json.RawMessage(`{
 			"type": "object",
