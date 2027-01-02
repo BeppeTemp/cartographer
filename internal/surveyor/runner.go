@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"time"
 
 	"github.com/BeppeTemp/cartographer/internal/client"
@@ -57,15 +56,24 @@ type Run struct {
 	Task, KB string
 	Started  time.Time
 	Duration time.Duration
-	Outcome  string // componentproto.OutcomeOK or OutcomeFailed
+	Outcome  string // one of componentproto.Outcomes
 	Error    string
 	Tokens   int
 	Alarm    string
+	Answered bool // the model answered at least one call (Result.Answered)
 }
 
 // RunReporter is the optional half of a Heartbeat that wants each finished
 // task (the Beater queues it for the runs route).
 type RunReporter interface{ Finished(Run) }
+
+// failingReporter is the optional half of a Heartbeat that knows which tasks
+// the server holds as failing.
+type failingReporter interface{ Failing(kb, task string) bool }
+
+// nextReportEvery bounds the failed runs reported for errors of Next, which is
+// asked at every poll, per KB and task kind.
+const nextReportEvery = time.Hour
 
 // ProfileBudget is one profile's spending today against its daily limit.
 type ProfileBudget struct {
@@ -141,6 +149,8 @@ type Runner struct {
 	runSeq    int
 	started   map[int]map[string]bool // entry -> kb -> its Start ran in this process
 	down      map[string]modelDown    // profile -> its backoff after an unavailable model
+	// nextReported is when an error of Next was last reported, per kb + "\x00" + kind.
+	nextReported map[string]time.Time
 }
 
 // modelBackoff switches the profile off until the backoff of its failures ends.
@@ -394,6 +404,7 @@ kbs:
 					if ctx.Err() != nil {
 						break kbs
 					}
+					r.nextFailed(ctx, t, kb, err, r.noModel[i])
 					if fatalErr(err) {
 						fatal = err
 						break kbs
@@ -538,28 +549,57 @@ func (r *Runner) newRunID(started time.Time) string {
 	return fmt.Sprintf("%s-%d-%d", r.replica, started.Unix(), r.runSeq)
 }
 
+// nextFailed reports an error while looking for work as a failed run of its
+// own, at most once per nextReportEvery for the KB and task kind.
+func (r *Runner) nextFailed(ctx context.Context, t TaskSpec, kb string, err error, noModel bool) {
+	now := r.opt.Now()
+	key := kb + "\x00" + t.Kind
+	if at, ok := r.nextReported[key]; ok && now.Sub(at) < nextReportEvery {
+		return
+	}
+	if r.nextReported == nil {
+		r.nextReported = map[string]time.Time{}
+	}
+	r.nextReported[key] = now
+	r.finished(ctx, t, kb, r.newRunID(now), now, Result{}, err, noModel)
+}
+
 // finished hands one finished task to the heartbeat when it reports runs.
 func (r *Runner) finished(ctx context.Context, t TaskSpec, kb, runID string, started time.Time, res Result, err error, noModel bool) {
 	rep, ok := r.opt.Heartbeat.(RunReporter)
 	// A task abandoned on shutdown is not a failure, and a NoModel task that
-	// did nothing is not a run (the same filter as the closing entry's Note).
-	if !ok || ctx.Err() != nil || (noModel && err == nil && res.Units == 0 && res.Commits == 0) {
+	// did nothing is not a run (the same filter as the closing entry's Note),
+	// unless the server holds it as failing: the good run is what ends that.
+	if !ok || ctx.Err() != nil {
 		return
+	}
+	if noModel && err == nil && res.Units == 0 && res.Commits == 0 {
+		if f, is := r.opt.Heartbeat.(failingReporter); !is || !f.Failing(kb, t.Kind) {
+			return
+		}
 	}
 	run := Run{
 		ID:   runID,
 		Task: t.Kind, KB: kb, Started: started, Duration: r.opt.Now().Sub(started),
-		Outcome: componentproto.OutcomeOK, Tokens: res.Tokens,
+		Outcome: componentproto.OutcomeOK, Tokens: res.Tokens, Answered: res.Answered,
+	}
+	// A task that did no work says nothing about whether it works: reported as
+	// ok it would end a series of failures.
+	switch {
+	case err != nil:
+	case res.Budget:
+		run.Outcome = componentproto.OutcomeBudgetExhausted
+	case res.Idle:
+		run.Outcome = componentproto.OutcomeSkipped
 	}
 	if err != nil {
 		run.Outcome, run.Error = componentproto.OutcomeFailed, oneLine(err.Error())
-		var ne net.Error
 		switch {
 		case errors.Is(err, ErrModelAuth):
 			run.Alarm = componentproto.AlarmAuthRefused
 		case t.Kind == pollKindName:
 			run.Alarm = componentproto.AlarmFeedFailing
-		case !noModel && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && errors.As(err, &ne):
+		case errors.Is(err, ErrModelUnavailable):
 			run.Alarm = componentproto.AlarmModelUnreachable
 		}
 	}

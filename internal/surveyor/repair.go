@@ -78,7 +78,7 @@ func (r *repairInstance) Run(_ context.Context, _ *WorkItem, rt Runtime) (Result
 	if out.IsError {
 		if strings.Contains(out.Text, repairRefusedMarker) {
 			r.rest(rt.KB, repairRefusedRest)
-			return Result{Summary: "repair refused: " + oneLine(out.Text)}, nil
+			return Result{Summary: "repair refused: " + oneLine(out.Text), Idle: true}, nil
 		}
 		return Result{}, fmt.Errorf("kb_repair auto: %s", oneLine(out.Text))
 	}

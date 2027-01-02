@@ -52,6 +52,8 @@ type pullFixture struct {
 	gated bool
 	// closure is, per KB, the lineage closure its pull declares.
 	closure map[string][]string
+	// failing is the KB /health reports a failing Surveyor on.
+	failing string
 }
 
 func newPullFixture(t *testing.T, key ed25519.PrivateKey, kbs ...string) *pullFixture {
@@ -69,9 +71,13 @@ func newPullFixture(t *testing.T, key ed25519.PrivateKey, kbs ...string) *pullFi
 			return
 		}
 		if r.URL.Path == "/health" {
-			list, skip := []map[string]string{}, []map[string]string{}
+			list, skip := []map[string]any{}, []map[string]string{}
 			for _, kb := range kbs {
-				list = append(list, map[string]string{"name": kb, "tool_prefix": prefix})
+				row := map[string]any{"name": kb, "tool_prefix": prefix}
+				if kb == f.failing {
+					row["surveyor"] = map[string]string{"state": "failing"}
+				}
+				list = append(list, row)
 			}
 			for _, kb := range skipped {
 				skip = append(skip, map[string]string{"name": kb, "reason": "broken"})

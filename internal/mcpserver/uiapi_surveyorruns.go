@@ -43,6 +43,11 @@ type surveyorRun struct {
 	TokensSpent int64     `json:"tokens_spent"`
 	// ReceivedAt is the server's stamp: ages come from it.
 	ReceivedAt time.Time `json:"received_at"`
+	// Code and ModelAnswered feed the last outcomes (surveyorhealth.go); no
+	// view shows them. ModelAnswered is nil from an older Surveyor.
+	Code          string `json:"-"`
+	ModelAnswered *bool  `json:"-"`
+	wholeKB       bool   // the caller writes all of KB (writesWholeKB)
 }
 
 // surveyorAlarm is an alarm a Surveyor reports, or one the server computes
@@ -226,6 +231,10 @@ type runsBody struct {
 		Outcome     string    `json:"outcome"`
 		Error       string    `json:"error"`
 		TokensSpent int64     `json:"tokens_spent"`
+		// Code is read as none when unknown, never refused: a refusal would lose
+		// the whole post of a newer Surveyor.
+		Code          string `json:"code"`
+		ModelAnswered *bool  `json:"model_answered"`
 	} `json:"runs"`
 	Alarms []struct {
 		Code   string    `json:"code"`
@@ -315,7 +324,12 @@ func (m *MultiKBServer) handleSurveyorRuns(w http.ResponseWriter, r *http.Reques
 		if !writable(x.KB) {
 			continue
 		}
+		code := x.Code
+		if !validReportedAlarm(code) {
+			code = ""
+		}
 		runs = append(runs, surveyorRun{
+			Code: code, ModelAnswered: x.ModelAnswered, wholeKB: writesWholeKB(p, x.KB),
 			RunID: x.RunID, Replica: body.ID, Task: x.Task, KB: x.KB, StartedAt: clampStart(x.StartedAt),
 			DurationMS: min(clampCount(x.DurationMS), maxRunDurationMS), Outcome: x.Outcome,
 			Error: cleanText(x.Error, maxRunErrorRunes), TokensSpent: clampCount(x.TokensSpent), ReceivedAt: now,

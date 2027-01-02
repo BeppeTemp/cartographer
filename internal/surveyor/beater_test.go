@@ -3,6 +3,7 @@ package surveyor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -120,6 +121,105 @@ func TestBeaterStoppedIsSentAndCarriesNoSettings(t *testing.T) {
 	}
 	if posts != 1 {
 		t.Fatalf("settings posted %d times, want once (at start)", posts)
+	}
+}
+
+// orderAPI records the order of the requests and takes delay for each, honouring
+// the timeout it is given; delay < 0 never answers.
+type orderAPI struct {
+	stubAPI
+	delay time.Duration
+	order []string
+}
+
+func (a *orderAPI) wait(what string, timeout time.Duration) error {
+	a.mu.Lock()
+	a.order = append(a.order, what)
+	a.mu.Unlock()
+	if a.delay < 0 || a.delay > timeout {
+		time.Sleep(timeout)
+		return errors.New("timeout")
+	}
+	time.Sleep(a.delay)
+	return nil
+}
+
+func (a *orderAPI) Heartbeat(report any, timeout time.Duration) (*client.HeartbeatAnswer, error) {
+	raw, _ := json.Marshal(report)
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	if err := a.wait("beat "+m["state"].(string), timeout); err != nil {
+		return nil, err
+	}
+	return a.stubAPI.Heartbeat(report, timeout)
+}
+
+func (a *orderAPI) ReportRuns(report any, timeout time.Duration) (*client.RunsAnswer, error) {
+	if err := a.wait("runs", timeout); err != nil {
+		return nil, err
+	}
+	return a.stubAPI.ReportRuns(report, timeout)
+}
+
+// AC-surveyor-tray-warning-1
+func TestBeaterOnceDeliversTheFailedRunBeforeItStops(t *testing.T) {
+	api := &orderAPI{stubAPI: stubAPI{answer: &client.HeartbeatAnswer{}}}
+	b := &Beater{API: api, Surveyor: "s", Perimeter: "docs-night", KBs: []string{"kb-a"}}
+	k := &noopKind{items: []string{"a"}, cost: 5, runErr: fmt.Errorf("%w: 401", ErrModelAuth), unanswered: true}
+	f := newFixture(t, []string{"local"}, []*noopKind{k}, func(_ *Config, o *RunnerOptions) { o.Heartbeat = b })
+	if code := f.r.Run(context.Background(), true); code != ExitOK {
+		t.Fatalf("exit %d", code)
+	}
+	if got := strings.Join(api.order, ","); got != "beat waiting,runs,beat stopped" {
+		t.Fatalf("order = %s", got)
+	}
+	run := api.runPosts[0]["runs"].([]any)[0].(map[string]any)
+	if run["outcome"] != "failed" || run["code"] != "auth_refused" || run["model_answered"] != false {
+		t.Fatalf("run = %v", run)
+	}
+	if last := f.logs[len(f.logs)-1]; !strings.Contains(last, "stopped=done") {
+		t.Fatalf("last line = %s", last)
+	}
+}
+
+// AC-surveyor-tray-warning-2
+func TestBeaterClosingShareOneTimeout(t *testing.T) {
+	for name, delay := range map[string]time.Duration{"at once": 0, "slow": 3 * time.Second, "hung": -1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			api := &orderAPI{stubAPI: stubAPI{answer: &client.HeartbeatAnswer{}}, delay: delay}
+			b := &Beater{API: api, KBs: []string{"kb-a"}}
+			b.Finished(Run{ID: "r1", KB: "kb-a", Task: "prompt", Outcome: "failed"})
+			b.beaten = true
+			start := time.Now()
+			b.Beat(context.Background(), State{Run: StateStopped})
+			if d := time.Since(start); d > beatCallTimeout+500*time.Millisecond {
+				t.Fatalf("closing took %s", d)
+			}
+		})
+	}
+}
+
+// AC-surveyor-tray-warning-3
+func TestBeaterClosingWithNothingPendingSendsTheBeatAlone(t *testing.T) {
+	api := &orderAPI{stubAPI: stubAPI{answer: &client.HeartbeatAnswer{}}}
+	b := &Beater{API: api, KBs: []string{"kb-a"}}
+	b.beaten = true
+	b.Beat(context.Background(), State{Run: StateStopped})
+	if got := strings.Join(api.order, ","); got != "beat stopped" {
+		t.Fatalf("order = %s", got)
+	}
+}
+
+// AC-surveyor-tray-warning-5
+func TestBeaterFullQueueKeepsTheNewestOfEachPair(t *testing.T) {
+	b := &Beater{}
+	b.Finished(Run{ID: "bad", KB: "kb-a", Task: "prompt", Outcome: "failed"})
+	for i := range maxRunHistory {
+		b.Finished(Run{ID: fmt.Sprint(i), KB: "kb-b", Task: "prompt", Outcome: "ok"})
+	}
+	if len(b.runs) != maxRunHistory || b.runs[0].ID != "bad" {
+		t.Fatalf("runs = %d, first %q", len(b.runs), b.runs[0].ID)
 	}
 }
 

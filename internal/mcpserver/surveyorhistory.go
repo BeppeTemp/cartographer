@@ -19,6 +19,7 @@ import (
 // (<data>/.cartographer/surveyor-history.json), not in a KB (a KB write is a
 // commit and would feed the Surveyor's own activity signal). Counters, not a
 // log: no run id, replica id or error text leaves the store through query.
+// Beside them, the last outcome of each task (surveyorhealth.go).
 //
 // Traps, each held by a test (surveyorhistory_test.go):
 //   - the day of a run is the UTC day of the server's receipt (the `now` add is
@@ -74,10 +75,14 @@ type historyRow struct {
 	DurationMS int64  `json:"duration_ms"`
 }
 
+// historyFile stays at version 1 with the optional Outcomes: an older server
+// renames aside a version it does not know and would lose the counters, while a
+// key it does not know it only drops.
 type historyFile struct {
-	Version int                         `json:"version"`
-	Days    map[string][]historyRow     `json:"days"`
-	Seen    map[string]historySeenEntry `json:"seen"`
+	Version  int                         `json:"version"`
+	Days     map[string][]historyRow     `json:"days"`
+	Seen     map[string]historySeenEntry `json:"seen"`
+	Outcomes []historyOutcome            `json:"outcomes,omitempty"`
 }
 
 type historySeenEntry struct {
@@ -94,13 +99,15 @@ type historyView struct {
 }
 
 type runHistory struct {
-	mu      sync.Mutex
-	path    string // "" = memory only
-	rows    map[historyKey]*historyCount
-	seen    map[string]*seenReplica
-	gen     uint64 // bumped by every change
-	flushed uint64 // gen of the last snapshot written
-	maxRows int
+	mu   sync.Mutex
+	path string // "" = memory only
+	rows map[historyKey]*historyCount
+	seen map[string]*seenReplica
+	// outcomes is the last outcome of each task (surveyorhealth.go).
+	outcomes map[outcomeKey]*historyOutcome
+	gen      uint64 // bumped by every change
+	flushed  uint64 // gen of the last snapshot written
+	maxRows  int
 	// maxDayRows is runHistoryMaxDayRows; droppedRows counts the keys refused
 	// past it and dropLogged the day a drop was last logged (guarded by mu).
 	maxDayRows  int
@@ -113,9 +120,10 @@ type runHistory struct {
 
 func newRunHistory() *runHistory {
 	return &runHistory{
-		rows:    map[historyKey]*historyCount{},
-		seen:    map[string]*seenReplica{},
-		maxRows: runHistoryMaxRows, maxDayRows: runHistoryMaxDayRows,
+		rows:     map[historyKey]*historyCount{},
+		seen:     map[string]*seenReplica{},
+		outcomes: map[outcomeKey]*historyOutcome{},
+		maxRows:  runHistoryMaxRows, maxDayRows: runHistoryMaxDayRows,
 		logf: func(format string, args ...any) {
 			fmt.Fprintf(os.Stderr, "cartographer: "+format+"\n", args...)
 		},
@@ -145,6 +153,7 @@ func (h *runHistory) load(path string, now time.Time) {
 	h.path = path
 	h.rows = map[historyKey]*historyCount{}
 	h.seen = map[string]*seenReplica{}
+	h.outcomes = map[outcomeKey]*historyOutcome{}
 	if path == "" {
 		return
 	}
@@ -215,6 +224,7 @@ func (h *runHistory) load(path string, now time.Time) {
 		}
 		h.seen[key] = &seenReplica{at: e.At, ids: ids}
 	}
+	h.loadOutcomesLocked(f.Outcomes)
 	h.evictLocked(now)
 }
 
@@ -261,6 +271,11 @@ func (h *runHistory) evictLocked(now time.Time) {
 		delete(days, oldest)
 	}
 	limit := now.AddDate(0, 0, -runHistoryDays)
+	for k, o := range h.outcomes {
+		if o.LastRun.Before(limit) {
+			delete(h.outcomes, k)
+		}
+	}
 	for k, e := range h.seen {
 		if e.at.Before(limit) {
 			delete(h.seen, k)
@@ -310,6 +325,8 @@ func (h *runHistory) add(principal, perimeter, replica string, runs []surveyorRu
 		have[sid] = true
 		e.ids = append(e.ids, sid)
 		changed = true
+		// Before the cap on daily rows: a full day must not hide a failure.
+		h.noteOutcomeLocked(perimeter, r, now)
 		k := historyKey{day, r.KB, perimeter, r.Task, r.Outcome}
 		c := h.rows[k]
 		if c == nil {
@@ -338,9 +355,9 @@ func (h *runHistory) add(principal, perimeter, replica string, runs []surveyorRu
 		h.seen[key] = e
 		h.gen++
 	}
-	before := len(h.rows) + len(h.seen)
+	before := len(h.rows) + len(h.seen) + len(h.outcomes)
 	h.evictLocked(now)
-	if counted > 0 || len(h.rows)+len(h.seen) != before {
+	if counted > 0 || len(h.rows)+len(h.seen)+len(h.outcomes) != before {
 		h.gen++
 	}
 	dirty := h.gen != h.flushed
@@ -406,6 +423,7 @@ func (h *runHistory) snapshot() (historyFile, uint64) {
 	for k, e := range h.seen {
 		f.Seen[k] = historySeenEntry{At: e.at, IDs: append([]string(nil), e.ids...)}
 	}
+	f.Outcomes = h.outcomesLocked()
 	return f, h.gen
 }
 

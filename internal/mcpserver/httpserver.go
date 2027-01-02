@@ -294,6 +294,9 @@ type KBInfo struct {
 	// Push is this KB's push state while it is worth a human's attention
 	// (pushhealth.go); filled per request, only for the KBs the caller reads.
 	Push *KBPush `json:"push,omitempty"`
+	// Surveyor is set while a Surveyor task on this KB is failing
+	// (surveyorhealth.go); filled per request, only for who can act on it.
+	Surveyor *KBSurveyor `json:"surveyor,omitempty"`
 }
 
 // KBCapability is one gate's state plus the configuration key controlling it.
@@ -623,6 +626,9 @@ func (m *MultiKBServer) Handler() http.Handler {
 							info.Capabilities = m.capsCache.get(info.Name, srv.kbRef, m.capsCache.current())
 							if pushHealthVisible(r.Context(), info.Name) {
 								info.Push = m.pushHealth.peek(info.Name) // never git here (D2595)
+							}
+							if m.runHistory != nil && surveyorHealthVisible(r.Context(), info.Name) {
+								info.Surveyor = m.runHistory.health(info.Name, m.surveyors.clock())
 							}
 						}
 						visible = append(visible, info)

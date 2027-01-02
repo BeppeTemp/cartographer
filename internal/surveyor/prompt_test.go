@@ -448,7 +448,7 @@ func TestPromptRunStartRules(t *testing.T) {
 	tools := newPromptTools("concept_write", "log_append", "log_tail")
 	// Under the floor: not started, no marker, no stamp, still due.
 	res, err := p.Run(context.Background(), &WorkItem{}, Runtime{KB: "kb-a", Grant: promptMinGrant - 1, Model: &scriptModel{}, Tools: tools})
-	if err != nil || res != (Result{}) || len(tools.calls) != 0 {
+	if err != nil || res != (Result{Idle: true}) || len(tools.calls) != 0 {
 		t.Fatalf("under the floor: %+v %v %v", res, err, tools.calls)
 	}
 	if it, _ := p.Next(context.Background(), "kb-a", newPromptTools()); it == nil {

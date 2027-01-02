@@ -247,6 +247,9 @@ type Result struct {
 	// below its floor), so nothing it could take is left to this run: the run
 	// ends stopped=budget, not done (D2389).
 	Budget bool
+	// Idle: the task returned without an error and without doing its work (not
+	// started, refused, unit not taken). The run is reported as skipped.
+	Idle bool
 	// Answered: the model answered at least one call of the task. Tokens alone
 	// do not say it: a timed-out attempt is charged an estimate.
 	Answered bool

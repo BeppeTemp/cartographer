@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -125,8 +126,9 @@ func (b *Beater) Finished(r Run) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.runs = append(b.runs, queuedRun{Run: r})
-	if len(b.runs) > maxRunHistory {
-		b.runs = b.runs[len(b.runs)-maxRunHistory:]
+	for len(b.runs) > maxRunHistory {
+		i := droppableRun(b.runs)
+		b.runs = append(b.runs[:i], b.runs[i+1:]...)
 	}
 	if b.alarms == nil {
 		b.alarms = map[alarmKey]time.Time{}
@@ -151,6 +153,33 @@ func (b *Beater) Finished(r Run) {
 	}
 }
 
+// droppableRun is the run a full queue gives up: one the server already has or
+// that says nothing of its task (skipped, budget_exhausted), else the oldest followed by a newer one of the same KB and task, so that the
+// newest outcome of each pair survives a burst of another's.
+func droppableRun(runs []queuedRun) int {
+	for i, q := range runs {
+		if q.sent || (q.Outcome != componentproto.OutcomeOK && q.Outcome != componentproto.OutcomeFailed) {
+			return i
+		}
+	}
+	for i, q := range runs {
+		for _, later := range runs[i+1:] {
+			if later.KB == q.KB && later.Task == q.Task {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+// Failing reports whether the last heartbeat answer names the task kind as
+// failing on the KB.
+func (b *Beater) Failing(kb, task string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.answer != nil && slices.Contains(b.answer.Failing[kb], task)
+}
+
 type runsRun struct {
 	RunID       string    `json:"run_id"`
 	Task        string    `json:"task"`
@@ -160,6 +189,9 @@ type runsRun struct {
 	Outcome     string    `json:"outcome"`
 	Error       string    `json:"error,omitempty"`
 	TokensSpent int       `json:"tokens_spent"`
+	// Code is the alarm code of a failed run; ModelAnswered is always sent.
+	Code          string `json:"code,omitempty"`
+	ModelAnswered bool   `json:"model_answered"`
 }
 
 type runsAlarm struct {
@@ -331,7 +363,19 @@ func (b *Beater) send() {
 		return // a tick that raced with the closing beat
 	}
 	b.mu.Unlock()
-	a, err := b.API.Heartbeat(b.body(s), beatCallTimeout)
+	timeout := beatCallTimeout
+	if s.Run == StateStopped {
+		// The runs go before the closing beat: the server drops the declaration
+		// on it, and the runs route needs a live one. The two share one
+		// beatCallTimeout, so the process ends no later than with the beat alone;
+		// a beat with no time left is not sent and the declaration lapses.
+		start := time.Now()
+		b.postRuns(&client.HeartbeatAnswer{}, timeout, true)
+		if timeout -= time.Since(start); timeout <= 0 {
+			return
+		}
+	}
+	a, err := b.API.Heartbeat(b.body(s), timeout)
 	if err != nil {
 		var re *client.RemoteError
 		isRemote := errors.As(err, &re)
@@ -407,7 +451,7 @@ func (b *Beater) send() {
 		b.postSettings()
 	}
 	if s.Run != StateStopped {
-		b.postRuns(a)
+		b.postRuns(a, beatCallTimeout, false)
 	}
 }
 
@@ -468,10 +512,10 @@ const maxAlarmsPerPost = 16
 // postRuns sends the runs the server has not acknowledged (all of the history
 // when the answer says runs_wanted) and the open alarms when they changed. A
 // failed post keeps everything for the next beat; the runs route never makes
-// the beat fail.
-func (b *Beater) postRuns(a *client.HeartbeatAnswer) {
+// the beat fail. The closing post ignores the back-off: there is no later beat.
+func (b *Beater) postRuns(a *client.HeartbeatAnswer, timeout time.Duration, closing bool) {
 	b.mu.Lock()
-	if b.runsSkip > 0 {
+	if b.runsSkip > 0 && !closing {
 		b.runsSkip--
 		b.mu.Unlock()
 		return
@@ -491,7 +535,8 @@ func (b *Beater) postRuns(a *client.HeartbeatAnswer) {
 	for _, i := range batch {
 		r := b.runs[i].Run
 		body.Runs = append(body.Runs, runsRun{RunID: r.ID, Task: r.Task, KB: r.KB, StartedAt: r.Started.UTC(),
-			DurationMS: r.Duration.Milliseconds(), Outcome: r.Outcome, Error: r.Error, TokensSpent: r.Tokens})
+			DurationMS: r.Duration.Milliseconds(), Outcome: r.Outcome, Error: r.Error, TokensSpent: r.Tokens,
+			Code: r.Alarm, ModelAnswered: r.Answered})
 	}
 	for k, since := range b.alarms {
 		body.Alarms = append(body.Alarms, runsAlarm{Code: k.code, KB: k.kb, Source: k.task, Since: since.UTC()})
@@ -505,7 +550,7 @@ func (b *Beater) postRuns(a *client.HeartbeatAnswer) {
 	}
 	dirty, gen := b.alarmsDirty, b.alarmsGen
 	b.mu.Unlock()
-	if _, err := b.API.ReportRuns(body, beatCallTimeout); err != nil {
+	if _, err := b.API.ReportRuns(body, timeout); err != nil {
 		var re *client.RemoteError
 		if errors.As(err, &re) && re.HTTPStatus >= 400 && re.HTTPStatus < 500 {
 			// An older server (404), one that refuses the protocol (426), or a

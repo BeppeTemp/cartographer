@@ -89,7 +89,8 @@ The Meridian process is **ephemeral** (k8s pod or local service); what persists 
   searches that found nothing, disposable, lost harmlessly with the volume.
   `surveyor-history.json` holds the daily counters of the Surveyors' runs for 90 days
   (`control-plane.md` §Surveyor runs and alarms): one server per data directory, so several servers
-  keep separate histories, and a folder session keeps none on disk; deleting it resets the counters.
+  keep separate histories, and a folder session keeps none on disk. It also holds the last outcome of each task;
+  deleting it, with the server stopped, clears a warning left by a removed Surveyor and resets the counters.
   An entry ages out after 30 days; one whose search finds something now is
   reported `resolved` by `kb_status` before that (D319). Deleting the file is
   the only manual reset. `lint-history.jsonl` (D370) holds one sample a day of
@@ -819,6 +820,20 @@ fetches nothing. It has no persistent volume, no inbound port and no probe endpo
 endpoints are the only things it talks to. One config per perimeter; replicas are more processes with
 the same config.
 
+The runs still pending when it ends leave before the closing beat, within the same 5 seconds. The code
+`model_unreachable` means the model's outage only, never a Meridian that does not answer. A failing task is shown
+in `/health`, `cartographer status` and the tray (§Observability); what is **not** reported:
+
+- a Surveyor that cannot start or cannot reach the server, or that cannot read a KB's log (the whole run is skipped);
+- a feed that fails: it is written on its Source page and is a good run;
+- a refused key turns its profile off for the rest of the run, so only the KB where it was met is marked;
+- a warning ends with a good run of the same task: a weekly `prompt` task keeps it until the next week, and an
+  `ingest` queue with nothing left keeps it until the next document, or for 14 days when the code is not `auth_refused`;
+- a removed perimeter keeps its last warning for 14 days (90 for a refused key), or until
+  `surveyor-history.json` is deleted with the server stopped (the counters go too);
+- two `prompt` tasks on one KB share one entry: a good run of one ends the other's series, unless the key itself is
+  refused.
+
 | Flag | Meaning |
 |---|---|
 | `--config <file>` | The Surveyor YAML (required; there is no environment alias). Without it the command prints usage and exits 2 |
@@ -1289,6 +1304,8 @@ surveyors:
       schedule:
         window: {start: "00:00", end: "23:59", timezone: UTC}
 ```
+
+A run whose model refuses the key still exits 0: the failure is in `/health`, `cartographer status` and the tray.
 
 A systemd timer or any external scheduler has the same semantics: the launch time falls inside the window, runs must not overlap, and the next launch is the retry.
 
@@ -1866,6 +1883,12 @@ new process answers rather than the old one before it exits
 unchanged. A server running as the container image reports it only once the image tag exists on ghcr.io (anonymous token, manifest `HEAD`; `CARTOGRAPHER_UPDATE_REGISTRY_URL` for tests), and a failed or negative check is retried after an hour ([D1351](decisions/D1351-update-check-waits-for-the-channel.md)); any other server relies on the release being published last (D1350).
 
 **A push that does not leave is visible to humans.** Each KB entry of an identified caller's `/health` carries a `push` object, `{push_state, unpushed_commits, remedy}`, only while the KB's push state is `failed` or its oldest unpushed commit is at least three minutes old (`kb.PushLagThreshold`; a push is debounced and retried, so a transient failure stays quiet). The age is the committer time of that commit on the server, never a time a client declared. `remedy` is one fixed sentence chosen by classifying `last_error` (identity refusal, a protected branch the remote names or else a refusal by its own rules, a permanent push refusal such as write access, a repository rule or a size limit with the rule's sentence minus the remote's line, a recognised network failure, else "the cause is in the server's log"), never git's own text and never a command, so it is the same for every reader (D1101); the operator reads the specific cause in `kb_status` and `sync_status`. The object is given only to a principal that may read the whole KB (the rule of `sync_status`, which reports the same data): a token narrowed to a selector sees the KB on `/health` and no `push` field, and an anonymous probe sees no KB at all. Unlike `capabilities` it is computed from the clone and the remote-tracking ref with no network, by a background refresher (four KBs at once, a new pass 15 seconds after the last one ends), never on the request: `/health` runs no git, and a server just started shows no `push` until the first pass is stored (D2595). `cartographer status`, `doctor` and the tray read it.
+
+**A Surveyor that keeps failing is visible too.** The KB entry of `/health` carries `surveyor: {state, code?, since}`
+only while a task on that KB is failing (`control-plane.md` §Surveyor runs and alarms): `state` is `failing`, `code`
+one of `feed_failing`, `auth_refused`, `model_unreachable`, `since` the start of the oldest series (UTC). Only an
+admin and a principal that writes the whole KB get it (not a reader, a token narrowed to Maps, journals or types, or
+a drafts-only one), and nothing says it was left out. It is read from memory: no disk, git or call.
 
 A KB's `capabilities` on `/health` (which `doctor` and the Atlas KB list read) are derived from the KB when an identified caller asks (an anonymous probe, `/ready` and the Atlas-less paths never read them), reused for 15 seconds per KB: a key added to `credentials_dir` after start shows within 15 s with no restart (#2150); `kb_status` computes it on each call.
 

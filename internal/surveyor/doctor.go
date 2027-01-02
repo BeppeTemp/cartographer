@@ -904,7 +904,7 @@ func (d *doctorInstance) Run(ctx context.Context, _ *WorkItem, rt Runtime) (Resu
 		return Result{}, err
 	}
 	if st.PushState == "degraded" {
-		return Result{Summary: "doctor skipped: KB degraded"}, nil
+		return Result{Summary: "doctor skipped: KB degraded", Idle: true}, nil
 	}
 	var res Result
 	repaired := 0
@@ -917,6 +917,7 @@ func (d *doctorInstance) Run(ctx context.Context, _ *WorkItem, rt Runtime) (Resu
 	if rt.Grant < doctorMinGrant {
 		res.Summary = fmt.Sprintf("doctor repaired %d findings; budget below the reserve for the items", repaired)
 		d.rest(rt.KB)
+		res.Idle = repaired == 0
 		return res, nil
 	}
 	items, err := d.queue(rt.Tools)

@@ -1,5 +1,6 @@
 ---
 topic: control-plane
+amended_by: D100061
 ---
 
 # D2359 — Surveyor runs are counted daily in a data-dir file

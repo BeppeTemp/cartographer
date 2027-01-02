@@ -134,7 +134,7 @@ func (in *synthesisInstance) Run(ctx context.Context, _ *WorkItem, rt Runtime) (
 	cands, cfg, err := synthesis.Candidates(rt.Tools, in.cfg, synthesis.Budget{Daily: rt.Profile.DailyTokens, Remaining: rt.DailyLeft}, now)
 	switch {
 	case errors.Is(err, synthesis.ErrNoMap), errors.Is(err, synthesis.ErrIncomplete):
-		return Result{Summary: err.Error()}, nil
+		return Result{Summary: err.Error(), Idle: true}, nil
 	case err != nil:
 		return Result{}, err
 	}
@@ -183,6 +183,7 @@ func (in *synthesisInstance) Run(ctx context.Context, _ *WorkItem, rt Runtime) (
 		// A refused call, a cut loop or a barren answer ends that candidate only.
 	}
 	res.Units = len(written)
+	res.Idle = res.Steps == 0 // no candidate got a model call
 	res.Summary = in.record(rt.Tools, examined, written, res.Tokens)
 	if modelErr >= synthesisMaxModelErrors && lastErr != nil {
 		return res, fmt.Errorf("synthesis: %d consecutive model errors: %w", modelErr, lastErr)
