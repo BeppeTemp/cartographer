@@ -164,7 +164,7 @@ if [ -n "$untracked" ]; then
   printf '  %s\n' "$untracked" | head -n 20 >&2
   # affected-pkgs.sh picks packages from the working tree, untracked files included: a new
   # package that is not pushed would be skipped and the check would come back green untested.
-  if [ -z "$usage_script" ] && printf '%s\n' "$untracked" | grep -qE '^(cmd|internal)/'; then
+  if [ -z "$usage_script" ] && grep -qE '^(cmd|internal)/' <<<"$untracked"; then
     note "untracked files under cmd/ or internal/: git add the new files first (a green check would not cover them)"
     exit 2
   fi
@@ -181,7 +181,7 @@ if [ -n "$usage_script" ]; then
 elif [ -z "$win_given" ]; then
   changed=$("$here/affected-pkgs.sh" --changed) || { note "cannot compute the changed paths (see above): not running a check that would test nothing"; exit 1; }
   # The browser leg: the pre-check's rule (scripts/ready-check-plan.sh, `web`), kept equal by a test.
-  if printf '%s\n' "$changed" | grep -qE '^(web|internal/webui)/'; then web=true; fi
+  if grep -qE '^(web|internal/webui)/' <<<"$changed"; then web=true; fi
   winpkgs=$(printf '%s\n' "$changed" | "$here/affected-pkgs.sh" --code) || { note "cannot compute the Windows packages (see above)"; exit 1; }
   winpkgs=${winpkgs//$'\n'/ }
   check_list "$winpkgs"

@@ -82,6 +82,12 @@ type nsPoint struct{ X, Y float64 }
 // NewUI returns the menu-bar UI.
 func NewUI() (UI, error) { return &macUI{}, nil }
 
+// iconKey names one prepared image: the state and the warning dot.
+type iconKey struct {
+	state State
+	warn  bool
+}
+
 type macUI struct {
 	menu     Menu
 	onAction func(Action)
@@ -91,7 +97,7 @@ type macUI struct {
 	snap                      Snapshot // the newest applied; read on the main thread only
 	shown                     bool     // a snapshot was applied by applyPending; main thread only
 	open                      bool     // the status menu is showing; main thread only
-	images                    map[State]objc.ID
+	images                    map[iconKey]objc.ID
 
 	pending Slot // the newest snapshot not applied yet (#2183)
 }
@@ -152,9 +158,11 @@ func (u *macUI) setup() error {
 	if u.item == 0 || u.button == 0 {
 		return errors.New("tray: the menu bar gave no status item (run it from a desktop login)")
 	}
-	u.images = map[State]objc.ID{}
+	u.images = map[iconKey]objc.ID{}
 	for _, st := range []State{StateRunning, StateStarting, StateStopped, StateNotInstalled} {
-		u.images[st] = nsImage(PNG(st, iconPixels), iconPoints)
+		for _, warn := range []bool{false, true} {
+			u.images[iconKey{st, warn}] = nsImage(PNG(st, iconPixels, warn), iconPoints)
+		}
 	}
 	u.statusMenu = newMenu()
 	u.statusMenu.Send(s("setDelegate:"), u.target)
@@ -287,7 +295,7 @@ func (u *macUI) stop() {
 // apply redraws the icon, its accessibility label and the menu for a snapshot
 // (main thread only).
 func (u *macUI) apply(sn Snapshot) {
-	u.button.Send(s("setImage:"), u.images[sn.State])
+	u.button.Send(s("setImage:"), u.images[iconKey{sn.State, sn.SurveyorKBs > 0}])
 	// No tooltip on the button: AppKit decides when and where the box of one
 	// shows, and on macOS 27 it has been seen leaving that box on the screen,
 	// away from the icon, where nothing of the tray is. The line is the
