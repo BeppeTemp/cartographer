@@ -143,7 +143,7 @@ func probeServer(opts connectOptions) (probeState, error) {
 	}
 	c := client.New(opts.ServerURL, token).WithInsecureHTTP(opts.insecureHTTPAllowed())
 	if view != nil {
-		c = serverClient(view)
+		c = probeClientFor(view, opts.AddServer)
 	}
 	health, err := c.Health(probeTimeout)
 	if err != nil {
@@ -1370,11 +1370,14 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 	if err != nil {
 		return connectResult{}, err
 	}
-	// A token file a kill left under a name is not for a server added under it.
-	if opts.AddServer && !opts.DryRun && !slices.Contains(existing.ServerNames(), opts.Name) {
-		if err := clientconfig.RemoveServerToken(opts.Dir, opts.Name); err != nil {
-			return connectResult{}, err
+	// A token file a kill left under a name is not for a server added under it,
+	// and not while a listed server reads it (AC-no-lost-data-11, -12).
+	var leftover string
+	if opts.AddServer && !slices.Contains(existing.ServerNames(), opts.Name) {
+		if reader := serverReadingTokenFile(existing, opts.Name); reader != "" {
+			return connectResult{}, fmt.Errorf("the token file %s is the one %s reads: run `cartographer sync` to move it, then repeat; nothing was written", clientconfig.ServerTokenPath(opts.Dir, opts.Name), reader)
 		}
+		leftover = opts.Name
 	}
 	// With several servers connect sets one entry of the list, in memory until
 	// the sync below; view is that server.
@@ -1414,8 +1417,8 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 	if view == nil || view.TokenServer() == "" {
 		facts, healthErr = enumerateKBs(opts.ServerURL, opts.Auth, opts.Token, opts.insecureHTTPAllowed())
 	} else {
-		// A later server: its own variable and token file.
-		facts, healthErr = factsFrom(serverClient(view))
+		// A later server: its own variable and token file, or none while a name is being added.
+		facts, healthErr = factsFrom(probeClientFor(view, leftover != ""))
 		if isRejectedCredential(healthErr) {
 			return connectResult{}, fmt.Errorf("server %s rejected the token read from $%s: export a valid one there, then run connect again: %w; nothing was written", opts.Name, view.TokenEnv(), healthErr)
 		}
@@ -1442,7 +1445,7 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 		if opts.Auth && !facts.Listed && len(opts.KBs) == 1 && opts.KBs[0] == kbSelectionAll {
 			probe := func() error { return probeCredential(opts.ServerURL, opts.Token, opts.insecureHTTPAllowed()) }
 			if view != nil && view.TokenServer() != "" {
-				probe = func() error { return serverClient(view).Ping(probeTimeout) }
+				probe = func() error { return probeClientFor(view, leftover != "").Ping(probeTimeout) }
 			}
 			if perr := probe(); isRejectedCredential(perr) {
 				return connectResult{}, rejectedTokenError(opts.Auth, opts.Token, perr)
@@ -1551,6 +1554,16 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 		}
 		if err := applyConnectAccess(existing, opts, routed); err != nil {
 			return connectResult{}, err
+		}
+		if leftover != "" {
+			// Every refusal that says nothing was written is behind: the leftover goes now, and only now (AC-no-lost-data-11).
+			variable := ""
+			if view.Auth {
+				variable = view.TokenEnv()
+			}
+			if err := removeTokenFile(opts.out(), opts.errw(), opts.Dir, leftover, variable, opts.DryRun); err != nil {
+				return connectResult{}, err
+			}
 		}
 		return connectListed(opts, existing)
 	}
@@ -1804,11 +1817,11 @@ func doConnectLocked(opts connectOptions) (connectResult, error) {
 
 // syncTokenFile keeps the private token file (D699) in step with connect: with
 // auth on and the env var set, the file gets a copy for unattended runs; with
-// auth off, a stale copy goes away. With auth on and the variable unset (a
-// reconnect from a bare shell) the existing file is left alone.
+// auth off, a stale copy goes away and its removal is named. With auth on and the
+// variable unset (a reconnect from a bare shell) the existing file is left alone.
 func syncTokenFile(opts connectOptions) error {
 	if !opts.Auth || strings.TrimSpace(opts.Token) == "" {
-		return clientconfig.RemoveToken(opts.Dir)
+		return removeTokenFile(opts.out(), opts.errw(), opts.Dir, "", "", false)
 	}
 	// A literal token is in .cartographer.yaml (mode 0600) and wins over the
 	// file: nothing to copy, and an old copy is left as it is (D906).

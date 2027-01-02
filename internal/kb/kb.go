@@ -1507,21 +1507,14 @@ func stubExpandedIndex(dirAbs string, children ...string) error {
 
 // expandedIndexStub builds the stub's text. The title goes through the
 // frontmatter serializer, so a legacy folder name that needs YAML quoting
-// (a colon, a hash) is quoted; a link target is path-escaped for the same
-// reason.
+// (a colon, a hash, a number or boolean word) is quoted; a link target is
+// path-escaped for the same reason.
 func expandedIndexStub(dirName string, children []string) string {
 	title := titleFromKebab(dirName)
 	fm, _ := okf.ParseFrontmatter("")
 	fm.Set("type", "Index")
-	var head string
-	if yamlNonString(title) {
-		// The serializer leaves a plain scalar bare, and "2024" or "true"
-		// would read back as a number or a boolean: quote it here only.
-		head = fm.Serialize() + "\ntitle: " + strconv.Quote(title)
-	} else {
-		fm.Set("title", title)
-		head = fm.Serialize()
-	}
+	fm.Set("title", title)
+	head := fm.Serialize()
 	content := "---\n" + head + "\n---\n# " + title + "\n"
 	if entries := stubEntries(children); entries != "" {
 		content += "\n" + entries
@@ -1538,18 +1531,6 @@ func stubEntries(children []string) string {
 		}
 	}
 	return entries
-}
-
-// yamlNonString reports a plain scalar a YAML reader would not take for a string.
-func yamlNonString(s string) bool {
-	if _, err := strconv.ParseFloat(s, 64); err == nil {
-		return true
-	}
-	switch strings.ToLower(s) {
-	case "true", "false", "null", "~", "yes", "no", "on", "off", "y", "n":
-		return true
-	}
-	return false
 }
 
 // ScaffoldExpandedIndex writes the missing index.md of an existing folder
@@ -2873,7 +2854,7 @@ func (kb *KB) UpdateMapContract(name string, upd MapContractUpdate) (MapContract
 		// which D907 removed.
 		switch n := *upd.StaleAfterDays; {
 		case n > 0:
-			fm.Set("stale_after", strconv.Itoa(n))
+			fm.Set("stale_after", n)
 		case n == -1:
 			fm.Delete("stale_after")
 		default:
@@ -2883,7 +2864,7 @@ func (kb *KB) UpdateMapContract(name string, upd MapContractUpdate) (MapContract
 	if upd.HarvestAfterDays != nil {
 		switch n := *upd.HarvestAfterDays; {
 		case n > 0:
-			fm.Set("harvest_after", strconv.Itoa(n))
+			fm.Set("harvest_after", n)
 		case n == -1:
 			fm.Delete("harvest_after")
 		default:
@@ -2952,7 +2933,7 @@ func (kb *KB) UpdateMapContract(name string, upd MapContractUpdate) (MapContract
 	}
 	if upd.Glossary != nil {
 		if *upd.Glossary {
-			fm.Set("glossary", "true")
+			fm.Set("glossary", true)
 		} else {
 			fm.Delete("glossary")
 		}

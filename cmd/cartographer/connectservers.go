@@ -8,11 +8,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
 
+	"github.com/BeppeTemp/cartographer/internal/client"
 	"github.com/BeppeTemp/cartographer/internal/clientconfig"
+	"github.com/BeppeTemp/cartographer/internal/configurator"
 	"github.com/BeppeTemp/cartographer/internal/defaults"
 	"github.com/BeppeTemp/cartographer/internal/provisioning"
 )
@@ -166,7 +169,7 @@ func connectListed(opts connectOptions, cfg *clientconfig.Config) (connectResult
 		if err != nil {
 			return res, err
 		}
-		if err := syncServerTokenFile(opts.Dir, view); err != nil {
+		if err := syncServerTokenFile(opts.errw(), opts.Dir, view); err != nil {
 			return res, err
 		}
 	}
@@ -195,10 +198,10 @@ func connectListed(opts connectOptions, cfg *clientconfig.Config) (connectResult
 }
 
 // syncServerTokenFile is syncTokenFile for the server view is the view of.
-func syncServerTokenFile(dir string, view *clientconfig.Config) error {
+func syncServerTokenFile(w io.Writer, dir string, view *clientconfig.Config) error {
 	server := view.TokenServer()
 	if !view.Auth || view.Token == "" {
-		return clientconfig.RemoveServerToken(dir, server)
+		return removeTokenFile(w, w, dir, server, "", false)
 	}
 	if view.LiteralToken() == "" {
 		if tok := os.Getenv(view.TokenEnv()); tok != "" {
@@ -206,6 +209,54 @@ func syncServerTokenFile(dir string, view *clientconfig.Config) error {
 		}
 	}
 	return nil
+}
+
+// serverReadingTokenFile is the listed server that still reads the token file
+// under name, or "" when none does: a rename the config has not saved yet
+// leaves TokenFileFrom pointing at the old name (AC-no-lost-data-12). The names
+// are compared the way a file system reads them, case folded where it folds there.
+func serverReadingTokenFile(cfg *clientconfig.Config, name string) string {
+	for _, s := range cfg.ServerNames() {
+		from := cfg.TokenFileFrom(s)
+		if from == "" || from == s {
+			continue
+		}
+		if configurator.SameSegment(from, name) {
+			return s
+		}
+	}
+	return ""
+}
+
+// removeTokenFile deletes dir's token file of server and says so, $variable when
+// the server has authentication on; the token is never printed (AC-no-lost-data-13).
+func removeTokenFile(out, errw io.Writer, dir, server, variable string, dryRun bool) error {
+	path := clientconfig.ServerTokenPath(dir, server)
+	if _, err := os.Lstat(path); err != nil {
+		return nil
+	}
+	if dryRun {
+		fmt.Fprintf(out, "[dry-run] would remove the token file %s\n", path)
+		return nil
+	}
+	if err := clientconfig.RemoveServerToken(dir, server); err != nil {
+		return err
+	}
+	if variable != "" {
+		fmt.Fprintf(errw, "warning: removed the token file %s: the server reads $%s, which an unattended run needs\n", path, variable)
+		return nil
+	}
+	fmt.Fprintf(errw, "warning: removed the token file %s\n", path)
+	return nil
+}
+
+// probeClientFor is the client a probe made before anything is written talks through:
+// no file token for a server being added, whose file may be a leftover or another server's (AC-no-lost-data-12).
+func probeClientFor(view *clientconfig.Config, adding bool) *client.MCPClient {
+	if adding && view.Auth && view.LiteralToken() == "" && os.Getenv(view.TokenEnv()) == "" {
+		return client.New(view.ServerURL, "").WithInsecureHTTP(view.InsecureHTTPAllowed()).WithTokenEnv(view.TokenEnv())
+	}
+	return serverClient(view)
 }
 
 // laterView is the view of the server of the list opts connects to when that is
@@ -233,7 +284,7 @@ func connectFacts(opts connectOptions) (serverFacts, error) {
 		return serverFacts{}, err
 	}
 	if view != nil {
-		return factsFrom(serverClient(view))
+		return factsFrom(probeClientFor(view, opts.AddServer))
 	}
 	return enumerateKBs(opts.ServerURL, opts.Auth, opts.Token, opts.insecureHTTPAllowed())
 }

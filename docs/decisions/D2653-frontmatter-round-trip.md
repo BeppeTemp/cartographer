@@ -1,6 +1,7 @@
 ---
 topic: data-plane
 amends: D1558
+amended_by: D100057
 ---
 
 # D2653 — An unrelated write keeps every value the parser read

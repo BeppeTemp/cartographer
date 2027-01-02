@@ -809,7 +809,7 @@ func proposedTemplate(g *proposalGroup, contracts map[string]kb.MapContract, for
 	}
 	openSections := 0
 	if len(picked) == 0 || forceOpen || (extraPages > 0 && float64(extraPages)/float64(n) >= proposalRequiredShare) {
-		fm.Set(kb.TemplateMetaOpenSections, "true")
+		fm.Set(kb.TemplateMetaOpenSections, true)
 		openSections = extraPages
 	}
 	for _, c := range picked {

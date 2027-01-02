@@ -300,6 +300,26 @@ A write never leaves frontmatter that its own parser cannot read back (D309):
 - A scalar is quoted whenever it holds a byte the flow-list parser treats as a delimiter or a quote —
   `'` included, so `dall'operatore` is written `"dall'operatore"`. A `\"` inside a quoted flow element
   does not close it.
+- A scalar is quoted whenever an unquoted write of it would read back as another value: a YAML syntax
+  indicator it starts with (`|`, `>`, `*`, `&`, `%`, `@`, a backquote, `!`, `?`), the words `=` and
+  `<<`, a control character (U+0085, U+2028, U+2029 and a byte order mark included), or anything a YAML
+  1.1 or 1.2 reader takes for null, a boolean or a number — `3`, `1.10`, `0x1f`, `1_000`, `.inf`,
+  `.nan`, `yes`, `~` included. So `code: "0123"` and `mark: "*x*"` keep their string type, and a list
+  item follows the same rule per item (D100057). A date (`2024-01-15`) is not a
+  number or a boolean to a YAML reader and stays unquoted.
+- A field the page wrote as an unquoted number or boolean (`priority: 3`, `flag: true`) stays unquoted
+  for that key, also when a write changes its value; a field the page wrote in quotes (`version:
+  "1.0"`) stays quoted while its value is unchanged, and a changed value follows the rules above
+  (D2653, D100057). `concept_write` and the write of a batch over an existing
+  page take that form from the page, key by key, so a page read and written back whole keeps its lines.
+- A JSON number or boolean a write sends, a list item included, is written unquoted, a number with the
+  text it was sent with. The numbers and booleans the server sets itself (`stale_after`,
+  `harvest_after`, `glossary`, a template's open-sections key) are set as such, so their lines do not
+  change.
+- None of this touches the content hash: the hash renders the frontmatter through its own older
+  quoting, kept apart from the writer's, so a page's hash does not change when a write adds quotes.
+  No page is rewritten for the quoting rules: a line changes when its page is next written
+  (D100057).
 - Overwriting or removing a key also removes the indented lines its old value left behind
   (`provenance: text` followed by `  - item` lines), never a `#` comment at column 0 or a blank line
   that separates keys.

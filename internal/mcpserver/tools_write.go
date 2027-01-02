@@ -120,6 +120,12 @@ func toolConceptWrite(k *kb.KB, sim *similarFinder, facts *factFinder) Tool {
 			if !isNew {
 				if existing, rerr := k.ReadConcept(okf.ConceptID(params.ID)); rerr == nil {
 					prev = existing.Body
+					// Take from the existing page, key by key, how each value
+					// was written, so a page read and written back whole keeps
+					// "priority: 3" unquoted (AC-no-lost-data-17).
+					if oldFm, perr := okf.ParseFrontmatter(existing.FrontmatterRaw); perr == nil {
+						fm.CarryWritingFormFrom(oldFm)
+					}
 					// A stale if_match is left to stale_write below, which must stay the answer.
 					if !params.Force && (params.IfMatch == "" || params.IfMatch == existing.ContentHash) {
 						if d, bad := checkDegradedRewrite(k, existing, params.Body); bad {
@@ -481,9 +487,15 @@ func renderTemplateText(source string, vars map[string]string) string {
 // write if the required field ends up missing.
 // Shared by concept_write (full frontmatter) and concept_patch (optional
 // partial frontmatter merge, D70).
+//
+// A value that came from JSON as a number or boolean is marked so it is written
+// unquoted, preserving the original type information; list items follow the same
+// rule, per item.
 func applyFrontmatterMap(fm *okf.Frontmatter, m map[string]interface{}) error {
 	// Refuse and format everything before touching fm (D1313).
 	set := map[string]interface{}{}
+	unquoted := map[string]bool{}    // keys that came as JSON numbers/booleans
+	listMarks := map[string][]bool{} // per-item marks of list keys
 	var unset []string
 	for _, key := range sortedKeys(m) {
 		switch v := m[key].(type) {
@@ -493,14 +505,33 @@ func applyFrontmatterMap(fm *okf.Frontmatter, m map[string]interface{}) error {
 			set[key] = v
 		case []interface{}:
 			ss := make([]string, len(v))
+			marks := make([]bool, len(v))
+			anyMark := false
 			for i, item := range v {
 				str, err := frontmatterScalar(key, item)
 				if err != nil {
 					return err
 				}
 				ss[i] = str
+				switch item.(type) {
+				case bool, float64, json.Number:
+					// An item the JSON sent as a number or boolean: keep it bare.
+					marks[i] = true
+					anyMark = true
+				}
 			}
 			set[key] = ss
+			if anyMark {
+				listMarks[key] = marks
+			}
+		case bool, float64, json.Number:
+			// A JSON number or boolean: mark it for unquoted writing.
+			str, err := frontmatterScalar(key, v)
+			if err != nil {
+				return err
+			}
+			set[key] = str
+			unquoted[key] = true
 		default:
 			str, err := frontmatterScalar(key, v)
 			if err != nil {
@@ -514,6 +545,12 @@ func applyFrontmatterMap(fm *okf.Frontmatter, m map[string]interface{}) error {
 	}
 	for key, v := range set {
 		fm.Set(key, v)
+		if unquoted[key] {
+			fm.MarkUnquoted(key)
+		}
+		if marks, ok := listMarks[key]; ok {
+			fm.MarkListUnquoted(key, marks)
+		}
 	}
 	return nil
 }
@@ -3981,6 +4018,14 @@ func batchPreflight(ctx requestContext, k *kb.KB, raws []json.RawMessage, caps b
 			}
 			if err := applyFrontmatterMap(fm, op.Frontmatter); err != nil {
 				return nil, refusal(fmt.Sprintf("%s: %v", label, relPathErr(err, k.Root)))
+			}
+			if existed {
+				// Take from the existing page, key by key, how each value was
+				// written, so a page read and written back whole keeps its
+				// writing form (AC-no-lost-data-17).
+				if oldFm, perr := okf.ParseFrontmatter(existing.FrontmatterRaw); perr == nil {
+					fm.CarryWritingFormFrom(oldFm)
+				}
 			}
 			body = op.Body
 

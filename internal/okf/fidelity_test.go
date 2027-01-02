@@ -62,8 +62,9 @@ func TestBlockScalars(t *testing.T) {
 		if got, want := fm.Keys(), []string{"description", "title"}; !reflect.DeepEqual(got, want) {
 			t.Errorf("%q: keys %v", c.header, got)
 		}
-		fm.Set("title", "y")
-		if out := fm.Serialize(); out != strings.Replace(raw, "title: x", "title: y", 1) {
+		// Use a value that is not a YAML boolean word, so the block stays byte-identical.
+		fm.Set("title", "updated")
+		if out := fm.Serialize(); out != strings.Replace(raw, "title: x", "title: updated", 1) {
 			t.Errorf("%q: block not byte-identical:\n%s", c.header, out)
 		}
 	}
@@ -136,8 +137,9 @@ func TestSplitFrontmatterBOM(t *testing.T) {
 func TestCommentsSurviveOnBlocks(t *testing.T) {
 	raw := "description: > # note\n  a\n  b\np: # c\n  codex: x\nt: x"
 	fm := mustParse(t, raw)
-	fm.Set("t", "y")
-	if got, want := fm.Serialize(), strings.Replace(raw, "t: x", "t: y", 1); got != want {
+	// Use a value that is not a YAML boolean word, so the output stays byte-identical.
+	fm.Set("t", "updated")
+	if got, want := fm.Serialize(), strings.Replace(raw, "t: x", "t: updated", 1); got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }

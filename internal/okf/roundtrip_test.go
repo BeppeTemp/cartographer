@@ -23,91 +23,91 @@ func TestFrontmatterRoundTripOnUnrelatedWrite(t *testing.T) {
 			raw:   "tags:\n  - a\n  # note\n  - b",
 			key:   "tags",
 			value: []string{"a", "b"},
-			want:  "tags:\n  - a\n  # note\n  - b\nzz: 1",
+			want:  "tags:\n  - a\n  # note\n  - b\nzz: \"1\"",
 		},
 		{
 			name:  "block list of maps stays whole",
 			raw:   "links:\n  - url: x\n    title: y",
 			key:   "links",
 			value: Block("  - url: x\n    title: y"),
-			want:  "links:\n  - url: x\n    title: y\nzz: 1",
+			want:  "links:\n  - url: x\n    title: y\nzz: \"1\"",
 		},
 		{
 			name:  "plain block list is still a list",
 			raw:   "tags:\n  - a\n  - b",
 			key:   "tags",
 			value: []string{"a", "b"},
-			want:  "tags: [a, b]\nzz: 1",
+			want:  "tags: [a, b]\nzz: \"1\"",
 		},
 		{
 			name:  "unindented block list is still a list",
 			raw:   "tags:\n- a\n- b\nnext: x",
 			key:   "tags",
 			value: []string{"a", "b"},
-			want:  "tags: [a, b]\nnext: x\nzz: 1",
+			want:  "tags: [a, b]\nnext: x\nzz: \"1\"",
 		},
 		{
 			name:  "text after a flow list is a scalar",
 			raw:   "title: [WIP] Fix sync",
 			key:   "title",
 			value: "[WIP] Fix sync",
-			want:  "title: \"[WIP] Fix sync\"\nzz: 1",
+			want:  "title: \"[WIP] Fix sync\"\nzz: \"1\"",
 		},
 		{
 			name:  "comment after a flow list stays a comment",
 			raw:   "tags: [a, b] # why",
 			key:   "tags",
 			value: []string{"a", "b"},
-			want:  "tags: [a, b] # why\nzz: 1",
+			want:  "tags: [a, b] # why\nzz: \"1\"",
 		},
 		{
 			name:  "double-quoted scalar spanning lines is joined",
 			raw:   "description: \"first\n  second\n\n  third\"\nnext: x",
 			key:   "description",
 			value: "first second\nthird",
-			want:  "description: \"first second\\nthird\"\nnext: x\nzz: 1",
+			want:  "description: \"first second\\nthird\"\nnext: x\nzz: \"1\"",
 		},
 		{
 			name:  "multi-line quoted scalar keeps its trailing comment",
 			raw:   "description: \"a\n  b\" # why",
 			key:   "description",
 			value: "a b",
-			want:  "description: \"a b\" # why\nzz: 1",
+			want:  "description: \"a b\" # why\nzz: \"1\"",
 		},
 		{
 			name:  "single-quoted scalar spanning lines is joined",
 			raw:   "description: 'it''s\n  ok'",
 			key:   "description",
 			value: "it's ok",
-			want:  "description: \"it's ok\"\nzz: 1",
+			want:  "description: \"it's ok\"\nzz: \"1\"",
 		},
 		{
 			name:  "quoted version stays a string",
 			raw:   "version: \"1.0\"",
 			key:   "version",
 			value: "1.0",
-			want:  "version: \"1.0\"\nzz: 1",
+			want:  "version: \"1.0\"\nzz: \"1\"",
 		},
 		{
 			name:  "quoted boolean word stays quoted",
 			raw:   "flag: 'true'",
 			key:   "flag",
 			value: "true",
-			want:  "flag: \"true\"\nzz: 1",
+			want:  "flag: \"true\"\nzz: \"1\"",
 		},
 		{
 			name:  "quoted zip keeps its leading zeros quoted",
 			raw:   "zip: \"00123\"",
 			key:   "zip",
 			value: "00123",
-			want:  "zip: \"00123\"\nzz: 1",
+			want:  "zip: \"00123\"\nzz: \"1\"",
 		},
 		{
 			name:  "unquoted scalar stays unquoted",
 			raw:   "version: 1.0",
 			key:   "version",
 			value: "1.0",
-			want:  "version: 1.0\nzz: 1",
+			want:  "version: 1.0\nzz: \"1\"",
 		},
 	}
 	for _, c := range cases {
@@ -129,11 +129,13 @@ func TestFrontmatterRoundTripOnUnrelatedWrite(t *testing.T) {
 	}
 }
 
-// A quote is remembered only while the value is unchanged.
+// A quote is remembered only while the value is unchanged. When the value
+// changes, the new value is written according to the serializer's rules: a
+// string that looks like a number is quoted.
 func TestFrontmatterQuotedFlagEndsWithTheValue(t *testing.T) {
 	fm := mustParse(t, "version: \"1.0\"")
 	fm.Set("version", "2.0")
-	if got := fm.Serialize(); got != "version: 2.0" {
+	if got := fm.Serialize(); got != "version: \"2.0\"" {
 		t.Fatalf("Serialize = %q", got)
 	}
 }
