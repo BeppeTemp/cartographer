@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/BeppeTemp/cartographer/internal/safewrite"
@@ -65,6 +66,9 @@ func writeTokenFile(dir, path, tok string) error {
 		if !fi.Mode().IsRegular() {
 			return fmt.Errorf("clientconfig: %s is not a regular file (symlink?): refusing to write the token through it", path)
 		}
+		if err := respell(path, fi); err != nil {
+			return fmt.Errorf("clientconfig: rename to %s: %w", path, err)
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("clientconfig: stat %s: %w", path, err)
 	}
@@ -72,6 +76,46 @@ func writeTokenFile(dir, path, tok string) error {
 		return fmt.Errorf("clientconfig: write %s: %w", path, err)
 	}
 	return nil
+}
+
+// respell gives the file at path, described by fi, the spelling of path. Where
+// the file system ignores the case, the entry may be spelled otherwise, and a
+// rename over it would keep that spelling, which RemoveDepartedToken reads.
+func respell(path string, fi os.FileInfo) error {
+	dir, name := filepath.Dir(path), filepath.Base(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil || slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == name }) {
+		return err
+	}
+	for _, e := range entries {
+		other := filepath.Join(dir, e.Name())
+		if !strings.EqualFold(e.Name(), name) {
+			continue
+		}
+		if is, err := os.Lstat(other); err == nil && os.SameFile(fi, is) {
+			return os.Rename(other, path)
+		}
+	}
+	return nil
+}
+
+// RemoveDepartedToken removes the token file of a server that left the list,
+// only when dir spells it exactly so. Where the file system ignores the case,
+// the path of "s2" also reaches the file of a listed "S2": the spelling on disk
+// says whose it is, which Lstat, answering for any spelling, does not.
+func RemoveDepartedToken(dir, server string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return serverError(server, fmt.Errorf("clientconfig: read %s: %w", dir, err))
+	}
+	name := filepath.Base(ServerTokenPath(dir, server))
+	if !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == name }) {
+		return nil
+	}
+	return RemoveServerToken(dir, server)
 }
 
 // ReadToken returns the token stored in dir, or ("", nil) when there is none.

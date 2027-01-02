@@ -90,7 +90,8 @@ func (c *Config) ForServer(name string) (*Config, error) {
 func (c *Config) PutServer(s Server) error {
 	all := c.entries()
 	i := slices.IndexFunc(all, func(e Server) bool { return e.Name == s.Name })
-	if i < 0 {
+	appended := i < 0
+	if appended {
 		i, all = len(all), append(all, s)
 	}
 	all[i] = s
@@ -103,6 +104,9 @@ func (c *Config) PutServer(s Server) error {
 		return err
 	}
 	c.Servers = checked
+	if appended {
+		c.added = s.Name
+	}
 	f := checked[c.view]
 	c.ServerURL, c.ServerName, c.Auth, c.Token = f.URL, f.Name, f.Auth, f.Token
 	c.AllowInsecureHTTP, c.CAFilePath = f.AllowInsecureHTTP, f.CAFile
