@@ -1,5 +1,6 @@
 ---
 topic: control-plane
+amended_by: D100063
 ---
 
 # D2582 — a parent KB declares the KBs it contains, as a grouping only

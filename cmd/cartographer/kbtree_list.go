@@ -1,6 +1,6 @@
 package main
 
-// `kb clone --tree` looks at a KB and the KBs it groups (`contains`, D2582).
+// `kb clone --tree` mounts a KB and the KBs it groups (`contains`, D2582).
 // `contains` is text written by whoever writes the parent KB: following it
 // makes this machine contact addresses somebody else chose, with this person's
 // git credentials. Nothing outside the root's group is contacted (the rules are
@@ -33,16 +33,16 @@ const (
 )
 
 type kbTreeOptions struct {
-	remote, name, data, config string
-	local                      bool
-	timeout                    time.Duration
+	remote, name, data, config  string
+	local, dryRun, yes, restart bool
+	timeout                     time.Duration
 }
 
 type treeState int
 
 const (
 	treeToMount treeState = iota
-	treeMounted
+	treeMounted           // found already mounted, or mounted by this run
 	treeNotReadable
 	treeNotReachable
 	treeNotChecked
@@ -53,7 +53,14 @@ const (
 	treeNameTaken
 	treeOutside
 	treeNotAccepted
+	treeNeedsToken
+	treeCloneFailed
 )
+
+// retryable states may succeed by running the command again.
+func (s treeState) retryable() bool {
+	return s == treeNotReachable || s == treeNotChecked || s == treeCloneFailed
+}
 
 // treeNode is one KB of the tree.
 type treeNode struct {
@@ -169,9 +176,12 @@ func (n *treeNode) parse(entries []gitx.TreeEntry) (treeState, string) {
 type treePlan struct {
 	root kbregistry.TreeRoot
 	// rootHost is the host of the root's address, "" for a local one.
-	rootHost string
-	nodes    []*treeNode // level by level, in declaration order
-	notes    []string
+	rootHost         string
+	nodes            []*treeNode // level by level, in declaration order
+	notes            []string
+	dataDir, credDir string
+	// rootAddress is what the token rule compares every other address with.
+	rootAddress string
 }
 
 // localKBs returns the keys of the KBs mounted here, with their names, and the
@@ -292,6 +302,9 @@ func cloneCommand(address, name string) string {
 func (n *treeNode) describe() string {
 	switch n.state {
 	case treeToMount:
+		if n.detail != "" {
+			return "to mount; " + escapeControl(n.detail)
+		}
 		return "to mount"
 	case treeMounted:
 		if n.local != n.name {
@@ -326,6 +339,10 @@ func (n *treeNode) describe() string {
 		return text
 	case treeNotAccepted:
 		return "address not accepted"
+	case treeNeedsToken:
+		return fmt.Sprintf("not mounted: the server would send default.token to the host of this address; add %s.token to its credentials directory and run again", show(n.name))
+	case treeCloneFailed:
+		return "clone failed: " + escapeControl(n.detail)
 	}
 	return ""
 }
@@ -351,9 +368,10 @@ func (p *treePlan) print() {
 	}
 }
 
-// cmdKBTree is `kb clone --tree --dry-run`. Exit codes: 0 the list was made; 1
-// the root cannot be mounted or this machine cannot be read; 2 usage; 3
-// interrupted with the root already mounted.
+// cmdKBTree is `kb clone --tree`. Exit codes: 0 everything accepted that can be
+// read is mounted; 3 the root is mounted and something may succeed by running
+// again; 1 the root is not mounted, the person declined or the restart failed;
+// 2 usage, or no terminal and no --yes.
 func cmdKBTree(o kbTreeOptions) int {
 	usage := func(msg string) int {
 		fmt.Fprintln(os.Stderr, "Error:", msg)
@@ -384,10 +402,13 @@ func cmdKBTree(o kbTreeOptions) int {
 			cfg = loaded
 		}
 	}
-	mounted, taken, err := localKBs(dataDir, cfg)
-	if err != nil {
+	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 1
+	}
+	mounted, taken, err := localKBs(dataDir, cfg)
+	if err != nil {
+		return fail(err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -400,20 +421,107 @@ func cmdKBTree(o kbTreeOptions) int {
 	if filepath.IsAbs(o.remote) || strings.HasPrefix(o.remote, "file:") {
 		host = ""
 	}
-	p := &treePlan{root: rules, rootHost: host}
+	p := &treePlan{root: rules, rootHost: host, rootAddress: o.remote,
+		dataDir: dataDir, credDir: serverCredentialsDir(configPath, dataDir)}
 	root := &treeNode{name: o.name, tries: []string{o.remote}, address: o.remote, key: key}
 	walkTree(ctx, p, root, mounted, taken, o.timeout)
+	p.checkTokens()
 	p.print()
-	switch {
-	case ctx.Err() != nil:
+	if ctx.Err() != nil {
 		fmt.Println("Interrupted; nothing was changed.")
 		if root.state == treeMounted {
 			return 3
 		}
 		return 1
-	case root.state != treeMounted && root.state != treeToMount:
+	}
+	if root.state != treeMounted && root.state != treeToMount {
 		fmt.Fprintln(os.Stderr, "Error: the root KB cannot be mounted")
 		return 1
+	}
+	if o.dryRun {
+		return 0
+	}
+
+	var pending []*treeNode
+	var names []string
+	for _, n := range p.nodes {
+		if n.state == treeToMount {
+			pending = append(pending, n)
+			names = append(names, n.name)
+		}
+	}
+	asked := false
+	if len(pending) > 0 {
+		prompter, terminal := kbTreePrompter()
+		for _, line := range agentLines(names) {
+			fmt.Println(line)
+		}
+		if !o.yes {
+			if !terminal {
+				fmt.Fprintln(os.Stderr, "Error: no terminal to confirm on: nothing was mounted; --yes mounts the KBs of the root's group")
+				return 2
+			}
+			answer := strings.ToLower(prompter.ask(fmt.Sprintf("Mount these %d KBs? [y/N]", len(pending)), ""))
+			if answer != "y" && answer != "yes" {
+				p.record()
+				fmt.Println("Nothing was mounted.")
+				return 1
+			}
+			asked = true
+		}
+		if err := os.MkdirAll(dataDir, 0o755); err != nil {
+			return fail(err)
+		}
+	}
+	done := p.clone(ctx, pending, o.timeout, cfg)
+	interrupted := ctx.Err() != nil
+	stop()
+	p.record()
+
+	if len(pending) == 0 {
+		fmt.Println("Nothing left to mount.")
+	} else {
+		fmt.Printf("%d KB(s) mounted.\n", done)
+	}
+	retry, header := false, false
+	for _, n := range p.nodes {
+		retry = retry || n.state.retryable()
+		if n.state == treeMounted || n.state == treeToMount {
+			continue
+		}
+		if !header {
+			fmt.Println("Not mounted:")
+			header = true
+		}
+		fmt.Println(p.line(n))
+	}
+	fmt.Println("To check the push access of the mounted KBs: cartographer doctor")
+
+	code := 0
+	if done > 0 {
+		base := serverHealthBaseURL(o.config)
+		switch {
+		case base == "":
+			fmt.Println(noHealthListenerHint)
+		case !interrupted && (o.restart || asked):
+			// The first start indexes every new KB: longer than one restart.
+			ok, failed := restartLocalServiceWithin(base, o.config, setupReadyTimeout)
+			if failed {
+				code = restartFailedExit
+			} else if ok {
+				fmt.Println(syncHintFor(""))
+				fmt.Println(openSessionsLine)
+			}
+		default:
+			fmt.Println("Restart the service to mount them: cartographer service restart")
+			fmt.Println(syncHintFor(""))
+		}
+	}
+	switch {
+	case root.state != treeMounted || code != 0:
+		return 1
+	case retry || interrupted:
+		return 3
 	}
 	return 0
 }
