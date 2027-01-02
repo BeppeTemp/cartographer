@@ -19,6 +19,9 @@ import (
 //	stopped        the mark crossed by a slash, with a gap cut around it
 //	not installed  the mark, dimmed
 //
+// A running mark takes a full dot at the bottom right, with a gap cut around
+// it, while a Surveyor is failing; the other states take precedence.
+//
 // macOS tints a template image itself (PNG, black); Windows has no template
 // icons, so its UI renders the same mask white or black from the taskbar theme.
 
@@ -44,6 +47,9 @@ const (
 	minInnerArc = 32
 	slashHalf   = 0.06 // half the slash width
 	slashGap    = 0.05 // clearance cut around the slash
+	// The warning dot: larger than the point, so it reads at 16 px.
+	warnX, warnY, warnR = 0.78, 0.78, 0.20
+	warnGap             = 0.07 // clearance cut around the warning dot
 )
 
 // onRing reports whether (x, y) is on a stroke of half-width half around the
@@ -81,11 +87,16 @@ func slashDist(x, y float64) float64 {
 	return math.Abs(x-y) / math.Sqrt2
 }
 
-func covered(state State, x, y float64, inner bool) float64 {
+func covered(state State, x, y float64, inner, warn bool) float64 {
 	body := inArc(x, y, arcTo) || (inner && inInner(x, y))
 	mark := body || inDot(x, y)
 	switch state {
 	case StateRunning:
+		if warn {
+			if d := math.Hypot(x-warnX, y-warnY); d <= warnR+warnGap {
+				mark = d <= warnR
+			}
+		}
 		if mark {
 			return 1
 		}
@@ -106,9 +117,10 @@ func covered(state State, x, y float64, inner bool) float64 {
 	return 0
 }
 
-// Render draws the icon of state at size x size pixels in colour fg. Pixels
+// Render draws the icon of state at size x size pixels in colour fg, with the
+// warning dot when warn is set and the state is running. Pixels
 // carry fg's RGB and a coverage alpha; fully transparent pixels stay zero.
-func Render(state State, size int, fg color.Color) *image.NRGBA {
+func Render(state State, size int, fg color.Color, warn bool) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	c := color.NRGBAModel.Convert(fg).(color.NRGBA)
 	n := float64(size)
@@ -120,7 +132,7 @@ func Render(state State, size int, fg color.Color) *image.NRGBA {
 				for sx := 0; sx < supersample; sx++ {
 					x := (float64(px) + (float64(sx)+0.5)/supersample) / n
 					y := (float64(py) + (float64(sy)+0.5)/supersample) / n
-					sum += covered(state, x, y, inner)
+					sum += covered(state, x, y, inner, warn)
 				}
 			}
 			a := sum / (supersample * supersample) * float64(c.A) / 255
@@ -134,9 +146,9 @@ func Render(state State, size int, fg color.Color) *image.NRGBA {
 }
 
 // PNG is the black icon of state as PNG bytes, the macOS template image.
-func PNG(state State, size int) []byte {
+func PNG(state State, size int, warn bool) []byte {
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, Render(state, size, color.Black)); err != nil {
+	if err := png.Encode(&buf, Render(state, size, color.Black, warn)); err != nil {
 		return nil // an in-memory encode of an NRGBA image cannot fail
 	}
 	return buf.Bytes()

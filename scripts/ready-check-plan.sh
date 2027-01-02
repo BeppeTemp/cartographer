@@ -35,7 +35,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 count_of() { # $* = the packages
   if [ "$#" = 0 ]; then
     echo 1
-  elif printf '%s\n' "$@" | grep -qxE '\./\.\.\.|\./internal/mcpserver|\./cmd/cartographer'; then
+  # No pipe into `grep -q`, here or below: it leaves at the first match, the writer takes SIGPIPE
+  # and pipefail reads the match as none.
+  elif grep -qxE '\./\.\.\.|\./internal/mcpserver|\./cmd/cartographer' <<<"$(printf '%s\n' "$@")"; then
     echo 4
   elif [ "$#" -gt 4 ]; then
     echo 2
@@ -60,12 +62,12 @@ count=$(count_of $pkgs)
 shards=$(seq 0 $((count - 1)) | paste -sd, -)
 
 web=false
-if printf '%s\n' "$paths" | grep -qE '^(web|internal/webui)/'; then web=true; fi
+if grep -qE '^(web|internal/webui)/' <<<"$paths"; then web=true; fi
 
 # One rule with the fast tier: the seeds of affected-pkgs.sh, before --code drops the readers.
 audit=false
 seeds=$(printf '%s\n' "$paths" | "$here/affected-pkgs.sh" --seeds)
-if printf '%s\n' "$seeds" | grep -qxF ./internal/provisioning; then audit=true; fi
+if grep -qxF ./internal/provisioning <<<"$seeds"; then audit=true; fi
 
 echo "pkgs=$pkgs"
 echo "count=$count"

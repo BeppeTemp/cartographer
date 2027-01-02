@@ -455,7 +455,7 @@ func (u *winUI) makeIcon() uintptr {
 	if u.light {
 		fg = color.NRGBA{A: 255}
 	}
-	img := Render(u.snap.State, size, fg)
+	img := Render(u.snap.State, size, fg, u.snap.SurveyorKBs > 0)
 	xor := bgra(img.Pix)
 	and := make([]byte, size*((size+15)/16*2)) // 1-bpp mask, all opaque: alpha decides
 	return call(procCreateIcon, moduleHandle(), uintptr(size), uintptr(size), 1, 32, uintptr(unsafe.Pointer(&and[0])), uintptr(unsafe.Pointer(&xor[0])))
