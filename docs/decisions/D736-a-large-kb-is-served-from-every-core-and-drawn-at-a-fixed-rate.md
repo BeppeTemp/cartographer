@@ -1,5 +1,6 @@
 ---
 topic: control-plane
+amended_by: D100065
 ---
 
 # D736 — A large KB is linted on every core, read once per request burst, and drawn at a fixed rate

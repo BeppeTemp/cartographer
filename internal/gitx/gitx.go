@@ -104,7 +104,7 @@ func netEnv(dir string, extra []string) []string {
 	// thing that hangs.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cfg := procattr.Hide(exec.CommandContext(ctx, "git", "-C", dir, "config", "--get", "core.sshCommand"))
+	cfg := gitCommandContext(ctx, "-C", dir, "config", "--get", "core.sshCommand")
 	cfg.Env = env
 	// Like netCommand: kill the group and bound the pipes, so a surviving child
 	// (a Windows shim) cannot hold Output() past the 5s deadline.
@@ -170,7 +170,7 @@ func boundByEnv(ctx context.Context, env []string) context.Context {
 // arguments (including any -C); env is the complete environment.
 func netCommand(ctx context.Context, env []string, args ...string) *exec.Cmd {
 	ctx = boundByEnv(ctx, env)
-	cmd := procattr.Hide(exec.CommandContext(ctx, "git", args...))
+	cmd := gitCommandContext(ctx, args...)
 	cmd.Env = env
 	killGroupOnCancel(cmd)
 	cmd.WaitDelay = time.Second
@@ -200,9 +200,12 @@ func runGitNet(dir, remote string, timeout time.Duration, env []string, args ...
 
 // IsRepo checks whether the directory is a valid git repository.
 func IsRepo(dir string) bool {
-	cmd := procattr.Hide(exec.Command("git", "-C", dir, "rev-parse", "--git-dir"))
-	cmd.Env = gitEnv(nil)
-	return cmd.Run() == nil
+	_, err := ask(dir, query{key: "isrepo"}, func() (string, error) {
+		cmd := gitCommand("-C", dir, "rev-parse", "--git-dir")
+		cmd.Env = gitEnv(nil)
+		return "", cmd.Run()
+	})
+	return err == nil
 }
 
 // ConfigTrue reports whether the git configuration in effect in dir sets key to
@@ -242,6 +245,9 @@ func LocalConfig(dir, key string) (string, error) {
 // IsRepo folds both into false, so a repository git declines to open (a changed
 // owner, "dubious ownership") reads as one that has nothing to commit. ok is
 // false with a nil error only when git says there is no repository.
+//
+// Never remembered: a refusal to open the repository depends on its owner,
+// which no compared file shows, and a commit is decided on this answer.
 func CheckRepo(dir string) (ok bool, err error) {
 	out, runErr := runGit(dir, "rev-parse", "--git-dir")
 	if runErr == nil {
@@ -366,7 +372,7 @@ func cloneAnonymous(ctx context.Context, remote, dest string, extra ...string) e
 	if err := ValidateRemote(remote); err != nil {
 		return err
 	}
-	cmd := procattr.Hide(exec.CommandContext(ctx, "git", "clone", "--no-tags", "--filter=blob:none", "--", remote, dest))
+	cmd := gitCommandContext(ctx, "clone", "--no-tags", "--filter=blob:none", "--", remote, dest)
 	cmd.Env = gitEnv(append(AnonymousEnv(), extra...))
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -412,7 +418,7 @@ func cloneEnv(remote string, extra []string) []string {
 func hasSpeedLimitConfig(remote string, env []string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cfg := procattr.Hide(exec.CommandContext(ctx, "git", "config", "--get-urlmatch", "http", remote))
+	cfg := gitCommandContext(ctx, "config", "--get-urlmatch", "http", remote)
 	cfg.Env = env
 	killGroupOnCancel(cfg)
 	cfg.WaitDelay = time.Second
@@ -888,11 +894,14 @@ func AheadBehind(dir, remote, branch string) (ahead, behind int, known bool, err
 	if branch == "" {
 		return 0, 0, false, nil
 	}
-	ref := remote + "/" + branch
-	if _, err := runGit(dir, "rev-parse", "--verify", "refs/remotes/"+ref); err != nil {
+	// The full name: a tag called <remote>/<branch> would otherwise win.
+	ref := "refs/remotes/" + remote + "/" + branch
+	if _, err := verifyRef(dir, ref); err != nil {
 		return 0, 0, false, nil
 	}
-	out, err := runGit(dir, "rev-list", "--left-right", "--count", ref+"...HEAD")
+	out, err := ask(dir, query{key: "count " + ref, ref: ref, commit: true, counts: true}, func() (string, error) {
+		return runGit(dir, "rev-list", "--left-right", "--count", ref+"...HEAD")
+	})
 	if err != nil {
 		return 0, 0, false, fmt.Errorf("git rev-list %s...HEAD: %w: %s", ref, err, out)
 	}
@@ -922,12 +931,16 @@ func HeadUnborn(dir string) bool {
 	if !IsRepo(dir) {
 		return false
 	}
-	if _, err := runGit(dir, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
+	if _, err := ask(dir, query{key: "verify HEAD", no: 1, commit: true}, func() (string, error) {
+		return runGit(dir, "rev-parse", "--verify", "--quiet", "HEAD")
+	}); err == nil {
 		return false
 	}
 	// A detached or corrupt HEAD fails rev-parse too; only a symbolic HEAD
 	// pointing at a missing branch is "unborn".
-	_, err := runGit(dir, "symbolic-ref", "--quiet", "HEAD")
+	_, err := ask(dir, query{key: "symbolic HEAD", no: 1}, func() (string, error) {
+		return runGit(dir, "symbolic-ref", "--quiet", "HEAD")
+	})
 	return err == nil
 }
 
@@ -1110,7 +1123,14 @@ func Uncommittable(dir string, paths []string) ([]IgnoredPath, error) {
 // env is layered on the process environment like runGitEnv's; the poll passes
 // AnonymousReadEnv for a clone of a locator a KB writer chose.
 func HeadSHA(dir string, env ...string) (string, error) {
-	out, err := runGitEnv(dir, env, "rev-parse", "HEAD")
+	run := func() (string, error) { return runGitEnv(dir, env, "rev-parse", "HEAD") }
+	var out string
+	var err error
+	if len(env) > 0 {
+		out, err = run()
+	} else {
+		out, err = ask(dir, query{key: "sha HEAD", commit: true}, run)
+	}
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse HEAD: %w: %s", err, out)
 	}
@@ -1131,9 +1151,8 @@ func runGit(dir string, args ...string) (string, error) {
 // GIT_SSH_COMMAND fallback — see D46. A nil/empty env
 // behaves exactly like runGit.
 func runGitEnv(dir string, env []string, args ...string) (string, error) {
-	runCount.Add(1)
 	fullArgs := append([]string{"-C", dir}, args...)
-	cmd := procattr.Hide(exec.Command("git", fullArgs...))
+	cmd := gitCommand(fullArgs...)
 	cmd.Env = gitEnv(env)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -1215,12 +1234,24 @@ func runGitEnvTimeout(dir string, env []string, timeout time.Duration, args ...s
 	return string(out), err
 }
 
-// runCount counts the git processes runGitEnv started. Tests only: it is how
-// one proves an operation starts a constant number of processes (RunCount).
+// runCount counts the git processes gitx started. Tests only: it is how one
+// proves an operation starts a constant number of processes (RunCount).
 var runCount atomic.Int64
 
-// RunCount returns how many git processes runGitEnv has started so far.
+// RunCount returns how many git processes gitx has started so far.
 func RunCount() int64 { return runCount.Load() }
+
+// gitCommand and gitCommandContext build every git command of this package:
+// they hide its window and count it. The caller sets the environment.
+func gitCommand(args ...string) *exec.Cmd {
+	runCount.Add(1)
+	return procattr.Hide(exec.Command("git", args...))
+}
+
+func gitCommandContext(ctx context.Context, args ...string) *exec.Cmd {
+	runCount.Add(1)
+	return procattr.Hide(exec.CommandContext(ctx, "git", args...))
+}
 
 // runGitStdin is runGit with stdin fed to the command: for a list too long for
 // argv. It returns stdout alone, and stderr as the second value: the caller
@@ -1228,7 +1259,7 @@ func RunCount() int64 { return runCount.Load() }
 // Windows, "unable to access '<dir>/.gitignore': Filename too long" for a path
 // past MAX_PATH) would otherwise be glued to one of its names.
 func runGitStdin(dir, stdin string, args ...string) (stdout, stderr string, err error) {
-	cmd := procattr.Hide(exec.Command("git", append([]string{"-C", dir}, args...)...))
+	cmd := gitCommand(append([]string{"-C", dir}, args...)...)
 	cmd.Env = gitEnv(nil)
 	cmd.Stdin = strings.NewReader(stdin)
 	var errBuf strings.Builder
@@ -1327,8 +1358,9 @@ func PullRebaseAutostash(dir, remote, branch string, env ...string) error {
 
 // Branch returns the current branch name, or "" if detached HEAD.
 func Branch(dir string) (string, error) {
-	out, err := branchMemo.do(dir, func() (string, error) {
-		return runGit(dir, "symbolic-ref", "--short", "HEAD")
+	// -q: a detached HEAD is exit 1, an answer; any other failure is not kept.
+	out, err := ask(dir, query{key: "branch", no: 1}, func() (string, error) {
+		return runGit(dir, "symbolic-ref", "-q", "--short", "HEAD")
 	})
 	if err != nil {
 		// detached HEAD — not an error for the caller
@@ -1419,7 +1451,10 @@ func RemoteHeadBranchErr(dir, remote string) (branch string, ok bool, err error)
 		remote = "origin"
 	}
 	prefix := "refs/remotes/" + remote + "/"
-	out, err := runGit(dir, "symbolic-ref", "-q", prefix+"HEAD")
+	q := query{key: "default " + remote, no: 1, remote: remote, ref: prefix + "HEAD", symbolicRef: true}
+	out, err := ask(dir, q, func() (string, error) {
+		return runGit(dir, "symbolic-ref", "-q", prefix+"HEAD")
+	})
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) && ee.ExitCode() == 1 {
@@ -1440,7 +1475,7 @@ func RemoteBranchExists(dir, remote, branch string) bool {
 	if remote == "" {
 		remote = "origin"
 	}
-	_, err := runGit(dir, "rev-parse", "--verify", "refs/remotes/"+remote+"/"+branch)
+	_, err := verifyRef(dir, "refs/remotes/"+remote+"/"+branch)
 	return err == nil
 }
 
@@ -1632,7 +1667,7 @@ func settleAutostashReapply(dir, remote, branch, localSHA, stashBefore string, e
 // TreePaths returns the paths of every file in ref's tree, slash-separated
 // ("git ls-tree -r --name-only -z <ref>").
 func TreePaths(dir, ref string) ([]string, error) {
-	cmd := procattr.Hide(exec.Command("git", "-C", dir, "ls-tree", "-r", "--name-only", "-z", ref))
+	cmd := gitCommand("-C", dir, "ls-tree", "-r", "--name-only", "-z", ref)
 	cmd.Env = gitEnv(nil)
 	out, err := cmd.Output()
 	if err != nil {
@@ -1657,7 +1692,7 @@ type TreeBlob struct{ Mode, ID, Path string }
 // quoted non-ASCII name would be mangled (D1262).
 // env as in HeadSHA.
 func TreeBlobs(dir, ref string, env ...string) ([]TreeBlob, error) {
-	cmd := procattr.Hide(exec.Command("git", "-C", dir, "ls-tree", "-r", "-z", "--end-of-options", ref))
+	cmd := gitCommand("-C", dir, "ls-tree", "-r", "-z", "--end-of-options", ref)
 	cmd.Env = gitEnv(env)
 	out, err := cmd.Output()
 	if err != nil {
@@ -1687,7 +1722,7 @@ type SizedBlob struct {
 // Submodule entries are left out. env as in HeadSHA.
 func TreeBlobsUnder(dir, ref string, paths []string, env ...string) ([]SizedBlob, error) {
 	args := []string{"-C", dir, "--literal-pathspecs", "ls-tree", "-r", "-z", "-l", "--end-of-options", ref, "--"}
-	cmd := procattr.Hide(exec.Command("git", append(args, paths...)...))
+	cmd := gitCommand(append(args, paths...)...)
 	cmd.Env = gitEnv(env)
 	out, err := cmd.Output()
 	if err != nil {
@@ -1712,7 +1747,7 @@ func TreeBlobsUnder(dir, ref string, paths []string, env ...string) ([]SizedBlob
 // BlobPrefix returns at most n bytes of the blob id without loading the rest:
 // git is stopped once n bytes were read. env as in HeadSHA.
 func BlobPrefix(dir, id string, n int, env ...string) ([]byte, error) {
-	cmd := procattr.Hide(exec.Command("git", "-C", dir, "cat-file", "blob", "--end-of-options", id))
+	cmd := gitCommand("-C", dir, "cat-file", "blob", "--end-of-options", id)
 	cmd.Env = gitEnv(env)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -1744,7 +1779,7 @@ type TreeChange struct{ Status, Mode, ID, Path string }
 // TreeBlobs.
 // env as in HeadSHA.
 func DiffTree(dir, from, to string, env ...string) ([]TreeChange, error) {
-	cmd := procattr.Hide(exec.Command("git", "-C", dir, "diff-tree", "-r", "-z", "--no-renames", "--raw", "--end-of-options", from, to))
+	cmd := gitCommand("-C", dir, "diff-tree", "-r", "-z", "--no-renames", "--raw", "--end-of-options", from, to)
 	cmd.Env = gitEnv(env)
 	out, err := cmd.Output()
 	if err != nil {
@@ -1925,7 +1960,17 @@ func RenameBranch(dir, name string) error {
 
 // HeadSHAAt returns the commit SHA for ref.
 func HeadSHAAt(dir, ref string) (string, error) {
-	out, err := runGit(dir, "rev-parse", ref)
+	if ref == "HEAD" {
+		return HeadSHA(dir)
+	}
+	run := func() (string, error) { return runGit(dir, "rev-parse", ref) }
+	var out string
+	var err error
+	if strings.HasPrefix(ref, "refs/remotes/") && plainRefName(ref) {
+		out, err = ask(dir, query{key: "sha " + ref, ref: ref, commit: true}, run)
+	} else {
+		out, err = run()
+	}
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse %s: %w: %s", ref, err, out)
 	}
@@ -2219,7 +2264,7 @@ func UnmergedFiles(dir string) ([]string, error) {
 // --exclude-standard", slash-separated and relative to dir. An error means dir
 // is not inside a git work tree (or git is missing).
 func ListFiles(dir string) ([]string, error) {
-	cmd := procattr.Hide(exec.Command("git", "-C", dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard"))
+	cmd := gitCommand("-C", dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	cmd.Env = gitEnv(nil)
 	out, err := cmd.Output() // stdout only: a warning on stderr is not a path
 	if err != nil {
@@ -2243,7 +2288,7 @@ func TrackedPaths(dir string, paths ...string) (map[string]bool, error) {
 	if len(paths) == 0 {
 		return out, nil
 	}
-	cmd := procattr.Hide(exec.Command("git", append([]string{"--literal-pathspecs", "-C", dir, "ls-files", "-z", "--"}, paths...)...))
+	cmd := gitCommand(append([]string{"--literal-pathspecs", "-C", dir, "ls-files", "-z", "--"}, paths...)...)
 	cmd.Env = gitEnv(nil)
 	b, err := cmd.Output()
 	if err != nil {
@@ -2300,7 +2345,7 @@ next:
 func TrackedPathsFold(dir string, paths ...string) (map[string]bool, error) {
 	out := map[string]bool{}
 	for _, p := range paths {
-		cmd := procattr.Hide(exec.Command("git", "-C", dir, "ls-files", "-z", "--", ":(literal,icase)"+p))
+		cmd := gitCommand("-C", dir, "ls-files", "-z", "--", ":(literal,icase)"+p)
 		cmd.Env = withoutPathspecVars(gitEnv(nil))
 		b, err := cmd.Output()
 		if err != nil {
@@ -2350,7 +2395,7 @@ func TrackedModes(dir string, paths ...string) (map[string]string, error) {
 	if len(paths) == 0 {
 		return out, nil
 	}
-	cmd := procattr.Hide(exec.Command("git", append([]string{"--literal-pathspecs", "-C", dir, "ls-files", "-s", "-z", "--"}, paths...)...))
+	cmd := gitCommand(append([]string{"--literal-pathspecs", "-C", dir, "ls-files", "-s", "-z", "--"}, paths...)...)
 	cmd.Env = gitEnv(nil)
 	b, err := cmd.Output()
 	if err != nil {
@@ -2724,7 +2769,7 @@ var MoveWalkCommits = 2000
 var MoveHistoryTimeout = 15 * time.Second
 
 func runGitCtx(ctx context.Context, dir string, args ...string) (stdout, stderr string, err error) {
-	cmd := procattr.Hide(exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...))
+	cmd := gitCommandContext(ctx, append([]string{"-C", dir}, args...)...)
 	cmd.Env = gitEnv(nil)
 	var errBuf strings.Builder
 	cmd.Stderr = &errBuf
@@ -3076,7 +3121,9 @@ func StatusPaths(dir string, paths ...string) (string, error) {
 
 // RemoteURL returns the URL of the given remote, or error if not configured.
 func RemoteURL(dir, remote string) (string, error) {
-	out, err := runGit(dir, "remote", "get-url", remote)
+	out, err := ask(dir, query{key: "url " + remote, no: 2, remote: remote}, func() (string, error) {
+		return runGit(dir, "remote", "get-url", remote)
+	})
 	if err != nil {
 		return "", fmt.Errorf("git remote get-url %s: %w: %s", remote, err, out)
 	}
@@ -3085,6 +3132,9 @@ func RemoteURL(dir, remote string) (string, error) {
 
 // RemotePushURL is the URL a push to the named remote goes to: its
 // remote.<name>.pushurl when set (and url.<base>.pushInsteadOf), else its URL.
+//
+// Never remembered: the address a push is checked against also depends on the
+// global configuration.
 func RemotePushURL(dir, remote string) (string, error) {
 	out, err := runGit(dir, "remote", "get-url", "--push", "--", remote)
 	if err != nil {
@@ -3272,7 +3322,7 @@ func MergeFileUnion(base, ours, theirs string) (string, error) {
 			return "", fmt.Errorf("merge-file temp file: %w", err)
 		}
 	}
-	cmd := procattr.Hide(exec.Command("git", "merge-file", "-p", "--union", paths[0], paths[1], paths[2]))
+	cmd := gitCommand("merge-file", "-p", "--union", paths[0], paths[1], paths[2])
 	cmd.Env = gitEnv(nil)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -3287,7 +3337,7 @@ func MergeFileUnion(base, ours, theirs string) (string, error) {
 // conflicted, without touching the index or the working tree ("git merge-tree
 // --write-tree", git 2.38 or newer: an older git returns an error).
 func MergeConflicts(dir, ours, theirs string) ([]string, error) {
-	cmd := procattr.Hide(exec.Command("git", "-C", dir, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs))
+	cmd := gitCommand("-C", dir, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs)
 	cmd.Env = gitEnv(nil)
 	out, err := cmd.Output()
 	var exit *exec.ExitError
@@ -3304,7 +3354,7 @@ func MergeConflicts(dir, ours, theirs string) ([]string, error) {
 // Renames maps the old path to the new one of each file git reads as renamed
 // between two commits.
 func Renames(dir, from, to string) (map[string]string, error) {
-	cmd := procattr.Hide(exec.Command("git", "-C", dir, "diff", "--name-status", "-z", "-M", "--diff-filter=R", "--no-ext-diff", "--end-of-options", from, to))
+	cmd := gitCommand("-C", dir, "diff", "--name-status", "-z", "-M", "--diff-filter=R", "--no-ext-diff", "--end-of-options", from, to)
 	cmd.Env = gitEnv(nil)
 	out, err := cmd.Output()
 	if err != nil {
@@ -3787,7 +3837,9 @@ func (q *Quarantine) Close() { _ = os.RemoveAll(q.dir) }
 // damaged repository, a git that does not answer), which is returned: an error
 // must never be read as "no remote".
 func RemoteURLIfConfigured(dir, remote string) (url string, exists bool, err error) {
-	out, err := runGit(dir, "config", "--local", "--get", "remote."+remote+".url")
+	out, err := ask(dir, query{key: "configured " + remote, no: 1, remote: remote}, func() (string, error) {
+		return runGit(dir, "config", "--local", "--get", "remote."+remote+".url")
+	})
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) && ee.ExitCode() == 1 && strings.TrimSpace(out) == "" {

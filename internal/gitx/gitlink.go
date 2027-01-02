@@ -4,12 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/BeppeTemp/cartographer/internal/procattr"
 )
 
 // A KB repository holds files, never other repositories. A directory that
@@ -101,7 +98,7 @@ const gitlinkMode = "160000"
 // runGitOut runs git and returns its stdout alone: the NUL-separated listings
 // below must not carry a warning git prints on stderr.
 func runGitOut(dir string, env []string, args ...string) (string, error) {
-	cmd := procattr.Hide(exec.Command("git", append([]string{"-C", dir}, args...)...))
+	cmd := gitCommand(append([]string{"-C", dir}, args...)...)
 	cmd.Env = gitEnv(env)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr

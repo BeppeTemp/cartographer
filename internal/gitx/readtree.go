@@ -11,8 +11,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-
-	"github.com/BeppeTemp/cartographer/internal/procattr"
 )
 
 // ErrGitMissing reports that git is not on PATH.
@@ -71,7 +69,7 @@ func FetchTree(ctx context.Context, remote, ref, tmpParent string, lim TreeLimit
 
 	env := cloneEnv(remote, extraEnv)
 	local := func(args ...string) *exec.Cmd {
-		cmd := procattr.Hide(exec.CommandContext(ctx, "git", append([]string{"-C", tmp, "-c", "core.autocrlf=false"}, args...)...))
+		cmd := gitCommandContext(ctx, append([]string{"-C", tmp, "-c", "core.autocrlf=false"}, args...)...)
 		cmd.Env = env
 		return cmd
 	}

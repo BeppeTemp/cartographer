@@ -50,7 +50,26 @@ func PushLagFrom(s GitStatus, oldest time.Time, hasOldest bool, now time.Time, t
 // PushLag reads the KB's push state against the remote-tracking ref (no
 // network) and reports whether humans should be told.
 func (k *KB) PushLag(now time.Time) (PushLag, bool) {
+	return k.pushLagOf(k.GitStatusSnapshot(), now)
+}
+
+// PushCheck is PushLag for the periodic pass, with retry saying whether
+// RetryPush has something to look at, both from one reading. retry is false
+// when there is no repository, no remote, or a tracking ref with nothing ahead.
+// A stored "failed" or "degraded" state always asks for it: the reading clears
+// a failure that is over only in its own copy.
+func (k *KB) PushCheck(now time.Time) (lag PushLag, ok, retry bool) {
 	s := k.GitStatusSnapshot()
+	k.gitStatusMu.RLock()
+	stored := k.gitStatus.State
+	k.gitStatusMu.RUnlock()
+	nothing := s.State == "disabled" || s.State == "no_remote" ||
+		s.UnpushedCommits != nil && *s.UnpushedCommits == 0
+	lag, ok = k.pushLagOf(s, now)
+	return lag, ok, !nothing || stored == "failed" || stored == "degraded"
+}
+
+func (k *KB) pushLagOf(s GitStatus, now time.Time) (PushLag, bool) {
 	var (
 		oldest    time.Time
 		hasOldest bool

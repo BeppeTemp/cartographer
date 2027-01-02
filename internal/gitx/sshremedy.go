@@ -70,7 +70,7 @@ var (
 		}
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		out, err := procattr.Hide(exec.CommandContext(ctx, "git", "config", "--get", "core.sshCommand")).Output()
+		out, err := gitCommandContext(ctx, "config", "--get", "core.sshCommand").Output()
 		return err == nil && strings.TrimSpace(string(out)) != ""
 	}
 	sshGOOS = runtime.GOOS

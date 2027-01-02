@@ -31,7 +31,6 @@ func Maintain(ctx context.Context, dir string) error {
 		"-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false",
 		"maintenance", "run", "--auto", "--quiet")
 	terminateGroupOnCancel(cmd)
-	runCount.Add(1)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		killGroupLeftover(cmd)

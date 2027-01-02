@@ -20,7 +20,7 @@ is non-deterministic, costly and dependent on external providers.
 
 `make test` runs `go test -timeout 20m ./...` (`internal/mcpserver` alone takes about 10 minutes on the Windows runner, the default timeout). Tests live beside their packages and cover
 parsing, KB invariants, tools, authorization, git behavior, provisioning and
-client configuration.
+client configuration. The cost of a call is tested by counting processes with `gitx.RunCount`, which counts every git `internal/gitx` starts, never by timing; such a test is not parallel, and first waits for the background syncs, pushes and relation refreshes.
 
 The derived-view confidentiality test (`derivedview_*_test.go` in `internal/mcpserver`) sends the same request, as a map-narrowed and as a type-narrowed reader, to a KB that holds pages the reader cannot read and to the same KB without them, and the status and bytes must be equal (after `normaliseGolden`; fixture commits carry fixed dates). Search-like answers are byte-identical on the in-memory index; on FTS5 only the set of hits and every other field must match, not their order. A guard fails on any route of `apiRoutes` or read-only tool that is neither a row, an exemption with a reason, nor an entry of `classifiedLater` (a follow-up outside the test's chain): classify a new one by adding a row in the file of its area, or an exemption with a one-line reason. A failing row is a defect of the view, never exempted.
 

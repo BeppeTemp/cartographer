@@ -60,18 +60,19 @@ func (c *pushHealthCache) drop(name string) {
 // refresh reads k's push state and stores it if mounted still says k is served:
 // the refresher works on a list it took before. TRAP: git runs outside the
 // lock, or every /health would wait for the slowest KB.
-func (c *pushHealthCache) refresh(name string, k *kb.KB, now time.Time, mounted func() bool) {
-	val := pushHealthFor(k, now)
+func (c *pushHealthCache) refresh(name string, k *kb.KB, now time.Time, mounted func() bool) (retry bool) {
+	val, retry := pushHealthFor(k, now)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reads++
 	if !mounted() {
-		return
+		return retry
 	}
 	if c.entries == nil {
 		c.entries = map[string]pushHealthEntry{}
 	}
 	c.entries[name] = pushHealthEntry{at: now, val: val}
+	return retry
 }
 
 // refreshPushHealth reads the push state of every mounted KB with at most
@@ -98,10 +99,10 @@ func (m *MultiKBServer) refreshPushHealth(ctx context.Context) {
 				srv := m.set().servers[name]
 				return srv != nil && srv.kbRef == k
 			}
-			m.pushHealth.refresh(name, k, time.Now(), mounted)
+			retry := m.pushHealth.refresh(name, k, time.Now(), mounted)
 			// This pass covers every mounted KB, also one nobody reads or
 			// writes, so it is what pushes a commit left behind.
-			if mounted() {
+			if retry && mounted() {
 				k.RetryPush(time.Now())
 			}
 		}(name, srv.kbRef)
@@ -178,13 +179,13 @@ func pushHealthVisible(ctx context.Context, name string) bool {
 
 // pushHealthFor reports k's push state for /health, nil when nothing is
 // worth showing.
-func pushHealthFor(k *kb.KB, now time.Time) *KBPush {
+func pushHealthFor(k *kb.KB, now time.Time) (val *KBPush, retry bool) {
 	if k == nil {
-		return nil
+		return nil, false
 	}
-	lag, ok := k.PushLag(now)
+	lag, ok, retry := k.PushCheck(now)
 	if !ok {
-		return nil
+		return nil, retry
 	}
-	return &KBPush{State: lag.State, UnpushedCommits: lag.Unpushed, Remedy: lag.Remedy}
+	return &KBPush{State: lag.State, UnpushedCommits: lag.Unpushed, Remedy: lag.Remedy}, retry
 }
