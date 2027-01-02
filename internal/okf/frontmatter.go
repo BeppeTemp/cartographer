@@ -46,6 +46,14 @@ type entry struct {
 	// listValue, so the comments survive an unrelated write.
 	listRaw   string
 	listValue []string
+	// unquotedNumberOrBool marks a key the page wrote as an unquoted number or
+	// boolean: it stays unquoted for that key, also after a change through Set.
+	// A value the page wrote in quotes stays quoted.
+	unquotedNumberOrBool bool
+	// listUnquoted marks, per item, the items written unquoted (numbers or
+	// booleans); a marked item is written bare though the quoting rule would
+	// quote it. nil when none (D100057).
+	listUnquoted []bool
 	// parsed marks an entry read from a file: Validate does not hold its key to
 	// CheckKey, so a page that already carries a key such as "a#b" stays
 	// writable (imported pages, D162); only keys a caller sets are checked.
@@ -119,6 +127,7 @@ func ParseFrontmatter(raw string) (*Frontmatter, error) {
 		var comment, blockText, blockValue string
 		var quotedSrc bool
 		var listRaw string
+		var listMarks []bool
 		if !strings.HasPrefix(valueRaw, "[") {
 			valueRaw, comment = splitInlineComment(valueRaw)
 		}
@@ -145,6 +154,7 @@ func ParseFrontmatter(raw string) (*Frontmatter, error) {
 				items, _ := commentedList(lines[i+1 : end])
 				value = items
 				listRaw = strings.Join(lines[i+1:end], "\n")
+				listMarks = blockListMarks(lines[i+1:end], items)
 				i = end
 			} else if end := nestedBlockEnd(lines, i+1); len(blockItems) > 0 && end > i+1 && end != j {
 				// The indented run holds more than consecutive "- item" lines.
@@ -154,6 +164,7 @@ func ParseFrontmatter(raw string) (*Frontmatter, error) {
 					// rewrite while the value is unchanged.
 					value = items
 					listRaw = strings.Join(lines[i+1:end], "\n")
+					listMarks = blockListMarks(lines[i+1:end], items)
 				} else {
 					// An item that is itself a map, or a continuation line:
 					// not a list of scalars, the whole run stays verbatim.
@@ -162,6 +173,7 @@ func ParseFrontmatter(raw string) (*Frontmatter, error) {
 				i = end
 			} else if len(blockItems) > 0 {
 				value = blockItems
+				listMarks = blockListMarks(lines[i+1:j], blockItems)
 				i = j
 			} else if end := nestedBlockEnd(lines, i+1); end > i+1 {
 				value = Block(strings.Join(lines[i+1:end], "\n"))
@@ -206,7 +218,7 @@ func ParseFrontmatter(raw string) (*Frontmatter, error) {
 				sc, comment = splitInlineComment(joined)
 				value = unquoteScalar(sc)
 			} else {
-				value = parseFlowList(inner)
+				value, listMarks = parseFlowList(inner)
 				if strings.HasPrefix(t, "#") {
 					comment = " " + t
 				}
@@ -229,8 +241,13 @@ func ParseFrontmatter(raw string) (*Frontmatter, error) {
 			// A copy: an edit in place of the slice Get returned must differ from it.
 			e.listRaw, e.listValue = listRaw, append([]string(nil), lv...)
 		}
+		if listMarks != nil {
+			e.listUnquoted = listMarks
+		}
 		if sv, ok := value.(string); ok && quotedSrc {
 			e.quoted, e.quotedValue = true, sv
+		} else if sv, ok := value.(string); ok && !quotedSrc && yamlNonString(sv) {
+			e.unquotedNumberOrBool = true
 		}
 		if idx, exists := fm.index[key]; exists {
 			e.kind = entryKeyKind
@@ -605,13 +622,17 @@ func collectFlowList(lines []string, start int) (inner string, consumed int, tai
 	return sb.String(), len(lines), "", false
 }
 
-// parseFlowList parses the inner part of a YAML flow list (without the square brackets).
-func parseFlowList(inner string) []string {
+// parseFlowList parses the inner part of a YAML flow list (without the square
+// brackets). The second result marks, per item, an item the page wrote as a
+// bare number or boolean, nil when none carries that form.
+func parseFlowList(inner string) ([]string, []bool) {
 	if strings.TrimSpace(inner) == "" {
-		return []string{}
+		return []string{}, nil
 	}
 	parts := splitFlowList(inner)
 	result := make([]string, 0, len(parts))
+	unquoted := make([]bool, 0, len(parts))
+	var any bool
 	for n, p := range parts {
 		// A trailing comma before "]" is valid YAML and is what every editor
 		// emits when it wraps a list, so the empty final segment it leaves is
@@ -619,9 +640,49 @@ func parseFlowList(inner string) []string {
 		if n == len(parts)-1 && strings.TrimSpace(p) == "" {
 			continue
 		}
-		result = append(result, unquoteScalar(strings.TrimSpace(p)))
+		item := strings.TrimSpace(p)
+		val := unquoteScalar(item)
+		result = append(result, val)
+		mark := val == item && yamlNonString(val)
+		any = any || mark
+		unquoted = append(unquoted, mark)
 	}
-	return result
+	if !any {
+		return result, nil
+	}
+	return result, unquoted
+}
+
+// blockListMarks marks, per item, the items of a block list that the page wrote
+// as bare numbers or booleans, with the rule parseFlowList applies. It walks
+// the run the way commentedList reads it and returns nil when no item carries
+// that form or the lines cannot be paired with the items one to one.
+func blockListMarks(run []string, items []string) []bool {
+	marks := make([]bool, len(items))
+	any, n := false, 0
+	for _, l := range run {
+		t := strings.TrimSpace(l)
+		switch {
+		case t == "" || strings.HasPrefix(t, "#"):
+			continue
+		case strings.HasPrefix(t, "- "):
+			if n >= len(items) {
+				return nil
+			}
+			it := strings.TrimSpace(t[2:])
+			if it == unquoteScalar(it) && yamlNonString(unquoteScalar(it)) {
+				marks[n] = true
+				any = true
+			}
+			n++
+		default:
+			return nil
+		}
+	}
+	if n != len(items) || !any {
+		return nil
+	}
+	return marks
 }
 
 // splitFlowList separates a small YAML flow list while respecting quoted
@@ -710,8 +771,12 @@ func (fm *Frontmatter) Serialize() string {
 			line := mustSerializeEntry(e.key, e.value)
 			if v, ok := e.value.([]string); ok && e.listRaw != "" && reflect.DeepEqual(v, e.listValue) {
 				line = e.key + ":" + e.comment + "\n" + e.listRaw + "\n"
+			} else if v, ok := e.value.([]string); ok && e.listUnquoted != nil {
+				line = formatFlowList(e.key, v, e.listUnquoted)
 			} else if v, ok := e.value.(string); ok && e.quoted && v == e.quotedValue {
 				line = e.key + ": " + strconv.Quote(v) + "\n"
+			} else if e.unquotedNumberOrBool && isNumberOrBoolString(e.value) {
+				line = e.key + ": " + fmt.Sprintf("%v", e.value) + "\n"
 			}
 			if e.comment != "" {
 				if nl := strings.IndexByte(line, '\n'); nl >= 0 {
@@ -798,13 +863,15 @@ func VerifyRoundTrip(serialized string) error {
 
 // CanonicalString generates YAML text with keys sorted alphabetically
 // and without comments. Used for deterministic content-hash computation.
+// It uses canonicalScalar, not serializeScalar, so the content hash of
+// existing pages stays as it was.
 func (fm *Frontmatter) CanonicalString() string {
 	keys := fm.Keys()
 	sort.Strings(keys)
 	var sb strings.Builder
 	for _, k := range keys {
 		idx := fm.index[k]
-		sb.WriteString(mustSerializeEntry(k, fm.entries[idx].value))
+		sb.WriteString(mustCanonicalEntry(k, fm.entries[idx].value))
 	}
 	return strings.TrimRight(sb.String(), "\n")
 }
@@ -821,16 +888,51 @@ func serializeEntry(key string, value interface{}) (string, error) {
 	case Block:
 		return key + ":\n" + string(v) + "\n", nil
 	case []string:
-		items := make([]string, len(v))
-		for i, item := range v {
-			items[i] = serializeScalar(item)
-		}
-		return key + ": [" + strings.Join(items, ", ") + "]\n", nil
+		return formatFlowList(key, v, nil), nil
 	case bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
 		return key + ": " + fmt.Sprintf("%v", v) + "\n", nil
 	default:
 		return "", fmt.Errorf("%w: key %q: nested values (a map, or a list holding a map or a list) are not supported; flatten the keys or put the structure in the body", ErrNestedFrontmatter, key)
 	}
+}
+
+// formatFlowList writes a key and its list as a flow list. An item marked in
+// unquoted is written bare even though the quoting rule would quote it;
+// unquoted is parallel to items and may be nil.
+func formatFlowList(key string, items []string, unquoted []bool) string {
+	parts := make([]string, len(items))
+	for i, item := range items {
+		if i < len(unquoted) && unquoted[i] && isNumberOrBoolString(item) {
+			parts[i] = item
+		} else {
+			parts[i] = serializeScalar(item)
+		}
+	}
+	return key + ": [" + strings.Join(parts, ", ") + "]\n"
+}
+
+// canonicalEntry is the old serializeEntry, using canonicalScalar: hashes must not change.
+func canonicalEntry(key string, value interface{}) (string, error) {
+	switch v := value.(type) {
+	case string:
+		return key + ": " + canonicalScalar(v) + "\n", nil
+	case []string:
+		items := make([]string, len(v))
+		for i, item := range v {
+			items[i] = canonicalScalar(item)
+		}
+		return key + ": [" + strings.Join(items, ", ") + "]\n", nil
+	}
+	return serializeEntry(key, value)
+}
+
+// mustCanonicalEntry panics on a value canonicalEntry refuses, like mustSerializeEntry.
+func mustCanonicalEntry(key string, value interface{}) string {
+	line, err := canonicalEntry(key, value)
+	if err != nil {
+		panic(fmt.Sprintf("okf: frontmatter key %q holds unsupported type %T", key, value))
+	}
+	return line
 }
 
 // serializeScalar keeps ordinary frontmatter readable while quoting values
@@ -843,10 +945,78 @@ func serializeEntry(key string, value interface{}) (string, error) {
 // is quoted here, or a flow-list item does not re-parse (D309: an unquoted
 // "dall'operatore" opened a single-quoted string that never closed).
 func serializeScalar(value string) string {
+	if needsQuoting(value) {
+		return strconv.Quote(value)
+	}
+	return value
+}
+
+// canonicalScalar is the old serializeScalar. Do not modify this function:
+// changing it changes the hash of every page.
+func canonicalScalar(value string) string {
 	if value == "" || strings.ContainsAny(value, ":,[]{}#\n\r\t\\\"'") || strings.HasPrefix(value, "-") || strings.TrimSpace(value) != value {
 		return strconv.Quote(value)
 	}
 	return value
+}
+
+// isNumberOrBoolString reports whether value is a number or a boolean.
+func isNumberOrBoolString(value interface{}) bool {
+	switch value.(type) {
+	case string:
+		return yamlNonString(value.(string))
+	case bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		return true
+	}
+	return false
+}
+
+// needsQuoting reports whether value must be quoted to read back as the same string.
+func needsQuoting(value string) bool {
+	if value == "" || strings.ContainsAny(value, ":,[]{}#\n\r\t\\\"'") {
+		return true
+	}
+	switch value[0] {
+	case '-', '|', '>', '*', '&', '%', '@', '`', '!', '?':
+		return true
+	}
+	if strings.TrimSpace(value) != value {
+		return true
+	}
+	if value == "=" || value == "<<" {
+		return true
+	}
+	for _, r := range value {
+		// The whole C1 range: a reader takes U+0085 (NEL) as a line break, the
+		// rest as control characters that do not survive a plain scalar (D100057).
+		if r < 0x20 || r == 0x7F || (r >= 0x80 && r <= 0x9F) || r == 0x2028 || r == 0x2029 || r == 0xFEFF {
+			return true
+		}
+	}
+	return yamlNonString(value)
+}
+
+// yamlNonString reports whether a plain scalar YAML 1.1 or 1.2 reads as a
+// non-string: null, boolean or number (hex, octal, underscores, .inf, .nan).
+func yamlNonString(s string) bool {
+	// YAML strips every underscore before reading the scalar, in any base and
+	// with a sign; ParseUint catches the values past int64 that ParseInt refuses.
+	plain := strings.ReplaceAll(s, "_", "")
+	if _, err := strconv.ParseInt(plain, 0, 64); err == nil {
+		return true
+	}
+	if _, err := strconv.ParseUint(plain, 0, 64); err == nil {
+		return true
+	}
+	if _, err := strconv.ParseFloat(plain, 64); err == nil {
+		return true
+	}
+	switch strings.ToLower(s) {
+	case ".inf", ".nan", "-.inf", "-.nan", "+.inf", "+.nan",
+		"true", "false", "null", "~", "yes", "no", "on", "off", "y", "n":
+		return true
+	}
+	return false
 }
 
 // Get returns the value associated with the key, and true if the key exists.
@@ -863,15 +1033,123 @@ func (fm *Frontmatter) Get(key string) (interface{}, bool) {
 //
 // Overwriting a key also drops the orphaned continuation lines of its old
 // value (D309, see pruneContinuations): the new value replaces them.
+//
+// A key the page wrote as an unquoted number or boolean, or in quotes, keeps
+// that form while its value is unchanged.
 func (fm *Frontmatter) Set(key string, value interface{}) {
 	if idx, exists := fm.index[key]; exists {
+		fm.remapListMarks(idx, value)
 		fm.entries[idx].value = value
 		fm.entries[idx].comment = ""
+		// The quotes stay while the value is still the one the page quoted.
+		if sv, ok := value.(string); !ok || sv != fm.entries[idx].quotedValue {
+			fm.entries[idx].quoted = false
+		}
 		fm.pruneContinuations(idx)
 		return
 	}
 	fm.index[key] = len(fm.entries)
 	fm.entries = append(fm.entries, entry{kind: entryKeyKind, key: key, value: value})
+}
+
+// markItemsByValue says, for each item of newV, whether an equal item of oldV
+// carried a mark: a mark follows the item it was read from, by value.
+func markItemsByValue(oldMarks []bool, oldV, newV []string) []bool {
+	marks := make([]bool, len(newV))
+	for n, item := range newV {
+		for m, old := range oldV {
+			if m < len(oldMarks) && oldMarks[m] && old == item {
+				marks[n] = true
+				break
+			}
+		}
+	}
+	return marks
+}
+
+// remapListMarks keeps a list key's per-item unquoted marks across a Set: a
+// mark follows the item it was read from, by value. A value that is no longer
+// a list of strings drops the marks.
+func (fm *Frontmatter) remapListMarks(idx int, value interface{}) {
+	oldMarks := fm.entries[idx].listUnquoted
+	if oldMarks == nil {
+		return
+	}
+	oldV, oldIsList := fm.entries[idx].value.([]string)
+	newV, newIsList := value.([]string)
+	if !oldIsList || !newIsList {
+		fm.entries[idx].listUnquoted = nil
+		return
+	}
+	fm.entries[idx].listUnquoted = markItemsByValue(oldMarks, oldV, newV)
+}
+
+// MarkUnquoted marks a key written as an unquoted number or boolean: it stays
+// unquoted when serialized, even after a Set changes the value. The marks of
+// the page's quotes go: the write that sends a number or a boolean decides the
+// form, not the quotes an unchanged value used to wear.
+func (fm *Frontmatter) MarkUnquoted(key string) {
+	if idx, exists := fm.index[key]; exists {
+		fm.entries[idx].unquotedNumberOrBool = true
+		fm.entries[idx].quoted = false
+	}
+}
+
+// MarkListUnquoted marks, per item, the items of a list key that came as a
+// number or boolean: marked items stay bare, the others follow the quoting
+// rule. marks is parallel to the value list.
+func (fm *Frontmatter) MarkListUnquoted(key string, marks []bool) {
+	if idx, exists := fm.index[key]; exists {
+		fm.entries[idx].listUnquoted = marks
+	}
+}
+
+// CarryWritingFormFrom takes from old, key by key, how each value was written:
+// unquoted numbers and booleans stay marked, quotes stay while the value is
+// the quoted one and the write did not mark it unquoted, and a list key keeps,
+// per item, the marks of the equal items of the old list. The write of a page
+// read and written back whole calls this.
+func (fm *Frontmatter) CarryWritingFormFrom(old *Frontmatter) {
+	if old == nil {
+		return
+	}
+	for _, key := range fm.Keys() {
+		idx, ok := old.index[key]
+		if !ok {
+			continue
+		}
+		nidx, ok := fm.index[key]
+		if !ok {
+			continue
+		}
+		if old.entries[idx].unquotedNumberOrBool {
+			fm.entries[nidx].unquotedNumberOrBool = true
+		}
+		// A key the write marked unquoted keeps that mark, not the quotes.
+		if old.entries[idx].quoted && !fm.entries[nidx].unquotedNumberOrBool {
+			// The quotes are part of the written form, only while the value is the quoted one.
+			if sv, ok := fm.entries[nidx].value.(string); ok && sv == old.entries[idx].quotedValue {
+				fm.entries[nidx].quoted = true
+				fm.entries[nidx].quotedValue = old.entries[idx].quotedValue
+			}
+		}
+		oldMarks := old.entries[idx].listUnquoted
+		if oldMarks == nil {
+			continue
+		}
+		oldV, oldIsList := old.entries[idx].value.([]string)
+		newV, newIsList := fm.entries[nidx].value.([]string)
+		if !oldIsList || !newIsList {
+			continue
+		}
+		marks := markItemsByValue(oldMarks, oldV, newV)
+		for i, m := range fm.entries[nidx].listUnquoted {
+			if i < len(marks) && m {
+				marks[i] = true
+			}
+		}
+		fm.entries[nidx].listUnquoted = marks
+	}
 }
 
 // Delete removes the key from the frontmatter. It is a no-op if the key does not exist.
