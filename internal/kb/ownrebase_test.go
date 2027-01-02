@@ -34,7 +34,9 @@ func behindKB(t *testing.T) *KB {
 	return k
 }
 
-// stopKBRebase leaves a rebase onto the remote open in k's clone.
+// stopKBRebase leaves a rebase onto the remote open in k's clone, started the
+// way the server's is: with the flag git records as the proof of ownership
+// (gitx.RebaseOntoAutostash, D-new-own-rebase-flag).
 func stopKBRebase(t *testing.T, k *KB) {
 	t.Helper()
 	hooks := t.TempDir()
@@ -43,7 +45,7 @@ func stopKBRebase(t *testing.T, k *KB) {
 	}
 	gitHere(t, k.Root, "fetch", "-q", "origin")
 	cmd := exec.Command("git", "-C", k.Root, "-c", "core.hooksPath="+hooks,
-		"-c", "user.name=user", "-c", "user.email=user@example.com", "rebase", "--autostash", "origin/main")
+		"-c", "user.name=user", "-c", "user.email=user@example.com", "rebase", "--autostash", "--no-rerere-autoupdate", "origin/main")
 	_ = cmd.Run()
 	if _, open := gitx.RebaseInProgress(k.Root); !open {
 		t.Fatal("no rebase left open")
