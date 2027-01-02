@@ -282,7 +282,7 @@ func TestKBTreeInterrupted(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &treePlan{root: rules, dataDir: f.data}
-	walkTree(context.Background(), p, root, nil, nil, time.Minute)
+	newTreeWalker(p, root, nil, nil, time.Minute).walk(context.Background(), []*treeNode{root}, false)
 	if err := os.MkdirAll(f.data, 0o755); err != nil {
 		t.Fatal(err)
 	}

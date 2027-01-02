@@ -36,6 +36,8 @@ type kbTreeOptions struct {
 	remote, name, data, config  string
 	local, dryRun, yes, restart bool
 	timeout                     time.Duration
+	include                     []string // outside addresses accepted by flag
+	workspace                   string   // folder to bind to the root
 }
 
 type treeState int
@@ -221,18 +223,32 @@ func localKBs(dataDir string, cfg *config.Config) (keys map[string]string, names
 	return keys, names, nil
 }
 
-// walkTree reads the tree level by level from root.
-func walkTree(ctx context.Context, p *treePlan, root *treeNode, mounted map[string]string, taken map[string]bool, timeout time.Duration) {
-	seen := map[string]string{} // key -> the name it was first listed under
-	claimed := map[string]bool{}
-	level := []*treeNode{root}
-	seen[root.key] = root.name
+// treeWalker carries what one round of the walk leaves to the next: a KB
+// accepted later is judged with the same seen addresses and claimed names.
+type treeWalker struct {
+	p       *treePlan
+	mounted map[string]string // key -> local name
+	taken   map[string]bool
+	claimed map[string]bool
+	seen    map[string]string // key -> the name it was first listed under
+	timeout time.Duration
+}
+
+func newTreeWalker(p *treePlan, root *treeNode, mounted map[string]string, taken map[string]bool, timeout time.Duration) *treeWalker {
+	return &treeWalker{p: p, mounted: mounted, taken: taken, timeout: timeout,
+		claimed: map[string]bool{}, seen: map[string]string{root.key: root.name}}
+}
+
+// walk reads the tree level by level from level. listed says that the nodes of
+// the first level are in the plan already.
+func (w *treeWalker) walk(ctx context.Context, level []*treeNode, listed bool) {
+	p := w.p
 	left := 0
 	for len(level) > 0 {
 		var read []*treeNode
 		var keys []string
 		for _, n := range level {
-			if local, ok := mounted[n.key]; ok && n.state != treeNotAccepted {
+			if local, ok := w.mounted[n.key]; ok && n.state != treeNotAccepted {
 				n.local = local
 			}
 			if len(n.tries) > 0 {
@@ -241,7 +257,7 @@ func walkTree(ctx context.Context, p *treePlan, root *treeNode, mounted map[stri
 			}
 		}
 		runCloneJobs(treeReaders, false, keys, func(i int) cloneOutcome {
-			readTreeKB(ctx, read[i], timeout)
+			readTreeKB(ctx, read[i], w.timeout)
 			return cloneOutcome{}
 		})
 		var next []*treeNode
@@ -251,21 +267,24 @@ func walkTree(ctx context.Context, p *treePlan, root *treeNode, mounted map[stri
 				n.state = treeMounted
 			case n.state == treeToMount:
 				lower := strings.ToLower(n.name)
-				if claimed[lower] || taken[lower] {
+				if w.claimed[lower] || w.taken[lower] {
 					n.state = treeNameTaken
 				} else {
-					claimed[lower] = true
+					w.claimed[lower] = true
 				}
 			}
-			p.nodes = append(p.nodes, n)
+			if !listed {
+				p.nodes = append(p.nodes, n)
+			}
 		}
+		listed = false
 		for _, n := range level {
 			for i, rel := range n.items {
 				if i >= len(n.raws) {
 					break
 				}
 				child := newTreeNode(p.root, rel, n.raws[i], n.name, n.depth+1)
-				if first, ok := seen[child.key]; ok {
+				if first, ok := w.seen[child.key]; ok {
 					if first != child.name {
 						p.notes = append(p.notes, fmt.Sprintf("%s names %s as %s: that entry will not resolve", n.name, first, child.name))
 					}
@@ -275,7 +294,7 @@ func walkTree(ctx context.Context, p *treePlan, root *treeNode, mounted map[stri
 					left++
 					continue
 				}
-				seen[child.key] = child.name
+				w.seen[child.key] = child.name
 				next = append(next, child)
 			}
 		}
@@ -284,6 +303,17 @@ func walkTree(ctx context.Context, p *treePlan, root *treeNode, mounted map[stri
 	if left > 0 {
 		p.notes = append(p.notes, fmt.Sprintf("stopped at the limit of %d KBs and %d levels below the root: %d entries left out; run the command on a KB further down to continue from there", treeMaxKBs, treeMaxDepth, left))
 	}
+}
+
+// pending are the KBs to clone, the root first, with their names.
+func (p *treePlan) pending() (nodes []*treeNode, names []string) {
+	for _, n := range p.nodes {
+		if n.state == treeToMount {
+			nodes = append(nodes, n)
+			names = append(names, n.name)
+		}
+	}
+	return nodes, names
 }
 
 // show makes a name or an address safe to print.
@@ -424,7 +454,10 @@ func cmdKBTree(o kbTreeOptions) int {
 	p := &treePlan{root: rules, rootHost: host, rootAddress: o.remote,
 		dataDir: dataDir, credDir: serverCredentialsDir(configPath, dataDir)}
 	root := &treeNode{name: o.name, tries: []string{o.remote}, address: o.remote, key: key}
-	walkTree(ctx, p, root, mounted, taken, o.timeout)
+	walker := newTreeWalker(p, root, mounted, taken, o.timeout)
+	walker.walk(ctx, []*treeNode{root}, false)
+	include := newTreeInclude(walker, o.include)
+	include.expand(ctx)
 	p.checkTokens()
 	p.print()
 	if ctx.Err() != nil {
@@ -438,21 +471,20 @@ func cmdKBTree(o kbTreeOptions) int {
 		fmt.Fprintln(os.Stderr, "Error: the root KB cannot be mounted")
 		return 1
 	}
+	prompter, terminal := kbTreePrompter()
+	// Without anybody to ask, no later round can find what --include names.
+	if o.dryRun || !terminal {
+		if err := include.unmatched(); err != nil {
+			return usage(err.Error())
+		}
+	}
 	if o.dryRun {
 		return 0
 	}
 
-	var pending []*treeNode
-	var names []string
-	for _, n := range p.nodes {
-		if n.state == treeToMount {
-			pending = append(pending, n)
-			names = append(names, n.name)
-		}
-	}
+	pending, names := p.pending()
 	asked := false
 	if len(pending) > 0 {
-		prompter, terminal := kbTreePrompter()
 		for _, line := range agentLines(names) {
 			fmt.Println(line)
 		}
@@ -461,14 +493,24 @@ func cmdKBTree(o kbTreeOptions) int {
 				fmt.Fprintln(os.Stderr, "Error: no terminal to confirm on: nothing was mounted; --yes mounts the KBs of the root's group")
 				return 2
 			}
-			answer := strings.ToLower(prompter.ask(fmt.Sprintf("Mount these %d KBs? [y/N]", len(pending)), ""))
-			if answer != "y" && answer != "yes" {
+			if !confirm(prompter, fmt.Sprintf("Mount these %d KBs? [y/N]", len(pending))) {
 				p.record()
 				fmt.Println("Nothing was mounted.")
 				return 1
 			}
 			asked = true
 		}
+	}
+	// --yes answers for the group only: each KB outside it is asked alone.
+	if terminal && include.ask(ctx, prompter, names) {
+		asked = true
+	}
+	if err := include.unmatched(); err != nil {
+		return usage(err.Error())
+	}
+	p.checkTokens()
+	pending, _ = p.pending()
+	if len(pending) > 0 {
 		if err := os.MkdirAll(dataDir, 0o755); err != nil {
 			return fail(err)
 		}
@@ -497,7 +539,9 @@ func cmdKBTree(o kbTreeOptions) int {
 	}
 	fmt.Println("To check the push access of the mounted KBs: cartographer doctor")
 
-	code := 0
+	code, restarted := 0, false
+	// A folder is bound to what the server serves: --workspace implies --restart.
+	o.restart = o.restart || o.workspace != ""
 	if done > 0 {
 		base := serverHealthBaseURL(o.config)
 		switch {
@@ -509,12 +553,22 @@ func cmdKBTree(o kbTreeOptions) int {
 			if failed {
 				code = restartFailedExit
 			} else if ok {
+				restarted = true
 				fmt.Println(syncHintFor(""))
 				fmt.Println(openSessionsLine)
 			}
 		default:
 			fmt.Println("Restart the service to mount them: cartographer service restart")
 			fmt.Println(syncHintFor(""))
+		}
+	}
+	if root.state == treeMounted && code == 0 && !interrupted {
+		folder := o.workspace
+		if folder == "" && restarted && terminal {
+			folder = askTreeFolder(prompter, root.local)
+		}
+		if folder != "" && !bindTreeFolder(folder, root.local) {
+			retry = true
 		}
 	}
 	switch {

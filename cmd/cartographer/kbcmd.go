@@ -94,7 +94,7 @@ func cmdKB(args []string) int {
 }
 
 func printKBUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: cartographer kb create <name> (--remote <url> [--branch <name>] | --no-remote) [--readme generate|keep] [--data <dir>] [--restart]\n       cartographer kb clone <remote> [name] [--branch <name>] [--data <dir>] [--config <path>] [--timeout <d>] [--restart]\n       cartographer kb clone <remote> [name] --tree [--dry-run] [--yes] [--data <dir>] [--config <path>] [--timeout <d>] [--restart]\n       cartographer kb list [--data <dir>] [--config <path>] [--json]\n       cartographer kb rename <old> <new> [--data <dir>] [--config <path>] [--restart]\n       cartographer kb repair <kb> [--server <name>] [--apply] [--json]\n       cartographer kb reauthor <kb> [--apply] [--json] [--data <dir>] [--config <path>]\n       cartographer kb attach <kb> --remote <url> [--data <dir>] [--config <path>]\n       cartographer kb secrets init <kb> --recipient <age-pub> [--key-file <path>] [--force] [--data <dir>] [--config <path>] [--local] [--server <name>]\n       cartographer kb unmount <name> [--delete-clone] [--force] [--dry-run] [--data <dir>] [--config <path>] [--restart]")
+	fmt.Fprintln(w, "usage: cartographer kb create <name> (--remote <url> [--branch <name>] | --no-remote) [--readme generate|keep] [--data <dir>] [--restart]\n       cartographer kb clone <remote> [name] [--branch <name>] [--data <dir>] [--config <path>] [--timeout <d>] [--restart]\n       cartographer kb clone <remote> [name] --tree [--dry-run] [--yes] [--include <address>]... [--workspace <folder>] [--data <dir>] [--config <path>] [--timeout <d>] [--restart]\n       cartographer kb list [--data <dir>] [--config <path>] [--json]\n       cartographer kb rename <old> <new> [--data <dir>] [--config <path>] [--restart]\n       cartographer kb repair <kb> [--server <name>] [--apply] [--json]\n       cartographer kb reauthor <kb> [--apply] [--json] [--data <dir>] [--config <path>]\n       cartographer kb attach <kb> --remote <url> [--data <dir>] [--config <path>]\n       cartographer kb secrets init <kb> --recipient <age-pub> [--key-file <path>] [--force] [--data <dir>] [--config <path>] [--local] [--server <name>]\n       cartographer kb unmount <name> [--delete-clone] [--force] [--dry-run] [--data <dir>] [--config <path>] [--restart]")
 }
 
 // validateKBName returns an error describing why name is not a usable KB
@@ -809,12 +809,15 @@ func cmdKBClone(args []string) int {
 	treeFlag := fs.Bool("tree", false, "Mount this KB and the KBs it groups (`contains`) that you can reach")
 	dryRunFlag := fs.Bool("dry-run", false, "With --tree: list the KBs and what would happen to each, changing nothing")
 	yesFlag := fs.Bool("yes", false, "With --tree: mount the KBs of the root's group without asking")
+	var includeFlag repeatedString
+	fs.Var(&includeFlag, "include", "With --tree: also mount the KB at this address, outside the root's group (repeatable)")
+	workspaceFlag := fs.String("workspace", "", "With --tree: bind this folder to the root, the KBs below it read-only (implies --restart)")
 	if code := bindPositionals("kb clone", parseFlagsAnywhere(fs, args), &remote, &name); code != 0 {
 		return code
 	}
 
 	if remote == "" {
-		fmt.Fprintln(os.Stderr, "Usage: cartographer kb clone <remote> [name] [--branch <name>] [--data <dir>] [--config <path>] [--restart] [--tree [--dry-run] [--yes]]")
+		fmt.Fprintln(os.Stderr, "Usage: cartographer kb clone <remote> [name] [--branch <name>] [--data <dir>] [--config <path>] [--restart] [--tree [--dry-run] [--yes] [--include <address>]... [--workspace <folder>]]")
 		return 2
 	}
 	if name == "" {
@@ -834,10 +837,11 @@ func cmdKBClone(args []string) int {
 			return 2
 		}
 		return cmdKBTree(kbTreeOptions{remote: remote, name: name, data: *dataFlag, config: *configFlag,
-			local: *localFlag, dryRun: *dryRunFlag, yes: *yesFlag, restart: *restartFlag, timeout: *timeoutFlag})
+			local: *localFlag, dryRun: *dryRunFlag, yes: *yesFlag, restart: *restartFlag, timeout: *timeoutFlag,
+			include: includeFlag, workspace: *workspaceFlag})
 	}
-	if *dryRunFlag || *yesFlag {
-		fmt.Fprintln(os.Stderr, "Error: --dry-run and --yes need --tree")
+	if *dryRunFlag || *yesFlag || len(includeFlag) > 0 || *workspaceFlag != "" {
+		fmt.Fprintln(os.Stderr, "Error: --dry-run, --yes, --include and --workspace need --tree")
 		return 2
 	}
 
