@@ -215,9 +215,9 @@ re-points `origin/HEAD` at the answer, since the one `git clone` wrote is never
 refreshed by a fetch; `kb create --remote` and `kb attach` set `origin/HEAD` at once, from the remote's advertised `HEAD` on any git version, or at the branch their first push creates on an empty remote, never at the KB's own `branch` override, D2735); when the remote's `HEAD` names a branch it does not have —
 a self-hosted bare repository initialised with `master` and then pushed `main` —
 the canonical branch is `main` if the remote has it, and unknown otherwise. Cartographer never
-deletes or force-pushes a branch on the remote and never checks out a different branch in the
+deletes a branch on the remote, never overwrites one (a push is always a fast-forward) and never checks out a different branch in the
 clone, except the lossless switch of `SyncIn` (below). The single exception to creating none is the first push of a KB to an **empty** remote,
-which creates `main` with upstream tracking. A KB made for an empty remote by
+which creates `main` with upstream tracking; like the creation of a configured branch below, it is only for a branch never published to that remote. A KB made for an empty remote by
 `kb create --remote` is pinned to `main` and given its initial commit; a server never does that by itself (D906).
 
 With `branch` set, the remote's default branch plays no part for that KB beyond holding the
@@ -377,6 +377,35 @@ the next sync that finds the clone back on the canonical branch clears the
 `degraded` state.
 
 Without a remote, synchronization is a no-op and local commits still work.
+
+**A rewritten remote is not a divergence.** A person who removes something from the history and force-pushes
+must not get it back from the server. The clone records the last tip of the branch known to be on the remote,
+in the private ref `refs/cartographer/published/<remote key>/<branch>` (never pushed; the key is a hash of the
+normalised origin, so another remote starts with no record). The record is taken before every fetch and after
+every push that succeeded. Before any pull or push, a tip that no longer descends from it, while `HEAD` still
+holds published commits the remote lacks, is a rewrite:
+
+- **nothing waits to be pushed**: the clone is realigned with `git reset --keep`, uncommitted edits stay, and one
+  log line says how many published commits are gone;
+- **commits wait**, or git cannot realign (an edit on a file the rewrite changed, an open merge): the KB stops.
+  Nothing is pushed, writes are refused, reads work from the clone, and the state is `degraded`. The operator's
+  error gives three commands: read what waits (`git log -p <record>..HEAD`, looking for the removed data), keep
+  it (`git rebase --onto origin/<branch> <record>`) or drop it (`git reset --hard origin/<branch>`). Any other
+  caller reads no command and no path. The server does not replay the waiting commits by itself: one may carry
+  the removed data again;
+- **a published branch is no longer on the remote**: the KB stops too, and the branch is not created again.
+  Create it on the remote, or publish the clone's copy with its whole history with `git push origin <branch>`.
+
+The stop ends by itself at the next read or write once the clone no longer mixes the two, or within the hour
+with neither; no restart. A push names the tip it expects (`--force-with-lease`, only when that tip is an
+ancestor of what is pushed), so a branch deleted or moved since the last sync is not overwritten or recreated.
+Rewrite while nobody writes (a write accepted just before waits on top of the removed commits), and only with
+every server of the KB on a version that does this: an older one sends the commits back.
+
+**A realignment is not an erasure.** The removed commits are in no branch and no tool serves them, but git keeps
+them on the server (reflogs of `HEAD` and of `origin/<branch>`, `ORIG_HEAD`, unreachable objects) until its own
+expiry and maintenance, weeks or months. The branch the KB used before, stashes, the free pages of the search
+index, the audit log, backups and other clones are not touched.
 
 ## Conflict registry
 

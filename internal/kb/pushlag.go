@@ -29,7 +29,8 @@ type PushLag struct {
 	Remedy string
 }
 
-// PushLagFrom decides whether s is worth showing: the state is "failed", or
+// PushLagFrom decides whether s is worth showing: the state is "failed" or a
+// rewritten remote stopped the KB, or
 // commits are unpushed and the oldest of them (oldest, when hasOldest) is at
 // least threshold old at now. The age comes from the server's own commit time,
 // never from a time a client declared.
@@ -38,7 +39,7 @@ func PushLagFrom(s GitStatus, oldest time.Time, hasOldest bool, now time.Time, t
 	if s.UnpushedCommits != nil {
 		n = *s.UnpushedCommits
 	}
-	failed := s.State == "failed"
+	failed := s.State == "failed" || s.rewritten
 	aged := n > 0 && hasOldest && now.Sub(oldest) >= threshold
 	if !failed && !aged {
 		return PushLag{}, false
@@ -73,6 +74,8 @@ func Remedy(errText string) string {
 	switch {
 	case strings.TrimSpace(errText) == "":
 		return ""
+	case strings.HasPrefix(errText, ErrHistoryRewritten.Error()):
+		return "the remote's history was rewritten: the server's operator has to decide before the KB takes writes again"
 	// The texts of ErrRebaseStatePresent. First: the error may quote git's own
 	// failure after it.
 	case strings.Contains(errText, "a git rebase is in progress"), strings.Contains(errText, "holds no rebase (only an autostash)"):

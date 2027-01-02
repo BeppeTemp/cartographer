@@ -342,6 +342,36 @@ func TestKBReauthorRebasesABehindBranch(t *testing.T) {
 	}
 }
 
+// AC-rewritten-remote-13: a rewritten remote is refused, previewed or applied,
+// with a commit waiting or not, and nothing moves.
+func TestKBReauthorRefusesARewrittenRemote(t *testing.T) {
+	for _, waiting := range []bool{true, false} {
+		e := newReauthorEnv(t, true)
+		branch := reauthorGit(t, e.root, "branch", "--show-current")
+		before := reauthorGit(t, e.bare, "rev-parse", branch)
+		e.remoteMoves(t, "person.md", "CANARY\n")
+		reauthorGit(t, e.root, "pull", "-q", "origin", branch)
+		// The first run records what is published.
+		if _, errOut, code := e.run(t, false, false); code != 0 {
+			t.Fatalf("code=%d stderr=%s", code, errOut)
+		}
+		if waiting {
+			commitInKB(t, e.root, "a.md", "tok-1", "cartographer@host.example.test")
+		}
+		reauthorGit(t, e.bare, "update-ref", "refs/heads/"+branch, before)
+		head := reauthorGit(t, e.root, "rev-parse", "HEAD")
+		for _, apply := range []bool{false, true} {
+			_, errOut, code := e.run(t, apply, false)
+			if code != 2 || !strings.Contains(errOut, "history was rewritten") || strings.Contains(errOut, "reset --hard") != waiting {
+				t.Errorf("waiting=%v apply=%v: code=%d stderr=%q", waiting, apply, code, errOut)
+			}
+		}
+		if reauthorGit(t, e.root, "rev-parse", "HEAD") != head || reauthorGit(t, e.bare, "rev-parse", branch) != before {
+			t.Errorf("waiting=%v: something moved", waiting)
+		}
+	}
+}
+
 // A conflict with the remote's new commits refuses with the next command and
 // leaves the branch and the tree as they were.
 func TestKBReauthorBehindWithConflictRefuses(t *testing.T) {
