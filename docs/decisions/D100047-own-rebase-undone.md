@@ -1,5 +1,6 @@
 ---
 topic: concurrency-git
+amended_by: D100056
 ---
 
 # D100047 — a rebase the server started is undone, and only that one
